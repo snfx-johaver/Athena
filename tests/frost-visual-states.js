@@ -133,11 +133,11 @@ check('command-center: has a mode class',
 // Mobile layout.
 // ---------------------------------------------------------------------------
 
-const mobileQuery = /@media\s*\(max-width:\s*900px\)\s*\{/.test(cssNoComments);
+const mobileQuery = /@media\s*\(max-width:\s*1120px\)\s*\{/.test(cssNoComments);
 check('mobile: a narrow-viewport breakpoint exists', mobileQuery);
 
 if (mobileQuery) {
-  const start = cssNoComments.indexOf('@media (max-width: 900px)');
+  const start = cssNoComments.indexOf('@media (max-width: 1120px)');
   // Walk braces to find the true end of the block rather than guessing.
   let depth = 0;
   let end = start;

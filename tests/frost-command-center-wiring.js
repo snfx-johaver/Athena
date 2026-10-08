@@ -20,6 +20,12 @@ const path = require('path');
 
 const serverPath = path.join(__dirname, '..', 'server.js');
 const raw = fs.readFileSync(serverPath, 'utf8');
+const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+const commandCss = fs.readFileSync(
+  path.join(__dirname, '..', 'public', 'ui', 'styles', 'frost-command-center.css'),
+  'utf8',
+);
 
 // Comments are stripped before asserting. Twice during this release a test was
 // tripped by an explanatory comment that mentioned the very token the test was
@@ -136,6 +142,39 @@ test('the flag defaults to OFF at every layer', () => {
   // itself, this catches a hardcoded true.
   assert.doesNotMatch(src, /frostCommandCenterEnabled\s*[:=]\s*true/,
     'nothing in server.js may hardcode the flag on');
+});
+
+test('the existing Agent tasks widget is the attention queue', () => {
+  assert.match(frost, /function taskAttentionGroup\(task\)/);
+  assert.match(frost, /pending_approval_count/);
+  assert.match(frost, /pending_approval_id/);
+  assert.doesNotMatch(frost, /task\.status === 'failed'\) return 'attention'/);
+  assert.match(frost, /Needs attention/);
+  assert.match(frost, /Recent outcomes/);
+  assert.match(frost, /AGENT_TASK_ENTRY_LIMIT\s*=\s*12/);
+  assert.match(frost, /\['attention', 'active', 'recent'\]\.forEach/);
+  assert.match(frost, /groups\[group\]\.slice\(0, remaining\)/);
+  assert.match(frost, /visibleGroups\[group\]\.forEach/);
+  assert.match(frost, /\/api\/frost\/tasks\/\$\{encodeURIComponent\(taskId\)\}\/\$\{decision\}/);
+  assert.match(frost, /X-CSRF-Token/);
+});
+
+test('Frost mutations refresh and retry an explicitly stale CSRF token once', () => {
+  assert.match(app, /window\.snfxRefreshCsrfToken = fetchCsrf/);
+  assert.match(app, /window\.snfxCsrfFetch = async function/);
+  assert.match(app, /response\.status !== 403/);
+  assert.match(app, /body\.error !== 'Invalid CSRF token'/);
+  assert.match(app, /token = await fetchCsrf\(\)/);
+  assert.match(app, /window\.snfxCsrfFetch\('\/api\/frost\/tasks'/);
+  assert.match(commandCss, /\.frost-cc-task-actions button\s*\{[\s\S]*?min-height:\s*44px/);
+});
+
+test('Agent task refresh never references the scoped callback from module scope', () => {
+  assert.doesNotMatch(
+    frost,
+    /window\.addEventListener\(['"]frost:agent-task['"],\s*refreshAgentTasks\)/,
+    'refreshAgentTasks is scoped to Command Center setup; a module-level listener aborts Frost and voice initialization',
+  );
 });
 
 if (process.exitCode) console.log('\nfrost-command-center-wiring: FAILED');

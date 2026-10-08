@@ -1,0 +1,151 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+let passed = 0;
+let failed = 0;
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${error.message}`);
+  }
+}
+
+console.log('Agent fabric wiring\n');
+
+check('schema block contains every durable entity and boot applies the block', () => {
+  const schema = read('migrate/schema.sql');
+  const server = read('server.js');
+  for (const table of [
+    'frost_agent_tasks',
+    'frost_agent_runs',
+    'frost_agent_events',
+    'frost_agent_artifacts',
+    'frost_agent_handoffs',
+    'frost_agent_approvals',
+  ]) {
+    assert.ok(schema.includes(`CREATE TABLE IF NOT EXISTS ${table}`), `missing ${table}`);
+  }
+  assert.ok(server.includes("split('-- >>> AGENT FABRIC BEGIN')"));
+  assert.ok(server.includes("split('-- <<< AGENT FABRIC END')"));
+  assert.ok(!schema.includes("WHERE tagline LIKE '%(Scout)%'"));
+  assert.ok(schema.includes("'nexus',    'nexus',    'NEXUS'"));
+  assert.ok(schema.includes("'[\"scout\",\"openclaw\"]'"));
+  const rosterSeed = schema.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
+  assert.ok(!rosterSeed.includes("('nexus-life',"));
+});
+
+check('agent API is authenticated, CSRF protected and rate limited on creation', () => {
+  const server = read('server.js');
+  const router = read('lib/agentRouter.js');
+  assert.ok(server.includes("app.use('/api/frost', frostInteractiveAuth"));
+  assert.ok(server.includes("return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next))"));
+  assert.ok(server.includes("const machineRoute = req.method === 'POST'"));
+  assert.ok(server.includes("req.path === '/boards'"));
+  assert.ok(server.includes("app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken"));
+  assert.ok(router.includes("router.post('/tasks', writeLimiter"));
+  assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));
+  assert.ok(router.includes("Cache-Control', 'no-store"));
+  assert.ok(router.includes("res.on('close'"));
+  assert.ok(!router.includes("req.on('close'"));
+  assert.ok(router.includes("res.write(': connected\\n\\n')"));
+  assert.ok(router.includes("X-Accel-Buffering', 'no'"));
+  assert.ok(router.includes("typeof res.flush === 'function'"));
+  assert.ok(
+    router.indexOf('service.events.on(task.id, sendOrBuffer)')
+      < router.indexOf('const history = await repository.listEvents(task.id)'),
+    'SSE must subscribe before replay so lifecycle events cannot fall into a gap',
+  );
+  assert.ok(router.includes("router.param('taskId'"));
+  assert.ok(router.includes("execution: publicContract(agent.id, agent.runtimes)"));
+});
+
+check('structured execution is enforced at both runtime and board boundaries', () => {
+  const adapters = read('lib/agentRuntimeAdapters.js');
+  const actions = read('lib/frostActions.js');
+  const consumer = read('integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
+  assert.ok(adapters.includes('executionPrompt(task)'));
+  assert.ok(adapters.includes('parseExecutionResult(result.text, execution.operation)'));
+  assert.ok(actions.includes('item.target && item.target.operation'));
+  assert.ok(consumer.includes('requestedOperation'));
+  assert.ok(consumer.includes('id === requestedOperation'));
+});
+
+check('Direct and Agent modes are explicit and persisted independently', () => {
+  const app = read('public/js/app.js');
+  const router = read('lib/agentRouter.js');
+  assert.ok(app.includes("FROST_MODE_KEY = 'frost:interactionMode'"));
+  assert.ok(app.includes('<option value="direct">Direct</option>'));
+  assert.ok(app.includes('<option value="agent">Agent</option>'));
+  assert.ok(app.includes("window.snfxCsrfFetch('/api/frost/tasks'"));
+  assert.ok(app.includes("fetch('/api/ai/chat'"));
+  assert.ok(app.includes("interactionMode === 'agent'"));
+  assert.ok(app.includes("fetch('/api/frost/capabilities'"));
+  assert.ok(app.includes('class="frost-capability-select"'));
+  assert.ok(app.includes('capabilityProfiles: turnCapabilityProfiles'));
+  assert.ok(router.includes('directSelectable: DIRECT_TOOL_SELECTABLE'));
+  assert.ok(app.includes('isExplicitHomeAssistantControlRequest'));
+  assert.ok(app.includes('resolveHomeAssistantControlProvider'));
+  assert.ok(app.includes("turnCapabilityProfiles.push('home-control')"));
+  assert.ok(/if \(isHomeControlRequest\s*&& turnCapabilityProfiles\.indexOf\('home-control'\) === -1\)/.test(app));
+  assert.ok(app.includes("fetch('/api/ai/route'"));
+  assert.ok(app.includes('pendingMcpTurnRoute = route'));
+  assert.ok(app.includes('provider: requestProvider'));
+  assert.ok(app.includes('mcp: requestMcpEnabled'));
+  assert.ok(app.includes('Live updates interrupted; reconnecting.'));
+  assert.ok(app.includes("agentId: task.agent_id || requestedAgent.id"));
+  assert.ok(app.includes("'/images/agents/' + id + '.png'"));
+  assert.ok(app.includes("portrait.className = 'frost-msg-execution-avatar'"));
+  assert.ok(app.includes("routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : ''"));
+  assert.ok(app.includes("label.className = 'frost-msg-execution-agent'"));
+  assert.ok(!/source\.onerror\s*=\s*function\(\)\s*\{\s*source\.close\(\);\s*finishTask\(\)/.test(app));
+});
+
+check('explicit Home Assistant controls keep only the unambiguous fast path', () => {
+  const app = read('public/js/app.js');
+  const match = app.match(/function isExplicitHomeAssistantControlRequest\(text\) \{([\s\S]*?)\n      \}\n\n      function resolveHomeAssistantControlProvider/);
+  assert.ok(match, 'Home Assistant intent function should remain extractable');
+  const isControl = Function('text', match[1]);
+  assert.strictEqual(isControl('turn off the lights in office joris'), true);
+  assert.strictEqual(isControl('set the lights in my office to 100% brightness'), false);
+  assert.strictEqual(isControl('dim office lights to 40%'), false);
+  assert.strictEqual(isControl('what is the brightness of the office lights?'), false);
+  assert.strictEqual(isControl('set the speaker volume to 100%'), false);
+});
+
+check('Command Centre exposes durable agent task state', () => {
+  const frost = read('public/js/frost/Frost.js');
+  const catalog = read('lib/widgetCatalog.js');
+  assert.ok(catalog.includes("id: 'agent-tasks'"));
+  assert.ok(frost.includes("fetch('/api/frost/tasks?limit=20'"));
+  assert.ok(frost.includes('pending_approval_count'));
+  assert.ok(frost.includes('pending_approval_id'));
+  assert.ok(frost.includes("task.current_activity || task.runtime_id"));
+  assert.ok(!frost.includes('Math.random() * 100'));
+});
+
+check('Copilot UI wording keeps Scout compatibility inputs server-side', () => {
+  const admin = read('public/admin/index.html');
+  const settings = read('lib/copilotIntegrationSettings.js');
+  assert.ok(admin.includes('Copilot work-agent runtime'));
+  assert.ok(settings.includes('integrations.scoutUrl'));
+  assert.ok(settings.includes('env.SCOUT_URL'));
+  assert.ok(settings.includes('integrations.scoutToken'));
+});
+
+if (failed) {
+  console.error(`\n${failed} failed, ${passed} passed`);
+  process.exit(1);
+}
+console.log(`\n${passed} passed`);

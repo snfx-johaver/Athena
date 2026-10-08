@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "documents": [
+    {
+      "type": "markdown",
+      "path": "/absolute/path/to/SCOUT.md",
+      "sourcePath": "SCOUT.md",
+      "keyPrefix": "scout/core",
+      "documentType": "scout-operating-knowledge",
+      "trustDomain": "work",
+      "title": "Scout operating knowledge",
+      "headings": [
+        "Mission",
+        "Agents",
+        "Capabilities",
+        "Handoffs"
+      ]
+    }
+  ]
+}

@@ -31,13 +31,18 @@ class SocialWs {
   constructor() {
     this.wss = null;
     this.clients = new Map(); // userId -> Set<ws>
+    this.resolveUserId = null;
   }
 
   /**
    * Attach to an HTTP server with a path-based upgrade handler.
    * Must be called with the session middleware for auth validation.
    */
-  init(server, sessionParser) {
+  init(server, sessionParser, resolveUserId) {
+    if (typeof resolveUserId !== 'function') {
+      throw new TypeError('resolveUserId must be provided');
+    }
+    this.resolveUserId = resolveUserId;
     this.wss = new WebSocketServer({ noServer: true });
 
     server.on('upgrade', (req, socket, head) => {
@@ -62,31 +67,41 @@ class SocialWs {
       // Parse session for auth. Uses the same validity rule as the HTTP routes
       // (lib/sessionGuard.js), so a socket cannot outlive the absolute 24h
       // session cap that requireAuth enforces.
-      sessionParser(req, {}, () => {
+      sessionParser(req, {}, async () => {
         if (evaluateSession(req) !== SESSION_OK) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;
         }
 
-        this.wss.handleUpgrade(req, socket, head, (ws) => {
-          this.wss.emit('connection', ws, req);
-        });
+        try {
+          const userId = await this.resolveUserId(req.session.username);
+          if (!userId) throw new Error('Social user ID was empty');
+          req.socialUserId = String(userId);
+          this.wss.handleUpgrade(req, socket, head, (ws) => {
+            this.wss.emit('connection', ws, req);
+          });
+        } catch (err) {
+          console.error('[Social WS] User resolution failed:', err.message);
+          socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+          socket.destroy();
+        }
       });
     });
 
     this.wss.on('connection', (ws, req) => {
       const username = req.session.username;
-      if (!this.clients.has(username)) {
-        this.clients.set(username, new Set());
+      const userId = req.socialUserId;
+      if (!this.clients.has(userId)) {
+        this.clients.set(userId, new Set());
       }
-      this.clients.get(username).add(ws);
+      this.clients.get(userId).add(ws);
 
       ws.on('close', () => {
-        const userClients = this.clients.get(username);
+        const userClients = this.clients.get(userId);
         if (userClients) {
           userClients.delete(ws);
-          if (userClients.size === 0) this.clients.delete(username);
+          if (userClients.size === 0) this.clients.delete(userId);
         }
       });
 
@@ -109,19 +124,15 @@ class SocialWs {
   }
 
   /**
-   * Emit an event to a specific user (by session username or user ID).
+   * Emit an event to a specific user by canonical social_users.id.
    * Used by the queue worker to push live updates.
    */
   emit(userId, event, data) {
-    // userId might be the session username or the DB user ID
-    // Try to send to all matching connections
-    for (const [username, clients] of this.clients.entries()) {
-      // For simplicity, broadcast to all connected users
-      // (single-user system in practice — can be refined later)
-      for (const ws of clients) {
-        if (ws.readyState === 1) { // OPEN
-          ws.send(JSON.stringify({ event, data }));
-        }
+    const clients = this.clients.get(String(userId));
+    if (!clients) return;
+    for (const ws of clients) {
+      if (ws.readyState === 1) { // OPEN
+        ws.send(JSON.stringify({ event, data }));
       }
     }
   }
@@ -134,4 +145,6 @@ class SocialWs {
   }
 }
 
-module.exports = new SocialWs();
+const socialWs = new SocialWs();
+module.exports = socialWs;
+module.exports.SocialWs = SocialWs;

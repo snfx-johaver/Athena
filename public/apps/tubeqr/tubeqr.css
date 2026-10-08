@@ -10,6 +10,7 @@
   padding: 2rem 1.5rem 4rem;
   min-height: 100vh;
   cursor: default;
+  color: var(--text);
 }
 
 .tubeqr-app.tubeqr-embedded {
@@ -87,12 +88,13 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  transition: all 0.3s ease;
+  min-height: 44px;
+  transition: color 0.3s ease, background-color 0.3s ease, box-shadow 0.3s ease;
 }
 
 .tubeqr-tab:hover {
   color: var(--text, #e8e6e3);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.05));
 }
 
 .tubeqr-tab.active {
@@ -155,10 +157,11 @@
   border-radius: 10px;
   font-size: 1rem;
   font-family: inherit;
-  background: rgba(10, 10, 30, 0.6);
+  background-color: var(--surface-control, rgba(10, 10, 30, 0.6));
   color: var(--text, #e8e6e3);
   outline: none;
   transition: border-color 0.3s, box-shadow 0.3s;
+  min-height: 44px;
 }
 
 .tubeqr-app input[type="url"]:focus,
@@ -200,6 +203,7 @@
   position: relative;
   overflow: hidden;
   white-space: nowrap;
+  min-height: 44px;
 }
 
 .tubeqr-btn-primary:hover {
@@ -249,6 +253,7 @@
   justify-content: center;
   gap: 0.5rem;
   transition: transform 0.2s, box-shadow 0.3s;
+  min-height: 44px;
 }
 
 /* ─── Download Progress Bar ─────────────────────────────────────────────── */
@@ -263,17 +268,37 @@
 #download-progress .progress-track {
   flex: 1;
   height: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.05);
   overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 #download-progress .progress-fill {
   height: 100%;
   width: 0%;
-  border-radius: 4px;
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
   background: linear-gradient(90deg, #00b894, var(--accent2, #00d4aa));
+  box-shadow:
+    0 0 8px rgba(0, 212, 170, 0.42),
+    0 0 16px rgba(0, 184, 148, 0.16);
   transition: width 0.3s ease;
+}
+
+#download-progress .progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
+  animation: tubeqrMetricShimmer 2.8s ease-in-out infinite;
+}
+
+@keyframes tubeqrMetricShimmer {
+  0% { transform: translateX(-110%); }
+  55%, 100% { transform: translateX(110%); }
 }
 
 #download-progress .progress-text {
@@ -282,6 +307,14 @@
   min-width: 5ch;
   text-align: right;
   font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #download-progress .progress-fill,
+  #download-progress .progress-fill::after {
+    animation: none;
+    transition-duration: 0.01ms;
+  }
 }
 
 .tubeqr-btn-download:hover {
@@ -300,7 +333,8 @@
   gap: 1.5rem;
   align-items: flex-start;
   padding: 1.5rem;
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--bg3);
+  border: 1px solid var(--border);
   border-radius: 10px;
   margin-bottom: 1.5rem;
 }
@@ -373,7 +407,8 @@
   font-size: 0.9rem;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.3s;
+  min-height: 44px;
+  transition: color 0.3s, background-color 0.3s, border-color 0.3s;
 }
 
 .tubeqr-format-btn.active {
@@ -443,7 +478,7 @@
   width: 100%;
   aspect-ratio: 1;
   max-width: 350px;
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--bg3);
   border: 1px solid var(--border, rgba(108, 99, 255, 0.15));
   border-radius: 10px;
   display: flex;
@@ -486,7 +521,18 @@
 
 /* ─── Responsive ─────────────────────────────────────────────────────────── */
 @media (max-width: 768px) {
-  .tubeqr-app { padding: 1.5rem 1rem; }
+  .tubeqr-app {
+    padding:
+      calc(1.5rem + env(safe-area-inset-top, 0px))
+      calc(1rem + env(safe-area-inset-right, 0px))
+      calc(2rem + env(safe-area-inset-bottom, 0px))
+      calc(1rem + env(safe-area-inset-left, 0px));
+  }
+  .tubeqr-back {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+  }
   .tubeqr-logo { font-size: 1.8rem; }
   .tubeqr-input-group { flex-direction: column; }
   .tubeqr-video-preview {
@@ -496,5 +542,24 @@
   }
   .tubeqr-video-preview img { width: 100%; max-width: 300px; }
   .tubeqr-qr-layout { grid-template-columns: 1fr; }
+  .tubeqr-tabs { flex-direction: row; }
+  .tubeqr-tab { padding: 0.8rem 0.65rem; }
+  .tubeqr-card { padding: 1.25rem; }
+  .tubeqr-option-row { align-items: flex-start; flex-wrap: wrap; }
+  .tubeqr-option-row label { flex: 1 1 100%; min-width: 0; }
+  .tubeqr-format-toggle { width: 100%; }
+}
+
+@media (max-width: 390px) {
   .tubeqr-tabs { flex-direction: column; }
+  .tubeqr-color-row { flex-direction: column; gap: 0.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tubeqr-panel,
+  .tubeqr-video-info,
+  .tubeqr-error-msg,
+  .tubeqr-btn-loader::after {
+    animation: none;
+  }
 }

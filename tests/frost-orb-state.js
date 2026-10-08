@@ -80,6 +80,32 @@ check('the state setter does not write the level, and vice versa', () => {
     'the level setter writes the visual state');
 });
 
+check('the panel turns red and moves with measured user speech', () => {
+  assert.match(
+    appJs,
+    /var speaking = frostIsSpeaking \|\| \(frostIsListening && lvl > 0\.03\);/,
+    'the listening flag is written but never restores the red voice-reactive state',
+  );
+  assert.match(
+    appJs,
+    /var audioBoost = 1 \+ lvl \* 2;[\s\S]*var speaking = frostIsSpeaking/,
+    'microphone amplitude no longer drives the panel particle motion',
+  );
+});
+
+check('hidden Frost canvases do not render their particle fields', () => {
+  assert.match(
+    appJs,
+    /if \(!orbVisible \|\| panel\.classList\.contains\('open'\)\) \{\s*requestAnimationFrame\(drawParticles\);\s*return;/,
+    'the hidden corner orb still renders behind the open panel',
+  );
+  assert.match(
+    appJs,
+    /if \(!panel\.classList\.contains\('open'\)\) \{\s*requestAnimationFrame\(drawPanelParticles\);\s*return;/,
+    'the closed 600x600 chat canvas still renders on the main page',
+  );
+});
+
 check('an unknown state name is ignored, not silently rendered as idle', () => {
   // Falling back to `idle` would make a state-machine fault look exactly like
   // rest, which is the conflation this change exists to remove.

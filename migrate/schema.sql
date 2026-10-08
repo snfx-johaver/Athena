@@ -53,6 +53,51 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- pgvector remains optional so a deployment can run the site without RAG.
+-- The unbounded vector type is deliberate: compatibility is enforced by the
+-- embedding_model + embedding_dimensions predicates, rather than silently
+-- treating every configured model as though it emitted 1536 values.
+DO $$ BEGIN
+  CREATE EXTENSION IF NOT EXISTS "vector";
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'pgvector unavailable; embeddings schema skipped';
+END $$;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+    CREATE TABLE IF NOT EXISTS embeddings (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      source_type VARCHAR(50) NOT NULL,
+      source_id UUID NOT NULL,
+      chunk_index INTEGER DEFAULT 0,
+      content TEXT NOT NULL DEFAULT '',
+      content_preview TEXT,
+      embedding vector NOT NULL,
+      embedding_model VARCHAR(200),
+      embedding_dimensions INTEGER,
+      visibility VARCHAR(20) NOT NULL DEFAULT 'legacy',
+      owner_username VARCHAR(255),
+      title VARCHAR(500) NOT NULL DEFAULT '',
+      slug VARCHAR(500) NOT NULL DEFAULT '',
+      source_updated_at TIMESTAMPTZ,
+      metadata JSONB DEFAULT '{}',
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    ALTER TABLE embeddings ALTER COLUMN embedding TYPE vector USING embedding::vector;
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT '';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(200);
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_dimensions INTEGER;
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'legacy';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_username VARCHAR(255);
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS title VARCHAR(500) NOT NULL DEFAULT '';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS slug VARCHAR(500) NOT NULL DEFAULT '';
+    ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ;
+    CREATE INDEX IF NOT EXISTS idx_embeddings_source ON embeddings(source_type, source_id);
+    CREATE INDEX IF NOT EXISTS idx_embeddings_compatibility
+      ON embeddings(source_type, embedding_model, embedding_dimensions, visibility);
+  END IF;
+END $$;
+
 -- ============================================================================
 -- ALTER blog_posts: Add columns needed by SNFX that social module didn't create
 -- ============================================================================
@@ -169,13 +214,26 @@ CREATE INDEX IF NOT EXISTS idx_logs_level_cat ON logs(level, category);
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS frost_agents (
   key          VARCHAR(40) PRIMARY KEY,
+  role_key     VARCHAR(40),
   name         VARCHAR(80) NOT NULL,
   tagline      TEXT DEFAULT '',
   accent_color VARCHAR(20) DEFAULT '#6c63ff',
   image_url    VARCHAR(255) DEFAULT '',
   sort_order   INTEGER DEFAULT 0,
-  visible      BOOLEAN DEFAULT TRUE
+  visible      BOOLEAN DEFAULT TRUE,
+  runtimes     JSONB DEFAULT '[]'::jsonb,
+  tools        JSONB DEFAULT '[]'::jsonb
 );
+
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS runtimes JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS tools JSONB DEFAULT '[]'::jsonb;
+
+-- Existing canonical rows predate role_key. Backfill deterministically while
+-- leaving any explicit grouping assignment intact.
+UPDATE frost_agents
+SET role_key = key
+WHERE role_key IS NULL OR BTRIM(role_key) = '';
 
 CREATE TABLE IF NOT EXISTS frost_boards (
   id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -192,6 +250,35 @@ CREATE TABLE IF NOT EXISTS frost_boards (
   updated_at   TIMESTAMPTZ DEFAULT NOW(),
   metadata     JSONB DEFAULT '{}'
 );
+
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+  id                UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  source_system     VARCHAR(40) NOT NULL,
+  source_key        VARCHAR(240) NOT NULL,
+  document_type     VARCHAR(80) NOT NULL DEFAULT 'document',
+  agent_key         VARCHAR(40),
+  title             VARCHAR(500) NOT NULL DEFAULT '',
+  content           TEXT NOT NULL DEFAULT '',
+  visibility        VARCHAR(20) NOT NULL DEFAULT 'private',
+  trust_domain      VARCHAR(20) NOT NULL,
+  source_path       VARCHAR(500) NOT NULL DEFAULT '',
+  source_hash       VARCHAR(64) NOT NULL DEFAULT '',
+  source_updated_at TIMESTAMPTZ,
+  metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source_system, source_key),
+  CHECK (source_system IN ('scout', 'openclaw')),
+  CHECK (trust_domain IN ('work', 'private', 'shared')),
+  CHECK (visibility IN ('private', 'public'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_domain
+  ON knowledge_documents (trust_domain, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_agent
+  ON knowledge_documents (agent_key, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_knowledge_documents_type
+  ON knowledge_documents (document_type, updated_at DESC);
 
 -- Board organisation. Added after the initial ship, so these are ALTERs rather
 -- than columns in the CREATE above — an existing deployment must pick them up.
@@ -213,92 +300,324 @@ CREATE INDEX IF NOT EXISTS idx_frost_boards_visibility ON frost_boards(visibilit
 CREATE INDEX IF NOT EXISTS idx_frost_boards_order
   ON frost_boards(agent_key, pinned DESC, sort_order ASC, published_at DESC);
 
--- ROLE GROUPING. A split role is TWO agent rows that must present as ONE role
--- in the cockpit overview. role_key names that role explicitly.
---
--- It is a stored column rather than something the client derives by stripping
--- '-life', because that suffix is not decoration: it is part of an OpenClaw
--- agent id, and string surgery on an identifier that carries meaning elsewhere
--- mis-groups the first role whose keys do not happen to follow that spelling —
--- silently, and in the direction of showing two identical tiles again.
---
--- Added after the initial ship, so it is an ALTER plus a backfill rather than a
--- column in the CREATE above. An existing deployment must pick it up, and this
--- block is re-applied by server.js on EVERY boot, so both backfills are guarded
--- on `role_key IS NULL`. They fill a gap exactly once and can never stomp a
--- hand-tuned value on a later restart — the same discipline as the
--- DO NOTHING seed below, for the same reason.
-ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);
+CREATE TABLE IF NOT EXISTS frost_board_actions (
+  id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  board_slug         VARCHAR(120) NOT NULL REFERENCES frost_boards(slug) ON DELETE CASCADE,
+  board_checksum     VARCHAR(64) NOT NULL DEFAULT '',
+  item_id            VARCHAR(120) NOT NULL,
+  item_label         VARCHAR(300) NOT NULL,
+  runtime            VARCHAR(20) NOT NULL CHECK (runtime IN ('scout', 'openclaw')),
+  agent_key          VARCHAR(40) NOT NULL DEFAULT '',
+  action_type        VARCHAR(20) NOT NULL
+                     CHECK (action_type IN ('done', 'dismiss', 'snooze', 'send', 'do_now')),
+  capability         VARCHAR(80) NOT NULL,
+  action_payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
+  authorization_mode VARCHAR(20) NOT NULL
+                     CHECK (authorization_mode IN ('feedback', 'prepare', 'execute')),
+  requested_by       VARCHAR(320) NOT NULL,
+  idempotency_key    VARCHAR(120) NOT NULL,
+  status             VARCHAR(30) NOT NULL DEFAULT 'queued'
+                     CHECK (status IN ('queued', 'running', 'completed', 'failed',
+                                       'blocked', 'needs_approval')),
+  requested_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  not_before         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at         TIMESTAMPTZ NOT NULL,
+  claimed_by         VARCHAR(160),
+  claimed_at         TIMESTAMPTZ,
+  lease_expires_at   TIMESTAMPTZ,
+  claim_count        INTEGER NOT NULL DEFAULT 0,
+  completed_at       TIMESTAMPTZ,
+  receipt            JSONB NOT NULL DEFAULT '{}'::jsonb,
+  error              TEXT NOT NULL DEFAULT '',
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (requested_by, idempotency_key)
+);
 
--- The pair mapping runs FIRST. Order is load-bearing: the generic default below
--- would otherwise claim these four rows as their own roles and the guard would
--- then stop this statement from ever correcting them.
---
--- Enumerated rather than computed, so adding a fifth split role is a visible
--- edit here instead of an emergent property of how someone spelled a key.
-UPDATE frost_agents SET role_key = pair.role
-FROM (VALUES
-  ('nexus-life',    'nexus'),
-  ('sentinel-life', 'sentinel'),
-  ('forge-life',    'forge'),
-  ('keeper-life',   'keeper')
-) AS pair(member, role)
-WHERE frost_agents.key = pair.member AND frost_agents.role_key IS NULL;
+CREATE INDEX IF NOT EXISTS idx_frost_board_actions_owner
+  ON frost_board_actions(requested_by, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
+  ON frost_board_actions(runtime, status, not_before, requested_at);
 
--- Everything else is its own role. An unsplit agent is not a special case; it
--- is a role group of one, which is what keeps the client from needing a
--- "does this agent have a twin" branch in the grouping itself.
-UPDATE frost_agents SET role_key = key WHERE role_key IS NULL;
+-- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
+-- and tool availability are metadata; neither is encoded in the agent name.
+INSERT INTO frost_agents
+  (key, role_key, name, tagline, accent_color, image_url, sort_order, runtimes, tools)
+VALUES
+  ('nexus',    'nexus',    'NEXUS',    'Executive orchestration across work and private life', '#6c63ff', '/images/frost/nexus-tab.png', 1,
+    '["scout","openclaw"]', '["Microsoft 365","Private briefings"]'),
+  ('hub',      'hub',      'HUB',      'Team leadership and MSX business context', '#00d4aa', '/images/frost/hub-tab.png', 2,
+    '["scout"]', '["Microsoft 365","Teams"]'),
+  ('atlas',    'atlas',    'ATLAS',    'Strategic thinking and long-range direction', '#4a9eff', '/images/frost/atlas-tab.png', 3,
+    '["scout"]', '["Strategy","Planning"]'),
+  ('sentinel', 'sentinel', 'SENTINEL', 'Systems, secrets and boundaries', '#ff4757', '/images/frost/sentinel-tab.png', 4,
+    '["scout","openclaw"]', '["Work security","Home security"]'),
+  ('forge',    'forge',    'FORGE',    'Design, creation and innovation', '#ff9f43', '/images/frost/forge-tab.png', 5,
+    '["scout","openclaw"]', '["GitHub","Home lab"]'),
+  ('keeper',   'keeper',   'KEEPER',   'Memory and knowledge', '#a55eea', '/images/frost/keeper-tab.png', 6,
+    '["scout","openclaw"]', '["Work knowledge","Private memory"]'),
+  ('curator',  'curator',  'CURATOR',  'Home media and entertainment', '#ff6b9d', '/images/frost/curator-tab.png', 7,
+    '["openclaw"]', '["Plex","Radarr","Sonarr","Seerr","SABnzbd"]'),
+  ('grid',     'grid',     'GRID',     'Infrastructure and home lab', '#26de81', '/images/frost/grid-tab.png', 8,
+    '["openclaw"]', '["Infrastructure","Service monitoring"]'),
+  ('hearth',   'hearth',   'HEARTH',   'Family, household and private messaging', '#fd79a8', '/images/frost/hearth-tab.png', 9,
+    '["openclaw"]', '["Home Assistant","Family and household state"]'),
+  ('aureus',   'aureus',   'AUREUS',   'Protect the base, then compound asymmetric upside', '#d7a93b', '/images/frost/aureus-tab.png', 10,
+    '["openclaw"]', '["ABN-AMRO","Creditcards","Fidelity"]'),
+  ('pulse',    'pulse',    'PULSE',    'Sustainable health, performance and longevity', '#e14f9a', '/images/frost/pulse-tab.png', 11,
+    '["openclaw"]', '["Home Assistant health/environment sensors","Wearable data (TBD)","Google Health"]'),
+  ('envoy',    'envoy',    'ENVOY',    'Genuine relationships and long-term reciprocity', '#6d8de8', '/images/frost/envoy-tab.png', 12,
+    '["scout","openclaw"]', '["Microsoft 365 People","Outlook","Teams","LinkedIn/public research"]')
+ON CONFLICT (key) DO UPDATE SET
+  role_key = COALESCE(NULLIF(frost_agents.role_key, ''), EXCLUDED.role_key),
+  name = EXCLUDED.name,
+  tagline = EXCLUDED.tagline,
+  accent_color = EXCLUDED.accent_color,
+  image_url = EXCLUDED.image_url,
+  sort_order = EXCLUDED.sort_order,
+  visible = TRUE,
+  runtimes = EXCLUDED.runtimes,
+  tools = EXCLUDED.tools;
 
--- Council seed. Order mirrors the local cockpit tab strip.
---
--- ON CONFLICT (key) DO NOTHING means this list only ever INSERTS keys the
--- database does not have yet. Editing an existing row here — its name, tagline,
--- colour or sort_order — has NO effect on any database that already has that
--- key. It changes what a FRESH deploy is born with, nothing else. Post-ship
--- changes to a live row are therefore applied by hand, and this seed is then
--- updated to match so a rebuild reproduces the same state.
--- It is deliberately not DO UPDATE: a redeploy must never silently stomp
--- hand-tuned tab ordering.
---
--- SPLIT ROLES AND THE KEY RULE
--- Four Council roles run as two agents in two trust domains: a work-side agent
--- on Scout and a home-side agent on OpenClaw. KEEPER split first; NEXUS,
--- SENTINEL and FORGE followed on 2026-09-17. The rule is the same for all four
--- and is not KEEPER-specific:
---
---   the work side KEEPS its original bare key ('nexus', 'sentinel', 'forge',
---   'keeper') and is renamed for DISPLAY only; the home side gets a new
---   '-life' key.
---
--- That is not cosmetic. frost_boards.agent_key is a plain text column with no
--- foreign key, so changing a work-side key would silently orphan every board
--- already published under it and nothing in the schema would object. The
--- '-life' keys match the OpenClaw agent ids exactly, so Scout's publisher and
--- the OpenClaw runtime agree on one spelling.
---
--- Each pair shares the accent colour and tab image of its role, and sits side
--- by side in sort_order, so a split role still reads as one role in two
--- contexts.
---
--- role_key is spelled out per row so a FRESH deploy is born grouped rather than
--- relying on the backfill above, which only ever sees NULLs.
-INSERT INTO frost_agents (key, name, tagline, accent_color, image_url, sort_order, role_key) VALUES
-  ('nexus',         'NEXUS WORK',    'Daily executive operations - work side (Scout)',                                                      '#6c63ff', '/images/frost/nexus-tab.png',     1, 'nexus'),
-  ('nexus-life',    'NEXUS LIFE',    'Personal mail and calendar - home side (OpenClaw). No tools yet: no private M365 connector exists.',  '#6c63ff', '/images/frost/nexus-tab.png',     2, 'nexus'),
-  ('hub',           'HUB',           'Team leadership and MSX business context',                                                            '#00d4aa', '/images/frost/hub-tab.png',       3, 'hub'),
-  ('atlas',         'ATLAS',         'Strategic thinking',                                                                                  '#4a9eff', '/images/frost/atlas-tab.png',     4, 'atlas'),
-  ('sentinel',      'SENTINEL WORK', 'Systems, secrets and boundaries - work side (Scout)',                                                 '#ff4757', '/images/frost/sentinel-tab.png',  5, 'sentinel'),
-  ('sentinel-life', 'SENTINEL LIFE', 'Systems, secrets and boundaries - home side (OpenClaw)',                                              '#ff4757', '/images/frost/sentinel-tab.png',  6, 'sentinel'),
-  ('forge',         'FORGE WORK',    'Design, creation and innovation - work side (Scout)',                                                 '#ff9f43', '/images/frost/forge-tab.png',     7, 'forge'),
-  ('forge-life',    'FORGE LIFE',    'Personal projects and home-lab engineering - home side (OpenClaw)',                                   '#ff9f43', '/images/frost/forge-tab.png',     8, 'forge'),
-  ('keeper',        'KEEPER WORK',   'Memory and knowledge - work side (Scout)',                                                            '#a55eea', '/images/frost/keeper-tab.png',    9, 'keeper'),
-  ('keeper-life',   'KEEPER LIFE',   'Memory and knowledge - home side (OpenClaw)',                                                         '#a55eea', '/images/frost/keeper-tab.png',   10, 'keeper'),
-  ('curator',       'CURATOR',       'Home, media and entertainment',                                                                       '#ff6b9d', '/images/frost/curator-tab.png',  11, 'curator'),
-  ('grid',          'GRID',          'Infrastructure and home lab',                                                                         '#26de81', '/images/frost/grid-tab.png',     12, 'grid'),
-  ('hearth',        'HEARTH',        'Family and personal life',                                                                            '#fd79a8', '/images/frost/hearth-tab.png',   13, 'hearth')
-ON CONFLICT (key) DO NOTHING;
+-- Migrate the former OpenClaw aliases without orphaning their boards or queued
+-- actions. Source metadata preserves the private segment after the key merge.
+UPDATE frost_boards SET
+  agent_key = regexp_replace(agent_key, '-life$', ''),
+  metadata = COALESCE(metadata, '{}'::jsonb)
+    || '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private"}'::jsonb
+WHERE agent_key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
+
+UPDATE frost_board_actions
+SET agent_key = regexp_replace(agent_key, '-life$', '')
+WHERE agent_key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
+
+DELETE FROM frost_agents
+WHERE key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
+
+INSERT INTO frost_boards
+  (slug, agent_key, title, summary, body_md, body_html, visibility,
+   source_path, category, pinned, sort_order, synopsis, metadata)
+VALUES
+  ('aureus-mandate', 'aureus', 'Aureus mandate',
+   'Wealth and capital strategy focused on protecting the base before compounding upside.',
+   E'# Aureus\n\nAureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.\n\nDeclared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.',
+   '<h1>Aureus</h1><p>Aureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.</p><p>Declared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 0,
+   '{"status":"blue","headline":"Protect the base, then pursue asymmetric upside.","items":["Assets, liabilities and cash flow","Investment risk and opportunity"]}',
+   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
+  ('pulse-mandate', 'pulse', 'Pulse mandate',
+   'Health, performance and longevity guidance grounded in sustainable habits and professional medical boundaries.',
+   E'# Pulse\n\nPulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.\n\nHome Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.',
+   '<h1>Pulse</h1><p>Pulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.</p><p>Home Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 0,
+   '{"status":"blue","headline":"Optimize sustainable performance, not short-term extremes.","items":["Health, sleep and recovery","Nutrition, fitness and longevity"]}',
+   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
+  ('envoy-work-mandate', 'envoy', 'Envoy work mandate',
+   'Relationship, network and influence strategy for professional connections.',
+   E'# Envoy — Work\n\nEnvoy maintains professional relationship context, prepares follow-ups and introductions, and surfaces opportunities to strengthen the network through genuine long-term reciprocity.\n\nDeclared work sources: Microsoft 365 People, Outlook, Teams and LinkedIn or other public research.',
+   '<h1>Envoy — Work</h1><p>Envoy maintains professional relationship context, prepares follow-ups and introductions, and surfaces opportunities to strengthen the network through genuine long-term reciprocity.</p><p>Declared work sources: Microsoft 365 People, Outlook, Teams and LinkedIn or other public research.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 0,
+   '{"status":"blue","headline":"Turn professional context into genuine long-term relationships.","items":["Reconnect and follow up","Prepare introductions and meetings"]}',
+   '{"producer":"scout","action_runtime":"scout","trust_domain":"work","profile_board":true}'),
+  ('envoy-private-mandate', 'envoy', 'Envoy private mandate',
+   'Private relationship context, commitments and meaningful personal follow-up.',
+   E'# Envoy — Private\n\nEnvoy also supports private relationship context without changing its name or identity. Private and work sources stay separated by runtime and trust-domain metadata.',
+   '<h1>Envoy — Private</h1><p>Envoy also supports private relationship context without changing its name or identity. Private and work sources stay separated by runtime and trust-domain metadata.</p>',
+   'private', 'system:council-roster', 'Mandate', TRUE, 1,
+   '{"status":"blue","headline":"Maintain private relationship context with clear trust boundaries.","items":["Track commitments","Surface meaningful reconnections"]}',
+   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}')
+ON CONFLICT (slug) DO UPDATE SET
+  agent_key = EXCLUDED.agent_key,
+  title = EXCLUDED.title,
+  summary = EXCLUDED.summary,
+  body_md = EXCLUDED.body_md,
+  body_html = EXCLUDED.body_html,
+  visibility = EXCLUDED.visibility,
+  source_path = EXCLUDED.source_path,
+  category = EXCLUDED.category,
+  pinned = EXCLUDED.pinned,
+  sort_order = EXCLUDED.sort_order,
+  synopsis = EXCLUDED.synopsis,
+  metadata = EXCLUDED.metadata,
+  updated_at = NOW();
+CREATE TABLE IF NOT EXISTS frost_widget_layouts (
+  owner_id    VARCHAR(255) PRIMARY KEY,
+  revision    INTEGER NOT NULL CHECK (revision > 0),
+  layout      JSONB NOT NULL CHECK (jsonb_typeof(layout) = 'object'),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 -- <<< FROST COMMAND CENTER END
+
+-- ============================================================================
+-- >>> AGENT FABRIC BEGIN
+-- Durable task truth for Frost agent orchestration. PostgreSQL is authoritative;
+-- Redis contains dispatch jobs only and is never presented as task state.
+-- Every statement is idempotent because server.js applies this block on boot.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS frost_agent_tasks (
+  id                    UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  owner                 VARCHAR(255) NOT NULL,
+  title                 VARCHAR(200) NOT NULL,
+  objective              TEXT NOT NULL,
+  status                 VARCHAR(40) NOT NULL DEFAULT 'queued',
+  runtime_id             VARCHAR(40) NOT NULL,
+  agent_id               VARCHAR(80) NOT NULL,
+  parent_task_id         UUID REFERENCES frost_agent_tasks(id) ON DELETE SET NULL,
+  correlation_id         VARCHAR(100) NOT NULL,
+  capability_profiles    JSONB NOT NULL DEFAULT '["conversation-basic"]'::jsonb,
+  repository_context     JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sensitivity            VARCHAR(40) NOT NULL DEFAULT 'private',
+  current_activity       VARCHAR(500) NOT NULL DEFAULT 'Created',
+  progress               INTEGER NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 100),
+  result_summary         TEXT,
+  error_code             VARCHAR(80),
+  cancellation_state     VARCHAR(40),
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  started_at             TIMESTAMPTZ,
+  completed_at           TIMESTAMPTZ,
+  updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT frost_agent_tasks_status_check CHECK (
+    status IN (
+      'queued', 'running', 'delegated', 'waiting_for_approval',
+      'cancellation_requested', 'cancelled', 'completed', 'failed'
+    )
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_owner
+  ON frost_agent_tasks(owner, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_status
+  ON frost_agent_tasks(status, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_parent
+  ON frost_agent_tasks(parent_task_id);
+
+UPDATE frost_agent_tasks
+SET agent_id = regexp_replace(agent_id, '-life$', '')
+WHERE agent_id IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
+
+CREATE TABLE IF NOT EXISTS frost_agent_runs (
+  id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id         UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  runtime_id      VARCHAR(40) NOT NULL,
+  status          VARCHAR(40) NOT NULL DEFAULT 'running',
+  result_summary  TEXT,
+  error_code      VARCHAR(80),
+  started_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at    TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_runs_task
+  ON frost_agent_runs(task_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_events (
+  id            BIGSERIAL PRIMARY KEY,
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  event_type    VARCHAR(80) NOT NULL,
+  safe_summary  VARCHAR(500) NOT NULL,
+  metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sensitivity   VARCHAR(40) NOT NULL DEFAULT 'private',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_events_task
+  ON frost_agent_events(task_id, id ASC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_artifacts (
+  id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  artifact_type VARCHAR(60) NOT NULL,
+  title         VARCHAR(200) NOT NULL,
+  uri           VARCHAR(1000),
+  metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sensitivity   VARCHAR(40) NOT NULL DEFAULT 'private',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_artifacts_task
+  ON frost_agent_artifacts(task_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_handoffs (
+  id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id         UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  from_runtime_id VARCHAR(40) NOT NULL,
+  to_runtime_id   VARCHAR(40) NOT NULL,
+  safe_summary    VARCHAR(500) NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_handoffs_task
+  ON frost_agent_handoffs(task_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS frost_agent_approvals (
+  id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id       UUID NOT NULL REFERENCES frost_agent_tasks(id) ON DELETE CASCADE,
+  source_kind   VARCHAR(40),
+  source_id     TEXT,
+  action_type   VARCHAR(80) NOT NULL,
+  safe_summary  VARCHAR(500) NOT NULL,
+  status        VARCHAR(20) NOT NULL DEFAULT 'pending',
+  requested_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  decided_at    TIMESTAMPTZ,
+  decided_by    VARCHAR(255),
+  CONSTRAINT frost_agent_approvals_status_check
+    CHECK (status IN ('pending', 'approved', 'rejected', 'expired'))
+);
+
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS source_kind VARCHAR(40);
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS source_id TEXT;
+ALTER TABLE frost_agent_approvals
+  ALTER COLUMN source_id TYPE TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_frost_agent_approvals_task
+  ON frost_agent_approvals(task_id, requested_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_agent_approvals_source
+  ON frost_agent_approvals(task_id, source_kind, source_id)
+  WHERE source_kind IS NOT NULL AND source_id IS NOT NULL;
+-- <<< AGENT FABRIC END
+
+-- ============================================================================
+-- >>> FROST CHAT HISTORY BEGIN
+-- Per-user durable conversations. No existing table is altered or backfilled:
+-- historical Agent tasks remain authoritative in frost_agent_tasks and are not
+-- rewritten into fictional chat turns.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS frost_chat_conversations (
+  id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  owner       VARCHAR(255) NOT NULL,
+  title       VARCHAR(120) NOT NULL,
+  mode        VARCHAR(20) NOT NULL DEFAULT 'direct',
+  provider    VARCHAR(80) NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT frost_chat_conversations_owner_key UNIQUE (id, owner),
+  CONSTRAINT frost_chat_conversations_mode_check CHECK (mode IN ('direct', 'agent'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_chat_conversations_owner
+  ON frost_chat_conversations(owner, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS frost_chat_messages (
+  id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  conversation_id  UUID NOT NULL,
+  owner             VARCHAR(255) NOT NULL,
+  role              VARCHAR(20) NOT NULL,
+  content           TEXT NOT NULL,
+  metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT frost_chat_messages_owner_fk
+    FOREIGN KEY (conversation_id, owner)
+    REFERENCES frost_chat_conversations(id, owner) ON DELETE CASCADE,
+  CONSTRAINT frost_chat_messages_role_check CHECK (role IN ('user', 'assistant')),
+  CONSTRAINT frost_chat_messages_content_check CHECK (char_length(content) BETWEEN 1 AND 20000)
+);
+
+CREATE INDEX IF NOT EXISTS idx_frost_chat_messages_conversation
+  ON frost_chat_messages(conversation_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_frost_chat_messages_owner
+  ON frost_chat_messages(owner, created_at DESC);
+-- <<< FROST CHAT HISTORY END
 
 -- ============================================================================
 -- >>> SHORT LINKS BEGIN

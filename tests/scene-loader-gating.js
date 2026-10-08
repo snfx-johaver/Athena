@@ -24,6 +24,8 @@ const path = require('path');
 
 const scenePath = path.join(__dirname, '..', 'public', 'js', 'scene.js');
 const src = fs.readFileSync(scenePath, 'utf8');
+const index = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+const style = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
 
 function test(name, fn) {
   try { fn(); console.log('  \u2713 ' + name); }
@@ -32,12 +34,52 @@ function test(name, fn) {
 
 console.log('scene-loader-gating');
 
+test('the first loader frame uses the blue SVG instead of an orange emoji', () => {
+  assert.match(
+    index,
+    /<img class="loader-fox" src="\/images\/favicon\.svg\?v=2"[^>]*>/,
+    'the loader must source the blue brand mark directly',
+  );
+  assert.doesNotMatch(
+    index,
+    /class="loader-fox"[^>]*>[^<]*🦊/,
+    'an orange emoji can paint before any animation filter is applied',
+  );
+  assert.match(
+    style,
+    /@keyframes foxPulse\s*\{[\s\S]*filter:\s*brightness\(1\)/,
+    'the blue SVG must retain its colour through the animation keyframes',
+  );
+  assert.doesNotMatch(
+    style,
+    /@keyframes foxPulse\s*\{\s*(?:0%, 100%|50%)[^}]*hue-rotate/,
+    'the SVG is already blue and must not be hue-rotated a second time',
+  );
+});
+
 test('the loader is no longer hidden on a bare timer', () => {
   assert.doesNotMatch(
     src,
     /setTimeout\(\(\)\s*=>\s*\{\s*hideLoader\(\);/,
     'hideLoader() must not be scheduled on a fixed timeout; that was the defect',
   );
+});
+
+test('adaptive quality reacts by elapsed time instead of waiting for 60 slow frames', () => {
+  assert.match(src, /const FPS_SAMPLE_MS = 1500;/,
+    'the FPS sampler needs a short, explicit wall-clock window');
+  assert.match(src, /if \(now - fpsLastTime < FPS_SAMPLE_MS\) return;/,
+    'quality adaptation must run after elapsed time even when frames barely arrive');
+  assert.doesNotMatch(src, /fpsCheckInterval < 60/,
+    'waiting for 60 frames can leave a 3 FPS page overloaded for 20 seconds');
+});
+
+test('low-power mode bypasses every full-screen post-processing pass', () => {
+  assert.match(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection && heavyEffectsEnabled;/);
+  assert.match(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette && heavyEffectsEnabled;/);
+  assert.match(src, /renderer\.shadowMap\.enabled = heavyEffectsEnabled;/);
+  assert.match(src, /if \(SCENE_CONFIG\.lowPowerMode\) renderer\.render\(scene, camera\);\s*else composer\.render\(\);/,
+    'low-power mode still pays for the post-processing composer');
 });
 
 test('model loading reports real readiness', () => {
@@ -79,6 +121,24 @@ test('the loader waits on the real assets', () => {
     'hideLoader must be called from the asset gate');
 });
 
+test('the loader reveal keeps the fox opaque over the animated background', () => {
+  assert.doesNotMatch(
+    src,
+    /fox\.group\.traverse\([^]*?material\.transparent\s*=\s*true/,
+    'making the fox transparent exposes the abstract background pattern through its fur',
+  );
+  assert.doesNotMatch(
+    src,
+    /fadeInMaterials|material\.opacity\s*=\s*entry\.baseOpacity\s*\*\s*eased/,
+    'the loader transition must reveal an already-opaque fox instead of alpha-fading its materials',
+  );
+  assert.match(
+    src,
+    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = true;\s*hideLoader\(\);/,
+    'the gated reveal must still enable the scene lighting and dismiss the loader',
+  );
+});
+
 test('the wait is bounded so the loader can never trap the user', () => {
   assert.match(src, /CRITICAL_ASSET_TIMEOUT_MS/, 'there must be a timeout constant');
   assert.match(src, /Promise\.race\(\[settled, timeout\]\)/,
@@ -114,6 +174,20 @@ test('reduced motion renders its one frame after the model arrives', () => {
 test('MODEL READY is reported when the model is ready', () => {
   assert.match(src, /fox\.ready\.then\(\(\)\s*=>\s*updateLoader\('MODEL READY'\)\)/,
     "'MODEL READY' must be tied to the load completing, not to construction");
+});
+
+test('the visual scene never creates or starts ambient audio', () => {
+  assert.doesNotMatch(src, /\bAmbientWind\b/,
+    'scene.js must not ship a separate wind/noise audio subsystem');
+  assert.doesNotMatch(src, /new\s+\(window\.AudioContext\s*\|\|\s*window\.webkitAudioContext\)/,
+    'scene.js must not create an AudioContext independently of the explicit audio controls');
+  assert.doesNotMatch(src, /createBufferSource\(\)|\.loop\s*=\s*true/,
+    'scene.js must not synthesize a looping noise source');
+});
+
+test('ordinary page interaction cannot unlock hidden scene audio', () => {
+  assert.doesNotMatch(src, /addEventListener\(['"](?:click|scroll|touchstart)['"][^]*?startWind/,
+    'clicking, scrolling, or touching the page must not start non-music audio');
 });
 
 test('the progress bar step count matches the steps actually reported', () => {

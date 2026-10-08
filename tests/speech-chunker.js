@@ -160,6 +160,34 @@ test('flush emits a trailing fragment with no terminator', () => {
   assert.deepStrictEqual(c.flush(), ['This answer was cut off mid']);
 });
 
+test('a final one-shot sentence stays below the provider ceiling', () => {
+  // Production received a 297-character final chunk after an 81-character
+  // first sentence. XTTS crossed into its optional spaCy splitter and returned
+  // HTTP 500 because spaCy is not installed in that image.
+  const text = 'The seven sub-agents mentioned in the operating contract are policy descriptions '
+    + 'rather than independently provisioned runtime entries, so this final model delta is '
+    + 'deliberately long enough to cross the configured speech chunk ceiling while still '
+    + 'containing ordinary clause boundaries that should remain audible when it ends.';
+  const actual = createSpeechChunker({ maxChars: 120 });
+  const chunks = [...actual.push(text), ...actual.flush()];
+  assert.ok(chunks.length > 1, `final tail was not bounded: ${JSON.stringify(chunks)}`);
+  assert.ok(chunks.every(chunk => chunk.length <= 120),
+    `a final chunk exceeded the provider ceiling: ${JSON.stringify(chunks.map(chunk => chunk.length))}`);
+  assert.strictEqual(
+    chunks.join(' ').replace(/\s+/g, ' ').trim(),
+    text.replace(/\s+/g, ' ').trim(),
+    'bounding the final tail lost or repeated text',
+  );
+});
+
+test('flush hard-cuts an oversized final token without losing text', () => {
+  const text = 'x'.repeat(297);
+  const c = createSpeechChunker({ maxChars: 120 });
+  const chunks = [...c.push(text), ...c.flush()];
+  assert.deepStrictEqual(chunks.map(chunk => chunk.length), [120, 120, 57]);
+  assert.strictEqual(chunks.join(''), text);
+});
+
 test('flush on an empty buffer emits nothing', () => {
   const c = createSpeechChunker();
   assert.deepStrictEqual(c.flush(), []);

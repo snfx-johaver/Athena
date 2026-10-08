@@ -41,6 +41,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { skipGlobalRateLimit } = require('../lib/globalRateLimitPolicy');
 const http = require('http');
 const express = require('express');
 const session = require('express-session');
@@ -222,6 +223,17 @@ eq(idxSession > -1, true, 'server.js still mounts the session middleware');
 eq(idxRedirect > idxTrustProxy, true, "the redirect is mounted after 'trust proxy' is set");
 eq(idxRedirect < idxSession, true, 'the redirect is mounted BEFORE the session middleware');
 eq(idxRedirect < idxLimiter, true, 'the redirect is mounted BEFORE the rate limiters');
+
+eq(skipGlobalRateLimit({ method: 'GET', path: '/' }), true,
+  'document navigation cannot be locked out by API traffic');
+eq(skipGlobalRateLimit({ method: 'GET', path: '/css/style.css' }), true,
+  'static assets do not consume the API budget');
+eq(skipGlobalRateLimit({ method: 'GET', path: '/api/frost/tasks' }), false,
+  'API reads remain globally rate limited');
+eq(skipGlobalRateLimit({ method: 'POST', path: '/api/ai/chat' }), false,
+  'API writes remain globally rate limited');
+eq(skipGlobalRateLimit({ method: 'GET', path: '/api/kometa/plex/poster' }), true,
+  'Plex posters remain delegated to their dedicated limiter');
 
 // --- SECURITY: the module must not be able to see request input at all when
 // building the destination. Comments are stripped here too, so that this scan

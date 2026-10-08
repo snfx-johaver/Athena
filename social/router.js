@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
-const { getPool, migrate, testConnection } = require('./db');
+const { getPool, migrate, testConnection, getOrCreateSocialUser } = require('./db');
 const { schedulePost, cancelPost, getQueueStats } = require('./queue');
 const sessionGuard = require('../lib/sessionGuard');
 const {
@@ -22,6 +22,13 @@ const {
   resolveRedisPort,
 } = require('../lib/redisDefaults');
 const embeddings = require('./embeddings');
+const {
+  DEFAULT_EMBEDDING_DIMENSIONS,
+  DEFAULT_EMBEDDING_MODEL,
+  applyEmbeddingUpdate,
+  createRebuildController,
+  deriveEmbeddingState,
+} = require('../lib/embeddingAdmin');
 const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
 const { countAtRiskSchedules, describeScheduleWarning } = require('../lib/socialTokenPreflight');
 const { describeTokenError } = require('../lib/oauthTokenError');
@@ -33,6 +40,30 @@ const formatter = require('../lib/linkedinFormatter');
 const { validateLinkedInUrl } = require('../lib/linkedInUrl');
 
 const router = express.Router();
+const embeddingRuntime = {
+  indexing: false,
+  lastError: '',
+  lastRunAt: null,
+  lastRun: null,
+  promise: null,
+};
+const embeddingRebuildController = createRebuildController({
+  runtime: embeddingRuntime,
+  rebuild(config, limit) {
+    return embeddings.rebuildSiteIndex(config, {
+      limit,
+      onError(source, err) {
+        console.warn(
+          `[Embeddings] Rebuild failed for ${source.sourceType}:${source.sourceId}:`,
+          err.message
+        );
+      },
+    });
+  },
+  logError(error) {
+    console.error('[Embeddings] Rebuild failed:', error.message);
+  },
+});
 
 // ---- Auth Middleware (applied to all routes in this router) ----
 // --- SECURITY: This is the same guard server.js applies at the /social mount,
@@ -47,21 +78,7 @@ router.use(sessionGuard.requireAuthOrRedirect);
 
 // ---- Helper: get or create social user from session ----
 async function getOrCreateUser(session) {
-  const db = getPool();
-  const username = session.username;
-
-  let result = await db.query(
-    `SELECT * FROM social_users WHERE session_username = $1`, [username]
-  );
-
-  if (result.rows.length === 0) {
-    result = await db.query(
-      `INSERT INTO social_users (session_username, display_name) VALUES ($1, $2) RETURNING *`,
-      [username, username]
-    );
-  }
-
-  return result.rows[0];
+  return getOrCreateSocialUser(session && session.username);
 }
 
 // ---- Helper: get provider instances from settings ----
@@ -109,7 +126,21 @@ function loadSocialSettings() {
     redis: { host: DEFAULT_REDIS_HOST, port: DEFAULT_REDIS_PORT },
     linkedin: { clientId: '', clientSecret: '', redirectUri: '' },
     instagram: { clientId: '', clientSecret: '', redirectUri: '' },
-    embeddings: { enabled: false, model: 'text-embedding-ada-002' },
+    embeddings: {
+      enabled: false,
+      model: DEFAULT_EMBEDDING_MODEL,
+      dimensions: DEFAULT_EMBEDDING_DIMENSIONS,
+    },
+  };
+}
+
+function embeddingConfig(settings = loadSocialSettings(), db) {
+  return {
+    db,
+    localaiUrl: process.env.LOCALAI_BASE_URL,
+    localaiKey: process.env.LOCALAI_API_KEY,
+    embeddingModel: settings.embeddings?.model,
+    embeddingDimensions: settings.embeddings?.dimensions,
   };
 }
 
@@ -191,6 +222,27 @@ function resolveBlogTitleAndContent(text, suppliedTitle) {
   if (!headline) return { title: parts.title, content: parts.content };
   if (headline === parts.title) return { title: headline, content: parts.content };
   return { title: headline, content: formatter.normalizeForLinkedIn(text) };
+}
+
+async function createBlogCrossPost(db, {
+  userId, text, title, mediaUrls, scheduledAt, linkedInUrl,
+}) {
+  const resolved = resolveBlogTitleAndContent(text, title);
+  const blogTitle = resolved.title.substring(0, 80) || 'Social Post';
+  const excerpt = formatter.deriveExcerpt(resolved.content);
+  const slug = blogTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90)
+    + '-' + Date.now().toString(36);
+  const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
+  const result = await db.query(
+    `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, linkedin_url, metadata, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+             jsonb_set($9::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())
+     RETURNING id`,
+    [userId, blogTitle, slug, excerpt, resolved.content, !scheduledAt, scheduledAt ? null : new Date(),
+      linkedInUrl, JSON.stringify(image ? { image } : {})]
+  );
+  if (!result.rows.length) throw new Error('Blog cross-post was not created');
+  return result.rows[0].id;
 }
 
 function mapBlogPostRow(row) {
@@ -563,7 +615,8 @@ router.get('/api/accounts', async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Social] Failed to load accounts:', err.message);
+    res.status(500).json({ error: 'Accounts are temporarily unavailable' });
   }
 });
 
@@ -577,7 +630,8 @@ router.delete('/api/accounts/:id', async (req, res) => {
     );
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Social] Failed to disconnect account:', err.message);
+    res.status(500).json({ error: 'The account could not be disconnected' });
   }
 });
 
@@ -603,7 +657,8 @@ router.get('/api/posts', async (req, res) => {
     const result = await db.query(sql, params);
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Social] Failed to load posts:', err.message);
+    res.status(500).json({ error: 'Posts are temporarily unavailable' });
   }
 });
 
@@ -722,27 +777,14 @@ router.post('/api/posts', async (req, res) => {
     // row a blog-only post produces, and the artefact the author asked for, so
     // it is the better of the two failures.
     if (shouldBlog) {
-      try {
-        const resolved = resolveBlogTitleAndContent(normalized.text, composedTitle);
-        const title = resolved.title.substring(0, 80) || 'Social Post';
-        const content = resolved.content;
-        const excerpt = formatter.deriveExcerpt(content);
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 90) + '-' + Date.now().toString(36);
-        // The picture is the same one the social post carries, so the blog and
-        // LinkedIn versions stay structurally identical.
-        const image = Array.isArray(mediaUrls) && mediaUrls.length ? String(mediaUrls[0]) : '';
-        const blogResult = await db.query(
-          `INSERT INTO blog_posts (user_id, title, slug, excerpt, content, published, published_at, linkedin_url, metadata, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                   jsonb_set($9::jsonb, '{position}', to_jsonb(${postOrder.MIN_POSITION_SQL}), true), NOW(), NOW())
-           RETURNING id`,
-          [user.id, title, slug, excerpt, content, !scheduledAt, scheduledAt ? null : new Date(), blogLinkedInUrl,
-            JSON.stringify(image ? { image } : {})]
-        );
-        if (blogResult.rows.length) blogPostId = blogResult.rows[0].id;
-      } catch (blogErr) {
-        console.error('[Social] Blog cross-post error:', blogErr.message);
-      }
+      blogPostId = await createBlogCrossPost(db, {
+        userId: user.id,
+        text: normalized.text,
+        title: composedTitle,
+        mediaUrls,
+        scheduledAt,
+        linkedInUrl: blogLinkedInUrl,
+      });
     }
 
     var post = null;
@@ -784,7 +826,9 @@ router.put('/api/posts/:id', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
-    const { content, htmlContent, platforms, scheduledAt, mediaUrls, title, linkedInUrl } = req.body;
+    const {
+      content, htmlContent, platforms, scheduledAt, mediaUrls, postToBlog, title, linkedInUrl,
+    } = req.body;
 
     const existing = await db.query(
       `SELECT * FROM social_posts WHERE id = $1 AND user_id = $2`, [req.params.id, user.id]
@@ -821,8 +865,18 @@ router.put('/api/posts/:id', async (req, res) => {
       title: normalizeBlogTitle(title),
       linkedInUrl: validateLinkedInUrl(linkedInUrl),
     };
-    const existingBlogPostId = validateBlogPostId(post.metadata && post.metadata.blogPostId);
-    if (existingBlogPostId) metadata.blogPostId = existingBlogPostId;
+    let blogPostId = validateBlogPostId(post.metadata && post.metadata.blogPostId);
+    if (postToBlog && !blogPostId) {
+      blogPostId = await createBlogCrossPost(db, {
+        userId: user.id,
+        text: normalized.text,
+        title: metadata.title,
+        mediaUrls: mediaUrls || post.media_urls,
+        scheduledAt,
+        linkedInUrl: metadata.linkedInUrl,
+      });
+    }
+    if (blogPostId) metadata.blogPostId = blogPostId;
     const result = await db.query(
       `UPDATE social_posts
        SET content = $1,
@@ -1103,10 +1157,11 @@ router.post('/api/blog', async (req, res) => {
     const settings = loadSocialSettings();
     if (settings.embeddings?.enabled && safeContent) {
       try {
-        await embeddings.embedBlogPost(post.id, safeTitle, safeContent, {
-          localaiUrl: process.env.LOCALAI_BASE_URL,
-          localaiKey: process.env.LOCALAI_API_KEY,
-          embeddingModel: settings.embeddings.model,
+        await embeddings.embedBlogPost(post.id, safeTitle, safeContent, embeddingConfig(settings, db), {
+          slug: post.slug,
+          published: post.published,
+          ownerUsername: req.session.username,
+          updatedAt: post.updated_at,
         });
       } catch (embErr) {
         console.warn('[Social] Embedding generation failed:', embErr.message);
@@ -1141,16 +1196,20 @@ router.put('/api/blog/:id', async (req, res) => {
 
     // Update embedding
     const settings = loadSocialSettings();
-    if (settings.embeddings?.enabled && safeContent) {
+    if (settings.embeddings?.enabled && result.rows[0].content) {
       try {
-        await embeddings.embedBlogPost(req.params.id, safeTitle || result.rows[0].title, safeContent, {
-          localaiUrl: process.env.LOCALAI_BASE_URL,
-          localaiKey: process.env.LOCALAI_API_KEY,
-          embeddingModel: settings.embeddings.model,
+        const post = result.rows[0];
+        await embeddings.embedBlogPost(req.params.id, post.title, post.content, embeddingConfig(settings, db), {
+          slug: post.slug,
+          published: post.published,
+          ownerUsername: req.session.username,
+          updatedAt: post.updated_at,
         });
       } catch (embErr) {
         console.warn('[Social] Embedding update failed:', embErr.message);
       }
+    } else if (!settings.embeddings?.enabled) {
+      await embeddings.deleteEmbeddings('blog_post', req.params.id, { db });
     }
 
     res.json(result.rows[0]);
@@ -1162,7 +1221,7 @@ router.put('/api/blog/:id', async (req, res) => {
 router.delete('/api/blog/:id', async (req, res) => {
   try {
     const db = getPool();
-    await embeddings.deleteEmbeddings('blog_post', req.params.id);
+    await embeddings.deleteEmbeddings('blog_post', req.params.id, { db });
     await db.query(`DELETE FROM blog_posts WHERE id = $1`, [req.params.id]);
     res.json({ success: true });
   } catch (err) {
@@ -1184,11 +1243,12 @@ router.post('/api/search', async (req, res) => {
       return res.status(400).json({ error: 'Embeddings not enabled' });
     }
 
-    const results = await embeddings.search(query, {
-      localaiUrl: process.env.LOCALAI_BASE_URL,
-      localaiKey: process.env.LOCALAI_API_KEY,
-      embeddingModel: settings.embeddings.model,
-    }, { sourceType, limit });
+    const results = await embeddings.search(query, embeddingConfig(settings), {
+      sourceType,
+      limit,
+      username: req.session.username,
+      isAdmin: true,
+    });
 
     res.json(results);
   } catch (err) {
@@ -1202,9 +1262,23 @@ router.post('/api/search', async (req, res) => {
 router.get('/api/status', async (req, res) => {
   const status = {
     postgres: false, redis: false, redisError: '', redisConfig: null,
-    tables: false, counts: {},
+    tables: false, counts: {}, countsError: false,
     linkedin: summariseOAuthAccount(null),
     linkedinScheduledAtRisk: null,
+    embeddings: {
+      state: 'disabled',
+      enabled: false,
+      indexedSources: 0,
+      totalSources: 0,
+      indexedChunks: 0,
+      legacyRows: 0,
+      sourceCounts: {},
+      model: '',
+      dimensions: 0,
+      lastError: embeddingRuntime.lastError,
+      lastRunAt: embeddingRuntime.lastRunAt,
+      lastRun: embeddingRuntime.lastRun,
+    },
   };
   try {
     const db = getPool();
@@ -1226,7 +1300,10 @@ router.get('/api/status', async (req, res) => {
           posts: parseInt(posts.rows[0].count, 10),
           accounts: parseInt(accounts.rows[0].count, 10),
         };
-      } catch {}
+      } catch (err) {
+        status.countsError = true;
+        console.error('[Social] Failed to load status counts:', err.message);
+      }
 
       // LinkedIn OAuth, for the badge in the admin Database panel.
       //
@@ -1283,6 +1360,28 @@ router.get('/api/status', async (req, res) => {
           );
         } catch {}
       } catch {}
+
+      const settings = loadSocialSettings();
+      status.embeddings.enabled = settings.embeddings?.enabled === true;
+      status.embeddings.model = String(settings.embeddings?.model || DEFAULT_EMBEDDING_MODEL);
+      status.embeddings.dimensions = Number.parseInt(
+        settings.embeddings?.dimensions,
+        10
+      ) || DEFAULT_EMBEDDING_DIMENSIONS;
+      if (status.embeddings.enabled) {
+        try {
+          const embeddingStatus = await embeddings.getStatus(embeddingConfig(settings, db));
+          Object.assign(status.embeddings, embeddingStatus);
+        } catch (err) {
+          status.embeddings.lastError = err.message || 'Embedding status unavailable';
+        }
+      }
+      status.embeddings.state = deriveEmbeddingState({
+        enabled: status.embeddings.enabled,
+        indexing: embeddingRuntime.indexing,
+        lastError: status.embeddings.lastError,
+        status: status.embeddings,
+      });
     }
   } catch {}
   // Redis check from persisted social settings
@@ -1315,10 +1414,11 @@ router.get('/api/admin/settings', (req, res) => {
   res.json(masked);
 });
 
-router.put('/api/admin/settings', (req, res) => {
+router.put('/api/admin/settings', async (req, res) => {
   try {
     const current = loadSocialSettings();
     const update = req.body;
+    let embeddingsRebuildStarted = false;
 
     // Merge settings, preserving masked passwords
     if (update.postgres) {
@@ -1337,14 +1437,45 @@ router.put('/api/admin/settings', (req, res) => {
       current.instagram = { ...current.instagram, ...update.instagram };
     }
     if (update.embeddings !== undefined) {
-      current.embeddings = { ...current.embeddings, ...update.embeddings };
+      const result = await applyEmbeddingUpdate({
+        current: current.embeddings,
+        update: update.embeddings,
+        runtime: embeddingRuntime,
+        probe(next, text) {
+          return embeddings.generateEmbedding(text, embeddingConfig({ embeddings: next }));
+        },
+        persist(next) {
+          current.embeddings = next;
+          saveSocialSettings(current);
+        },
+        startRebuild(next) {
+          embeddingRebuildController.start(embeddingConfig({ embeddings: next }), 100);
+        },
+      });
+      embeddingsRebuildStarted = result.rebuildStarted;
+    } else {
+      saveSocialSettings(current);
     }
 
-    saveSocialSettings(current);
-    res.json({ success: true });
+    res.json({
+      success: true,
+      embeddingsRebuildStarted,
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
+});
+
+router.post('/api/admin/embeddings/rebuild', (req, res) => {
+  const settings = loadSocialSettings();
+  if (!settings.embeddings?.enabled) {
+    return res.status(409).json({ error: 'Enable embeddings before rebuilding' });
+  }
+  const limit = Math.min(Number.parseInt(req.body?.limit, 10) || 500, 500);
+  if (!embeddingRebuildController.start(embeddingConfig(settings), limit)) {
+    return res.status(409).json({ error: 'Embedding rebuild already in progress' });
+  }
+  return res.status(202).json({ started: true });
 });
 
 router.post('/api/admin/test-db', async (req, res) => {
@@ -1395,4 +1526,5 @@ module.exports = {
   // fallback -- is the whole point of the shared blog fields, and asserting it
   // through HTTP would need a live Postgres the unit suite does not have.
   resolveBlogTitleAndContent,
+  createBlogCrossPost,
 };

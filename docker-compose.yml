@@ -28,8 +28,9 @@
 # belong in .env. tests/compose-db-endpoint.js fails the build if a database
 # endpoint reappears here.
 #
-# Three more values follow that same rule and are supplied by .env: BIND_ADDR,
-# KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR. A bind address and a host path are
+# Four more values follow that same rule and are supplied by .env: BIND_ADDR,
+# KOMETA_CONFIG_FILE, KOMETA_WORKIT_DIR and KOMETA_LOGS_DIR. A bind address and
+# a host path are
 # endpoints in exactly the sense PG_HOST was -- which interface a machine
 # listens on, and where a directory lives on its disk, are properties of that
 # machine and of nothing else. They differ only in how they fail.
@@ -53,12 +54,8 @@
 #                    error names a stray colon rather than the variable.
 #   any stand-in     Docker CREATES a missing host side rather than refusing.
 #                    For the logs directory that quietly yields an empty dir;
-#                    for the people file -- which must be a FILE -- it yields a
-#                    DIRECTORY where the app expects YAML, and readFile then
-#                    fails EISDIR instead of ENOENT. server.js treats ENOENT as
-#                    "not configured on this host" and renders a calm empty
-#                    state; EISDIR falls through to a 500. So a stand-in path
-#                    would MANUFACTURE the one failure the app already handles.
+#                    for config.yml -- which must be a FILE -- it yields a
+#                    DIRECTORY where the app expects YAML.
 #
 # There is therefore nothing good to default to, and ${VAR:?} stops
 # `docker compose config` before anything is created, naming the variable that
@@ -139,11 +136,16 @@ services:
       # resets the ownership above: re-apply the chown after a deploy, or keep
       # the path out of the extraction.
       - ./public/uploads:/app/public/uploads
-      # Kometa: exactly one writable file -- the people YAML the Kometa page edits.
-      # The rest of Kometa's config stays out of reach on purpose. Backups are
-      # written to /app/data/kometa-backups (inside ./data), not beside the source,
-      # so the app never needs write access to the workit/ directory itself.
-      - "${KOMETA_WORKIT_FILE:?required -- host path to MovieDefaultCollection-People.yml. No default is safe here; see the header.}:/app/kometa/workit/MovieDefaultCollection-People.yml:rw"
+      # Kometa definitions are mounted as one writable directory because an
+      # atomic rename cannot replace an individual bind-mounted file on Linux.
+      # The web process still resolves writes exclusively through the checked-in
+      # nine-file manifest, rejects symlinks/escapes, and never accepts a path
+      # from the browser.
+      - "${KOMETA_WORKIT_DIR:?required -- host path to Kometa's workit directory. No default is safe here; see the header.}:/app/kometa/workit:rw"
+      - "${KOMETA_CONFIG_FILE:?required -- host path to Kometa's config.yml. No default is safe here; see the header.}:/app/kometa/config.yml:ro"
+      # Dedicated writable poster directory. The web process can replace only
+      # existing direct-child PNG files after decode, dimension, and hash checks.
+      - "${KOMETA_SEPARATOR_DIR:?required -- host path to Kometa's _posters-separator directory.}:/app/kometa/separator-posters:rw"
       # Run logs are read-only: the page only ever displays them.
       - "${KOMETA_LOGS_DIR:?required -- host path to Kometa's logs directory. No default is safe here; see the header.}:/app/kometa/logs:ro"
 
@@ -154,15 +156,24 @@ services:
       - NODE_ENV=production
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      # Private compose-network endpoint. The browser worker has no host port
+      # and authenticates with a dedicated BROWSER_WORKER_TOKEN.
+      - BROWSER_WORKER_URL=http://browser-worker:3210
+      - UNRAID_METRICS_URL=http://unraid-metrics:3211/metrics
+      - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
       # The mount TARGET from the volumes: block above, not a host path. .env
       # carries KOMETA_LOGS_DIR as the HOST directory for that mount, and .env
       # is also the env_file, so without this line the container would be told
-      # its logs live at a path that exists only on the NAS. Pinning it here is
+      # its logs live at a path that exists only on the NAS. The workit
+      # inventory has the same host/container split. Pinning both here is
       # the same "topology belongs in this file" rule as REDIS_HOST: the value
       # is declared by this file's own volumes: block and is correct in every
-      # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such line
-      # -- server.js already defaults them to the targets used above.
+      # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such
+      # topology override; their container paths are stable.
       - KOMETA_LOGS_DIR=/app/kometa/logs
+      - KOMETA_WORKIT_DIR=/app/kometa/workit
+      - KOMETA_CONFIG_FILE=/app/kometa/config.yml
+      - KOMETA_SEPARATOR_DIR=/app/kometa/separator-posters
       # The shared job-queue directory, again a mount TARGET from the volumes:
       # block above rather than a host path. The web process writes fixed-kind
       # job records here; the kometa-runner sidecar below consumes them.
@@ -170,6 +181,8 @@ services:
 
     depends_on:
       redis:
+        condition: service_healthy
+      unraid-metrics:
         condition: service_healthy
 
     healthcheck:
@@ -297,6 +310,116 @@ services:
     labels:
       net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
 
+  # Read-only host telemetry for the Infrastructure widget. The service exposes
+  # no host port and receives no application, database, MCP, or Docker secrets.
+  unraid-metrics:
+    build: ./unraid-metrics
+    container_name: snfx-unraid-metrics
+    restart: unless-stopped
+    runtime: nvidia
+    environment:
+      - NODE_ENV=production
+      - PORT=3211
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=utility
+      - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
+      - UNRAID_DISKS_FILE=/run/unraid/disks.ini
+    volumes:
+      - /var/local/emhttp/disks.ini:/run/unraid/disks.ini:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    pids_limit: 64
+    mem_limit: 128m
+    mem_reservation: 32m
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3211/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+  # The only component with Docker access. The web process communicates by
+  # writing fixed-kind job records to the shared state directory; it never sees
+  # the socket and never accepts command strings or arguments from a browser.
+  kometa-runner:
+    build: ./apps/kometa-runner
+    container_name: snfx-kometa-runner
+    restart: unless-stopped
+    environment:
+      - KOMETA_JOB_DIR=/state
+      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-kometa}
+      - KOMETA_LIBRARIES=${KOMETA_LIBRARIES:-HN-Movies}
+      - KOMETA_JOB_TIMEOUT_MS=${KOMETA_JOB_TIMEOUT_MS:-21600000}
+    volumes:
+      - kometa-runner-state:/state
+      - /var/run/docker.sock:/var/run/docker.sock
+    stop_grace_period: 30s
+    pids_limit: 64
+    mem_limit: 128m
+    mem_reservation: 32m
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
+
+  # Isolated browser runtime. It is deliberately not a general-purpose agent:
+  # no Docker socket, no host mounts, no MCP/Home Assistant credentials and no
+  # published port. snfx-online owns authentication and task identity; this
+  # worker only receives one bounded browser job at a time over the private
+  # compose network.
+  browser-worker:
+    build: ./browser-worker
+    container_name: snfx-browser-worker
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3210
+      - BROWSER_WORKER_TOKEN=${BROWSER_WORKER_TOKEN:?required -- generate a dedicated random token for the private browser worker}
+      - BROWSER_LLM_BASE_URL=${LOCALAI_BASE_URL:?required -- browser tasks use the existing local AI endpoint}
+      - BROWSER_LLM_API_KEY=${LOCALAI_API_KEY:-}
+      - BROWSER_LLM_MODEL=${BROWSER_LLM_MODEL:-qwen3.6:27b}
+      - BROWSER_MAX_STEPS=${BROWSER_MAX_STEPS:-30}
+      - BROWSER_MAX_ACTIVE_JOBS=${BROWSER_MAX_ACTIVE_JOBS:-2}
+      - BROWSER_TASK_DEADLINE_MS=${BROWSER_TASK_DEADLINE_MS:-600000}
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/pwuser/.cache:size=64m,mode=0700,uid=1000,gid=1000
+    shm_size: 1gb
+    pids_limit: 256
+    mem_limit: 2g
+    mem_reservation: 512m
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      # Required only while the root entrypoint removes the entire capability
+      # bounding set before exec'ing the unprivileged Node process.
+      - SETPCAP
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
+
   # Intentionally NOT host-published. Redis runs with no password, so any
   # ports: mapping here exposes the entire keyspace to the LAN unauthenticated
   # -- DBSIZE and the full keyspace were readable from the LAN interface while
@@ -356,38 +479,6 @@ services:
     # Unraid resolves an icon per container: dropping it here would leave
     # snfx-redis on the placeholder while snfx-online looked correct, which is
     # the kind of half-applied change that reads as "done" at a glance.
-    labels:
-      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
-
-  # The only component with Docker access. The web process communicates by
-  # writing fixed-kind job records to the shared state directory; it never sees
-  # the socket and never accepts command strings or arguments from a browser.
-  kometa-runner:
-    build: ./apps/kometa-runner
-    container_name: snfx-kometa-runner
-    restart: unless-stopped
-    environment:
-      - KOMETA_JOB_DIR=/state
-      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-kometa}
-      - KOMETA_LIBRARIES=${KOMETA_LIBRARIES:-HN-Movies}
-      - KOMETA_JOB_TIMEOUT_MS=${KOMETA_JOB_TIMEOUT_MS:-21600000}
-    volumes:
-      - kometa-runner-state:/state
-      - /var/run/docker.sock:/var/run/docker.sock
-    stop_grace_period: 30s
-    pids_limit: 64
-    mem_limit: 128m
-    mem_reservation: 32m
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    tmpfs:
-      - /tmp
-    logging:
-      driver: json-file
-      options:
-        max-size: "5m"
-        max-file: "2"
     labels:
       net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
 

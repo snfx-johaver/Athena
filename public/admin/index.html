@@ -7,6 +7,8 @@
     (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0a0a12" />
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
   <title>My Space — SNFX Admin</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -14,11 +16,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
   <!-- SNFX Design System -->
-  <link rel="stylesheet" href="/ui/styles/tokens.css?v=1" />
-  <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
+  <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
+  <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=22" />
+  <link rel="stylesheet" href="/css/admin.css?v=38" />
+  <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=3" />
+  <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
 </head>
 <body>
   <!-- WebGL 3D Scene (same as main site) -->
@@ -61,63 +66,182 @@
 
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
+    <header class="admin-topbar snfx-nav-shell">
+      <button type="button" class="admin-topbar-brand snfx-nav-brand" id="admin-brand-menu-button" aria-label="Open SNFX account menu" aria-expanded="false" aria-controls="admin-brand-menu">
+        <img class="admin-brand-mark snfx-nav-brand-mark" src="/images/favicon.svg?v=2" width="24" height="24" alt="" />
+        <span class="snfx-nav-brand-text">SNFX</span>
+      </button>
+      <div class="admin-brand-menu hidden" id="admin-brand-menu">
+        <div class="admin-brand-menu-status">Signed in as <strong>admin</strong></div>
+        <a href="/" class="admin-brand-menu-item"><span aria-hidden="true">↗</span> View Site</a>
+        <button type="button" class="admin-brand-menu-item admin-brand-menu-logout" id="logout-btn"><span aria-hidden="true">🚪</span> Logout</button>
+      </div>
+      <nav class="admin-topnav snfx-nav-links" aria-label="Admin sections">
+        <a href="#dashboard" class="admin-primary-link active" data-admin-group="overview" data-default-panel="dashboard">Overview</a>
+        <a href="#content" class="admin-primary-link" data-admin-group="content" data-default-panel="content">Content</a>
+        <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command">Frost</a>
+        <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Connections</a>
+        <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
+        <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
+      </nav>
+      <div class="nav-controls admin-nav-controls snfx-nav-controls">
+        <button id="jellyToggle" class="jelly-toggle" aria-label="Toggle jellyfish" title="Toggle jellyfish">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
+          </svg>
+        </button>
+        <button id="bubbleToggle" class="bubble-toggle" aria-label="Toggle bubbles" title="Toggle bubbles">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="12" cy="8" r="5"/>
+            <circle cx="6" cy="17" r="3"/>
+            <circle cx="17" cy="15" r="2.5"/>
+          </svg>
+        </button>
+        <button id="snowToggle" class="snow-toggle" aria-label="Toggle snowflakes" title="Toggle snowflakes">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
+            <path d="M12 5l-1.5 1.5M12 5l1.5 1.5M12 19l-1.5-1.5M12 19l1.5-1.5M5 12l1.5-1.5M5 12l1.5 1.5M19 12l-1.5-1.5M19 12l1.5 1.5"/>
+          </svg>
+        </button>
+        <button id="themeToggle" class="theme-toggle" aria-label="Toggle theme" title="Theme: dark">
+          <svg data-icon="moon" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+          </svg>
+          <svg data-icon="sun" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <svg data-icon="auto" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 3v18" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M12 3a9 9 0 010 18" fill="currentColor" opacity="0.3"/>
+          </svg>
+        </button>
+        <div class="music-wrapper admin-music-wrapper">
+          <div id="songSelector" class="song-selector">
+            <div class="song-selector-header">Now Playing</div>
+            <div id="songList" class="song-list"></div>
+          </div>
+          <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
+            <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="5,3 19,12 5,21"/>
+            </svg>
+            <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="6" y="4" width="4" height="16"/>
+              <rect x="14" y="4" width="4" height="16"/>
+            </svg>
+            <span class="music-bars">
+              <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+      <div class="admin-topbar-context">
+        <span id="admin-current-panel">Dashboard</span>
+      </div>
+    </header>
+    <nav class="admin-section-tabs" aria-label="Current admin section">
+      <div class="admin-section-tablist" data-admin-tabs="content" hidden>
+        <a href="#content" class="sidebar-link" data-panel="content">Site Content</a>
+        <a href="#blog" class="sidebar-link" data-panel="blog">Blog Posts</a>
+        <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks">Short Links</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
+        <a href="#command" class="sidebar-link" data-panel="command">Frost</a>
+        <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
+        <a href="#models3d" class="sidebar-link" data-panel="models3d">3D Models</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
+        <a href="#integrations" class="sidebar-link" data-panel="integrations">Integrations</a>
+        <a href="#database" class="sidebar-link" data-panel="database">Database &amp; Services</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="operations" hidden>
+        <a href="#logs" class="sidebar-link" data-panel="logs">Logs</a>
+        <a href="#audit" class="sidebar-link" data-panel="audit">Audit Trail</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
+        <a href="#users" class="sidebar-link" data-panel="users">Users</a>
+        <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
+      </div>
+    </nav>
+
     <!-- Mobile hamburger -->
-    <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Toggle menu" aria-expanded="false">
+    <button id="admin-menu-toggle" class="admin-menu-toggle" aria-label="Open admin navigation" aria-expanded="false" aria-controls="admin-sidebar">
       <span></span><span></span><span></span>
     </button>
     <!-- Mobile menu backdrop -->
-    <div id="admin-menu-backdrop" class="admin-menu-backdrop"></div>
+    <div id="admin-menu-backdrop" class="admin-menu-backdrop" aria-hidden="true"></div>
     <!-- Sidebar -->
     <aside class="sidebar" id="admin-sidebar" role="navigation" aria-label="Admin navigation">
       <div class="sidebar-logo">
         <span class="fox-emoji">🦊</span> SNFX
       </div>
-      <nav class="sidebar-nav">
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Overview</div>
         <a href="#" class="sidebar-link active" data-panel="dashboard">
-          <span class="icon">🏠</span> Dashboard
+          <span class="icon" aria-hidden="true">🏠</span> Dashboard
         </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Content</div>
         <a href="#" class="sidebar-link" data-panel="content">
-          <span class="icon">📝</span> Site Content
+          <span class="icon" aria-hidden="true">📝</span> Site Content
         </a>
         <a href="#" class="sidebar-link" data-panel="blog">
-          <span class="icon">📰</span> Blog Posts
-        </a>
-        <a href="#" class="sidebar-link" data-panel="command">
-          <span class="icon">❄️</span> Command
+          <span class="icon" aria-hidden="true">📰</span> Blog Posts
         </a>
         <a href="#" class="sidebar-link" data-panel="shortlinks">
-          <span class="icon">🔗</span> Short Links
+          <span class="icon" aria-hidden="true">🔗</span> Short Links
         </a>
-        <a href="#" class="sidebar-link" data-panel="integrations">
-          <span class="icon">🔌</span> Integrations
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Frost</div>
+        <a href="#" class="sidebar-link" data-panel="command">
+          <span class="icon" aria-hidden="true">❄️</span> Frost
         </a>
-        <a href="#" class="sidebar-link" data-panel="database">
-          <span class="icon">🗄️</span> Database
-        </a>
-        <a href="#" class="sidebar-link" data-panel="logs">
-          <span class="icon">📋</span> Logs
-        </a>
-        <a href="#" class="sidebar-link" data-panel="audit">
-          <span class="icon">🔍</span> Audit Trail
-        </a>
-        <a href="#" class="sidebar-link" data-panel="users">
-          <span class="icon">👥</span> Users
+        <a href="#" class="sidebar-link" data-panel="widgets">
+          <span class="icon" aria-hidden="true">🧩</span> Widgets
         </a>
         <a href="#" class="sidebar-link" data-panel="models3d">
-          <span class="icon fox-emoji">🦊</span> 3D Models
+          <span class="icon fox-emoji" aria-hidden="true">🦊</span> 3D Models
+        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Connections</div>
+        <a href="#" class="sidebar-link" data-panel="integrations">
+          <span class="icon" aria-hidden="true">🔌</span> Integrations
+        </a>
+        <a href="#" class="sidebar-link" data-panel="database">
+          <span class="icon" aria-hidden="true">🗄️</span> Database &amp; Services
+        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Operations</div>
+        <a href="#" class="sidebar-link" data-panel="logs">
+          <span class="icon" aria-hidden="true">📋</span> Logs
+        </a>
+        <a href="#" class="sidebar-link" data-panel="audit">
+          <span class="icon" aria-hidden="true">🔍</span> Audit Trail
+        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Administration</div>
+        <a href="#" class="sidebar-link" data-panel="users">
+          <span class="icon" aria-hidden="true">👥</span> Users
         </a>
         <a href="#" class="sidebar-link" data-panel="settings">
-          <span class="icon">⚙️</span> Settings
+          <span class="icon" aria-hidden="true">⚙️</span> Settings
         </a>
+        </div>
       </nav>
-      <div class="sidebar-footer">
-        <a href="/" class="sidebar-link"><span class="icon">🌐</span> View Site</a>
-        <button id="logout-btn" class="sidebar-link"><span class="icon">🚪</span> Logout</button>
-      </div>
     </aside>
 
     <!-- Main Content Area -->
-    <main class="admin-main">
+    <main class="admin-main" id="admin-main">
       <!-- Dashboard Panel -->
       <div class="panel active" id="panel-dashboard">
         <!-- Animated mesh background -->
@@ -130,10 +254,10 @@
             <p class="dash-hero-sub" id="dash-subtitle">Here's your site at a glance.</p>
           </div>
           <div class="dash-hero-right">
-            <div class="dash-server-badge" id="dash-server-badge">
-              <span class="dash-dot pulse"></span>
-              <span>Online</span>
-              <span class="dash-uptime" id="dash-uptime"></span>
+            <div class="dash-server-badge" id="dash-server-badge" data-state="checking">
+              <span class="dash-dot" data-status-state="unknown" id="dash-server-dot" role="img" aria-label="App process status unknown"></span>
+              <span id="dash-server-status">Checking</span>
+              <span class="dash-uptime" id="dash-uptime">Waiting for data</span>
             </div>
           </div>
         </div>
@@ -146,8 +270,8 @@
           <button class="dash-quick-btn" data-goto="content">
             <span>📝</span> Edit Content
           </button>
-          <button class="dash-quick-btn" data-goto="infra">
-            <span>🖥️</span> Systems
+          <button class="dash-quick-btn" data-goto="integrations" data-integration-group="tools">
+            <span>🏗️</span> Grid probes
           </button>
           <button class="dash-quick-btn" data-goto="settings">
             <span>⚙️</span> Settings
@@ -160,9 +284,8 @@
         <!-- Glass stat cards -->
         <div class="dash-stats-grid">
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-posts" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-accent">
-              <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-posts"/></svg>
+            <div class="dash-stat-glyph ring-accent" aria-hidden="true">
+              <span>#</span>
             </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-posts">0</span>
@@ -170,8 +293,7 @@
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-published" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-green">
+            <div class="dash-stat-ring ring-green" role="img" aria-label="Published share of all posts">
               <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-published"/></svg>
             </div>
             <div class="dash-stat-info">
@@ -180,8 +302,7 @@
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-drafts" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-amber">
+            <div class="dash-stat-ring ring-amber" role="img" aria-label="Draft share of all posts">
               <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-drafts"/></svg>
             </div>
             <div class="dash-stat-info">
@@ -190,13 +311,12 @@
             </div>
           </div>
           <div class="dash-stat-card glass-card" data-tilt>
-            <canvas class="dash-stat-spark" id="spark-pages" width="80" height="36"></canvas>
-            <div class="dash-stat-ring ring-blue">
+            <div class="dash-stat-ring ring-blue" role="img" aria-label="Visible share of all pages">
               <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="dash-ring-bg"/><circle cx="20" cy="20" r="17" class="dash-ring-fill" id="ring-pages"/></svg>
             </div>
             <div class="dash-stat-info">
               <span class="dash-stat-number counter" data-target="0" id="ds-pages">0</span>
-              <span class="dash-stat-label">Pages</span>
+              <span class="dash-stat-label">Visible Pages</span>
             </div>
           </div>
         </div>
@@ -224,11 +344,11 @@
                   <span>RSS Memory</span>
                   <span class="dash-bar-value" id="bar-rss-label">0 MB</span>
                 </div>
-                <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-alt" id="bar-rss"></div></div>
+                <div class="dash-bar-note">Current process resident set; no memory limit reported.</div>
               </div>
               <div class="dash-bar-item">
                 <div class="dash-bar-header">
-                  <span>Infrastructure</span>
+                  <span>Configured links</span>
                   <span class="dash-bar-value" id="bar-infra-label">0 / 6</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-green" id="bar-infra"></div></div>
@@ -238,7 +358,7 @@
               <div class="dash-info-chip"><span class="dash-info-key">Node</span><span id="ds-node" class="dash-info-val"></span></div>
               <div class="dash-info-chip"><span class="dash-info-key">Platform</span><span id="ds-platform" class="dash-info-val"></span></div>
               <div class="dash-info-chip"><span class="dash-info-key">Arch</span><span id="ds-arch" class="dash-info-val"></span></div>
-              <div class="dash-info-chip"><span class="dash-info-key">Systems</span><span id="ds-infra" class="dash-info-val">0</span></div>
+              <div class="dash-info-chip"><span class="dash-info-key">Configured links</span><span id="ds-infra" class="dash-info-val">0</span></div>
             </div>
           </div>
         </div>
@@ -260,7 +380,7 @@
                   <span class="dash-db-name">PostgreSQL</span>
                   <span class="dash-db-state" id="dash-db-pg">Checking...</span>
                 </div>
-                <span class="dash-db-dot" id="dash-db-pg-dot"></span>
+                <span class="dash-db-dot" id="dash-db-pg-dot" data-status-state="unknown" role="img" aria-label="PostgreSQL status unknown"></span>
               </div>
               <div class="dash-db-item">
                 <span class="dash-db-icon">🔴</span>
@@ -268,20 +388,20 @@
                   <span class="dash-db-name">Redis</span>
                   <span class="dash-db-state" id="dash-db-redis">Checking...</span>
                 </div>
-                <span class="dash-db-dot" id="dash-db-redis-dot"></span>
+                <span class="dash-db-dot" id="dash-db-redis-dot" data-status-state="unknown" role="img" aria-label="Redis status unknown"></span>
               </div>
               <div class="dash-db-item">
                 <span class="dash-db-icon">📊</span>
                 <div class="dash-db-info">
                   <span class="dash-db-name">Social Posts</span>
-                  <span class="dash-db-state" id="dash-db-posts">—</span>
+                  <span class="dash-db-state" id="dash-db-posts">Checking...</span>
                 </div>
               </div>
               <div class="dash-db-item">
                 <span class="dash-db-icon">👥</span>
                 <div class="dash-db-info">
                   <span class="dash-db-name">Social Accounts</span>
-                  <span class="dash-db-state" id="dash-db-accounts">—</span>
+                  <span class="dash-db-state" id="dash-db-accounts">Checking...</span>
                 </div>
               </div>
             </div>
@@ -296,21 +416,21 @@
               <div class="dash-storage-item">
                 <div class="dash-storage-header">
                   <span>Total DB Size</span>
-                  <span class="dash-storage-value" id="db-size-total">—</span>
+                  <span class="dash-storage-value" id="db-size-total">Checking...</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar" id="bar-db-total"></div></div>
               </div>
               <div class="dash-storage-item">
                 <div class="dash-storage-header">
                   <span>Tables</span>
-                  <span class="dash-storage-value" id="db-size-tables">—</span>
+                  <span class="dash-storage-value" id="db-size-tables">Checking...</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-alt" id="bar-db-tables"></div></div>
               </div>
               <div class="dash-storage-item">
                 <div class="dash-storage-header">
                   <span>Indexes</span>
-                  <span class="dash-storage-value" id="db-size-indexes">—</span>
+                  <span class="dash-storage-value" id="db-size-indexes">Checking...</span>
                 </div>
                 <div class="dash-bar-track"><div class="dash-bar-fill gradient-bar-green" id="bar-db-indexes"></div></div>
               </div>
@@ -473,11 +593,11 @@
            Content Editor: they are edited in the Systems section's own block
            and stored in content.json rather than settings.json. -->
 
-      <!-- Command Center Panel -->
+      <!-- Frost boards panel -->
       <div class="panel" id="panel-command">
         <div class="panel-header-sticky">
           <div>
-            <h2>Frost Command Center</h2>
+            <h2>Frost Boards</h2>
             <p class="panel-desc">Boards pushed in by Frost. Private by default — flip a board to public only if it belongs on the open site.</p>
           </div>
           <div class="panel-header-actions">
@@ -537,7 +657,7 @@
         <div class="panel-header-sticky">
           <div>
             <h2>Integrations</h2>
-            <p class="panel-desc">Configure external service connections for AI, search, and authentication.</p>
+            <p class="panel-desc">Configure external service connections for media, AI, search, and authentication.</p>
           </div>
           <div class="panel-header-actions">
             <div id="integrations-status" class="status-msg"></div>
@@ -545,11 +665,19 @@
           </div>
         </div>
 
-        <div class="settings-sections">
+        <nav class="integration-section-nav" aria-label="Integration categories">
+          <button type="button" class="active" data-integration-group="assistant">AI &amp; Voice</button>
+          <button type="button" data-integration-group="media">Media</button>
+          <button type="button" data-integration-group="tools">Tools &amp; Network</button>
+          <button type="button" data-integration-group="identity">Identity &amp; Data</button>
+        </nav>
+        <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
+
+        <div class="settings-sections integrations-grouped">
           <!-- AI Pipeline Provider -->
-          <div class="content-block">
-            <h3>🤖 AI Chat Provider — default</h3>
-            <p class="block-desc">Every provider below (Local, OpenAI, Anthropic, Hermes, OpenClaw) keeps its own configuration at all times, independently of which one is active — saving here never clears another provider's settings. This selector only sets the <strong>default</strong> provider for a new chat session. Joris's chat picker can switch providers on the fly from any of the ones configured below; this default is only what a browser uses before it has made its own choice.</p>
+          <div class="content-block" data-integration-section="assistant">
+            <h3>🤖 Interaction default</h3>
+            <p class="block-desc">Local, OpenAI, Anthropic, and Hermes are direct model providers. OpenClaw is an agent runtime that owns its own orchestration and tools. Existing provider settings remain independent, and this selection only initializes a browser that has not made its own Direct/Agent choice.</p>
             <div class="form-group">
               <label>Default provider</label>
               <!--
@@ -580,7 +708,7 @@
                   <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openclaw" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
                 </div>
               </div>
-              <small class="form-hint">🔌 <strong>MCP tools</strong> lets that provider call the tools on your MCP servers (configured further down). It is granted per provider and stored per provider — ticking it for one never changes another. The chat still needs its own MCP toggle switched on for a given turn. Providers that cannot carry tools are disabled here with the reason shown.</small>
+              <small class="form-hint">🔌 <strong>MCP tools</strong> applies only to Direct mode and lets Frost call the bounded capabilities configured below. OpenClaw owns tools in Agent mode, so its checkbox remains disabled. The chat surface shows the active mode explicitly.</small>
             </div>
             <div class="form-group">
               <label for="int-ai-provider-name">Display name</label>
@@ -590,7 +718,7 @@
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🎙️ Voice (TTS/STT) Provider</h3>
             <p class="block-desc">Your custom voice and transcription pipeline, selected independently of which AI backend answers chat. Choosing OpenAI/Anthropic/Hermes/OpenClaw for chat above does NOT change your voice unless you set it here.</p>
             <div class="form-group">
@@ -620,7 +748,7 @@
           </div>
 
           <!-- Voice chat provider — which MODEL answers a spoken turn -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🗣️ Voice Chat Backend</h3>
             <p class="block-desc">Which AI backend answers a <strong>spoken</strong> turn. Independent of the chat/LLM provider above, which keeps answering typed turns exactly as it does now — changing this does not change text chat.</p>
             <div class="form-group">
@@ -640,7 +768,7 @@
           </div>
 
           <!-- Turn-taking — how long Frost waits before deciding you are done -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>⏳ Turn-Taking</h3>
             <p class="block-desc">How Frost decides you have finished speaking. Affects <strong>spoken</strong> turns only.</p>
             <div class="form-group">
@@ -651,7 +779,7 @@
           </div>
 
           <!-- Wake trigger — what opens the panel when it is closed -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>👂 Wake Trigger</h3>
             <p class="block-desc">What makes Frost open the command centre while the panel is closed.</p>
             <div class="form-group">
@@ -671,9 +799,9 @@
             </div>
           </div>
 
-          <div class="content-block" id="int-section-local">
+          <div class="content-block" id="int-section-local" data-integration-section="assistant">
             <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
-            <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics.</p>
+            <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics. The content writing assistant always uses this local endpoint with <code>qwen3.6:27b</code>, independently of the Frost chat provider picker.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
               <label for="int-localai-url">LLM Base URL</label>
@@ -758,7 +886,7 @@
           </div>
 
           <!-- OpenAI (shown when provider=openai) -->
-          <div class="content-block" id="int-section-openai" style="display:none;">
+          <div class="content-block" id="int-section-openai" data-integration-section="assistant" style="display:none;">
             <h3>🟢 OpenAI</h3>
             <p class="block-desc">Use OpenAI's API for chat, speech-to-text, and text-to-speech.</p>
             <div class="form-group">
@@ -792,7 +920,7 @@
           </div>
 
           <!-- Anthropic (shown when provider=anthropic) -->
-          <div class="content-block" id="int-section-anthropic" style="display:none;">
+          <div class="content-block" id="int-section-anthropic" data-integration-section="assistant" style="display:none;">
             <h3>🟣 Anthropic</h3>
             <p class="block-desc">Use Anthropic's Claude for chat. TTS and STT will continue using local services.</p>
             <div class="form-group">
@@ -816,12 +944,12 @@
             </div>
           </div>
 
-          <!-- OpenClaw + Hermes -->
-          <div class="content-block">
-            <h3>🧊 Frost infrastructure — OpenClaw + Hermes</h3>
-            <p class="block-desc">Optional server-side status and chat routing. Secrets are never returned after saving; leave a secret blank to keep it unchanged.</p>
+          <!-- Agent runtimes + Hermes -->
+          <div class="content-block" data-integration-section="assistant">
+            <h3>🧊 Agent runtimes and Hermes</h3>
+            <p class="block-desc">OpenClaw is the home/private agent runtime. Copilot is the work-agent identity replacing the Scout display name while retaining existing Scout URLs, tokens, keys, and board records as compatibility aliases. Hermes remains an optional direct model endpoint. Secrets are never returned after saving.</p>
             <div class="form-group">
-              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw status</label>
+              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw runtime</label>
             </div>
             <div class="form-group">
               <label for="int-openclaw-url">OpenClaw WebSocket endpoint</label>
@@ -839,7 +967,22 @@
               <input type="number" id="int-openclaw-timeout" class="input" min="1" max="30000" step="1" />
             </div>
             <div class="form-group">
-              <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes status</label>
+              <label><input type="checkbox" id="int-copilot-enabled" /> Enable Copilot work-agent runtime</label>
+            </div>
+            <div class="form-group">
+              <label for="int-copilot-url">Copilot task endpoint</label>
+              <input type="text" id="int-copilot-url" class="input" placeholder="https://copilot-agent.example.com" />
+              <small class="form-hint">Legacy <code>SCOUT_URL</code> remains a fallback. Configuration is shown as standby until a supported task transport is implemented and verified.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-copilot-token">Copilot task token</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-copilot-token" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-copilot-token" title="Show/hide">👁️</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes runtime</label>
             </div>
             <div class="form-group">
               <label for="int-hermes-url">Hermes API endpoint</label>
@@ -858,8 +1001,60 @@
             </div>
           </div>
 
+          <!-- Curator media services -->
+          <div class="content-block" data-integration-section="media">
+            <h3>🎬 Curator media services</h3>
+            <p class="block-desc">Plex remains the owned-library source of truth. Curator can manage validated TMDb Person import lists in Radarr; Sonarr remains read-only. Credentials stay server-side.</p>
+            <div class="integration-status" id="int-curator-status"></div>
+            <div class="curator-service-list">
+              <div class="curator-service-row">
+                <h4>Seerr</h4>
+                <div class="form-group">
+                  <label for="int-seerr-url">Base URL</label>
+                  <input type="text" id="int-seerr-url" class="input" placeholder="https://seerr.example.com" />
+                </div>
+                <div class="form-group">
+                  <label for="int-seerr-key">API key</label>
+                  <div class="input-secret-wrap">
+                    <input type="password" id="int-seerr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                    <button type="button" class="btn-reveal" data-target="int-seerr-key" title="Show/hide">👁️</button>
+                  </div>
+                </div>
+              </div>
+              <div class="curator-service-row">
+                <h4>Radarr</h4>
+                <div class="form-group">
+                  <label for="int-radarr-url">Base URL</label>
+                  <input type="text" id="int-radarr-url" class="input" placeholder="http://server-host:7878" />
+                </div>
+                <div class="form-group">
+                  <label for="int-radarr-key">API key</label>
+                  <div class="input-secret-wrap">
+                    <input type="password" id="int-radarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                    <button type="button" class="btn-reveal" data-target="int-radarr-key" title="Show/hide">👁️</button>
+                  </div>
+                </div>
+              </div>
+              <div class="curator-service-row">
+                <h4>Sonarr</h4>
+                <div class="form-group">
+                  <label for="int-sonarr-url">Base URL</label>
+                  <input type="text" id="int-sonarr-url" class="input" placeholder="http://server-host:8989" />
+                </div>
+                <div class="form-group">
+                  <label for="int-sonarr-key">API key</label>
+                  <div class="input-secret-wrap">
+                    <input type="password" id="int-sonarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                    <button type="button" class="btn-reveal" data-target="int-sonarr-key" title="Show/hide">👁️</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. Keys are sent only from SNFX to the upstream API and are never returned to Curator.</small>
+          </div>
+
           <!-- SearXNG -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="tools">
             <h3>🔎 Web Search (SearXNG)</h3>
             <p class="block-desc">Provides web search capabilities for the AI assistant.</p>
             <div class="integration-status" id="int-searxng-status"></div>
@@ -867,16 +1062,24 @@
               <label for="int-searxng-url">Base URL</label>
               <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-web-search-default" /> Enable web search by default for new Frost sessions</label>
+              <small class="form-hint">The visible chat switch can still turn search off for the current session.</small>
+            </div>
             <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
           </div>
 
           <!-- MCP Servers -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="tools">
             <h3>🔌 MCP Servers</h3>
-            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. <strong>Everything is off until you switch it on</strong> — with no enabled server, or with no provider ticked, chat behaves exactly as it does today.</p>
+            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. With no enabled server, or with no provider ticked, the chat cannot call tools.</p>
             <p class="block-desc block-warn">⚠️ A hub exposes whatever its servers expose. That can include tools that send messages as you, change your network, or act on your home and cameras. Only add hubs you control. Every tool call the chat makes is written to the server log with its name and arguments.</p>
             <div class="mcp-servers-list" id="int-mcp-servers"></div>
             <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
+            <div class="form-group" style="margin-top:16px">
+              <label><input type="checkbox" id="int-mcp-default" /> Enable MCP tools by default for new Frost sessions</label>
+              <small class="form-hint">Only applies when the selected provider is granted MCP above and at least one server is enabled. The visible chat switch remains available.</small>
+            </div>
             <div class="form-group" style="margin-top:16px">
               <label for="int-mcp-timeout">Hub timeout (ms)</label>
               <input type="number" id="int-mcp-timeout" class="input" min="1000" max="60000" step="500" />
@@ -884,13 +1087,14 @@
             </div>
           </div>
 
-          <!-- Architecture page probes -->
-          <div class="content-block">
-            <h3>🏗️ Architecture page probes</h3>
-            <p class="block-desc">Endpoints the <strong>Architecture</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
+          <!-- Grid page probes -->
+          <div class="content-block" data-integration-section="tools">
+            <h3>🏗️ Grid page probes</h3>
+            <p class="block-desc">Endpoints the <strong>Grid</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
             <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
             <div class="integration-status" id="int-arch-status"></div>
+            <dl class="arch-endpoint-evidence" id="int-arch-effective"></dl>
             <div class="form-group">
               <label for="int-arch-loki">Loki base URL</label>
               <input type="text" id="int-arch-loki" class="input" placeholder="http://server-host:7010" />
@@ -912,7 +1116,7 @@
           </div>
 
           <!-- Microsoft Auth -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="identity">
             <h3>🔐 Microsoft Authentication</h3>
             <p class="block-desc">OAuth2 PKCE login with Microsoft Live ID.</p>
             <div class="integration-status" id="int-ms-status"></div>
@@ -927,7 +1131,7 @@
           </div>
 
           <!-- Google Analytics -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="identity">
             <h3>📊 Google Analytics</h3>
             <p class="block-desc">Site traffic analytics tracking.</p>
             <div class="integration-status" id="int-ga-status"></div>
@@ -938,7 +1142,7 @@
           </div>
 
           <!-- Redis -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="identity">
             <h3>🧠 Redis Queue</h3>
             <p class="block-desc">Saved queue backend used by scheduled social posts. Edit host and port under Database &amp; Services.</p>
             <div class="integration-status" id="int-redis-status"></div>
@@ -1015,7 +1219,8 @@
           <!-- pgvector -->
           <div class="content-block">
             <h3>🧠 pgvector (AI Memory)</h3>
-            <p class="block-desc">Vector embeddings for semantic search across blog posts and social content.</p>
+            <p class="block-desc">Opt-in retrieval for Frost across blog posts, site sections, Curator content, Frost boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates LocalAI first, then rebuilds the permission-aware site index automatically.</p>
+            <div class="integration-status" id="db-emb-status"></div>
             <div class="form-group">
               <label class="toggle-row">
                 <input type="checkbox" id="db-emb-enabled" />
@@ -1024,7 +1229,14 @@
             </div>
             <div class="form-group">
               <label for="db-emb-model">Embedding Model</label>
-              <input type="text" id="db-emb-model" class="input" value="text-embedding-ada-002" />
+              <input type="text" id="db-emb-model" class="input" value="nomic-embed-text:latest" />
+            </div>
+            <div class="form-group">
+              <label for="db-emb-dimensions">Vector Dimensions</label>
+              <input type="number" id="db-emb-dimensions" class="input" value="768" min="1" max="65535" />
+            </div>
+            <div class="form-group form-group--row">
+              <button class="btn btn-secondary" id="db-emb-rebuild-btn">Rebuild Site Knowledge</button>
             </div>
           </div>
 
@@ -1077,6 +1289,103 @@
               <button class="btn btn-accent" id="db-ig-link-btn">🔗 Link Instagram Account</button>
               <span id="db-ig-link-status" class="status-msg ml-sm"></span>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Frost Widgets Panel -->
+      <div class="panel" id="panel-widgets">
+        <div class="panel-header-sticky">
+          <div>
+            <h2>Widgets</h2>
+            <p class="panel-desc">Choose which widgets are available in the Frost command-center catalogue. Personal placement, order, minimized state, and removal remain stored in each browser.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="widgets-status" class="status-msg" role="status" aria-live="polite"></div>
+            <button class="btn btn-primary" id="save-widgets-btn" disabled>💾 Save Widgets</button>
+          </div>
+        </div>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Frost widget catalogue</h3>
+            <p class="block-desc">Disabled widgets are removed from the user catalogue. Widget data is loaded only while Frost is visible.</p>
+            <div id="widgets-list" class="settings-sections" aria-live="polite">
+              <p class="block-desc">Loading widget catalogue…</p>
+            </div>
+            <template id="widget-weather-settings-template">
+              <div class="widget-admin-settings">
+                <div class="form-group">
+                  <label for="widget-weather-location">Display location</label>
+                  <input type="text" id="widget-weather-location" class="input" maxlength="80" placeholder="Naarden, Netherlands" />
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="widget-weather-latitude">Latitude</label>
+                    <input type="number" id="widget-weather-latitude" class="input" min="-90" max="90" step="0.00001" />
+                  </div>
+                  <div class="form-group">
+                    <label for="widget-weather-longitude">Longitude</label>
+                    <input type="number" id="widget-weather-longitude" class="input" min="-180" max="180" step="0.00001" />
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="widget-weather-timezone">Timezone</label>
+                    <input type="text" id="widget-weather-timezone" class="input" placeholder="Europe/Amsterdam" />
+                  </div>
+                  <div class="form-group">
+                    <label for="widget-weather-refresh">Refresh cache (minutes)</label>
+                    <input type="number" id="widget-weather-refresh" class="input" min="5" max="180" step="5" />
+                  </div>
+                </div>
+                <small class="form-hint">Naarden defaults: 52.29583, 5.1625, Europe/Amsterdam. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while Frost is open.</small>
+              </div>
+            </template>
+            <template id="widget-github-settings-template">
+              <div class="widget-admin-settings">
+                <div class="form-group">
+                  <label for="widget-github-repository">GitHub repository</label>
+                  <input type="text" id="widget-github-repository" class="input" maxlength="200" autocomplete="off" placeholder="owner/repository" />
+                  <p class="block-desc">Repository shown by the GitHub widget, in owner/repository format.</p>
+                </div>
+                <div class="form-group">
+                  <label for="widget-github-token">GitHub fine-grained access token</label>
+                  <input type="password" id="widget-github-token" class="input" maxlength="500" autocomplete="new-password" placeholder="Not configured" />
+                  <p class="block-desc" id="widget-github-token-help">Create a fine-grained token in <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub token settings</a>. Select only this repository and grant read-only Metadata, Issues, Pull requests, and Actions permissions. The saved token is encrypted server-side; this field returns only a masked value.</p>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="widget-github-token-clear" />
+                    Remove the stored GitHub token
+                  </label>
+                </div>
+              </div>
+            </template>
+            <template id="widget-home-assistant-settings-template">
+              <div class="widget-admin-settings">
+                <div class="form-group">
+                  <label for="widget-home-assistant-url">Home Assistant URL</label>
+                  <input type="url" id="widget-home-assistant-url" class="input" maxlength="500" autocomplete="off" placeholder="https://home.example.com/…" />
+                  <p class="block-desc">Used only by the “Open Home Assistant” button.</p>
+                </div>
+                <div class="form-group">
+                  <label for="widget-home-assistant-mcp-url">Home Assistant MCP endpoint</label>
+                  <input type="password" id="widget-home-assistant-mcp-url" class="input" maxlength="500" autocomplete="new-password" placeholder="Not configured" />
+                  <p class="block-desc">Dedicated streamable-HTTP endpoint used only for bounded read-only widget snapshots. The saved URL is encrypted server-side and never returned to the browser.</p>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="widget-home-assistant-mcp-url-clear" />
+                    Remove the stored Home Assistant MCP endpoint
+                  </label>
+                </div>
+                <div class="form-group">
+                  <label for="widget-home-assistant-mcp-token">Home Assistant MCP token</label>
+                  <input type="password" id="widget-home-assistant-mcp-token" class="input" maxlength="4096" autocomplete="new-password" placeholder="Not configured" />
+                  <p class="block-desc">Optional bearer credential for the dedicated MCP endpoint. It is encrypted server-side and never returned to the browser.</p>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="widget-home-assistant-mcp-token-clear" />
+                    Remove the stored Home Assistant MCP token
+                  </label>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
       </div>
@@ -1163,6 +1472,13 @@
               <select id="set-default-music-loggedin" class="input" title="Off pauses the background music when you log in; On leaves it playing">
                 <option value="off">Off</option>
                 <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-frost-mic">Frost microphone on by default</label>
+              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
+                <option value="off">Off</option>
+                <option value="on">On (default; requires microphone permission)</option>
               </select>
             </div>
             <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
@@ -1415,61 +1731,6 @@
       </div>
     </main>
 
-    <!-- Floating effects controls (same as main site) -->
-    <div class="nav-controls admin-nav-controls">
-      <button id="jellyToggle" class="jelly-toggle" aria-label="Toggle jellyfish" title="Toggle jellyfish">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
-        </svg>
-      </button>
-      <button id="bubbleToggle" class="bubble-toggle" aria-label="Toggle bubbles" title="Toggle bubbles">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-          <circle cx="12" cy="8" r="5"/>
-          <circle cx="6" cy="17" r="3"/>
-          <circle cx="17" cy="15" r="2.5"/>
-        </svg>
-      </button>
-      <button id="snowToggle" class="snow-toggle" aria-label="Toggle snowflakes" title="Toggle snowflakes">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
-          <path d="M12 5l-1.5 1.5M12 5l1.5 1.5M12 19l-1.5-1.5M12 19l1.5-1.5M5 12l1.5-1.5M5 12l1.5 1.5M19 12l-1.5-1.5M19 12l-1.5 1.5"/>
-        </svg>
-      </button>
-      <button id="themeToggle" class="theme-toggle" aria-label="Toggle theme" title="Theme: dark">
-        <svg data-icon="moon" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
-        </svg>
-        <svg data-icon="sun" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
-          <circle cx="12" cy="12" r="5"/>
-          <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
-          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-          <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
-          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-        </svg>
-        <svg data-icon="auto" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
-          <circle cx="12" cy="12" r="9"/>
-          <path d="M12 3v18" stroke="currentColor" stroke-width="1.5"/>
-          <path d="M12 3a9 9 0 010 18" fill="currentColor" opacity="0.3"/>
-        </svg>
-      </button>
-      <div class="music-wrapper admin-music-wrapper">
-        <div id="songSelector" class="song-selector song-selector--up">
-          <div class="song-selector-header">Now Playing</div>
-          <div id="songList" class="song-list"></div>
-        </div>
-        <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
-          <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="5,3 19,12 5,21"/>
-          </svg>
-          <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/>
-          </svg>
-          <span class="music-bars">
-            <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
-          </span>
-        </button>
-      </div>
-    </div>
     <!-- Canvas for 2D effects overlay -->
     <canvas id="effects-canvas" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;"></canvas>
   </div>
@@ -1488,10 +1749,10 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=13"></script>
+  <script type="module" src="/js/scene.js?v=34"></script>
 
   <!-- SNFX Design System modules -->
-  <script src="/ui/theme.js?v=1"></script>
+  <script src="/ui/theme.js?v=3"></script>
   <script src="/ui/animations.js?v=2"></script>
   <script src="/ui/audio.js?v=1"></script>
   <!-- Admin application -->
@@ -1499,18 +1760,20 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/js/admin.js?v=58"></script>
+  <script src="/utils/writingAssistant.js?v=1"></script>
+  <script src="/js/embedding-status.js?v=2"></script>
+  <script src="/js/admin.js?v=89"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
     <div class="modal">
       <div class="modal-header">
         <h3>Add New Page</h3>
-        <button class="modal-close" id="template-modal-close">✕</button>
+        <button class="modal-close" id="template-modal-close" aria-label="Close template picker">✕</button>
       </div>
       <div class="form-group">
         <label for="new-page-name">Page Name</label>
-        <input type="text" id="new-page-name" name="new-page-name" class="input" placeholder="e.g. Services, Portfolio, Resume..." />
+        <input type="text" id="new-page-name" name="new-page-name" class="input" placeholder="For example: Services, Portfolio, Resume…" />
       </div>
       <label class="template-picker-label">Choose a template</label>
       <div class="template-grid">
@@ -1625,16 +1888,16 @@
             <div class="tp-card"></div>
             <div class="tp-card"></div>
           </div>
-          <span class="template-name">Command</span>
-          <span class="template-desc">Frost Command Center cockpit</span>
+          <span class="template-name">Frost</span>
+          <span class="template-desc">Executive agent boards &amp; actions</span>
         </div>
         <div class="template-card" data-template="kometa">
           <div class="template-preview template-preview--split">
             <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
             <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
           </div>
-          <span class="template-name">Kometa</span>
-          <span class="template-desc">Plex collection people &amp; run log</span>
+          <span class="template-name">Curator</span>
+          <span class="template-desc">Plex truth, TMDb people, Radarr lists, Kometa YAML, posters &amp; runs</span>
         </div>
         <div class="template-card" data-template="architecture">
           <div class="template-preview template-preview--cards">
@@ -1642,7 +1905,7 @@
             <div class="tp-card"></div>
             <div class="tp-card"></div>
           </div>
-          <span class="template-name">Architecture</span>
+          <span class="template-name">Grid</span>
           <span class="template-desc">Live Frost topology — admin only</span>
         </div>
       </div>

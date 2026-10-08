@@ -9,6 +9,8 @@
 // on the reasonable-sounding grounds that it looks redundant.
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const {
   REASONING_EFFORTS,
   DEFAULT_REASONING_EFFORT,
@@ -106,5 +108,20 @@ assert.ok('reasoning_effort' in body,
 
 assert.doesNotThrow(() => stripReasoningEffort(null));
 assert.doesNotThrow(() => stripReasoningEffort(undefined));
+
+const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+assert.match(
+  server,
+  /function startStreamingAiResponse\(res\) \{[\s\S]*?res\.flushHeaders\(\)/
+);
+const localBranch = server.slice(
+  server.lastIndexOf('// Local: Ollama'),
+  server.indexOf('} catch (e) {', server.lastIndexOf('// Local: Ollama'))
+);
+assert.match(
+  localBranch,
+  /startStreamingAiResponse\(res\);\s*const reader = resp\.body\.getReader\(\);/,
+  'the proxy must receive SSE headers before a slow first local-model token'
+);
 
 console.log('ai-chat-options: all assertions passed');

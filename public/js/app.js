@@ -4,18 +4,48 @@
 
 (function() {
   const { gsap, ScrollTrigger } = window;
-  gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
+  const frostStandalonePage = document.body?.dataset.frostStandalone === 'true';
+  if (gsap && ScrollTrigger && window.ScrollToPlugin) {
+    gsap.registerPlugin(ScrollTrigger, window.ScrollToPlugin);
+  }
 
   // ---- LOAD FEATURE DEFAULTS FROM SERVER ----
-  let featureDefaults = { jellyfish: true, bubbles: false, snowflakes: false, theme: 'dark', music: 'random' };
+  let featureDefaults = {
+    jellyfish: true,
+    bubbles: false,
+    snowflakes: false,
+    theme: 'dark',
+    music: 'random',
+    frostMicEnabled: true,
+  };
   let msClientId = '';
+  window.SNFXFrostCommandCenterEnabled = false;
+  var lifecycleProjector = window.SNFXLifecycleEvents
+    ? window.SNFXLifecycleEvents.createBrowserProjector(window)
+    : null;
+  var homeAssistantProgressIndex = 0;
+  var homeAssistantProgressRequestId = '';
+  window.addEventListener('frost:lifecycle-config', function(event) {
+    if (lifecycleProjector) lifecycleProjector.configure(event && event.detail);
+  });
   const defaultsReady = fetch('/api/settings/public')
     .then(r => r.json())
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
       msClientId = settings.msClientId || '';
+      window.SNFXFrostCommandCenterEnabled = !!(
+        settings.frostCommandCenter && settings.frostCommandCenter.enabled
+      );
     })
     .catch(() => {});
+  window.SNFXFeatureDefaultsReady = defaultsReady.then(() => featureDefaults);
+  window.SNFXFrostMutePreference = Object.freeze({
+    resolve(stored, micEnabledByDefault) {
+      if (stored === 'true') return true;
+      if (stored === 'false') return false;
+      return micEnabledByDefault !== true;
+    },
+  });
 
   // ---- CURSOR ----
   // --- PERFORMANCE: rAF-throttled custom cursor ---
@@ -26,7 +56,13 @@
       if (cursorRaf) return;
       cursorRaf = true;
       requestAnimationFrame(() => {
-        gsap.to(cursor, { x: e.clientX, y: e.clientY, duration: 0.12, ease: 'power2.out' });
+        const pageZoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+        gsap.to(cursor, {
+          x: e.clientX / pageZoom,
+          y: e.clientY / pageZoom,
+          duration: 0.12,
+          ease: 'power2.out',
+        });
         cursorRaf = false;
       });
     });
@@ -115,7 +151,6 @@
     let songs = [];
     let currentSong = '';
     let selectorOpen = false;
-    let userStarted = false;
 
     // Audio analyser is now managed by the shared SNFXAudio module
     // (connects automatically on first play via the audioEl events)
@@ -140,18 +175,14 @@
       }).join('');
     }
 
-    function playSong(filename) {
+    function playSong(filename, origin = 'selection') {
       currentSong = filename;
       bgMusic.src = '/audio/' + encodeURIComponent(filename);
       bgMusic.load();
-      bgMusic.play().then(() => {
-        musicToggle.classList.add('playing');
-        userStarted = true;
-      }).catch(() => {});
+      startMusic(origin);
       renderSongList();
     }
 
-    let musicDefaultEnabled = true;
     let musicDefaultSong = null; // null = random, string = specific filename
     // The logged-in music setting. Off (false) is the default and means music is
     // suppressed once the visitor authenticates.
@@ -161,36 +192,16 @@
     // `music` setting describes, rather than permanently clearing it.
     let musicAuthSuppressed = false;
 
-    // Attempt music playback; if browser blocks autoplay, retry on user interaction
-    let _musicUnlockRegistered = false;
-    function _registerMusicUnlock() {
-      if (_musicUnlockRegistered) return;
-      _musicUnlockRegistered = true;
-      const unlock = () => {
-        if (userStarted || !musicDefaultEnabled || musicAuthSuppressed) return;
-        bgMusic.play().then(() => {
-          musicToggle.classList.add('playing');
-          userStarted = true;
-          document.removeEventListener('click', unlock);
-          document.removeEventListener('keydown', unlock);
-          document.removeEventListener('touchstart', unlock);
-          document.removeEventListener('scroll', unlock);
-        }).catch(() => {}); // keep listeners for next interaction
-      };
-      document.addEventListener('click', unlock);
-      document.addEventListener('keydown', unlock);
-      document.addEventListener('touchstart', unlock);
-      document.addEventListener('scroll', unlock, { passive: true });
-    }
-
-    function startMusic() {
-      if (!bgMusic.paused || userStarted || !musicDefaultEnabled || musicAuthSuppressed || !songSourceReady) return;
-      bgMusic.play().then(() => {
+    // Music is explicit opt-in. Page load, scrolling, keyboard navigation and
+    // unrelated clicks must never start audio.
+    function startMusic(origin) {
+      if (!['toggle', 'selection', 'ended'].includes(origin) || !songSourceReady) {
+        return Promise.resolve(false);
+      }
+      return bgMusic.play().then(() => {
         musicToggle.classList.add('playing');
-        userStarted = true;
-      }).catch(() => {
-        _registerMusicUnlock();
-      });
+        return true;
+      }).catch(() => false);
     }
 
     // Apply server music default
@@ -199,8 +210,6 @@
       let musicSetting = featureDefaults.music;
       if (musicSetting === true) musicSetting = 'random';
       else if (musicSetting === false) musicSetting = 'off';
-
-      musicDefaultEnabled = musicSetting !== 'off';
 
       // Separate setting, separate meaning: this one governs logged-in visitors
       // only. Anything other than an explicit true reads as off, so a missing
@@ -271,8 +280,6 @@
             bgMusic.src = '/audio/' + encodeURIComponent(currentSong);
             songSourceReady = true;
             renderSongList();
-            // Attempt autoplay now that source is ready
-            startMusic();
           });
         } else {
           renderSongList();
@@ -326,10 +333,7 @@
       }
       // Toggle play/pause
       if (bgMusic.paused) {
-        bgMusic.play().then(() => {
-          musicToggle.classList.add('playing');
-          userStarted = true;
-        }).catch(() => {});
+        startMusic('toggle');
       } else {
         bgMusic.pause();
         musicToggle.classList.remove('playing');
@@ -348,28 +352,8 @@
     bgMusic.addEventListener('ended', () => {
       const idx = songs.indexOf(currentSong);
       const next = songs[(idx + 1) % songs.length];
-      playSong(next);
+      playSong(next, 'ended');
     });
-
-    // Try autoplay once loader hides (scene ready)
-    const loaderForMusic = document.getElementById('loader');
-    if (loaderForMusic) {
-      const mo = new MutationObserver(() => {
-        if (loaderForMusic.classList.contains('hidden')) {
-          mo.disconnect();
-          startMusic();
-        }
-      });
-      mo.observe(loaderForMusic, { attributes: true, attributeFilter: ['class'] });
-    }
-
-    // Fallback: play on first user interaction if autoplay was blocked
-    const interactionEvents = ['click', 'scroll', 'touchstart', 'keydown'];
-    function onFirstInteraction() {
-      startMusic();
-      interactionEvents.forEach(ev => window.removeEventListener(ev, onFirstInteraction));
-    }
-    interactionEvents.forEach(ev => window.addEventListener(ev, onFirstInteraction, { once: false, passive: true }));
   }
 
   // ---- NAV SMOOTH SCROLL ----
@@ -418,6 +402,12 @@
   // in content.json. renderSections must not paint their stored (empty) body
   // over the rendered UI. See the "Fill custom page content" pass below.
   const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
+
+  // `command` is a stable stored template key used by existing sections,
+  // routes and saved navigation. Frost is the product name readers should see.
+  function sectionDisplayLabel(section) {
+    return section && section.template === 'command' ? 'Frost' : section.label;
+  }
 
   // Does a stored WYSIWYG value carry anything a reader would see?
   //
@@ -500,7 +490,7 @@
       sectionEl.dataset.section = section.id;
       sectionEl.innerHTML = `
         <div class="section-content">
-          <div class="section-label">${escapeHtml(section.label)}</div>
+          <div class="section-label">${escapeHtml(sectionDisplayLabel(section))}</div>
           <div class="custom-page-title" id="${section.id}-title"></div>
           <div class="custom-page-body custom-body--${template}" id="${section.id}-body"></div>
         </div>
@@ -565,8 +555,9 @@
       // `.section-label` draws its trailing rule with ::after, which is CSS
       // generated content and so survives replacing the text.
       const labelEl = el.querySelector('.section-label');
-      if (labelEl && typeof section.label === 'string' && section.label.trim()) {
-        labelEl.textContent = section.label;
+      const displayLabel = section.template === 'command' ? 'Frost' : section.label;
+      if (labelEl && typeof displayLabel === 'string' && displayLabel.trim()) {
+        labelEl.textContent = displayLabel;
       }
 
       // innerHTML, because stored titles are rich text (`<p>Who I Am</p>`, and
@@ -596,7 +587,7 @@
       sections.filter(s => s.visible).forEach(section => {
         const a = document.createElement('a');
         a.href = '#' + section.id;
-        a.textContent = section.label;
+        a.textContent = sectionDisplayLabel(section);
         a.dataset.sectionId = section.id;
         if (section.authOnly) {
           a.classList.add('nav-admin', 'hidden');
@@ -609,7 +600,7 @@
       sections.filter(s => s.visible).forEach(section => {
         const a = document.createElement('a');
         a.href = '#' + section.id;
-        a.textContent = section.label;
+        a.textContent = sectionDisplayLabel(section);
         a.dataset.sectionId = section.id;
         if (section.authOnly) {
           a.classList.add('mobile-admin', 'hidden');
@@ -769,44 +760,30 @@
   // by this site and comes from /api/frost/boards. Only the board bodies are
   // pushed in from outside. The section is authOnly, so this only ever runs for
   // an authenticated visitor — the endpoint enforces that independently.
-  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'overview', employeeViews: {}, data: null, actions: [] };
+  let frostActionPollTimer = null;
 
-  // A board whose agent_key the server could not resolve would otherwise render
-  // nowhere at all, so it falls back to Overview rather than vanishing.
+  const frostAgentAliases = Object.freeze({
+    'nexus-life': 'nexus',
+    'sentinel-life': 'sentinel',
+    'forge-life': 'forge',
+    'keeper-life': 'keeper'
+  });
+
+  // Legacy aliases remain readable while persisted boards converge on the
+  // canonical identity. Runtime is carried separately in board metadata.
   function frostTabOf(board) {
-    return board.agent_key || 'overview';
+    const key = board.agent_key || 'overview';
+    return frostAgentAliases[key] || key;
   }
 
   function frostBoardsFor(key, data) {
     return (data.boards || []).filter(b => frostTabOf(b) === key);
   }
 
-  // ---- ROLE GROUPING ----
-  // Four Council roles run as TWO agent rows in two trust domains: a work-side
-  // agent on Scout and a home-side '-life' agent on OpenClaw. In the overview
-  // those two rows were two tiles, and because a tile renders its banner art
-  // only -- the art has the name painted into it, and each pair shares one
-  // image -- the two tiles were PIXEL-IDENTICAL. The distinction the split
-  // exists to express was invisible at exactly the surface meant to show it.
-  //
-  // So the overview and the tab strip present one entry per ROLE, and the role
-  // view splits WORK from PRIVATE inside itself.
-  //
-  // THIS IS PRESENTATION ONLY. The agent rows are not merged and no board's
-  // agent_key is rewritten: frost_boards.agent_key is plain text with no
-  // foreign key, the '-life' keys match OpenClaw agent ids exactly, and the
-  // ingest upsert re-writes agent_key on every push. Merging rows or
-  // repointing boards would orphan content and break ingest on the next push.
-  //
-  // The grouping key is CARRIED, not derived. Stripping a '-life' suffix in JS
-  // would be string surgery on an identifier that means something elsewhere,
-  // and it would mis-group the first role spelled differently -- silently, and
-  // in the direction of showing two identical tiles again. An agent with no
-  // twin is a role group of one rather than a special case, so nothing below
-  // needs a "does this have a twin" branch except the split renderer, where
-  // the distinction is the actual subject.
   function frostRoleOf(tab) {
-    return (tab && (tab.role_key || tab.key)) || '';
+    const key = (tab && tab.key) || '';
+    return frostAgentAliases[key] || key;
   }
 
   // Agent tabs only. Static tabs (mcp, governance, council-map) are owned by
@@ -816,16 +793,10 @@
     return (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
   }
 
-  // Members of one role, in API order. The work side sorts first, which is what
-  // makes it the representative below and what puts WORK before PRIVATE.
   function frostRoleMembers(roleKey, data) {
     return frostAgentTabs(data).filter(t => frostRoleOf(t) === roleKey);
   }
 
-  // One representative tab per role, order preserved. The representative is the
-  // member whose own key IS the role key -- the work side -- so a merged tile
-  // and a merged tab select the BARE key. Existing links and the ingest key
-  // space are therefore untouched by the merge.
   function frostRoleTabs(data) {
     const seen = new Set();
     const out = [];
@@ -833,33 +804,20 @@
       const role = frostRoleOf(t);
       if (seen.has(role)) return;
       seen.add(role);
-      const members = frostRoleMembers(role, data);
-      out.push(members.find(m => m.key === role) || members[0] || t);
+      out.push(t);
     });
     return out;
   }
 
-  // Every board belonging to ANY member of the role. This is the SINGLE source
-  // the tile's count, worst-status and freshness all read from. Keeping one of
-  // them keyed by the bare agent key while the others were group-aware is the
-  // exact bug shape that produces a tile whose count and status disagree, so
-  // the per-key `counts` map that used to feed the caption is gone rather than
-  // left sitting alongside this.
   function frostBoardsForRole(roleKey, data) {
-    const keys = new Set(frostRoleMembers(roleKey, data).map(m => m.key));
-    return (data.boards || []).filter(b => keys.has(frostTabOf(b)));
+    return frostBoardsFor(roleKey, data);
   }
 
-  // Resolve any tab key to the key that is actually selectable. A '-life' key
-  // no longer has a tab of its own, so a deep link or a recent-activity row
-  // pointing at one must land on its role rather than falling through to
-  // Overview -- "somewhere sensible" instead of a blank pane. An unknown key
-  // still resolves to nothing here and is handled by the caller.
   function frostResolveTab(key, data) {
     if (!key) return '';
     if ((data.tabs || []).some(t => t.static && t.key === key)) return key;
-    const member = frostAgentTabs(data).find(t => t.key === key);
-    return member ? frostRoleOf(member) : '';
+    const canonical = frostAgentAliases[key] || key;
+    return frostAgentTabs(data).some(t => frostRoleOf(t) === canonical) ? canonical : '';
   }
 
   function frostTimeAgo(value) {
@@ -935,8 +893,17 @@
   // to know" without being opened. Server-validated into {status, headline,
   // items}, but still escaped here — this is the last gate before the DOM.
   const FROST_STATUS_WORD = {
-    green: 'OK', amber: 'Attention', red: 'Critical', blue: 'Active', grey: 'Idle',
+    green: 'OK', amber: 'Issue', yellow: 'Issue', red: 'Critical', blue: 'OK', grey: 'Unknown', gray: 'Unknown',
   };
+
+  function frostStatusDot(status, extraClass, decorative) {
+    const tone = { green: 'ok', blue: 'ok', amber: 'issue', yellow: 'issue', red: 'critical',
+      grey: 'unknown', gray: 'unknown', neutral: 'neutral' }[status] || 'unknown';
+    const label = FROST_STATUS_WORD[status] || 'Pending';
+    return '<span class="frost-status-dot' + (extraClass ? ' ' + extraClass : '') +
+      '" data-tone="' + tone + '"' + (decorative ? ' aria-hidden="true"' :
+        ' role="img" aria-label="' + label + '" title="' + label + '"') + '></span>';
+  }
 
   function frostSynopsis(board, compact) {
     const syn = board.synopsis;
@@ -953,8 +920,7 @@
     const head = (status || headline)
       ? '<span class="fcc-syn-head">' +
           (status
-            ? '<span class="fcc-syn-dot is-' + status + '" title="' +
-              escapeHtml(FROST_STATUS_WORD[status]) + '"></span>'
+            ? frostStatusDot(status, 'fcc-syn-dot is-' + status)
             : '') +
           '<span class="fcc-syn-headline">' +
             escapeHtml(headline || FROST_STATUS_WORD[status]) +
@@ -1015,9 +981,399 @@
     '</button>';
   }
 
-  // Full board, used by the detail view.
-  function frostBoardCard(board) {
+  function frostPlainText(html, max) {
+    const text = String(html || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+    return max && text.length > max ? text.slice(0, max - 1).trimEnd() + '\u2026' : text;
+  }
+
+  function frostReportSections(bodyHtml) {
+    const html = String(bodyHtml || '');
+    const tags = /<(\/?)([a-z][a-z0-9]*)\b[^>]*>/gi;
+    const sections = [];
+    let match;
+    let previousEnd = 0;
+    let depth = 0;
+    while ((match = tags.exec(html)) !== null) {
+      const name = match[2].toLowerCase();
+      if (match[1]) { depth = Math.max(0, depth - 1); continue; }
+      if (depth || !/^h[2-6]$/.test(name)) {
+        if (!/^(br|hr|img)$/.test(name)) depth += 1;
+        continue;
+      }
+      // Quoted headings are evidence, not document structure. Only direct
+      // children of the sanitised fragment can delimit reports or people.
+      const close = html.indexOf('</' + name + '>', tags.lastIndex);
+      if (close < 0) continue;
+      const end = close + name.length + 3;
+      if (sections.length) sections[sections.length - 1].html += html.slice(previousEnd, match.index);
+      else if (match.index) {
+        sections.push({
+          title: '',
+          level: 0,
+          heading: '',
+          html: html.slice(0, match.index),
+        });
+      }
+      sections.push({
+        title: frostPlainText(html.slice(tags.lastIndex, close)),
+        level: Number(name[1]),
+        heading: html.slice(match.index, end),
+        html: '',
+      });
+      previousEnd = end;
+      tags.lastIndex = end;
+    }
+    if (sections.length) sections[sections.length - 1].html += html.slice(previousEnd);
+    else if (html) sections.push({ title: '', level: 0, heading: '', html });
+    return sections;
+  }
+
+  function frostRenderSections(sections) {
+    return sections.map(section => section.heading + section.html).join('');
+  }
+
+  // A dated child heading is evidence WITHIN a run, not another report.
+  // Reference sections outside the dated run hierarchy remain in Current.
+  function frostReportParts(bodyHtml) {
+    const sections = frostReportSections(String(bodyHtml || '').replace(/^\s*<h1>[\s\S]*?<\/h1>/i, ''));
+    const dated = sections.filter(section => (section.level <= 3 &&
+      /\b20\d{2}-\d{2}-\d{2}\b/.test(section.title)) ||
+      (section.level === 4 && /^20\d{2}-\d{2}-\d{2}\b/.test(section.title)));
+    const datedSections = new Set(dated);
+    const reportLevel = dated.length ? Math.min(...dated.map(section => section.level)) : 0;
+    const currentSections = [];
+    const historySections = [];
+    let runCount = 0;
+    let historyCount = 0;
+    let runHistory = false;
+    let explicitLevel = 0;
+    let explicitRuns = 0;
+    sections.forEach(section => {
+      if (section.level && explicitLevel && section.level <= explicitLevel &&
+          !datedSections.has(section)) explicitLevel = 0;
+      if (/^(previous|history|archive)\b/i.test(section.title) &&
+          (!reportLevel || section.level <= reportLevel)) {
+        explicitLevel = section.level;
+        explicitRuns = 0;
+        historyCount += 1;
+      }
+      if (section.level && section.level <= reportLevel) {
+        runHistory = false;
+        if (section.level === reportLevel && datedSections.has(section)) {
+          runCount += 1;
+          runHistory = runCount > 1;
+          if (explicitLevel) {
+            if (explicitRuns > 0) historyCount += 1;
+            explicitRuns += 1;
+          } else if (runHistory) historyCount += 1;
+        }
+      }
+      (explicitLevel || runHistory ? historySections : currentSections).push(section);
+    });
+
+    return {
+      current: frostRenderSections(currentSections),
+      history: frostRenderSections(historySections),
+      historyCount,
+      sections: currentSections,
+    };
+  }
+
+  // Names are source labels, not a roster or an identity lookup. Only H4
+  // appointment-shaped labels establish a person; a matching carry-forward
+  // heading can then join them. Unknown/context headings stay shared.
+  function frostEmployeeParts(html, sourceHtml, roster) {
+    const sections = frostReportSections(html);
+    const source = frostReportSections(sourceHtml || html);
+    const labelOf = title => {
+      const match = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+      if (!match || /\b(shared|context|vendor|team|hub|meeting|agenda|notes?|summary|project|training|readiness)\b/i.test(match[1])) return null;
+      return { name: match[1].trim(), detail: match[2] };
+    };
+    const names = new Set(source.filter(section => section.level === 4)
+      .map(section => labelOf(section.title))
+      .filter(label => label && /^20\d{2}-\d{2}-\d{2}\b/.test(label.detail))
+      .map(label => label.name));
+    const members = Array.isArray(roster) ? roster.filter(member => member &&
+      typeof member.name === 'string' && member.name.trim() && member.name.length <= 100 &&
+      (member.role === 'employee' || member.role === 'vendor')).slice(0, 50) : [];
+    const normalized = name => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    const canonical = new Map(members.map(member => [normalized(member.name), member.name.trim()]));
+    members.forEach(member => names.add(member.name.trim()));
+    let owner = '';
+    const blocks = sections.map(section => {
+      if (section.level && section.level <= 4) {
+        const label = section.level === 4 ? labelOf(section.title) : null;
+        owner = label ? canonical.get(normalized(label.name)) || (names.has(label.name) ? label.name : '') : '';
+      }
+      return { ...section, owner };
+    });
+    return { blocks, names: [...new Set([...names].map(name => canonical.get(normalized(name)) || name))], members };
+  }
+
+  function frostEmployeeReport(html, sourceHtml, selected, history, roster) {
+    const parts = frostEmployeeParts(html, sourceHtml, roster);
+    const bodyClass = 'fcc-board-body' + (history ? ' fcc-board-history' : '');
+    if (!parts.names.length) return '<div class="' + bodyClass + '">' + frostReportStatuses(html) + '</div>';
+    const memberNames = [...new Set(parts.members.map(member => member.name.trim()))];
+    const names = memberNames.length
+      ? [...memberNames, ...(history ? parts.names.filter(name => !memberNames.includes(name)) : [])]
+      : parts.names;
+    const options = [
+      { key: '', label: 'All people & shared' },
+      { key: 'shared', label: 'Shared context' },
+      ...names.map(name => ({
+        key: 'person:' + name,
+        label: name + (parts.members.some(member => member.name.trim() === name && member.role === 'vendor')
+          ? ' (vendor)' : memberNames.length && !memberNames.includes(name) ? ' (historical)' : ''),
+      })),
+    ];
+    const active = options.some(option => option.key === selected) ? selected : '';
+    const missingPerson = active.startsWith('person:') &&
+      !parts.blocks.some(block => block.owner === active.slice(7));
+    const empty = missingPerson
+      ? '<p class="fcc-empty">' + escapeHtml(active.slice(7)) +
+        (history ? ' has no notes in previous reports.' :
+          ' has no notes in the current report. Select See Previous for earlier notes.') + '</p>'
+      : '';
+    // Keep each dated heading and its pre-person context while filtering its
+    // children. Non-person H4s are available in All / Shared, never discarded.
+    const blocks = parts.blocks.filter(block => !active ||
+      (active === 'shared' ? !block.owner : block.owner === active.slice(7) ||
+        (!block.owner && block.level < 4)));
+    const tabs = '<div class="fcc-employee-tabs" role="tablist" aria-label="Report people">' +
+      options.map((option, index) => '<button type="button" class="fcc-employee-tab' +
+        (option.key === active ? ' is-active' : '') + '" role="tab" id="fcc-person-' + index +
+        '" aria-controls="fcc-person-panel" aria-selected="' + (option.key === active) +
+        '" tabindex="' + (option.key === active ? '0' : '-1') + '" data-fcc-person="' +
+        escapeHtml(option.key) + '">' + escapeHtml(option.label) + '</button>').join('') + '</div>';
+    return tabs + '<div id="fcc-person-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-person-' +
+      options.findIndex(option => option.key === active) + '" class="' + bodyClass + '">' +
+      empty + frostReportStatuses(frostRenderSections(blocks)) + '</div>';
+  }
+
+  // Transform only text tokens in the server-sanitised Markdown subset.
+  // Never decode entities or rewrite attributes, links, headings or code.
+  function frostReportStatuses(html) {
+    const source = String(html || '');
+    if (source.length > 2 * 1024 * 1024) return source;
+    const states = { green: 'green', ok: 'green', healthy: 'green', yellow: 'yellow', amber: 'amber',
+      warning: 'amber', degraded: 'amber', issue: 'amber', red: 'red', critical: 'red',
+      blue: 'blue', grey: 'grey', gray: 'grey', unknown: 'grey' };
+    const stack = [];
+    let preceding = '';
+    const mark = (label) => {
+      const state = states[label.toLowerCase()];
+      return '<span class="fcc-report-status is-' + state + '" title="Source status: ' + escapeHtml(label) +
+        '">' + frostStatusDot(state, 'fcc-report-status-icon', true) + FROST_STATUS_WORD[state] + '</span>';
+    };
+    return source.replace(/<[^>]*>|[^<]+/g, token => {
+      if (token[0] === '<') {
+        const tag = token.match(/^<(\/?)([a-z][a-z0-9]*)\b/i);
+        if (tag) {
+          const name = tag[2].toLowerCase();
+          if (tag[1]) stack.pop();
+          else if (!/^(br|hr|img)$/.test(name)) stack.push(name);
+          if (/^(p|li|td|th|h[1-6]|pre|blockquote)$/.test(name)) preceding = '';
+        }
+        return token;
+      }
+      const eligible = stack.some(tag => /^(p|li|td)$/.test(tag)) &&
+        !stack.some(tag => /^(a|code|pre|h[1-6]|span)$/.test(tag));
+      let out = token;
+      if (eligible) {
+        const symbol = token.match(/^(\s*)(🟢|🔵|🟡|🔴|⚪|✅|⚠️?|❌)(?=\s|$)/u);
+        if (symbol) {
+          const sourceStatus = { '🟢': 'green', '🔵': 'blue', '🟡': 'yellow', '🔴': 'red', '⚪': 'grey',
+            '✅': 'green', '⚠': 'amber', '⚠️': 'amber', '❌': 'red' }[symbol[2]];
+          const remainder = token.slice(symbol[0].length);
+          out = symbol[1] + frostStatusDot(sourceStatus, 'fcc-report-status-icon') +
+            (/^\s*(green|blue|yellow|amber|red|gr[ae]y)\s*$/i.test(remainder)
+              ? ' ' + FROST_STATUS_WORD[sourceStatus] : remainder);
+        } else if (/^\s*(green|yellow|amber|red|blue|gr[ae]y|ok|healthy|warning|degraded|issue|critical|unknown)\s*$/i.test(token) ||
+            /\b(?:status|rag|health)\s*:\s*$/i.test(preceding)) {
+          out = token.replace(/^(\s*)(green|yellow|amber|red|blue|gr[ae]y|ok|healthy|warning|degraded|issue|critical|unknown)\b/i,
+            (_, space, label) => space + mark(label));
+        } else {
+          out = token.replace(/(\b(?:status|rag|health)\s*:\s*)(green|yellow|amber|red|blue|gr[ae]y|ok|healthy|warning|degraded|issue|critical|unknown)\b/gi,
+            (_, prefix, label) => prefix + mark(label));
+        }
+      }
+      preceding = (preceding + token).slice(-80);
+      return out;
+    });
+  }
+
+  function frostExecutiveMetrics(currentHtml) {
+    const tables = String(currentHtml || '').match(/<table>[\s\S]*?<\/table>/gi) || [];
+    const metrics = [];
+    tables.forEach(table => {
+      const headers = [...table.matchAll(/<th>([\s\S]*?)<\/th>/gi)].map(cell => frostPlainText(cell[1]));
+      const measuredColumns = /^(metric|measure|indicator|observation|field)$/i.test(headers[0] || '') &&
+        /^(value|count|reading|current|actual)$/i.test(headers[1] || '');
+      (table.match(/<tr>[\s\S]*?<\/tr>/gi) || []).forEach(row => {
+        if (/<th>/.test(row)) return;
+        const cells = [...row.matchAll(/<td>([\s\S]*?)<\/td>/gi)]
+          .map(cell => frostPlainText(cell[1], 120));
+        if (cells.length < 2 || (cells.length > 2 && !measuredColumns) || !cells[0] || !cells[1]) return;
+        if (/^(field|dashboard(?: name| title| url)?|source(?: path| file| note| url| document)?|path|date|as of|last updated|updated(?: at)?|published(?: at)?|report(?: date| name| title)?|owner|agent|cadence|scope|visibility|status|health|rag)$/i.test(cells[0])) return;
+        if (/\b20\d{2}-\d{2}-\d{2}\b|https?:\/\/|(?:^|\s)[a-z][\w.-]*[/\\][\w./\\-]+/i.test(cells[1])) return;
+        // A numeric quantity is evidence; arbitrary first-table prose is not.
+        if (!/^(?:[<>≤≥~≈]\s*)?(?:[$€£]\s*)?[+-]?\d[\d,.]*(?:\s|%|\/|$|(?:ms|s|h|kb|mb|gb|tb)\b)/i.test(cells[1])) return;
+        if (metrics.length < 4) metrics.push({ label: cells[0], value: cells[1] });
+      });
+    });
+    return metrics;
+  }
+
+  function frostExecutiveAction(sections) {
+    const match = (sections || []).find(section =>
+      /^(suggested (next )?(move|actions?)|next action|recommended action)/i.test(section.title));
+    return match ? frostPlainText(match.html, 420) : '';
+  }
+
+  function frostExecutiveView(board, report) {
+    const syn = board.synopsis && !board.synopsis.derived ? frostSynopsis(board, false) : '';
+    const metrics = frostExecutiveMetrics(report.current);
+    const action = frostExecutiveAction(report.sections);
+    const status = board.synopsis && !board.synopsis.derived && FROST_STATUS_WORD[board.synopsis.status]
+      ? board.synopsis.status : '';
+    const metricHtml = metrics.length
+      ? '<div class="fcc-exec-metrics">' + metrics.map(metric =>
+          '<div class="fcc-exec-metric"><span>' + escapeHtml(metric.label) + '</span><strong>' +
+            escapeHtml(metric.value) + '</strong></div>').join('') + '</div>'
+      : '';
+    const actionHtml = action
+      ? '<section class="fcc-exec-action"><span aria-hidden="true">\u2192</span><div>' +
+          '<h4>Recommended Next Move</h4><p>' + escapeHtml(action) + '</p></div></section>'
+      : '';
+    return '<div class="fcc-exec-view">' +
+      (status
+        ? '<div class="fcc-exec-status is-' + status + '">' + frostStatusDot(status, '', true) +
+            escapeHtml(FROST_STATUS_WORD[status]) + '</div>' : '') +
+      (syn ? '<section class="fcc-exec-priorities"><h4>Priority Signals</h4>' + syn + '</section>' : '') +
+      metricHtml + actionHtml +
+      (!syn && !metrics.length && !action
+        ? '<p class="fcc-exec-empty">No executive snapshot was published. Open the current report for source detail.</p>'
+        : '') +
+    '</div>';
+  }
+
+  function frostBoardViewTabs(report, activeView) {
+    const tabs = [
+      ['overview', 'Executive View'],
+      ['current', 'Current Report'],
+    ];
+    if (report.history) tabs.push(['history', 'See Previous (' + report.historyCount + ')']);
+    return '<div class="fcc-board-views" role="tablist" aria-label="Board views">' +
+      tabs.map(tab => '<button type="button" role="tab" class="fcc-board-view' +
+        (activeView === tab[0] ? ' is-active' : '') + '" aria-selected="' +
+        (activeView === tab[0] ? 'true' : 'false') + '" tabindex="' +
+        (activeView === tab[0] ? '0' : '-1') + '" id="fcc-view-' + tab[0] +
+        '" aria-controls="fcc-board-view-panel" data-fcc-view="' + tab[0] + '">' +
+        escapeHtml(tab[1]) + '</button>').join('') +
+    '</div>';
+  }
+
+  function frostBoardActionItems(board) {
+    const items = board && board.metadata && board.metadata.action_items;
+    return Array.isArray(items) ? items.filter(item =>
+      item && typeof item === 'object' && item.id && item.label && item.capability
+    ) : [];
+  }
+
+  function frostBoardActionRuntime(board) {
+    const configured = String(board && board.metadata && board.metadata.action_runtime || '').toLowerCase();
+    if (configured === 'scout' || configured === 'openclaw') return configured;
+    return 'scout';
+  }
+
+  function frostBoardActionStatus(boardSlug, itemId) {
+    const actions = frostState.actions || [];
+    return actions.find(action => action.board_slug === boardSlug && action.item_id === itemId) || null;
+  }
+
+  function frostBoardActionScope(item) {
+    const target = item && item.target && typeof item.target === 'object' ? item.target : {};
+    const payload = item && item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const targetText = String(target.label || target.name || target.recipient || target.id || '').trim();
+    const contentText = String(payload.message || payload.text || payload.content || '').trim();
+    return {
+      target: targetText.slice(0, 500),
+      content: contentText.slice(0, 2000),
+    };
+  }
+
+  function frostBoardActionControls(board) {
+    const items = frostBoardActionItems(board);
+    if (!items.length) return '';
+    const runtime = frostBoardActionRuntime(board);
+    return '<section class="fcc-actions" aria-label="Action items">' +
+      '<div class="fcc-actions-head"><div><h4>Action items</h4><p>Send exact decisions to ' +
+        escapeHtml(runtime === 'openclaw' ? 'OpenClaw' : 'Scout') + '.</p></div>' +
+        '<span>' + items.length + '</span></div>' +
+      '<div class="fcc-action-list">' + items.map(item => {
+        const current = frostBoardActionStatus(board.slug, item.id);
+        const preview = String(item.suggested_action || item.label);
+        const scope = frostBoardActionScope(item);
+        const status = current
+          ? '<span class="fcc-action-status is-' + escapeHtml(current.status) + '">' +
+              frostStatusDot(current.status === 'completed' ? 'green' : current.status === 'failed' ? 'red'
+                : ['blocked', 'needs_approval'].includes(current.status) ? 'amber' : 'neutral', '', true) +
+              escapeHtml(current.status.replace(/_/g, ' ')) + '</span>'
+          : '';
+        return '<article class="fcc-action-item" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
+          '<div class="fcc-action-copy"><h5>' + escapeHtml(item.label) + '</h5>' +
+            (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
+            '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
+            (scope.target
+              ? '<div class="fcc-action-preview"><span>Target</span>' + escapeHtml(scope.target) + '</div>'
+              : '') +
+            (scope.content
+              ? '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
+              : '') +
+            '<label class="fcc-action-comment"><span>Your comments</span>' +
+              '<textarea rows="2" maxlength="2000" data-fcc-action-comment="' +
+                escapeHtml(item.id) + '" placeholder="Add tone, angle, constraints, or wording preferences"></textarea>' +
+            '</label>' +
+            status +
+          '</div>' +
+          '<div class="fcc-action-buttons" role="group" aria-label="Actions for ' +
+            escapeHtml(item.label) + '">' +
+            '<button type="button" data-fcc-action="done">Done</button>' +
+            '<button type="button" data-fcc-action="dismiss">Dismiss</button>' +
+            '<button type="button" data-fcc-action="snooze">Snooze 7d</button>' +
+            '<button type="button" data-fcc-action="send">' +
+              escapeHtml(item.action_label || ('Send to ' +
+                (runtime === 'openclaw' ? 'OpenClaw' : 'Scout'))) + '</button>' +
+            (item.immediate
+              ? '<button type="button" class="is-primary" data-fcc-action="do_now">Do it now</button>'
+              : '') +
+          '</div>' +
+        '</article>';
+      }).join('') + '</div></section>';
+  }
+
+  // Full board, used by the detail view. The durable source remains intact,
+  // but history is a separate subview and the default is an executive surface.
+  function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
+    const report = frostReportParts(board.body_html || '');
+    const view = activeView === 'history' && report.history
+      ? 'history' : activeView === 'current' ? 'current' : 'overview';
+    const content = view === 'overview' ? frostExecutiveView(board, report)
+      : frostEmployeeReport(view === 'history' ? report.history : report.current,
+        board.body_html || '', frostState.employeeViews[view] || '', view === 'history',
+        board.metadata && board.metadata.report_people);
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
@@ -1026,9 +1382,12 @@
           (when ? '<span class="fcc-board-time">' + escapeHtml(when) + '</span>' : '') +
         '</div>' +
       '</header>' +
-      (board.summary ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
-      frostSynopsis(board, false) +
-      '<div class="fcc-board-body">' + (board.body_html || '') + '</div>' +
+      (!board.synopsis && board.summary
+        ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
+      frostBoardActionControls(board) +
+      frostBoardViewTabs(report, view) +
+      '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
+        view + '">' + content + '</div>' +
     '</article>';
   }
 
@@ -1065,37 +1424,35 @@
     return n + ' board' + (n === 1 ? '' : 's');
   }
 
-  // The name a ROLE is shown under. A split role has no single agent name --
-  // its members are called "SENTINEL WORK" and "SENTINEL LIFE", and heading a
-  // panel that contains both with either one would be a false label. The role
-  // key is the role's identifier, so it is uppercased for display exactly as
-  // the recent-activity rows already do. That is reading an identifier, not
-  // stripping a suffix off one.
   function frostRoleLabel(tab, data) {
-    const role = frostRoleOf(tab);
-    return frostRoleMembers(role, data).length > 1 ? role.toUpperCase() : tab.name;
+    return tab.name || frostRoleOf(tab).toUpperCase();
   }
 
-  // One half of a split role. The label names the TRUST DOMAIN, because that is
-  // what the split actually is: a different machine and a different set of
-  // credentials, not a category.
-  //
-  // A member with no boards renders an EXPLICIT empty state and is never
-  // dropped. "There is no such thing" and "there is nothing here yet" must not
-  // render identically -- that is the whole point of this view, and it is the
-  // same rule the server already applies when it suppresses an empty static tab
-  // while keeping it registered. Three of the four private agents currently
-  // have zero boards, so this is the common case, not the edge.
-  function frostRoleSection(member, label, data) {
-    const boards = frostBoardsFor(member.key, data);
+  function frostAgentRuntimes(tab) {
+    return Array.isArray(tab && tab.runtimes)
+      ? tab.runtimes.filter(runtime => runtime === 'scout' || runtime === 'openclaw')
+      : [];
+  }
+
+  function frostBoardRuntime(board) {
+    const metadata = board && board.metadata && typeof board.metadata === 'object'
+      ? board.metadata : {};
+    const runtime = String(metadata.action_runtime || metadata.runtime || '').toLowerCase();
+    if (runtime === 'openclaw' || metadata.producer === 'openclaw'
+        || String(board && board.agent_key || '').endsWith('-life')) return 'openclaw';
+    return 'scout';
+  }
+
+  function frostRoleSection(tab, runtime, label, data) {
+    const boards = frostBoardsFor(tab.key, data).filter(board => frostBoardRuntime(board) === runtime);
     return '<section class="fcc-role-section"' +
-      ' data-fcc-role-member="' + escapeHtml(member.key) + '">' +
+      ' data-fcc-role-member="' + escapeHtml(runtime) + '">' +
       '<header class="fcc-role-head">' +
         '<h4 class="fcc-role-label">' + escapeHtml(label) + '</h4>' +
         '<span class="fcc-role-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
-      '<p class="fcc-role-agent">' + escapeHtml(member.name) +
-        (member.tagline ? ' \u2014 ' + escapeHtml(member.tagline) : '') +
+      '<p class="fcc-role-agent">' + escapeHtml(tab.name) +
+        (tab.tagline ? ' \u2014 ' + escapeHtml(tab.tagline) : '') +
       '</p>' +
       (boards.length
         ? frostCardGroups(boards)
@@ -1104,15 +1461,12 @@
   }
 
   function frostRenderIndex(key, data) {
-    const members = frostRoleMembers(key, data);
-    // Fewer than two members means a static tab or a role of one, and both
-    // render exactly as they did before: no split, and NO empty second section.
-    // A role with no twin must show no second half at all, or "this role has no
-    // private side" would read the same as "its private side is quiet".
-    if (members.length > 1) return frostRenderRoleIndex(key, members, data);
-
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
+    const runtimes = frostAgentRuntimes(tab);
+    if (runtimes.includes('scout') && runtimes.includes('openclaw')) {
+      return frostRenderRoleIndex(key, tab, data);
+    }
 
     if (!boards.length) {
       return '<div class="fcc-empty">' +
@@ -1146,19 +1500,14 @@
     '</div>';
   }
 
-  // A split role: one panel, two labelled halves, in API order so the work side
-  // leads. The header count is the ROLE total -- the same number the merged
-  // overview tile shows, read from the same helper, so the two surfaces cannot
-  // disagree about how much is behind a role.
-  function frostRenderRoleIndex(roleKey, members, data) {
+  function frostRenderRoleIndex(roleKey, tab, data) {
     const boards = frostBoardsForRole(roleKey, data);
-    const label = roleKey.toUpperCase();
+    const label = tab.name || roleKey.toUpperCase();
 
-    const sections = members.map(m => frostRoleSection(
-      m,
-      m.key === roleKey ? 'WORK (Scout)' : 'PRIVATE (OpenClaw)',
-      data
-    )).join('');
+    const sections = [
+      frostRoleSection(tab, 'scout', 'WORK (Scout)', data),
+      frostRoleSection(tab, 'openclaw', 'PRIVATE (OpenClaw)', data)
+    ].join('');
 
     const filter = boards.length > 6
       ? '<input type="search" class="fcc-filter" placeholder="Filter ' +
@@ -1169,22 +1518,18 @@
       '<header class="fcc-index-head">' +
         '<div>' +
           '<h3 class="fcc-index-title">' + escapeHtml(label) + '</h3>' +
-          '<p class="fcc-index-tagline">One role, two trust domains.</p>' +
+          '<p class="fcc-index-tagline">One agent, two trust domains.</p>' +
         '</div>' +
         '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
       filter +
-      sections +
+      '<div class="fcc-role-columns">' + sections + '</div>' +
       '<p class="fcc-no-match" hidden>Nothing matches that filter.</p>' +
     '</div>';
   }
 
-  function frostRenderDetail(key, data, slug) {
-    // Role-wide, so the pager walks the whole role rather than stopping dead at
-    // the seam between its work and private halves. For a static tab or a role
-    // of one this is the same list frostBoardsFor would have returned.
-    const members = frostRoleMembers(key, data);
-    const boards = members.length ? frostBoardsForRole(key, data) : frostBoardsFor(key, data);
+  function frostRenderDetail(key, data, slug, activeView) {
+    const boards = frostBoardsForRole(key, data);
     const board = boards.find(b => b.slug === slug);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     if (!board) return frostRenderIndex(key, data);
@@ -1197,7 +1542,7 @@
       '<button class="fcc-back" data-fcc-back="1">\u2190 All ' +
         escapeHtml(frostRoleLabel(tab, data)) + ' boards</button>' +
       (board.category ? '<p class="fcc-detail-cat">' + escapeHtml(board.category) + '</p>' : '') +
-      frostBoardCard(board) +
+      frostBoardCard(board, activeView) +
       '<nav class="fcc-pager">' +
         (prev ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(prev.slug) + '">\u2190 ' +
           escapeHtml(prev.title || prev.slug) + '</button>' : '<span></span>') +
@@ -1259,8 +1604,7 @@
         ' data-fcc-tab="' + escapeHtml(role) + '"' +
         ' title="' + escapeHtml(tip) + '"' +
         ' style="--fcc-accent:' + escapeHtml(a.accent_color || '#6c63ff') + '">' +
-        (worst ? '<span class="fcc-agent-dot is-' + worst + '" title="' +
-          escapeHtml(FROST_STATUS_WORD[worst]) + '"></span>' : '') +
+        (worst ? frostStatusDot(worst, 'fcc-agent-dot is-' + worst) : '') +
         (a.image_url
           ? '<img class="fcc-agent-img" src="' + escapeHtml(a.image_url) + '" alt="' + escapeHtml(label) + '" loading="lazy" />'
           : '<span class="fcc-agent-name">' + escapeHtml(label) + '</span>') +
@@ -1317,7 +1661,9 @@
 
   function frostRenderPanel(key, data) {
     if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
-    if (frostState.activeBoard) return frostRenderDetail(key, data, frostState.activeBoard);
+    if (frostState.activeBoard) {
+      return frostRenderDetail(key, data, frostState.activeBoard, frostState.activeView);
+    }
     return frostRenderIndex(key, data);
   }
 
@@ -1350,7 +1696,7 @@
     });
   }
 
-  function frostSetTab(key, boardSlug) {
+  function frostSetTab(key, boardSlug, boardView) {
     const root = document.querySelector('.fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
@@ -1360,8 +1706,13 @@
     // below and silently land on Overview -- the blank-pane failure.
     key = frostResolveTab(key, frostState.data) || key;
     if (!tabs.some(t => t.key === key)) key = 'overview';
+    const boardChanged = !!boardSlug && boardSlug !== frostState.activeBoard;
+    if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
+    frostState.activeView = frostState.activeBoard
+      ? (boardView || (boardChanged ? 'overview' : frostState.activeView) || 'overview')
+      : 'overview';
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = btn.dataset.fccTab === key;
@@ -1377,6 +1728,31 @@
       frostWireFilter(panel);
     }
     if (window.ScrollTrigger) window.ScrollTrigger.refresh();
+  }
+
+  function frostActivateReportTab(button) {
+    if (!frostState.activeBoard) return;
+    const person = button.dataset.fccPerson;
+    const view = button.dataset.fccView;
+    if (person !== undefined) frostState.employeeViews[frostState.activeView] = person;
+    frostSetTab(frostState.activeTab, frostState.activeBoard, view || frostState.activeView);
+    // Rendering replaces the pressed button. Restore focus without putting
+    // untrusted names into a selector (quotes and brackets are valid labels).
+    const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
+    const target = Array.from(document.querySelectorAll('.fcc-panel ' + selector))
+      .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  function frostReportTabKeydown(event) {
+    const tab = event.target.closest('[data-fcc-view], [data-fcc-person]');
+    if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = Array.from(tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
+    const index = tabs.indexOf(tab);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    event.preventDefault();
+    frostActivateReportTab(tabs[next]);
   }
 
   function frostRenderCockpit(container, data) {
@@ -1415,9 +1791,19 @@
     });
 
     container.addEventListener('click', e => {
+      const actionButton = e.target.closest('[data-fcc-action]');
+      if (actionButton && frostState.activeBoard) {
+        frostQueueBoardAction(actionButton);
+        return;
+      }
       // Open a board from its index card or from the detail pager.
       const card = e.target.closest('[data-fcc-board]');
       if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
+      const view = e.target.closest('[data-fcc-view], [data-fcc-person]');
+      if (view && frostState.activeBoard) {
+        frostActivateReportTab(view);
+        return;
+      }
       // Back to the current tab's index.
       if (e.target.closest('[data-fcc-back]')) { frostSetTab(frostState.activeTab, null); return; }
       // Tiles and recent-activity rows jump to their tab, optionally straight
@@ -1425,33 +1811,182 @@
       const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
       if (jump) frostSetTab(jump.dataset.fccTab, jump.dataset.fccOpen || null);
     });
+    container.addEventListener('keydown', frostReportTabKeydown);
 
     frostSetTab(frostState.activeTab, frostState.activeBoard);
+  }
+
+  async function frostCsrfToken() {
+    const current = typeof window.snfxCsrfToken === 'function' ? window.snfxCsrfToken() : '';
+    if (current) return current;
+    const response = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) return '';
+    const body = await response.json();
+    return body.token || '';
+  }
+
+  async function frostQueueBoardAction(button) {
+    const board = (frostState.data && frostState.data.boards || [])
+      .find(candidate => candidate.slug === frostState.activeBoard);
+    const itemNode = button.closest('[data-fcc-action-item]');
+    const item = frostBoardActionItems(board)
+      .find(candidate => candidate.id === (itemNode && itemNode.dataset.fccActionItem));
+    const actionType = button.dataset.fccAction;
+    if (!board || !item || !actionType || button.disabled) return;
+
+    if (actionType === 'do_now') {
+      const runtime = frostBoardActionRuntime(board) === 'openclaw' ? 'OpenClaw' : 'Scout';
+      const preview = String(item.suggested_action || item.label);
+      const scope = frostBoardActionScope(item);
+      const comment = itemNode.querySelector('[data-fcc-action-comment]');
+      const commentText = comment ? comment.value.trim() : '';
+      const confirmed = window.confirm(
+        'Authorize ' + runtime + ' to execute this exact action without another approval?\n\n' +
+        preview +
+        (scope.target ? '\nTarget: ' + scope.target : '') +
+        (scope.content ? '\nContent: ' + scope.content : '') +
+        (commentText ? '\nYour comments: ' + commentText : '') +
+        '\n\nIf the action or scope changes, the agent must stop.'
+      );
+      if (!confirmed) return;
+    }
+
+    button.disabled = true;
+    itemNode.classList.add('is-submitting');
+    try {
+      const csrf = await frostCsrfToken();
+      if (!csrf) throw new Error('Your session could not authorize this action.');
+      const payload = {
+        board_slug: board.slug,
+        item_id: item.id,
+        action_type: actionType,
+        idempotency_key: (window.crypto && window.crypto.randomUUID)
+          ? window.crypto.randomUUID()
+          : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-action',
+      };
+      const comment = itemNode.querySelector('[data-fcc-action-comment]');
+      payload.user_comment = comment ? comment.value.trim() : '';
+      if (actionType === 'snooze') {
+        payload.snooze_until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      }
+      const response = await fetch('/api/frost/actions', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.action) {
+        throw new Error(body.error || 'The action could not be queued.');
+      }
+      frostState.actions = [
+        body.action,
+        ...(frostState.actions || []).filter(action =>
+          action.board_slug !== body.action.board_slug || action.item_id !== body.action.item_id
+        ),
+      ];
+      frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+      frostScheduleActionRefresh();
+    } catch (error) {
+      itemNode.classList.remove('is-submitting');
+      button.disabled = false;
+      window.alert(error.message || 'The action could not be queued.');
+    }
+  }
+
+  function frostScheduleActionRefresh() {
+    if (frostActionPollTimer) return;
+    const pending = (frostState.actions || []).some(action =>
+      action.status === 'queued' || action.status === 'running');
+    if (!pending) return;
+    frostActionPollTimer = window.setTimeout(async () => {
+      frostActionPollTimer = null;
+      const requestState = frostState;
+      try {
+        const response = await fetch('/api/frost/actions', {
+          cache: 'no-store', credentials: 'same-origin',
+        });
+        if (!response.ok || requestState !== frostState) return;
+        const body = await response.json();
+        if (!Array.isArray(body.actions) || requestState !== frostState) return;
+        frostState.actions = body.actions;
+        if (frostState.activeBoard) {
+          frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+        }
+      } catch (error) {
+        console.warn('[Frost] Failed to refresh board actions:', error);
+      }
+      frostScheduleActionRefresh();
+    }, 5000);
   }
 
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     if (!hosts.length) return;
     if (frostState.loaded && !force) return;
+    const requestState = frostState;
     try {
       const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
+      if (requestState !== frostState) return;
       if (!res.ok) {
         // 401 simply means the session is gone; leave the shell in place.
-        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Command Center unavailable.</p></div>'; });
+        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Frost is unavailable.</p></div>'; });
         return;
       }
       const data = await res.json();
+      const actionsRes = await fetch('/api/frost/actions', {
+        cache: 'no-store', credentials: 'same-origin',
+      });
+      if (requestState !== frostState) return;
+      const actionsBody = actionsRes.ok ? await actionsRes.json() : { actions: [] };
+      frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
+      frostScheduleActionRefresh();
     } catch (e) {
-      console.warn('[Frost] Failed to load command center:', e);
+      console.warn('[Frost] Failed to load Frost boards:', e);
     }
   }
   window.loadFrostCommand = loadFrostCommand;
 
+  window.openFrostAgentBoard = async function (key, boardSlug) {
+    if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
+    const current = frostState;
+    await loadFrostCommand(false);
+    if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key && !tab.static && tab.visible !== false)) {
+      return { ok: false, error: 'This agent board is unavailable.' };
+    }
+    const host = document.querySelector('.custom-body--command');
+    if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
+    const selectedBoard = boardSlug
+      ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostCanonicalAgentKey(board.agent_key) === key)
+      : null;
+    if (boardSlug && !selectedBoard) return { ok: false, error: 'This agent action board is unavailable.' };
+    frostSetTab(key, selectedBoard ? selectedBoard.slug : null);
+    const member = Array.from(host.querySelectorAll('[data-fcc-role-member]'))
+      .find(element => element.dataset.fccRoleMember === key);
+    const target = member || host.querySelector('.fcc-panel');
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start' });
+    }
+    return { ok: true, key, boardSlug: selectedBoard?.slug || null };
+  };
+
   // On logout the section may survive in the DOM, so wipe the rendered boards.
   function resetFrostCommand() {
-    frostState = { loaded: false, activeTab: 'overview', activeBoard: null, data: null };
+    if (frostActionPollTimer) window.clearTimeout(frostActionPollTimer);
+    frostActionPollTimer = null;
+    frostState = {
+      loaded: false,
+      activeTab: 'overview',
+      activeBoard: null,
+      activeView: 'overview',
+      employeeViews: {},
+      data: null,
+      actions: [],
+    };
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
@@ -1466,7 +2001,6 @@
   // an internet-facing page gets to have. Kometa picks changes up on its own
   // scheduled run, and the UI says so in as many words so the absence reads as
   // a decision rather than a broken button.
-  const KOMETA_RUN_TIME = '05:00';
   const KOMETA_REFRESH_MS = 30000;
   const KOMETA_LISTS = [
     { kind: 'actors', title: 'Favourite Actors' },
@@ -1475,8 +2009,19 @@
   const KOMETA_LINE_CLASS = { s: 'section', e: 'error', w: 'warning', o: 'ok', i: 'info' };
 
   const kometaInitial = () => ({
-    loaded: false, tab: 'people', configured: null,
-    actors: [], directors: [], dirty: false, saving: false, notice: null,
+    loaded: false, tab: 'overview', configured: null,
+    overview: null, overviewLoading: false, overviewError: '',
+    actors: [], directors: [], peopleSha: '', dirty: false, saving: false, notice: null,
+    peopleMetrics: null, peopleMetricsLoading: false, peopleMetricsError: '',
+    collectionIndex: null, collectionIndexLoading: false, collectionIndexError: '',
+    collectionQuery: '',
+    separators: null, separatorsLoading: false, separatorsError: '', separatorSaving: '',
+    tmdbQuery: '', tmdbResults: [], tmdbSearching: false, tmdbError: '',
+    tmdbPerson: null, filmography: null, filmographyLoading: false,
+    radarrOptions: null, radarrLists: null, radarrLoading: false, radarrError: '',
+    definitions: null, definition: null, definitionLoading: false,
+    definitionSaving: false, definitionDiff: '', definitionNotice: '',
+    jobs: null, jobsLoading: false, jobLog: null,
     peoplePath: '', logsPath: '',
     logs: [], activeLog: '', logData: null, logsConfigured: null,
     autoRefresh: true, loadingLog: false,
@@ -1489,7 +2034,8 @@
     // The 3D layer. `galaxyPlex` holds the poster/Plex status object that
     // kometaGalaxyPosterNote reads; null means "not asked yet", which is not
     // the same as "unconfigured" and must not print the unconfigured message.
-    galaxy3D: false, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
+    galaxy3D: true, galaxyPlex: null, galaxyQuery: '', galaxySearchResult: null,
+    galaxyMovie: null,
   });
   let kometaState = kometaInitial();
   let kometaTimer = null;
@@ -1511,19 +2057,315 @@
 
   function kometaUnconfigured(what, where) {
     return '<div class="kmt-empty">' +
-      '<h4>Kometa is not configured on this host</h4>' +
+      '<h4>Curator is not configured on this host</h4>' +
       '<p>' + escapeHtml(what) + ' is not present here, so there is nothing to show. ' +
       'This is expected on a local checkout — the files live on the NAS.</p>' +
       (where ? '<p class="kmt-empty-path"><code>' + escapeHtml(where) + '</code></p>' : '') +
     '</div>';
   }
 
+  function kometaDisplay(value, suffix) {
+    if (value === null || value === undefined || value === '') return 'Unavailable';
+    return escapeHtml(String(value)) + (suffix || '');
+  }
+
+  function kometaScheduleLabel() {
+    const schedule = kometaState.overview && kometaState.overview.kometa &&
+      kometaState.overview.kometa.schedule;
+    return schedule ? 'the externally managed schedule (' + schedule + ')' : 'the externally managed schedule';
+  }
+
+  function kometaServiceTone(service) {
+    if (!service || service.state === 'unavailable') return 'error';
+    if (service.state === 'degraded' || service.state === 'idle') return 'warn';
+    if (service.state === 'available') return 'ok';
+    return 'muted';
+  }
+
+  function kometaServiceState(service) {
+    if (!service) return 'Not checked';
+    if (service.state === 'available') return 'Available';
+    if (service.state === 'degraded') return 'Partly available';
+    if (service.state === 'idle') return 'Configured, no run found';
+    if (service.state === 'unavailable') return 'Unavailable';
+    if (service.state === 'unconfigured') {
+      return 'Not configured' + (service.missing && service.missing.length
+        ? ': ' + service.missing.join(', ') : '');
+    }
+    return 'Unknown';
+  }
+
+  function kometaExternalLink(service, label) {
+    if (!service || !service.url) return '';
+    return '<a class="kmt-btn kmt-btn--link" href="' + escapeHtml(service.url) +
+      '" target="_blank" rel="noopener noreferrer">' + escapeHtml(label) + '</a>';
+  }
+
+  function kometaOverviewCard(id, title, service, body, action) {
+    return '<article class="kmt-service is-' + kometaServiceTone(service) + '" data-kmt-service="' +
+      escapeHtml(id) + '">' +
+        '<header class="kmt-service-head"><h4>' + escapeHtml(title) + '</h4>' +
+          '<span class="kmt-service-state">' + escapeHtml(kometaServiceState(service)) + '</span></header>' +
+        '<div class="kmt-service-body">' + body + '</div>' +
+        (action ? '<footer class="kmt-service-actions">' + action + '</footer>' : '') +
+      '</article>';
+  }
+
+  function kometaRenderOverview() {
+    if (kometaState.overviewLoading && !kometaState.overview) {
+      return '<div class="kmt-empty"><h4>Checking the media workflow…</h4>' +
+        '<p>Plex, Seerr, Kometa, Radarr, and Sonarr are being queried server-side.</p></div>';
+    }
+    if (kometaState.overviewError && !kometaState.overview) {
+      return '<div class="kmt-empty"><h4>Curator overview unavailable</h4><p>' +
+        escapeHtml(kometaState.overviewError) + '</p>' +
+        '<button class="kmt-btn" type="button" data-kmt-overview-refresh="1">Try again</button></div>';
+    }
+    const data = kometaState.overview;
+    if (!data) return '<div class="kmt-empty"><h4>Overview not loaded</h4></div>';
+    const plex = data.plex || {};
+    const seerr = data.seerr || {};
+    const kometa = data.kometa || {};
+    const radarr = data.radarr || {};
+    const sonarr = data.sonarr || {};
+    const latest = kometa.latestRun;
+    const definitions = kometa.definitions;
+    const config = kometa.config;
+
+    const cards =
+      kometaOverviewCard('plex', 'Plex · library truth', plex,
+        '<dl class="kmt-summary">' +
+          '<div><dt>Movie libraries</dt><dd>' + kometaDisplay(plex.movieLibraries) + '</dd></div>' +
+          '<div><dt>Owned movies</dt><dd>' + kometaDisplay(plex.movies) + '</dd></div>' +
+          '<div><dt>TV libraries</dt><dd>' + kometaDisplay(plex.tvLibraries) + '</dd></div>' +
+          '<div><dt>Owned series</dt><dd>' + kometaDisplay(plex.series) + '</dd></div>' +
+          '<div><dt>Read coverage</dt><dd>' +
+            (plex.partial === true ? 'Partial' : (plex.partial === false ? 'Complete' : 'Unavailable')) +
+          '</dd></div></dl>',
+        kometaExternalLink(plex, 'Open Plex')) +
+      kometaOverviewCard('seerr', 'Seerr · request front door', seerr,
+        '<p class="kmt-service-copy">All movie and series requests start here. Curator does not bypass it.</p>' +
+        '<dl class="kmt-summary"><div><dt>Recent requests read</dt><dd>' +
+          kometaDisplay(seerr.requestCount) + '</dd></div><div><dt>Version</dt><dd>' +
+          kometaDisplay(seerr.version) + '</dd></div></dl>',
+        kometaExternalLink(seerr, 'Request in Seerr')) +
+      kometaOverviewCard('kometa', 'Kometa · curation engine', kometa,
+        '<dl class="kmt-summary"><div><dt>Latest run</dt><dd>' +
+          kometaDisplay(latest && latest.status) + '</dd></div><div><dt>Last activity</dt><dd>' +
+          kometaDisplay(latest && latest.lastActivity) + '</dd></div><div><dt>Workit definitions</dt><dd>' +
+          kometaDisplay(definitions && definitions.count) + '</dd></div><div><dt>Syntax valid</dt><dd>' +
+          kometaDisplay(definitions && definitions.valid) + '</dd></div><div><dt>Syntax invalid</dt><dd>' +
+          kometaDisplay(definitions && definitions.invalid) + '</dd></div><div><dt>Configured libraries</dt><dd>' +
+          kometaDisplay(config && config.libraryCount) + '</dd></div></dl>' +
+          (definitions && Array.isArray(definitions.files) && definitions.files.length
+            ? '<p class="kmt-service-copy kmt-definition-list">' +
+                definitions.files.map(function (file) {
+                  const name = typeof file === 'string' ? file : file.name;
+                  const suffix = typeof file === 'object' ? (file.valid ? ' \u2713' : ' \u2717') : '';
+                  return escapeHtml(name + suffix);
+                }).join(', ') +
+                (definitions.truncated ? ' …' : '') + '</p>' : '') +
+          '<p class="kmt-service-copy">Validation is read-only here. Advanced YAML writes are manifest-gated, and fixed runs go through the isolated runner.</p>',
+        '<button class="kmt-btn" type="button" data-kmt-open-tab="configuration">Inspect configuration</button>') +
+      kometaOverviewCard('radarr', 'Radarr · movies and TMDb lists', radarr,
+        '<dl class="kmt-summary"><div><dt>Movies</dt><dd>' +
+          kometaDisplay(radarr.inventory && radarr.inventory.total) + '</dd></div><div><dt>Monitored</dt><dd>' +
+          kometaDisplay(radarr.inventory && radarr.inventory.monitored) + '</dd></div><div><dt>Missing files</dt><dd>' +
+          kometaDisplay(radarr.inventory && radarr.inventory.missing) + '</dd></div></dl>',
+        kometaExternalLink(radarr, 'Open Radarr')) +
+      kometaOverviewCard('sonarr', 'Sonarr · read-only series', sonarr,
+        '<dl class="kmt-summary"><div><dt>Series</dt><dd>' +
+          kometaDisplay(sonarr.inventory && sonarr.inventory.total) + '</dd></div><div><dt>Monitored</dt><dd>' +
+          kometaDisplay(sonarr.inventory && sonarr.inventory.monitored) + '</dd></div><div><dt>Missing episodes</dt><dd>' +
+          kometaDisplay(sonarr.inventory && sonarr.inventory.missingEpisodes) + '</dd></div></dl>',
+        kometaExternalLink(sonarr, 'Open Sonarr'));
+
+    return '<div class="kmt-workflow">' +
+        '<div><span>Discover &amp; request</span><strong>Seerr</strong></div>' +
+        '<span aria-hidden="true">\u2192</span><div><span>Acquire &amp; monitor</span><strong>Radarr / Sonarr</strong></div>' +
+        '<span aria-hidden="true">\u2192</span><div><span>Own &amp; watch</span><strong>Plex</strong></div>' +
+        '<span aria-hidden="true">\u2192</span><div><span>Curate</span><strong>Kometa</strong></div>' +
+      '</div>' +
+      '<div class="kmt-overview-bar"><p>Operational values are shown only when the upstream API returned them.</p>' +
+        '<button class="kmt-btn" type="button" data-kmt-overview-refresh="1"' +
+          (kometaState.overviewLoading ? ' disabled' : '') + '>' +
+          (kometaState.overviewLoading ? 'Checking\u2026' : 'Refresh status') + '</button></div>' +
+      '<div class="kmt-services">' + cards + '</div>';
+  }
+
+  function kometaRequestStatus(value) {
+    const labels = { 1: 'Pending approval', 2: 'Approved', 3: 'Declined' };
+    return labels[value] || (value === null || value === undefined ? 'Unavailable' : 'Status ' + value);
+  }
+
+  function kometaRenderOperations() {
+    const data = kometaState.overview;
+    if (!data) return kometaRenderOverview();
+    const seerr = data.seerr || {};
+    const requests = Array.isArray(seerr.requests) ? seerr.requests : null;
+    const requestRows = requests && requests.length
+      ? requests.map((request) => '<li class="kmt-request">' +
+          '<span><strong>' + escapeHtml(request.title) + '</strong><small>' +
+            escapeHtml(request.mediaType) + (request.requestedBy ? ' · ' + escapeHtml(request.requestedBy) : '') +
+          '</small></span><span class="kmt-request-state">' +
+            escapeHtml(kometaRequestStatus(request.status)) + '</span></li>').join('')
+      : '<li class="kmt-request kmt-request--empty">' +
+          (requests ? 'No recent requests returned by Seerr.' : 'Recent requests unavailable.') + '</li>';
+
+    const arrCard = (service, missingLabel, missingValue) => {
+      const importLists = service.importLists;
+      const listRows = importLists && Array.isArray(importLists.items) && importLists.items.length
+        ? '<ul class="kmt-import-lists">' + importLists.items.map((item) =>
+            '<li><span><strong>' + escapeHtml(item.name) + '</strong><small>' +
+              escapeHtml(item.implementation || 'Type unavailable') + '</small></span>' +
+              '<span class="kmt-import-state">' +
+                (item.enabled === true ? 'Enabled' : (item.enabled === false ? 'Paused' : 'Unavailable')) +
+              '</span></li>').join('') + '</ul>'
+        : '<p class="kmt-service-copy">' +
+            (importLists ? 'No import lists returned.' : 'Import-list visibility unavailable.') + '</p>';
+      return (
+      kometaOverviewCard(service.id || '', service.label || 'Service', service,
+        '<dl class="kmt-summary"><div><dt>Queue</dt><dd>' + kometaDisplay(service.queue) +
+        '</dd></div><div><dt>Health messages</dt><dd>' +
+        kometaDisplay(Array.isArray(service.health) ? service.health.length : null) +
+        '</dd></div><div><dt>' + escapeHtml(missingLabel) + '</dt><dd>' +
+        kometaDisplay(missingValue) + '</dd></div><div><dt>Import lists</dt><dd>' +
+        kometaDisplay(importLists && importLists.count) + '</dd></div></dl>' +
+        (Array.isArray(service.health) && service.health.length
+          ? '<ul class="kmt-health">' + service.health.map((message) =>
+              '<li>' + escapeHtml(message) + '</li>').join('') + '</ul>' : '') +
+        '<h5 class="kmt-subhead">Import lists</h5>' + listRows,
+        kometaExternalLink(service, 'Open ' + (service.label || 'service')))
+      );
+    };
+
+    return '<div class="kmt-ops-grid">' +
+      '<section class="kmt-requests"><header><div><h4>Recent Seerr requests</h4>' +
+        '<p>Visibility only. New requests always open in Seerr.</p></div>' +
+        kometaExternalLink(seerr, 'Request in Seerr') + '</header><ul>' + requestRows + '</ul></section>' +
+      '<div class="kmt-ops-services">' +
+        arrCard(data.radarr || {}, 'Missing movie files',
+          data.radarr && data.radarr.inventory && data.radarr.inventory.missing) +
+        arrCard(data.sonarr || {}, 'Missing episodes',
+          data.sonarr && data.sonarr.inventory && data.sonarr.inventory.missingEpisodes) +
+      '</div></div>';
+  }
+
+  function kometaRenderConfiguration() {
+    const data = kometaState.overview;
+    if (!data) return kometaRenderOverview();
+    const kometa = data.kometa || {};
+    const config = kometa.config || {};
+    const definitions = kometa.definitions || {};
+    const libraries = Array.isArray(config.libraries) ? config.libraries : [];
+    const collectionIndex = kometaState.collectionIndex;
+    const allCollections = collectionIndex && Array.isArray(collectionIndex.collections)
+      ? collectionIndex.collections : null;
+    const collectionQuery = kometaState.collectionQuery.trim().toLocaleLowerCase();
+    const visibleCollections = allCollections
+      ? allCollections.filter((collection) => !collectionQuery ||
+          [collection.title, collection.sortTitle, collection.sectionTitle]
+            .some((value) => String(value || '').toLocaleLowerCase().includes(collectionQuery)))
+      : null;
+    const definitionRows = Array.isArray(definitions.files) && definitions.files.length
+      ? definitions.files.map((file) => '<li><span><strong>' + escapeHtml(file.name) +
+          '</strong><small>' +
+            (Array.isArray(file.keys) && file.keys.length
+              ? escapeHtml(file.keys.join(', ')) : 'No root keys reported') +
+          '</small></span><span class="kmt-definition-state ' +
+            (file.valid ? 'is-ok' : 'is-error') + '">' +
+            (file.valid ? 'Valid' : escapeHtml(file.error || 'Invalid')) +
+          '</span></li>').join('')
+      : '<li class="kmt-request--empty">No readable top-level YAML definitions.</li>';
+    const libraryRows = libraries.length
+      ? libraries.map((library) => '<article class="kmt-library-config">' +
+          '<header><h5>' + escapeHtml(library.name) + '</h5></header>' +
+          '<dl class="kmt-summary">' +
+            '<div><dt>Collection sources</dt><dd>' + library.collectionFiles.length + '</dd></div>' +
+            '<div><dt>Overlay sources</dt><dd>' + library.overlayFiles.length + '</dd></div>' +
+            '<div><dt>Operations</dt><dd>' + library.operations.length + '</dd></div>' +
+          '</dl>' +
+          (library.collectionFiles.length
+            ? '<p><strong>Collections:</strong> ' + escapeHtml(library.collectionFiles.join(', ')) + '</p>' : '') +
+          (library.overlayFiles.length
+            ? '<p><strong>Overlays:</strong> ' + escapeHtml(library.overlayFiles.join(', ')) + '</p>' : '') +
+        '</article>').join('')
+      : '<div class="kmt-empty"><h4>No Kometa libraries available</h4><p>' +
+          escapeHtml(config.error || 'Mount the live config.yml to inspect library wiring.') + '</p></div>';
+    const plexCollectionRows = visibleCollections && visibleCollections.length
+      ? visibleCollections.map((collection) => '<li><span><strong>' +
+          escapeHtml(collection.title) + '</strong><small>' +
+            escapeHtml(collection.sectionTitle || ('Section ' + collection.section)) +
+          '</small></span><span class="kmt-collection-sort">' +
+            escapeHtml(collection.sortTitle || 'No custom sort title') +
+            (collection.childCount === null ? '' : ' · ' + collection.childCount + ' items') +
+          '</span></li>').join('')
+      : '<li class="kmt-request--empty">' +
+          (kometaState.collectionIndexLoading ? 'Reading Plex collections\u2026'
+            : (kometaState.collectionIndexError || (allCollections
+              ? 'No collection matches this filter.' : 'Plex collection inventory not loaded.'))) +
+        '</li>';
+
+    return '<div class="kmt-config-grid">' +
+      '<section class="kmt-config-section"><header><div><h4>Live Kometa configuration</h4>' +
+        '<p>Read-only summary; credentials and raw YAML never reach the browser.</p></div></header>' +
+        '<dl class="kmt-summary kmt-summary--wide">' +
+          '<div><dt>Config syntax</dt><dd>' +
+            (config.available ? (config.valid ? 'Valid' : 'Invalid') : 'Unavailable') + '</dd></div>' +
+          '<div><dt>Libraries</dt><dd>' + kometaDisplay(config.libraryCount) + '</dd></div>' +
+          '<div><dt>Playlist sources</dt><dd>' +
+            kometaDisplay(Array.isArray(config.playlistFiles) ? config.playlistFiles.length : null) + '</dd></div>' +
+          '<div><dt>Plex / Radarr / Sonarr / TMDb</dt><dd>' +
+            (config.integrations
+              ? ['plex', 'radarr', 'sonarr', 'tmdb'].filter((key) => config.integrations[key]).length + ' / 4'
+              : 'Unavailable') + '</dd></div>' +
+        '</dl><div class="kmt-library-configs">' + libraryRows + '</div></section>' +
+      '<section class="kmt-config-section"><header><div><h4>/workit definitions</h4>' +
+        '<p>Bounded inventory and syntax/root-key validation. Editing is limited to the checked-in manifest.</p>' +
+        '</div></header><ul class="kmt-definition-rows">' + definitionRows + '</ul></section>' +
+      '<section class="kmt-config-section"><header class="kmt-collection-head"><div><h4>Plex collection order</h4>' +
+        '<p>Library truth including the actual Plex sort title. Changes remain in Plex/Kometa, not this browser.</p>' +
+        '</div><input class="kmt-input" type="search" data-kmt-collection-search="1" ' +
+          'value="' + escapeHtml(kometaState.collectionQuery) + '" placeholder="Filter collections\u2026" ' +
+          'aria-label="Filter Plex collections"></header>' +
+        '<p class="kmt-service-copy">' +
+          (collectionIndex ? kometaDisplay(collectionIndex.count) + ' collections' : 'Collection count unavailable') +
+          (collectionIndex && collectionIndex.partial ? ' · partial library read' : '') + '</p>' +
+        '<ul class="kmt-definition-rows kmt-collection-rows">' + plexCollectionRows + '</ul></section>' +
+      '<section class="kmt-boundaries"><h4>Safety boundaries</h4>' +
+        '<p>Runner commands are fixed, YAML paths are manifest-gated, poster names must already exist, and ' +
+        'config.yml remains summary-only. Collection mutation stays unavailable until a live target contract can be proven.</p>' +
+      '</section></div>';
+  }
+
   function kometaListMarkup(list) {
     const names = kometaState[list.kind];
-    const items = names.map((name, i) =>
-      '<li class="kmt-item" draggable="true" data-kmt-kind="' + list.kind + '" data-kmt-index="' + i + '">' +
+    const items = names.map((name, i) => {
+      const metrics = kometaState.peopleMetrics && kometaState.peopleMetrics[list.kind];
+      const metric = metrics && metrics[name];
+      let metricMarkup = '';
+      if (kometaState.peopleMetricsLoading) {
+        metricMarkup = '<span class="kmt-person-metric is-loading">Checking\u2026</span>';
+      } else if (metric) {
+        const movies = metric.movies && metric.movies.count;
+        const television = metric.tv && metric.tv.count;
+        const tvLabel = metric.tv && metric.tv.unit === 'episodes' ? 'TV episodes' : 'TV series';
+        const known = [movies, television].filter(value => Number.isFinite(value));
+        const total = known.length ? known.reduce((sum, value) => sum + value, 0) : null;
+        const detail = 'Movies ' +
+          (movies === null || movies === undefined ? 'Unavailable' : String(movies)) +
+          ' · ' + tvLabel + ' ' +
+          (television === null || television === undefined ? 'Unavailable' : String(television));
+        const title = (metric.complete ? 'Complete Plex coverage: ' : 'Partial Plex coverage: ') + detail;
+        metricMarkup = '<span class="kmt-person-metric' + (metric.complete ? '' : ' is-partial') +
+          '" title="' + escapeHtml(title) + '">\ud83c\udfac ' +
+          (total === null ? 'Unavailable' : escapeHtml(String(total)) + (metric.complete ? '' : '+') + ' in Plex') +
+          '</span>';
+      }
+      return '<li class="kmt-item" draggable="true" data-kmt-kind="' + list.kind + '" data-kmt-index="' + i + '">' +
         '<span class="kmt-item-grip" aria-hidden="true">\u2630</span>' +
-        '<span class="kmt-item-name">' + escapeHtml(name) + '</span>' +
+        '<span class="kmt-item-person"><span class="kmt-item-name">' + escapeHtml(name) + '</span>' +
+          metricMarkup + '</span>' +
         '<span class="kmt-item-actions">' +
           '<button type="button" class="kmt-icon" data-kmt-move="up"' + (i === 0 ? ' disabled' : '') +
             ' aria-label="Move ' + escapeHtml(name) + ' up">\u2191</button>' +
@@ -1532,7 +2374,8 @@
           '<button type="button" class="kmt-icon kmt-icon--danger" data-kmt-remove="1"' +
             ' aria-label="Remove ' + escapeHtml(name) + '">\u00d7</button>' +
         '</span>' +
-      '</li>').join('');
+      '</li>';
+    }).join('');
 
     return '<section class="kmt-list" data-kmt-list="' + list.kind + '">' +
       '<header class="kmt-list-head">' +
@@ -1558,13 +2401,22 @@
 
   function kometaRenderPeople() {
     if (kometaState.configured === false) {
-      return kometaUnconfigured('The Kometa people file', kometaState.peoplePath);
+      return kometaUnconfigured('The Curator people source', kometaState.peoplePath);
     }
+
     return '<p class="kmt-hint">' +
-        'Saved changes are picked up by Kometa\u2019s next scheduled run at <strong>' + KOMETA_RUN_TIME + '</strong>. ' +
-        'There is no run-now button: triggering Kometa needs Docker socket access, which this site deliberately does not have.' +
+        'Saved changes are picked up by Curator\u2019s next metadata run on <strong>' +
+        escapeHtml(kometaScheduleLabel()) + '</strong>. ' +
+        'The Run tab queues fixed operations for a separate runner; this web process has no Docker socket.' +
       '</p>' +
       kometaNotice() +
+      (kometaState.peopleMetricsError
+        ? '<p class="kmt-notice is-error">' + escapeHtml(kometaState.peopleMetricsError) + '</p>' : '') +
+      '<div class="kmt-overview-bar"><p>Plex counts load automatically for the currently saved people list.</p>' +
+        '<button class="kmt-btn" type="button" data-kmt-people-metrics="1"' +
+          (kometaState.peopleMetricsLoading ? ' disabled' : '') + '>' +
+          (kometaState.peopleMetricsLoading ? 'Checking Plex\u2026' : 'Refresh Plex counts') +
+        '</button></div>' +
       '<div class="kmt-lists">' + KOMETA_LISTS.map(kometaListMarkup).join('') + '</div>' +
       '<div class="kmt-actions">' +
         '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-save="1"' +
@@ -1576,6 +2428,255 @@
       '</div>';
   }
 
+  function kometaRadarrOptions(selectedProfile, selectedRoot) {
+        const options = kometaState.radarrOptions || {};
+        return {
+          profiles: (options.qualityProfiles || []).map((profile) =>
+            '<option value="' + profile.id + '"' +
+              (profile.id === selectedProfile ? ' selected' : '') + '>' +
+              escapeHtml(profile.name) + '</option>').join(''),
+          roots: (options.rootFolders || []).map((root) =>
+            '<option value="' + escapeHtml(root.path) + '"' +
+              (root.path === selectedRoot ? ' selected' : '') + '>' +
+              escapeHtml(root.path) + '</option>').join(''),
+        };
+      }
+
+  function kometaRenderTmdbResult(person) {
+        return '<button class="kmt-person-result" type="button" data-kmt-person-id="' + person.id +
+          '" data-kmt-person-name="' + escapeHtml(person.name) + '">' +
+          '<strong>' + escapeHtml(person.name) + '</strong><small>' +
+            escapeHtml([person.department, (person.knownFor || []).join(', ')].filter(Boolean).join(' · ') ||
+              'No known-for titles returned') + '</small></button>';
+      }
+
+  function kometaRenderFilmography() {
+        if (kometaState.filmographyLoading) {
+          return '<div class="kmt-empty"><h4>Comparing filmography…</h4></div>';
+        }
+        const data = kometaState.filmography;
+        if (!data) return '';
+        const sourceNote = data.sources
+          ? '<p class="kmt-service-copy">Plex: ' + escapeHtml(data.sources.plex) +
+            ' · Radarr: ' + escapeHtml(data.sources.radarr) +
+            ' · Seerr: ' + escapeHtml(data.sources.seerr) + '</p>' : '';
+        const rows = (data.films || []).map((film) => {
+          const owned = film.owned === true ? 'Owned in Plex'
+            : film.owned === false ? 'Missing from Plex' : 'Plex unavailable';
+          const radarr = film.radarr === null ? 'Radarr unavailable'
+            : film.radarr.present ? (film.radarr.hasFile ? 'Radarr · file present' : 'Radarr · missing file')
+              : 'Not in Radarr';
+          const request = film.requestStatus === null ? 'Request unknown' : 'Seerr status ' + film.requestStatus;
+          return '<li class="kmt-film"><span><strong>' + escapeHtml(film.title) + '</strong><small>' +
+            escapeHtml([film.year, film.role].filter(Boolean).join(' · ')) +
+            '</small></span><span class="kmt-film-status">' +
+            '<em class="' + (film.owned === true ? 'is-owned' : '') + '">' + escapeHtml(owned) + '</em>' +
+            '<em>' + escapeHtml(radarr) + '</em><em>' + escapeHtml(request) + '</em></span></li>';
+        }).join('');
+        return '<section class="kmt-config-section"><header><div><h4>' +
+            escapeHtml(kometaState.tmdbPerson ? kometaState.tmdbPerson.name : 'Selected person') +
+            ' filmography</h4>' + sourceNote + '</div></header>' +
+          '<ul class="kmt-filmography">' + (rows || '<li class="kmt-request--empty">No movie credits returned.</li>') +
+          '</ul></section>';
+      }
+
+  function kometaRenderRadarrLists() {
+        if (kometaState.radarrLoading && !kometaState.radarrLists) {
+          return '<div class="kmt-empty"><h4>Loading Radarr manager…</h4></div>';
+        }
+        if (kometaState.radarrError && !kometaState.radarrLists) {
+          return '<div class="kmt-empty"><h4>Radarr manager unavailable</h4><p>' +
+            escapeHtml(kometaState.radarrError) + '</p></div>';
+        }
+        const lists = kometaState.radarrLists || [];
+        const rows = lists.map((item) => {
+          const choices = kometaRadarrOptions(item.qualityProfileId, item.rootFolderPath);
+          return '<article class="kmt-import-card"><header><div><strong>' + escapeHtml(item.name) +
+            '</strong><small>' + escapeHtml(item.implementation || 'Import list') + ' · #' +
+            escapeHtml(String(item.id)) + '</small></div><span class="kmt-import-state">' +
+            (item.enabled ? 'Enabled' : 'Paused') + '</span></header>' +
+            '<details><summary>Edit list</summary><form data-kmt-radarr-edit="' + item.id + '">' +
+              '<input type="hidden" name="enabled" value="' + (item.enabled ? 'true' : 'false') + '">' +
+              '<label>Name<input class="kmt-input" name="name" maxlength="120" required value="' +
+                escapeHtml(item.name) + '"></label>' +
+              '<label>Quality profile<select class="kmt-select" name="qualityProfileId" required>' +
+                choices.profiles + '</select></label>' +
+              '<label>Root folder<select class="kmt-select" name="rootFolderPath" required>' +
+                choices.roots + '</select></label>' +
+              '<label class="kmt-toggle"><input type="checkbox" name="searchOnAdd"' +
+                (item.searchOnAdd ? ' checked' : '') + '> Search on add</label>' +
+              '<div class="kmt-actions"><button class="kmt-btn" type="submit">Save</button>' +
+                '<button class="kmt-btn" type="button" data-kmt-radarr-toggle="' + item.id +
+                  '" data-kmt-enabled="' + (!item.enabled) + '">' +
+                  (item.enabled ? 'Pause' : 'Enable') + '</button>' +
+                '<button class="kmt-btn kmt-icon--danger" type="button" data-kmt-radarr-delete="' +
+                  item.id + '">Delete</button></div></form></details></article>';
+        }).join('');
+        return '<section class="kmt-config-section"><header class="kmt-collection-head"><div>' +
+            '<h4>Radarr TMDb person lists</h4><p>Changes are sent to Radarr only after confirmation.</p></div>' +
+            '<button class="kmt-btn" type="button" data-kmt-radarr-sync="1">Sync import lists</button></header>' +
+          '<div class="kmt-import-grid">' +
+            (rows || '<p class="kmt-service-copy">No Radarr import lists returned.</p>') +
+          '</div></section>';
+      }
+
+  function kometaRenderPeopleManager() {
+        const selected = kometaState.tmdbPerson;
+        const choices = kometaRadarrOptions(null, null);
+        return kometaRenderPeople() +
+          '<section class="kmt-config-section kmt-tmdb"><header><div><h4>Find a person on TMDb</h4>' +
+            '<p>The key stays server-side. Results and filmography are bounded.</p></div></header>' +
+            '<form class="kmt-search-form" data-kmt-tmdb-search="1">' +
+              '<input class="kmt-input" name="query" minlength="2" maxlength="80" required value="' +
+                escapeHtml(kometaState.tmdbQuery) + '" placeholder="Actor or director name">' +
+              '<button class="kmt-btn" type="submit"' + (kometaState.tmdbSearching ? ' disabled' : '') + '>' +
+                (kometaState.tmdbSearching ? 'Searching…' : 'Search TMDb') + '</button></form>' +
+            (kometaState.tmdbError ? '<p class="kmt-notice is-error">' +
+              escapeHtml(kometaState.tmdbError) + '</p>' : '') +
+            '<div class="kmt-person-results">' +
+              kometaState.tmdbResults.map(kometaRenderTmdbResult).join('') + '</div>' +
+            (selected && kometaState.radarrOptions
+              ? '<form class="kmt-radarr-create" data-kmt-radarr-create="1">' +
+                  '<h5>Create Radarr person import list for ' + escapeHtml(selected.name) + '</h5>' +
+                  '<input type="hidden" name="personId" value="' + selected.id + '">' +
+                  '<label>Name<input class="kmt-input" name="name" maxlength="120" required value="' +
+                    escapeHtml(selected.name) + '"></label>' +
+                  '<label>Quality profile<select class="kmt-select" name="qualityProfileId" required>' +
+                    choices.profiles + '</select></label>' +
+                  '<label>Root folder<select class="kmt-select" name="rootFolderPath" required>' +
+                    choices.roots + '</select></label>' +
+                  '<div class="kmt-check-row"><label><input type="checkbox" name="cast" checked> Cast</label>' +
+                    '<label><input type="checkbox" name="director"> Director</label>' +
+                    '<label><input type="checkbox" name="producer"> Producer</label>' +
+                    '<label><input type="checkbox" name="writer"> Writer</label>' +
+                    '<label><input type="checkbox" name="searchOnAdd"> Search on add</label></div>' +
+                  '<button class="kmt-btn kmt-btn--primary" type="submit">Create import list</button></form>'
+              : '') + '</section>' +
+          kometaRenderFilmography() + kometaRenderRadarrLists();
+      }
+
+  function kometaRenderYaml() {
+        const rows = (kometaState.definitions || []).map((item) =>
+          '<button class="kmt-definition-button' +
+            (kometaState.definition && kometaState.definition.id === item.id ? ' is-active' : '') +
+            '" type="button" data-kmt-definition="' + item.id + '"' +
+            (item.available ? '' : ' disabled') + '><strong>' + escapeHtml(item.label) +
+            '</strong><small>' + escapeHtml(item.path) +
+            (item.available ? '' : ' · unavailable') + '</small></button>').join('');
+        const active = kometaState.definition;
+        return '<div class="kmt-yaml-layout"><aside class="kmt-definition-menu">' + rows + '</aside>' +
+          '<section class="kmt-config-section">' +
+            (kometaState.definitionLoading ? '<div class="kmt-empty"><h4>Loading definition…</h4></div>'
+              : active ? '<header><div><h4>' + escapeHtml(active.label) + '</h4><p><code>' +
+                  escapeHtml(active.path) + '</code> · expected SHA ' +
+                  escapeHtml(active.sha256.slice(0, 12)) + '…</p></div></header>' +
+                '<textarea class="kmt-yaml-editor" data-kmt-yaml-content="1" spellcheck="false">' +
+                  escapeHtml(active.content) + '</textarea>' +
+                '<div class="kmt-actions"><button class="kmt-btn" type="button" data-kmt-yaml-preview="1">' +
+                  'Validate &amp; preview</button><button class="kmt-btn kmt-btn--primary" type="button" ' +
+                  'data-kmt-yaml-save="1"' + (kometaState.definitionSaving ? ' disabled' : '') + '>Save YAML</button></div>' +
+                (kometaState.definitionNotice ? '<p class="kmt-notice">' +
+                  escapeHtml(kometaState.definitionNotice) + '</p>' : '') +
+                (kometaState.definitionDiff ? '<pre class="kmt-yaml-diff">' +
+                  escapeHtml(kometaState.definitionDiff) + '</pre>' : '')
+              : '<div class="kmt-empty"><h4>Select an allowlisted definition</h4>' +
+                  '<p>Raw config.yml and arbitrary workit paths are not available here.</p></div>') +
+          '</section></div>';
+      }
+
+  function kometaRenderRun() {
+        const jobs = kometaState.jobs || [];
+        const rows = jobs.map((job) =>
+          '<article class="kmt-job"><header><strong>' + escapeHtml(job.command || job.kind) +
+            '</strong><span class="kmt-import-state">' + escapeHtml(job.status) + '</span></header>' +
+            '<small>' + escapeHtml(job.createdAt || '') + '</small><div class="kmt-actions">' +
+              '<button class="kmt-btn" type="button" data-kmt-job-log="' + escapeHtml(job.id) + '">View log</button>' +
+              (job.status === 'queued' || job.status === 'running'
+                ? '<button class="kmt-btn" type="button" data-kmt-job-cancel="' +
+                    escapeHtml(job.id) + '">Cancel</button>' : '') + '</div></article>').join('');
+        return '<section class="kmt-run-panel">' + kometaNotice() + '<div class="kmt-run-actions">' +
+            '<article><h4>Collections only</h4><p>Runs the fixed Movies collections-only command.</p>' +
+              '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-run="collections">' +
+                'Run collections</button></article>' +
+            '<article><h4>Overlays only</h4><p>Runs the fixed Movies overlays-only command.</p>' +
+              '<button class="kmt-btn kmt-btn--primary" type="button" data-kmt-run="overlays">' +
+                'Run overlays</button></article></div>' +
+          '<div class="kmt-overview-bar"><p>The web process has no Docker socket. Jobs are executed by the isolated runner.</p>' +
+            '<button class="kmt-btn" type="button" data-kmt-jobs-refresh="1">Refresh jobs</button></div>' +
+          '<div class="kmt-job-grid">' + (rows || '<p class="kmt-service-copy">No jobs recorded.</p>') + '</div>' +
+          (kometaState.jobLog ? '<pre class="kmt-yaml-diff">' +
+            escapeHtml(kometaState.jobLog.log || '') + '</pre>' : '') + '</section>';
+      }
+
+  function kometaRenderDocs() {
+        const config = kometaState.overview && kometaState.overview.kometa &&
+          kometaState.overview.kometa.config;
+        const libraries = config && Array.isArray(config.libraries) ? config.libraries : [];
+        const kometaWiki = 'https:' + '//kometa.wiki/en/latest';
+        return '<div class="kmt-docs"><section class="kmt-config-section"><h4>Joris’s live Movies + TV setup</h4>' +
+            '<p>Sanitized summary only; credentials and raw config.yml never reach the browser.</p>' +
+            '<ul class="kmt-definition-rows">' +
+              libraries.map((library) => '<li><span><strong>' + escapeHtml(library.name) +
+                '</strong><small>' + library.collectionFiles.length + ' collection sources · ' +
+                library.overlayFiles.length + ' overlay sources</small></span></li>').join('') +
+            '</ul></section><section class="kmt-config-section"><h4>Official Kometa references</h4>' +
+            '<div class="kmt-doc-links">' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/config/overview/" target="_blank" rel="noopener noreferrer">Configuration</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/collections/" target="_blank" rel="noopener noreferrer">Collections</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/overlays/" target="_blank" rel="noopener noreferrer">Overlays</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/files/templates/" target="_blank" rel="noopener noreferrer">Templates</a>' +
+              '<a class="kmt-btn kmt-btn--link" href="' + kometaWiki + '/config/plex/" target="_blank" rel="noopener noreferrer">Plex libraries</a>' +
+            '</div></section></div>';
+      }
+
+  function kometaRenderSeparators() {
+      if (kometaState.separatorsLoading && !kometaState.separators) {
+        return '<div class="kmt-empty"><h4>Loading separator posters…</h4></div>';
+      }
+      if (kometaState.separatorsError && !kometaState.separators) {
+        return '<div class="kmt-empty"><h4>Separator posters unavailable</h4><p>' +
+          escapeHtml(kometaState.separatorsError) + '</p>' +
+          '<button class="kmt-btn" type="button" data-kmt-separators-refresh="1">Try again</button></div>';
+      }
+      const data = kometaState.separators;
+      if (!data || data.configured === false) {
+        return kometaUnconfigured('The separator poster directory', data && data.path);
+      }
+      const assets = Array.isArray(data.assets) ? data.assets : [];
+      const cards = assets.map(function (asset) {
+        const busy = kometaState.separatorSaving === asset.filename;
+        const valid = asset.sha256 && asset.width && asset.height;
+        return '<article class="kmt-poster-card">' +
+          '<div class="kmt-poster-preview">' +
+            (valid
+              ? '<img src="/api/kometa/separators/' + encodeURIComponent(asset.filename) +
+                  '?sha=' + encodeURIComponent(asset.sha256) + '" alt="' +
+                  escapeHtml(asset.filename.replace(/\.png$/i, '')) + ' separator poster" loading="lazy">'
+              : '<div class="kmt-poster-invalid">Invalid PNG</div>') +
+          '</div><div class="kmt-poster-copy"><strong>' +
+            escapeHtml(asset.filename.replace(/\.png$/i, '')) + '</strong><small>' +
+            (valid ? escapeHtml(asset.width + ' × ' + asset.height + ' · ' +
+              Math.round(asset.size / 1024) + ' KB') : 'Repair outside Curator before replacement') +
+          '</small></div>' +
+          (valid ? '<label class="kmt-btn kmt-poster-replace' + (busy ? ' is-disabled' : '') + '">' +
+            (busy ? 'Replacing…' : 'Replace PNG') +
+            '<input type="file" accept="image/png,.png" data-kmt-separator-file="' +
+              escapeHtml(asset.filename) + '" data-kmt-separator-sha="' +
+              escapeHtml(asset.sha256) + '"' + (busy ? ' disabled' : '') + '></label>' : '') +
+        '</article>';
+      }).join('');
+      return '<div class="kmt-overview-bar"><p>Only these existing direct-child PNGs can be replaced. ' +
+          'Uploads must be under 5 MiB and keep the current pixel dimensions.</p>' +
+          '<button class="kmt-btn" type="button" data-kmt-separators-refresh="1"' +
+            (kometaState.separatorsLoading ? ' disabled' : '') + '>' +
+            (kometaState.separatorsLoading ? 'Refreshing…' : 'Refresh posters') + '</button></div>' +
+        kometaNotice() +
+        (assets.length
+          ? '<div class="kmt-poster-grid">' + cards + '</div>'
+          : '<div class="kmt-empty"><h4>No separator posters found</h4>' +
+              '<p>The mounted directory exists but has no direct-child PNG files.</p></div>');
+    }
+
   function kometaStatCard(value, label, alert) {
     return '<div class="kmt-stat' + (alert ? ' is-alert' : '') + '">' +
       '<span class="kmt-stat-num">' + escapeHtml(String(value)) + '</span>' +
@@ -1584,7 +2685,7 @@
 
   function kometaRenderActivity() {
     if (kometaState.logsConfigured === false) {
-      return kometaUnconfigured('The Kometa log directory', kometaState.logsPath);
+      return kometaUnconfigured('The Curator activity source', kometaState.logsPath);
     }
     const data = kometaState.logData;
     const stats = (data && data.stats) || null;
@@ -1619,7 +2720,7 @@
         (data ? '<span class="kmt-meta">' + escapeHtml(String(data.lines.length)) + ' of ' +
           escapeHtml(String(data.totalLines)) + ' lines</span>' : '') +
       '</div>' +
-      '<div class="kmt-log" role="log" aria-label="Kometa log tail" tabindex="0">' + lines + '</div>';
+      '<div class="kmt-log" role="log" aria-label="Curator activity log" tabindex="0">' + lines + '</div>';
   }
 
   // ---- KOMETA GALAXY ----
@@ -1855,17 +2956,17 @@
         // exists, and it is not on screen. Saying "no match" here would be a
         // lie, and doing nothing at all would be worse.
         text: '\u201c' + m.title + '\u201d is in ' +
-          (m.collection ? m.collection : 'this run\u2019s data') +
+          (m.collection ? m.collection : 'the Plex library data') +
           ' but is not drawn in the current sky, so there is nothing to fly to. ' +
           'It was left out by one of the limits named above \u2014 raise the limit or ' +
-          'narrow the run to bring it into view.',
+          'narrow the sky to bring it into view.',
       };
     }
 
     return {
       tone: 'warn',
       text: 'Nothing in this sky matches \u201c' + q + '\u201d. ' +
-        'Only titles Plex returned for the collections in this run are searchable.',
+        'Only movies returned from readable Plex movie libraries are searchable.',
     };
   }
 
@@ -1915,15 +3016,12 @@
         : 'PLEX_URL and PLEX_TOKEN';
       return 'Cover art is off because ' + missing + ' ' +
         (status.missing && status.missing.length === 1 ? 'is' : 'are') +
-        ' not set. Collections are still sized by how much they hold, from the run log. ' +
-        'Every title is drawn as an empty frame because no artwork was requested \u2014 ' +
-        'not because the artwork is missing from Plex.';
+        ' not set. The movie galaxy cannot be loaded until Plex is configured.';
     }
     if (Number.isFinite(status.searchIncomplete) && status.searchIncomplete > 0) {
-      return status.searchIncomplete + ' of the collections in this run could not be looked up ' +
-        'completely: at least one Plex library section did not answer, so those titles may exist ' +
-        'and simply be unreadable right now. They are drawn as empty frames \u2014 but that is ' +
-        'NOT evidence that Plex has no artwork for them, only that we could not ask.';
+      return status.searchIncomplete + ' Plex movie ' +
+        (status.searchIncomplete === 1 ? 'library could' : 'libraries could') +
+        ' not be read, so this galaxy is incomplete.';
     }
     if (Number.isFinite(status.emptyInPlex) && status.emptyInPlex > 0) {
       return status.emptyInPlex + ' of the collections in this run are recorded in the log as ' +
@@ -2093,28 +3191,31 @@
     '</div>';
   }
 
-  function kometaRenderGalaxy() {
-    if (kometaState.galaxyConfigured === false) {
-      return kometaUnconfigured('The Kometa log directory', kometaState.galaxyPath);
-    }
+  function kometaRenderGalaxy(model = kometaState) {
+    const kometaState = model;
     if (kometaState.galaxyLoading && !kometaState.galaxyLoaded) {
-      return '<p class="kmt-hint">Reading the run log\u2026</p>';
+      return '<p class="kmt-hint">Reading movie libraries from Plex\u2026</p>';
     }
-    if (kometaState.galaxyLoaded && !kometaState.galaxyLog) {
+    if (kometaState.galaxyConfigured === false) {
       return '<div class="kmt-empty">' +
-        '<h4>No Kometa run log yet</h4>' +
-        '<p>The log directory is present but holds no log Kometa has written. ' +
-        'There is nothing to map until a run has happened.</p></div>';
+        '<h4>Plex is not configured</h4>' +
+        '<p>Set <code>PLEX_URL</code> and <code>PLEX_TOKEN</code> to build the movie galaxy.</p></div>';
     }
 
     const list = kometaState.galaxyCollections;
     const count = list.length;
     const showLabels = count > 0 && count <= KOMETA_GALAXY_LABEL_LIMIT;
+    const totalMovies = kometaState.galaxyStats
+      ? Number(kometaState.galaxyStats.totalMovies) || 0
+      : 0;
+    const libraryCount = kometaState.galaxyStats
+      ? Number(kometaState.galaxyStats.libraryCount) || 0
+      : 0;
 
     const head = '<div class="kmt-galaxy-bar">' +
       '<span class="kmt-galaxy-scope">' +
-        escapeHtml(kometaState.galaxyLog || '\u2014') + ' \u2014 ' +
-        count + ' collection' + (count === 1 ? '' : 's') +
+        'Plex \u2014 ' + totalMovies + ' movies \u00b7 ' +
+        libraryCount + ' ' + (libraryCount === 1 ? 'library' : 'libraries') +
       '</span>' +
       '<label class="kmt-galaxy-search">' +
         '<span class="sr-only">Search for a title</span>' +
@@ -2122,21 +3223,53 @@
           ' data-kmt-galaxy-search="1" autocomplete="off"' +
           ' value="' + escapeHtml(kometaState.galaxyQuery || '') + '" />' +
       '</label>' +
-      '<button class="kmt-btn" type="button" data-kmt-galaxy-3d="1"' +
-        ' aria-pressed="' + (kometaState.galaxy3D ? 'true' : 'false') + '">' +
-        (kometaState.galaxy3D ? 'Flat view' : '3D view') +
-      '</button>' +
       '<button class="kmt-btn" type="button" data-kmt-galaxy-refresh="1">Refresh</button>' +
     '</div>';
 
     if (!count) {
-      // Zero is a real answer here, not a failure. An overlays-only run builds
-      // no collections at all, and an empty sky is the honest picture of that.
       return head + '<div class="kmt-empty">' +
-        '<h4>This run built no collections</h4>' +
-        '<p>Kometa announced no collections in <code>' + escapeHtml(kometaState.galaxyLog || '') +
-        '</code>. An overlays-only run builds none, and that is what an empty sky means here — ' +
-        'not a map that failed to load.</p></div>';
+        '<h4>Plex returned no movies</h4>' +
+        '<p>No readable Plex section of type <code>movie</code> contained a title.</p></div>';
+    }
+
+    if (kometaState.galaxy3D) {
+      const posterNote = kometaGalaxyPosterNote(kometaState.galaxyPlex);
+      const searchNote = kometaGalaxySearchNotice(
+        kometaState.galaxySearchResult, kometaState.galaxyQuery);
+      return head +
+        '<div class="kmt-galaxy-toolbar">' +
+          '<div class="kmt-galaxy-status" role="status" aria-live="polite">' +
+            '<span class="kmt-galaxy-status-help" title="Select a poster to focus its collection and open movie details.">' +
+              'Select a poster for details</span>' +
+            '<span class="kmt-galaxy-status-item' + (posterNote ? ' is-info' : ' is-hidden') + '"' +
+              ' data-kmt-galaxy-posters="1"' +
+              (posterNote ? ' title="' + escapeHtml(posterNote) + '"' : '') + '>' +
+              (posterNote ? escapeHtml(posterNote) : '') + '</span>' +
+            '<span class="kmt-galaxy-status-item' +
+              (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
+              ' data-kmt-galaxy-searchnote="1"' +
+              (searchNote ? ' title="' + escapeHtml(searchNote.text) + '"' : '') + '>' +
+              (searchNote ? escapeHtml(searchNote.text) : '') + '</span>' +
+          '</div>' +
+          '<div class="kmt-galaxy-controls" role="group" aria-label="Galaxy camera controls">' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-left"' +
+              ' aria-label="Rotate galaxy left">\u21b6 Rotate</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-right"' +
+              ' aria-label="Rotate galaxy right">Rotate \u21b7</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-in"' +
+              ' aria-label="Zoom in">+\u00a0Zoom</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-out"' +
+              ' aria-label="Zoom out">\u2212\u00a0Zoom</button>' +
+            '<button class="kmt-btn" type="button" data-kmt-galaxy-control="center"' +
+              ' aria-label="Center the full galaxy">Center</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="kmt-galaxy is-3d kmt-galaxy-stage">' +
+          '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
+            ' role="img" aria-label="Plex movie galaxy in three dimensions. ' +
+            'Drag to rotate, scroll to zoom, or select a movie poster for details."></canvas>' +
+          kometaGalaxyMoviePanel(kometaState.galaxyMovie) +
+        '</div>';
     }
 
     const longest = kometaGalaxyLongest(list);
@@ -2200,10 +3333,10 @@
     return head +
       '<p class="kmt-hint">How large a constellation is drawn is how many items the collection ' +
         'holds' + (largest ? ', relative to the largest in this run (' + largest + ' items)' : '') +
-        '. That count is Kometa\u2019s own end-of-run summary \u2014 items kept plus items added \u2014 ' +
+        '. That count comes from Curator\u2019s source run summary \u2014 items kept plus items added \u2014 ' +
         'not the number of log lines. A dashed ring means the summary recorded no count for that ' +
         'collection, and it is drawn at the base size rather than guessed at. ' +
-        'Every star is one event Kometa logged: a start, a finish, or an error ' +
+        'Every star is one event the source run logged: a start, a finish, or an error ' +
         'or warning recorded in between. Size and colour say which kind. ' +
         'How long a collection ran is in its detail panel' +
         (longest ? '; the longest in this run took ' + kometaGalaxyDuration(longest) : '') +
@@ -2217,20 +3350,13 @@
       '<p class="kmt-notice' + (searchNote ? ' is-' + searchNote.tone : ' is-hidden') + '"' +
         ' data-kmt-galaxy-searchnote="1" role="status" aria-live="polite">' +
         (searchNote ? escapeHtml(searchNote.text) : '') + '</p>' +
-      (kometaState.galaxy3D
-        ? '<div class="kmt-galaxy is-3d">' +
-            '<canvas class="kmt-galaxy-canvas" data-kmt-galaxy-canvas="1"' +
-              ' role="img" aria-label="Kometa collection map in three dimensions. ' +
-              'Drag to rotate, scroll to zoom. Use the search field to fly to a title."></canvas>' +
-            kometaGalaxyDetail() +
-          '</div>'
-        : '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
-            '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
-              ' role="group" aria-label="Kometa collection map" preserveAspectRatio="xMidYMid meet">' +
-              '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
-            '</svg>' +
-            kometaGalaxyDetail() +
-          '</div>');
+      '<div class="kmt-galaxy' + (still ? ' is-still' : '') + '">' +
+        '<svg class="kmt-galaxy-sky" viewBox="0 0 ' + KOMETA_GALAXY_W + ' ' + KOMETA_GALAXY_H + '"' +
+          ' role="group" aria-label="Plex movie library map" preserveAspectRatio="xMidYMid meet">' +
+          '<g class="kmt-galaxy-camera" transform="' + cam + '">' + sky + '</g>' +
+        '</svg>' +
+        kometaGalaxyDetail() +
+      '</div>';
   }
 
   // The camera is a plain transform on the whole sky rather than a viewBox
@@ -2245,19 +3371,225 @@
       (KOMETA_GALAXY_H / 2 - s * p.y).toFixed(2) + ') scale(' + s + ')';
   }
 
+  function kometaGalaxyMergeLibraries(libraries) {
+    const items = [];
+    const seen = new Set();
+    for (const library of libraries) {
+      const libraryName = String(library && library.name || 'Plex');
+      const titles = Array.isArray(library && library.items) ? library.items : [];
+      for (const item of titles) {
+        if (!item || !item.title) continue;
+        const key = item.ratingKey
+          ? 'key:' + item.ratingKey
+          : 'title:' + String(item.title).trim().toLowerCase() + ':' + (item.year || '');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push(Object.assign({}, item, { library: libraryName }));
+      }
+    }
+    if (!items.length) return [];
+    return [{
+      name: 'All Plex movies',
+      order: 0,
+      itemCount: items.length,
+      items,
+      plexMatched: true,
+      plexSearchComplete: true,
+    }];
+  }
+
+  function kometaGalaxyControl(scene, action, clearSelection) {
+    if (action === 'rotate-left') scene.rotateBy(-Math.PI / 12);
+    if (action === 'rotate-right') scene.rotateBy(Math.PI / 12);
+    if (action === 'zoom-in') scene.zoomBy(0.78);
+    if (action === 'zoom-out') scene.zoomBy(1.28);
+    if (action === 'center') { scene.resetView(); clearSelection(); }
+  }
+
+  window.mountFrostGalaxyWidget = async function (host, signal, refresh) {
+    const response = await fetch('/api/kometa/plex/library', {
+      signal, cache: 'no-store', credentials: 'same-origin',
+    });
+    if (!response.ok) throw new Error('Plex library HTTP ' + response.status);
+    const data = await response.json();
+    if (data.configured === false) throw new Error('Plex is not configured.');
+    if (!Array.isArray(data.libraries)) throw new Error('Plex library response is incomplete.');
+    const collections = kometaGalaxyMergeLibraries(data.libraries);
+    if (!collections.length) throw new Error('Plex returned no movie titles for this galaxy.');
+    const { Galaxy3D } = await import('/js/galaxy3d.js?v=6');
+    signal.throwIfAborted();
+    const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
+    const returnedMovies = collections.reduce((total, collection) => total + collection.items.length, 0);
+    const model = {
+      galaxyLoaded: true, galaxy3D: true, galaxyCollections: collections,
+      galaxyStats: { totalMovies: returnedMovies, libraryCount: data.libraries.length },
+      galaxyQuery: '', galaxyMovie: null,
+    };
+    host.classList.add('kmt-console');
+    host.innerHTML = kometaRenderGalaxy(model);
+    const canvas = host.querySelector('[data-kmt-galaxy-canvas]');
+    canvas.tabIndex = 0;
+    const search = host.querySelector('[data-kmt-galaxy-search]');
+    const note = document.createElement('p');
+    note.className = 'frost-cc-visual-note';
+    note.textContent = returnedMovies + ' returned movies' +
+      (incomplete ? '. Partial library; some titles are unavailable.' : '. Positions are decorative, not similarity.');
+    note.hidden = !incomplete;
+    host.appendChild(note);
+    const showMovie = item => {
+      model.galaxyMovie = item || null;
+      host.querySelector('[data-kmt-movie-panel]').outerHTML = kometaGalaxyMoviePanel(model.galaxyMovie);
+    };
+    const scene = new Galaxy3D(canvas, {
+      onSelect: showMovie,
+    });
+    let observer;
+    let searchTimer;
+    try {
+      const built = scene.build(collections);
+      scene.truncatedSky = incomplete;
+      const posterNote = kometaGalaxyPosterNote({ ...built, configured: true });
+      const posterStatus = host.querySelector('[data-kmt-galaxy-posters]');
+      posterStatus.className = 'kmt-galaxy-status-item' + (posterNote ? ' is-info' : ' is-hidden');
+      posterStatus.textContent = posterStatus.title = posterNote || '';
+      host.addEventListener('click', event => {
+        if (event.target.closest('[data-kmt-galaxy-refresh]')) { refresh(); return; }
+        const control = event.target.closest('[data-kmt-galaxy-control]');
+        if (control) kometaGalaxyControl(scene, control.dataset.kmtGalaxyControl, () => showMovie(null));
+        if (event.target.closest('[data-kmt-movie-close]')) {
+          scene.clearFocus(); showMovie(null); canvas.focus({ preventScroll: true });
+        }
+      }, { signal });
+      host.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && model.galaxyMovie) {
+          scene.clearFocus(); showMovie(null); canvas.focus({ preventScroll: true });
+          event.stopPropagation();
+        }
+      }, { signal });
+      search.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          const notice = kometaGalaxySearchNotice(scene.search(search.value), search.value);
+          const status = host.querySelector('[data-kmt-galaxy-searchnote]');
+          status.className = 'kmt-galaxy-status-item' + (notice ? ' is-' + notice.tone : ' is-hidden');
+          status.textContent = status.title = notice ? notice.text : '';
+        }, 220);
+      }, { signal });
+      observer = new ResizeObserver(() => scene.resize());
+      observer.observe(host);
+      scene.start();
+    } catch (error) {
+      observer?.disconnect();
+      scene.dispose();
+      throw error;
+    }
+    return { destroy() { clearTimeout(searchTimer); observer.disconnect(); scene.dispose(); host.replaceChildren(); } };
+  };
+
+  function kometaPlexWatchUrl(value) {
+    if (typeof value !== 'string' || !value) return '';
+    try {
+      const parsed = new URL(value);
+      const plexHost = ['app', 'plex', 'tv'].join('.');
+      if (parsed.protocol !== 'https:' || parsed.hostname !== plexHost ||
+          !parsed.pathname.startsWith('/desktop/')) return '';
+      return parsed.href;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function kometaGalaxyMoviePanel(item = kometaState.galaxyMovie) {
+    if (!item) {
+      return '<aside class="kmt-movie-panel" data-kmt-movie-panel="1" hidden></aside>';
+    }
+    const collections = Array.isArray(item.collections) ? item.collections.filter(Boolean) : [];
+    const genres = Array.isArray(item.genres) ? item.genres.filter(Boolean) : [];
+    const directors = Array.isArray(item.directors) ? item.directors.filter(Boolean) : [];
+    const minutes = Number.isFinite(Number(item.duration))
+      ? Math.max(1, Math.round(Number(item.duration) / 60000))
+      : null;
+    const rows = [
+      ['Year', item.year || null],
+      ['Runtime', minutes ? minutes + ' min' : null],
+      ['Rating', Number.isFinite(Number(item.rating)) ? Number(item.rating).toFixed(1) + ' / 10' : null],
+      ['Certificate', item.contentRating || null],
+      ['Studio', item.studio || null],
+      ['Director', directors.join(', ') || null],
+      ['Genre', genres.join(', ') || null],
+      ['Collection', collections.join(', ') || null],
+      ['Library', item.library || null],
+    ].filter(pair => pair[1] !== null && pair[1] !== undefined && pair[1] !== '')
+      .map(pair => '<div class="kmt-movie-kv"><dt>' + escapeHtml(pair[0]) + '</dt><dd>' +
+        escapeHtml(String(pair[1])) + '</dd></div>').join('');
+    const poster = item.thumb
+      ? '<img class="kmt-movie-poster" src="/api/kometa/plex/poster?path=' +
+        encodeURIComponent(item.thumb) + '" alt="" />'
+      : '<div class="kmt-movie-poster is-missing" aria-label="No poster available"></div>';
+    const plexUrl = kometaPlexWatchUrl(item.plexUrl);
+
+    return '<aside class="kmt-movie-panel is-open" data-kmt-movie-panel="1"' +
+        ' aria-label="Movie details">' +
+      '<button class="kmt-movie-close" type="button" data-kmt-movie-close="1"' +
+        ' aria-label="Close movie details">\u00d7</button>' +
+      poster +
+      '<div class="kmt-movie-copy">' +
+        '<h4 class="kmt-movie-title">' + escapeHtml(item.title || 'Untitled') + '</h4>' +
+        '<dl class="kmt-movie-kvs">' + rows + '</dl>' +
+        (item.summary
+          ? '<p class="kmt-movie-summary">' + escapeHtml(item.summary) + '</p>'
+          : '<p class="kmt-movie-summary is-muted">Plex has no summary for this movie.</p>') +
+        (plexUrl
+          ? '<a class="kmt-btn kmt-movie-watch" href="' + escapeHtml(plexUrl) +
+            '" target="_blank" rel="noopener">Open in Plex</a>'
+          : '<p class="kmt-movie-link-note">A Plex watch link is unavailable for this server.</p>') +
+      '</div>' +
+    '</aside>';
+  }
+
+  function kometaGalaxyShowMovie(item) {
+    kometaState.galaxyMovie = item || null;
+    const panel = document.querySelector('.custom-body--kometa [data-kmt-movie-panel]');
+    if (panel) panel.outerHTML = kometaGalaxyMoviePanel();
+  }
+
   async function kometaLoadGalaxy() {
     kometaState.galaxyLoading = true;
     try {
-      const res = await kometaFetch('/api/kometa/collections');
-      if (!res.ok) { kometaSetNotice('error', 'Could not load the collection map.'); return; }
-      const data = await res.json();
+      const res = await kometaFetch('/api/kometa/plex/library');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        kometaState.galaxyConfigured = data.configured !== false;
+        kometaState.galaxyPlex = {
+          configured: data.configured !== false,
+          missing: Array.isArray(data.missing) ? data.missing : [],
+        };
+        kometaState.galaxyLoaded = true;
+        if (data.configured !== false) {
+          kometaSetNotice('error', 'Could not load movie libraries from Plex.');
+        }
+        return;
+      }
       kometaState.galaxyConfigured = data.configured !== false;
-      kometaState.galaxyPath = data.path || '';
-      kometaState.galaxyLog = data.name || '';
-      kometaState.galaxyCollections = Array.isArray(data.collections) ? data.collections : [];
-      kometaState.galaxyStats = data.stats || null;
+      kometaState.galaxyLog = 'Plex';
+      const libraries = Array.isArray(data.libraries) ? data.libraries : [];
+      kometaState.galaxyCollections = kometaGalaxyMergeLibraries(libraries);
+      kometaState.galaxyStats = {
+        totalMovies: kometaState.galaxyCollections.length
+          ? kometaState.galaxyCollections[0].items.length
+          : 0,
+        libraryCount: libraries.length,
+      };
       kometaState.galaxyTruncated = data.truncated === true;
-      kometaState.galaxyMaxCollections = data.maxCollections || 0;
+      kometaState.galaxyMaxCollections = data.maxLibraryItems || 0;
+      kometaState.galaxyPlex = {
+        configured: true,
+        missing: [],
+        searchIncomplete: Array.isArray(data.unreadableSections)
+          ? data.unreadableSections.length
+          : 0,
+      };
+      kometaState.galaxyPlex.searchIncomplete += Number(data.truncatedLibraries) || 0;
       // A name that is no longer in the sky must not stay selected, or the
       // detail panel would describe a constellation that is not drawn.
       if (kometaState.galaxySelected &&
@@ -2266,7 +3598,7 @@
       }
       kometaState.galaxyLoaded = true;
     } catch (e) {
-      kometaSetNotice('error', 'Could not load the collection map.');
+      kometaSetNotice('error', 'Could not load movie libraries from Plex.');
     } finally {
       kometaState.galaxyLoading = false;
     }
@@ -2274,65 +3606,42 @@
 
   // ---- the 3D layer ----
   //
-  // Loaded on demand. The flat SVG galaxy stays the default and costs nothing
-  // extra; the WebGL module and its Three.js import are only fetched when a
-  // visitor actually asks for 3D. That keeps the page's cost where it was for
-  // anyone who never presses the button.
+  // Loaded when the Galaxy tab opens. Keeping the renderer in its own module
+  // still avoids paying the WebGL setup cost anywhere else on the site.
   let kometaGalaxy3D = null;
   let kometaGalaxySearchTimer = null;
+  let kometaGalaxyMountPromise = null;
+  let kometaGalaxyGeneration = 0;
 
-  async function kometaGalaxyLoadPlex() {
-    try {
-      const res = await kometaFetch('/api/kometa/plex/status');
-      if (!res.ok) return null;
-      return await res.json();
-    } catch (e) {
-      return null;
-    }
+  function kometaGalaxyIsOpen() {
+    if (kometaState.tab !== 'galaxy' || document.visibilityState !== 'visible') return false;
+    const host = document.querySelector('.custom-body--kometa');
+    if (!host) return false;
+    const section = host.closest('.section') || host;
+    return !section.classList.contains('hidden');
   }
 
   async function kometaGalaxyMount3D() {
-    const canvas = document.querySelector('[data-kmt-galaxy-canvas]');
-    if (!canvas) return;
-    try {
-      const mod = await import('/js/galaxy3d.js?v=3');
-      const status = await kometaGalaxyLoadPlex();
+    const canvas = document.querySelector('.custom-body--kometa [data-kmt-galaxy-canvas]');
+    if (!canvas || !kometaGalaxyIsOpen()) return;
+    if (kometaGalaxy3D && kometaGalaxy3D.canvas === canvas) return;
+    if (kometaGalaxyMountPromise) {
+      try { await kometaGalaxyMountPromise; } catch (e) { return; }
+      if (!kometaGalaxy3D && kometaGalaxyIsOpen()) return kometaGalaxyMount3D();
+      return;
+    }
+    const generation = kometaGalaxyGeneration;
+    kometaGalaxyMountPromise = (async () => {
+      const status = kometaState.galaxyPlex;
+      if (kometaGalaxy3D) kometaGalaxyUnmount3D();
+      const mod = await import('/js/galaxy3d.js?v=6');
+      if (generation !== kometaGalaxyGeneration || !canvas.isConnected ||
+          !kometaGalaxyIsOpen()) return;
       const list = kometaState.galaxyCollections;
 
-      // Titles come from Plex, per collection. With Plex unconfigured this
-      // whole loop is skipped and every cluster is built from the log's item
-      // count alone -- the right number of panels, all of them artless, and
-      // the page says why.
-      if (status && status.configured) {
-        for (const col of list) {
-          try {
-            const res = await kometaFetch('/api/kometa/plex/items?collection=' +
-              encodeURIComponent(col.name));
-            if (!res.ok) {
-              // A collection we could not look up is NOT a collection with no
-              // art. It goes down the same "could not ask" path as an unreadable
-              // section, so the note reports a lookup failure rather than
-              // claiming Plex answered and had nothing.
-              col.plexSearchComplete = false;
-              continue;
-            }
-            const data = await res.json();
-            col.items = Array.isArray(data.items) ? data.items : [];
-            col.plexMatched = data.matched === true;
-            // False only when Plex answered but could not read part of itself.
-            // Kept distinct from plexMatched: "not in Plex" and "we could not
-            // look everywhere" are different facts and the note below must not
-            // report the second as the first.
-            col.plexSearchComplete = data.searchComplete !== false;
-            col.plexTruncated = data.truncated === true;
-          } catch (e) {
-            // Same reasoning as the !res.ok branch: unanswered is not artless.
-            col.plexSearchComplete = false;
-          }
-        }
-      }
-
-      kometaGalaxy3D = new mod.Galaxy3D(canvas);
+      kometaGalaxy3D = new mod.Galaxy3D(canvas, {
+        onSelect: item => kometaGalaxyShowMovie(item),
+      });
       const built = kometaGalaxy3D.build(list);
 
       // Titles Plex returned but the parser's collection cap left out of the
@@ -2343,10 +3652,21 @@
       }
 
       kometaState.galaxyPlex = Object.assign({}, status || { configured: false, missing: [] }, built, {
-        searchIncomplete: list.filter(c => c.plexSearchComplete === false).length,
+        searchIncomplete: status && Number.isFinite(status.searchIncomplete)
+          ? status.searchIncomplete
+          : 0,
       });
       kometaGalaxy3D.start();
-      kometaPaint();
+      const note = document.querySelector('.custom-body--kometa [data-kmt-galaxy-posters]');
+      const text = kometaGalaxyPosterNote(kometaState.galaxyPlex);
+      if (note) {
+        note.className = 'kmt-galaxy-status-item' + (text ? ' is-info' : ' is-hidden');
+        note.textContent = text || '';
+        note.title = text || '';
+      }
+    })();
+    try {
+      await kometaGalaxyMountPromise;
     } catch (err) {
       // A WebGL failure is reported, not swallowed into an empty black box.
       kometaState.galaxy3D = false;
@@ -2354,6 +3674,8 @@
         'The 3D view could not start in this browser, so the flat map is still shown.',
         err && err.message ? String(err.message) : '');
       kometaPaint();
+    } finally {
+      kometaGalaxyMountPromise = null;
     }
   }
 
@@ -2362,8 +3684,28 @@
       kometaGalaxy3D.dispose();
       kometaGalaxy3D = null;
     }
-    kometaState.galaxyPlex = null;
   }
+
+  function kometaGalaxyDeactivate() {
+    kometaGalaxyGeneration++;
+    clearTimeout(kometaGalaxySearchTimer);
+    kometaGalaxyUnmount3D();
+    kometaState.galaxyLoaded = false;
+    kometaState.galaxyLoading = false;
+    kometaState.galaxyCollections = [];
+    kometaState.galaxyStats = null;
+    kometaState.galaxyPlex = null;
+    kometaState.galaxySearchResult = null;
+    kometaState.galaxyMovie = null;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+      if (kometaState.tab === 'galaxy') kometaGalaxyDeactivate();
+      return;
+    }
+    if (kometaState.tab === 'galaxy') kometaShowGalaxy();
+  });
 
   function kometaGalaxyRunSearch() {
     const q = kometaState.galaxyQuery;
@@ -2378,20 +3720,26 @@
     kometaState.galaxySearchResult = kometaGalaxy3D.search(q);
     // Repaint the notice only. A full repaint would replace the canvas element
     // the renderer is drawing into and tear down the WebGL context mid-flight.
-    const note = document.querySelector('[data-kmt-galaxy-searchnote]');
+    const note = document.querySelector('.custom-body--kometa [data-kmt-galaxy-searchnote]');
     const rendered = kometaGalaxySearchNotice(kometaState.galaxySearchResult, q);
     if (note) {
-      note.className = 'kmt-notice' + (rendered ? ' is-' + rendered.tone : ' is-hidden');
+      note.className = 'kmt-galaxy-status-item' +
+        (rendered ? ' is-' + rendered.tone : ' is-hidden');
       note.textContent = rendered ? rendered.text : '';
+      note.title = rendered ? rendered.text : '';
     }
   }
 
   async function kometaShowGalaxy() {
+    if (!kometaGalaxyIsOpen()) return;
     if (!kometaState.galaxyLoaded) {
       kometaPaint();
       await kometaLoadGalaxy();
     }
     kometaPaint();
+    if (kometaState.galaxy3D && kometaState.galaxyCollections.length) {
+      await kometaGalaxyMount3D();
+    }
   }
 
   function kometaGalaxySelect(name) {
@@ -2408,7 +3756,15 @@
 
   function kometaRenderPanel() {
     if (kometaState.tab === 'galaxy') return kometaRenderGalaxy();
-    return kometaState.tab === 'activity' ? kometaRenderActivity() : kometaRenderPeople();
+    if (kometaState.tab === 'activity') return kometaRenderActivity();
+    if (kometaState.tab === 'operations') return kometaRenderOperations();
+    if (kometaState.tab === 'configuration') return kometaRenderConfiguration();
+    if (kometaState.tab === 'separators') return kometaRenderSeparators();
+    if (kometaState.tab === 'people') return kometaRenderPeopleManager();
+    if (kometaState.tab === 'yaml') return kometaRenderYaml();
+    if (kometaState.tab === 'run') return kometaRenderRun();
+    if (kometaState.tab === 'docs') return kometaRenderDocs();
+    return kometaRenderOverview();
   }
 
   // Re-render only the panel. The tab strip and the host element keep their
@@ -2493,7 +3849,11 @@
       const res = await kometaFetch('/api/kometa/people', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
-        body: JSON.stringify({ actors: kometaState.actors, directors: kometaState.directors }),
+        body: JSON.stringify({
+          actors: kometaState.actors,
+          directors: kometaState.directors,
+          expectedSha256: kometaState.peopleSha,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -2506,12 +3866,15 @@
         kometaSetNotice('error', data.error || 'Save failed', detail);
       } else {
         kometaState.dirty = false;
+        kometaState.peopleSha = data.sha256 || kometaState.peopleSha;
+        kometaState.peopleMetrics = null;
         const skipped = (data.skipped || []).length
           ? ' Blocks not present in the file were left untouched: ' + data.skipped.join(', ') + '.'
           : '';
         kometaSetNotice('ok',
-          'Saved. Kometa applies this on its next scheduled run at ' + KOMETA_RUN_TIME + '.' + skipped,
+          'Saved. Curator applies this on ' + kometaScheduleLabel() + '.' + skipped,
           data.backup ? 'Backup: ' + data.backup : '');
+        kometaLoadPeopleMetrics(true);
       }
     } catch (e) {
       kometaSetNotice('error', 'Save failed: the request did not complete.');
@@ -2530,6 +3893,7 @@
       kometaState.peoplePath = data.path || '';
       kometaState.actors = Array.isArray(data.actors) ? data.actors : [];
       kometaState.directors = Array.isArray(data.directors) ? data.directors : [];
+      kometaState.peopleSha = data.sha256 || '';
       kometaState.dirty = false;
     } catch (e) {
       kometaSetNotice('error', 'Could not load the people lists.');
@@ -2592,6 +3956,17 @@
     // Search runs on input, debounced. A camera flight per keystroke would be
     // unusable; waiting for Enter would make the feature feel broken.
     container.addEventListener('input', (e) => {
+      const collectionSearch = e.target.closest('[data-kmt-collection-search]');
+      if (collectionSearch) {
+        kometaState.collectionQuery = collectionSearch.value;
+        kometaPaint();
+        const again = container.querySelector('[data-kmt-collection-search]');
+        if (again) {
+          again.focus();
+          again.setSelectionRange(again.value.length, again.value.length);
+        }
+        return;
+      }
       const box = e.target.closest('[data-kmt-galaxy-search]');
       if (!box) return;
       kometaState.galaxyQuery = box.value;
@@ -2602,26 +3977,117 @@
     container.addEventListener('click', (e) => {
       const tab = e.target.closest('.kmt-tab');
       if (tab) {
-        kometaState.tab = tab.dataset.kmtTab;
+        const nextTab = tab.dataset.kmtTab;
+        if (kometaState.tab === 'galaxy' && nextTab !== 'galaxy') {
+          kometaGalaxyDeactivate();
+        }
+        kometaState.tab = nextTab;
         kometaPaint();
+        if ((kometaState.tab === 'overview' || kometaState.tab === 'operations' ||
+             kometaState.tab === 'configuration') &&
+            !kometaState.overview && !kometaState.overviewLoading) kometaLoadOverview();
+        if (kometaState.tab === 'configuration' && !kometaState.collectionIndex &&
+            !kometaState.collectionIndexLoading) kometaLoadCollectionIndex();
+        if (kometaState.tab === 'separators' && !kometaState.separators &&
+            !kometaState.separatorsLoading) kometaLoadSeparators();
+        if (kometaState.tab === 'people' && !kometaState.radarrLists &&
+            !kometaState.radarrLoading) kometaLoadRadarrManager();
+        if (kometaState.tab === 'yaml' && !kometaState.definitions) kometaLoadDefinitions();
+        if (kometaState.tab === 'run' && !kometaState.jobs) kometaLoadJobs();
         if (kometaState.tab === 'activity') kometaShowActivity(true);
         if (kometaState.tab === 'galaxy') kometaShowGalaxy();
+        return;
+      }
+      const openTab = e.target.closest('[data-kmt-open-tab]');
+      if (openTab) {
+        kometaState.tab = openTab.dataset.kmtOpenTab;
+        kometaPaint();
+        if (kometaState.tab === 'activity') kometaShowActivity(true);
+        if (kometaState.tab === 'configuration' && !kometaState.overview) kometaLoadOverview();
+        if (kometaState.tab === 'configuration' && !kometaState.collectionIndex) kometaLoadCollectionIndex();
+        return;
+      }
+      if (e.target.closest('[data-kmt-overview-refresh]')) {
+        kometaLoadOverview(true);
+        return;
+      }
+      if (e.target.closest('[data-kmt-people-metrics]')) {
+        kometaLoadPeopleMetrics(true);
+        return;
+      }
+      if (e.target.closest('[data-kmt-separators-refresh]')) {
+        kometaLoadSeparators(true);
+        return;
+      }
+      const person = e.target.closest('[data-kmt-person-id]');
+      if (person) {
+        kometaSelectTmdbPerson(Number(person.dataset.kmtPersonId), person.dataset.kmtPersonName);
+        return;
+      }
+      const definition = e.target.closest('[data-kmt-definition]');
+      if (definition) {
+        kometaLoadDefinition(definition.dataset.kmtDefinition);
+        return;
+      }
+      if (e.target.closest('[data-kmt-yaml-preview]')) {
+        kometaPreviewDefinition(container);
+        return;
+      }
+      if (e.target.closest('[data-kmt-yaml-save]')) {
+        kometaSaveDefinition(container);
+        return;
+      }
+      const run = e.target.closest('[data-kmt-run]');
+      if (run) {
+        kometaCreateJob(run.dataset.kmtRun);
+        return;
+      }
+      if (e.target.closest('[data-kmt-jobs-refresh]')) {
+        kometaLoadJobs(true);
+        return;
+      }
+      const jobLog = e.target.closest('[data-kmt-job-log]');
+      if (jobLog) {
+        kometaLoadJobLog(jobLog.dataset.kmtJobLog);
+        return;
+      }
+      const jobCancel = e.target.closest('[data-kmt-job-cancel]');
+      if (jobCancel) {
+        kometaCancelJob(jobCancel.dataset.kmtJobCancel);
+        return;
+      }
+      const toggle = e.target.closest('[data-kmt-radarr-toggle]');
+      if (toggle) {
+        kometaMutateRadarrList(toggle.dataset.kmtRadarrToggle, 'toggle', {
+          enabled: toggle.dataset.kmtEnabled === 'true',
+        });
+        return;
+      }
+      const removeList = e.target.closest('[data-kmt-radarr-delete]');
+      if (removeList) {
+        kometaMutateRadarrList(removeList.dataset.kmtRadarrDelete, 'delete', {});
+        return;
+      }
+      if (e.target.closest('[data-kmt-radarr-sync]')) {
+        kometaSyncRadarr();
         return;
       }
       // The galaxy has no auto-refresh: a star map that redraws under the
       // cursor every 30 seconds is not navigable, and the underlying log only
       // changes once a day. Refreshing is an explicit act.
       if (e.target.closest('[data-kmt-galaxy-refresh]')) {
-        kometaState.galaxyLoaded = false;
+        kometaGalaxyDeactivate();
         kometaShowGalaxy();
         return;
       }
-      if (e.target.closest('[data-kmt-galaxy-3d]')) {
-        kometaState.galaxy3D = !kometaState.galaxy3D;
-        kometaState.galaxySearchResult = null;
-        kometaShowGalaxy();
-        if (kometaState.galaxy3D) kometaGalaxyMount3D();
-        else kometaGalaxyUnmount3D();
+      const galaxyControl = e.target.closest('[data-kmt-galaxy-control]');
+      if (galaxyControl && kometaGalaxy3D) {
+        kometaGalaxyControl(kometaGalaxy3D, galaxyControl.dataset.kmtGalaxyControl, () => kometaGalaxyShowMovie(null));
+        return;
+      }
+      if (e.target.closest('[data-kmt-movie-close]')) {
+        if (kometaGalaxy3D) kometaGalaxy3D.clearFocus();
+        kometaGalaxyShowMovie(null);
         return;
       }
       const star = e.target.closest('[data-kmt-galaxy-name]');
@@ -2671,6 +4137,31 @@
     });
 
     container.addEventListener('submit', (e) => {
+      const search = e.target.closest('[data-kmt-tmdb-search]');
+      if (search) {
+        e.preventDefault();
+        kometaSearchTmdb(new FormData(search).get('query'));
+        return;
+      }
+      const createList = e.target.closest('[data-kmt-radarr-create]');
+      if (createList) {
+        e.preventDefault();
+        kometaCreateRadarrList(new FormData(createList));
+        return;
+      }
+      const editList = e.target.closest('[data-kmt-radarr-edit]');
+      if (editList) {
+        e.preventDefault();
+        const values = new FormData(editList);
+        kometaMutateRadarrList(editList.dataset.kmtRadarrEdit, 'update', {
+          name: values.get('name'),
+          qualityProfileId: Number(values.get('qualityProfileId')),
+          rootFolderPath: values.get('rootFolderPath'),
+          searchOnAdd: values.get('searchOnAdd') === 'on',
+          enabled: values.get('enabled') === 'true',
+        });
+        return;
+      }
       const form = e.target.closest('[data-kmt-add]');
       if (!form) return;
       e.preventDefault();
@@ -2688,6 +4179,16 @@
     });
 
     container.addEventListener('change', (e) => {
+      if (e.target.matches('[data-kmt-separator-file]')) {
+        const file = e.target.files && e.target.files[0];
+        if (file) kometaReplaceSeparator(
+          e.target.dataset.kmtSeparatorFile,
+          e.target.dataset.kmtSeparatorSha,
+          file
+        );
+        e.target.value = '';
+        return;
+      }
       if (e.target.matches('[data-kmt-log-select]')) {
         kometaState.activeLog = e.target.value;
         kometaState.logData = null;
@@ -2734,6 +4235,410 @@
     });
   }
 
+  async function kometaLoadOverview(force) {
+    if (kometaState.overviewLoading) return;
+    if (kometaState.overview && !force) return;
+    kometaState.overviewLoading = true;
+    kometaState.overviewError = '';
+    kometaPaint();
+    try {
+      const res = await kometaFetch('/api/curator/overview');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'The Curator overview request failed.');
+      kometaState.overview = data;
+    } catch (error) {
+      kometaState.overviewError = error && error.message
+        ? error.message : 'The Curator overview request did not complete.';
+    } finally {
+      kometaState.overviewLoading = false;
+      kometaPaint();
+    }
+  }
+
+  async function kometaLoadPeopleMetrics(force) {
+    if (kometaState.peopleMetricsLoading) return;
+    kometaState.peopleMetricsLoading = true;
+    kometaState.peopleMetricsError = '';
+    kometaPaint();
+    try {
+      const res = await kometaFetch('/api/kometa/people-metrics' + (force ? '?refresh=1' : ''));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Plex coverage is unavailable.');
+      kometaState.peopleMetrics = data;
+    } catch (error) {
+      kometaState.peopleMetrics = null;
+      kometaState.peopleMetricsError = error && error.message
+        ? error.message : 'Plex coverage could not be checked.';
+    } finally {
+      kometaState.peopleMetricsLoading = false;
+      kometaPaint();
+    }
+  }
+
+  async function kometaLoadCollectionIndex() {
+    if (kometaState.collectionIndexLoading) return;
+    kometaState.collectionIndexLoading = true;
+    kometaState.collectionIndexError = '';
+    kometaPaint();
+    try {
+      const res = await kometaFetch('/api/kometa/plex/collection-index');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Plex collections are unavailable.');
+      kometaState.collectionIndex = data;
+    } catch (error) {
+      kometaState.collectionIndex = null;
+      kometaState.collectionIndexError = error && error.message
+        ? error.message : 'Plex collections could not be loaded.';
+    } finally {
+      kometaState.collectionIndexLoading = false;
+      kometaPaint();
+    }
+  }
+
+  async function kometaLoadSeparators(force) {
+      if (kometaState.separatorsLoading) return;
+      if (kometaState.separators && !force) return;
+      kometaState.separatorsLoading = true;
+      kometaState.separatorsError = '';
+      kometaPaint();
+      try {
+        const res = await kometaFetch('/api/kometa/separators');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Separator posters are unavailable.');
+        kometaState.separators = data;
+      } catch (error) {
+        kometaState.separators = null;
+        kometaState.separatorsError = error && error.message
+          ? error.message : 'Separator posters could not be loaded.';
+      } finally {
+        kometaState.separatorsLoading = false;
+        kometaPaint();
+      }
+  }
+
+  async function kometaLoadRadarrManager(force) {
+        if (kometaState.radarrLoading) return;
+        if (kometaState.radarrLists && !force) return;
+        kometaState.radarrLoading = true;
+        kometaState.radarrError = '';
+        kometaPaint();
+        try {
+          const responses = await Promise.all([
+            kometaFetch('/api/curator/radarr/options'),
+            kometaFetch('/api/curator/radarr/import-lists'),
+          ]);
+          const bodies = await Promise.all(responses.map((response) => response.json().catch(() => ({}))));
+          if (!responses[0].ok) throw new Error(bodies[0].error || 'Radarr options are unavailable.');
+          if (!responses[1].ok) throw new Error(bodies[1].error || 'Radarr import lists are unavailable.');
+          kometaState.radarrOptions = bodies[0];
+          kometaState.radarrLists = Array.isArray(bodies[1].lists) ? bodies[1].lists : [];
+        } catch (error) {
+          kometaState.radarrOptions = null;
+          kometaState.radarrLists = null;
+          kometaState.radarrError = error && error.message ? error.message : 'Radarr manager could not be loaded.';
+        } finally {
+          kometaState.radarrLoading = false;
+          kometaPaint();
+        }
+      }
+
+  async function kometaSearchTmdb(query) {
+        kometaState.tmdbQuery = String(query || '').trim();
+        kometaState.tmdbSearching = true;
+        kometaState.tmdbError = '';
+        kometaPaint();
+        try {
+          const res = await kometaFetch('/api/curator/tmdb/search?q=' +
+            encodeURIComponent(kometaState.tmdbQuery));
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'TMDb search failed.');
+          kometaState.tmdbResults = Array.isArray(data.results) ? data.results : [];
+        } catch (error) {
+          kometaState.tmdbResults = [];
+          kometaState.tmdbError = error && error.message ? error.message : 'TMDb search did not complete.';
+        } finally {
+          kometaState.tmdbSearching = false;
+          kometaPaint();
+        }
+      }
+
+  async function kometaSelectTmdbPerson(id, name) {
+        kometaState.tmdbPerson = { id: id, name: name };
+        kometaState.filmography = null;
+        kometaState.filmographyLoading = true;
+        kometaPaint();
+        if (!kometaState.radarrOptions) kometaLoadRadarrManager();
+        try {
+          const res = await kometaFetch('/api/curator/tmdb/person/' + id + '/filmography');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Filmography comparison failed.');
+          kometaState.filmography = data;
+        } catch (error) {
+          kometaState.tmdbError = error && error.message ? error.message : 'Filmography comparison failed.';
+        } finally {
+          kometaState.filmographyLoading = false;
+          kometaPaint();
+        }
+      }
+
+  async function kometaCreateRadarrList(values) {
+        if (!window.confirm('Create this TMDb Person import list in Radarr?')) return;
+        const payload = {
+          confirm: true,
+          personId: Number(values.get('personId')),
+          name: values.get('name'),
+          qualityProfileId: Number(values.get('qualityProfileId')),
+          rootFolderPath: values.get('rootFolderPath'),
+          cast: values.get('cast') === 'on',
+          director: values.get('director') === 'on',
+          producer: values.get('producer') === 'on',
+          writer: values.get('writer') === 'on',
+          searchOnAdd: values.get('searchOnAdd') === 'on',
+          enabled: true,
+        };
+        try {
+          const res = await kometaFetch('/api/curator/radarr/import-lists', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Radarr rejected the import list.');
+          kometaSetNotice('ok', 'Radarr import list created.');
+          await kometaLoadRadarrManager(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Radarr import list creation failed.');
+          kometaPaint();
+        }
+      }
+
+  async function kometaMutateRadarrList(id, action, payload) {
+        if (!window.confirm((action === 'delete' ? 'Delete' : action === 'toggle' ? 'Change' : 'Update') +
+            ' this Radarr import list?')) return;
+        const method = action === 'delete' ? 'DELETE' : action === 'toggle' ? 'POST' : 'PUT';
+        const suffix = action === 'toggle' ? '/toggle' : '';
+        try {
+          const res = await kometaFetch('/api/curator/radarr/import-lists/' +
+            encodeURIComponent(id) + suffix, {
+            method: method,
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify(Object.assign({ confirm: true }, payload)),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Radarr mutation failed.');
+          kometaSetNotice('ok', 'Radarr import list updated.');
+          await kometaLoadRadarrManager(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Radarr mutation failed.');
+          kometaPaint();
+        }
+      }
+
+  async function kometaSyncRadarr() {
+        if (!window.confirm('Trigger Radarr ImportListSync now?')) return;
+        try {
+          const res = await kometaFetch('/api/curator/radarr/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ confirm: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Radarr sync failed.');
+          kometaSetNotice('ok', 'Radarr accepted ImportListSync' +
+            (data.id ? ' as command #' + data.id + '.' : '.'));
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Radarr sync failed.');
+        }
+        kometaPaint();
+      }
+
+  async function kometaLoadDefinitions() {
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definitions are unavailable.');
+          kometaState.definitions = Array.isArray(data.definitions) ? data.definitions : [];
+          const first = kometaState.definitions.find((item) => item.available);
+          if (first) await kometaLoadDefinition(first.id);
+        } catch (error) {
+          kometaState.definitionNotice = error.message || 'Definitions are unavailable.';
+          kometaPaint();
+        }
+      }
+
+  async function kometaLoadDefinition(id) {
+        kometaState.definitionLoading = true;
+        kometaState.definitionDiff = '';
+        kometaState.definitionNotice = '';
+        kometaPaint();
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor/' + encodeURIComponent(id));
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definition could not be loaded.');
+          kometaState.definition = data;
+        } catch (error) {
+          kometaState.definitionNotice = error.message || 'Definition could not be loaded.';
+        } finally {
+          kometaState.definitionLoading = false;
+          kometaPaint();
+        }
+      }
+
+  function kometaDefinitionContent(container) {
+        const editor = container.querySelector('[data-kmt-yaml-content]');
+        return editor ? editor.value : '';
+      }
+
+  async function kometaPreviewDefinition(container) {
+        if (!kometaState.definition) return;
+        const content = kometaDefinitionContent(container);
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor/' +
+            encodeURIComponent(kometaState.definition.id) + '/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ content: content }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definition validation failed.');
+          kometaState.definition.content = content;
+          kometaState.definitionDiff = data.diff || 'No changes.';
+          kometaState.definitionNotice = data.changed ? 'Valid YAML. Review the diff before saving.' : 'Valid YAML; no changes.';
+        } catch (error) {
+          kometaState.definitionDiff = '';
+          kometaState.definitionNotice = error.message || 'Definition validation failed.';
+        }
+        kometaPaint();
+      }
+
+  async function kometaSaveDefinition(container) {
+        if (!kometaState.definition || kometaState.definitionSaving) return;
+        const content = kometaDefinitionContent(container);
+        if (!window.confirm('Save this allowlisted Kometa definition? A snapshot will be created first.')) return;
+        kometaState.definitionSaving = true;
+        try {
+          const res = await kometaFetch('/api/kometa/definitions/editor/' +
+            encodeURIComponent(kometaState.definition.id), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ content: content, expectedSha256: kometaState.definition.sha256 }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Definition save failed.');
+          kometaState.definition.content = content;
+          kometaState.definition.sha256 = data.sha256;
+          kometaState.definitionDiff = '';
+          kometaState.definitionNotice = 'Saved. Snapshot: ' + data.snapshot;
+        } catch (error) {
+          kometaState.definitionNotice = error.message || 'Definition save failed.';
+        } finally {
+          kometaState.definitionSaving = false;
+          kometaPaint();
+        }
+      }
+
+  async function kometaLoadJobs(force) {
+        if (kometaState.jobsLoading || (kometaState.jobs && !force)) return;
+        kometaState.jobsLoading = true;
+        try {
+          const res = await kometaFetch('/api/kometa/jobs');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Runner jobs are unavailable.');
+          kometaState.jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Runner jobs are unavailable.');
+        } finally {
+          kometaState.jobsLoading = false;
+          kometaPaint();
+        }
+      }
+
+  async function kometaCreateJob(kind) {
+        if (!window.confirm('Run Kometa ' + kind + '-only for the Movies library now?')) return;
+        try {
+          const res = await kometaFetch('/api/kometa/jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: JSON.stringify({ kind: kind, confirm: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Kometa job could not be queued.');
+          kometaSetNotice('ok', data.command + ' queued.');
+          await kometaLoadJobs(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Kometa job could not be queued.');
+          kometaPaint();
+        }
+      }
+
+  async function kometaLoadJobLog(id) {
+        try {
+          const res = await kometaFetch('/api/kometa/jobs/' + encodeURIComponent(id) + '/log');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Job log could not be read.');
+          kometaState.jobLog = data;
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Job log could not be read.');
+        }
+        kometaPaint();
+      }
+
+  async function kometaCancelJob(id) {
+        if (!window.confirm('Cancel this Kometa job?')) return;
+        try {
+          const res = await kometaFetch('/api/kometa/jobs/' + encodeURIComponent(id) + '/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
+            body: '{}',
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Job could not be canceled.');
+          await kometaLoadJobs(true);
+        } catch (error) {
+          kometaSetNotice('error', error.message || 'Job could not be canceled.');
+          kometaPaint();
+        }
+      }
+
+  async function kometaReplaceSeparator(filename, expectedSha256, file) {
+      if (kometaState.separatorSaving) return;
+      if (file.type && file.type !== 'image/png') {
+        kometaSetNotice('error', 'Choose a PNG image.');
+        kometaPaint();
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        kometaSetNotice('error', 'Separator poster must not exceed 5 MiB.');
+        kometaPaint();
+        return;
+      }
+      if (!window.confirm('Replace ' + filename + '? The current poster will be backed up first.')) return;
+      kometaState.separatorSaving = filename;
+      kometaSetNotice(null, '');
+      kometaPaint();
+      try {
+        const res = await kometaFetch('/api/kometa/separators/' + encodeURIComponent(filename), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'image/png',
+            'If-Match': '"' + expectedSha256 + '"',
+            'X-CSRF-Token': window.snfxCsrfToken(),
+          },
+          body: file,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Separator replacement failed.');
+        kometaSetNotice('ok', filename + ' replaced.', data.snapshot ? 'Backup: ' + data.snapshot : '');
+        await kometaLoadSeparators(true);
+      } catch (error) {
+        kometaSetNotice('error', error && error.message
+          ? error.message : 'Separator replacement did not complete.');
+      } finally {
+        kometaState.separatorSaving = '';
+        kometaPaint();
+    }
+  }
+
   async function loadKometa(force) {
     const hosts = document.querySelectorAll('.custom-body--kometa');
     if (!hosts.length) return;
@@ -2744,7 +4649,14 @@
       host.innerHTML =
         '<div class="kmt-console">' +
           '<div class="kmt-tabstrip" role="tablist">' +
-            '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="people">People</button>' +
+            '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="overview">Overview</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="operations">Operations</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="people">People</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="separators">Separator Posters</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="configuration">Configuration</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="yaml">Advanced YAML</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="run">Run</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="docs">Documentation</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
           '</div>' +
@@ -2757,10 +4669,21 @@
         kometaWire(host);
         host.dataset.kmtWired = '1';
       }
+      if (!host.dataset.kmtGalaxyObserved && window.MutationObserver) {
+        const section = host.closest('.section') || host;
+        const observer = new MutationObserver(() => {
+          if (kometaState.tab !== 'galaxy') return;
+          if (kometaGalaxyIsOpen()) kometaShowGalaxy();
+          else kometaGalaxyDeactivate();
+        });
+        observer.observe(section, { attributes: true, attributeFilter: ['class'] });
+        host.dataset.kmtGalaxyObserved = '1';
+      }
     });
 
-    await kometaLoadPeople();
+    await Promise.all([kometaLoadPeople(), kometaLoadOverview()]);
     kometaPaint();
+    kometaLoadPeopleMetrics(false);
     // The log list is cheap and tells the Activity tab what to offer before it
     // is ever opened; the log body itself is only fetched on demand.
     kometaLoadLogList().then(kometaPaint);
@@ -2774,6 +4697,7 @@
   // log lines and stop polling — both are private.
   function resetKometa() {
     if (kometaTimer) { clearInterval(kometaTimer); kometaTimer = null; }
+    kometaGalaxyDeactivate();
     kometaState = kometaInitial();
     document.querySelectorAll('.custom-body--kometa').forEach(h => { h.innerHTML = ''; });
   }
@@ -3148,12 +5072,14 @@
     });
   }
 
-  loadContent().then(() => {
-    window._snfxContentLoaded = true;
-    document.dispatchEvent(new Event('snfx-content-ready'));
-    contentLoaded = true;
-    tryStartAnimations();
-  });
+  if (!frostStandalonePage) {
+    loadContent().then(() => {
+      window._snfxContentLoaded = true;
+      document.dispatchEvent(new Event('snfx-content-ready'));
+      contentLoaded = true;
+      tryStartAnimations();
+    });
+  }
 
   // ---- GSAP SCROLL ANIMATIONS ----
   function startAnimations() {
@@ -3938,6 +5864,45 @@
     animateJellyfish();
   })();
 
+  // ---- SESSION CSRF RUNTIME ----
+  (function initCsrfRuntime() {
+    let csrfToken = '';
+
+    async function fetchCsrf() {
+      try {
+        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
+        if (!r.ok) return '';
+        const d = await r.json();
+        const nextToken = typeof d.token === 'string' ? d.token : '';
+        if (nextToken) csrfToken = nextToken;
+        return nextToken;
+      } catch {
+        return '';
+      }
+    }
+
+    window.snfxCsrfToken = function () { return csrfToken; };
+    window.snfxRefreshCsrfToken = fetchCsrf;
+    window.snfxCsrfFetch = async function (input, init) {
+      const options = Object.assign({}, init || {});
+      const send = function (token) {
+        const headers = new Headers(options.headers || {});
+        if (token) headers.set('X-CSRF-Token', token);
+        return fetch(input, Object.assign({}, options, {
+          credentials: options.credentials || 'same-origin',
+          headers: headers,
+        }));
+      };
+      let token = csrfToken || await fetchCsrf();
+      let response = await send(token);
+      if (response.status !== 403) return response;
+      const body = await response.clone().json().catch(function () { return null; });
+      if (!body || body.error !== 'Invalid CSRF token') return response;
+      token = await fetchCsrf();
+      return token ? send(token) : response;
+    };
+  })();
+
   // ---- LOGIN MODAL & AUTH ----
   (function initAuth() {
     const modal = document.getElementById('loginModal');
@@ -3960,8 +5925,21 @@
     const passToggle = document.getElementById('loginPassToggle');
     const passInput = document.getElementById('loginPass');
     const msLoginBtn = document.getElementById('loginMsBtn');
+    const modalPanel = modal && modal.querySelector('.login-modal-panel');
+    const loginUser = document.getElementById('loginUser');
 
     if (!modal || !logoBtn) return;
+    if (!window.snfxModalFocus || !modalPanel) {
+      console.error('Login modal focus manager unavailable');
+      return;
+    }
+
+    const modalFocus = window.snfxModalFocus.create({
+      modal,
+      dialog: modalPanel,
+      initialFocus: loginUser,
+      background: Array.from(document.body.children),
+    });
 
     // Password show/hide toggle
     if (passToggle && passInput) {
@@ -3975,27 +5953,13 @@
     }
 
     let isAuthenticated = false;
-    let csrfToken = '';
-
-    async function fetchCsrf() {
-      try {
-        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        csrfToken = d.token;
-      } catch {}
-    }
-
-    // --- SECURITY: The social scheduler lives in its own closure further down
-    // this file and cannot see csrfToken. Expose a reader (never a setter) so it
-    // sends the token on unsafe /social requests, which the server now requires.
-    // initAuth stays the single owner of the token's lifecycle. ---
-    window.snfxCsrfToken = function () { return csrfToken; };
+    const fetchCsrf = window.snfxRefreshCsrfToken;
 
     async function refreshAuthState() {
       try {
         const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
         const data = await res.json();
-        showAuthState(!!data.authenticated);
+        showAuthState(!!data.authenticated, data.accountScope);
         return !!data.authenticated;
       } catch {
         showAuthState(false);
@@ -4003,15 +5967,17 @@
       }
     }
 
-    function openModal() {
+    function openModal(opener) {
       modal.classList.add('active');
       document.body.style.overflow = 'hidden';
+      modalFocus.open(opener || document.activeElement);
     }
 
-    function closeModal() {
+    function closeModal(restoreFocus = true) {
       modal.classList.remove('active');
       document.body.style.overflow = '';
       stopCountdown();
+      modalFocus.close(restoreFocus);
     }
 
     function toggleDropdown() {
@@ -4027,7 +5993,7 @@
       if (isAuthenticated) {
         toggleDropdown();
       } else {
-        openModal();
+        openModal(logoBtn);
       }
     });
 
@@ -4043,8 +6009,19 @@
     closeBtn.addEventListener('click', closeModal);
     if (dismissBtn) dismissBtn.addEventListener('click', closeModal);
     document.addEventListener('keydown', (e) => {
+      if (modal.classList.contains('active')) {
+        const action = modalFocus.handleKeydown({
+          key: e.key,
+          shiftKey: e.shiftKey,
+          activeElement: document.activeElement,
+          preventDefault: () => e.preventDefault(),
+        });
+        if (action === 'close') {
+          e.preventDefault();
+          closeModal();
+        }
+      }
       if (e.key === 'Escape') {
-        if (modal.classList.contains('active')) closeModal();
         closeDropdown();
       }
     });
@@ -4087,9 +6064,11 @@
       }
     }
 
-    function showAuthState(authed) {
+    function showAuthState(authed, accountScope = null) {
+      window.SNFXAuthenticated = authed;
+      window.SNFXAccountScope = authed ? accountScope : null;
       isAuthenticated = authed;
-      document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed } }));
+      document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed, accountScope } }));
       if (authed) {
         form.style.display = 'none';
         loggedInEl.classList.remove('hidden');
@@ -4157,7 +6136,7 @@
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
           body: JSON.stringify({ username, password }),
         });
         const data = await res.json();
@@ -4292,7 +6271,7 @@
               method: 'POST',
               credentials: 'same-origin',
               cache: 'no-store',
-              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
               body: JSON.stringify({ idToken: tokenData.id_token }),
             });
             const data = await res.json();
@@ -4360,10 +6339,18 @@
         const n = links.length;
         const angleStep = 360 / n;
         const isInfraMobile = window.matchMedia('(max-width: 768px)').matches;
-        const cardWidth = isInfraMobile ? Math.min(Math.max(window.innerWidth - 64, 260), 300) : 420;
-        const cardHeight = isInfraMobile ? 220 : 280;
-        // Radius sized so cards don't overlap while keeping the same 3D behavior on mobile.
-        const radius = isInfraMobile ? Math.max(cardWidth * 1.18, 330) : (n <= 3 ? 500 : n <= 5 ? 480 : 460);
+        const rootZoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+        const layoutWidth = container.getBoundingClientRect().width / rootZoom;
+        const cardWidth = isInfraMobile
+          ? Math.min(Math.max(window.innerWidth - 64, 260), 300)
+          : Math.min(Math.max(layoutWidth * 0.24, 420), 520);
+        const cardHeight = isInfraMobile ? 220 : Math.round(cardWidth * 2 / 3);
+        // Keep adjacent faces clear of the active card without exceeding the frame.
+        const idealRadius = cardWidth / (2 * Math.tan(Math.PI / Math.max(n, 3))) * 1.08;
+        const availableRadius = Math.max((layoutWidth - cardWidth) * 0.42, cardWidth);
+        const radius = isInfraMobile
+          ? Math.max(cardWidth * 1.18, 330)
+          : Math.min(Math.max(idealRadius, cardWidth), availableRadius);
         // Downward spiral: each card steps lower than the last
         const spiralStepDown = isInfraMobile ? 96 : 120; // px drop per card
         // Tilt follows the downward slope
@@ -4410,7 +6397,7 @@
                 '<div class="infra-card-depth-back"></div>' +
                 '<div class="infra-card-preview">' +
                   '<canvas data-idx="' + i + '" data-c1="' + pal[0] + '" data-c2="' + pal[1] + '" data-c3="' + pal[2] + '"></canvas>' +
-                  '<div class="infra-card-status"><span class="infra-card-status-dot"></span>System</div>' +
+                  '<div class="infra-card-status">Configured link</div>' +
                   '<div class="infra-card-index">' + String(i + 1).padStart(2, '0') + '</div>' +
                 '</div>' +
                 // Floating 3D title
@@ -4462,6 +6449,13 @@
 
         var faces = container.querySelectorAll('.infra-card-face');
 
+        function keepInfraPinCentered(trigger) {
+          if (rootZoom === 1 || !trigger || !trigger.isActive || !trigger.pin) return;
+          trigger.pin.style.setProperty('width', layoutWidth + 'px', 'important');
+          trigger.pin.style.setProperty('max-width', 'none', 'important');
+          trigger.pin.style.setProperty('left', '0px', 'important');
+        }
+
         // Apply initial fade state immediately (progress=0) so cards don't flash
         faces.forEach(function(face, i) {
           var faceAngle = i * angleStep;
@@ -4487,7 +6481,10 @@
               duration: { min: 0.25, max: 0.6 },
               ease: 'power3.inOut',
             },
+            onToggle: keepInfraPinCentered,
+            onRefresh: keepInfraPinCentered,
             onUpdate: function(self) {
+              keepInfraPinCentered(self);
               var progress = self.progress;
               gsap.set(cylinder, {
                 rotateY: -(progress * totalRotation),
@@ -4639,14 +6636,33 @@
         window.addEventListener('resize', resize, { passive: true });
       }
 
-      let running = true;
+      let running = false;
+      let frameId = 0;
+      function scheduleDraw() {
+        if (!running || document.hidden || frameId) return;
+        frameId = requestAnimationFrame(draw);
+      }
       const observer = new IntersectionObserver(entries => {
         running = entries[0].isIntersecting;
+        if (!running && frameId) {
+          cancelAnimationFrame(frameId);
+          frameId = 0;
+        }
+        scheduleDraw();
       }, { threshold: 0 });
       observer.observe(canvas);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && frameId) {
+          cancelAnimationFrame(frameId);
+          frameId = 0;
+        } else {
+          scheduleDraw();
+        }
+      });
 
       function draw() {
-        if (!running) { requestAnimationFrame(draw); return; }
+        frameId = 0;
+        if (!running || document.hidden) return;
         time += 0.008;
         ctx.clearRect(0, 0, w, h);
 
@@ -4722,9 +6738,9 @@
           ctx.fillRect(gx, gy, 1, 1);
         }
 
-        requestAnimationFrame(draw);
+        scheduleDraw();
       }
-      requestAnimationFrame(draw);
+      scheduleDraw();
     }
 
   })();
@@ -4765,10 +6781,28 @@
             if (hidden) hidden.value = text;
           },
         });
+        if (window.snfxWritingAssistant) {
+          window.snfxWritingAssistant.attachContentEditable(socialEditor.root, {
+            label: 'social post content',
+            mount: socialEditor.root.parentElement,
+            prepend: true,
+          });
+        }
       } else if (!window.linkedinFormatter) {
         editorEl.contentEditable = 'true';
         editorEl.setAttribute('role', 'textbox');
         editorEl.setAttribute('aria-label', 'Social post content');
+        if (window.snfxWritingAssistant) {
+          window.snfxWritingAssistant.attachContentEditable(editorEl, {
+            label: 'social post content',
+            mount: editorEl.parentElement,
+            prepend: true,
+          });
+        }
+      }
+      var title = document.getElementById('socialPostTitle');
+      if (title && window.snfxWritingAssistant) {
+        window.snfxWritingAssistant.attachTextControl(title, { label: 'social post title' });
       }
     }
 
@@ -4937,7 +6971,7 @@
       document.getElementById('socialDeleteBtn').classList.remove('hidden');
       document.getElementById('socialTargetLinkedIn').checked = (post.platforms || []).includes('linkedin');
       document.getElementById('socialTargetInstagram').checked = (post.platforms || []).includes('instagram');
-      document.getElementById('socialTargetBlog').checked = false;
+      document.getElementById('socialTargetBlog').checked = Boolean(meta.blogPostId);
       if (post.scheduled_at) {
         // Both fields from the LOCAL clock. Mixing a UTC date with a local
         // time is what made an edit-and-save cycle drift the post forward.
@@ -4979,8 +7013,29 @@
 
     // Load stats
     function loadStats() {
-      fetch('/social/api/posts').then(function(r) { return r.json(); }).then(function(posts) {
-        if (!Array.isArray(posts)) return;
+      var statIds = ['sstat-scheduled', 'sstat-published', 'sstat-failed'];
+      var ringIds = ['sring-scheduled', 'sring-published', 'sring-failed'];
+
+      function showStatsUnavailable() {
+        statIds.forEach(function(id) {
+          var stat = document.getElementById(id);
+          if (stat) stat.textContent = '—';
+        });
+        ringIds.forEach(function(id) {
+          var ring = document.getElementById(id);
+          if (ring) ring.style.strokeDashoffset = 106.8;
+        });
+        var list = document.getElementById('socialRecentList');
+        if (list) {
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="unknown" aria-hidden="true"></span> Post data unavailable</div>';
+        }
+      }
+
+      fetch('/social/api/posts').then(function(r) {
+        if (!r.ok) throw new Error('Post data unavailable');
+        return r.json();
+      }).then(function(posts) {
+        if (!Array.isArray(posts)) throw new Error('Invalid posts response');
         var scheduled = 0, published = 0, failed = 0;
         posts.forEach(function(p) {
           if (p.status === 'scheduled') scheduled++;
@@ -5029,7 +7084,7 @@
             item.tabIndex = 0;
           });
         }
-      }).catch(function() {});
+      }).catch(showStatsUnavailable);
     }
 
     // Calendar
@@ -5125,31 +7180,38 @@
     // Connected accounts
     function loadAccounts() {
       // First check DB status, then load accounts
-      fetch('/social/api/status').then(function(r) { return r.json(); }).then(function(status) {
+      fetch('/social/api/status').then(function(r) {
+        if (!r.ok) throw new Error('Social status unavailable');
+        return r.json();
+      }).then(function(status) {
         var list = document.getElementById('socialAccountsList');
         if (!status.postgres) {
-          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot red"></span> PostgreSQL not connected</div>';
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="down" aria-hidden="true"></span> PostgreSQL not connected</div>';
           return;
         }
         if (!status.tables) {
-          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot yellow"></span> Connected — run migration in Admin</div>';
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="degraded" aria-hidden="true"></span> Connected — run migration in Admin</div>';
           return;
         }
         // DB is good — fetch actual accounts
-        fetch('/social/api/accounts').then(function(r) { return r.json(); }).then(function(accounts) {
+        fetch('/social/api/accounts').then(function(r) {
+          if (!r.ok) throw new Error('Account data unavailable');
+          return r.json();
+        }).then(function(accounts) {
+          if (!Array.isArray(accounts)) throw new Error('Invalid accounts response');
           if (!accounts || accounts.length === 0) {
-            list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot green"></span> DB connected. No accounts linked yet.</div>';
+            list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="live" aria-hidden="true"></span> DB connected. No accounts linked yet.</div>';
             return;
           }
           list.innerHTML = accounts.map(function(a) {
             var icon = a.provider === 'linkedin' ? '💼' : '📸';
-            return '<div class="social-account-item"><span class="account-dot"></span>' + icon + ' ' + escapeHtml(a.account_name || a.provider) + '</div>';
+            return '<div class="social-account-item"><span class="account-dot" data-status-state="live" aria-hidden="true"></span>' + icon + ' ' + escapeHtml(a.account_name || a.provider) + '</div>';
           }).join('');
         }).catch(function() {
-          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot yellow"></span> DB connected but query failed</div>';
+          list.innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="unknown" aria-hidden="true"></span> DB connected; account data unavailable</div>';
         });
       }).catch(function() {
-        document.getElementById('socialAccountsList').innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot red"></span> Unable to reach server</div>';
+        document.getElementById('socialAccountsList').innerHTML = '<div class="social-accounts-empty"><span class="social-status-dot" data-status-state="unknown" aria-hidden="true"></span> Social status unavailable</div>';
       });
     }
 
@@ -5444,24 +7506,45 @@
   (function initFrost() {
     // Only build the widget after auth check confirms logged in
     var authChecked = false;
+    var frostNodes = [];
+
+    function teardownFrostWidget() {
+      if (window.Frost && window.Frost.voiceController
+        && typeof window.Frost.voiceController.dismiss === 'function') {
+        window.Frost.voiceController.dismiss();
+      }
+      frostNodes.forEach(function(node) { if (node && node.remove) node.remove(); });
+      frostNodes = [];
+      document.querySelectorAll(
+        '.frost-orb, .frost-mute-btn, .frost-panel, .frost-browser-task-panel'
+      ).forEach(function(node) { node.remove(); });
+      window.Frost = null;
+      window.SNFXFrostChatRouteSelection = null;
+      authChecked = false;
+    }
 
     function buildFrostWidget() {
       if (authChecked) return;
       authChecked = true;
 
-      // System prompt — site-aware personal assistant
-      var systemPrompt = 'You are Frost, Joris Haverkort\'s personal AI assistant on his SNFX website. ' +
-        'You are helpful, concise, and knowledgeable. Joris is the CTO at Microsoft Netherlands. ' +
-        'His site SNFX showcases his work, blog, and home infrastructure (NAS, OpenwebUI, Unraid, Plex, Radarr, Sonarr). ' +
-        'When web search results are provided, use them to give informed answers and cite sources. ' +
-        'Keep responses short unless asked to elaborate. Use markdown formatting when helpful.';
+      // Public-safe projection of the canonical Frost voice constitution.
+      // Identity and operating boundaries stay in the private vault; the
+      // conversational contract is shared with voice through one browser asset.
+      var systemPrompt = window.FrostPersona && window.FrostPersona.written();
+      if (!systemPrompt) throw new Error('Frost persona failed to load');
 
       var chatHistory = [{ role: 'system', content: systemPrompt }];
       var currentModel = 'dolphin-2.6-mistral-7b';
+      var configuredChatModel = currentModel;
       var isSearchEnabled = false;
-      // Per-turn tool grant, session-local exactly like isSearchEnabled --
-      // never persisted, so a reload cannot leave tools armed.
+      var searchPreferenceTouched = false;
+      // Per-turn tool grant. Admin chooses the default for providers without
+      // an explicit account-scoped choice; the visible switch persists the
+      // owner's on/off preference independently for each provider.
       var isMcpEnabled = false;
+      var mcpDefaultEnabled = true;
+      var mcpAccountScope = window.SNFXAccountScope || '';
+      var mcpPreferences = window.SNFXMcpPreference.read(localStorage, mcpAccountScope);
       // Which providers the ADMIN granted MCP to, from /api/ai/config. The
       // server decides this; the browser only asks per turn.
       var mcpProviderGrants = {};
@@ -5469,6 +7552,8 @@
       // started earlier and may resolve on either side of that, so both paths
       // render and neither assumes it ran second.
       var frostRenderMcpToggle = null;
+      var frostSyncMcpToggle = null;
+      var frostRenderSearchToggle = null;
       var isStreaming = false;
 
       // ---- Runtime chat provider switch ----
@@ -5485,25 +7570,137 @@
       // a stale or tampered value can only ever be rejected, never used to
       // reach an unconfigured backend.
       var FROST_PROVIDER_KEY = 'frost:chatProvider';
+      var FROST_MODE_KEY = 'frost:interactionMode';
       // One label map, shared with the spoken surface via chat-failure.js. Two
       // copies is how the same backend acquires two names.
       var PROVIDER_LABELS = window.SNFXChatFailure.PROVIDER_LABELS;
-      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
+      PROVIDER_LABELS.copilot = 'Copilot';
+      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes'];
       var currentProvider = 'local'; // overwritten once /api/ai/config resolves
+      var interactionMode = 'direct';
+      var configuredDirectProviders = ['local'];
+      var openclawConfigured = false;
+      var homeAssistantOpenclawCutoverEnabled = false;
+      var browserWorkerCutoverEnabled = false;
+      var configuredAgentRuntimes = [];
+      var agentRuntimesReady = false;
+      var directCapabilityProfiles = [];
+      var directCapabilityDefaults = [];
+      var selectedCapabilityProfile = '__all';
       function frostReadStoredProvider() {
         try { return localStorage.getItem(FROST_PROVIDER_KEY) || ''; } catch (e) { return ''; }
       }
       function frostWriteStoredProvider(v) {
         try { localStorage.setItem(FROST_PROVIDER_KEY, v); } catch (e) { /* ignore */ }
       }
+      function frostReadStoredMode() {
+        try {
+          var value = localStorage.getItem(FROST_MODE_KEY);
+          return value === 'direct' || value === 'agent' ? value : '';
+        } catch (e) { return ''; }
+      }
+      function frostWriteStoredMode(value) {
+        try { localStorage.setItem(FROST_MODE_KEY, value); } catch (e) { /* ignore */ }
+      }
+      function publishFrostChatRoute() {
+        var route = Object.freeze({
+          mode: interactionMode,
+          provider: currentProvider,
+        });
+        window.SNFXFrostChatRouteSelection = route;
+        window.dispatchEvent(new CustomEvent('snfx-frost-route', { detail: route }));
+      }
+      function renderInteractionMode() {
+        if (!providerSelect || !modeSelect) return;
+        var candidates = interactionMode === 'agent'
+          ? configuredAgentRuntimes
+          : PROVIDER_ORDER.map(function(id) {
+            return {
+              id: id,
+              displayName: PROVIDER_LABELS[id] || id,
+              configured: configuredDirectProviders.indexOf(id) !== -1,
+              enabled: true,
+            };
+          });
+        providerSelect.innerHTML = '';
+        candidates.forEach(function(runtime) {
+          var opt = document.createElement('option');
+          opt.value = runtime.id;
+          var usable = runtime.enabled !== false
+            && runtime.configured === true
+            && (interactionMode !== 'agent' || runtime.canStartTasks === true);
+          opt.textContent = (runtime.displayName || PROVIDER_LABELS[runtime.id] || runtime.id)
+            + (usable ? '' : (runtime.availability === 'standby' ? ' (standby)' : ' (not configured)'));
+          opt.disabled = !usable;
+          if (runtime.id === currentProvider) opt.selected = true;
+          providerSelect.appendChild(opt);
+        });
+        var current = candidates.find(function(runtime) {
+          return runtime.id === currentProvider && runtime.enabled !== false
+            && runtime.configured === true
+            && (interactionMode !== 'agent' || runtime.canStartTasks === true);
+        });
+        if (!current && interactionMode === 'agent' && !agentRuntimesReady) {
+          providerSelect.disabled = true;
+          modeSelect.value = interactionMode;
+          modelSelect.hidden = true;
+          publishFrostChatRoute();
+          return;
+        }
+        if (!current) {
+          current = candidates.find(function(runtime) {
+            return runtime.enabled !== false && runtime.configured === true
+              && (interactionMode !== 'agent' || runtime.canStartTasks === true);
+          });
+          currentProvider = current ? current.id : '';
+        }
+        providerSelect.disabled = !current;
+        modeSelect.value = interactionMode;
+        modelSelect.hidden = interactionMode === 'agent';
+        if (frostRenderSearchToggle) frostRenderSearchToggle();
+        if (frostSyncMcpToggle) frostSyncMcpToggle();
+        else if (frostRenderMcpToggle) frostRenderMcpToggle();
+        publishFrostChatRoute();
+      }
+
+      function renderCapabilityProfiles() {
+        if (!capabilitySelect) return;
+        capabilitySelect.innerHTML = '';
+        var all = document.createElement('option');
+        all.value = '__all';
+        all.textContent = 'All read-only tools';
+        capabilitySelect.appendChild(all);
+        directCapabilityProfiles.forEach(function(profile) {
+          var option = document.createElement('option');
+          option.value = profile.id;
+          option.textContent = profile.name;
+          option.title = profile.description;
+          capabilitySelect.appendChild(option);
+        });
+        var selectedExists = selectedCapabilityProfile === '__all'
+          || directCapabilityProfiles.some(function(profile) {
+            return profile.id === selectedCapabilityProfile;
+          });
+        if (!selectedExists) selectedCapabilityProfile = '__all';
+        capabilitySelect.value = selectedCapabilityProfile;
+        if (frostRenderMcpToggle) frostRenderMcpToggle();
+      }
 
       // Load configured default chat model from integrations
       fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
-        if (cfg && cfg.chatModel) currentModel = cfg.chatModel;
+        if (cfg && cfg.chatModel) {
+          configuredChatModel = cfg.chatModel;
+          currentModel = cfg.chatModel;
+        }
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
+        openclawConfigured = configured.indexOf('openclaw') !== -1;
+        homeAssistantOpenclawCutoverEnabled = cfg && cfg.homeAssistantOpenclawCutoverEnabled === true;
+        browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
+        configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
         var stored = frostReadStoredProvider();
+        var storedMode = frostReadStoredMode();
         // A stored pick that is no longer configured (removed, renamed, or
         // never valid) falls back to the admin default silently *as far as
         // dispatch goes* -- but the picker itself must show the fallback
@@ -5511,26 +7708,53 @@
         // re-written to localStorage here. If the stored provider becomes
         // configured again later (e.g. OpenClaw re-paired), this browser's
         // original preference is honoured again without the user re-picking.
-        currentProvider = (stored && configured.indexOf(stored) !== -1) ? stored : adminDefault;
-
-        if (providerSelect) {
-          providerSelect.innerHTML = '';
-          PROVIDER_ORDER.forEach(function(id) {
-            var opt = document.createElement('option');
-            opt.value = id;
-            var isConfigured = configured.indexOf(id) !== -1;
-            opt.textContent = (PROVIDER_LABELS[id] || id) + (isConfigured ? '' : ' (not configured)');
-            opt.disabled = !isConfigured;
-            if (id === currentProvider) opt.selected = true;
-            providerSelect.appendChild(opt);
-          });
-        }
+        interactionMode = storedMode || ((stored || adminDefault) === 'openclaw' ? 'agent' : 'direct');
+        currentProvider = interactionMode === 'agent'
+          ? ((stored === 'openclaw' || stored === 'copilot') ? stored : 'openclaw')
+          : ((stored && configuredDirectProviders.indexOf(stored) !== -1)
+            ? stored
+            : (configuredDirectProviders.indexOf(adminDefault) !== -1 ? adminDefault : 'local'));
+        renderInteractionMode();
         // Server-decided, per provider. An absent map leaves every grant
         // false, so a server that does not know about MCP hides the toggle
         // rather than offering one that cannot work.
         mcpProviderGrants = (cfg && cfg.mcpProviders) || {};
-        if (frostRenderMcpToggle) frostRenderMcpToggle();
+        if (!searchPreferenceTouched) {
+          isSearchEnabled = !!(cfg && cfg.webSearchDefaultEnabled === true);
+        }
+        mcpDefaultEnabled = !cfg || cfg.mcpDefaultEnabled !== false;
+        if (frostRenderSearchToggle) frostRenderSearchToggle();
+        if (frostSyncMcpToggle) frostSyncMcpToggle();
       }).catch(function() {});
+      fetch('/api/frost/runtimes').then(function(r) {
+        if (!r.ok) throw new Error('Runtime registry unavailable');
+        return r.json();
+      }).then(function(payload) {
+        agentRuntimesReady = true;
+        configuredAgentRuntimes = (payload.runtimes || []).filter(function(runtime) {
+          return runtime.runtimeType === 'agent-runtime' || runtime.runtimeType === 'work-agent-runtime';
+        });
+        renderInteractionMode();
+      }).catch(function() {
+        agentRuntimesReady = true;
+        configuredAgentRuntimes = [];
+        renderInteractionMode();
+      });
+      fetch('/api/frost/capabilities').then(function(r) {
+        if (!r.ok) throw new Error('Capability profiles unavailable');
+        return r.json();
+      }).then(function(payload) {
+        var selectable = Array.isArray(payload.directSelectable) ? payload.directSelectable : [];
+        directCapabilityDefaults = Array.isArray(payload.directDefaults) ? payload.directDefaults.slice() : [];
+        directCapabilityProfiles = (payload.profiles || []).filter(function(profile) {
+          return selectable.indexOf(profile.id) !== -1;
+        });
+        renderCapabilityProfiles();
+      }).catch(function() {
+        directCapabilityProfiles = [];
+        directCapabilityDefaults = [];
+        renderCapabilityProfiles();
+      });
 
       // Build DOM
       var orb = document.createElement('div');
@@ -5544,13 +7768,26 @@
       var panel = document.createElement('div');
       panel.className = 'frost-panel';
       panel.innerHTML =
-        '<button class="frost-close-btn" title="Close">✕</button>' +
+        '<button class="frost-close-btn" type="button" aria-label="Close Frost" title="Close">✕</button>' +
         '<div class="frost-panel-top">' +
           '<div class="frost-panel-orb">' +
             '<canvas class="frost-panel-canvas" width="600" height="600"></canvas>' +
             '<span class="frost-panel-icon">❄️</span>' +
           '</div>' +
         '</div>' +
+        '<button class="frost-history-toggle" type="button" aria-expanded="false" aria-controls="frost-history-drawer" title="Open chat history">' +
+          '<span aria-hidden="true">☰</span><span>Chats</span>' +
+        '</button>' +
+        '<div class="frost-history-backdrop" hidden></div>' +
+        '<aside class="frost-history-drawer" id="frost-history-drawer" aria-label="Chat history" aria-hidden="true">' +
+          '<div class="frost-history-header">' +
+            '<div><strong>Chats</strong><span>Resume a conversation</span></div>' +
+            '<button class="frost-history-close" type="button" aria-label="Close chat history">×</button>' +
+          '</div>' +
+          '<button class="frost-new-conversation" type="button">＋ New chat</button>' +
+          '<div class="frost-history-status" role="status">Loading conversations…</div>' +
+          '<div class="frost-history-list" role="listbox" aria-label="Saved conversations"></div>' +
+        '</aside>' +
         '<div class="frost-panel-mid">' +
           '<div class="frost-header-status">Ollama models</div>' +
           '<div class="frost-messages">' +
@@ -5558,12 +7795,6 @@
           '</div>' +
         '</div>' +
         '<div class="frost-panel-bottom">' +
-          '<div class="frost-mic-row">' +
-            '<button class="frost-mic-btn" title="Voice input">' +
-              '<span class="frost-mic-icon">🎙️</span>' +
-              '<div class="frost-mic-particles"></div>' +
-            '</button>' +
-          '</div>' +
           '<div class="frost-input-row">' +
             '<div class="frost-search-wrap">' +
               // FOUR INDEPENDENT CUES, because colour alone was carrying it.
@@ -5583,11 +7814,11 @@
               // The two are asserted to agree in tests/frost-search-toggle-state.js
               // by parsing BOTH out of this file, so flipping either alone
               // turns that suite red rather than shipping a control that lies.
-              '<button class="frost-search-toggle" type="button" role="switch" aria-checked="false" aria-label="Web search" title="Web search is off">' +
+              '<button class="frost-search-toggle" type="button" role="switch" aria-checked="false" aria-label="Always use web search" title="Web search is automatic">' +
                 '<span class="frost-search-icon" aria-hidden="true">🔍</span>' +
                 '<span class="frost-search-text">Web search</span>' +
                 '<span class="frost-search-switch" aria-hidden="true"><span class="frost-search-knob"></span></span>' +
-                '<span class="frost-search-state">Off</span>' +
+                '<span class="frost-search-state">Auto</span>' +
               '</button>' +
               // The MCP toggle mirrors the search toggle deliberately: same
               // four cues, same single-writer rule, its own class set.
@@ -5613,23 +7844,41 @@
                 '<span class="frost-mcp-state">Off</span>' +
               '</button>' +
             '</div>' +
+            '<div class="frost-mic-row">' +
+              '<button class="frost-mic-btn" title="Voice input">' +
+                '<span class="frost-mic-icon">🎙️</span>' +
+                '<div class="frost-mic-particles"></div>' +
+              '</button>' +
+            '</div>' +
             '<div class="frost-input-box">' +
               '<textarea class="frost-input" placeholder="Ask Frost..." rows="1"></textarea>' +
               '<button class="frost-send-btn" title="Send">▶</button>' +
             '</div>' +
           '</div>' +
           '<div class="frost-model-row">' +
+            '<select class="frost-mode-select" title="Interaction mode">' +
+              '<option value="direct">Direct</option>' +
+              '<option value="agent">Agent</option>' +
+            '</select>' +
             '<select class="frost-provider-select" title="Chat provider — switches which AI backend answers"></select>' +
             '<select class="frost-model-select"></select>' +
+            '<select class="frost-capability-select" title="Tools available for this turn" aria-label="Tools available for this turn" style="display:none">' +
+              '<option value="__all">All read-only tools</option>' +
+            '</select>' +
           '</div>' +
         '</div>';
 
       // Mute button next to the orb
-      // --- Frost starts muted: the mic is never opened until this is switched on.
-      // The choice persists, and unmuting initialises the voice pipeline lazily. ---
+      // A saved browser choice overrides the Admin microphone default.
+      // Arming still requires browser permission; muting releases the device.
       var FROST_MUTE_KEY = 'frost:muted';
       function frostReadMuted() {
-        try { return localStorage.getItem(FROST_MUTE_KEY) !== 'false'; } catch (e) { return true; }
+        try {
+          return window.SNFXFrostMutePreference.resolve(
+            localStorage.getItem(FROST_MUTE_KEY),
+            featureDefaults.frostMicEnabled === true
+          );
+        } catch (e) { return true; }
       }
       function frostWriteMuted(v) {
         try { localStorage.setItem(FROST_MUTE_KEY, v ? 'true' : 'false'); } catch (e) { /* ignore */ }
@@ -5712,6 +7961,7 @@
       document.body.appendChild(orb);
       document.body.appendChild(muteBtn);
       document.body.appendChild(panel);
+      frostNodes = [orb, muteBtn, panel];
 
       // ---- Particle animation (shared state for audio reactivity) ----
       var frostAudioLevel = 0; // 0-1, driven by voice
@@ -5802,7 +8052,10 @@
         // between two frames.
         var hueNow = FROST_STATE_HUE.idle;
         function drawParticles(time) {
-          if (!orbVisible) { requestAnimationFrame(drawParticles); return; }
+          if (!orbVisible || panel.classList.contains('open')) {
+            requestAnimationFrame(drawParticles);
+            return;
+          }
           ctx.clearRect(0, 0, W, H);
           var lvl = frostAudioLevel || 0;
           var hueTarget = FROST_STATE_HUE[frostVisualState];
@@ -5934,11 +8187,20 @@
         var glowTime = 0;
 
         function drawPanelParticles(time) {
+          if (!panel.classList.contains('open')) {
+            requestAnimationFrame(drawPanelParticles);
+            return;
+          }
           ctx.clearRect(0, 0, W, H);
 
           var lvl = frostAudioLevel || 0;
           var audioBoost = 1 + lvl * 2;
-          var speaking = frostIsSpeaking;
+          // The red, voice-reactive cloud represents an active spoken signal:
+          // Frost's playback or the user's measured voice while the mic is in
+          // listening mode. `frostIsListening` used to be written but never
+          // read, which left user speech blue even though amplitude still moved
+          // the particles.
+          var speaking = frostIsSpeaking || (frostIsListening && lvl > 0.03);
 
           // Slow color cycling (alive feel)
           var colorCycle = time * 0.0001;
@@ -6079,31 +8341,275 @@
       var mcpToggle = panel.querySelector('.frost-mcp-toggle');
       var modelSelect = panel.querySelector('.frost-model-select');
       var providerSelect = panel.querySelector('.frost-provider-select');
+      var modeSelect = panel.querySelector('.frost-mode-select');
+      var capabilitySelect = panel.querySelector('.frost-capability-select');
+      var historyToggle = panel.querySelector('.frost-history-toggle');
+      var historyDrawer = panel.querySelector('.frost-history-drawer');
+      var historyBackdrop = panel.querySelector('.frost-history-backdrop');
+      var historyCloseBtn = panel.querySelector('.frost-history-close');
+      var historyStatus = panel.querySelector('.frost-history-status');
+      var historyList = panel.querySelector('.frost-history-list');
+      var newConversationBtn = panel.querySelector('.frost-new-conversation');
       var closeBtn = panel.querySelector('.frost-close-btn');
+      var currentConversationId = '';
+      var currentConversationTitle = '';
+      var conversationCache = [];
+      var historyWriteChain = Promise.resolve();
+      var historyReady = Promise.resolve();
+      var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
+
+      function setHistoryDrawer(open) {
+        historyDrawer.classList.toggle('open', open);
+        historyDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+        historyToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        historyBackdrop.hidden = !open;
+      }
+
+      function renderConversationList(conversations) {
+        historyList.innerHTML = '';
+        historyStatus.hidden = !!conversations.length;
+        historyStatus.textContent = conversations.length
+          ? ''
+          : 'No saved chats yet. Start a message to create one.';
+        conversations.forEach(function(conversation) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'frost-history-item';
+          button.dataset.conversationId = conversation.id;
+          button.setAttribute('role', 'option');
+          button.setAttribute('aria-selected', conversation.id === currentConversationId ? 'true' : 'false');
+          var title = document.createElement('strong');
+          title.textContent = conversation.title;
+          var meta = document.createElement('span');
+          meta.textContent = window.SNFXChatHistoryState.modeLabel(conversation);
+          button.appendChild(title);
+          button.appendChild(meta);
+          button.addEventListener('click', function() {
+            openConversation(conversation.id).then(function() {
+              setHistoryDrawer(false);
+              inputEl.focus();
+            });
+          });
+          historyList.appendChild(button);
+        });
+      }
+
+      function historyHeaders() {
+        return {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+        };
+      }
+
+      function renderEmptyConversation(message) {
+        messagesEl.innerHTML = '';
+        var empty = document.createElement('div');
+        empty.className = 'frost-msg frost-msg-assistant';
+        empty.setAttribute('data-frost-greeting', '');
+        empty.textContent = message || 'Hey 👋 Ask me anything.';
+        messagesEl.appendChild(empty);
+      }
+
+      function refreshConversationList(selectId) {
+        historyStatus.hidden = false;
+        historyStatus.textContent = 'Loading conversations…';
+        return fetch('/api/frost/conversations?limit=30', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Conversation history unavailable');
+          return response.json();
+        }).then(function(payload) {
+          var conversations = payload.conversations || [];
+          conversationCache = conversations;
+          currentConversationId = activeConversationStore.resolve(
+            conversations,
+            selectId || currentConversationId
+          );
+          renderConversationList(conversations);
+          return conversations;
+        }).catch(function() {
+          historyList.innerHTML = '';
+          historyStatus.hidden = false;
+          historyStatus.textContent = 'History failed to load. Your current chat is still available.';
+          return [];
+        });
+      }
+
+      function openConversation(id) {
+        if (!id) return Promise.resolve();
+        historyStatus.hidden = false;
+        historyStatus.textContent = 'Opening chat…';
+        return fetch('/api/frost/conversations/' + encodeURIComponent(id), {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Conversation could not be opened');
+          return response.json();
+        }).then(function(payload) {
+          var conversation = payload.conversation;
+          currentConversationId = conversation.id;
+          currentConversationTitle = conversation.title;
+          activeConversationStore.write(currentConversationId);
+          var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
+          interactionMode = resumed.mode;
+          currentProvider = resumed.provider || (interactionMode === 'agent' ? 'openclaw' : 'local');
+          frostWriteStoredMode(interactionMode);
+          frostWriteStoredProvider(currentProvider);
+          renderInteractionMode();
+          chatHistory = resumed.chatHistory;
+          messagesEl.innerHTML = '';
+          resumed.messages.forEach(function(message) {
+            appendMessage(message.role, message.content, message.metadata);
+          });
+          if (!resumed.messages.length) {
+            renderEmptyConversation('No messages yet. Past Agent tasks remain available in Frost.');
+          }
+          Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
+            item.setAttribute('aria-selected', item.dataset.conversationId === conversation.id ? 'true' : 'false');
+          });
+          historyStatus.hidden = true;
+        }).catch(function(error) {
+          historyStatus.hidden = false;
+          historyStatus.textContent = error.message || 'Conversation could not be opened.';
+          renderEmptyConversation(error.message || 'Conversation could not be opened.');
+        });
+      }
+
+      function ensureConversation(firstContent) {
+        if (currentConversationId) return Promise.resolve(currentConversationId);
+        currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
+          || 'New conversation';
+        return window.snfxCsrfFetch('/api/frost/conversations', {
+          method: 'POST',
+          headers: historyHeaders(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            title: currentConversationTitle,
+            mode: interactionMode,
+            provider: currentProvider,
+          }),
+        }).then(function(response) {
+          if (!response.ok) throw new Error('Conversation could not be saved');
+          return response.json();
+        }).then(function(payload) {
+          currentConversationId = payload.conversation.id;
+          activeConversationStore.write(currentConversationId);
+          return refreshConversationList(currentConversationId).then(function() {
+            return currentConversationId;
+          });
+        });
+      }
+
+      function persistDurableMessage(role, content, metadata) {
+        var clean = String(content || '').trim();
+        if (!clean) return historyWriteChain;
+        historyWriteChain = historyWriteChain.then(function() {
+          return historyReady;
+        }).then(function() {
+          return ensureConversation(role === 'user' ? clean : currentConversationTitle);
+        }).then(function(id) {
+          return window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
+            method: 'POST',
+            headers: historyHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify({ role: role, content: clean, metadata: metadata || {} }),
+          }).then(function(response) {
+            if (!response.ok) throw new Error('Conversation message could not be saved');
+            return response.json();
+          });
+        }).then(function() {
+          return refreshConversationList(currentConversationId);
+        }).catch(function(error) {
+          console.warn('[Frost] Chat history write failed:', error.message);
+        });
+        return historyWriteChain;
+      }
+
+      function updateConversationMetadata() {
+        if (!currentConversationId) return;
+        window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(currentConversationId), {
+          method: 'PATCH',
+          headers: historyHeaders(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            title: currentConversationTitle,
+            mode: interactionMode,
+            provider: currentProvider,
+          }),
+        }).catch(function() {});
+      }
+
+      window._frostPersistChatMessage = function(role, content, metadata) {
+        if (role !== 'user' && role !== 'assistant') return;
+        var clean = String(content || '').trim();
+        if (!clean) return;
+        chatHistory.push({ role: role, content: clean });
+        persistDurableMessage(role, clean, metadata);
+      };
+
+      historyToggle.addEventListener('click', function() {
+        setHistoryDrawer(historyToggle.getAttribute('aria-expanded') !== 'true');
+      });
+      historyCloseBtn.addEventListener('click', function() { setHistoryDrawer(false); });
+      historyBackdrop.addEventListener('click', function() { setHistoryDrawer(false); });
+      newConversationBtn.addEventListener('click', function() {
+        currentConversationId = '';
+        currentConversationTitle = '';
+        activeConversationStore.clear();
+        chatHistory = [{ role: 'system', content: systemPrompt }];
+        renderConversationList(conversationCache);
+        setHistoryDrawer(false);
+        renderEmptyConversation();
+        inputEl.focus();
+      });
+      document.addEventListener('keydown', function(event) {
+        if (event.key === 'Escape' && historyToggle.getAttribute('aria-expanded') === 'true') {
+          setHistoryDrawer(false);
+        }
+      });
+      renderCapabilityProfiles();
 
       // Show orb
       orb.style.display = 'flex';
       muteBtn.style.display = 'block';
 
       // Load models (filter out non-chat models: pipeline, TTS, STT, VAD, embedding)
-      var nonChatPatterns = ['AIpipeline', 'AI-pipeline', 'kokoro', 'whisper', 'silero-vad', 'embedding', 'melspectrogram', 'onnx'];
+      var nonChatPatterns = ['AIpipeline', 'AI-pipeline', 'kokoro', 'whisper', 'silero-vad',
+        'embedding', 'embed', 'rerank', 'melspectrogram', 'tts', 'stt', 'vad', 'onnx'];
+      function isChatCapableModelId(modelId) {
+        var id = String(modelId || '').toLowerCase();
+        return id && !nonChatPatterns.some(function(pattern) {
+          return id.indexOf(pattern.toLowerCase()) !== -1;
+        });
+      }
       fetch('/api/ai/models').then(function(r) { return r.json(); }).then(function(data) {
         if (data && data.data) {
-          data.data.forEach(function(m) {
-            var id = m.id.toLowerCase();
-            var skip = nonChatPatterns.some(function(p) { return id.indexOf(p.toLowerCase()) !== -1; });
-            if (skip) return;
+          var chatModels = data.data.filter(function(m) {
+            return isChatCapableModelId(m && m.id);
+          });
+          chatModels.forEach(function(m) {
             var opt = document.createElement('option');
             opt.value = m.id;
             opt.textContent = m.id.length > 20 ? m.id.slice(0, 20) + '…' : m.id;
             if (m.id === currentModel) opt.selected = true;
             modelSelect.appendChild(opt);
           });
+          var available = chatModels.map(function(m) { return m.id; });
+          if (available.indexOf(currentModel) === -1) {
+            currentModel = available.indexOf(configuredChatModel) !== -1
+              ? configuredChatModel
+              : (available[0] || '');
+          }
+          modelSelect.value = currentModel;
         }
       }).catch(function() {});
 
       modelSelect.addEventListener('change', function() {
         currentModel = modelSelect.value;
+      });
+      capabilitySelect.addEventListener('change', function() {
+        selectedCapabilityProfile = capabilitySelect.value;
       });
 
       if (providerSelect) {
@@ -6114,14 +8620,38 @@
           // overwrites the browser's real preference.
           currentProvider = providerSelect.value;
           frostWriteStoredProvider(currentProvider);
+          updateConversationMetadata();
           // The grant is per provider, so the toggle has to be re-derived --
           // and switching away from a granted provider disarms it.
-          if (frostRenderMcpToggle) frostRenderMcpToggle();
+          if (frostSyncMcpToggle) frostSyncMcpToggle();
+          publishFrostChatRoute();
         });
       }
+      if (modeSelect) {
+        modeSelect.addEventListener('change', function() {
+          interactionMode = modeSelect.value === 'agent' ? 'agent' : 'direct';
+          frostWriteStoredMode(interactionMode);
+          currentProvider = interactionMode === 'agent' ? 'openclaw' : 'local';
+          renderInteractionMode();
+          frostWriteStoredProvider(currentProvider);
+          updateConversationMetadata();
+        });
+      }
+      document.addEventListener('snfx-auth', function(event) {
+        var detail = event.detail || {};
+        var nextScope = detail.authenticated ? (detail.accountScope || '') : '';
+        if (nextScope !== mcpAccountScope) {
+          mcpAccountScope = nextScope;
+          mcpPreferences = window.SNFXMcpPreference.read(localStorage, mcpAccountScope);
+        }
+        if (frostSyncMcpToggle) frostSyncMcpToggle();
+      });
+      historyReady = refreshConversationList().then(function(conversations) {
+        if (currentConversationId) return openConversation(currentConversationId);
+        else renderEmptyConversation();
+      });
 
-      // Toggle panel
-      orb.addEventListener('click', function() {
+      function openFrostPanel() {
         panel.classList.add('open');
         orb.style.visibility = 'hidden';
         orb.style.opacity = '0';
@@ -6129,9 +8659,25 @@
         orb.style.pointerEvents = 'none';
         muteBtn.style.display = 'none';
         setTimeout(function() { inputEl.focus(); }, 600);
+      }
+
+      // The homepage owns only the launcher. The chat, widgets and their
+      // polling live on /frost so the public site and its 3D scene are not
+      // rendered underneath an application-sized overlay.
+      orb.addEventListener('click', function() {
+        if (!frostStandalonePage && window.SNFXFrostCommandCenterEnabled) {
+          window.location.assign('/frost');
+          return;
+        }
+        openFrostPanel();
       });
 
       closeBtn.addEventListener('click', function() {
+        if (frostStandalonePage) {
+          window.location.assign('/');
+          return;
+        }
+        setHistoryDrawer(false);
         panel.classList.remove('open');
         orb.style.visibility = 'visible';
         orb.style.opacity = '1';
@@ -6139,6 +8685,12 @@
         orb.style.pointerEvents = 'auto';
         muteBtn.style.display = 'block';
       });
+
+      if (frostStandalonePage) {
+        closeBtn.setAttribute('aria-label', 'Return to SNFX');
+        closeBtn.title = 'Return to SNFX';
+        openFrostPanel();
+      }
 
       // Mic button — Web Speech API + MediaRecorder fallback
       (function() {
@@ -6319,16 +8871,21 @@
       // the control is not merely less clear than before, it is actively
       // wrong. So there is nowhere else to write them from.
       function renderSearchToggle() {
+        searchToggle.style.display = interactionMode === 'agent' ? 'none' : '';
         searchToggle.classList.toggle('active', isSearchEnabled);
         searchToggle.setAttribute('aria-checked', isSearchEnabled ? 'true' : 'false');
-        searchToggle.title = isSearchEnabled ? 'Web search is on' : 'Web search is off';
+        searchToggle.title = isSearchEnabled ? 'Web search is always on' : 'Web search is automatic';
         var stateEl = searchToggle.querySelector('.frost-search-state');
-        if (stateEl) stateEl.textContent = isSearchEnabled ? 'On' : 'Off';
+        if (stateEl) stateEl.textContent = isSearchEnabled ? 'Always' : 'Auto';
+        window.SNFXFrostSearchEnabled = isSearchEnabled;
       }
       searchToggle.addEventListener('click', function() {
+        searchPreferenceTouched = true;
         isSearchEnabled = !isSearchEnabled;
         renderSearchToggle();
       });
+      frostRenderSearchToggle = renderSearchToggle;
+      renderSearchToggle();
 
       // ONE writer for the MCP toggle too -- including its visibility, which
       // is a fifth cue and the one most likely to be written from somewhere
@@ -6340,23 +8897,38 @@
       // for a provider the server will refuse -- a toggle the user cannot see,
       // still on, is exactly the lying control the search toggle was fixed for.
       function renderMcpToggle() {
-        var granted = mcpProviderGrants[currentProvider] === true;
+        var granted = interactionMode === 'direct' && mcpProviderGrants[currentProvider] === true;
         if (!granted) isMcpEnabled = false;
         mcpToggle.style.display = granted ? '' : 'none';
+        capabilitySelect.style.display = granted ? '' : 'none';
+        capabilitySelect.disabled = !isMcpEnabled;
         mcpToggle.classList.toggle('active', isMcpEnabled);
         mcpToggle.setAttribute('aria-checked', isMcpEnabled ? 'true' : 'false');
         mcpToggle.title = isMcpEnabled ? 'MCP tools are on' : 'MCP tools are off';
         var mcpStateEl = mcpToggle.querySelector('.frost-mcp-state');
         if (mcpStateEl) mcpStateEl.textContent = isMcpEnabled ? 'On' : 'Off';
       }
+      function syncMcpToggle() {
+        var granted = interactionMode === 'direct' && mcpProviderGrants[currentProvider] === true;
+        isMcpEnabled = window.SNFXMcpPreference.resolve({
+          direct: interactionMode === 'direct',
+          available: granted,
+          defaultEnabled: mcpDefaultEnabled,
+          preference: window.SNFXMcpPreference.selected(mcpPreferences, currentProvider),
+        });
+        renderMcpToggle();
+      }
       mcpToggle.addEventListener('click', function() {
         isMcpEnabled = !isMcpEnabled;
+        mcpPreferences[currentProvider] = isMcpEnabled;
+        window.SNFXMcpPreference.write(localStorage, mcpAccountScope, mcpPreferences);
         renderMcpToggle();
       });
       frostRenderMcpToggle = renderMcpToggle;
+      frostSyncMcpToggle = syncMcpToggle;
       // The config fetch starts before this DOM exists and may already have
       // resolved, so render once from whatever grants are known by now.
-      renderMcpToggle();
+      syncMcpToggle();
 
       // Auto-resize textarea
       inputEl.addEventListener('input', function() {
@@ -6365,20 +8937,907 @@
       });
 
       // Send message
+      var activeBrowserTask = null;
+      var activeBrowserRequestPathId = '';
+      var browserTaskPoll = null;
+      var browserTaskPanel = null;
+      var browserTaskBody = null;
+      var browserTaskImage = null;
+      var browserTaskLog = null;
+      var browserTaskApproval = null;
+      var browserTaskTakeover = null;
+      var browserTaskStatus = null;
+      var browserTaskResultReported = false;
+      var browserFollowupReceipt = '';
+
+      function isExplicitBrowserTask(text) {
+        var value = String(text || '').trim();
+        if (/^\/browse(?:\s|$)/i.test(value) || /^browser\s*:/i.test(value)) return true;
+        value = value.replace(/^(?:(?:hey\s+)?frost[,:\s]+|(?:now|please)[,\s]+|(?:can|could|would|will)\s+you\s+|i(?:'d|\s+would)\s+like\s+you\s+to\s+|i\s+want\s+you\s+to\s+)*/i, '');
+        value = value.replace(/^(?:(?:actually|really|just|directly)\s+)*/i, '');
+        if (/^(?:the|a)\s+browser\s+(?:to|on)\s+/i.test(value)
+            && /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value)) {
+          return true;
+        }
+        if (!/^(?:use|open(?:\s+up)?|start|launch|browse|visit|navigate\s+to|go\s+to|click|fill|submit|upload|download|book|reserve|log\s*in|sign\s*in)\b/i.test(value)) return false;
+        return /\b(?:browser(?:\s*task)?|web|website|site|page)\b/i.test(value)
+          || /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value);
+      }
+
+      function isAgentInformationRequest(text) {
+        var value = String(text || '').trim();
+        return /^(?:what|who|when|where|why|how)\b/i.test(value)
+          || /^(?:tell|show|give)\s+me\b/i.test(value)
+          || /^(?:list|summari[sz]e|describe|explain|report)\b/i.test(value)
+          || /^(?:status|overview|latest|progress|update)\b/i.test(value);
+      }
+
+      function isAgentStatusRequest(text) {
+        var value = String(text || '').trim();
+        if (!isAgentInformationRequest(value)) return false;
+        return /\bagents?\b/i.test(value)
+          || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\b/i.test(value);
+      }
+
+      function resolveAgentTaskOwner(text) {
+        var value = String(text || '').trim();
+        var aliases = { heart: 'hearth' };
+        var tabs = frostAgentTabs((frostState && frostState.data) || { tabs: [] });
+        var compatible = tabs.filter(function(tab) {
+          var runtimes = Array.isArray(tab.runtimes) ? tab.runtimes : [];
+          var runtime = currentProvider === 'copilot' ? 'scout' : currentProvider;
+          return !runtimes.length || runtimes.indexOf(runtime) !== -1;
+        });
+        for (var alias in aliases) {
+          if (Object.prototype.hasOwnProperty.call(aliases, alias)
+              && new RegExp('\\b' + alias + '\\b', 'i').test(value)) {
+            var aliased = compatible.find(function(tab) { return frostRoleOf(tab) === aliases[alias]; });
+            if (aliased) return { id: frostRoleOf(aliased), name: aliased.name || aliases[alias] };
+          }
+        }
+        var matched = compatible.find(function(tab) {
+          var key = frostRoleOf(tab);
+          var name = String(tab.name || '');
+          return new RegExp('\\b' + key + '\\b', 'i').test(value)
+            || (name && new RegExp('\\b' + name + '\\b', 'i').test(value));
+        });
+        if (matched) return { id: frostRoleOf(matched), name: matched.name || frostRoleOf(matched) };
+        return {
+          id: currentProvider === 'openclaw' ? 'main' : 'copilot',
+          name: currentProvider === 'openclaw' ? 'Frost' : 'Copilot',
+        };
+      }
+
+      function publishRequestPath(route, text, surface, options) {
+        var detail = options || {};
+        var providerLabel = PROVIDER_LABELS[currentProvider] || currentProvider || 'Selected model';
+        var providerPaths = {
+          local: [['local', 'Local provider'], ['ollama', providerLabel]],
+          openai: [['openai', 'OpenAI provider'], ['openai-api', providerLabel]],
+          anthropic: [['anthropic', 'Anthropic provider'], ['anthropic-api', providerLabel]],
+          hermes: [['hermes', 'Hermes provider'], ['hermes-api', providerLabel]],
+          openclaw: [['openclaw', 'OpenClaw runtime'], ['gateway', providerLabel]],
+        };
+        var directProviderPath = providerPaths[currentProvider] || [[currentProvider || 'local', providerLabel]];
+        if (detail.mcp === true && ['local', 'openai', 'hermes'].indexOf(currentProvider) !== -1) {
+          directProviderPath = directProviderPath.slice(0, 1).concat([
+            ['policy', 'Capability policy'],
+            ['hub', 'MCP hub'],
+          ]);
+        }
+        var paths = {
+          'browser-task': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['browser', 'Browser task API'],
+            ['worker', 'Isolated browser worker'],
+          ],
+          'agent-task': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['agent', 'Agent Fabric API'],
+            [currentProvider === 'copilot' ? 'scout' : 'openclaw', detail.agentName || providerLabel],
+            ...(currentProvider === 'copilot' ? [] : [['gateway', 'Paired Gateway']]),
+          ],
+          'agent-status': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX request router'],
+            ...directProviderPath,
+          ],
+          search: [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX request router'],
+            ['search', 'SearXNG'],
+            ...directProviderPath,
+          ],
+          'direct-chat': [
+            ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
+            ['direct', 'SNFX request router'],
+            ...directProviderPath,
+          ],
+        };
+        var requestPath = {
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          route: route,
+          surface: surface || 'text',
+          request: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+          startedAtMs: Date.now(),
+          timings: {},
+          path: (paths[route] || paths['direct-chat']).map(function(item) {
+            return { id: item[0], label: item[1] };
+          }),
+        };
+        window.SNFXLastRequestPath = requestPath;
+        window.dispatchEvent(new CustomEvent('frost:request-path', { detail: requestPath }));
+        return requestPath;
+      }
+      window.SNFXPublishRequestPath = publishRequestPath;
+
+      function updateRequestPath(status, detail, requestId) {
+        if (!window.SNFXLastRequestPath) return;
+        if (requestId && window.SNFXLastRequestPath.id !== requestId) return;
+        var next = Object.assign({}, window.SNFXLastRequestPath, detail || {}, { status: status });
+        if (detail && detail.timings) {
+          next.timings = Object.assign({}, window.SNFXLastRequestPath.timings || {}, detail.timings);
+        }
+        if (['completed', 'failed', 'interrupted'].indexOf(status) !== -1
+            && Number.isFinite(next.startedAtMs)) {
+          next.totalMs = Math.max(0, Date.now() - next.startedAtMs);
+        }
+        window.SNFXLastRequestPath = next;
+        window.dispatchEvent(new CustomEvent('frost:request-path', { detail: next }));
+      }
+      window.SNFXUpdateRequestPath = updateRequestPath;
+
+      function applyRequestPathSignal(signal) {
+        var ids = signal && signal.requestPath && signal.requestPath.toolNodeIds;
+        if (!Array.isArray(ids) || !window.SNFXLastRequestPath) return;
+        var path = window.SNFXLastRequestPath.path.slice();
+        var hubIndex = path.findIndex(function(step) { return step.id === 'hub'; });
+        if (hubIndex === -1) return;
+        path = path.slice(0, hubIndex + 1);
+        var value = String(ids[0] || '');
+        if (!value) return;
+        path.push({ id: value, label: value.replace(/-tool$/, '').replace(/(^|-)([a-z])/g, function(_m, _dash, letter) {
+          return letter.toUpperCase();
+        }) + ' tool' });
+        updateRequestPath('responding', { path: path });
+      }
+      window.SNFXApplyRequestPathSignal = applyRequestPathSignal;
+
+      function browserTaskHeaders() {
+        return {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+        };
+      }
+
+      function canContinueBrowserTask() {
+        return activeBrowserTask
+          && ['queued', 'running', 'paused', 'awaiting_followup'].indexOf(activeBrowserTask.status) !== -1;
+      }
+
+      function isBrowserFollowUp(text) {
+        var value = String(text || '').trim().toLowerCase();
+        if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
+        if (/\b(?:search the web|search online|find online|browse the web|on the web)\b/.test(value)) return false;
+        return /^(?:(?:please|now|next|then)\s+)*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)\b/.test(value)
+          || /^(?:(?:please|now|next|then)\s+)*(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go\s+(?:back|forward|to)|navigate|visit|search|find|refresh|reload|continue)\b/.test(value);
+      }
+
+      function shouldUseWebSearch(text) {
+        var value = String(text || '').trim();
+        if (!value) return false;
+        if (/\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)) return true;
+        if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)
+            || /\b(?:my|our|the|all)\s+agents?\b/i.test(value)
+            || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\s+agent\b/i.test(value)) {
+          return false;
+        }
+        return /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
+      }
+
+      function isExplicitHomeAssistantControlRequest(text) {
+        var value = String(text || '').trim();
+        if (!value) return false;
+        var onOffAction = /\b(?:turn|switch)\s+(?:on|off)\b|\b(?:turn|switch)\b[\s\S]{0,80}\b(?:on|off)\b/i.test(value)
+          || /\b(?:zet|schakel|doe)\b[\s\S]{0,80}\b(?:aan|uit)\b/i.test(value);
+        var target = /\b(?:home assistant|lights?|lamps?|switch(?:es)?|fans?)\b/i.test(value)
+          || /\b(?:light|switch|fan|input_boolean)\.[a-z0-9_]+\b/i.test(value)
+          || (/\b(?:them|it)\b/i.test(value) && /\b(?:asked|meant|not)\b/i.test(value));
+        return onOffAction && target;
+      }
+
+      function resolveHomeAssistantControlProvider() {
+        if (homeAssistantOpenclawCutoverEnabled && openclawConfigured) return 'openclaw';
+        return '';
+      }
+
+      function resolveMcpRoutingProvider() {
+        if (interactionMode === 'direct'
+            && configuredDirectProviders.indexOf(currentProvider) !== -1) {
+          return currentProvider;
+        }
+        for (var i = 0; i < configuredDirectProviders.length; i += 1) {
+          var provider = configuredDirectProviders[i];
+          if (provider) return provider;
+        }
+        return '';
+      }
+      var pendingMcpTurnRoute = null;
+      function resolveMcpTurnRoute(text) {
+        var provider = resolveMcpRoutingProvider();
+        if (!provider) return Promise.resolve(null);
+        var controller = new AbortController();
+        var timeout = setTimeout(function() { controller.abort(); }, 12000);
+        return fetch('/api/ai/route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            text: text,
+            provider: provider,
+            model: currentModel,
+          }),
+        }).then(function(response) {
+          if (!response.ok) return null;
+          return response.json();
+        }).then(function(route) {
+          if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
+              || !Array.isArray(route.capabilityProfiles)
+              || !route.capabilityProfiles.length) return null;
+          return route;
+        }).catch(function() {
+          return null;
+        }).finally(function() {
+          clearTimeout(timeout);
+        });
+      }
+      function resolveFutureTurnRoute(text) {
+        var explicitHomeAssistantControl = isExplicitHomeAssistantControlRequest(text);
+        if (!homeAssistantOpenclawCutoverEnabled && !explicitHomeAssistantControl) {
+          return Promise.resolve(null);
+        }
+        return resolveMcpTurnRoute(text).then(function(route) {
+          if (route || !explicitHomeAssistantControl) return route;
+          var provider = homeAssistantOpenclawCutoverEnabled
+            ? resolveHomeAssistantControlProvider()
+            : resolveMcpRoutingProvider();
+          if (!provider) return null;
+          return {
+            route: homeAssistantOpenclawCutoverEnabled ? 'homeassistant' : 'mcp',
+            provider: provider,
+            capabilityProfiles: ['home-read', 'home-control'],
+          };
+        });
+      }
+      window.SNFXShouldUseWebSearch = shouldUseWebSearch;
+
+      function ensureBrowserTaskPanel() {
+        if (browserTaskPanel) {
+          browserTaskPanel.hidden = false;
+          return browserTaskPanel;
+        }
+        browserTaskPanel = document.createElement('aside');
+        browserTaskPanel.className = 'frost-browser-console';
+        browserTaskPanel.setAttribute('role', 'dialog');
+        browserTaskPanel.setAttribute('aria-modal', 'false');
+        browserTaskPanel.setAttribute('aria-labelledby', 'frost-browser-console-title');
+
+        var header = document.createElement('header');
+        header.className = 'frost-browser-console-header';
+        header.tabIndex = 0;
+        header.setAttribute('aria-label', 'Move browser task window');
+        var heading = document.createElement('div');
+        var title = document.createElement('h2');
+        title.id = 'frost-browser-console-title';
+        title.textContent = 'Browser task';
+        browserTaskStatus = document.createElement('span');
+        browserTaskStatus.className = 'frost-browser-console-status';
+        browserTaskStatus.textContent = 'Ready';
+        browserTaskStatus.setAttribute('aria-live', 'polite');
+        heading.append(title, browserTaskStatus);
+
+        var controls = document.createElement('div');
+        controls.className = 'frost-browser-console-controls';
+        function control(label, action, accessibleLabel) {
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.dataset.browserAction = action;
+          button.setAttribute('aria-label', accessibleLabel || label + ' browser task');
+          button.title = accessibleLabel || label + ' browser task';
+          return button;
+        }
+        var taskControls = document.createElement('div');
+        taskControls.className = 'frost-browser-console-task-controls';
+        taskControls.append(
+          control('Pause', 'pause'),
+          control('Take over', 'takeover'),
+          control('Stop', 'stop')
+        );
+        controls.append(
+          control('⛶', 'expand', 'Enlarge browser task'),
+          control('−', 'minimize', 'Minimize browser task'),
+          control('×', 'close', 'Close browser task')
+        );
+        header.append(heading, taskControls, controls);
+
+        browserTaskBody = document.createElement('div');
+        browserTaskBody.className = 'frost-browser-console-body';
+        var address = document.createElement('form');
+        address.className = 'frost-browser-console-address';
+        address.innerHTML =
+          '<label><span>Address</span><input type="text" name="browser-url" maxlength="2048" inputmode="url" autocomplete="url" placeholder="Enter a web address"></label>' +
+          '<button type="submit">Go</button>';
+        var viewport = document.createElement('div');
+        viewport.className = 'frost-browser-console-viewport';
+        browserTaskImage = document.createElement('img');
+        browserTaskImage.alt = 'Current isolated browser view';
+        browserTaskImage.width = 1365;
+        browserTaskImage.height = 768;
+        browserTaskImage.hidden = true;
+        var empty = document.createElement('p');
+        empty.className = 'frost-browser-console-empty';
+        empty.textContent = 'Ask Frost to browse a website, or use “browser:” followed by a task.';
+        viewport.append(browserTaskImage, empty);
+
+        browserTaskApproval = document.createElement('div');
+        browserTaskApproval.className = 'frost-browser-console-approval';
+        browserTaskApproval.hidden = true;
+
+        browserTaskTakeover = document.createElement('form');
+        browserTaskTakeover.className = 'frost-browser-console-takeover';
+        browserTaskTakeover.hidden = true;
+        browserTaskTakeover.innerHTML =
+          '<label>Manual input<input type="text" name="browser-manual-input" maxlength="4000" autocomplete="off" placeholder="Type into the focused field…"></label>' +
+          '<button type="submit">Type</button>' +
+          '<button type="button" data-browser-key="Tab">Tab</button>' +
+          '<button type="button" data-browser-key="Enter">Enter</button>' +
+          '<button type="button" data-browser-key="Escape">Escape</button>';
+
+        browserTaskLog = document.createElement('ol');
+        browserTaskLog.className = 'frost-browser-console-log';
+        browserTaskLog.setAttribute('aria-live', 'polite');
+        browserTaskBody.append(address, viewport, browserTaskApproval, browserTaskTakeover, browserTaskLog);
+        browserTaskPanel.append(header, browserTaskBody);
+        document.body.appendChild(browserTaskPanel);
+
+        function moveBrowserPanel(left, top) {
+          var maxLeft = Math.max(0, window.innerWidth - browserTaskPanel.offsetWidth);
+          var maxTop = Math.max(0, window.innerHeight - browserTaskPanel.offsetHeight);
+          browserTaskPanel.style.left = Math.max(0, Math.min(maxLeft, left)) + 'px';
+          browserTaskPanel.style.top = Math.max(0, Math.min(maxTop, top)) + 'px';
+          browserTaskPanel.style.right = 'auto';
+          browserTaskPanel.style.bottom = 'auto';
+        }
+        header.addEventListener('pointerdown', function(event) {
+          if (event.target.closest('button') || window.matchMedia('(max-width: 700px)').matches) return;
+          var rect = browserTaskPanel.getBoundingClientRect();
+          var offsetX = event.clientX - rect.left;
+          var offsetY = event.clientY - rect.top;
+          header.setPointerCapture(event.pointerId);
+          browserTaskPanel.classList.add('is-dragging');
+          function move(moveEvent) {
+            moveBrowserPanel(moveEvent.clientX - offsetX, moveEvent.clientY - offsetY);
+          }
+          function finish() {
+            browserTaskPanel.classList.remove('is-dragging');
+            header.removeEventListener('pointermove', move);
+            header.removeEventListener('pointerup', finish);
+            header.removeEventListener('pointercancel', finish);
+          }
+          header.addEventListener('pointermove', move);
+          header.addEventListener('pointerup', finish);
+          header.addEventListener('pointercancel', finish);
+        });
+        header.addEventListener('keydown', function(event) {
+          if (event.target !== header || window.matchMedia('(max-width: 700px)').matches) return;
+          var directions = {
+            ArrowLeft: [-24, 0],
+            ArrowRight: [24, 0],
+            ArrowUp: [0, -24],
+            ArrowDown: [0, 24],
+          };
+          var delta = directions[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          var rect = browserTaskPanel.getBoundingClientRect();
+          moveBrowserPanel(rect.left + delta[0], rect.top + delta[1]);
+        });
+
+        header.addEventListener('click', function(event) {
+          var button = event.target.closest('[data-browser-action]');
+          if (!button) return;
+          var action = button.dataset.browserAction;
+          if (action === 'minimize') {
+            var minimized = browserTaskBody.hidden;
+            browserTaskBody.hidden = !minimized;
+            browserTaskPanel.classList.toggle('is-minimized', !minimized);
+            button.textContent = minimized ? '−' : '+';
+            button.setAttribute('aria-label', (minimized ? 'Minimize' : 'Expand') + ' browser task');
+            button.title = button.getAttribute('aria-label');
+            return;
+          }
+          if (action === 'expand') {
+            var expanded = browserTaskPanel.classList.toggle('is-expanded');
+            if (expanded) {
+              browserTaskPanel.dataset.restorePosition = JSON.stringify({
+                left: browserTaskPanel.style.left,
+                top: browserTaskPanel.style.top,
+                right: browserTaskPanel.style.right,
+                bottom: browserTaskPanel.style.bottom,
+              });
+              browserTaskPanel.style.left = '';
+              browserTaskPanel.style.top = '';
+              browserTaskPanel.style.right = '';
+              browserTaskPanel.style.bottom = '';
+            } else {
+              var restorePosition = {};
+              try { restorePosition = JSON.parse(browserTaskPanel.dataset.restorePosition || '{}'); } catch (e) {}
+              browserTaskPanel.style.left = restorePosition.left || '';
+              browserTaskPanel.style.top = restorePosition.top || '';
+              browserTaskPanel.style.right = restorePosition.right || '';
+              browserTaskPanel.style.bottom = restorePosition.bottom || '';
+              delete browserTaskPanel.dataset.restorePosition;
+            }
+            button.textContent = expanded ? '↙' : '⛶';
+            button.setAttribute('aria-label', (expanded ? 'Restore' : 'Enlarge') + ' browser task');
+            button.title = button.getAttribute('aria-label');
+            return;
+          }
+          if (action === 'close') {
+            var closingTask = activeBrowserTask;
+            var closingActiveTask = closingTask
+              && ['completed', 'failed', 'stopped'].indexOf(closingTask.status) === -1;
+            if (closingActiveTask
+                && !window.confirm('Stop this browser task and close the browser window?')) return;
+            activeBrowserTask = null;
+            if (closingActiveTask) updateRequestPath('interrupted', null, activeBrowserRequestPathId);
+            activeBrowserRequestPathId = '';
+            if (browserTaskPoll) {
+              clearInterval(browserTaskPoll);
+              browserTaskPoll = null;
+            }
+            browserTaskPanel.hidden = true;
+            if (closingActiveTask) {
+              window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
+                method: 'POST',
+                headers: browserTaskHeaders(),
+                body: '{}',
+              }).catch(function() {});
+            }
+            return;
+          }
+          if (!activeBrowserTask) return;
+          if (action === 'pause') {
+            browserTaskCommand('pause', { paused: button.textContent !== 'Resume' });
+          } else if (action === 'takeover') {
+            browserTaskCommand('takeover', { active: !browserTaskTakeover || browserTaskTakeover.hidden });
+          } else if (action === 'stop') {
+            if (!window.confirm('Stop this browser task?')) return;
+            browserTaskCommand('stop', {});
+          }
+        });
+
+        browserTaskApproval.addEventListener('click', function(event) {
+          var button = event.target.closest('[data-browser-approval]');
+          if (!button || !activeBrowserTask) return;
+          browserTaskCommand('approval', {
+            approvalId: button.dataset.approvalId,
+            approved: button.dataset.browserApproval === 'approve',
+          });
+        });
+
+        address.addEventListener('submit', function(event) {
+          event.preventDefault();
+          var field = address.querySelector('input');
+          var url = String(field.value || '').trim();
+          if (!url || !activeBrowserTask) return;
+          if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+          var navigate = function() {
+            return browserTaskCommand('manual', { type: 'navigate', url: url });
+          };
+          if (activeBrowserTask.takeover) navigate();
+          else browserTaskCommand('takeover', { active: true }).then(function(task) {
+            if (task && task.takeover) navigate();
+          });
+        });
+
+        browserTaskTakeover.addEventListener('submit', function(event) {
+          event.preventDefault();
+          var field = browserTaskTakeover.querySelector('input');
+          if (!field.value || !activeBrowserTask) return;
+          browserTaskCommand('manual', { type: 'type', text: field.value });
+          field.value = '';
+        });
+        browserTaskTakeover.addEventListener('click', function(event) {
+          var keyButton = event.target.closest('[data-browser-key]');
+          if (!keyButton || !activeBrowserTask) return;
+          browserTaskCommand('manual', { type: 'key', key: keyButton.dataset.browserKey });
+        });
+        browserTaskImage.addEventListener('click', function(event) {
+          if (!activeBrowserTask || browserTaskTakeover.hidden) return;
+          var rect = browserTaskImage.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          browserTaskCommand('manual', {
+            type: 'click',
+            x: Math.round((event.clientX - rect.left) * (1365 / rect.width)),
+            y: Math.round((event.clientY - rect.top) * (768 / rect.height)),
+          });
+        });
+        return browserTaskPanel;
+      }
+
+      function renderBrowserTask(task) {
+        ensureBrowserTaskPanel();
+        activeBrowserTask = task && task.id ? task : activeBrowserTask;
+        browserTaskStatus.textContent = task && task.status ? task.status.replace(/_/g, ' ') : 'Ready';
+        if (task && task.screenshot) {
+          browserTaskImage.src = task.screenshot;
+          browserTaskImage.hidden = false;
+          var empty = browserTaskPanel.querySelector('.frost-browser-console-empty');
+          if (empty) empty.hidden = true;
+        }
+        var addressField = browserTaskPanel.querySelector('[name="browser-url"]');
+        if (addressField && document.activeElement !== addressField && task && task.url) {
+          addressField.value = task.url;
+        }
+        browserTaskLog.replaceChildren();
+        (task && Array.isArray(task.events) ? task.events.slice(-8) : []).forEach(function(item) {
+          var row = document.createElement('li');
+          row.textContent = item.message || item.type || 'Browser update';
+          browserTaskLog.appendChild(row);
+        });
+
+        var approval = task && task.pendingApproval;
+        browserTaskApproval.replaceChildren();
+        browserTaskApproval.hidden = !approval;
+        if (approval) {
+          var prompt = document.createElement('p');
+          prompt.textContent = (approval.description || approval.action) + '. ' + (approval.reason || '');
+          var approve = document.createElement('button');
+          approve.type = 'button';
+          approve.textContent = 'Approve once';
+          approve.dataset.browserApproval = 'approve';
+          approve.dataset.approvalId = approval.id;
+          var deny = document.createElement('button');
+          deny.type = 'button';
+          deny.textContent = 'Deny';
+          deny.dataset.browserApproval = 'deny';
+          deny.dataset.approvalId = approval.id;
+          browserTaskApproval.append(prompt, approve, deny);
+        }
+        browserTaskTakeover.hidden = !(task && task.takeover);
+        var pauseButton = browserTaskPanel.querySelector('[data-browser-action="pause"]');
+        if (pauseButton) pauseButton.textContent = task && task.status === 'paused' && !task.takeover ? 'Resume' : 'Pause';
+        var takeoverButton = browserTaskPanel.querySelector('[data-browser-action="takeover"]');
+        if (takeoverButton) takeoverButton.textContent = task && task.takeover ? 'Return control' : 'Take over';
+
+        window.dispatchEvent(new CustomEvent('frost:browser-task', {
+          detail: {
+            id: task && task.id,
+            title: task && task.title,
+            status: task && task.status,
+          },
+        }));
+        if (lifecycleProjector) {
+          lifecycleProjector.projectBrowserSnapshot(task, {
+            requestId: activeBrowserRequestPathId,
+          });
+        }
+      }
+
+      function browserTaskCommand(operation, payload) {
+        if (!activeBrowserTask) return Promise.resolve();
+        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
+          method: 'POST',
+          headers: browserTaskHeaders(),
+          body: JSON.stringify(payload || {}),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Browser command failed');
+            renderBrowserTask(body);
+            ensureBrowserTaskPolling(body);
+            return body;
+          });
+        }).catch(function(error) {
+          browserTaskStatus.textContent = error.message || 'Browser command failed';
+        });
+      }
+
+      function ensureBrowserTaskPolling(task) {
+        var status = task && task.status;
+        if (status === 'awaiting_followup' || ['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
+          if (browserTaskPoll) clearInterval(browserTaskPoll);
+          browserTaskPoll = null;
+          return;
+        }
+        if (!browserTaskPoll && activeBrowserTask) {
+          browserTaskPoll = setInterval(pollBrowserTask, 1500);
+        }
+      }
+
+      function pollBrowserTask() {
+        if (!activeBrowserTask) return;
+        fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id), { cache: 'no-store' })
+          .then(function(response) {
+            return response.json().then(function(body) {
+              if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
+              renderBrowserTask(body);
+              if (body.status === 'awaiting_followup' && body.result) {
+                var lastEvent = Array.isArray(body.events) && body.events.length
+                  ? body.events[body.events.length - 1]
+                  : null;
+                var receipt = String(lastEvent && (lastEvent.id || lastEvent.created_at || lastEvent.message)
+                  || body.controlVersion || '') + ':' + String(body.result);
+                if (receipt !== browserFollowupReceipt) {
+                  browserFollowupReceipt = receipt;
+                  var resultMessage = 'Browser result: ' + body.result
+                    + '\n\nYou can give me another browser instruction.';
+                  appendMessage('assistant', resultMessage);
+                  chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
+                }
+                updateRequestPath('responding', null, activeBrowserRequestPathId);
+                ensureBrowserTaskPolling(body);
+                return;
+              }
+              if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
+                updateRequestPath(
+                  body.status === 'completed' ? 'completed'
+                    : body.status === 'stopped' ? 'interrupted' : 'failed',
+                  null,
+                  activeBrowserRequestPathId
+                );
+                clearInterval(browserTaskPoll);
+                browserTaskPoll = null;
+                if (!browserTaskResultReported) {
+                  browserTaskResultReported = true;
+                  var result = body.result || body.error || ('Browser task ' + body.status);
+                  appendMessage('assistant', 'Sir, ' + result);
+                  chatHistory.push({ role: 'assistant', content: 'Sir, ' + result });
+                }
+              }
+            });
+          }).catch(function(error) {
+            updateRequestPath('interrupted', null, activeBrowserRequestPathId);
+            browserTaskStatus.textContent = error.message || 'Browser task unavailable';
+          });
+      }
+
+      function startBrowserTask(text, surface) {
+        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        activeBrowserRequestPathId = requestPath.id;
+        ensureBrowserTaskPanel();
+        browserTaskBody.hidden = false;
+        browserTaskPanel.classList.remove('is-minimized');
+        var minimize = browserTaskPanel.querySelector('[data-browser-action="minimize"]');
+        minimize.textContent = '−';
+        minimize.setAttribute('aria-label', 'Minimize browser task');
+        minimize.title = 'Minimize browser task';
+        browserTaskPanel.querySelector('.frost-browser-console-header').focus();
+        browserTaskResultReported = false;
+        browserFollowupReceipt = '';
+        browserTaskStatus.textContent = 'Starting';
+        return window.snfxCsrfFetch('/api/frost/browser/tasks', {
+          method: 'POST',
+          headers: browserTaskHeaders(),
+          body: JSON.stringify({ prompt: text }),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Browser task could not start');
+            updateRequestPath('responding', null, requestPath.id);
+            renderBrowserTask(body);
+            appendMessage('assistant', 'I have opened the isolated browser, Sir.', {
+              runtimeId: 'browser-worker',
+              executionClass: 'browser-automation',
+              dataBoundary: 'local',
+              privacyLabel: 'Isolated browser worker',
+              routingReason: 'browser-task',
+            });
+            chatHistory.push({ role: 'assistant', content: 'I have opened the isolated browser, Sir.' });
+            if (browserTaskPoll) clearInterval(browserTaskPoll);
+            browserTaskPoll = setInterval(pollBrowserTask, 1500);
+            pollBrowserTask();
+          });
+        }).catch(function(error) {
+          updateRequestPath('failed', null, requestPath.id);
+          browserTaskStatus.textContent = error.message || 'Browser task could not start';
+          appendMessage('assistant', 'I could not start the browser task, Sir: ' + (error.message || 'unavailable'));
+        });
+      }
+
+      function continueBrowserTask(text, surface) {
+        if (!canContinueBrowserTask()) return Promise.resolve(null);
+        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        activeBrowserRequestPathId = requestPath.id;
+        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
+          method: 'POST',
+          headers: browserTaskHeaders(),
+          body: JSON.stringify({ prompt: text }),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Browser follow-up failed');
+            updateRequestPath('responding', null, requestPath.id);
+            renderBrowserTask(body);
+            ensureBrowserTaskPolling(body);
+            appendMessage('assistant', 'I’ll continue in the browser, Sir.');
+            chatHistory.push({ role: 'assistant', content: 'I’ll continue in the browser, Sir.', channel: 'browser' });
+            return body;
+          });
+        }).catch(function(error) {
+          updateRequestPath('failed', null, requestPath.id);
+          browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
+          appendMessage('assistant', 'I could not continue the browser task, Sir: '
+            + (error.message || 'unavailable'));
+          return null;
+        });
+      }
+
+      window._frostTryBrowserTask = function(text) {
+        if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text, 'voice');
+        return browserWorkerCutoverEnabled && isExplicitBrowserTask(text)
+          ? startBrowserTask(text, 'voice')
+          : null;
+      };
+
+      window._frostResolveTurnRoute = resolveFutureTurnRoute;
+
+      window._frostTryAgentTask = function(text) {
+        if (interactionMode !== 'agent'
+            || isExplicitHomeAssistantControlRequest(text)
+            || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
+        return resolveMcpTurnRoute(text).then(function(route) {
+          if (route) {
+            var routedLast = chatHistory[chatHistory.length - 1];
+            if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
+              chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+            } else {
+              routedLast.channel = 'direct';
+            }
+            pendingMcpTurnRoute = route;
+            publishRequestPath('direct-chat', text, 'voice', {
+              mcp: true,
+              runtimeId: route.provider,
+            });
+            return doChat();
+          }
+          var last = chatHistory[chatHistory.length - 1];
+          if (!last || last.role !== 'user' || last.content !== text) {
+            chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          }
+          return doAgentTask(text, 'voice');
+        });
+      };
+
+      window.addEventListener('frost:browser-task-launch', function() {
+        ensureBrowserTaskPanel();
+        browserTaskBody.hidden = false;
+        browserTaskPanel.classList.remove('is-minimized');
+        var minimize = browserTaskPanel.querySelector('[data-browser-action="minimize"]');
+        minimize.textContent = '−';
+        minimize.setAttribute('aria-label', 'Minimize browser task');
+        minimize.title = 'Minimize browser task';
+        inputEl.focus();
+        if (!inputEl.value) {
+          inputEl.value = 'Browser: ';
+          inputEl.dispatchEvent(new Event('input'));
+        }
+      });
+
       function sendMessage() {
         var text = inputEl.value.trim();
         if (!text || isStreaming) return;
+        var widgetResult = globalThis.window && globalThis.window.SNFXHandleWidgetCommand
+          ? globalThis.window.SNFXHandleWidgetCommand(text)
+          : null;
+        var widgetHandled = !!(widgetResult && widgetResult.handled);
+        if (!widgetHandled && globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
+            && typeof globalThis.CustomEvent === 'function') {
+          var widgetContextDetail = { text: text };
+          var widgetContextEvent = new globalThis.CustomEvent(
+            'frost:widget-context',
+            { detail: widgetContextDetail, cancelable: true }
+          );
+          globalThis.window.dispatchEvent(widgetContextEvent);
+          if (widgetContextEvent.defaultPrevented && widgetContextDetail.result?.handled) {
+            widgetResult = widgetContextDetail.result;
+            widgetHandled = true;
+          }
+        }
+        if (!currentProvider) {
+          if (widgetHandled) {
+            inputEl.value = '';
+            inputEl.style.height = 'auto';
+            appendMessage('user', text);
+            appendMessage('assistant', widgetResult.message);
+            return;
+          }
+          appendMessage('assistant', interactionMode === 'agent'
+            ? 'No runnable agent runtime is configured.'
+            : 'No direct model provider is configured.');
+          return;
+        }
         inputEl.value = '';
         inputEl.style.height = 'auto';
         appendMessage('user', text);
-        chatHistory.push({ role: 'user', content: text });
+        var userHistoryEntry = { role: 'user', content: text, channel: '' };
+        chatHistory.push(userHistoryEntry);
+        persistDurableMessage('user', text, {
+          mode: interactionMode,
+          provider: currentProvider,
+        });
+        if (widgetHandled) {
+          userHistoryEntry.channel = 'widget';
+          var widgetReply = widgetResult.message;
+          appendMessage('assistant', widgetReply);
+          chatHistory.push({ role: 'assistant', content: widgetReply });
+          persistDurableMessage('assistant', widgetReply, {
+            mode: interactionMode,
+            provider: 'local-widget-action',
+          });
+          return;
+        }
         // Before the history is resent -- which is the moment the cost of an
         // old search block is actually paid.
         boundSearchContext();
 
-        if (isSearchEnabled) {
+        if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
+          userHistoryEntry.channel = 'browser';
+          continueBrowserTask(text, 'text');
+        } else if (browserWorkerCutoverEnabled && isExplicitBrowserTask(text)) {
+          userHistoryEntry.channel = 'browser';
+          startBrowserTask(text, 'text');
+        } else if (homeAssistantOpenclawCutoverEnabled
+            && isExplicitHomeAssistantControlRequest(text)) {
+          userHistoryEntry.channel = 'direct';
+          var homeControlProvider = resolveHomeAssistantControlProvider();
+          if (!homeControlProvider) {
+            var unavailable = 'Home Assistant control is unavailable because the OpenClaw HEARTH runtime is not configured.';
+            appendMessage('assistant', unavailable);
+            chatHistory.push({ role: 'assistant', content: unavailable });
+            persistDurableMessage('assistant', unavailable, {
+              mode: 'direct',
+              provider: 'home-assistant-control',
+            });
+            return;
+          }
+          publishRequestPath('direct-chat', text, 'text', {
+            mcp: true,
+            runtimeId: homeControlProvider,
+          });
+          doChat();
+        } else if (interactionMode === 'agent'
+            && (currentProvider !== 'openclaw' || !isAgentInformationRequest(text))) {
+          isStreaming = true;
+          sendBtn.disabled = true;
+          resolveMcpTurnRoute(text).then(function(route) {
+            isStreaming = false;
+            if (route) {
+              userHistoryEntry.channel = 'direct';
+              pendingMcpTurnRoute = route;
+              publishRequestPath('direct-chat', text, 'text', {
+                mcp: true,
+                runtimeId: route.provider,
+              });
+              doChat();
+              return;
+            }
+            sendBtn.disabled = false;
+            userHistoryEntry.channel = 'agent';
+            doAgentTask(text, 'text');
+          });
+        } else if (isAgentStatusRequest(text)) {
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath('agent-status', text, 'text', { mcp: false });
+          doChat();
+        } else if (isSearchEnabled || shouldUseWebSearch(text)) {
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath('search', text, 'text', { mcp: isMcpEnabled });
           doSearchThenChat(text);
         } else {
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath(interactionMode === 'agent' ? 'agent-status' : 'direct-chat', text, 'text', {
+            mcp: isMcpEnabled,
+          });
           doChat();
         }
       }
@@ -6391,13 +9850,155 @@
         }
       });
 
-      function appendMessage(role, content) {
+      function appendMessage(role, content, metadata) {
         var div = document.createElement('div');
         div.className = 'frost-msg frost-msg-' + role;
         div.innerHTML = formatMarkdown(content);
+        if (role === 'assistant' && typeof appendExecutionVisibility === 'function') {
+          appendExecutionVisibility(div, metadata);
+        }
         messagesEl.appendChild(div);
         messagesEl.scrollTop = messagesEl.scrollHeight;
         return div;
+      }
+
+      function doAgentTask(objective, surface) {
+        if (chatInFlight) {
+          appendMessage('assistant', 'An agent task is already active in this conversation.');
+          return Promise.resolve(null);
+        }
+        chatInFlight = true;
+        isStreaming = true;
+        sendBtn.disabled = true;
+        showTyping();
+        var requestedAgent = resolveAgentTaskOwner(objective);
+        var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
+          agentName: requestedAgent.name,
+        });
+        var contextualObjective = window.SNFXChatHistoryState
+          .buildAgentTaskObjective(chatHistory, objective);
+        return Promise.resolve(historyWriteChain).then(function() {
+          return ensureConversation(objective);
+        }).then(function(conversationId) {
+          return window.snfxCsrfFetch('/api/frost/tasks', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+            },
+            body: JSON.stringify({
+              title: (requestedAgent.id === 'main' || requestedAgent.id === 'copilot'
+                ? objective
+                : requestedAgent.name + ': ' + objective).slice(0, 120),
+              objective: contextualObjective,
+              correlationId: conversationId,
+              runtimeId: currentProvider,
+              agentId: requestedAgent.id,
+              allowedCapabilityProfiles: currentProvider === 'copilot'
+                ? ['conversation-basic', 'web-research', 'coding']
+                : ['conversation-basic', 'web-research'],
+            }),
+          });
+        }).then(function(response) {
+          return response.json().catch(function() { return {}; }).then(function(payload) {
+            if (!response.ok) {
+              var err = new Error(payload.error || 'Agent task could not start');
+              err.task = payload.task;
+              throw err;
+            }
+            return payload.task;
+          });
+        }).then(function(task) {
+          hideTyping();
+          var agentLabel = task.agent_id && task.agent_id !== 'main'
+            ? String(task.agent_id).toUpperCase()
+            : requestedAgent.name;
+          var taskExecution = {
+            runtimeId: task.runtime_id || currentProvider,
+            agentId: task.agent_id || requestedAgent.id,
+            agentName: agentLabel,
+            executionClass: 'agent-runtime',
+            dataBoundary: task.runtime_id === 'copilot' ? 'cloud' : 'runtime',
+            privacyLabel: task.runtime_id === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
+            routingReason: 'agent-task',
+          };
+          var taskMessage = appendMessage('assistant',
+            '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution);
+          window.SNFXAgentTaskRecovery.create({
+            task: task,
+            fetch: fetch,
+            EventSource: EventSource,
+            onEvent: function(_eventType, eventData) {
+              if (lifecycleProjector) {
+                lifecycleProjector.projectAgentFabric(eventData, {
+                  requestId: requestPath.id,
+                  taskId: task.id,
+                });
+              }
+            },
+            onProgress: function(data) {
+              updateRequestPath('responding', null, requestPath.id);
+              taskMessage.innerHTML = formatMarkdown(
+                '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
+              );
+              appendExecutionVisibility(taskMessage, taskExecution);
+            },
+            onReconnecting: function(latest) {
+              updateRequestPath('interrupted', null, requestPath.id);
+              if (latest && latest.current_activity) {
+                taskMessage.innerHTML = formatMarkdown(
+                  '**' + (latest.title || task.title || 'Agent task')
+                  + '**\n\n' + latest.current_activity
+                  + '\n\nLive updates interrupted; reconnecting.'
+                );
+                appendExecutionVisibility(taskMessage, taskExecution);
+                return;
+              }
+              taskMessage.innerHTML = formatMarkdown(
+                '**' + (task.title || 'Agent task')
+                + '**\n\nLive updates interrupted; reconnecting.'
+              );
+              appendExecutionVisibility(taskMessage, taskExecution);
+            },
+            onTerminal: function(latest) {
+              updateRequestPath(
+                latest.status === 'completed' ? 'completed'
+                  : latest.status === 'cancelled' ? 'interrupted' : 'failed',
+                null,
+                requestPath.id
+              );
+              var body = '**' + agentLabel + ' ' + latest.status + '**';
+              if (latest.result_summary) body += '\n\n' + latest.result_summary;
+              if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
+              taskMessage.innerHTML = formatMarkdown(body);
+              appendExecutionVisibility(taskMessage, taskExecution);
+              var durableResult = latest.result_summary
+                || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
+              chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
+              persistDurableMessage('assistant', durableResult, {
+                mode: 'agent',
+                runtimeId: latest.runtime_id || currentProvider,
+                taskId: latest.id || task.id,
+                taskStatus: latest.status,
+                agentId: latest.agent_id || taskExecution.agentId,
+                agentName: taskExecution.agentName,
+                executionClass: taskExecution.executionClass,
+                dataBoundary: taskExecution.dataBoundary,
+                privacyLabel: taskExecution.privacyLabel,
+                routingReason: taskExecution.routingReason,
+              });
+              endChatTurn();
+            },
+          }).start();
+        }).catch(function(error) {
+          updateRequestPath('failed', null, requestPath.id);
+          hideTyping();
+          var suffix = error.task && error.task.id
+            ? '\n\nA durable failed task was recorded as `' + error.task.id + '`.'
+            : '';
+          appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
+          endChatTurn();
+        });
       }
 
       function showTyping() {
@@ -6538,6 +10139,132 @@
             return '<a href="' + safeChatUrl(href) + '" target="_blank" rel="noopener">' + label + '</a>';
           })
           .replace(/\n/g, '<br>');
+      }
+
+      function readRagSources(response) {
+        var encoded = response.headers.get('X-SNFX-RAG-Sources');
+        if (!encoded) return [];
+        try {
+          var parsed = JSON.parse(decodeURIComponent(encoded));
+          return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function appendRagCitations(messageEl, sources) {
+        if (!messageEl || !sources.length) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'frost-msg-citations';
+        var label = document.createElement('strong');
+        label.textContent = 'Sources: ';
+        wrap.appendChild(label);
+        sources.forEach(function(source, index) {
+          if (index) wrap.appendChild(document.createTextNode(' · '));
+          var link = document.createElement('a');
+          var url = String(source && source.url || '');
+          link.href = /^\/(?!\/)/.test(url) ? url : '#';
+          link.textContent = '[' + (index + 1) + '] ' + String(source && source.title || 'Site source').slice(0, 200);
+          wrap.appendChild(link);
+        });
+        messageEl.appendChild(wrap);
+      }
+
+      function readExecutionVisibility(response) {
+        if (!response || !response.headers) return null;
+        var runtimeId = response.headers.get('X-SNFX-Runtime-Id');
+        var executionClass = response.headers.get('X-SNFX-Execution-Class');
+        var dataBoundary = response.headers.get('X-SNFX-Data-Boundary');
+        var privacyLabel = response.headers.get('X-SNFX-Privacy-Label');
+        var routingReason = response.headers.get('X-SNFX-Routing-Reason');
+        if (!runtimeId || !executionClass || !dataBoundary || !privacyLabel || !routingReason) return null;
+        return {
+          runtimeId: runtimeId,
+          executionClass: executionClass,
+          dataBoundary: dataBoundary,
+          privacyLabel: privacyLabel,
+          routingReason: routingReason,
+        };
+      }
+
+      function executionReasonLabel(reason) {
+        return {
+          'explicit-provider': 'Selected in Frost',
+          'admin-default': 'Admin default',
+          'voice-route': 'Voice route',
+          'live-clock': 'Live site data',
+          'live-weather': 'Live site data',
+          'agent-task': 'Delegated task',
+          'browser-task': 'Browser automation',
+        }[reason] || 'Runtime route';
+      }
+
+      function agentPortraitUrl(agentId) {
+        var id = String(agentId || '').trim().toLowerCase();
+        if (id === 'heart') id = 'hearth';
+        if (id.indexOf('agent-') === 0) id = id.slice(6);
+        if (id.endsWith('-life')) id = id.slice(0, -5);
+        var portraits = [
+          'atlas', 'aureus', 'curator', 'envoy', 'forge', 'grid',
+          'hearth', 'hub', 'keeper', 'nexus', 'pulse', 'sentinel',
+        ];
+        return portraits.indexOf(id) !== -1 ? '/images/agents/' + id + '.png' : '';
+      }
+
+      function delegatedAgentLabel(metadata) {
+        var name = String(metadata.agentName || '').trim();
+        if (name) return name;
+        var id = String(metadata.agentId || '').trim()
+          .replace(/^agent-/i, '')
+          .replace(/-life$/i, '');
+        return id ? id.charAt(0).toUpperCase() + id.slice(1) : '';
+      }
+
+      function appendExecutionVisibility(messageEl, metadata) {
+        if (!messageEl || !metadata || messageEl.querySelector('.frost-msg-execution')) return;
+        var privacyLabel = String(metadata.privacyLabel || '');
+        var runtimeId = String(metadata.runtimeId || metadata.provider || '');
+        var routingReason = String(metadata.routingReason || '');
+        if (!privacyLabel && metadata.mode === 'agent') privacyLabel = 'Agent runtime';
+        if (!runtimeId && !privacyLabel) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'frost-msg-execution';
+        wrap.dataset.boundary = String(metadata.dataBoundary || 'unknown');
+        var marker = document.createElement('span');
+        marker.className = 'frost-msg-execution-marker';
+        marker.setAttribute('aria-hidden', 'true');
+        marker.textContent = metadata.dataBoundary === 'cloud' ? '↗'
+          : metadata.dataBoundary === 'local' ? '✓'
+            : metadata.dataBoundary === 'runtime' ? '◆' : '–';
+        var portraitUrl = agentPortraitUrl(metadata.agentId);
+        if (portraitUrl) {
+          var portrait = document.createElement('img');
+          portrait.className = 'frost-msg-execution-avatar';
+          portrait.src = portraitUrl;
+          portrait.alt = '';
+          portrait.setAttribute('aria-hidden', 'true');
+          portrait.loading = 'lazy';
+          portrait.decoding = 'async';
+          portrait.addEventListener('error', function() {
+            portrait.remove();
+            marker.hidden = false;
+          }, { once: true });
+          marker.hidden = true;
+          wrap.appendChild(portrait);
+        }
+        var label = document.createElement('span');
+        var agentLabel = routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : '';
+        label.textContent = agentLabel || privacyLabel || runtimeId;
+        if (agentLabel) label.className = 'frost-msg-execution-agent';
+        var reason = document.createElement('span');
+        reason.className = 'frost-msg-execution-reason';
+        reason.textContent = executionReasonLabel(routingReason);
+        wrap.title = (metadata.agentName ? 'Agent: ' + metadata.agentName + ' · ' : '')
+          + 'Runtime: ' + (runtimeId || 'unknown')
+          + ' · Data boundary: ' + (metadata.dataBoundary || 'unknown')
+          + ' · Route: ' + reason.textContent;
+        wrap.append(marker, label, reason);
+        messageEl.appendChild(wrap);
       }
 
       // How long the search may take before the turn proceeds without it.
@@ -6747,7 +10474,7 @@
       // gets missed, and a missed registration is a block that is never bounded
       // and never noticed, because nothing about it looks wrong.
       function rememberSearchContext(query, results, fullContent) {
-        var msg = { role: 'system', content: fullContent };
+        var msg = { role: 'system', content: fullContent, searchContext: true };
         searchContextEntries.push({
           msg: msg,
           age: 0,
@@ -6942,20 +10669,94 @@
         showTyping();
 
         // Ensure we never send a non-chat model to HTTP chat endpoint
-        var chatModel = nonChatPatterns.some(function(p) { return currentModel.toLowerCase().indexOf(p.toLowerCase()) !== -1; })
-          ? 'dolphin-2.6-mistral-7b'
-          : currentModel;
+        var chatModel = currentModel;
 
         var chatStarted = performance.now();
+        var activeRequestPath = window.SNFXLastRequestPath;
+        if (activeRequestPath && Number.isFinite(activeRequestPath.startedAtMs)) {
+          updateRequestPath('routing', {
+            timings: {
+              frost: Math.max(0, Date.now() - activeRequestPath.startedAtMs),
+            },
+          }, activeRequestPath.id);
+        }
         var activityLabel = chatModel;
+        var executionVisibility = null;
+        var latestUserMessage = '';
+        for (var messageIndex = chatHistory.length - 1; messageIndex >= 0; messageIndex -= 1) {
+          if (chatHistory[messageIndex] && chatHistory[messageIndex].role === 'user') {
+            latestUserMessage = chatHistory[messageIndex].content || '';
+            break;
+          }
+        }
+        var routedMcpTurn = pendingMcpTurnRoute;
+        pendingMcpTurnRoute = null;
+        var routedProfiles = routedMcpTurn && Array.isArray(routedMcpTurn.capabilityProfiles)
+          ? routedMcpTurn.capabilityProfiles
+          : null;
+        var isHomeControlRequest = isExplicitHomeAssistantControlRequest(latestUserMessage)
+          || !!(routedProfiles && routedProfiles.indexOf('home-control') !== -1);
+        var homeControlProvider = isHomeControlRequest
+          ? resolveHomeAssistantControlProvider()
+          : '';
+        var requestProvider = (routedMcpTurn && routedMcpTurn.provider)
+          || homeControlProvider
+          || currentProvider;
+        var requestMcpEnabled = !!(routedMcpTurn || isHomeControlRequest) || isMcpEnabled;
+        var turnCapabilityProfiles;
+        if (routedProfiles) {
+          turnCapabilityProfiles = routedProfiles.slice();
+        } else if (requestMcpEnabled && directCapabilityDefaults.length) {
+          var useDefaultProfiles = selectedCapabilityProfile === '__all'
+            || (isHomeControlRequest && requestProvider !== currentProvider);
+          turnCapabilityProfiles = useDefaultProfiles
+            ? directCapabilityDefaults.slice()
+            : [selectedCapabilityProfile];
+          if (isHomeControlRequest
+              && turnCapabilityProfiles.indexOf('home-control') === -1) {
+            turnCapabilityProfiles.push('home-control');
+          }
+        }
         fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: chatModel, messages: chatHistory, provider: currentProvider, mcp: isMcpEnabled }),
+          body: JSON.stringify({
+            model: chatModel,
+            messages: chatHistory.filter(function(message) {
+              if (message && message.searchContext) {
+                var latestSearch = searchContextEntries[searchContextEntries.length - 1];
+                return window.SNFXLastRequestPath
+                  && window.SNFXLastRequestPath.route === 'search'
+                  && latestSearch && message === latestSearch.msg;
+              }
+              return !message || ['agent', 'browser', 'widget'].indexOf(message.channel) === -1;
+            }).map(function(message) {
+              return { role: message.role, content: message.content };
+            }),
+            provider: requestProvider,
+            mcp: requestMcpEnabled,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            capabilityProfiles: turnCapabilityProfiles,
+          }),
         })
         .then(function(response) {
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
+          executionVisibility = readExecutionVisibility(response);
+          var measuredTimings = {};
+          try {
+            var timingHeader = JSON.parse(response.headers.get('X-SNFX-Request-Timings') || 'null');
+            if (timingHeader && typeof timingHeader === 'object') {
+              if (Number.isFinite(timingHeader.routerMs)) measuredTimings.direct = timingHeader.routerMs;
+              if (Number.isFinite(timingHeader.agentMs)) measuredTimings.openclaw = timingHeader.agentMs;
+              if (Number.isFinite(timingHeader.gatewayMs)) measuredTimings.gateway = timingHeader.gatewayMs;
+            }
+          } catch (_) {}
+          updateRequestPath(response.ok ? 'responding' : 'failed', {
+            runtimeId: executionVisibility && executionVisibility.runtimeId,
+            timings: measuredTimings,
+          });
+          var ragSources = readRagSources(response);
           if (!response.ok) {
             // Carry the status AND the honest reason/provider the server sent
             // (e.g. `not_configured` for a provider the picker offered but
@@ -6967,7 +10768,7 @@
               var httpErr = new Error('AI error');
               httpErr.status = response.status;
               httpErr.reason = body && body.reason;
-              httpErr.provider = body && body.provider;
+              httpErr.provider = body && body.provider || currentProvider;
               throw httpErr;
             });
           }
@@ -7000,15 +10801,49 @@
           }, 80);
 
           var reader = response.body.getReader();
-          var decoder = new TextDecoder();
           var assistantText = '';
           var tokenCount = 0;
           var msgDiv = appendMessage('assistant', '');
+          var streamParser = window.FrostChatStream.createChatStreamParser({
+            provider: currentProvider,
+            onMetadata: function(metadata) {
+              applyRequestPathSignal(metadata);
+              if (!lifecycleProjector || !metadata || !metadata.homeAssistant) return;
+              var lifecycleRequestId = window.SNFXLastRequestPath && window.SNFXLastRequestPath.id;
+              if (lifecycleRequestId !== homeAssistantProgressRequestId) {
+                homeAssistantProgressRequestId = lifecycleRequestId;
+                homeAssistantProgressIndex = 0;
+              }
+              lifecycleProjector.projectHomeAssistant(metadata, {
+                requestId: lifecycleRequestId,
+                progressIndex: metadata.homeAssistant.type === 'progress'
+                  ? homeAssistantProgressIndex++ : homeAssistantProgressIndex,
+              });
+            },
+            onDelta: function(content) {
+              assistantText += content;
+              tokensSinceTick++;
+              tokenCount++;
+              msgDiv.innerHTML = formatMarkdown(assistantText);
+              messagesEl.scrollTop = messagesEl.scrollHeight;
+            },
+          });
 
           function read() {
             reader.read().then(function(result) {
               if (result.done) {
-                chatHistory.push({ role: 'assistant', content: assistantText });
+                streamParser.finish();
+                chatHistory.push({ role: 'assistant', content: assistantText, channel: 'direct' });
+                appendExecutionVisibility(msgDiv, executionVisibility);
+                appendRagCitations(msgDiv, ragSources);
+                persistDurableMessage('assistant', assistantText, {
+                  mode: 'direct',
+                  provider: executionVisibility && executionVisibility.runtimeId || currentProvider,
+                  executionClass: executionVisibility && executionVisibility.executionClass,
+                  dataBoundary: executionVisibility && executionVisibility.dataBoundary,
+                  privacyLabel: executionVisibility && executionVisibility.privacyLabel,
+                  routingReason: executionVisibility && executionVisibility.routingReason,
+                });
                 endChatTurn();
                 recordActivity(
                   'model',
@@ -7023,30 +10858,24 @@
                   window._frostSetAudioLevel(0);
                 }, 1500);
                 document.dispatchEvent(new CustomEvent('frost-response', { detail: { text: assistantText } }));
+                updateRequestPath('completed', {
+                  runtimeId: executionVisibility && executionVisibility.runtimeId,
+                });
                 return;
               }
-              var chunk = decoder.decode(result.value, { stream: true });
-              // Parse SSE lines
-              var lines = chunk.split('\n');
-              for (var i = 0; i < lines.length; i++) {
-                var line = lines[i].trim();
-                if (line === 'data: [DONE]') continue;
-                if (line.startsWith('data: ')) {
-                  try {
-                    var json = JSON.parse(line.slice(6));
-                    var delta = json.choices && json.choices[0] && json.choices[0].delta;
-                    if (delta && delta.content) {
-                      assistantText += delta.content;
-                      tokensSinceTick++;
-                      tokenCount++;
-                      msgDiv.innerHTML = formatMarkdown(assistantText);
-                      messagesEl.scrollTop = messagesEl.scrollHeight;
-                    }
-                  } catch (e) {}
-                }
-              }
+              streamParser.push(result.value);
               read();
-            }).catch(function() {
+            }).catch(function(error) {
+              var reason = error && error.reason;
+              msgDiv.textContent = chatFailureMessage(undefined, reason, currentProvider);
+              updateRequestPath('failed', { failureReason: reason || 'stream_failed' });
+              recordActivity(
+                'model',
+                activityLabel,
+                reason === 'empty_response' ? 'empty response' : 'stream failed',
+                performance.now() - chatStarted,
+                false
+              );
               endChatTurn();
             });
           }
@@ -7054,6 +10883,10 @@
         })
         .catch(function(err) {
           hideTyping();
+          updateRequestPath('failed', {
+            failureStatus: err && err.status,
+            failureReason: err && err.reason,
+          });
           // The rail records the failure with the status that caused it, for
           // the same reason `chatFailureMessage` takes one: "model call failed"
           // and "session expired" are different events and collapsing them is
@@ -7065,7 +10898,11 @@
             performance.now() - chatStarted,
             false
           );
-          appendMessage('assistant', chatFailureMessage(err && err.status, err && err.reason, err && err.provider));
+          appendMessage(
+            'assistant',
+            chatFailureMessage(err && err.status, err && err.reason, err && err.provider || currentProvider),
+            executionVisibility
+          );
           endChatTurn();
         });
       }
@@ -7076,12 +10913,13 @@
 
     // Check auth and show widget if logged in
     fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' }).then(function(r) { return r.json(); }).then(function(data) {
-      if (data.authenticated) buildFrostWidget();
+      if (data.authenticated) defaultsReady.then(buildFrostWidget);
     }).catch(function() {});
 
     // Also listen for login events (the site dispatches custom events)
     document.addEventListener('snfx-auth', function(e) {
-      if (e.detail && e.detail.authenticated) buildFrostWidget();
+      if (e.detail && e.detail.authenticated) defaultsReady.then(buildFrostWidget);
+      else teardownFrostWidget();
     });
   })();
 

@@ -106,8 +106,8 @@ check('MUST-FAIL: lockfile change is NOT rescued by a version-only package.json 
     { path: 'CHANGELOG.md', changedLines: ['+## [5.5.5]'] },
   ]);
   assert.strictEqual(r.verdict, 'deploy');
-  assert.deepStrictEqual(r.executable.map(e => e.path), ['package-lock.json']);
-  assert.deepStrictEqual(r.inert.map(e => e.path).sort(), ['CHANGELOG.md', 'package.json']);
+  assert.deepStrictEqual(r.executable.map(e => e.path).sort(), ['CHANGELOG.md', 'package-lock.json']);
+  assert.deepStrictEqual(r.inert.map(e => e.path), ['package.json']);
 });
 
 // ---------------------------------------------------------------------------
@@ -115,14 +115,18 @@ check('MUST-FAIL: lockfile change is NOT rescued by a version-only package.json 
 //    Without this, the fix is "deploy on every release", which does not terminate.
 // ---------------------------------------------------------------------------
 
-check('MUST-PASS: a version-only package.json bump still stands (rule terminates)', () => {
+check('MUST-FAIL: shipped release notes beside a version-only bump require deploy', () => {
   const r = classifyDrift([
     { path: 'package.json', changedLines: ['-  "version": "5.5.3",', '+  "version": "5.5.4",'] },
     { path: 'CHANGELOG.md', changedLines: ['+## [5.5.4]'] },
     { path: 'docs/releases/snfx-5.0-final-report.md', changedLines: ['+a paragraph'] },
   ]);
-  assert.strictEqual(r.verdict, 'stands');
-  assert.strictEqual(r.inert.length, 3, 'all three must be SEEN and classified inert, not absent');
+  assert.strictEqual(r.verdict, 'deploy');
+  assert.deepStrictEqual(r.executable.map(e => e.path).sort(), [
+    'CHANGELOG.md',
+    'docs/releases/snfx-5.0-final-report.md',
+  ]);
+  assert.deepStrictEqual(r.inert.map(e => e.path), ['package.json']);
 });
 
 // ---------------------------------------------------------------------------
@@ -331,13 +335,14 @@ check('MUST-FAIL: a non-code asset with no blobs says DEPLOY', () => {
   assert.strictEqual(r.verdict, 'deploy');
 });
 
-check('MUST-PASS: tests/ and docs/ remain inert (they are not in the image)', () => {
+check('tests remain inert while shipped docs require deploy', () => {
   const r = classifyDrift([
     { path: 'tests/public-surface-guard.js', changedLines: ['+check("new", () => {});'] },
     { path: 'docs/x.md', changedLines: ['+text'] },
   ]);
-  assert.strictEqual(r.verdict, 'stands');
-  assert.strictEqual(r.inert.length, 2);
+  assert.strictEqual(r.verdict, 'deploy');
+  assert.deepStrictEqual(r.executable.map(e => e.path), ['docs/x.md']);
+  assert.deepStrictEqual(r.inert.map(e => e.path), ['tests/public-surface-guard.js']);
 });
 
 // ---------------------------------------------------------------------------
@@ -441,10 +446,10 @@ check('MUST-FAIL: builder-stage COPY lines are not mistaken for runtime ones', (
   assert.ok(!t.files.has('package*.json'), 'the builder glob must not leak into the runtime set');
 });
 
-check('MUST-PASS: readme.txt is inert -- prose that the Dockerfile never copies', () => {
+check('MUST-FAIL: readme.txt ships as site knowledge and requires deploy', () => {
   const r = classifyDrift([{ path: 'readme.txt', changedLines: ['+a line'] }]);
-  assert.strictEqual(r.verdict, 'stands');
-  assert.match(r.inert[0].reason, /not copied into the runtime image/);
+  assert.strictEqual(r.verdict, 'deploy');
+  assert.deepStrictEqual(r.executable.map(e => e.path), ['readme.txt']);
 });
 
 check('MUST-FAIL: .dockerignore says DEPLOY (it changes what the image contains)', () => {
@@ -677,7 +682,8 @@ check('control: the real Dockerfile passes tree verification', () => {
   const root = path.join(__dirname, '..');
   const t = verifyRuntimeTargets(parseRuntimeTargets(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8')), root);
   assert.ok(t.files.has('server.js'));
-  assert.ok(!isInRuntimeImage('docs/anything.md', t), 'control: verification must not make everything inert');
+  assert.ok(isInRuntimeImage('docs/anything.md', t), 'the approved documentation tree must be in the runtime image');
+  assert.ok(!isInRuntimeImage('tests/anything.js', t), 'control: verification must not claim unrelated trees');
 });
 
 // ---------------------------------------------------------------------------
@@ -1751,11 +1757,10 @@ check('REF SPELLING: a moving ref and its sha collect identically', () => {
   assert.match(sha, /^[0-9a-f]{40}$/, 'HEAD did not resolve to a commit sha');
   // Deliberately not pinned: the content of this range changes with every
   // commit. The assertion is that the two spellings agree, not what they say.
-  const byRef = collectDiff('v5.7.2', 'HEAD').map((f) => f.path).sort();
-  const bySha = collectDiff('v5.7.2', sha).map((f) => f.path).sort();
+  const byRef = collectDiff('HEAD^', 'HEAD').map((f) => f.path).sort();
+  const bySha = collectDiff('HEAD^', sha).map((f) => f.path).sort();
   assert.ok(byRef.length > 0,
-    'v5.7.2..HEAD collected nothing -- either the tag is missing or HEAD is at '
-    + 'the tag, and this arm would be comparing two empty lists');
+    'HEAD^..HEAD collected nothing, so this arm would be comparing two empty lists');
   assert.deepStrictEqual(bySha, byRef,
     'HEAD and the sha it points at collected different file sets');
 });

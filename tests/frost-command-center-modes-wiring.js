@@ -49,6 +49,8 @@ const modes = stripComments(read('public/js/frost/FrostModes.js'));
 const app = read('public/js/app.js');
 const css = read('public/ui/styles/frost-command-center.css');
 const html = read('public/index.html');
+const frostPage = read('public/frost/index.html');
+const frostPageCss = read('public/frost/page.css');
 const server = read('server.js');
 
 console.log('\nfrost command center: modes wiring\n' + '\u2500'.repeat(52));
@@ -109,6 +111,70 @@ check(
   'the builder returns immediately when the flag is off',
   /function buildCommandCenterSurface\(\)\s*\{[\s\S]{0,160}?if\s*\(!commandCenterEnabled/.test(frost),
   'with the flag off the page must have the node count 4.24.0 had'
+);
+
+check(
+  'the command centre surface is built only on the standalone Frost page',
+  /if\s*\(!commandCenterEnabled\s*\|\|\s*document\.body\?\.dataset\.frostStandalone\s*!==\s*['"]true['"]\)\s*return null/.test(frost)
+);
+
+check(
+  'the homepage launcher navigates to the standalone Frost route',
+  /!frostStandalonePage\s*&&\s*window\.SNFXFrostCommandCenterEnabled[\s\S]{0,120}?window\.location\.assign\(['"]\/frost['"]\)/.test(app)
+);
+
+check(
+  'the standalone Frost page opens the chat immediately and closes back to SNFX',
+  /if\s*\(frostStandalonePage\)\s*\{[\s\S]{0,180}?openFrostPanel\(\)/.test(app)
+    && /if\s*\(frostStandalonePage\)\s*\{\s*window\.location\.assign\(['"]\/['"]\)/.test(app)
+);
+
+check(
+  'the standalone route is authenticated and served without indexing',
+  /app\.get\(['"]\/frost['"],\s*requireAuthOrRedirect,[\s\S]{0,180}?sendNoIndexHtml/.test(server)
+);
+
+check(
+  'the standalone page excludes homepage chrome but loads widget visualization dependencies',
+  /data-frost-standalone=['"]true['"]/.test(frostPage)
+    && !/\bid=['"]nav['"]/.test(frostPage)
+    && !/scene\.js/.test(frostPage)
+    && /type=["']importmap["'][\s\S]*?["']three["']/.test(frostPage)
+    && /\/apps\/architecture\/universe\.js\?v=4/.test(frostPage)
+    && /\/apps\/architecture\/architecture\.js\?v=25/.test(frostPage)
+);
+
+check(
+  'the standalone page loads the Frost application and hides launcher chrome',
+  /\/js\/app\.js\?v=142/.test(frostPage)
+    && /\/js\/frost\/Frost\.js\?v=164/.test(frostPage)
+    && /\/frost\/page\.css\?v=3/.test(frostPage)
+    && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
+    && /\.frost-mute-btn[\s\S]{0,80}?display:\s*none\s*!important/.test(frostPageCss)
+    && /cursor:\s*default/.test(frostPageCss)
+);
+
+check(
+  'the standalone chat restores the animated snowflake at compact size',
+  /\.frost-panel-top\s*\{[^}]*display:\s*flex;[^}]*height:\s*64px;/.test(frostPageCss)
+    && /\.frost-panel-canvas\s*\{[^}]*width:\s*92px;[^}]*height:\s*92px;/.test(frostPageCss)
+    && /\.frost-panel-icon\s*\{[^}]*font-size:\s*28px;/.test(frostPageCss)
+);
+
+check(
+  'the microphone sits immediately left of the text box inside the input row',
+  app.indexOf('<div class="frost-input-row">') >= 0
+    && app.indexOf('<div class="frost-search-wrap">') > app.indexOf('<div class="frost-input-row">')
+    && app.indexOf('<div class="frost-mic-row">') > app.indexOf('<div class="frost-search-wrap">')
+    && app.indexOf('<div class="frost-input-box">') > app.indexOf('<div class="frost-mic-row">')
+    && /\.frost-mic-row\s*\{[^}]*flex:\s*0 0 auto;/.test(frostPageCss)
+);
+
+check(
+  'mobile keeps compact chat controls on one row above the smaller snowflake',
+  /@media \(max-width:\s*760px\)[^]*?\.frost-chat-toolbar\s*\{[^}]*grid-template-columns:\s*max-content minmax\(0,\s*1fr\) var\(--frost-toolbar-height\)/.test(frostPageCss)
+    && /@media \(max-width:\s*760px\)[^]*?\.frost-chat-modes\s*\{[^}]*grid-column:\s*auto;[^}]*grid-row:\s*auto;/.test(frostPageCss)
+    && /@media \(max-width:\s*760px\)[^]*?\.frost-panel-top\s*\{[^}]*height:\s*52px;/.test(frostPageCss)
 );
 
 check(
@@ -491,7 +557,7 @@ check(
 
 check(
   'the rails collapse before the phone breakpoint, then get out of the way',
-  /@media \(max-width: 900px\)/.test(css) && /@media \(max-width: 560px\)/.test(css),
+  /@media \(max-width: 1120px\)/.test(css) && /@media \(max-width: 560px\)/.test(css),
   'spec 277-278: collapse secondary panels, keep mobile focused on '
   + 'conversation -- two instructions, two breakpoints'
 );

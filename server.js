@@ -15,10 +15,14 @@ const net = require('net');
 const os = require('os');
 const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
+const { skipGlobalRateLimit } = require('./lib/globalRateLimitPolicy');
 const compression = require('compression');
 const tubeqrRouter = require('./apps/tubeqr/router');
 const social = require('./social');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
+const siteEmbeddings = require('./social/embeddings');
+const agentBoardContext = require('./lib/agentBoardContext');
+const sharedKnowledge = require('./lib/sharedKnowledge');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
@@ -36,12 +40,14 @@ const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
 const architectureService = require('./lib/architectureService');
 const architectureTopology = require('./lib/architecture/topology');
+const curatorServices = require('./lib/curatorServices');
 const {
   uploadExtension,
   sanitiseUploadFilename,
 } = require('./lib/uploadFilename');
 const {
   resolveFrostEnabled,
+  isFrostVoice,
   shouldProbeXtts,
   selectTtsProvider,
   createXttsHealthChecker,
@@ -59,6 +65,10 @@ const {
   buildLocalChatBody,
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
+const {
+  WRITING_MODEL,
+  createWritingTransformer,
+} = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
@@ -85,8 +95,28 @@ const {
   publicFlagPayload,
   normaliseFlagForStorage,
 } = require('./lib/frostCommandCenter');
+const {
+  applyWeatherUpdate,
+  buildForecastUrl,
+  currentWeatherAnswer,
+  normalizeForecastPayload,
+  resolveWeatherConfig,
+  weatherCacheKey,
+} = require('./lib/weather');
+const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
+const {
+  HOME_ASSISTANT_AGENT_ID,
+  HOME_ASSISTANT_ROUTE_TOOL,
+  hasHomeAssistantProfile,
+  homeAssistantContext,
+  homeAssistantSystemPrompt,
+  parseHomeAssistantReceipt,
+  storeHomeAssistantContext,
+} = require('./lib/homeAssistantOpenclaw');
+const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
+const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
   applyGatewayRuntimeEnv,
@@ -113,9 +143,61 @@ const {
 } = require('./lib/mcpClient');
 const {
   contentChunk: mcpContentChunk,
+  createSseLineReader,
+  createToolCallAccumulator,
+  homeAssistantControlRequirement,
   MCP_MAX_TOOL_ITERATIONS,
+  resolveMcpUserName,
   runOpenAiToolLoop,
+  withMcpToolInstructions,
 } = require('./lib/mcpToolLoop');
+const {
+  CATALOG: WIDGET_CATALOG,
+  normalizeHttpUrl: normalizeWidgetHttpUrl,
+  normalizeEnabled: normalizeWidgetIds,
+  publicCatalog: publicWidgetCatalog,
+} = require('./lib/widgetCatalog');
+const {
+  TYPE: WIDGET_PRESENTATION_TYPE,
+  VERSION: WIDGET_PRESENTATION_VERSION,
+  resolveShadowEnabled: resolveWidgetPresentationShadowEnabled,
+  resolveClockEnabled: resolveClockCoordinatorEnabled,
+  resolveWeatherEnabled: resolveWeatherCoordinatorEnabled,
+  resolveHomeAssistantEnabled: resolveHomeAssistantCoordinatorEnabled,
+  resolveBrowserTasksEnabled: resolveBrowserTasksCoordinatorEnabled,
+  resolveAiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled,
+  resolveSystemSecurityEnabled: resolveSystemSecurityCoordinatorEnabled,
+  resolveRoutingFlowEnabled: resolveRoutingFlowCoordinatorEnabled,
+  resolveAgentTasksEnabled: resolveAgentTasksCoordinatorEnabled,
+  resolveCuratorGalaxyEnabled: resolveCuratorGalaxyCoordinatorEnabled,
+  resolveInfrastructureEnabled: resolveInfrastructureCoordinatorEnabled,
+  resolveServiceEnabled: resolveServiceCoordinatorEnabled,
+  resolveSiteEnabled: resolveSiteCoordinatorEnabled,
+  resolvePulseEnabled: resolvePulseCoordinatorEnabled,
+  resolveActivityEnabled: resolveActivityCoordinatorEnabled,
+  resolveSectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled,
+  resolveGithubEnabled: resolveGithubCoordinatorEnabled,
+  resolveAgentNexusEnabled: resolveAgentNexusCoordinatorEnabled,
+  resolveAgentHubEnabled: resolveAgentHubCoordinatorEnabled,
+  resolveAgentAtlasEnabled: resolveAgentAtlasCoordinatorEnabled,
+  resolveAgentSentinelEnabled: resolveAgentSentinelCoordinatorEnabled,
+  resolveAgentForgeEnabled: resolveAgentForgeCoordinatorEnabled,
+  resolveAgentKeeperEnabled: resolveAgentKeeperCoordinatorEnabled,
+  resolveAgentCuratorEnabled: resolveAgentCuratorCoordinatorEnabled,
+  resolveAgentGridEnabled: resolveAgentGridCoordinatorEnabled,
+  resolveAgentHearthEnabled: resolveAgentHearthCoordinatorEnabled,
+  resolveAgentAureusEnabled: resolveAgentAureusCoordinatorEnabled,
+  resolveAgentPulseEnabled: resolveAgentPulseCoordinatorEnabled,
+  resolveAgentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled,
+  resolveOpenclawLifecycleEnabled,
+  resolveBrowserLifecycleEnabled,
+  resolveHomeAssistantLifecycleEnabled,
+} = require('./public/js/frost/widgetCoordinator');
+const { buildWidgetData } = require('./lib/widgetData');
+const { marketSnapshot } = require('./lib/marketData');
+const { encrypt, decrypt } = require('./social/crypto');
+const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
+const { createBrowserTaskClient } = require('./lib/browserTaskClient');
 const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
@@ -133,10 +215,80 @@ const {
 } = require('./lib/allowedOrigins');
 const formatter = require('./lib/linkedinFormatter');
 const { installShutdownHandlers } = require('./lib/gracefulShutdown');
+const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotIntegrationSettings');
+const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
+const { createRuntimeAdapters } = require('./lib/agentRuntimeAdapters');
+const { createAgentFabric } = require('./lib/agentFabric');
+const { createAgentRouter } = require('./lib/agentRouter');
+const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
+const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
+const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
+const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
+const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
+const { resolveJobConnection } = require('./lib/jobs/connection');
+const {
+  DIRECT_TOOL_DEFAULTS,
+  DIRECT_TOOL_SELECTABLE,
+  filterMcpCatalogue,
+} = require('./lib/capabilityProfiles');
+const {
+  isHomeAssistantOpenclawCutoverEnabled,
+  isBrowserWorkerCutoverEnabled,
+} = require('./lib/frostCutoverFlags');
+const { executionVisibility } = require('./lib/runtimeRegistry');
 const pkg = require('./package.json');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
+const browserTasks = createBrowserTaskClient();
+const activeBrowserTasks = new Map();
+const browserTaskLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many browser task requests, please slow down' },
+});
+const agentTaskLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many agent task requests, please slow down' },
+});
+
+const agentFabricRepository = createAgentFabricRepository({
+  query(...args) {
+    return dal.getPool().query(...args);
+  },
+});
+const agentFabricService = createAgentFabric({
+  repository: agentFabricRepository,
+  adapters: createRuntimeAdapters({
+    dataDir: DATA_DIR,
+    clientVersion: pkg.version,
+    integrations: {},
+    env: process.env,
+  }),
+  dataDir: DATA_DIR,
+  clientVersion: pkg.version,
+  env: process.env,
+});
+const agentDispatcher = createAgentDispatcher({
+  connection: resolveJobConnection(loadSocialSettings(), process.env),
+  service: agentFabricService,
+});
+agentFabricService.setDispatcher(agentDispatcher);
+
+const browserTaskExpiryTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [owner, task] of activeBrowserTasks) {
+    if (now - task.lastSeenAt <= 90_000) continue;
+    activeBrowserTasks.delete(owner);
+    browserTasks.stop(owner, task.id).catch(() => {});
+  }
+}, 30_000);
+browserTaskExpiryTimer.unref();
 
 // --- SECURITY: Trust first proxy (Synology reverse proxy) for correct IP detection ---
 app.set('trust proxy', 1);
@@ -173,6 +325,17 @@ const globalLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
+  // Static assets and document navigation must remain available when an API
+  // client exhausts its budget. Poster traffic has its own bounded pool below.
+  skip: skipGlobalRateLimit,
+});
+
+const plexPosterLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Plex poster rate limit reached, please try again later' },
 });
 
 const authLimiter = rateLimit({
@@ -346,13 +509,33 @@ function defaultIntegrations(settings = {}) {
     openclawUrl: '',
     openclawPassword: '',
     openclawTimeoutMs: '4000',
+    // Copilot supersedes the Scout presentation name. The legacy Scout keys
+    // remain valid inputs and are resolved by lib/copilotIntegrationSettings.
+    copilotEnabled: Boolean(process.env.COPILOT_AGENT_URL || process.env.SCOUT_URL),
+    copilotUrl: '',
+    copilotToken: '',
     hermesEnabled: Boolean(process.env.HERMES_BASE_URL),
     hermesUrl: '',
     hermesApiKey: '',
     hermesTimeoutMs: '4000',
+    seerrUrl: process.env.SEERR_URL || '',
+    seerrApiKey: process.env.SEERR_API_KEY || '',
+    radarrUrl: process.env.RADARR_URL || '',
+    radarrApiKey: process.env.RADARR_API_KEY || '',
+    sonarrUrl: process.env.SONARR_URL || '',
+    sonarrApiKey: process.env.SONARR_API_KEY || '',
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
+    weatherEnabled: true,
+    weatherLocation: 'Naarden, Netherlands',
+    weatherLatitude: '52.29583',
+    weatherLongitude: '5.1625',
+    weatherTimezone: 'Europe/Amsterdam',
+    weatherRefreshMinutes: '30',
+    webSearchDefaultEnabled: false,
+    webSearchAutoDefaultMigrated: true,
+    mcpDefaultEnabled: true,
     // MCP hub. Every flag off and no servers configured, so a deployment that
     // upgrades into this build behaves exactly as it did before -- the tool
     // path cannot activate until somebody ticks a box in the admin panel.
@@ -377,6 +560,11 @@ function normalizeSettingsStore(settings) {
   let changed = false;
   if (!normalized.integrations) {
     normalized.integrations = defaultIntegrations(normalized);
+    changed = true;
+  }
+  if (normalized.integrations.webSearchAutoDefaultMigrated !== true) {
+    normalized.integrations.webSearchDefaultEnabled = false;
+    normalized.integrations.webSearchAutoDefaultMigrated = true;
     changed = true;
   }
   if (normalized.gaId && !normalized.integrations.gaId) {
@@ -722,7 +910,10 @@ app.use((req, res, next) => {
   next();
 });
 
+const sessionStore = new session.MemoryStore();
+
 app.use(session({
+  store: sessionStore,
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
@@ -893,7 +1084,12 @@ app.use(express.static(path.join(__dirname, 'public'), {
 function sendNoStoreHtml(res, filePath) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
-  res.sendFile(filePath);
+  res.sendFile(path.basename(filePath), { root: path.dirname(filePath) });
+}
+
+function sendNoIndexHtml(res, filePath) {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+  sendNoStoreHtml(res, filePath);
 }
 
 // Explicitly serve index.html for root
@@ -935,6 +1131,11 @@ app.get('/apps/tubeqr', (req, res) => {
 // lifetimes depending on which route tree it was presented to. Both trees now
 // share one definition; only the rejection response differs. ---
 const requireAuth = sessionGuard.requireAuth;
+const requireAuthOrRedirect = sessionGuard.requireAuthOrRedirect;
+
+app.get('/frost', requireAuthOrRedirect, (req, res) => {
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'frost', 'index.html'));
+});
 
 // --- SECURITY: Methods that cannot change state, so they carry no CSRF risk.
 // Keeping them exempt is what lets the OAuth start/callback GETs survive the
@@ -968,6 +1169,42 @@ function verifyCsrf(req, res, next) {
   }
   next();
 }
+
+function frostInteractiveAuth(req, res, next) {
+  // The board publisher is intentionally machine-to-machine and authenticates
+  // with FROST_INGEST_TOKEN in its own route. Action runtimes likewise use
+  // distinct Scout/OpenClaw bearer tokens. Do not force those machine routes
+  // through browser session/CSRF middleware before their own guards run.
+  const machineRoute = req.method === 'POST' && (
+    req.path === '/boards'
+    || req.path === '/knowledge/documents'
+    || req.path === '/knowledge/search'
+    || req.path === '/knowledge/get'
+    || req.path === '/actions/claim'
+    || /^\/actions\/[^/]+\/ack$/.test(req.path)
+  );
+  if (machineRoute) return next();
+  return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
+}
+
+app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
+  service: agentFabricService,
+  repository: agentFabricRepository,
+  writeLimiter: agentTaskLimiter,
+  readIntegrations: () => {
+    const settings = readJSON('settings.json');
+    return { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  },
+  keeperKnowledgeWorkflowEnabled: isKeeperKnowledgeWorkflowEnabled(process.env),
+  getBoard: (slug) => dal.frost.getBoard(slug),
+  audit: (...args) => dal.audit.log(...args),
+}));
+app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
+  repository: createChatHistoryRepository(dal.getPool()),
+}));
+app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
+  pool: dal.getPool(), users: dal.users,
+}));
 
 // ---- PUBLIC API ----
 // --- SECURITY: authOnly sections are private. Strip them (and every field they
@@ -1033,6 +1270,8 @@ app.get('/api/content', (req, res) => {
 // Structure lives here; only board CONTENT is pushed in from outside.
 const frostMarkdown = require('./lib/frostMarkdown');
 const frostSynopsis = require('./lib/frostSynopsis');
+const frostActions = require('./lib/frostActions');
+const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -1070,6 +1309,67 @@ function requireFrostToken(req, res, next) {
   next();
 }
 
+function frostActionRuntimeToken(runtime) {
+  const variable = runtime === 'scout'
+    ? 'FROST_SCOUT_ACTION_TOKEN'
+    : runtime === 'openclaw' ? 'FROST_OPENCLAW_ACTION_TOKEN' : '';
+  const token = variable ? String(process.env[variable] || '').trim() : '';
+  return token.length >= 32 ? token : '';
+}
+
+function requireFrostActionRuntime(req, res, next) {
+  const header = String(req.headers.authorization || '');
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) return res.status(401).json({ error: 'Unauthorized' });
+  const provided = Buffer.from(match[1].trim());
+  const runtime = ['scout', 'openclaw'].find(candidate => {
+    const token = frostActionRuntimeToken(candidate);
+    if (!token) return false;
+    const expected = Buffer.from(token);
+    return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+  });
+  if (!runtime) {
+    logger.security('warn', 'Frost action runtime rejected: bad token', { ip: req.ip }, req.ip);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  req.frostActionRuntime = runtime;
+  next();
+}
+
+function frostKnowledgeToken(runtime, access) {
+  const prefix = runtime === 'scout'
+    ? 'FROST_SCOUT_KNOWLEDGE'
+    : runtime === 'openclaw' ? 'FROST_OPENCLAW_KNOWLEDGE' : '';
+  const variable = prefix && access === 'write'
+    ? `${prefix}_WRITE_TOKEN`
+    : prefix && access === 'read' ? `${prefix}_READ_TOKEN` : '';
+  const token = variable ? String(process.env[variable] || '').trim() : '';
+  return token.length >= 32 ? token : '';
+}
+
+function requireFrostKnowledgeAccess(access) {
+  return function frostKnowledgeAccess(req, res, next) {
+    const header = String(req.headers.authorization || '');
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    if (!match) return res.status(401).json({ error: 'Unauthorized' });
+    const provided = Buffer.from(match[1].trim());
+    const runtime = ['scout', 'openclaw'].find(candidate => {
+      const token = frostKnowledgeToken(candidate, access);
+      if (!token) return false;
+      const expected = Buffer.from(token);
+      return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+    });
+    if (!runtime) {
+      logger.security('warn', `Frost knowledge ${access} rejected`, { ip: req.ip }, req.ip);
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    req.frostKnowledgeRuntime = runtime;
+    req.frostKnowledgeDomains = sharedKnowledge.trustDomainsFor(runtime);
+    return next();
+  };
+}
+
 function frostSlug(value) {
   return String(value || '')
     .toLowerCase()
@@ -1084,10 +1384,20 @@ function frostSlug(value) {
 function normaliseFrostBoard(raw, knownTabKeys) {
   if (!raw || typeof raw !== 'object') return { error: 'Board must be an object' };
 
-  const slug = frostSlug(raw.slug || raw.id || raw.title);
+  let slug = frostSlug(raw.slug || raw.id || raw.title);
   if (!slug) return { error: 'Board requires a slug' };
 
-  const agentKeyRaw = frostSlug(raw.agent_key || raw.agentKey || raw.agent || '');
+  const legacyAgentKey = frostSlug(raw.agent_key || raw.agentKey || raw.agent || '');
+  const agentAliases = {
+    'nexus-life': 'nexus',
+    'sentinel-life': 'sentinel',
+    'forge-life': 'forge',
+    'keeper-life': 'keeper',
+  };
+  const agentKeyRaw = agentAliases[legacyAgentKey] || legacyAgentKey;
+  if (agentAliases[legacyAgentKey] && slug === `openclaw-${legacyAgentKey}-activity`) {
+    slug = `openclaw-${agentKeyRaw}-activity`;
+  }
   // Unknown tab keys are dropped rather than silently creating orphan tabs.
   const agentKey = knownTabKeys.has(agentKeyRaw) ? agentKeyRaw : null;
 
@@ -1109,9 +1419,47 @@ function normaliseFrostBoard(raw, knownTabKeys) {
 
   let metadata = {};
   if (raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)) {
-    // Cap metadata so a producer cannot use it as unbounded storage.
-    const json = JSON.stringify(raw.metadata);
-    if (json.length <= 8192) metadata = raw.metadata;
+    metadata = { ...raw.metadata };
+    const declaredProducer = String(metadata.producer || '').trim().toLowerCase();
+    const declaredRuntime = String(metadata.action_runtime || metadata.runtime || '').trim().toLowerCase();
+    const scoutPublisher = String(metadata.publisher || '').trim().toLowerCase() === 'frost-snfx-board-publisher'
+      || String(metadata.generator || '').trim().toLowerCase() === 'publish-frost-boards';
+    const producer = declaredProducer === 'openclaw' || declaredRuntime === 'openclaw'
+      ? 'openclaw'
+      : declaredProducer === 'scout' || declaredRuntime === 'scout' || scoutPublisher
+        ? 'scout'
+        : '';
+    if (producer) {
+      metadata.producer = producer;
+      metadata.action_runtime = producer;
+      metadata.trust_domain = producer === 'openclaw' ? 'private' : 'work';
+    }
+    if (agentAliases[String(metadata.agentId || '').trim().toLowerCase()]) {
+      metadata.agentId = agentAliases[String(metadata.agentId).trim().toLowerCase()];
+    }
+    if (typeof metadata.sessionKey === 'string' && agentAliases[legacyAgentKey]) {
+      metadata.sessionKey = metadata.sessionKey.replace(
+        new RegExp(`^agent:${legacyAgentKey}:`),
+        `agent:${agentKeyRaw}:`,
+      );
+    }
+    const actionItems = frostActions.normaliseActionItems(metadata.action_items);
+    if (actionItems.error) return { error: actionItems.error };
+    if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
+      metadata = { ...metadata, action_items: actionItems.items };
+    }
+    // Cap the stored form, including canonical producer metadata, so the
+    // normaliser cannot expand an already-maximal payload beyond the limit.
+    if (JSON.stringify(metadata).length > 65536) {
+      return { error: 'Board metadata exceeds 65536 characters' };
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
+    const catalogItems = catalogActionItems({ slug, agent_key: agentKey, metadata });
+    if (catalogItems.length) metadata = { ...metadata, action_items: catalogItems };
+  }
+  if (JSON.stringify(metadata).length > 65536) {
+    return { error: 'Board metadata exceeds 65536 characters' };
   }
 
   // Organisation hints. The producer groups and orders its own boards within a
@@ -1150,6 +1498,22 @@ function normaliseFrostBoard(raw, knownTabKeys) {
   };
 }
 
+function withCatalogActionItems(board) {
+  if (!board || typeof board !== 'object') return board;
+  const metadata = board.metadata && typeof board.metadata === 'object' && !Array.isArray(board.metadata)
+    ? board.metadata
+    : {};
+  if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) return board;
+  const actionItems = catalogActionItems({
+    slug: board.slug,
+    agent_key: board.agent_key || board.agentKey,
+    metadata,
+  });
+  return actionItems.length
+    ? { ...board, metadata: { ...metadata, action_items: actionItems } }
+    : board;
+}
+
 // Ingest — bearer token only, no session, no CSRF (machine-to-machine).
 app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
@@ -1173,6 +1537,11 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
       const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
       if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
       const saved = await dal.frost.upsertBoard(board);
+      try {
+        await syncFrostBoardEmbedding(saved.slug);
+      } catch (embeddingErr) {
+        console.error(`[RAG] Board indexing failed for ${saved.slug}:`, embeddingErr.message);
+      }
       results.push({
         slug: saved.slug,
         agent_key: saved.agent_key,
@@ -1198,6 +1567,172 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
   }
 });
 
+app.post(
+  '/api/frost/knowledge/documents',
+  frostIngestLimiter,
+  requireFrostKnowledgeAccess('write'),
+  async (req, res) => {
+    try {
+      const payload = req.body || {};
+      const incoming = Array.isArray(payload.documents) ? payload.documents : [];
+      if (!incoming.length) return res.status(400).json({ error: 'No knowledge documents supplied' });
+      if (incoming.length > 100) {
+        return res.status(413).json({ error: 'Too many knowledge documents in one push (max 100)' });
+      }
+
+      const accepted = [];
+      const errors = [];
+      for (const raw of incoming) {
+        const normalized = sharedKnowledge.normaliseKnowledgeDocument(
+          raw,
+          req.frostKnowledgeRuntime
+        );
+        if (normalized.error) {
+          errors.push({ source_key: normalized.sourceKey || raw?.source_key, error: normalized.error });
+          continue;
+        }
+        const saved = await dal.knowledge.upsert(normalized.document);
+        try {
+          await syncKnowledgeDocumentEmbedding(saved.id);
+        } catch (embeddingErr) {
+          logger.warn('app', 'Knowledge indexing failed', {
+            sourceKey: saved.source_key,
+            message: embeddingErr.message,
+          }, req.ip);
+        }
+        accepted.push({
+          id: saved.id,
+          source_key: saved.source_key,
+          trust_domain: saved.trust_domain,
+          action: saved.inserted ? 'created' : 'updated',
+        });
+      }
+
+      let removed = [];
+      if (payload.replace === true && errors.length === 0) {
+        removed = await dal.knowledge.deleteMissing(
+          req.frostKnowledgeRuntime,
+          accepted.map(item => item.source_key)
+        );
+        for (const item of removed) {
+          await siteEmbeddings.deleteEmbeddings(
+            siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+            item.id,
+            getSiteRagConfig()
+          );
+        }
+      }
+
+      dal.audit.log(req.frostKnowledgeRuntime, 'knowledge.publish', {
+        accepted: accepted.length,
+        rejected: errors.length,
+        removed: removed.length,
+      }, req.ip);
+      res.set('Cache-Control', 'no-store');
+      return res.status(errors.length ? 207 : 200).json({
+        success: errors.length === 0,
+        accepted,
+        errors,
+        removed: removed.map(item => item.source_key),
+      });
+    } catch (err) {
+      logger.error('app', 'Knowledge ingest failed', { message: err.message }, req.ip);
+      return res.status(500).json({ error: 'Knowledge ingest failed' });
+    }
+  }
+);
+
+app.post(
+  '/api/frost/knowledge/search',
+  frostIngestLimiter,
+  requireFrostKnowledgeAccess('read'),
+  async (req, res) => {
+    const query = String(req.body?.query || '').trim().slice(0, 500);
+    if (!query) return res.status(400).json({ error: 'query is required' });
+    const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 6, 1), 12);
+    let mode = 'keyword';
+    let rows = [];
+    try {
+      const settings = loadSocialSettings();
+      if (settings.embeddings?.enabled) {
+        try {
+          const sourceTypes = req.frostKnowledgeRuntime === 'openclaw'
+            ? [
+              siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+              siteEmbeddings.SOURCE_FROST_BOARD,
+              siteEmbeddings.SOURCE_SITE_CONTENT,
+              siteEmbeddings.SOURCE_GRID,
+              siteEmbeddings.SOURCE_MARKDOWN,
+            ]
+            : [
+              siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+              siteEmbeddings.SOURCE_FROST_BOARD,
+            ];
+          rows = await siteEmbeddings.search(query, getSiteRagConfig(settings), {
+            sourceTypes,
+            trustDomains: req.frostKnowledgeDomains,
+            isAdmin: true,
+            limit,
+          });
+          mode = 'semantic';
+        } catch (embeddingErr) {
+          logger.warn('app', 'Knowledge semantic search unavailable', {
+            runtime: req.frostKnowledgeRuntime,
+            message: embeddingErr.message,
+          }, req.ip);
+        }
+      }
+      if (!rows.length) {
+        rows = await dal.knowledge.keywordSearch(
+          query,
+          req.frostKnowledgeDomains,
+          limit,
+          true
+        );
+        mode = 'keyword';
+      }
+      res.set('Cache-Control', 'no-store');
+      return res.json({
+        query,
+        mode,
+        results: rows.map(sharedKnowledge.publicKnowledgeResult),
+      });
+    } catch (err) {
+      logger.error('app', 'Knowledge search failed', { message: err.message }, req.ip);
+      return res.status(500).json({ error: 'Knowledge search failed' });
+    }
+  }
+);
+
+app.post(
+  '/api/frost/knowledge/get',
+  frostIngestLimiter,
+  requireFrostKnowledgeAccess('read'),
+  async (req, res) => {
+    try {
+      const sourceSystem = String(req.body?.source_system || '').trim().toLowerCase();
+      const sourceKey = String(req.body?.source_key || '').trim().slice(0, 240);
+      if (!['scout', 'openclaw'].includes(sourceSystem) || !sourceKey) {
+        return res.status(400).json({ error: 'source_system and source_key are required' });
+      }
+      const row = await dal.knowledge.getBySource(
+        sourceSystem,
+        sourceKey,
+        req.frostKnowledgeDomains
+      );
+      res.set('Cache-Control', 'no-store');
+      if (!row) return res.status(404).json({ error: 'Knowledge document not found' });
+      return res.json({
+        ...sharedKnowledge.publicKnowledgeResult(row),
+        content: row.content,
+      });
+    } catch (err) {
+      logger.error('app', 'Knowledge document read failed', { message: err.message }, req.ip);
+      return res.status(500).json({ error: 'Knowledge document read failed' });
+    }
+  }
+);
+
 // Read — private cockpit, so session-authenticated only.
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
   try {
@@ -1205,6 +1740,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       dal.frost.agents(),
       dal.frost.listBoards({ agentKey: req.query.agent || undefined }),
     ]);
+    const cataloguedBoards = boards.map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     // EMPTY STATIC TABS ARE NOT OFFERED.
@@ -1238,12 +1774,183 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
         ...agents.map(a => ({ ...a, static: false })),
         ...staticTabs,
       ],
-      boards,
+      boards: cataloguedBoards,
       ingestConfigured: !!frostIngestToken(),
     });
   } catch (err) {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to load boards' });
+  }
+});
+
+function frostActionOwner(req) {
+  return String(req.session && req.session.username || '');
+}
+
+function frostActionWorker(value) {
+  const worker = String(value || '').trim();
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{2,159}$/.test(worker) ? worker : '';
+}
+
+function frostActionReceipt(value, workerId) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const json = JSON.stringify(value);
+  if (json.length > 16384) return null;
+  const producer = frostActionWorker(value.producer);
+  const at = new Date(value.at);
+  if (!producer || producer !== workerId || Number.isNaN(at.getTime())) return null;
+  return { ...value, producer, at: at.toISOString() };
+}
+
+app.get('/api/frost/actions', requireAuth, async (req, res) => {
+  try {
+    const rows = await dal.frostActions.listForOwner(frostActionOwner(req), {
+      boardSlug: req.query.board ? frostSlug(req.query.board) : undefined,
+      limit: req.query.limit,
+    });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    res.json({ actions: rows.map(frostActions.publicAction) });
+  } catch (err) {
+    logger.error('app', 'Frost actions read failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load board actions' });
+  }
+});
+
+app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const boardSlug = frostSlug(req.body && req.body.board_slug);
+    const itemId = String(req.body && req.body.item_id || '').trim();
+    const board = withCatalogActionItems(await dal.frost.getBoard(boardSlug));
+    if (!board || board.visibility !== 'private') {
+      return res.status(404).json({ error: 'Private board not found' });
+    }
+    const normalized = frostActions.normaliseActionItems(
+      board.metadata && board.metadata.action_items
+    );
+    if (normalized.error) {
+      logger.security('warn', 'Frost action rejected: stored item metadata invalid', {
+        board: boardSlug, error: normalized.error,
+      }, req.ip);
+      return res.status(409).json({ error: 'Board action metadata is invalid' });
+    }
+    const item = normalized.items.find(candidate => candidate.id === itemId);
+    if (!item) return res.status(409).json({ error: 'Board item is stale or no longer exists' });
+
+    const prepared = frostActions.prepareActionRequest({
+      board,
+      item,
+      actionType: String(req.body.action_type || ''),
+      owner: frostActionOwner(req),
+      idempotencyKey: req.body.idempotency_key,
+      snoozeUntil: req.body.snooze_until,
+      userComment: req.body.user_comment,
+      env: process.env,
+    });
+    if (prepared.error) return res.status(400).json({ error: prepared.error });
+    const saved = await dal.frostActions.create(prepared.action);
+    const sameRequest = saved.board_slug === prepared.action.boardSlug
+      && saved.item_id === prepared.action.itemId
+      && saved.action_type === prepared.action.actionType
+      && saved.action_payload.fingerprint === prepared.action.actionPayload.fingerprint;
+    if (!sameRequest) {
+      return res.status(409).json({ error: 'Idempotency key was already used for another action' });
+    }
+    dal.audit.log(req.session.username, 'frost.action.queued', {
+      actionId: saved.id,
+      board: saved.board_slug,
+      item: saved.item_id,
+      action: saved.action_type,
+      runtime: saved.runtime,
+      authorization: saved.authorization_mode,
+      deduplicated: !saved.inserted,
+    }, req.ip);
+    res.status(saved.inserted ? 201 : 200).json({
+      action: frostActions.publicAction(saved),
+      deduplicated: !saved.inserted,
+    });
+  } catch (err) {
+    logger.error('app', 'Frost action queue failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to queue board action' });
+  }
+});
+
+app.post('/api/frost/actions/claim', frostIngestLimiter, requireFrostActionRuntime, async (req, res) => {
+  try {
+    const workerId = frostActionWorker(req.body && req.body.worker_id);
+    if (!workerId) return res.status(400).json({ error: 'A stable worker_id is required' });
+    const action = await dal.frostActions.claim(
+      req.frostActionRuntime, workerId, req.body && req.body.lease_seconds
+    );
+    res.set('Cache-Control', 'no-store');
+    if (!action) return res.status(204).end();
+    res.json({
+      action: {
+        id: action.id,
+        board_slug: action.board_slug,
+        board_checksum: action.board_checksum,
+        item_id: action.item_id,
+        item_label: action.item_label,
+        agent_key: action.agent_key,
+        action_type: action.action_type,
+        capability: action.capability,
+        action_payload: action.action_payload,
+        authorization_mode: action.authorization_mode,
+        requested_at: action.requested_at,
+        expires_at: action.expires_at,
+        lease_expires_at: action.lease_expires_at,
+      },
+    });
+  } catch (err) {
+    logger.error('app', 'Frost action claim failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to claim board action' });
+  }
+});
+
+app.post('/api/frost/actions/:id/ack', frostIngestLimiter, requireFrostActionRuntime, async (req, res) => {
+  try {
+    const workerId = frostActionWorker(req.body && req.body.worker_id);
+    const status = String(req.body && req.body.status || '');
+    if (!workerId || !frostActions.FINAL_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'A valid worker_id and final status are required' });
+    }
+    const receipt = frostActionReceipt(req.body && req.body.receipt, workerId);
+    if (!receipt) {
+      return res.status(400).json({ error: 'An attributed receipt with producer and at is required' });
+    }
+    const action = await dal.frostActions.acknowledge({
+      id: req.params.id,
+      runtime: req.frostActionRuntime,
+      workerId,
+      status,
+      receipt,
+      error: req.body.error,
+      schedulerDraft: {
+        content: receipt.final_preview,
+        title: receipt.title,
+      },
+    });
+    if (!action) {
+      return res.status(409).json({ error: 'Action is not claimed by this worker or its lease expired' });
+    }
+    if (action.stale_board) {
+      return res.status(409).json({
+        error: 'Board changed after authorization; request a new action',
+        action: frostActions.publicAction(action),
+      });
+    }
+    dal.audit.log(`runtime:${workerId}`, 'frost.action.acknowledged', {
+      actionId: action.id,
+      status: action.status,
+      runtime: action.runtime,
+    }, req.ip);
+    res.json({ action: frostActions.publicAction(action) });
+  } catch (err) {
+    if (err.code === 'SCHEDULER_DRAFT_REQUIRED') {
+      return res.status(400).json({ error: err.message });
+    }
+    logger.error('app', 'Frost action acknowledgement failed', { message: err.message }, req.ip);
+    res.status(500).json({ error: 'Failed to acknowledge board action' });
   }
 });
 
@@ -1351,6 +2058,496 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
   res.json({ load, queue, agents });
 });
 
+// Widget availability is server-owned. A removed local card and an
+// administrator-disabled feature are intentionally different states: local
+// removal is reversible in the catalogue, while an admin-disabled widget is
+// not offered to any client.
+app.get('/api/frost/widgets', requireAuth, (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  let enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  const widgetSettings = settings.frostWidgets || {};
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  const weather = resolveWeatherConfig(integrations);
+  if (!weather.enabled) enabled = enabled.filter((id) => id !== 'weather');
+  const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
+  const githubToken = widgetSettings.githubTokenDisabled === true
+    ? ''
+    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  const storedHomeAssistantMcpUrl = decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''));
+  const homeAssistantMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpUrl || process.env.HOME_ASSISTANT_WIDGET_MCP_URL || '').trim();
+  const storedHomeAssistantMcpToken = decrypt(String(widgetSettings.homeAssistantMcpTokenEncrypted || ''));
+  const homeAssistantMcpToken = widgetSettings.homeAssistantMcpTokenDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpToken || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN || '').trim();
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  res.json({
+    catalog: publicWidgetCatalog(enabled),
+    enabled,
+    presentation: {
+      type: WIDGET_PRESENTATION_TYPE,
+      version: WIDGET_PRESENTATION_VERSION,
+      shadowEnabled: resolveWidgetPresentationShadowEnabled(
+        process.env.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED
+      ),
+      clockEnabled: resolveClockCoordinatorEnabled(
+        process.env.FROST_CLOCK_COORDINATOR_ENABLED
+      ),
+      weatherEnabled: resolveWeatherCoordinatorEnabled(
+        process.env.FROST_WEATHER_COORDINATOR_ENABLED
+      ),
+      homeAssistantEnabled: resolveHomeAssistantCoordinatorEnabled(
+        process.env.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED
+      ),
+      browserTasksEnabled: resolveBrowserTasksCoordinatorEnabled(
+        process.env.FROST_BROWSER_TASKS_COORDINATOR_ENABLED
+      ),
+      aiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled(
+        process.env.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED
+      ),
+      systemSecurityEnabled: resolveSystemSecurityCoordinatorEnabled(
+        process.env.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED
+      ),
+      routingFlowEnabled: resolveRoutingFlowCoordinatorEnabled(
+        process.env.FROST_ROUTING_FLOW_COORDINATOR_ENABLED
+      ),
+      agentTasksEnabled: resolveAgentTasksCoordinatorEnabled(
+        process.env.FROST_AGENT_TASKS_COORDINATOR_ENABLED
+      ),
+      curatorGalaxyEnabled: resolveCuratorGalaxyCoordinatorEnabled(
+        process.env.FROST_CURATOR_GALAXY_COORDINATOR_ENABLED
+      ),
+      infrastructureEnabled: resolveInfrastructureCoordinatorEnabled(
+        process.env.FROST_INFRASTRUCTURE_COORDINATOR_ENABLED
+      ),
+      serviceEnabled: resolveServiceCoordinatorEnabled(
+        process.env.FROST_SERVICE_COORDINATOR_ENABLED
+      ),
+      siteEnabled: resolveSiteCoordinatorEnabled(
+        process.env.FROST_SITE_COORDINATOR_ENABLED
+      ),
+      pulseEnabled: resolvePulseCoordinatorEnabled(
+        process.env.FROST_PULSE_COORDINATOR_ENABLED
+      ),
+      activityEnabled: resolveActivityCoordinatorEnabled(
+        process.env.FROST_ACTIVITY_COORDINATOR_ENABLED
+      ),
+      sectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled(
+        process.env.FROST_SECTION_METRICS_COORDINATOR_ENABLED
+      ),
+      githubEnabled: resolveGithubCoordinatorEnabled(
+        process.env.FROST_GITHUB_COORDINATOR_ENABLED
+      ),
+      agentNexusEnabled: resolveAgentNexusCoordinatorEnabled(
+        process.env.FROST_AGENT_NEXUS_COORDINATOR_ENABLED
+      ),
+      agentHubEnabled: resolveAgentHubCoordinatorEnabled(
+        process.env.FROST_AGENT_HUB_COORDINATOR_ENABLED
+      ),
+      agentAtlasEnabled: resolveAgentAtlasCoordinatorEnabled(
+        process.env.FROST_AGENT_ATLAS_COORDINATOR_ENABLED
+      ),
+      agentSentinelEnabled: resolveAgentSentinelCoordinatorEnabled(
+        process.env.FROST_AGENT_SENTINEL_COORDINATOR_ENABLED
+      ),
+      agentForgeEnabled: resolveAgentForgeCoordinatorEnabled(
+        process.env.FROST_AGENT_FORGE_COORDINATOR_ENABLED
+      ),
+      agentKeeperEnabled: resolveAgentKeeperCoordinatorEnabled(
+        process.env.FROST_AGENT_KEEPER_COORDINATOR_ENABLED
+      ),
+      agentCuratorEnabled: resolveAgentCuratorCoordinatorEnabled(
+        process.env.FROST_AGENT_CURATOR_COORDINATOR_ENABLED
+      ),
+      agentGridEnabled: resolveAgentGridCoordinatorEnabled(
+        process.env.FROST_AGENT_GRID_COORDINATOR_ENABLED
+      ),
+      agentHearthEnabled: resolveAgentHearthCoordinatorEnabled(
+        process.env.FROST_AGENT_HEARTH_COORDINATOR_ENABLED
+      ),
+      agentAureusEnabled: resolveAgentAureusCoordinatorEnabled(
+        process.env.FROST_AGENT_AUREUS_COORDINATOR_ENABLED
+      ),
+      agentPulseEnabled: resolveAgentPulseCoordinatorEnabled(
+        process.env.FROST_AGENT_PULSE_COORDINATOR_ENABLED
+      ),
+      agentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled(
+        process.env.FROST_AGENT_ENVOY_COORDINATOR_ENABLED
+      ),
+    },
+    lifecycleProjection: {
+      agentFabricEnabled: resolveOpenclawLifecycleEnabled(
+        process.env.FROST_OPENCLAW_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      browserWorkerEnabled: resolveBrowserLifecycleEnabled(
+        process.env.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      homeAssistantEnabled: resolveHomeAssistantLifecycleEnabled(
+        process.env.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED
+      ),
+    },
+    settings: {
+      homeAssistantUrl: normalizeWidgetHttpUrl(
+        widgetSettings.homeAssistantUrl
+      ),
+      homeAssistantMcpUrl: '',
+      homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
+      homeAssistantMcpToken: '',
+      homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
+      githubRepository: String(
+        widgetSettings.githubRepository
+          || process.env.GITHUB_WIDGET_REPOSITORY
+          || 'snfx-johaver/snfx-online'
+      ).trim(),
+      githubToken: githubToken
+        ? `••••••••${githubToken.slice(-4)}`
+        : '',
+      githubTokenConfigured: Boolean(githubToken),
+      weatherLocation: weather.location,
+      weatherLatitude: weather.latitude,
+      weatherLongitude: weather.longitude,
+      weatherTimezone: weather.timezone,
+      weatherRefreshMinutes: weather.refreshMinutes,
+    },
+  });
+});
+
+app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
+  if (!req.body || !Array.isArray(req.body.enabled)) {
+    return res.status(400).json({ error: 'enabled must be an array of widget ids' });
+  }
+  const knownWidgetIds = new Set(WIDGET_CATALOG.map((item) => item.id));
+  const unknown = req.body.enabled
+    .map((value) => String(value || '').trim())
+    .filter((id) => id && !knownWidgetIds.has(id));
+  if (unknown.length) {
+    return res.status(400).json({ error: `Unknown widget id: ${unknown[0]}` });
+  }
+  const normalized = normalizeSettingsStore(readJSON('settings.json'));
+  const enabled = normalizeWidgetIds(req.body.enabled);
+  const currentWidgetSettings = normalized.settings.frostWidgets || {};
+  const rawHomeAssistantUrl = Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantUrl')
+    ? String(req.body.homeAssistantUrl || '').trim()
+    : String(currentWidgetSettings.homeAssistantUrl || '').trim();
+  const homeAssistantUrl = normalizeWidgetHttpUrl(rawHomeAssistantUrl);
+  if (rawHomeAssistantUrl && !homeAssistantUrl) {
+    return res.status(400).json({ error: 'Home Assistant URL must be an HTTP or HTTPS URL without embedded credentials' });
+  }
+  const storedHomeAssistantMcpUrl = decrypt(String(currentWidgetSettings.homeAssistantMcpUrlEncrypted || ''));
+  let homeAssistantMcpUrl = currentWidgetSettings.homeAssistantMcpDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpUrl || process.env.HOME_ASSISTANT_WIDGET_MCP_URL || '').trim();
+  let homeAssistantMcpDisabled = currentWidgetSettings.homeAssistantMcpDisabled === true;
+  if (req.body.clearHomeAssistantMcpUrl === true) {
+    homeAssistantMcpUrl = '';
+    homeAssistantMcpDisabled = true;
+  } else if (Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantMcpUrl')) {
+    const submittedUrl = String(req.body.homeAssistantMcpUrl || '').trim();
+    if (submittedUrl && !submittedUrl.startsWith('••')) {
+      const normalizedUrl = normalizeWidgetHttpUrl(submittedUrl);
+      if (!normalizedUrl) {
+        return res.status(400).json({ error: 'Home Assistant MCP URL must be an HTTP or HTTPS URL' });
+      }
+      homeAssistantMcpUrl = normalizedUrl;
+      homeAssistantMcpDisabled = false;
+    }
+  }
+  const storedHomeAssistantMcpToken = decrypt(String(currentWidgetSettings.homeAssistantMcpTokenEncrypted || ''));
+  let homeAssistantMcpToken = currentWidgetSettings.homeAssistantMcpTokenDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpToken || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN || '').trim();
+  let homeAssistantMcpTokenDisabled = currentWidgetSettings.homeAssistantMcpTokenDisabled === true;
+  if (req.body.clearHomeAssistantMcpToken === true) {
+    homeAssistantMcpToken = '';
+    homeAssistantMcpTokenDisabled = true;
+  } else if (Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantMcpToken')) {
+    const submittedToken = String(req.body.homeAssistantMcpToken || '').trim();
+    if (submittedToken && !submittedToken.startsWith('••')) {
+      if (submittedToken.length > 4096 || !/^[A-Za-z0-9._~-]+$/.test(submittedToken)) {
+        return res.status(400).json({ error: 'Home Assistant MCP token format is not recognized' });
+      }
+      homeAssistantMcpToken = submittedToken;
+      homeAssistantMcpTokenDisabled = false;
+    }
+  }
+  const rawGithubRepository = Object.prototype.hasOwnProperty.call(req.body, 'githubRepository')
+    ? String(req.body.githubRepository || '').trim()
+    : String(currentWidgetSettings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim();
+  const githubRepository = rawGithubRepository || 'snfx-johaver/snfx-online';
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
+    return res.status(400).json({ error: 'GitHub repository must use the owner/repository format' });
+  }
+  const storedGithubToken = decrypt(String(currentWidgetSettings.githubTokenEncrypted || ''));
+  let githubToken = currentWidgetSettings.githubTokenDisabled === true
+    ? ''
+    : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  let githubTokenDisabled = currentWidgetSettings.githubTokenDisabled === true;
+  if (req.body.clearGithubToken === true) {
+    githubToken = '';
+    githubTokenDisabled = true;
+  } else if (Object.prototype.hasOwnProperty.call(req.body, 'githubToken')) {
+    const submittedToken = String(req.body.githubToken || '').trim().slice(0, 500);
+    if (submittedToken && !submittedToken.startsWith('••')) {
+      if (!/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(submittedToken)) {
+        return res.status(400).json({ error: 'GitHub token format is not recognized' });
+      }
+      githubToken = submittedToken;
+      githubTokenDisabled = false;
+    }
+  }
+  let integrations;
+  try {
+    const weatherUpdate = { weatherEnabled: enabled.includes('weather') };
+    for (const key of [
+      'weatherLocation',
+      'weatherLatitude',
+      'weatherLongitude',
+      'weatherTimezone',
+      'weatherRefreshMinutes',
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(req.body, key)) {
+        weatherUpdate[key] = req.body[key];
+      }
+    }
+    integrations = applyWeatherUpdate(normalized.settings.integrations || {}, weatherUpdate);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  normalized.settings.frostWidgets = {
+    ...currentWidgetSettings,
+    enabled,
+    homeAssistantUrl,
+    homeAssistantMcpUrlEncrypted: homeAssistantMcpUrl ? encrypt(homeAssistantMcpUrl) : '',
+    homeAssistantMcpDisabled,
+    homeAssistantMcpTokenEncrypted: homeAssistantMcpToken ? encrypt(homeAssistantMcpToken) : '',
+    homeAssistantMcpTokenDisabled,
+    githubRepository,
+    githubTokenEncrypted: githubToken ? encrypt(githubToken) : '',
+    githubTokenDisabled,
+  };
+  delete normalized.settings.frostWidgets.githubToken;
+  delete normalized.settings.frostWidgets.homeAssistantMcpUrl;
+  delete normalized.settings.frostWidgets.homeAssistantMcpToken;
+  normalized.settings.integrations = integrations;
+  clearMcpCatalogueCache();
+  writeJSON('settings.json', normalized.settings);
+  dal.audit.log(req.session.username, 'frost.widgets.updated', {
+    enabled,
+    githubRepository,
+    githubTokenConfigured: Boolean(githubToken),
+    homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
+    homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
+  }, req.ip);
+  res.json({
+    success: true,
+    enabled,
+    githubTokenConfigured: Boolean(githubToken),
+    homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
+    homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
+  });
+});
+
+function homeAssistantWidgetSnapshot() {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const widgetSettings = settings.frostWidgets || {};
+  const directMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
+    ? ''
+    : String(
+      decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''))
+        || process.env.HOME_ASSISTANT_WIDGET_MCP_URL
+        || ''
+    ).trim();
+  const directMcpToken = widgetSettings.homeAssistantMcpTokenDisabled === true
+    ? ''
+    : String(
+      decrypt(String(widgetSettings.homeAssistantMcpTokenEncrypted || ''))
+        || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN
+        || ''
+    ).trim();
+  return loadHomeAssistantSnapshot({
+    servers: directMcpUrl
+      ? [{ id: 'home-assistant-widget', name: 'Home Assistant widget', url: directMcpUrl, enabled: true }]
+      : resolveMcpServers(settings.integrations || {}),
+    listTools: listMcpToolsCached,
+    callTool: callMcpTool,
+    mcpToken: directMcpToken,
+    homeUrl: widgetSettings.homeAssistantUrl
+      || (settings.integrations || {}).homeAssistantUrl
+      || process.env.HOME_ASSISTANT_URL || '',
+    onError: message => logger.warn('app', message),
+  });
+}
+
+app.get('/api/frost/widgets/home-assistant', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json(await homeAssistantWidgetSnapshot());
+  } catch (error) {
+    logger.warn('app', 'Home Assistant widget refresh failed');
+    res.status(503).json({ error: 'Home Assistant widget data is unavailable' });
+  }
+});
+
+app.get('/api/frost/widgets/market', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const symbols = String(req.query.symbols || 'MSFT').split(',');
+    res.json(await marketSnapshot(symbols));
+  } catch (error) {
+    logger.warn('app', 'Market widget refresh failed', { message: error.message }, req.ip);
+    res.status(503).json({ error: 'Market widget data is unavailable' });
+  }
+});
+
+app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
+  try {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = settings.integrations || {};
+    const payload = await buildWidgetData({
+      dataDir: DATA_DIR,
+      env: process.env,
+      github: {
+        repository: settings.frostWidgets && settings.frostWidgets.githubRepository,
+        token: settings.frostWidgets && settings.frostWidgets.githubTokenDisabled === true
+          ? ''
+          : decrypt(String(
+            settings.frostWidgets && settings.frostWidgets.githubTokenEncrypted || ''
+          )) || process.env.GITHUB_WIDGET_TOKEN,
+      },
+      username: req.session.username,
+      dal,
+      homeAssistant: {
+        servers: resolveMcpServers(integrations),
+        listTools: listMcpToolsCached,
+        callTool: callMcpTool,
+        homeUrl: settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
+          || integrations.homeAssistantUrl
+          || process.env.HOME_ASSISTANT_URL
+          || '',
+      },
+    });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    res.json(payload);
+  } catch (err) {
+    logger.error('app', 'Frost widget data failed', { message: err.message }, req.ip);
+    res.status(503).json({ error: 'Widget data is temporarily unavailable' });
+  }
+});
+
+function sendBrowserTaskResult(res, result) {
+  if (!result.ok) return res.status(result.status || 503).json({ error: result.error });
+  return res.status(result.status || 200).json(result.value);
+}
+
+function browserTaskOwner(req) {
+  return String(req.session && req.session.username || '');
+}
+
+// Browser tasks are deliberately separate from /api/ai/chat. Creating one
+// does not read or mutate the selected chat provider, model or MCP toggle; the
+// worker uses its own bounded local planner and can therefore never make a
+// LOCAL/OpenClaw switch appear to succeed while silently routing elsewhere.
+app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  if (!isBrowserWorkerCutoverEnabled()) {
+    return res.status(409).json({
+      error: 'Browser worker cutover is disabled',
+      reason: 'cutover_disabled',
+    });
+  }
+  const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
+  if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
+  const owner = browserTaskOwner(req);
+  const active = activeBrowserTasks.get(owner);
+  if (active) {
+    const existing = await browserTasks.get(owner, active.id);
+    const status = existing.ok && existing.value && existing.value.status;
+    if (status && !['completed', 'failed', 'stopped'].includes(status)) {
+      active.lastSeenAt = Date.now();
+      return res.status(409).json({ error: 'A browser task is already active', task: existing.value });
+    }
+    activeBrowserTasks.delete(owner);
+  }
+  const result = await browserTasks.create(owner, prompt);
+  if (result.ok) {
+    activeBrowserTasks.set(owner, { id: result.value.id, lastSeenAt: Date.now() });
+    dal.audit.log(owner, 'frost.browser.created', { taskId: result.value.id }, req.ip);
+  }
+  return sendBrowserTaskResult(res, result);
+});
+
+app.get('/api/frost/browser/tasks/:id', requireAuth, async (req, res) => {
+  const owner = browserTaskOwner(req);
+  const result = await browserTasks.get(owner, req.params.id);
+  if (result.ok) {
+    const active = activeBrowserTasks.get(owner);
+    if (active && active.id === req.params.id) {
+      active.lastSeenAt = Date.now();
+      if (['completed', 'failed', 'stopped'].includes(result.value.status)) {
+        activeBrowserTasks.delete(owner);
+      }
+    }
+  }
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/approval', requireAuth, verifyCsrf, async (req, res) => {
+  const result = await browserTasks.approve(browserTaskOwner(req), req.params.id, {
+    approvalId: String(req.body && req.body.approvalId || ''),
+    approved: req.body && req.body.approved === true,
+  });
+  if (result.ok) {
+    dal.audit.log(browserTaskOwner(req), 'frost.browser.approval', {
+      taskId: req.params.id,
+      approved: req.body && req.body.approved === true,
+    }, req.ip);
+  }
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/pause', requireAuth, verifyCsrf, async (req, res) => {
+  const result = await browserTasks.pause(browserTaskOwner(req), req.params.id, req.body && req.body.paused !== false);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/takeover', requireAuth, verifyCsrf, async (req, res) => {
+  const result = await browserTasks.takeover(browserTaskOwner(req), req.params.id, req.body && req.body.active !== false);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/manual', requireAuth, verifyCsrf, async (req, res) => {
+  const action = req.body && typeof req.body === 'object' ? req.body : {};
+  const result = await browserTasks.manual(browserTaskOwner(req), req.params.id, action);
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/follow-up', requireAuth, verifyCsrf, async (req, res) => {
+  const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
+  if (!prompt) return res.status(400).json({ error: 'A browser follow-up is required' });
+  const result = await browserTasks.followUp(browserTaskOwner(req), req.params.id, prompt);
+  if (result.ok) {
+    dal.audit.log(browserTaskOwner(req), 'frost.browser.follow-up', {
+      taskId: req.params.id,
+    }, req.ip);
+  }
+  return sendBrowserTaskResult(res, result);
+});
+
+app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (req, res) => {
+  const owner = browserTaskOwner(req);
+  const result = await browserTasks.stop(owner, req.params.id);
+  const active = activeBrowserTasks.get(owner);
+  if (active && active.id === req.params.id) activeBrowserTasks.delete(owner);
+  if (result.ok) dal.audit.log(owner, 'frost.browser.stopped', { taskId: req.params.id }, req.ip);
+  return sendBrowserTaskResult(res, result);
+});
+
 // ---- ARCHITECTURE PAGE ----
 //
 // Three routes, all requireAuth, and the auth is not negotiable on any of them.
@@ -1386,8 +2583,70 @@ function architectureHeaders(res) {
 }
 
 app.get('/api/architecture/topology', requireAuth, (req, res) => {
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  const endpoints = architecture.getEndpoints();
+  const endpointEvidence = architecture.describeEndpoints();
+  const gateway = getGatewayEnv();
+  const origin = architectureTopology.endpointOrigin;
+  const provider = (id, model) => ({
+    configured: isChatProviderUsable(id, int),
+    model,
+    websiteMcp: isMcpEnabledFor(id, int),
+  });
   architectureHeaders(res);
-  res.json(architectureTopology.getTopology());
+  res.json(architectureTopology.getTopology({
+    appVersion: pkg.version,
+    nodeVersion: process.version,
+    configuration: {
+      checkedAt: Date.now(),
+      source: 'Effective SNFX getters (stored settings, environment and application defaults)',
+      providers: {
+        local: provider('local', int.localaiChatModel || 'qwen3:8b'),
+        openai: provider('openai', int.openaiModel || 'gpt-4o'),
+        anthropic: provider('anthropic', int.anthropicModel || 'claude-sonnet-4-20250514'),
+        hermes: provider('hermes', 'hermes-agent'),
+        openclaw: provider('openclaw', null),
+      },
+      origins: {
+        ollama: origin(endpoints.ollamaUrl),
+        search: origin(endpoints.searxngUrl),
+        whisper: origin(endpoints.sttUrl),
+        xtts: origin(endpoints.xttsUrl),
+        loki: origin(endpoints.lokiUrl),
+        grafana: origin(endpoints.grafanaUrl),
+        alloy: origin(endpoints.alloyUrl),
+        gateway: origin(gateway.OPENCLAW_GATEWAY_URL),
+        'hermes-api': origin(gateway.HERMES_BASE_URL),
+        plex: origin(plex.plexStatus().baseUrl),
+        seerr: origin(curatorServices.resolveServiceConfig('seerr', int).url),
+        radarr: origin(curatorServices.resolveServiceConfig('radarr', int).url),
+        sonarr: origin(curatorServices.resolveServiceConfig('sonarr', int).url),
+        homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
+      },
+      endpointSources: {
+        ollama: endpointEvidence.ollamaUrl.source,
+        search: endpointEvidence.searxngUrl.source,
+        whisper: endpointEvidence.sttUrl.source,
+        xtts: endpointEvidence.xttsUrl.source,
+        loki: endpointEvidence.lokiUrl.source,
+        grafana: endpointEvidence.grafanaUrl.source,
+        alloy: endpointEvidence.alloyUrl.source,
+        hub: endpointEvidence.mcpHub.source,
+      },
+      mcp: resolveMcpServers(int).map(server => ({
+        name: server.name,
+        enabled: server.enabled === true,
+        origin: origin(server.url),
+      })),
+      hubCandidates: (endpoints.hubOrigins || []).map(origin).filter(Boolean),
+      voice: { enabled: getFrostEnabled(), chat: getVoiceChatRoute(), stt: getSttRoute(), tts: getTtsRoute() },
+      rag: {
+        enabled: loadSocialSettings().embeddings?.enabled === true,
+        source: 'blog posts only; visibility before ranking; bounded citations',
+      },
+    },
+  }));
 });
 
 app.get('/api/architecture/status', requireAuth, async (req, res) => {
@@ -1412,6 +2671,7 @@ app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, 
   try {
     const updated = await dal.frost.setVisibility(frostSlug(req.params.slug), visibility);
     if (!updated) return res.status(404).json({ error: 'Board not found' });
+    await syncFrostBoardEmbedding(updated.slug);
     dal.audit.log(req.session.username, 'frost.board.visibility', { slug: updated.slug, visibility }, req.ip);
     res.json({ success: true, ...updated });
   } catch (err) {
@@ -1422,8 +2682,16 @@ app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, 
 app.delete('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {
   try {
     const slug = frostSlug(req.params.slug);
+    const board = await dal.frost.getBoard(slug);
     const removed = await dal.frost.deleteBoard(slug);
     if (!removed) return res.status(404).json({ error: 'Board not found' });
+    if (board) {
+      await siteEmbeddings.deleteEmbeddings(
+        siteEmbeddings.SOURCE_FROST_BOARD,
+        board.id,
+        getSiteRagConfig()
+      );
+    }
     dal.audit.log(req.session.username, 'frost.board.delete', { slug }, req.ip);
     res.json({ success: true, slug });
   } catch (err) {
@@ -1575,15 +2843,17 @@ app.delete('/api/admin/shortlinks/:id', requireAuth, verifyCsrf, async (req, res
 // LAN. Everything below is behind requireAuth, and every write is behind
 // verifyCsrf as well.
 //
-// NOT PORTED, deliberately: the original's "Run now" button and its busy
-// indicator. Both drove Kometa through the Docker socket, and a bind-mounted
-// Docker socket is root on the host. That was a defensible trade for a LAN-only
-// box and is not one for an internet-facing site, so there is no run trigger,
-// no status endpoint and no Docker dependency here. Kometa applies changes on
-// its own schedule (KOMETA_TIME=05:00) and the UI says so, so the absent button
-// reads as a design decision rather than a broken feature.
+// Run requests are file-backed records containing one of two fixed kinds. A
+// separate runner owns the Docker socket and maps those kinds to fixed argv;
+// this web process never receives the socket or browser-supplied commands.
 const kometaPeople = require('./lib/kometaPeople');
 const kometaLog = require('./lib/kometaLog');
+const kometaDefinitions = require('./lib/kometaDefinitions');
+const kometaConfig = require('./lib/kometaConfig');
+const kometaSeparators = require('./lib/kometaSeparators');
+const kometaDefinitionsEditor = require('./lib/kometaDefinitionsEditor');
+const kometaJobs = require('./lib/kometaJobs');
+const curatorManager = require('./lib/curatorManager');
 const plex = require('./lib/plex');
 const readline = require('readline');
 
@@ -1594,18 +2864,45 @@ const readline = require('readline');
 const KOMETA_PEOPLE_FILE = process.env.KOMETA_PEOPLE_FILE
   || '/app/kometa/workit/MovieDefaultCollection-People.yml';
 const KOMETA_LOGS_DIR = process.env.KOMETA_LOGS_DIR || '/app/kometa/logs';
+const KOMETA_WORKIT_DIR = process.env.KOMETA_WORKIT_DIR || path.dirname(KOMETA_PEOPLE_FILE);
+const KOMETA_CONFIG_FILE = process.env.KOMETA_CONFIG_FILE || '/app/kometa/config.yml';
+const KOMETA_SEPARATOR_DIR = process.env.KOMETA_SEPARATOR_DIR || '/app/kometa/separator-posters';
+const KOMETA_JOB_DIR = process.env.KOMETA_JOB_DIR || '/app/data/kometa-runner';
+const KOMETA_SCHEDULE_LABEL = String(process.env.KOMETA_SCHEDULE_LABEL || '').trim() || null;
 // --- Deliberate change from the original, which wrote backups next to the
 // source file. The container is granted write access to the single YAML file
 // and NOT to its parent directory, so a sibling backup would fail at exactly
 // the moment it is needed. Backups therefore go into the app's own data
 // directory, which it already owns. ---
 const KOMETA_BACKUP_DIR = process.env.KOMETA_BACKUP_DIR || '/app/data/kometa-backups';
+const KOMETA_SEPARATOR_HISTORY_DIR = path.join(KOMETA_BACKUP_DIR, 'separator-posters');
+const KOMETA_DEFINITION_HISTORY_DIR = path.join(KOMETA_BACKUP_DIR, 'definitions');
 const KOMETA_BACKUP_KEEP = 10;
+
+function curatorManagerError(res, err, fallback) {
+  const status = err.code === 'CURATOR_UNCONFIGURED' ? 503
+    : err.code === 'CURATOR_CONFIRMATION_REQUIRED' || err.code === 'KOMETA_JOB_CONFIRMATION' ? 428
+      : err.code === 'CURATOR_INVALID_INPUT' || err.code === 'KOMETA_JOB_INVALID' ? 400
+        : err.code === 'CURATOR_STALE_OPTION' || err.code === 'KOMETA_JOB_CONFLICT' ? 409
+          : err.code === 'KOMETA_DEFINITION_STALE' ? 409
+            : err.code === 'KOMETA_DEFINITION_EXPECTED_SHA' ? 428
+              : err.code === 'KOMETA_DEFINITION_UNKNOWN' ? 404
+                : err.code === 'KOMETA_DEFINITION_INVALID' ||
+                  err.code === 'KOMETA_DEFINITION_ROOT' ? 422
+                  : err.code === 'KOMETA_DEFINITION_TOO_LARGE' ? 413
+                    : err.code === 'ENOENT' ? 404
+                      : 502;
+  res.status(status).json({
+    error: status >= 500 ? fallback : err.message,
+    ...(err.actualSha256 ? { actualSha256: err.actualSha256 } : {}),
+  });
+}
 
 function kometaBackupStamp(date = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
+  const ms = String(date.getMilliseconds()).padStart(3, '0');
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-` +
-    `${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
+    `${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}-${ms}`;
 }
 
 // Copy the current file aside, then prune to the newest KOMETA_BACKUP_KEEP.
@@ -1615,7 +2912,7 @@ async function kometaBackup(sourceText) {
   await mkdir(KOMETA_BACKUP_DIR, { recursive: true });
   const base = path.basename(KOMETA_PEOPLE_FILE);
   const target = path.join(KOMETA_BACKUP_DIR, `${base}.${kometaBackupStamp()}.bak`);
-  await writeFile(target, sourceText, 'utf8');
+  await kometaDefinitionsEditor.atomicWrite(target, sourceText);
 
   const prefix = `${base}.`;
   const entries = (await fs.promises.readdir(KOMETA_BACKUP_DIR))
@@ -1633,7 +2930,11 @@ app.get('/api/kometa/people', requireAuth, async (req, res) => {
   res.set('Vary', 'Cookie');
   try {
     const text = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
-    res.json({ configured: true, ...kometaPeople.readPeople(text) });
+    res.json({
+      configured: true,
+      sha256: kometaDefinitionsEditor.sha256(text),
+      ...kometaPeople.readPeople(text),
+    });
   } catch (err) {
     if (err.code === 'ENOENT') {
       return res.json({ configured: false, actors: [], directors: [], path: KOMETA_PEOPLE_FILE });
@@ -1669,37 +2970,207 @@ app.put('/api/kometa/people', requireAuth, verifyCsrf, async (req, res) => {
   }
 
   try {
-    const original = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
-    const { text, written, skipped } = kometaPeople.setPeople(original, payload);
-    const backup = await kometaBackup(original);
-    await writeFile(KOMETA_PEOPLE_FILE, text, 'utf8');
+    const result = await kometaDefinitionsEditor.withFileLock(KOMETA_PEOPLE_FILE, async () => {
+      const original = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
+      const currentSha256 = kometaDefinitionsEditor.sha256(original);
+      const expectedSha256 = String(body.expectedSha256 || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
+        const error = new Error('A valid expected SHA-256 is required');
+        error.status = 428;
+        throw error;
+      }
+      if (expectedSha256 !== currentSha256) {
+        const error = new Error('People definition changed on disk; reload before saving');
+        error.status = 409;
+        error.actualSha256 = currentSha256;
+        throw error;
+      }
+      const { text, written, skipped } = kometaPeople.setPeople(original, payload);
+      const backup = await kometaBackup(original);
+      await kometaDefinitionsEditor.atomicWrite(KOMETA_PEOPLE_FILE, text);
+      return { backup, sha256: kometaDefinitionsEditor.sha256(text), written, skipped };
+    });
 
     dal.audit.log(req.session.username, 'kometa.people.write', {
-      actors: written.actors ? written.actors.length : null,
-      directors: written.directors ? written.directors.length : null,
-      skipped,
+      actors: result.written.actors ? result.written.actors.length : null,
+      directors: result.written.directors ? result.written.directors.length : null,
+      skipped: result.skipped,
     }, req.ip);
 
     res.json({
       success: true,
-      backup,
+      backup: result.backup,
+      sha256: result.sha256,
       counts: {
-        actors: written.actors ? written.actors.length : null,
-        directors: written.directors ? written.directors.length : null,
+        actors: result.written.actors ? result.written.actors.length : null,
+        directors: result.written.directors ? result.written.directors.length : null,
       },
       // Non-empty when a collection or key was missing from the file, in which
       // case that block was left exactly as it was. Surfaced rather than
       // swallowed so a partial application is visible in the UI.
-      skipped,
+      skipped: result.skipped,
     });
   } catch (err) {
     if (err.code === 'ENOENT') {
       return res.status(503).json({ error: 'Kometa is not configured on this host', configured: false });
     }
+    if (err.status === 428 || err.status === 409) {
+      return res.status(err.status).json({
+        error: err.message,
+        ...(err.actualSha256 ? { actualSha256: err.actualSha256 } : {}),
+      });
+    }
     logger.error('app', 'Kometa people write failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to write the people file' });
   }
 });
+
+app.get('/api/kometa/people-metrics', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  const plexStatus = plex.plexStatus();
+  if (!plexStatus.configured) {
+    return res.status(503).json({
+      configured: false,
+      state: 'unconfigured',
+      missing: plexStatus.missing,
+      actors: {},
+      directors: {},
+    });
+  }
+  try {
+    const text = await readFile(KOMETA_PEOPLE_FILE, 'utf8');
+    const people = kometaPeople.readPeople(text);
+    const metrics = await plex.plexPeopleMetrics(people, undefined, {
+      force: req.query.refresh === '1',
+    });
+    res.json(metrics);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      return res.status(503).json({
+        configured: false,
+        state: 'unconfigured',
+        actors: {},
+        directors: {},
+        error: 'The Kometa people file is not available',
+      });
+    }
+    logger.error('app', 'Kometa people metrics failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      configured: true,
+      state: 'unavailable',
+      actors: {},
+      directors: {},
+      error: 'Plex person coverage is unavailable',
+    });
+  }
+});
+
+app.get('/api/kometa/separators', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json(await kometaSeparators.list(KOMETA_SEPARATOR_DIR));
+  } catch (err) {
+    logger.error('app', 'Kometa separator list failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      configured: true,
+      assets: [],
+      count: null,
+      error: 'Separator posters are unavailable',
+    });
+  }
+});
+
+app.get('/api/kometa/separators/:filename', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const filePath = await kometaSeparators.resolveExistingAsset(
+      KOMETA_SEPARATOR_DIR,
+      req.params.filename
+    );
+    const content = await readFile(filePath);
+    kometaSeparators.inspectPng(content);
+    res.type('png').send(content);
+  } catch (err) {
+    if (
+      err.code === 'ENOENT' ||
+      err.code === 'ENOTDIR' ||
+      err.code === 'KOMETA_SEPARATOR_UNKNOWN' ||
+      err.code === 'KOMETA_SEPARATOR_ESCAPE'
+    ) {
+      return res.status(404).json({ error: 'Unknown separator poster' });
+    }
+    logger.error('app', 'Kometa separator preview failed', { message: err.message }, req.ip);
+    res.status(422).json({ error: 'Separator poster is not a valid PNG' });
+  }
+});
+
+app.put(
+  '/api/kometa/separators/:filename',
+  requireAuth,
+  verifyCsrf,
+  express.raw({ type: 'image/png', limit: kometaSeparators.MAX_BYTES }),
+  async (req, res) => {
+    if (String(req.get('content-type') || '').split(';', 1)[0].toLowerCase() !== 'image/png') {
+      return res.status(415).json({ error: 'Separator posters must be uploaded as image/png' });
+    }
+    const expectedSha256 = String(req.get('if-match') || '').replace(/^"|"$/g, '').toLowerCase();
+    try {
+      const result = await kometaSeparators.replace(
+        KOMETA_SEPARATOR_DIR,
+        KOMETA_SEPARATOR_HISTORY_DIR,
+        req.params.filename,
+        req.body,
+        expectedSha256
+      );
+      dal.audit.log(req.session.username, 'kometa.separator.replace', {
+        filename: result.filename,
+        previousSha256: result.previousSha256,
+        sha256: result.sha256,
+        width: result.width,
+        height: result.height,
+        snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+      }, req.ip);
+      res.json({
+        success: true,
+        filename: result.filename,
+        size: result.size,
+        width: result.width,
+        height: result.height,
+        sha256: result.sha256,
+        snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+      });
+    } catch (err) {
+      if (err.code === 'KOMETA_SEPARATOR_STALE') {
+        return res.status(409).json({
+          error: err.message,
+          actualSha256: err.actualSha256,
+        });
+      }
+      if (
+        err.code === 'ENOENT' ||
+        err.code === 'ENOTDIR' ||
+        err.code === 'KOMETA_SEPARATOR_UNKNOWN' ||
+        err.code === 'KOMETA_SEPARATOR_ESCAPE'
+      ) {
+        return res.status(404).json({ error: 'Unknown separator poster' });
+      }
+      if (err.code === 'KOMETA_SEPARATOR_EXPECTED_SHA') {
+        return res.status(428).json({ error: err.message });
+      }
+      if (err.code === 'KOMETA_PNG_TOO_LARGE') {
+        return res.status(413).json({ error: err.message });
+      }
+      if (err.code === 'KOMETA_PNG_INVALID' || err.code === 'KOMETA_PNG_DIMENSIONS') {
+        return res.status(422).json({ error: err.message });
+      }
+      logger.error('app', 'Kometa separator replacement failed', { message: err.message }, req.ip);
+      res.status(500).json({ error: 'Failed to replace separator poster' });
+    }
+  }
+);
 
 app.get('/api/kometa/logs', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -1883,7 +3354,554 @@ app.get('/api/kometa/plex/status', requireAuth, (req, res) => {
     configured: status.configured,
     missing: status.missing,
     maxItems: plex.MAX_ITEMS_PER_COLLECTION,
+    maxLibraryItems: plex.MAX_ITEMS_PER_LIBRARY,
   });
+});
+
+app.get('/api/kometa/plex/collection-index', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const result = await plex.plexCollections();
+    res.json({
+      configured: true,
+      state: result.partial ? 'degraded' : 'available',
+      collections: result.collections,
+      count: result.collections.length,
+      partial: result.partial,
+      unreadableSections: result.unreadable.map((section) => section.title || section.key),
+    });
+  } catch (err) {
+    if (err.code === 'PLEX_UNCONFIGURED') {
+      return res.status(503).json({
+        configured: false,
+        state: 'unconfigured',
+        collections: [],
+        count: null,
+        missing: err.missing,
+      });
+    }
+    logger.error('app', 'Plex collection index failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      configured: true,
+      state: 'unavailable',
+      collections: [],
+      count: null,
+      error: 'Plex collection inventory is unavailable',
+    });
+  }
+});
+
+async function curatorKometaStatus() {
+    let entries;
+    let logsAvailable = true;
+    try {
+      entries = [];
+      for (const candidate of (await fs.promises.readdir(KOMETA_LOGS_DIR)).filter(kometaLog.isValidLogName)) {
+        try {
+          const st = await fs.promises.stat(path.join(KOMETA_LOGS_DIR, candidate));
+          if (st.isFile()) entries.push({ name: candidate, mtime: st.mtimeMs });
+        } catch {}
+      }
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+        entries = [];
+        logsAvailable = false;
+      } else {
+        throw err;
+      }
+    }
+
+    entries.sort((a, b) => b.mtime - a.mtime);
+    let latestRun = null;
+    if (entries.length) {
+      const lines = (await readFile(path.join(KOMETA_LOGS_DIR, entries[0].name), 'utf8')).split(/\r?\n/);
+      const analyzed = kometaLog.analyze(lines);
+      latestRun = {
+        log: entries[0].name,
+        status: analyzed.stats.status,
+        lastActivity: analyzed.stats.lastActivity || null,
+        errors: analyzed.stats.errors,
+        warnings: analyzed.stats.warnings,
+        collections: analyzed.stats.collections,
+      };
+    }
+
+    const [definitions, config] = await Promise.all([
+      kometaDefinitions.inspectDefinitions(KOMETA_WORKIT_DIR),
+      kometaConfig.inspectConfig(KOMETA_CONFIG_FILE),
+    ]);
+
+    return {
+      configured: logsAvailable || definitions.available || config.available,
+      state: latestRun
+        ? 'available'
+        : (logsAvailable || definitions.available || config.available ? 'idle' : 'unconfigured'),
+      path: KOMETA_LOGS_DIR,
+      schedule: KOMETA_SCHEDULE_LABEL,
+      latestRun,
+      definitions,
+      config,
+    };
+  }
+
+app.get('/api/kometa/definitions', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const definitions = await kometaDefinitions.inspectDefinitions(KOMETA_WORKIT_DIR);
+    res.status(definitions.available ? 200 : 503).json(definitions);
+  } catch (err) {
+    logger.error('app', 'Kometa definition inspection failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      available: false,
+      count: null,
+      checked: 0,
+      valid: null,
+      invalid: null,
+      truncated: false,
+      files: [],
+      error: 'Kometa definitions are unavailable',
+    });
+  }
+});
+
+app.get('/api/kometa/config-summary', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const config = await kometaConfig.inspectConfig(KOMETA_CONFIG_FILE);
+    res.status(config.available ? 200 : 503).json(config);
+  } catch (err) {
+    logger.error('app', 'Kometa config inspection failed', { message: err.message }, req.ip);
+    res.status(503).json({
+      available: false,
+      error: 'Kometa config summary is unavailable',
+    });
+  }
+});
+
+app.get('/api/kometa/definitions/editor', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json({ definitions: await kometaDefinitionsEditor.list(KOMETA_WORKIT_DIR) });
+  } catch (err) {
+    logger.error('app', 'Kometa editor manifest failed', { message: err.message }, req.ip);
+    res.status(503).json({ error: 'Kometa definitions are unavailable' });
+  }
+});
+
+app.get('/api/kometa/definitions/editor/:id', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    res.json(await kometaDefinitionsEditor.read(KOMETA_WORKIT_DIR, req.params.id));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa definition could not be read');
+  }
+});
+
+app.post('/api/kometa/definitions/editor/:id/preview', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    res.json(await kometaDefinitionsEditor.preview(
+      KOMETA_WORKIT_DIR,
+      req.params.id,
+      String(req.body && req.body.content || '')
+    ));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa definition preview failed');
+  }
+});
+
+app.put('/api/kometa/definitions/editor/:id', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const result = await kometaDefinitionsEditor.save(
+      KOMETA_WORKIT_DIR,
+      KOMETA_DEFINITION_HISTORY_DIR,
+      req.params.id,
+      String(req.body && req.body.content || ''),
+      String(req.body && req.body.expectedSha256 || '').toLowerCase()
+    );
+    dal.audit.log(req.session.username, 'kometa.definition.write', {
+      id: result.id,
+      previousSha256: result.previousSha256,
+      sha256: result.sha256,
+      snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+      changed: result.changed,
+    }, req.ip);
+    res.json({
+      success: true,
+      id: result.id,
+      sha256: result.sha256,
+      changed: result.changed,
+      snapshot: path.relative(KOMETA_BACKUP_DIR, result.snapshot),
+    });
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa definition could not be saved');
+  }
+});
+
+app.get('/api/curator/tmdb/search', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const key = await curatorManager.readTmdbKey(KOMETA_CONFIG_FILE);
+    res.json({ results: await curatorManager.searchPeople(req.query.q, key) });
+  } catch (err) {
+    curatorManagerError(res, err, 'TMDb person search failed');
+  }
+});
+
+app.get('/api/curator/tmdb/person/:id/filmography', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Vary', 'Cookie');
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  const radarr = curatorManager.radarrConfig(integrations, process.env);
+  const seerr = curatorServices.resolveServiceConfig('seerr', integrations, process.env);
+  try {
+    const key = await curatorManager.readTmdbKey(KOMETA_CONFIG_FILE);
+    if (!key) {
+      const error = new Error('TMDb is not configured');
+      error.code = 'CURATOR_UNCONFIGURED';
+      throw error;
+    }
+    const [plexResult, radarrResult] = await Promise.allSettled([
+      plex.plexMovieLibraries(),
+      radarr.configured ? curatorManager.radarrRequest(radarr, '/movie') : Promise.reject(
+        Object.assign(new Error('Radarr is not configured'), { code: 'CURATOR_UNCONFIGURED' })
+      ),
+    ]);
+    const plexMovies = plexResult.status === 'fulfilled'
+      ? plexResult.value.libraries.flatMap((library) => library.items)
+      : null;
+    const radarrMovies = radarrResult.status === 'fulfilled' && Array.isArray(radarrResult.value)
+      ? radarrResult.value : null;
+    const result = await curatorManager.personFilmography(
+      req.params.id,
+      key,
+      plexMovies,
+      radarrMovies,
+      seerr
+    );
+    res.json({
+      ...result,
+      sources: {
+        plex: plexMovies ? 'available' : 'unavailable',
+        radarr: radarrMovies ? 'available' : (radarr.configured ? 'unavailable' : 'unconfigured'),
+        seerr: seerr.configured ? 'queried' : 'unconfigured',
+      },
+    });
+  } catch (err) {
+    curatorManagerError(res, err, 'TMDb filmography could not be compared');
+  }
+});
+
+app.get('/api/curator/radarr/options', requireAuth, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    res.json(await curatorManager.radarrOptions(
+      curatorManager.radarrConfig(integrations, process.env)
+    ));
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr options could not be read');
+  }
+});
+
+app.get('/api/curator/radarr/import-lists', requireAuth, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    res.json({ lists: await curatorManager.listRadarrImportLists(
+      curatorManager.radarrConfig(integrations, process.env)
+    ) });
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import lists could not be read');
+  }
+});
+
+app.post('/api/curator/radarr/import-lists', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.createRadarrPersonList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.create', {
+      id: result && result.id,
+      name: result && result.name,
+      personId: Number(req.body && req.body.personId),
+    }, req.ip);
+    res.status(201).json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be created');
+  }
+});
+
+app.put('/api/curator/radarr/import-lists/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.mutateRadarrImportList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.params.id,
+      'update',
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.update', {
+      id: result.id,
+      name: result.name,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be updated');
+  }
+});
+
+app.post('/api/curator/radarr/import-lists/:id/toggle', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.mutateRadarrImportList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.params.id,
+      'toggle',
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.toggle', {
+      id: result.id,
+      enabled: result.enabled,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be toggled');
+  }
+});
+
+app.delete('/api/curator/radarr/import-lists/:id', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.mutateRadarrImportList(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.params.id,
+      'delete',
+      req.body || {}
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.delete', {
+      id: result.id,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import list could not be deleted');
+  }
+});
+
+app.post('/api/curator/radarr/sync', requireAuth, verifyCsrf, async (req, res) => {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  try {
+    const result = await curatorManager.syncRadarr(
+      curatorManager.radarrConfig(integrations, process.env),
+      req.body && req.body.confirm
+    );
+    dal.audit.log(req.session.username, 'curator.radarr.import-list.sync', {
+      commandId: result && result.id,
+    }, req.ip);
+    res.json(result);
+  } catch (err) {
+    curatorManagerError(res, err, 'Radarr import-list sync could not be started');
+  }
+});
+
+app.get('/api/kometa/jobs', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  try {
+    res.json({ configured: true, jobs: await kometaJobs.list(KOMETA_JOB_DIR) });
+  } catch (err) {
+    logger.error('app', 'Kometa job list failed', { message: err.message }, req.ip);
+    res.status(503).json({ configured: false, jobs: [], error: 'Kometa runner state is unavailable' });
+  }
+});
+
+app.post('/api/kometa/jobs', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const job = await kometaJobs.create(
+      KOMETA_JOB_DIR,
+      String(req.body && req.body.kind || ''),
+      req.body && req.body.confirm
+    );
+    dal.audit.log(req.session.username, 'kometa.job.queued', {
+      id: job.id,
+      kind: job.kind,
+    }, req.ip);
+    res.status(202).json(job);
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job could not be queued');
+  }
+});
+
+app.get('/api/kometa/jobs/:id', requireAuth, async (req, res) => {
+  try {
+    res.json(await kometaJobs.read(KOMETA_JOB_DIR, req.params.id));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job could not be read');
+  }
+});
+
+app.get('/api/kometa/jobs/:id/log', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  try {
+    res.json(await kometaJobs.log(KOMETA_JOB_DIR, req.params.id));
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job log could not be read');
+  }
+});
+
+app.post('/api/kometa/jobs/:id/cancel', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const job = await kometaJobs.cancel(KOMETA_JOB_DIR, req.params.id);
+    dal.audit.log(req.session.username, 'kometa.job.cancel', {
+      id: job.id,
+      kind: job.kind,
+      running: job.cancelRequested,
+    }, req.ip);
+    res.json(job);
+  } catch (err) {
+    curatorManagerError(res, err, 'Kometa job could not be canceled');
+  }
+});
+
+app.get('/api/curator/overview', requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Vary', 'Cookie');
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+
+    const plexStatus = plex.plexStatus();
+    const plexPromise = plexStatus.configured
+      ? Promise.allSettled([plex.plexMovieLibraries(), plex.plexTvLibraries()])
+        .then(([movieResult, tvResult]) => {
+          const movies = movieResult.status === 'fulfilled' ? movieResult.value : null;
+          const tv = tvResult.status === 'fulfilled' ? tvResult.value : null;
+          if (!movies && !tv) {
+            return {
+              configured: true,
+              state: 'unavailable',
+              url: plexStatus.baseUrl,
+              movieLibraries: null,
+              movies: null,
+              tvLibraries: null,
+              series: null,
+              partial: null,
+              unreadableSections: [],
+              detail: 'Plex movie and TV libraries could not be read',
+            };
+          }
+          return {
+            configured: true,
+            state: !movies || !tv || movies.partial || tv.partial ? 'degraded' : 'available',
+            url: plexStatus.baseUrl,
+            movieLibraries: movies ? movies.libraries.length : null,
+            movies: movies
+              ? movies.libraries.reduce((total, library) => total + library.itemCount, 0)
+              : null,
+            tvLibraries: tv ? tv.libraries.length : null,
+            series: tv
+              ? tv.libraries.reduce((total, library) => total + library.itemCount, 0)
+              : null,
+            partial: !movies || !tv || movies.partial || tv.partial,
+            unreadableSections: [
+              ...(movies ? movies.unreadable : []),
+              ...(tv ? tv.unreadable : []),
+            ].map((section) => section.title || section.key),
+            detail: !movies
+              ? 'Plex movie libraries could not be read'
+              : (!tv ? 'Plex TV libraries could not be read' : null),
+          };
+        })
+      : Promise.resolve({
+          configured: false,
+          state: 'unconfigured',
+          url: plexStatus.baseUrl,
+          missing: plexStatus.missing,
+          movieLibraries: null,
+          movies: null,
+          tvLibraries: null,
+          series: null,
+          partial: null,
+          unreadableSections: [],
+        });
+
+    const [plexResult, media, kometa] = await Promise.all([
+      plexPromise,
+      curatorServices.inspectMediaServices(integrations, process.env),
+      curatorKometaStatus().catch((err) => ({
+        configured: true,
+        state: 'unavailable',
+        latestRun: null,
+        definitions: null,
+        detail: err.message || 'Kometa status failed',
+      })),
+    ]);
+
+    res.json({
+      checkedAt: new Date().toISOString(),
+      plex: plexResult,
+      seerr: media.seerr,
+      radarr: media.radarr,
+      sonarr: media.sonarr,
+      kometa,
+      boundaries: {
+        requestFrontDoor: 'seerr',
+        radarrMode: 'tmdb-person-import-lists',
+        sonarrMode: 'read-only',
+        kometaRunActions: true,
+      },
+  });
+});
+
+// The movie galaxy comes from Plex itself, grouped by movie library section.
+// It is intentionally independent of Kometa's latest run: an overlays-only
+// Kometa run must not erase a healthy Plex library from this view.
+app.get('/api/kometa/plex/library', requireAuth, async (req, res) => {
+  try {
+    const result = await plex.plexMovieLibraries();
+    const libraries = result.libraries.map((library, order) => ({
+      name: library.name,
+      order,
+      itemCount: library.itemCount,
+      items: library.items.map((item) => ({
+        ...item,
+        plexUrl: plex.plexWatchUrl(result.machineIdentifier, item.ratingKey),
+      })),
+      plexMatched: true,
+      plexSearchComplete: true,
+      plexTruncated: library.truncated,
+    }));
+    res.json({
+      configured: true,
+      libraries,
+      totalMovies: libraries.reduce((total, library) => total + library.itemCount, 0),
+      truncated: libraries.some((library) => library.plexTruncated),
+      truncatedLibraries: libraries.filter((library) => library.plexTruncated).length,
+      partial: result.partial,
+      unreadableSections: result.unreadable.map((section) => section.title || section.key),
+      maxLibraryItems: plex.MAX_ITEMS_PER_LIBRARY,
+      watchLinksAvailable: Boolean(result.machineIdentifier),
+    });
+  } catch (err) {
+    if (err.code === 'PLEX_UNCONFIGURED') {
+      return res.status(503).json({
+        error: 'Plex is not configured', configured: false, missing: err.missing,
+      });
+    }
+    logger.error('app', 'Plex movie library failed', { message: err.message }, req.ip);
+    res.status(502).json({ error: 'Failed to read movie libraries from Plex' });
+  }
 });
 
 // The titles inside one collection, each with its own poster path.
@@ -1945,7 +3963,7 @@ app.get('/api/kometa/plex/items', requireAuth, async (req, res) => {
 // into every browser history, every Referer header and every screenshot of this
 // page. The `path` parameter is attacker-controlled by construction, so it is
 // checked against an allowlist in lib/plex.js before any request is made.
-app.get('/api/kometa/plex/poster', requireAuth, async (req, res) => {
+app.get('/api/kometa/plex/poster', requireAuth, plexPosterLimiter, async (req, res) => {
   const thumb = String(req.query.path || '');
   if (!plex.isSafeThumbPath(thumb)) {
     return res.status(400).json({ error: 'Refused poster path' });
@@ -1961,9 +3979,15 @@ app.get('/api/kometa/plex/poster', requireAuth, async (req, res) => {
     }
     res.set('Content-Type', type);
     // Poster art for a given thumb path is immutable -- Plex mints a new path
-    // when the art changes -- so this is safe to cache hard, and it is what
-    // keeps a 900-poster galaxy from re-fetching on every navigation.
-    res.set('Cache-Control', 'private, max-age=86400, immutable');
+    // containing a new artwork timestamp when the cover changes. A year here
+    // therefore keeps unchanged covers on the device while changed and newly
+    // added covers naturally miss the cache under their new URL.
+    //
+    // The API-wide middleware sets Pragma: no-cache for auth-sensitive JSON.
+    // It must be removed here as well as overriding Cache-Control, otherwise a
+    // browser can still revalidate every poster despite the immutable policy.
+    res.removeHeader('Pragma');
+    res.set('Cache-Control', 'private, max-age=31536000, immutable');
     const buf = Buffer.from(await upstream.arrayBuffer());
     res.send(buf);
   } catch (err) {
@@ -2007,6 +4031,52 @@ app.get('/api/settings/public', (req, res) => {
     frostCommandCenter: publicFlagPayload(settings),
     defaults: defaults,
   });
+});
+
+const weatherForecastCache = new Map();
+
+async function loadWeatherForecast(ip) {
+  const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const integrations = { ...defaultIntegrations(normalized), ...(normalized.integrations || {}) };
+  const config = resolveWeatherConfig(integrations);
+  if (!config.enabled) return { enabled: false };
+
+  const key = weatherCacheKey(config);
+  const now = Date.now();
+  const cached = weatherForecastCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.data, stale: false };
+  }
+
+  try {
+    const upstream = await fetch(buildForecastUrl(config), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!upstream.ok) throw new Error(`weather upstream HTTP ${upstream.status}`);
+    const data = normalizeForecastPayload(await upstream.json(), config, now);
+    weatherForecastCache.clear();
+    weatherForecastCache.set(key, {
+      data,
+      expiresAt: now + config.refreshMinutes * 60 * 1000,
+    });
+    return { ...data, stale: false };
+  } catch (err) {
+    logger.warn('weather', 'Forecast refresh failed', { message: err.message }, ip);
+    if (cached && cached.data) {
+      return { ...cached.data, stale: true };
+    }
+    throw err;
+  }
+}
+
+app.get('/api/frost/weather', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    return res.json(await loadWeatherForecast(req.ip));
+  } catch {
+    return res.status(502).json({ error: 'Weather forecast is temporarily unavailable' });
+  }
 });
 
 // SEO: Sitemap
@@ -2120,6 +4190,7 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
     }
     req.session.authenticated = true;
     req.session.username = username;
+    req.session.userId = `admin:${user.id}`;
     req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
     req.session.createdAt = Date.now();
     req.session.save((saveErr) => {
@@ -2140,6 +4211,7 @@ app.post('/api/logout', (req, res) => {
   // Clear auth data before destroy to prevent race with session auto-save
   req.session.authenticated = false;
   req.session.username = null;
+  req.session.userId = null;
   req.session.save((saveErr) => {
     if (saveErr) console.error('Session save before destroy failed:', saveErr.message);
     req.session.destroy((err) => {
@@ -2153,7 +4225,10 @@ app.post('/api/logout', (req, res) => {
 });
 
 app.get('/api/auth/check', (req, res) => {
-  res.json({ authenticated: !!req.session.authenticated });
+  res.json({
+    authenticated: !!req.session.authenticated,
+    accountScope: req.session.authenticated && req.session.userId ? widgetAccountScope(req.session.userId) : null,
+  });
 });
 
 // --- Microsoft Live ID login ---
@@ -2224,6 +4299,7 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
     }
     // --- SECURITY: Verify JWT signature against Microsoft's public keys ---
     const payload = await verifyMsIdToken(idToken, microsoftAuth.clientId);
+    const userId = microsoftWidgetOwner(payload);
 
     // Get email from verified token claims
     const email = (payload.email || payload.preferred_username || '').toLowerCase();
@@ -2243,6 +4319,8 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       }
       req.session.authenticated = true;
       req.session.username = email;
+      req.session.userId = userId;
+      req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
       req.session.csrfToken = oldCsrf;
       req.session.createdAt = Date.now();
       req.session.save((saveErr) => {
@@ -2411,6 +4489,9 @@ app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
   dal.audit.log(req.session.username, 'content_updated', null, req.ip);
   console.log(`[ADMIN] Content updated by ${req.session.username}`);
   writeJSON('content.json', content);
+  syncSiteContentEmbeddings().catch((embeddingErr) => {
+    console.error('[RAG] Site content indexing failed:', embeddingErr.message);
+  });
   // The save succeeded and the author's copy is stored intact. This says what
   // the PUBLIC copy will be missing, which is the one thing the author can
   // never see for himself: the guard skips authenticated requests, so his own
@@ -2487,6 +4568,9 @@ app.put('/api/admin/content/section/:id', requireAuth, verifyCsrf, (req, res) =>
   const updatedSections = sections.slice();
   updatedSections[index] = section;
   writeJSON('content.json', { ...content, sections: updatedSections });
+  syncSiteContentEmbeddings().catch((embeddingErr) => {
+    console.error(`[RAG] Section indexing failed for ${section.id}:`, embeddingErr.message);
+  });
 
   dal.audit.log(req.session.username, 'content_section_updated', { sectionId: section.id }, req.ip);
   console.log(`[ADMIN] Content section "${section.id}" updated by ${req.session.username}`);
@@ -2558,6 +4642,11 @@ app.post('/api/admin/posts', requireAuth, verifyCsrf, async (req, res) => {
   const publicScrubWarnings = previewPublicScrub(newPost);
   try {
     await dal.posts.create(newPost);
+    try {
+      await syncBlogPostEmbedding(newPost.id, req.session.username);
+    } catch (embeddingErr) {
+      console.error('[RAG] Post create indexing failed:', embeddingErr.message);
+    }
     dal.audit.log(req.session.username, 'post_created', { postId: newPost.id, title: newPost.title }, req.ip);
     console.log(`[ADMIN] Post created: ${newPost.id} by ${req.session.username}`);
     // Additive, and ABSENT when there is nothing to say: a clean save answers
@@ -2608,6 +4697,11 @@ app.put('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   const publicScrubWarnings = previewPublicScrub(savedPost);
   try {
     await dal.posts.update(req.params.id, updated);
+    try {
+      await syncBlogPostEmbedding(req.params.id, req.session.username);
+    } catch (embeddingErr) {
+      console.error('[RAG] Post update indexing failed:', embeddingErr.message);
+    }
     dal.audit.log(req.session.username, 'post_updated', { postId: req.params.id, title: updated.title }, req.ip);
     console.log(`[ADMIN] Post updated: ${req.params.id} by ${req.session.username}`);
     res.json(publicScrubWarnings.length ? { ...savedPost, publicScrubWarnings } : savedPost);
@@ -2812,6 +4906,9 @@ app.post('/api/admin/posts/:id/move', requireAuth, verifyCsrf, async (req, res) 
 
 app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => {
   try {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_BLOG_POST, req.params.id, {
+      db: dal.getPool(),
+    });
     await dal.posts.delete(req.params.id);
     dal.audit.log(req.session.username, 'post_deleted', { postId: req.params.id }, req.ip);
     console.log(`[ADMIN] Post deleted: ${req.params.id} by ${req.session.username}`);
@@ -2900,11 +4997,15 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
       SELECT relname as name,
              pg_total_relation_size(relid) as total_bytes,
              pg_relation_size(relid) as table_bytes,
-             pg_indexes_size(relid) as index_bytes,
-             n_live_tup as row_count
+             pg_indexes_size(relid) as index_bytes
       FROM pg_stat_user_tables
       ORDER BY pg_total_relation_size(relid) DESC
     `);
+    const exactRowCounts = new Map(await Promise.all(tablesResult.rows.map(async table => {
+      const quotedName = `"${String(table.name).replaceAll('"', '""')}"`;
+      const result = await pool.query(`SELECT COUNT(*)::bigint AS row_count FROM ${quotedName}`);
+      return [table.name, Number.parseInt(result.rows[0].row_count, 10)];
+    })));
 
     const totalSize = parseInt(sizeResult.rows[0].size);
     let totalTableBytes = 0;
@@ -2917,7 +5018,7 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
         totalBytes: parseInt(t.total_bytes),
         tableBytes: parseInt(t.table_bytes),
         indexBytes: parseInt(t.index_bytes),
-        rows: parseInt(t.row_count),
+        rows: exactRowCounts.get(t.name) || 0,
       };
     });
 
@@ -3029,15 +5130,15 @@ app.delete('/api/admin/audit', requireAuth, verifyCsrf, async (req, res) => {
 
 // SPA fallback for admin
 app.get('/myspace', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 app.get('/admin', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 app.get('/myspace/:path', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
+  sendNoIndexHtml(res, path.join(__dirname, 'public', 'admin', 'index.html'));
 });
 
 // ---- TUBEQR API ----
@@ -3071,7 +5172,10 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       ? '••••••••' + masked.anthropicApiKey.slice(-4)
       : '••••';
   }
+  Object.assign(masked, curatorServices.maskSecrets(integrations));
   Object.assign(masked, maskGatewaySecrets(integrations));
+  Object.assign(masked, maskCopilotSecrets(integrations));
+  masked.architectureEndpoints = architecture.describeEndpoints();
   // Which providers CANNOT carry MCP tools, and why, served from the one place
   // that knows. The admin UI renders these reasons rather than holding its own
   // copy -- a hard-coded duplicate in the browser is how a checkbox ends up
@@ -3222,6 +5326,20 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const p = String(body.voiceChatProvider || '').trim().toLowerCase();
     updated.voiceChatProvider = VOICE_CHAT_PROVIDER_VALUES.includes(p) ? p : '';
   }
+  if ([
+    'weatherEnabled',
+    'weatherLocation',
+    'weatherLatitude',
+    'weatherLongitude',
+    'weatherTimezone',
+    'weatherRefreshMinutes',
+  ].some(key => key in body)) {
+    try {
+      Object.assign(updated, applyWeatherUpdate(updated, body));
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
   // Coerced with === true rather than Boolean() so a stray truthy string from
   // a hand-made request cannot switch streaming on; only a real JSON `true`
   // does. Same reasoning as the openclawEnabled handling below.
@@ -3245,6 +5363,12 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
     const url = String(body.searxngUrl || '').slice(0, 300).trim();
     updated.searxngUrl = url && /^https?:\/\//i.test(url) ? url : '';
   }
+  if ('webSearchDefaultEnabled' in body) {
+    updated.webSearchDefaultEnabled = body.webSearchDefaultEnabled === true;
+  }
+  if ('mcpDefaultEnabled' in body) {
+    updated.mcpDefaultEnabled = body.mcpDefaultEnabled === true;
+  }
 
   // Architecture page probe endpoints.
   //
@@ -3252,7 +5376,15 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   // lib/architectureService.js for why a typo must not be stored.
   architectureService.applyEndpointUpdates(body, updated);
 
+  try {
+    Object.assign(updated, curatorServices.applyIntegrationUpdates(updated, body));
+  } catch (err) {
+    if (err.code === 'CURATOR_INVALID_URL') return res.status(400).json({ error: err.message });
+    throw err;
+  }
+
   Object.assign(updated, applyGatewaySettings(updated, body));
+  Object.assign(updated, applyCopilotSettings(updated, body));
 
   // MCP hub. Per-provider flags are merged PER KEY inside applyMcpSettings so
   // that saving one provider's checkbox cannot clear another's -- the
@@ -3417,10 +5549,196 @@ function getLocalAIBase() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
 }
+function getConfiguredLocalAIBase() {
+  const settings = readJSON('settings.json');
+  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || '';
+}
 function getLocalAIKey() {
   const settings = readJSON('settings.json');
   return (settings.integrations && settings.integrations.localaiKey) || process.env.LOCALAI_API_KEY || '';
 }
+
+function getSiteRagConfig(settings = loadSocialSettings()) {
+  return {
+    db: dal.getPool(),
+    localaiUrl: getLocalAIBase(),
+    localaiKey: getLocalAIKey(),
+    embeddingModel: settings.embeddings?.model,
+    embeddingDimensions: settings.embeddings?.dimensions,
+  };
+}
+
+async function syncBlogPostEmbedding(postId, ownerUsername) {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  if (!settings.embeddings?.enabled) {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_BLOG_POST, postId, config);
+    return;
+  }
+  const post = await dal.posts.getIndexSource(postId);
+  if (!post) {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_BLOG_POST, postId, config);
+    return;
+  }
+  await siteEmbeddings.embedBlogPost(post.id, post.title, post.content, config, {
+    slug: post.slug,
+    published: post.published,
+    ownerUsername: post.owner_username || ownerUsername || null,
+    updatedAt: post.updated_at,
+  });
+}
+
+async function syncFrostBoardEmbedding(slug) {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  const board = await dal.frost.getBoard(slug);
+  if (!board) return;
+  if (!settings.embeddings?.enabled) {
+    await siteEmbeddings.deleteEmbeddings(siteEmbeddings.SOURCE_FROST_BOARD, board.id, config);
+    return;
+  }
+  await siteEmbeddings.replaceSourceEmbeddings(siteEmbeddings.frostBoardSource(board), config);
+}
+
+async function syncKnowledgeDocumentEmbedding(id) {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  const document = await dal.knowledge.get(id);
+  if (!document || !settings.embeddings?.enabled) {
+    await siteEmbeddings.deleteEmbeddings(
+      siteEmbeddings.SOURCE_KNOWLEDGE_DOCUMENT,
+      id,
+      config
+    );
+    return;
+  }
+  await siteEmbeddings.replaceSourceEmbeddings(
+    siteEmbeddings.knowledgeDocumentSource(document),
+    config
+  );
+}
+
+async function syncSiteContentEmbeddings() {
+  const settings = loadSocialSettings();
+  const config = getSiteRagConfig(settings);
+  if (!settings.embeddings?.enabled) {
+    await config.db.query(
+      'DELETE FROM embeddings WHERE source_type = $1',
+      [siteEmbeddings.SOURCE_SITE_CONTENT]
+    );
+    return;
+  }
+  await siteEmbeddings.rebuildSiteIndex(config, {
+    limit: 500,
+    sourceTypes: [siteEmbeddings.SOURCE_SITE_CONTENT],
+  });
+}
+
+function setSiteRagHeaders(res, state, sources = []) {
+  res.setHeader('X-SNFX-RAG-State', state);
+  if (sources.length) {
+    res.setHeader('X-SNFX-RAG-Sources', encodeURIComponent(JSON.stringify(sources)));
+  }
+}
+
+function startStreamingAiResponse(res) {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+}
+
+function shouldUseSiteRag(query) {
+  const text = String(query || '').replace(/\s+/g, ' ').trim();
+  if (!text) return false;
+  if (/\b(?:reply|respond|say|output|write)\s+(?:with\s+)?exactly\b/i.test(text)
+      || /\band nothing else\b/i.test(text)
+      || /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no)[.!?]*$/i.test(text)) {
+    return false;
+  }
+  return /\?|^(?:what|who|when|where|why|how|which|tell|show|find|list|summari[sz]e|explain|describe|report)\b/i.test(text)
+    || /\b(?:my|our|site|website|board|brief|post|document|knowledge|history|latest|status)\b/i.test(text);
+}
+
+async function withSiteRag(messages, req, res) {
+  const settings = loadSocialSettings();
+  if (!settings.embeddings?.enabled) {
+    setSiteRagHeaders(res, 'disabled');
+    return messages;
+  }
+  const query = [...messages].reverse().find(message => message.role === 'user')?.content || '';
+  if (!query.trim()) {
+    setSiteRagHeaders(res, 'empty_query');
+    return messages;
+  }
+  if (agentBoardContext.detectAgentBoardRequest(query)) {
+    setSiteRagHeaders(res, 'agent_context');
+    return messages;
+  }
+  if (!shouldUseSiteRag(query)) {
+    setSiteRagHeaders(res, 'not_requested');
+    return messages;
+  }
+  try {
+    const results = await siteEmbeddings.search(query, getSiteRagConfig(settings), {
+      limit: 4,
+      username: req.session?.username,
+      // Every authenticated account currently has access to the same admin
+      // surface. Keep this explicit so a future lower-privilege role must
+      // change this verdict before it can inherit draft retrieval.
+      isAdmin: true,
+    });
+    const context = siteEmbeddings.buildContext(results);
+    setSiteRagHeaders(res, context.sources.length ? 'ready' : 'no_results', context.sources);
+    if (!context.message) return messages;
+    const lastUser = messages.map(message => message.role).lastIndexOf('user');
+    const enhanced = messages.slice();
+    enhanced.splice(lastUser < 0 ? enhanced.length : lastUser, 0, context.message);
+    return enhanced;
+  } catch (err) {
+    console.error('[RAG] Retrieval unavailable:', err.message);
+    setSiteRagHeaders(res, 'error');
+    return messages;
+  }
+}
+
+async function withAgentBoardContext(messages, req, res) {
+  const query = [...messages].reverse().find(message => message.role === 'user')?.content || '';
+  const intent = agentBoardContext.detectAgentBoardRequest(query);
+  if (!intent) {
+    res.setHeader('X-SNFX-Board-Context', 'not_requested');
+    res.setHeader('X-SNFX-Agent-Task-Context', 'not_requested');
+    return messages;
+  }
+  const contexts = [];
+  try {
+    const boards = await dal.frost.listBoards({ limit: 200 });
+    const context = agentBoardContext.buildAgentBoardContext(boards, intent);
+    res.setHeader('X-SNFX-Board-Context', context.sources.length ? 'ready' : 'no_results');
+    res.setHeader('X-SNFX-Board-Source-Count', String(context.sources.length));
+    if (context.message) contexts.push(context.message);
+  } catch (err) {
+    console.error('[Boards] Agent dashboard context unavailable:', err.message);
+    res.setHeader('X-SNFX-Board-Context', 'error');
+  }
+  try {
+    const owner = String(req.session && req.session.username || '');
+    const tasks = await agentFabricRepository.listTasks(owner, { limit: 20 });
+    const context = agentBoardContext.buildAgentTaskContext(tasks, intent);
+    res.setHeader('X-SNFX-Agent-Task-Context', context.message ? 'ready' : 'no_results');
+    res.setHeader('X-SNFX-Agent-Task-Source-Count', String(context.sources.length));
+    if (context.message) contexts.push(context.message);
+  } catch (err) {
+    console.error('[Agent Tasks] Dashboard context unavailable:', err.message);
+    res.setHeader('X-SNFX-Agent-Task-Context', 'error');
+  }
+  if (!contexts.length) return messages;
+  const lastUser = messages.map(message => message.role).lastIndexOf('user');
+  const enhanced = messages.slice();
+  enhanced.splice(lastUser < 0 ? enhanced.length : lastUser, 0, ...contexts);
+  return enhanced;
+}
+
 function describeAiProxyFailure(status) {
   if (status === 401 || status === 403) {
     return { status, error: `AI backend authentication failed (HTTP ${status})` };
@@ -3586,6 +5904,14 @@ function getHermesChatConfig() {
 const CHAT_PROVIDERS = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
 const VOICE_CHAT_PROVIDERS = [...CHAT_PROVIDERS, 'openclaw-talk'];
 
+function setExecutionVisibilityHeaders(res, metadata) {
+  res.setHeader('X-SNFX-Runtime-Id', metadata.runtimeId);
+  res.setHeader('X-SNFX-Execution-Class', metadata.executionClass);
+  res.setHeader('X-SNFX-Data-Boundary', metadata.dataBoundary);
+  res.setHeader('X-SNFX-Privacy-Label', metadata.privacyLabel);
+  res.setHeader('X-SNFX-Routing-Reason', metadata.routingReason);
+}
+
 // Whether a given provider id has enough configuration to actually be usable
 // right now. Local always is (it has an env/URL default even with no admin
 // config). This is the single source of truth for both the picker's
@@ -3616,6 +5942,42 @@ const aiLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many AI requests, please slow down' },
 });
+const writingLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many writing requests, please slow down' },
+});
+const writingTransformer = createWritingTransformer({
+  getBaseUrl: getConfiguredLocalAIBase,
+  getApiKey: getLocalAIKey,
+  maxConcurrent: 2,
+  timeoutMs: 45000,
+});
+
+function writingErrorResponse(error) {
+  switch (error && error.code) {
+    case 'invalid_input':
+    case 'input_too_long':
+      return { status: 400, error: error.message };
+    case 'not_configured':
+      return { status: 424, error: 'Configure the local Ollama/LocalAI endpoint before using the writing assistant' };
+    case 'model_unavailable':
+      return { status: 424, error: `${WRITING_MODEL} is not available on the configured local AI service` };
+    case 'local_auth_failed':
+      return { status: 502, error: 'The configured local AI service rejected its credentials' };
+    case 'busy':
+      return { status: 429, error: 'The writing assistant is busy; try again shortly' };
+    case 'timeout':
+      return { status: 504, error: 'The local writing model timed out' };
+    case 'empty_output':
+    case 'output_too_long':
+      return { status: 502, error: error.message };
+    default:
+      return { status: 502, error: 'The local writing model is unavailable' };
+  }
+}
 
 /**
  * A SEPARATE pool for speculative pre-listener transcriptions.
@@ -3730,6 +6092,11 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // faster-whisper share the one device. Worth it for the latency it buys,
     // but not something to switch on underneath an operator who did not ask.
     sttStreaming: int.sttStreaming === true,
+    openclawBrowserTalk: (
+      int.openclawEnabled === true
+      && process.env.OPENCLAW_BROWSER_TALK_ENABLED === 'true'
+    ),
+    openclawRealtimeEndpoint: '/api/ai/openclaw/realtime',
     providerName: resolveAiProviderName(int),
     openclawEnabled: int.openclawEnabled === true,
     hermesEnabled: int.hermesEnabled === true,
@@ -3747,10 +6114,38 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     mcpProviders: Object.fromEntries(
       CHAT_PROVIDERS.map((p) => [p, isMcpEnabledFor(p, int)]),
     ),
+    webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
+    mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
+    homeAssistantOpenclawCutoverEnabled: isHomeAssistantOpenclawCutoverEnabled(),
+    browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
   });
 });
 
+// Selection-aware editorial transformations. This route is intentionally
+// separate from /api/ai/chat: it cannot inherit the provider picker, MCP tools,
+// RAG, web search, OpenClaw, or any cloud credential. The transformer verifies
+// the fixed local model before every generation and never returns upstream
+// bodies, endpoints, or credentials to the browser.
+app.post('/api/admin/writing/transform', writingLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    const result = await writingTransformer.transform(req.body || {});
+    res.json(result);
+  } catch (error) {
+    const response = writingErrorResponse(error);
+    if (response.status >= 500) {
+      console.error('[Writing] Local transformation failed:', error && error.code ? error.code : 'unknown');
+    }
+    res.status(response.status).json({ error: response.error, model: WRITING_MODEL });
+  }
+});
+
 // List available models
+function isChatCapableModelId(modelId) {
+  const id = String(modelId || '').trim().toLowerCase();
+  if (!id) return false;
+  return !/(?:^|[-_.:/])(aipipeline|ai-pipeline|embed(?:ding)?|rerank|kokoro|whisper|silero(?:-vad)?|melspectrogram|tts|stt|vad|onnx)(?:$|[-_.:/])/i.test(id);
+}
+
 app.get('/api/ai/models', requireAuth, async (req, res) => {
   try {
     const LOCALAI_BASE = getLocalAIBase();
@@ -3763,7 +6158,12 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
       return res.status(failure.status).json({ error: `${getAiProviderName()}: ${failure.error}` });
     }
     const data = await resp.json();
-    res.json(data);
+    res.json({
+      ...data,
+      data: Array.isArray(data && data.data)
+        ? data.data.filter(model => isChatCapableModelId(model && model.id))
+        : [],
+    });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });
   }
@@ -3829,7 +6229,9 @@ function mcpUpstreamChunks(resp) {
  */
 async function mcpUpstreamRequest(provider, options) {
   const { messages, tools, model, int, signal } = options;
-  const withTools = (body) => (tools && tools.length ? { ...body, tools } : body);
+  const withTools = (body) => (tools && tools.length
+    ? { ...body, tools, tool_choice: 'auto' }
+    : body);
 
   if (provider === 'openai') {
     const openaiModel = model || int.openaiModel || 'gpt-4o';
@@ -3892,18 +6294,297 @@ async function mcpUpstreamRequest(provider, options) {
   return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: localModel };
 }
 
+async function classifyMcpTurn(provider, model, text, int, catalogue, signal, options = {}) {
+  const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE, options);
+  if (!filtered.ok) return { route: 'agent', capabilityProfiles: [] };
+  const routingTools = filtered.tools.filter(tool => tool.name !== 'homeassistant__entity_action');
+  const upstream = await mcpUpstreamRequest(provider, {
+    messages: [
+      {
+        role: 'system',
+        content: 'Route one Frost request using the live MCP tool definitions. '
+          + 'If an MCP tool can satisfy the request, call exactly the final effect or read tool that best represents '
+          + 'the requested outcome, with plausible arguments, but do not execute it and do not claim success. '
+          + 'For a state-changing request, choose the mutation tool rather than a prerequisite search tool. '
+          + 'For a room, area, group, or multiple entities, choose the bulk service mutation tool rather than '
+          + 'a single-entity action tool. '
+          + 'If no MCP tool applies, answer exactly NO_MCP_TOOL.',
+      },
+      { role: 'user', content: text },
+    ],
+    tools: routingTools.map(toOpenAiMcpTool),
+    model,
+    int,
+    signal,
+  });
+  if (!upstream.ok || !upstream.chunks) {
+    return { route: 'agent', capabilityProfiles: [] };
+  }
+
+  const reader = createSseLineReader();
+  const calls = createToolCallAccumulator();
+  const ingest = (payload) => {
+    if (!payload || payload === '[DONE]') return;
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+    if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
+  };
+  for await (const chunk of upstream.chunks) {
+    for (const payload of reader.feed(chunk)) ingest(payload);
+  }
+  for (const payload of reader.flush()) ingest(payload);
+
+  const selected = calls.calls()
+    .map(call => call.name)
+    .filter(name => filtered.routes && filtered.routes[name]);
+  if (!selected.length) return { route: 'agent', capabilityProfiles: [] };
+
+  const profiles = new Set();
+  for (const toolName of selected) {
+    for (const profile of DIRECT_TOOL_SELECTABLE) {
+      const scoped = filterMcpCatalogue(catalogue, [profile], options);
+      if ((scoped.tools || []).some(tool => tool.name === toolName)) {
+        profiles.add(profile);
+        break;
+      }
+    }
+    if (toolName === 'homeassistant__entity_action'
+        || toolName === 'homeassistant__call_service_tool') {
+      profiles.add('home-read');
+      profiles.add('home-control');
+    }
+  }
+  return {
+    route: 'mcp',
+    capabilityProfiles: [...profiles],
+    toolNames: selected,
+  };
+}
+
+async function classifyHomeAssistantTurn(provider, model, text, int, context, signal) {
+  const contextHint = context && context.entities && context.entities.length
+    ? ` A prior Home Assistant turn resolved these entity IDs: ${
+      context.entities.map(entity => entity.entityId).join(', ')
+    }. Treat pronouns or contextual property changes as Home Assistant only when they refer to that set.`
+    : '';
+  const upstream = await mcpUpstreamRequest(provider, {
+    messages: [
+      {
+        role: 'system',
+        content: 'Classify one Frost request. Call route_home_assistant exactly once if answering or '
+          + 'executing it requires current Home Assistant data or a Home Assistant state change. '
+          + 'Do not call it for general conversation, public web questions, widgets, media, infrastructure, '
+          + 'or hypothetical smart-home discussion. Classification only: never claim that an action ran.'
+          + contextHint,
+      },
+      { role: 'user', content: text },
+    ],
+    tools: [HOME_ASSISTANT_ROUTE_TOOL],
+    model,
+    int,
+    signal,
+  });
+  if (!upstream.ok || !upstream.chunks) return null;
+
+  const reader = createSseLineReader();
+  const calls = createToolCallAccumulator();
+  const ingest = (payload) => {
+    if (!payload || payload === '[DONE]') return;
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+    if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
+  };
+  for await (const chunk of upstream.chunks) {
+    for (const payload of reader.feed(chunk)) ingest(payload);
+  }
+  for (const payload of reader.flush()) ingest(payload);
+
+  const selected = calls.calls().find(call => call.name === 'route_home_assistant');
+  if (!selected) return null;
+  let args = {};
+  try {
+    args = selected.arguments ? JSON.parse(selected.arguments) : {};
+  } catch {
+    args = {};
+  }
+  const operation = args.operation === 'control' ? 'control' : 'read';
+  return {
+    route: 'homeassistant',
+    provider: 'openclaw',
+    capabilityProfiles: operation === 'control'
+      ? ['home-read', 'home-control']
+      : ['home-read'],
+    toolNames: ['openclaw:hearth:homeassistant'],
+  };
+}
+
+app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
+  const text = String(req.body && req.body.text || '').trim().slice(0, 10000);
+  const provider = String(req.body && req.body.provider || '').trim().toLowerCase();
+  const model = String(req.body && req.body.model || '').trim().slice(0, 200);
+  if (!text) return res.status(400).json({ error: 'Missing text' });
+  if (!CHAT_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Invalid provider' });
+  if (model && !isChatCapableModelId(model)) {
+    return res.status(422).json({ error: 'The selected model does not support chat completions' });
+  }
+  const settings = readJSON('settings.json');
+  const int = settings.integrations || {};
+  if (!isChatProviderUsable(provider, int)) {
+    return res.status(424).json({ error: 'Routing provider is unavailable' });
+  }
+  const timeoutMs = resolveMcpTimeoutMs(int);
+  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
+
+  const abort = new AbortController();
+  const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
+  try {
+    if (homeAssistantOpenclawCutoverEnabled) {
+      const homeAssistantDecision = await classifyHomeAssistantTurn(
+        provider,
+        model,
+        text,
+        int,
+        homeAssistantContext(req.session),
+        abort.signal,
+      );
+      if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    }
+    if (!isMcpEnabledFor(provider, int)) {
+      return res.json({ route: 'agent', capabilityProfiles: [] });
+    }
+    const catalogue = await listMcpToolsCached(resolveMcpServers(int), { timeoutMs });
+    if (!catalogue.ok) return res.status(503).json({ error: 'MCP tool catalogue is unavailable' });
+    const decision = await classifyMcpTurn(
+      provider,
+      model,
+      text,
+      int,
+      catalogue,
+      abort.signal,
+      { allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled },
+    );
+    return res.json({ ...decision, provider });
+  } catch (error) {
+    if (abort.signal.aborted || res.destroyed) return undefined;
+    console.error('[MCP] route classification failed:', error && error.message);
+    return res.status(502).json({ error: 'MCP route classification failed' });
+  } finally {
+    unbindClientAbandonment();
+  }
+});
+
 // Chat completions — streaming proxy (multi-provider)
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
+  const chatRequestStartedAt = Date.now();
   const messages = req.body.messages;
   const model = String(req.body.model || '').slice(0, 200);
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'Missing messages' });
+  }
+  if (model && !isChatCapableModelId(model)) {
+    return res.status(422).json({
+      error: 'The selected model does not support chat completions',
+      reason: 'model_not_chat_capable',
+      model,
+    });
   }
   // Sanitize messages — only allow role + content strings
   const clean = messages.slice(-30).map(m => ({
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
+  let clock;
+  try {
+    clock = buildClockContext(
+      Object.prototype.hasOwnProperty.call(req.body, 'timeZone') ? req.body.timeZone : undefined);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
+  const exactClockAnswer = currentTimeAnswer(clean, clock);
+  if (exactClockAnswer) {
+    res.setHeader('X-SNFX-AI-Label', 'Frost / Live clock');
+    setExecutionVisibilityHeaders(res, {
+      runtimeId: 'snfx-clock',
+      executionClass: 'site-service',
+      dataBoundary: 'local',
+      privacyLabel: 'Local',
+      routingReason: 'live-clock',
+    });
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.write(mcpContentChunk(exactClockAnswer));
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  }
+  const latestUserIndex = clean.findLastIndex(message => message.role === 'user');
+  clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex, 0, clock.message);
+
+  const latestUserText = latestUserIndex < 0 ? '' : clean[latestUserIndex + 1].content;
+  if (/\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i.test(latestUserText)) {
+    try {
+      const weather = await loadWeatherForecast(req.ip);
+      if (weather.enabled !== false && weather.current) {
+        const exactWeatherAnswer = currentWeatherAnswer(latestUserText, weather);
+        if (exactWeatherAnswer) {
+          res.setHeader('X-SNFX-AI-Label', 'Frost / Live weather');
+          setExecutionVisibilityHeaders(res, {
+            runtimeId: 'snfx-weather',
+            executionClass: 'site-service',
+            dataBoundary: 'local',
+            privacyLabel: 'Local',
+            routingReason: 'live-weather',
+          });
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Connection', 'keep-alive');
+          res.write(mcpContentChunk(exactWeatherAnswer));
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+        const days = Array.isArray(weather.days) ? weather.days.slice(0, 3) : [];
+        const weatherContext = {
+          role: 'system',
+          content: `Live weather for this request at ${weather.location}: `
+            + `${weather.current.temperatureC} C, ${weather.current.condition}, `
+            + `feels like ${weather.current.apparentC} C, humidity ${weather.current.humidityPercent}%, `
+            + `wind ${weather.current.windKmh} km/h. `
+            + `Forecast: ${days.map(day => `${day.date}: ${day.condition}, ${day.minC}-${day.maxC} C, `
+              + `${day.precipitationPercent}% precipitation`).join('; ')}. `
+            + `This reading is ${weather.stale ? 'cached because refresh failed' : 'live'}; use it instead of claiming real-time weather is unavailable.`,
+        };
+        clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, weatherContext);
+      }
+    } catch {
+      res.setHeader('X-SNFX-Weather', 'unavailable');
+    }
+  }
+
+  if (req.body.webSearch === true && latestUserText) {
+    const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
+    if (outcome.ok && outcome.results.length) {
+      const results = outcome.results.slice(0, 8);
+      clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
+        role: 'system',
+        content: `Fresh web search results for "${latestUserText}":\n`
+          + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
+          + '\nUse these results to answer the current question and cite sources when relevant.',
+      });
+      res.setHeader('X-SNFX-Search', 'ok');
+    } else {
+      res.setHeader('X-SNFX-Search', outcome.reason || 'empty');
+    }
+  }
 
   // Runtime provider switching: an optional, request-scoped override of the
   // admin default. `req.body.provider` may originate from the chat picker's
@@ -3916,6 +6597,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   // Present + invalid id -> 400. Present + valid but not usably configured ->
   // honest 424, never a silent fallback to another provider.
   let provider;
+  let routingReason;
   if ('provider' in req.body) {
     const requested = String(req.body.provider || '').trim().toLowerCase();
     if (!CHAT_PROVIDERS.includes(requested)) {
@@ -3931,6 +6613,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     provider = requested;
+    routingReason = 'explicit-provider';
   } else if (String(req.body.surface || '').trim().toLowerCase() === 'voice') {
     // A SPOKEN turn, routed by voiceChatProvider rather than cloudProvider.
     //
@@ -3972,9 +6655,129 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     provider = requested;
+    routingReason = 'voice-route';
   } else {
     provider = getCloudProvider();
+    routingReason = 'admin-default';
   }
+
+  setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
+  const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
+    ? req.body.capabilityProfiles
+    : [];
+  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
+  if (homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile(requestedProfiles)) {
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    if (!isChatProviderUsable('openclaw', int)) {
+      return res.status(424).json({
+        error: 'Authoritative Home Assistant control is unavailable',
+        provider: 'openclaw',
+        reason: 'not_configured',
+      });
+    }
+    const latestUserText = [...clean].reverse()
+      .find(message => message && message.role === 'user')?.content || '';
+    if (!latestUserText.trim()) {
+      return res.status(400).json({ error: 'Missing Home Assistant request' });
+    }
+    const allowControl = requestedProfiles.includes('home-control');
+    const openclawStartedAt = Date.now();
+    const openclawAbort = new AbortController();
+    const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
+    let result;
+    try {
+      result = await runOpenclawAgentTurn({
+        env: getGatewayEnv(),
+        messages: [
+          {
+            role: 'system',
+            content: homeAssistantSystemPrompt({
+              allowControl,
+              context: homeAssistantContext(req.session),
+            }),
+          },
+          { role: 'user', content: latestUserText },
+        ],
+        sessionId: req.sessionID,
+        clientVersion: pkg.version,
+        signal: openclawAbort.signal,
+        agentId: HOME_ASSISTANT_AGENT_ID,
+      });
+    } finally {
+      unbindClientAbandonment();
+    }
+    if (result && result.timings) {
+      const gatewayMs = [
+        result.timings.connectMs,
+        result.timings.historyMs,
+        result.timings.dispatchMs,
+        result.timings.resultReadMs,
+      ].reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
+      res.setHeader('X-SNFX-Request-Timings', JSON.stringify({
+        routerMs: Math.max(0, openclawStartedAt - chatRequestStartedAt),
+        gatewayMs,
+        agentMs: Number.isFinite(result.timings.agentRunMs) ? result.timings.agentRunMs : null,
+        totalMs: Math.max(0, Date.now() - chatRequestStartedAt),
+      }));
+    }
+    if (result.reason === 'client_gone' || res.writableEnded) return undefined;
+    if (!result.ok) {
+      return res.status(424).json({
+        error: 'Authoritative Home Assistant execution failed',
+        provider: 'openclaw',
+        reason: result.reason,
+      });
+    }
+    const parsed = parseHomeAssistantReceipt(result.text);
+    if (!parsed.ok) {
+      console.error('[Home Assistant] OpenClaw returned no valid execution receipt:', parsed.reason);
+      return res.status(502).json({
+        error: 'Home Assistant result could not be verified',
+        provider: 'openclaw',
+        reason: parsed.reason,
+      });
+    }
+
+    storeHomeAssistantContext(req.session, parsed.receipt);
+    let contextStored = true;
+    try {
+      await new Promise((resolve, reject) => {
+        req.session.save(error => error ? reject(error) : resolve());
+      });
+    } catch (error) {
+      contextStored = false;
+      console.error('[Home Assistant] Failed to persist resolved entity context:', error && error.message);
+    }
+
+    setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'homeassistant-authoritative'));
+    res.setHeader('X-SNFX-AI-Label', `OpenClaw / ${result.agentName || 'HEARTH'}`);
+    res.setHeader('X-SNFX-AI-Mode', 'homeassistant');
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    for (const progress of parsed.receipt.progress) {
+      res.write(`data: ${JSON.stringify({
+        snfx: { homeAssistant: { type: 'progress', ...progress } },
+      })}\n\n`);
+    }
+    res.write(`data: ${JSON.stringify({
+      snfx: {
+        requestPath: { toolNodeIds: ['homeassistant-tool'] },
+        homeAssistant: {
+          type: 'result',
+          contextStored,
+          receipt: parsed.receipt,
+        },
+      },
+    })}\n\n`);
+    res.write(mcpContentChunk(parsed.text));
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  }
+
+  const boardMessages = await withAgentBoardContext(clean, req, res);
+  const modelMessages = await withSiteRag(boardMessages, req, res);
 
   // ---- MCP TOOL PATH ----
   //
@@ -4000,15 +6803,28 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Failure here means the turn runs with NO tools and SAYS SO, rather
       // than answering as though it had them — an answer that silently did
       // not use the tool it implies is indistinguishable from a correct one.
-      const catalogue = await listMcpToolsCached(servers, { timeoutMs });
+      const rawCatalogue = await listMcpToolsCached(servers, { timeoutMs });
+      const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
+        ? req.body.capabilityProfiles
+        : DIRECT_TOOL_DEFAULTS;
+      const latestUserText = [...modelMessages].reverse()
+        .find(message => message && message.role === 'user')?.content || '';
+      const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
+        ? homeAssistantControlRequirement(latestUserText)
+        : null;
+      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles, {
+        allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled,
+      });
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
-      if (!catalogue.ok) {
-        console.error('[MCP] tool catalogue unavailable:', JSON.stringify(catalogue.errors).slice(0, 300));
+      if (!rawCatalogue.ok) {
+        console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));
+      } else if (!catalogue.ok) {
+        console.warn('[MCP] no tools matched the granted capability profiles');
       }
       for (const warning of catalogue.warnings || []) console.warn('[MCP]', warning);
 
       const abort = new AbortController();
-      req.on('close', () => abort.abort());
+      const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
       // Headers are written on the FIRST byte, not up front. An upstream that
       // fails on iteration 1 must still be able to return an honest 502 with a
@@ -4044,24 +6860,66 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let result;
       try {
         result = await runOpenAiToolLoop({
-          messages: clean,
+          messages: withMcpToolInstructions(modelMessages, {
+            userName: resolveMcpUserName(req.session && req.session.username, int),
+          }),
           tools,
           routes: catalogue.routes,
           requestUpstream,
           write,
           callTool: callMcpTool,
+          onToolCalls(calls) {
+            const nodes = [...new Set(calls.map(call => {
+              const namespace = String(call && call.name || '').split('__')[0].toLowerCase();
+              return ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect']
+                .includes(namespace)
+                ? namespace + '-tool'
+                : '';
+            }).filter(Boolean))];
+            if (nodes.length) {
+              write(`data: ${JSON.stringify({ snfx: { requestPath: { toolNodeIds: nodes.slice(0, 1) } } })}\n\n`);
+            }
+          },
           timeoutMs,
           maxIterations: MCP_MAX_TOOL_ITERATIONS,
+          requiredHomeAssistantAction,
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };
+      } finally {
+        unbindClientAbandonment();
       }
 
+      if (abort.signal.aborted || res.destroyed) return;
       if (result.ok) return res.end();
+      console.error('[MCP] chat tool loop failed:', JSON.stringify({
+        provider,
+        reason: result.reason || 'upstream_error',
+        error: result.error || null,
+      }).slice(0, 500));
       // Nothing was streamed, so an honest status is still available. Same
-      // contract the other provider branches use: name the provider, never
-      // silently fall back to a different one.
+      // provider, without tools, is still available. This is not a silent
+      // provider fallback: the response says that tools failed, and the model
+      // request remains on the provider the user selected.
       if (!started && !res.writableEnded) {
+        try {
+          const fallback = await mcpUpstreamRequest(provider, {
+            messages: modelMessages,
+            tools: null,
+            model,
+            int,
+            signal: abort.signal,
+          });
+          if (fallback.ok) {
+            res.setHeader('X-SNFX-AI-Label', fallback.label);
+            write(mcpContentChunk('_Tools failed for this turn — answering with the selected model without tools._\n\n'));
+            for await (const chunk of fallback.chunks) write(chunk);
+            return res.end();
+          }
+          console.error('[MCP] no-tools retry failed:', provider, fallback.status);
+        } catch (error) {
+          console.error('[MCP] no-tools retry exception:', provider, error && error.message);
+        }
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider, reason: result.reason || 'upstream_error' });
       }
       if (!res.writableEnded) {
@@ -4085,7 +6943,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ model: openaiModel, messages: clean, stream: true }),
+        body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -4097,9 +6955,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // all, which is exactly the class of bug the OpenClaw cutover's rail
       // fix was meant to close everywhere, not just for OpenClaw.
       res.setHeader('X-SNFX-AI-Label', `OpenAI / ${openaiModel}`);
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       function pump() {
         reader.read().then(function({ done, value }) {
@@ -4109,7 +6965,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pump();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
 
     } else if (provider === 'anthropic') {
       const apiKey = getAnthropicKey();
@@ -4117,8 +6975,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const int = settings.integrations || {};
       const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
       // Convert OpenAI-style messages to Anthropic format
-      const systemMsg = clean.find(m => m.role === 'system');
-      const nonSystemMsgs = clean.filter(m => m.role !== 'system');
+      const systemMsg = modelMessages.find(m => m.role === 'system');
+      const nonSystemMsgs = modelMessages.filter(m => m.role !== 'system');
       const anthropicBody = {
         model: anthropicModel,
         max_tokens: 4096,
@@ -4144,9 +7002,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Same rail-honesty fix as the OpenAI branch above.
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -4181,7 +7037,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pumpAnthropic();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
 
     } else if (provider === 'hermes') {
       const cfg = getHermesChatConfig();
@@ -4192,7 +7050,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(424).json({ error: 'Hermes chat is missing its API key', provider: 'hermes', reason: 'missing_api_key' });
       }
       const hermesModel = model || 'hermes-agent';
-      const hermesBody = { model: hermesModel, messages: clean, stream: true };
+      const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
       const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -4212,9 +7070,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       // Same rail-honesty fix as the OpenAI/Anthropic branches above.
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       function pumpHermes() {
         reader.read().then(function({ done, value }) {
@@ -4224,7 +7080,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pumpHermes();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
 
     } else if (provider === 'openclaw-talk') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw Talk / Frost');
@@ -4252,14 +7110,28 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         })}\n\n`);
       };
 
-      const result = await runOpenclawTalkTurn({
-        env: getGatewayEnv(),
-        messages: clean,
-        sessionId: req.sessionID,
-        clientVersion: pkg.version,
-        signal: talkAbort.signal,
-        onDelta: emitDelta,
-      });
+      // Open the SSE response before the model starts. The first Gateway delta
+      // can take several seconds; leaving the HTTP response completely silent
+      // until then lets front proxies close a healthy turn as idle.
+      startStream();
+      res.write(': openclaw-talk connected\n\n');
+      const keepalive = setInterval(() => {
+        if (!res.writableEnded) res.write(': keepalive\n\n');
+      }, 4000);
+      keepalive.unref?.();
+      let result;
+      try {
+        result = await runOpenclawTalkTurn({
+          env: getGatewayEnv(),
+          messages: modelMessages,
+          sessionId: req.sessionID,
+          clientVersion: pkg.version,
+          signal: talkAbort.signal,
+          onDelta: emitDelta,
+        });
+      } finally {
+        clearInterval(keepalive);
+      }
       if (result.reason === 'client_gone' || res.writableEnded) return;
       if (!result.ok) {
         if (streamStarted) {
@@ -4296,22 +7168,39 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
-      // Every other provider branch registers `req.on('close')` to cancel its
-      // upstream reader. This one had no reader to cancel and therefore had no
-      // close handler at all -- so a client that went away left the agent run
-      // executing on the gateway, tools and all. An AbortController is the
-      // equivalent handle for a request/response upstream; see the
-      // `sessions.abort` note in lib/openclawAgent.js for why an abandoned run
-      // has to actually stop rather than merely stop being awaited.
+      const openclawStartedAt = Date.now();
       const openclawAbort = new AbortController();
-      req.on('close', () => openclawAbort.abort());
-      const result = await runOpenclawAgentTurn({
-        env: getGatewayEnv(),
-        messages: clean,
-        sessionId: req.sessionID,
-        clientVersion: pkg.version,
-        signal: openclawAbort.signal,
-      });
+      // IncomingMessage "close" also fires after a normal request body has
+      // completed, so it is not evidence that the browser left. Abort only on
+      // an explicitly aborted request or a response socket that closes before
+      // the response finishes.
+      const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
+      let result;
+      try {
+        result = await runOpenclawAgentTurn({
+          env: getGatewayEnv(),
+          messages: modelMessages,
+          sessionId: req.sessionID,
+          clientVersion: pkg.version,
+          signal: openclawAbort.signal,
+        });
+      } finally {
+        unbindClientAbandonment();
+      }
+      if (result && result.timings) {
+        const gatewayMs = [
+          result.timings.connectMs,
+          result.timings.historyMs,
+          result.timings.dispatchMs,
+          result.timings.resultReadMs,
+        ].reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
+        res.setHeader('X-SNFX-Request-Timings', JSON.stringify({
+          routerMs: Math.max(0, openclawStartedAt - chatRequestStartedAt),
+          gatewayMs,
+          agentMs: Number.isFinite(result.timings.agentRunMs) ? result.timings.agentRunMs : null,
+          totalMs: Math.max(0, Date.now() - chatRequestStartedAt),
+        }));
+      }
       // The caller is gone. Writing a response to a closed socket would throw,
       // and there is nobody to tell about it either way.
       if (result.reason === 'client_gone' || res.writableEnded) return;
@@ -4351,7 +7240,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // and produces text that no client in this codebase ever reads.
       const chatBody = buildLocalChatBody({
         model: localModel,
-        messages: clean,
+        messages: modelMessages,
         stream: true,
         reasoningEffort: getReasoningEffort(),
       });
@@ -4379,9 +7268,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         console.error(`[AI] ${getAiProviderName()} error:`, resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider: 'local', reason: 'upstream_error' });
       }
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      startStreamingAiResponse(res);
       const reader = resp.body.getReader();
       function pump() {
         reader.read().then(function({ done, value }) {
@@ -4391,13 +7278,16 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }).catch(function() { res.end(); });
       }
       pump();
-      req.on('close', function() { reader.cancel(); });
+      res.on('close', function() {
+        if (!res.writableEnded) reader.cancel().catch(function() {});
+      });
     }
   } catch (e) {
     // `provider` is always assigned before this point (validated above), so
     // an honest client-visible error still says which provider it was even
     // when the failure is a thrown exception rather than a non-2xx response.
     // Never falls back to another provider — the caller decides what's next.
+    console.error('[AI] chat proxy exception:', provider, e && e.message ? e.message : String(e));
     res.status(502).json({ error: 'Cannot reach AI service', provider, reason: 'exception' });
   }
 });
@@ -4635,6 +7525,10 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
 // Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
+  const providerPin = String(req.body.providerPin || '').trim().toLowerCase();
+  if (providerPin && !['xtts', 'kokoro', 'openai', 'localai'].includes(providerPin)) {
+    return res.status(400).json({ error: 'Invalid TTS provider pin' });
+  }
   // `text` alongside `inputLen`, because a length cannot tell an overlap from a
   // clean split. The owner reports Frost repeating parts of a reply and
   // dropping others; the client-side cause (the reveal timer) is fixed in
@@ -4659,6 +7553,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
 
     // OpenAI TTS — use their native API
     if (ttsRoute === 'openai') {
+      if (providerPin && providerPin !== 'openai') {
+        return res.status(409).json({ error: 'TTS provider changed during this response' });
+      }
       const apiKey = getOpenAIKey();
       const openaiVoice = String(voice || int.openaiTtsVoice || 'nova').slice(0, 50);
       const endpoint = 'https://api.openai.com/v1/audio/speech';
@@ -4710,19 +7607,36 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     // flag means XTTS is never contacted at all.
     const frostEnabled = getFrostEnabled();
     const coquiBase = getCoquiTtsUrl();
-    let xttsHealthy = null;
-    let xttsDetail = '';
-    if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
-      xttsHealthy = await checkXttsHealth(coquiBase);
-      // The probe's own account of itself, so a degradation can say WHY. A
-      // stopped container and a container busy synthesising both used to
-      // report the same bare "probe failed".
-      const verdict = typeof checkXttsHealth.lastVerdict === 'function'
-        ? checkXttsHealth.lastVerdict(coquiBase)
-        : null;
-      xttsDetail = (verdict && verdict.detail) || '';
+    let selection;
+    if (providerPin === 'xtts') {
+      if (!frostEnabled || !isFrostVoice(voiceName)) {
+        return res.status(409).json({ error: 'Pinned XTTS voice is unavailable' });
+      }
+      selection = { provider: 'xtts', fellBack: false, reason: '' };
+    } else if (providerPin === 'kokoro') {
+      selection = {
+        provider: 'kokoro',
+        fellBack: true,
+        reason: 'response remains pinned to its initial Kokoro fallback',
+      };
+    } else {
+      if (providerPin && providerPin !== 'localai') {
+        return res.status(409).json({ error: 'TTS provider changed during this response' });
+      }
+      let xttsHealthy = null;
+      let xttsDetail = '';
+      if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
+        xttsHealthy = await checkXttsHealth(coquiBase);
+        // The probe's own account of itself, so a degradation can say WHY. A
+        // stopped container and a container busy synthesising both used to
+        // report the same bare "probe failed".
+        const verdict = typeof checkXttsHealth.lastVerdict === 'function'
+          ? checkXttsHealth.lastVerdict(coquiBase)
+          : null;
+        xttsDetail = (verdict && verdict.detail) || '';
+      }
+      selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy, xttsDetail });
     }
-    const selection = selectTtsProvider({ voice: voiceName, frostEnabled, xttsHealthy, xttsDetail });
     const useXtts = selection.provider === 'xtts';
     // A degradation must be VISIBLE. Hearing the wrong voice is the whole
     // failure mode this guards against, and it is not something a caller can
@@ -5080,6 +7994,39 @@ initData().then(async () => {
   } catch (err) {
     console.warn('[DAL] Frost schema note:', err.message);
   }
+  // Apply the durable Agent Fabric tables. A queue record is never task truth:
+  // these rows are written before dispatch and survive Redis or worker loss.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const agentBlock = schemaSrc.split('-- >>> AGENT FABRIC BEGIN')[1];
+    const agentSql = agentBlock && agentBlock.split('-- <<< AGENT FABRIC END')[0];
+    if (agentSql && agentSql.trim()) {
+      await dal.getPool().query(agentSql);
+      console.log('[DAL] Agent Fabric schema applied');
+    } else {
+      console.warn('[DAL] Agent Fabric schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Agent Fabric schema note:', err.message);
+  }
+  // Apply the owner-scoped chat-history tables. This block only creates new
+  // tables and indexes; settings.json and existing integration rows are never
+  // read or rewritten by the migration.
+  try {
+    const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
+    const schemaSrc = require('fs').readFileSync(schemaPath, 'utf8');
+    const historyBlock = schemaSrc.split('-- >>> FROST CHAT HISTORY BEGIN')[1];
+    const historySql = historyBlock && historyBlock.split('-- <<< FROST CHAT HISTORY END')[0];
+    if (historySql && historySql.trim()) {
+      await dal.getPool().query(historySql);
+      console.log('[DAL] Frost chat history schema applied');
+    } else {
+      console.warn('[DAL] Frost chat history schema markers not found in schema.sql');
+    }
+  } catch (err) {
+    console.warn('[DAL] Frost chat history schema note:', err.message);
+  }
   // Apply the short-links table, for exactly the same reason as the Frost block
   // directly above: schema.sql as a whole is only run by migrate/run.js, so
   // without this extraction a plain `docker compose up -d --build` would ship a
@@ -5101,6 +8048,7 @@ initData().then(async () => {
   }
   // Initialize logger with PG pool
   await logger.init(dal.getPool());
+  agentDispatcher.start();
 
   // --- SECURITY: Make a missing WebSocket origin allowlist loud instead of
   // silent. With ALLOWED_ORIGINS unset the fallback is http://localhost:PORT,
@@ -5119,6 +8067,7 @@ initData().then(async () => {
 
   // Session parser for WebSocket auth
   const sessionParser = session({
+    store: sessionStore,
     secret: SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
@@ -5208,10 +8157,14 @@ initData().then(async () => {
     // Social WS is handled by social/ws.js via its own listener — skip here
     if (url.pathname === '/social/ws') return;
 
-    // Two WebSocket routes now. Both go through the identical hardening below
+    // All voice WebSocket routes go through the identical hardening below
     // (origin allowlist, signed-session check, per-IP connection cap); only the
     // upstream differs, which is decided after the checks pass.
-    const WS_ROUTES = ['/api/ai/realtime', '/api/ai/transcribe/stream'];
+    const WS_ROUTES = [
+      '/api/ai/realtime',
+      '/api/ai/transcribe/stream',
+      '/api/ai/openclaw/realtime',
+    ];
     if (!WS_ROUTES.includes(url.pathname)) {
       socket.destroy();
       return;
@@ -5264,6 +8217,8 @@ initData().then(async () => {
 
       if (url.pathname === '/api/ai/transcribe/stream') {
         openTranscribeStreamProxy(req, socket, head, url, clientIp);
+      } else if (url.pathname === '/api/ai/openclaw/realtime') {
+        openOpenclawRealtime(req, socket, head, url, clientIp);
       } else {
         openRealtimeProxy(req, socket, head, url, clientIp);
       }
@@ -5405,6 +8360,80 @@ initData().then(async () => {
     });
   }
 
+  // Browser-owned WebSocket session whose model turn is executed by OpenClaw.
+  // Credentials, private service addresses and the paired Gateway identity
+  // remain server-side. The browser sends PCM16 and receives only bounded
+  // transcript/audio protocol events.
+  function openOpenclawRealtime(req, socket, head, url, clientIp) {
+    wss.handleUpgrade(req, socket, head, (clientWs) => {
+      const settings = readJSON('settings.json');
+      const integrations = settings.integrations || {};
+      if (integrations.openclawEnabled !== true || process.env.OPENCLAW_BROWSER_TALK_ENABLED !== 'true') {
+        clientWs.close(1013, 'OpenClaw browser Talk is disabled');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
+
+      const model = integrations.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
+      const language = String(url.searchParams.get('language') || 'en').slice(0, 8);
+      const wsBase = getSttBase().replace(/^http/, 'ws').replace(/\/+$/, '');
+      const whisperUrl = `${wsBase}/v1/audio/transcriptions`
+        + `?model=${encodeURIComponent(model)}`
+        + `&language=${encodeURIComponent(language)}`
+        + '&response_format=json';
+      const sessionId = `browser-talk-${crypto.randomUUID()}`;
+
+      const realtime = createOpenclawRealtimeSession({
+        clientWs,
+        sessionId,
+        agentId: 'main',
+        logger: {
+          warn: (message, meta) => logger.warn('voice', message, meta, clientIp),
+          error: (message, meta) => logger.error('voice', message, meta, clientIp),
+        },
+        createWhisperSocket: () => new WebSocket(whisperUrl),
+        runAgentTurn: (turn) => runOpenclawAgentTurn({
+          ...turn,
+          clientVersion: pkg.version,
+        }),
+        synthesize: async (text, options = {}) => xttsSynthesisQueue(async () => {
+          const response = await fetch(`${getCoquiTtsUrl().replace(/\/+$/, '')}/tts_to_audio/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: options.signal,
+            body: JSON.stringify({
+              text: String(text).slice(0, 5000),
+              speaker_wav: integrations.coquiSpeaker || 'frost',
+              language: 'en',
+            }),
+          });
+          if (!response.ok) {
+            throw new Error(`XTTS returned HTTP ${response.status}`);
+          }
+          return Buffer.from(await response.arrayBuffer());
+        }),
+      });
+
+      clientWs.on('message', (data) => {
+        if (!wsSttRateCheck(clientIp)) {
+          clientWs.close(1008, 'Rate limit exceeded');
+          return;
+        }
+        realtime.handleMessage(data);
+      });
+
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        realtime.close();
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+      };
+      clientWs.on('close', release);
+      clientWs.on('error', release);
+    });
+  }
+
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
 
@@ -5450,6 +8479,7 @@ initData().then(async () => {
       server,
       hooks: [
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
+        { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'logger', fn: () => logger.shutdown() },
         { name: 'dal', fn: () => dal.close() },
       ],

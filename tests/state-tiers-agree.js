@@ -103,7 +103,7 @@ const uniq = (a) => Array.from(new Set(a)).sort();
 
 // --- tier 1: what the stylesheet paints ---------------------------------
 const styled = uniq(
-  Array.from(cssRaw.matchAll(/\[data-state="([a-z-]+)"\]/g)).map((m) => m[1])
+  Array.from(cssRaw.matchAll(/\.frost-cc-state\[data-state="([a-z-]+)"\]/g)).map((m) => m[1])
 );
 
 // --- tier 2: what STATES declares ---------------------------------------
@@ -151,6 +151,9 @@ console.log('');
 console.log('controls');
 
 check('CONTROL: the stylesheet was parsed and yielded states', styled.length >= 5);
+check('CONTROL: unrelated widget status states are excluded',
+  cssRaw.includes('.frost-cc-ha-status[data-state="live"]')
+    && !styled.includes('live'));
 check('CONTROL: the STATES block was parsed', declared.length >= 5);
 check('CONTROL: stateFromFlags was located and parsed', produced.length >= 3);
 

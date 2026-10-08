@@ -1,0 +1,544 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { CATALOG, publicCatalog } = require('../lib/widgetCatalog');
+const { validateWidgetLayout } = require('../lib/widgetLayout');
+const root = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+let checks = 0;
+async function check(name, fn) {
+  await fn();
+  checks += 1;
+  console.log('  ok ' + name);
+}
+
+class Element {
+  constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.events = {}; this.dataset = {}; }
+  append(...nodes) { nodes.forEach(node => { node.parentElement = this; }); this.children.push(...nodes); }
+  prepend(node) { this.children.unshift(node); }
+  focus() { this.focused = true; }
+  contains(node) { return this.children.includes(node); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  getAttribute(key) { return key === 'src' ? this.src || null : this.attributes[key] || null; }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); }
+  replaceWith(node) {
+    const index = this.parentElement.children.indexOf(this);
+    this.parentElement.children[index] = node;
+    node.parentElement = this.parentElement;
+  }
+  addEventListener(key, value) { this.events[key] = value; }
+  get text() { return [this.textContent || '', ...this.children.map(child => child.text)].join(' '); }
+}
+const document = { createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+  createTextNode: text => Object.assign(new Element('#text'), { textContent: text }),
+  hidden: false, querySelector: () => null };
+const intervals = new Map();
+let intervalId = 0;
+const context = vm.createContext({
+  document, navigator: { onLine: true }, window: { matchMedia: () => ({ matches: false }) },
+  Date, Number, Set, Map, Promise, AbortController, setTimeout, clearTimeout,
+  setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
+  clearInterval(id) { intervals.delete(id); },
+});
+vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''), context);
+const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
+const rows = (key, data) => Object.fromEntries(agentRows(key, data));
+const now = Date.now();
+const snapshot = {
+  checkedAt: now, ttlMs: 60000, stale: false,
+  system: { nodes: [
+    { id: 'healthy', label: 'Healthy', probe: 'ready' },
+    { id: 'offline', label: 'Offline', probe: 'failed' },
+    { id: 'weak', probe: 'http' },
+    { id: 'logs', binding: 'logs' },
+    { id: 'partial', binding: 'partial' },
+    { id: 'quiet', binding: 'quiet' },
+    { id: 'missing' },
+    { id: 'config', binding: 'config' },
+  ] },
+  probes: { ready: { state: 'live' }, failed: { state: 'down' }, http: { state: 'live', weak: true } },
+  nodes: { logs: { state: 'live', source: 'loki' }, partial: { state: 'degraded' },
+    quiet: { state: 'unknown' }, config: { state: 'implemented' } },
+};
+
+(async () => {
+  await check('GitHub operational status renders as healthy rather than unknown', () => {
+    assert.equal(statusTone('All Systems Operational'), 'ok');
+    assert.equal(statusTone('Operational'), 'ok');
+    assert.equal(statusTone('Partially Operational'), 'unknown');
+    assert.equal(statusTone('Degraded'), 'issue');
+  });
+
+  await check('all 12 canonical agents have catalogue and persistent-layout identities', () => {
+    const schema = read('migrate/schema.sql').match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\)/)[0];
+    const keys = [...schema.matchAll(/\('([^']+)',/g)].map(match => match[1]);
+    assert.equal(keys.length, 12);
+    assert.deepEqual(keys.slice(-3), ['aureus', 'pulse', 'envoy']);
+    assert.ok(!keys.some(key => key.endsWith('-life')));
+    for (const key of keys) {
+      const item = CATALOG.find(entry => entry.agentKey === key);
+      assert.ok(item, key);
+      assert.equal(item.id, 'agent-' + key);
+      const value = { rail: 'left', column: 2, order: 4, minimized: true, removed: true };
+      assert.deepEqual(validateWidgetLayout({ columns: { left: 3, right: 1 }, widgets: { [item.id]: value } }).widgets[item.id], value);
+    }
+    assert.equal(publicCatalog([]).filter(item => item.agentKey && item.enabled).length, 0);
+  });
+  await check('legacy duplicate widget settings migrate to one canonical card', () => {
+    const catalog = publicCatalog(['agent-keeper-life', 'agent-keeper']);
+    assert.equal(catalog.find(item => item.id === 'agent-keeper').enabled, true);
+    assert.equal(catalog.some(item => item.id === 'agent-keeper-life'), false);
+    const legacy = { rail: 'right', column: 1, order: 7, minimized: false, removed: false };
+    assert.deepEqual(
+      validateWidgetLayout({
+        columns: { left: 2, right: 2 },
+        widgets: { 'agent-keeper-life': legacy },
+      }).widgets,
+      { 'agent-keeper': legacy },
+    );
+    const canonical = { ...legacy, rail: 'left', order: 2 };
+    assert.deepEqual(
+      validateWidgetLayout({
+        columns: { left: 2, right: 2 },
+        widgets: { 'agent-keeper-life': legacy, 'agent-keeper': canonical },
+      }).widgets['agent-keeper'],
+      canonical,
+    );
+  });
+  await check('Grid measures actual component count and separates evidence from healthy', () => {
+    const result = systemMapSummary(snapshot, now);
+    assert.equal(result.total, 8);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.counts)), { healthy: 1, live: 2, degraded: 1, offline: 1, unknown: 3 });
+    assert.equal(result.problems.length, 2);
+  });
+  await check('must-fail control catches treating missing telemetry as healthy', () => {
+    const result = systemMapSummary(snapshot, now);
+    result.counts.healthy += result.counts.unknown;
+    assert.throws(() => assert.equal(result.counts.healthy, 1));
+  });
+  await check('expired, failed, future and absent snapshots never retain a health verdict', () => {
+    for (const value of [
+      { ...snapshot, stale: true }, { ...snapshot, checkedAt: now - 60000 },
+      { ...snapshot, checkedAt: now + 1000 }, { ...snapshot, checkedAt: null },
+    ]) {
+      const result = systemMapSummary(value, now);
+      assert.equal(result.counts.unknown, 8);
+      assert.equal(result.problems.length, 0);
+    }
+    assert.equal(systemMapSummary(null), null);
+  });
+  await check('Curator preserves valid zero, partial results and provider-specific errors', () => {
+    const result = rows('curator', { media: {
+      plex: { state: 'available', movies: 0, series: 6 },
+      radarr: { state: 'degraded', inventory: { total: 4 }, queue: null },
+      sonarr: { state: 'unconfigured' }, seerr: { state: 'unavailable' },
+    }, home: { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '0 MB/s' }] }] } });
+    assert.equal(result.Plex, '0 movies / 6 series');
+    assert.equal(result.Radarr, '4 movies / Unavailable (partial)');
+    assert.equal(result.Sonarr, 'Not configured');
+    assert.equal(result.Seerr, 'Unavailable');
+    assert.equal(result.SABnzbd, '0 MB/s');
+    assert.equal(rows('curator', {}).Plex, 'Unavailable');
+    assert.equal(rows('curator', { home: { connected: false, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '999 MB/s' }] }] } }).SABnzbd, 'Unavailable');
+  });
+  await check('malformed nested source data stays unavailable instead of crashing every card', () => {
+    assert.equal(rows('keeper', { boards: { boards: [null] }, tasks: { tasks: [null] } }).Briefings, 'Unavailable');
+    assert.equal(rows('keeper', { tasks: { tasks: [null] } })['Recent task'], 'Unavailable');
+    assert.equal(systemMapSummary({ system: { nodes: [null] } }), null);
+    assert.equal(systemMapSummary({ system: { nodes: [] } }), null);
+    assert.equal(rows('curator', { home: { connected: true, badges: {} } }).SABnzbd, 'Unavailable');
+    assert.equal(rows('curator', { home: { connected: true,
+      badges: [{ id: 'sensor.sabnzbd_speed', values: [null] }] } }).SABnzbd, 'Unavailable');
+  });
+  await check('canonical widgets aggregate work and private history under one identity', () => {
+    const data = { boards: { boards: [
+      { agent_key: 'keeper', title: 'Work', updated_at: '2026-09-29T10:00:00Z' },
+      { agent_key: 'keeper-life', title: 'Private', updated_at: '2026-09-29T11:00:00Z' },
+    ] }, tasks: { tasks: [{ agent_id: 'keeper-life', status: 'running' }] } };
+    assert.equal(rows('keeper', data)['Briefings'], 2);
+    assert.equal(rows('keeper', data)['Latest report'], 'Private');
+    assert.equal(rows('keeper', data)['Recent task'], 'running');
+    assert.equal(rows('keeper', {})['Briefings'], 'Unavailable');
+    assert.equal(rows('keeper', { boards: { boards: [] } })['Briefings'], 0);
+  });
+  await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
+    const result = rows('keeper', {
+      agents: { agents: [{
+        id: 'keeper',
+        execution: {
+          runtimes: ['scout', 'openclaw'],
+          operations: [
+            { id: 'memory.search', approval: 'observe' },
+            { id: 'memory.propose', approval: 'prepare' },
+            { id: 'memory.commit', approval: 'execute' },
+          ],
+          handoffs: [{ agent: 'sentinel' }],
+        },
+      }] },
+      boards: { boards: [{
+        agent_key: 'keeper',
+        metadata: { action_items: [{ id: 'audit' }] },
+      }] },
+    });
+    assert.equal(result.Runtime, 'Work + Private');
+    assert.equal(result.Operations, '3 bounded');
+    assert.equal(result['Approval gate'], '1 read / 1 prepare / 1 execute');
+    assert.equal(result.Handoffs, '1 defined');
+    assert.equal(result['Available actions'], 1);
+  });
+  await check('Aureus renders measured MSFT price and market ranges', () => {
+    const result = rows('aureus', { market: { quotes: [{
+      symbol: 'MSFT', currency: 'USD', price: 420, changePercent: 5,
+      dayLow: 395, dayHigh: 425, fiftyTwoWeekLow: 300, fiftyTwoWeekHigh: 450,
+      asOf: '2026-10-05T12:00:00.000Z', stale: false,
+    }] } });
+    assert.equal(result['MSFT price'], '$420.00');
+    assert.equal(result['Day change'], '+5.00%');
+    assert.equal(result['Day range'], '$395.00 - $425.00');
+    assert.equal(result['52-week range'], '$300.00 - $450.00');
+    assert.match(result['Quote time'], /^2026-10-05/);
+    assert.equal(rows('aureus', {})['MSFT price'], 'Unavailable');
+    assert.equal(rows('aureus', { market: { quotes: [{
+      symbol: 'MSFT', currency: 'USD', price: 390, changePercent: -2.5,
+    }] } })['Day change'], '-2.50%');
+    assert.equal(metricPresentation('Day change', '-1.25%').tone, 'critical');
+  });
+  await check('navigation uses the actual section anchor, validates bridge results and reports fallback', async () => {
+    let scrolled = 0, left = 0, focused = null;
+    let notice;
+    const section = { id: 'real-architecture', scrollIntoView() { scrolled++; },
+      querySelector: () => notice, prepend(value) { notice = value; } };
+    const doc = { createElement: document.createElement, querySelector: () => ({ closest: () => section }) };
+    const win = { location: {}, async openArchitectureComponent(id) { focused = id; return { ok: id === 'offline', error: 'Unknown' }; } };
+    const options = { doc, win, leave() { left++; } };
+    assert.equal((await openAgentDestination('architecture', 'offline', options)).ok, true);
+    assert.equal(focused, 'offline');
+    assert.equal(scrolled, 1);
+    assert.equal((await openAgentDestination('architecture', 'invalid', options)).ok, false);
+    assert.equal(left, 1);
+    delete win.openArchitectureComponent;
+    const fallback = await openAgentDestination('architecture', 'offline', options);
+    assert.equal(fallback.ok, false);
+    assert.match(fallback.error, /focus is unavailable/);
+    assert.equal(win.location.hash, 'real-architecture');
+    assert.equal(notice.textContent, fallback.error);
+    assert.equal(notice.focused, true);
+    assert.equal((await openAgentDestination('architecture', null, { ...options, doc: { querySelector: () => null } })).ok, false);
+  });
+  await check('Grid is the user-facing name while architecture IDs and APIs remain stable', async () => {
+    const agentSource = read('public/js/frost/agentWidgets.js');
+    const renderer = read('public/apps/architecture/architecture.js');
+    const universe = read('public/apps/architecture/universe.js');
+    const admin = read('public/js/admin.js');
+    assert.match(agentSource, /Grid opened; component focus is unavailable\./);
+    assert.doesNotMatch(agentSource, /link\.textContent = `Open /);
+    assert.match(renderer, /aria-label="Grid views"/);
+    assert.match(renderer, /Grid content could not be loaded/);
+    assert.match(universe, /<h3>Grid universe<\/h3>/);
+    assert.match(universe, /aria-label="Grid star map\./);
+    assert.match(admin, /title: '<p>Grid<\/p>'/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Grid' \}/);
+    assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
+    assert.match(admin, /custom-block-header h3'\)\.textContent/);
+    assert.match(admin, /pageTemplateName\(template\)/);
+    assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
+  });
+  await check('Hearth owns the Home Assistant snapshot while Grid remains infrastructure-only', () => {
+    const agentSource = read('public/js/frost/agentWidgets.js');
+    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'boards', 'agents'\]/);
+    assert.match(agentSource, /\['sentinel', 'hearth'\]\.includes\(key\)/);
+  });
+  await check('each icon opens the canonical agent board', async () => {
+    const source = read('public/js/app.js');
+    const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
+    assert.match(bridge, /window.openFrostAgentBoard/);
+    let loaded = 0, selected = null, focused = false;
+    const member = { dataset: { fccRoleMember: 'openclaw' }, focus() { focused = true; }, scrollIntoView() {} };
+    const host = {
+      querySelector: selector => selector === '.fcc-cockpit' ? {} : selector === '.fcc-panel' ? member : null,
+      querySelectorAll: () => [member],
+    };
+    const state = { data: null };
+    const win = {};
+    vm.runInNewContext(bridge, {
+      window: win, frostState: state, Array,
+      document: { querySelector: () => host },
+      async loadFrostCommand() { loaded++; state.data = {
+        tabs: [{ key: 'keeper', static: false }],
+        boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }],
+      }; },
+      frostSetTab(key, slug) { selected = [key, slug]; },
+      frostCanonicalAgentKey(key) { return key; },
+    });
+    assert.equal((await win.openFrostAgentBoard('keeper')).ok, true);
+    assert.deepEqual(selected, ['keeper', null]);
+    assert.equal(focused, true);
+    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
+    assert.deepEqual(selected, ['keeper', 'openclaw-keeper-memory']);
+    assert.equal((await win.openFrostAgentBoard('keeper', 'foreign-board')).ok, false);
+    selected = null;
+    assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
+    assert.equal(selected, null);
+    assert.ok(loaded > 0);
+
+    let passed, passedSlug;
+    const result = await openAgentDestination('command', 'keeper', {
+      doc: { querySelector: () => ({ closest: () => ({ id: 'boards' }) }) },
+      boardSlug: 'openclaw-keeper-memory',
+      win: { async openFrostAgentBoard(key, slug) { passed = key; passedSlug = slug; return { ok: true }; } }, leave() {},
+    });
+    assert.equal(result.ok, true);
+    assert.equal(passed, 'keeper');
+    assert.equal(passedSlug, 'openclaw-keeper-memory');
+  });
+  await check('actual architecture bridge loads before focus; unknown IDs preserve existing selection', async () => {
+    const source = read('public/apps/architecture/architecture.js');
+    const bridge = source.slice(source.indexOf('  window.openArchitectureComponent ='), source.indexOf('  // On logout'));
+    assert.match(bridge, /window.openArchitectureComponent/);
+    const rootEl = {};
+    let loaded = 0, focused = null, painted = 0, inspected = null;
+    const state = { topology: null, tab: 'now', routing: { selected: 'original', scope: 'routing' } };
+    const host = { querySelector: () => rootEl, closest: () => null };
+    const universe = { focusComponent(id) { focused = id; state.routing.selected = id; return true; } };
+    const win = {};
+    vm.runInNewContext(bridge, {
+      window: win, state, Array,
+      async loadArchitecture() { loaded++; state.topology = { system: snapshot.system, tabs: [{ id: 'flow' }] }; },
+      hosts: () => [host], paintTab() { painted++; },
+      universes: new Map([[rootEl, universe]]),
+      inspectComponent(_host, id) { inspected = id; },
+    });
+    await check('board bridge rejects an account transition during load without selecting a board', async () => {
+      const source = read('public/js/app.js');
+      const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
+      let finish, selected = false;
+      const sandbox = { window: {}, frostState: { data: null }, Array,
+        loadFrostCommand: () => new Promise(resolve => { finish = resolve; }),
+        frostSetTab() { selected = true; } };
+      vm.runInNewContext(bridge, sandbox);
+      const pending = sandbox.window.openFrostAgentBoard('curator');
+      sandbox.frostState = { data: { tabs: [{ key: 'curator', static: false }] } };
+      finish();
+      assert.equal((await pending).ok, false);
+      assert.equal(selected, false);
+    });
+    assert.equal((await win.openArchitectureComponent('bogus')).ok, false);
+    assert.equal(loaded, 1);
+    assert.equal(state.routing.selected, 'original');
+    assert.equal(state.tab, 'now');
+    assert.equal(painted, 0);
+    assert.equal((await win.openArchitectureComponent('offline')).ok, true);
+    assert.equal(state.tab, 'flow');
+    assert.equal(state.routing.scope, 'system');
+    assert.equal(focused, 'offline');
+    assert.equal(inspected, null);
+    assert.equal((await win.openArchitectureComponent('')).ok, false);
+  });
+  await check('actual universe bridge delegates valid IDs to existing flight and rejects missing nodes', () => {
+    const source = read('public/apps/architecture/universe.js');
+    const body = source.slice(source.indexOf('      focusComponent(id) {') + '      focusComponent(id) {'.length,
+      source.indexOf('      destroy()'));
+    let focused = null;
+    const focus = vm.runInNewContext('(function(id) {' + body.replace(/},\s*$/, '}') + ')',
+      { destroyed: false, model: { nodes: snapshot.system.nodes }, inspect(id) { focused = id; } });
+    assert.equal(focus('bogus'), false);
+    assert.equal(focused, null);
+    assert.equal(focus('offline'), true);
+    assert.equal(focused, 'offline');
+  });
+  await check('renderer refreshes independent sources and exposes one failed provider without blanking Grid', async () => {
+    const registered = new Map(), requests = [];
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
+      async fetchImpl(url) {
+        requests.push(url);
+        if (url.includes('curator')) throw new Error('media down');
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('architecture') ? snapshot
+          : url.includes('boards') ? { boards: [], tabs: [] }
+            : { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '2 MB/s' }] }] } };
+      },
+    });
+    CATALOG.filter(item => ['curator', 'grid'].includes(item.agentKey)).forEach(widgets.add);
+    widgets.start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(registered.get('agent-curator').text, /Plex \u2014/);
+    assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
+    assert.match(registered.get('agent-grid').text, /Map nodes 8/);
+    assert.equal(requests.length, 5);
+    assert.equal(registered.get('agent-grid').children[3].children.length, 3);
+    assert.doesNotMatch(registered.get('agent-grid').text, /Open Grid/);
+    assert.doesNotMatch(registered.get('agent-curator').text, /Open Curator/);
+    const boardIcon = registered.get('agent-grid').children[3].children[2];
+    assert.equal(boardIcon.attributes['aria-label'], 'Open Grid agent board');
+    assert.equal(boardIcon.type, 'button');
+    let stopped = false;
+    await boardIcon.events.click({ stopPropagation() { stopped = true; } });
+    assert.equal(stopped, true);
+    widgets.stop();
+    assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+    assert.equal(intervals.size, 0);
+  });
+  await check('account reset aborts requests and late results cannot restore old account content', async () => {
+    const requests = [];
+    const registered = new Map();
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
+      fetchImpl(url, options) { return new Promise(resolve => { requests.push({ url, signal: options.signal, resolve }); }); },
+    });
+    widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
+    widgets.start();
+    widgets.stop();
+    assert.ok(requests.every(request => request.signal.aborted));
+    requests.forEach(request => request.resolve({ ok: true, json: async () => request.url.includes('/agents')
+      ? { agents: [] } : request.url.includes('architecture') ? snapshot : { boards: [] } }));
+    await new Promise(done => setImmediate(done));
+    assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+  });
+  await check('removed/minimized cards do not request data', async () => {
+    let requests = 0;
+    const widgets = createAgentWidgets({ register() {}, visible: () => false, leave() {},
+      fetchImpl() { requests++; throw new Error('must not request'); } });
+    CATALOG.filter(item => item.agentKey).forEach(widgets.add);
+    widgets.start();
+    await widgets.refresh();
+    assert.equal(requests, 0);
+    widgets.stop();
+  });
+  await check('all portraits use the same role assets as the Command menu and reject unsafe URLs', () => {
+    const schema = read('migrate/schema.sql');
+    for (const item of CATALOG.filter(item => item.agentKey)) {
+      assert.equal(agentImage(item.imageUrl), item.imageUrl);
+      assert.ok(fs.existsSync(path.join(root, 'public', item.imageUrl)));
+      assert.ok(schema.includes(`/images/frost/${item.agentKey}-tab.png`),
+        'board card must come from the seeded Frost menu');
+    }
+    for (const url of ['javascript:alert(1)', '//example.test/x.png', '/images/frost/../x.png', 'https://external.test/x.png']) {
+      assert.equal(agentImage(url), null);
+    }
+    assert.equal(agentImage('/uploads/custom-agent.png'), '/uploads/custom-agent.png');
+  });
+  await check('compact agent chrome shares one grid row without shrinking touch targets', () => {
+    const css = read('public/ui/styles/frost-command-center.css');
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \{[^}]*display: grid;[^}]*padding: 8px;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card > \.frost-cc-widget-controls \{[^}]*position: static;[^}]*grid-column: 2;[^}]*grid-row: 1;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-title \{[^}]*grid-column: 1;[^}]*grid-row: 1;[^}]*margin: 0;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-widget-link \{[^}]*min-height: 44px;[^}]*font-size: 0.7rem;/);
+  });
+  await check('compact icons retain complete accessible meanings, valid zeros and partial states', () => {
+    assert.equal(metricPresentation('System map', '70 components').value, '70');
+    assert.equal(metricPresentation('Briefings', 0).value, '0');
+    assert.equal(metricPresentation('Plex', 'Unavailable').state, 'unavailable');
+    assert.match(metricPresentation('Plex', 'Unavailable').detail, /Unavailable/);
+    assert.equal(metricPresentation('Sonarr', '42 series (partial)').state, 'partial');
+    assert.match(metricPresentation('Recent task', 'running').detail, /latest 100 tasks/);
+    assert.equal(metricPresentation('Recent task', 'running').state, 'running');
+    assert.equal(metricPresentation('Plex', '100 movies / Unavailable').state, 'partial');
+    assert.equal(metricPresentation('Latest report', 'Investigate unknown and partially failed services').state, 'measured');
+    assert.equal(metricPresentation('Latest report', 'Investigate unknown and partially failed services').tone, null);
+    assert.equal(metricPresentation('System map', '70 components').inline, true);
+    assert.equal(metricPresentation('Plex', '945 movies / 345 series').inline, false);
+    assert.equal(metricPresentation('Workflow', 'success').tone, 'ok');
+    assert.equal(metricPresentation('Workflow', 'failure').tone, 'critical');
+    assert.equal(metricPresentation('Recent task', 'queued').tone, 'neutral');
+    assert.equal(metricPresentation('Degraded', 3).tone, 'issue');
+    assert.equal(metricPresentation('Degraded', 0).tone, 'ok');
+    assert.equal(metricPresentation('Offline', 1).tone, 'critical');
+    assert.equal(metricPresentation('Unknown / unmeasured', 4).tone, 'unknown');
+  });
+  await check('Gateway session counts accept legacy aliases but render on canonical widgets', () => {
+    const data = { gateway: { openclaw: { reachable: true, agents: [
+      { id: 'keeper-life', sessionCount: 0 }, { id: 'main', sessionCount: 99 },
+    ] } } };
+    assert.equal(rows('keeper', data).Sessions, 0);
+    assert.equal(rows('forge', data).Sessions, 'Unavailable');
+    data.gateway.openclaw.reachable = false;
+    assert.equal(rows('keeper', data).Sessions, 'Unavailable');
+  });
+  await check('metric nodes stay stable; only real changed readings animate and reduced motion disables it', async () => {
+    let current = 1, animations = 0;
+    const registered = new Map();
+    const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {}, async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('boards')
+          ? { boards: Array.from({ length: current }, () => ({ agent_key: 'atlas', title: 'Report' })), tabs: [] }
+          : { tasks: [] } };
+      } });
+    widgets.add(CATALOG.find(item => item.agentKey === 'atlas'));
+    widgets.start();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = registered.get('agent-atlas'), body = panel.children[1];
+    const metric = body.children[0], reading = metric.children[2];
+    reading.animate = () => { animations++; };
+    await widgets.refresh();
+    assert.equal(animations, 0);
+    current = 2;
+    await widgets.refresh();
+    assert.equal(body.children[0], metric);
+    assert.equal(reading.textContent, '2');
+    assert.equal(animations, 1);
+    context.window.matchMedia = () => ({ matches: true });
+    current = 3;
+    await widgets.refresh();
+    assert.equal(reading.textContent, '3');
+    assert.equal(animations, 1);
+    context.window.matchMedia = () => ({ matches: false });
+    const portrait = panel.children[0].children[0];
+    assert.equal(portrait.src, '/images/agents/atlas.png');
+    portrait.events.error();
+    assert.equal(portrait.hidden, true);
+    widgets.stop();
+  });
+  await check('board-card overrides, malformed tabs and invalid dates cannot replace head portraits', async () => {
+    let tabs = [{ key: 'curator', image_url: '/uploads/curator-custom.png' }];
+    const registered = new Map();
+    const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {}, async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('boards') ? { boards: [], tabs }
+          : url.includes('overview') ? { plex: { state: 'unavailable' }, checkedAt: 'invalid-date' }
+            : { connected: false } };
+      } });
+    widgets.add(CATALOG.find(item => item.agentKey === 'curator'));
+    widgets.start();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = registered.get('agent-curator');
+    assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
+    assert.equal(panel.children[3].children[1].title, 'No current snapshot');
+    assert.equal(panel.children[3].children[0].text.trim(), 'Partial');
+    tabs = { malformed: true };
+    await widgets.refresh();
+    assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
+    widgets.stop();
+  });
+  await check('old hidden-card samples expire on refresh without falsely retaining live counts', async () => {
+    let shown = true;
+    const originalDate = context.Date;
+    const registered = new Map();
+    const widgets = createAgentWidgets({ register(element, id) { registered.set(id, element); },
+      visible: () => shown, leave() {}, async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('boards') ? { boards: [] } : snapshot };
+      } });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.match(registered.get('agent-grid').text, /Map nodes 8/);
+      shown = false;
+      context.Date = class extends Date { static now() { return Date.now() + 90001; } };
+      await widgets.refresh();
+      assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+      assert.equal(registered.get('agent-grid').children[3].children[0].text.trim(), 'No data');
+    } finally {
+      context.Date = originalDate;
+      widgets.stop();
+    }
+  });
+  console.log(`\n${checks} agent widget checks passed`);
+})().catch(error => { console.error(error); process.exitCode = 1; });

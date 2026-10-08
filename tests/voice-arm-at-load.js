@@ -50,6 +50,7 @@ const APP_PATH = path.join(root, 'public/js/app.js');
 const frostSource = fs.readFileSync(FROST_PATH, 'utf8');
 const wwdSource = fs.readFileSync(WWD_PATH, 'utf8');
 const appSource = fs.readFileSync(APP_PATH, 'utf8');
+const { resolveDefaults } = require('../lib/featureDefaults');
 
 let passed = 0;
 let failed = 0;
@@ -138,12 +139,14 @@ const ANCHORS = {
   armVoiceAtLoad: 'async function armVoiceAtLoad() {',
   syncVoiceArmed: 'function syncVoiceArmed() {',
   muteVoice: 'function muteVoice() {',
+  openWakePanel: 'function openWakePanel() {',
   onWakeWord: 'onWakeWord: () => {',
 };
 
 const MUTE_READ_FIRST = "const FROST_MUTE_KEY = 'frost:muted';";
 const MUTE_READ_LAST = 'voiceController.muted = startMuted;';
 const LOAD_ARM_LINE = 'if (!startMuted) armVoiceAtLoad();';
+const WAKE_HANDOFF_KEY = "const wakeHandoffKey = 'frost:wake-handoff';";
 
 section('extraction: every region the harness runs was actually found');
 
@@ -155,13 +158,40 @@ check('CONTROL: all six source anchors resolve in Frost.js', () => {
 
 check('CONTROL: the mute-preference read region resolves', () => {
   const region = extractRegion(frostSource, MUTE_READ_FIRST, MUTE_READ_LAST);
-  assert.ok(region.includes("!== 'false'"),
-    'the default-muted comparison is not in the extracted region');
+  assert.ok(region.includes('SNFXFrostMutePreference.resolve'),
+    'the shared Admin/browser mute resolver is not in the extracted region');
 });
 
 check('CONTROL: the page-load arming line is present in Frost.js', () => {
   assert.notStrictEqual(frostSource.indexOf(LOAD_ARM_LINE), -1,
     'nothing arms at page load; every arm below would be testing a harness');
+});
+
+check('command-centre navigation preserves one pending wake greeting', () => {
+  assert.notStrictEqual(frostSource.indexOf(WAKE_HANDOFF_KEY), -1,
+    'the wake handoff key is missing');
+  assert.match(
+    frostSource,
+    /sessionStorage\.setItem\(wakeHandoffKey,\s*'pending'\);[\s\S]*window\.location\.assign\('\/frost'\);/,
+    'the wake must be recorded before navigation can destroy the source page',
+  );
+  assert.match(
+    frostSource,
+    /window\.sessionStorage\.getItem\(wakeHandoffKey\) === 'pending';[\s\S]*window\.sessionStorage\.removeItem\(wakeHandoffKey\);/,
+    'the standalone page must consume and clear the handoff before greeting',
+  );
+  const ready = frostSource.indexOf("console.log('[Frost] Voice integration ready')");
+  const consume = frostSource.indexOf('let wakeHandoffPending = false;');
+  assert.ok(ready !== -1 && consume > ready,
+    'the standalone page must not consume the wake before voice setup is ready');
+  const handoffBlock = extractBlock(frostSource, 'if (wakeHandoffPending) {');
+  assert.strictEqual((handoffBlock.match(/openWakePanel\(\)/g) || []).length, 1,
+    'one wake handoff must enter the shared wake path exactly once');
+  const wakePanelBlock = extractBlock(frostSource, ANCHORS.openWakePanel);
+  assert.strictEqual((wakePanelBlock.match(/voiceController\.speak\(/g) || []).length, 1,
+    'the shared wake path must produce exactly one greeting');
+  assert.match(wakePanelBlock, /voiceController\.beginConversation\(\);[\s\S]*voiceController\.speak\(/,
+    'conversation mode must begin before the greeting is spoken');
 });
 
 // ---------------------------------------------------------------------------
@@ -322,6 +352,8 @@ function buildHarness(source, opts) {
   };
 
   const fakeWindow = {
+    SNFXFrostMutePreference: new Function('return ({'
+      + extractBlock(appSource, 'resolve(stored, micEnabledByDefault) {') + '});')(),
     FrostAudioHub: {
       sharedAudioHub: {
         acquire: async () => { env.gumCalls += 1; },
@@ -338,6 +370,7 @@ function buildHarness(source, opts) {
     extractBlock(source, ANCHORS.armVoiceAtLoad),
     extractBlock(source, ANCHORS.syncVoiceArmed),
     extractBlock(source, ANCHORS.muteVoice),
+    extractBlock(source, ANCHORS.openWakePanel),
     extractRegion(source, MUTE_READ_FIRST, MUTE_READ_LAST),
     // The page-load arming line, run verbatim. Located rather than retyped so
     // that deleting it from Frost.js removes it from the harness too -- which
@@ -345,13 +378,13 @@ function buildHarness(source, opts) {
     `async function __runLoadArm() { ${
       source.indexOf(LOAD_ARM_LINE) === -1 ? '' : LOAD_ARM_LINE
     } await __drain(); }`,
-    'return { startVoice, armVoice, armVoiceAtLoad, syncVoiceArmed, muteVoice,'
+    'return { startVoice, armVoice, armVoiceAtLoad, syncVoiceArmed, muteVoice, openWakePanel,'
       + ' __runLoadArm, startMuted, isArmed: () => voiceArmed };',
   ].join('\n\n');
 
   const factory = new Function(
     'voiceController', 'navigator', 'window', 'console', 'localStorage',
-    'panel', 'orb', 'setStatus', '__drain', body,
+    'panel', 'orb', 'setStatus', '__drain', 'micEnabledByDefault', body,
   );
 
   const drain = async () => {
@@ -361,7 +394,7 @@ function buildHarness(source, opts) {
   const api = factory(
     voiceController, fakeNavigator, fakeWindow,
     { log() {}, warn() {} }, storage,
-    panel, orb, () => {}, drain,
+    panel, orb, () => {}, drain, options.defaultMicEnabled === true,
   );
 
   // The real onWakeWord body, so "the wake word fires" is asserted by the
@@ -370,8 +403,8 @@ function buildHarness(source, opts) {
   const wakeInner = wakeBody.slice(wakeBody.indexOf('{') + 1, wakeBody.lastIndexOf('}'));
   // eslint-disable-next-line no-new-func
   env.onWakeWord = new Function(
-    'panel', 'orb', 'voiceController', 'window', 'setStatus', wakeInner,
-  ).bind(null, panel, orb, voiceController, fakeWindow, () => {});
+    'panel', 'orb', 'voiceController', 'window', 'setStatus', 'openWakePanel', wakeInner,
+  ).bind(null, panel, orb, voiceController, fakeWindow, () => {}, api.openWakePanel);
 
   return { api, env, panel, detector, voiceController, drain };
 }
@@ -401,12 +434,57 @@ check('...and the wake word can then actually open the command centre', async ()
     'onWakeWord did not reach panel.classList.add("open")');
 });
 
-check('first visit (no stored preference) does NOT acquire', async () => {
-  const h = buildHarness(frostSource, { stored: null, permission: 'granted' });
+check('Admin default off with no browser preference does NOT acquire', async () => {
+  const h = buildHarness(frostSource, {
+    stored: null,
+    permission: 'granted',
+    defaultMicEnabled: false,
+  });
   assert.strictEqual(h.api.startMuted, true, 'an absent key must default to muted');
   await h.api.__runLoadArm();
   assert.strictEqual(h.env.initializeCalls, 0, 'a first-time visitor was armed');
   assert.strictEqual(h.env.gumCalls, 0, 'a first-time visitor reached the device');
+});
+
+check('Admin default on arms a first visit with no browser preference', async () => {
+  const h = buildHarness(frostSource, {
+    stored: null,
+    permission: 'granted',
+    defaultMicEnabled: true,
+  });
+  assert.strictEqual(h.api.startMuted, false, 'Admin default on must resolve to unmuted');
+  await h.api.__runLoadArm();
+  assert.strictEqual(h.env.initializeCalls, 1, 'the Admin default did not arm Frost');
+});
+
+check('repository default starts unmuted and arms only with existing permission', async () => {
+  const defaults = resolveDefaults({});
+  assert.strictEqual(defaults.frostMicEnabled, true);
+  const clientDefaults = new Function('return ('
+    + extractBlock(appSource, 'let featureDefaults =').replace('let featureDefaults =', '') + ');')();
+  assert.strictEqual(clientDefaults.frostMicEnabled, defaults.frostMicEnabled);
+  for (const permission of ['granted', 'prompt', 'denied']) {
+    const h = buildHarness(frostSource, { stored: null, permission, defaultMicEnabled: defaults.frostMicEnabled });
+    assert.strictEqual(h.api.startMuted, false);
+    await h.api.__runLoadArm();
+    assert.strictEqual(h.env.initializeCalls, permission === 'granted' ? 1 : 0);
+    if (permission !== 'granted') assert.strictEqual(h.env.gumCalls, 0, 'login must not prompt for microphone access');
+  }
+});
+
+check('an explicit Admin off setting survives the enabled repository default', () => {
+  assert.strictEqual(resolveDefaults({ frostMicEnabled: false }).frostMicEnabled, false);
+});
+
+check('an explicit browser mute overrides the Admin default', async () => {
+  const h = buildHarness(frostSource, {
+    stored: 'true',
+    permission: 'granted',
+    defaultMicEnabled: true,
+  });
+  assert.strictEqual(h.api.startMuted, true);
+  await h.api.__runLoadArm();
+  assert.strictEqual(h.env.initializeCalls, 0, 'Admin default overrode an explicit mute');
 });
 
 check('an explicitly muted user does NOT acquire', async () => {

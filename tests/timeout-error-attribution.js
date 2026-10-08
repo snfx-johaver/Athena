@@ -325,8 +325,10 @@ async function caught(p) {
 
   // --- 8. both call sites actually use it (code, not comments) -------------
   const frostStripped = stripComments(frost);
-  check('WIRING: VoiceController no longer builds its own AbortController',
-    !vcStripped.includes('new AbortController'));
+  check('WIRING: VoiceController owns only an explicit chat-cancellation controller',
+    (vcStripped.match(/new AbortController/g) || []).length === 1
+      && /typeof AbortController !== 'undefined' \? new AbortController\(\) : null/.test(vcStripped)
+      && /chatAbort \? \{ signal: chatAbort\.signal \}/.test(vcStripped));
   check('WIRING: Frost no longer builds its own AbortController',
     !frostStripped.includes('new AbortController'));
   check('WIRING: VoiceController imports the shared deadline',

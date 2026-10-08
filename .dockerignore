@@ -98,6 +98,11 @@ Deployment/
 # silently overridden and the build fails with
 # '"/THIRD_PARTY_NOTICES.md": not found'.
 !THIRD_PARTY_NOTICES.md
+# Permission-aware site knowledge indexes this bounded documentation tree.
+# Keep these negations below *.md: Docker ignore resolution is last-match-wins.
+!CHANGELOG.md
+!docs/
+!docs/**/*.md
 wakeword/
 # scripts/ is NOT ignored: package.json's `prepare` runs during npm ci and
 # requires scripts/install-git-hooks.js to be present in the deps stage.

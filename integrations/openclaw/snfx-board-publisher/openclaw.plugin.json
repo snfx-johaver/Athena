@@ -1,0 +1,120 @@
+{
+  "id": "snfx-board-publisher",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["knowledge_search", "knowledge_get_document"]
+  },
+  "name": "SNFX Board Publisher",
+  "description": "Publishes completed private OpenClaw runs to canonical SNFX Command Centre agent boards.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "endpoint": {
+        "type": "string",
+        "minLength": 1
+      },
+      "agentIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,40}$"
+        },
+        "maxItems": 32
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 30000
+      },
+      "actionEndpoint": {
+        "type": "string",
+        "minLength": 1
+      },
+      "actionPollMs": {
+        "type": "integer",
+        "minimum": 5000,
+        "maximum": 300000
+      },
+      "workerId": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{2,159}$"
+      },
+      "actionSpoolPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "actionCapabilities": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{1,79}$"
+        },
+        "maxItems": 32
+      },
+      "knowledgeEndpoint": {
+        "type": "string",
+        "minLength": 1
+      },
+      "knowledgeManifestPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "knowledgeSyncMs": {
+        "type": "integer",
+        "minimum": 60000,
+        "maximum": 86400000
+      }
+    }
+  },
+  "uiHints": {
+    "endpoint": {
+      "label": "SNFX board endpoint",
+      "help": "HTTPS URL for the existing SNFX /api/frost/boards ingest route."
+    },
+    "agentIds": {
+      "label": "Published agent IDs",
+      "help": "Canonical OpenClaw agent IDs whose private board segment is published to SNFX."
+    },
+    "timeoutMs": {
+      "label": "Publish timeout",
+      "help": "Maximum time for one board publish request."
+    },
+    "actionEndpoint": {
+      "label": "SNFX action endpoint",
+      "help": "HTTPS URL ending in /api/frost/actions. Defaults from the board endpoint."
+    },
+    "actionPollMs": {
+      "label": "Action poll interval",
+      "help": "How often the plugin checks for an OpenClaw-owned action."
+    },
+    "workerId": {
+      "label": "Action worker identity",
+      "help": "Stable receipt identity for this OpenClaw runtime."
+    },
+    "actionSpoolPath": {
+      "label": "Action receipt spool",
+      "help": "Persistent private JSONL path used to prevent duplicate execution after retries."
+    },
+    "actionCapabilities": {
+      "label": "Allowed action capabilities",
+      "help": "Exact capabilities this OpenClaw runtime may execute."
+    },
+    "knowledgeEndpoint": {
+      "label": "SNFX knowledge endpoint",
+      "help": "Base URL ending in /api/frost/knowledge for read-only tools and selective publishing."
+    },
+    "knowledgeManifestPath": {
+      "label": "Knowledge manifest",
+      "help": "Absolute path to the allowlist manifest. Markdown entries must name exact headings."
+    },
+    "knowledgeSyncMs": {
+      "label": "Knowledge sync interval",
+      "help": "How often allowlisted OpenClaw knowledge is projected to SNFX."
+    }
+  }
+}

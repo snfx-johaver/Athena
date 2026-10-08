@@ -134,6 +134,11 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(copies.some((c) => c.fromStage), true, 'the multi-stage COPY --from is recognised');
   eq(contextCopies.every((c) => !c.sources.includes('/app/node_modules')), true,
     'a --from stage source is excluded from build-context checks');
+  const nodeBases = [...dockerfile.matchAll(/^FROM\s+(node:[^\s]+)(?:\s+AS\s+\S+)?$/gmi)]
+    .map((match) => match[1]);
+  eq(nodeBases.length, 2, 'both Node image stages are declared');
+  eq(nodeBases.every((image) => image === 'node:24.20.0-alpine'), true,
+    'both Node image stages pin the validated Node 24.20.0 runtime');
   eq(rules.length >= 5, true, '.dockerignore rules are parsed');
   eq(rules.some((r) => r.negated), true, 'a negation rule is parsed');
 
@@ -176,6 +181,10 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   // message points straight at the cause.
   eq(isExcluded('THIRD_PARTY_NOTICES.md', rules), false,
     'THIRD_PARTY_NOTICES.md survives the *.md exclusion');
+  eq(isExcluded('CHANGELOG.md', rules), false,
+    'CHANGELOG.md survives for the site knowledge index');
+  eq(isExcluded('docs/site-rag.md', rules), false,
+    'approved docs survive for the site knowledge index');
 
   // -------------------------------------------------------------------------
   // yt-dlp must stay pinned.
@@ -257,11 +266,21 @@ const PKG_PATH = path.join(ROOT, 'package.json');
 eq(fs.existsSync(PKG_PATH), true, 'package.json is readable');
 if (fs.existsSync(PKG_PATH)) {
   const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
-  const unit = (pkg.scripts && pkg.scripts['test:unit']) || '';
+  const scripts = pkg.scripts || {};
+  const unit = scripts['test:unit'] || '';
+  function expandScript(name, visiting = new Set()) {
+    if (visiting.has(name)) return '';
+    const command = scripts[name] || '';
+    const nextVisiting = new Set(visiting).add(name);
+    const nested = [...command.matchAll(/npm\s+run\s+([\w:-]+)/g)]
+      .map(match => expandScript(match[1], nextVisiting));
+    return [command, ...nested].join(' && ');
+  }
+  const unitGraph = expandScript('test:unit');
   // Anti-vacuous: an empty or renamed script would make the check below pass
   // for the wrong reason on a chain that runs nothing.
   eq(unit.length > 0, true, 'a test:unit script exists to be checked');
-  eq(/node\s+tests\/suite-enrolment\.js/.test(unit), true,
+  eq(/node\s+tests\/suite-enrolment\.js/.test(unitGraph), true,
     'the test enrolment guard is itself wired into test:unit');
 }
 

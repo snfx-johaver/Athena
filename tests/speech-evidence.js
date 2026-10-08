@@ -276,6 +276,15 @@ check('the transcribe route asks for the evidence', function () {
   );
 });
 
+check('the final transcript leaves Whisper decoding controls untouched', function () {
+  assert.ok(
+    !/name="temperature"\\r\\n/.test(serverSrc)
+      && !/name="prompt"\\r\\n/.test(serverSrc)
+      && !/name="task"\\r\\n/.test(serverSrc),
+    'custom decoder controls changed production silence confidence and let filler through the acoustic gate'
+  );
+});
+
 check('the route applies the verdict rather than forwarding raw text', function () {
   assert.ok(/assessTranscription\(data\)/.test(serverSrc));
   assert.ok(

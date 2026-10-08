@@ -1,0 +1,231 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
+const publicHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public', 'css', 'admin.css'), 'utf8');
+const publicCss = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+const architectureCss = fs.readFileSync(path.join(root, 'public', 'apps', 'architecture', 'architecture.css'), 'utf8');
+const componentsCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'components.css'), 'utf8');
+const navigationCss = fs.readFileSync(path.join(root, 'public', 'ui', 'styles', 'navigation.css'), 'utf8');
+const js = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+
+let passed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    console.error(`  ✗ ${name}`);
+    throw error;
+  }
+}
+
+console.log('Admin navigation');
+
+test('admin pages are excluded from search indexing without hiding the public site', () => {
+  assert.match(html, /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet"\s*\/>/);
+  assert.match(publicHtml, /<meta name="robots" content="index, follow"\s*\/>/);
+  assert.match(server, /function sendNoIndexHtml\(res, filePath\)[\s\S]*?X-Robots-Tag['"], ['"]noindex, nofollow, noarchive, nosnippet/);
+  for (const route of ['/admin', '/myspace', '/myspace/:path']) {
+    const escaped = route.replace(/[/:]/g, '\\$&');
+    assert.match(
+      server,
+      new RegExp(`app\\.get\\('${escaped}'[\\s\\S]*?sendNoIndexHtml\\(res,`),
+      `${route} must use the noindex response helper`,
+    );
+  }
+});
+
+test('database storage reports exact row counts rather than stale planner estimates', () => {
+  const route = server.match(/app\.get\('\/api\/admin\/db-stats'[\s\S]*?\n\}\);/);
+  assert(route, 'database stats route is missing');
+  assert.match(route[0], /SELECT COUNT\(\*\)::bigint AS row_count FROM/);
+  assert.doesNotMatch(route[0], /n_live_tup/);
+});
+
+test('public-style primary navigation delegates child pages to tabs', () => {
+  const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
+  assert(topbar, 'admin topbar is missing');
+  assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
+  for (const group of ['Overview', 'Content', 'Frost', 'Connections', 'Operations', 'Administration']) {
+    assert(topbar[1].includes(`>${group}</a>`), `missing ${group} primary link`);
+  }
+  const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
+  assert(tabs, 'admin section tabs are missing');
+  const linkedPanels = Array.from(tabs[0].matchAll(/data-panel="([^"]+)"/g), match => match[1]);
+  linkedPanels.push('dashboard');
+  const panelIds = Array.from(html.matchAll(/id="panel-([^"]+)"/g), match => match[1]);
+  assert.deepStrictEqual(
+    [...new Set(linkedPanels)].sort(),
+    [...new Set(panelIds)].sort(),
+    'top navigation and tabs must expose every admin panel'
+  );
+  assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
+  assert(js.includes("classList.toggle('has-section-tabs', activeGroup !== 'overview')"));
+});
+
+test('integrations are divided into four complete categories', () => {
+  for (const group of ['assistant', 'media', 'tools', 'identity']) {
+    assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
+    assert(html.includes(`data-integration-section="${group}"`), `missing ${group} integration content`);
+  }
+  const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
+  assert(integrationPanel, 'integration panel is missing');
+  const blocks = Array.from(integrationPanel[1].matchAll(/<div class="content-block"([^>]*)>/g));
+  assert.strictEqual(blocks.length, 16, 'unexpected integration card count');
+  assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
+});
+
+test('navigation state is synchronized and reflected in the URL', () => {
+  assert(js.includes('function activateAdminPanel(panel, updateLocation = true)'));
+  assert(js.includes("link.classList.toggle('active', isActive)"));
+  assert(js.includes("link.setAttribute('aria-current', 'page')"));
+  assert(js.includes("window.history.replaceState(null, '', integrationGroup ? `#${panel}/${integrationGroup}` : `#${panel}`)"));
+  assert(js.includes('function activateIntegrationGroup(group, updateLocation = true)'));
+  assert(js.includes('section.hidden = section.dataset.integrationSection !== group'));
+});
+
+test('integration cards are expanded by default with accessible disclosure controls', () => {
+  assert(js.includes('function initializeIntegrationCards()'));
+  assert(js.includes("toggle.setAttribute('aria-controls', body.id)"));
+  assert(js.includes("toggle.setAttribute('aria-expanded', String(expanded))"));
+  assert(js.includes('setExpanded(true)'));
+  assert(!js.includes('setExpanded(index === 0)'));
+  assert(css.includes('.integration-card-body[hidden]'));
+  assert(css.includes('.integration-card-toggle:focus-visible'));
+});
+
+test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit', () => {
+  assert(css.includes('.admin-topbar {\n  position: fixed;'));
+  assert(css.includes('.panel-header-sticky {\n  top: calc(var(--admin-topbar-height) + var(--admin-section-tabs-height));'));
+  assert(css.includes('.admin-section-tabs {\n  position: fixed;'));
+  assert(css.includes('.admin-topbar-brand {\n  position: relative;'));
+  assert(css.includes('  display: flex;\n  align-items: center;\n  gap: 10px;'));
+  assert(css.includes('@media (min-width: 769px)'));
+  assert(css.includes('.sidebar,\n  .admin-menu-backdrop,\n  .admin-menu-toggle {\n    display: none !important;'));
+  assert(css.includes('@media (max-width: 768px)'));
+  assert(css.includes('.sidebar-link:focus-visible'));
+  assert(css.includes('@media (prefers-reduced-motion: reduce)'));
+});
+
+test('mobile drawer mirrors the desktop group hierarchy and child order', () => {
+  const expected = {
+    Overview: ['dashboard'],
+    Content: ['content', 'blog', 'shortlinks'],
+    Frost: ['command', 'widgets', 'models3d'],
+    Connections: ['integrations', 'database'],
+    Operations: ['logs', 'audit'],
+    Administration: ['users', 'settings'],
+  };
+  const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);
+  assert(drawer, 'mobile sidebar navigation is missing');
+  const groups = [...drawer[1].matchAll(/<div class="sidebar-group">\s*<div class="sidebar-group-label">([^<]+)<\/div>([\s\S]*?)<\/div>/g)];
+  assert.deepStrictEqual(groups.map(match => match[1]), Object.keys(expected));
+  for (const [, label, body] of groups) {
+    const panels = [...body.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]);
+    assert.deepStrictEqual(panels, expected[label], `${label} drawer order diverges from desktop`);
+  }
+  assert.match(html, /id="admin-menu-toggle"[^>]*aria-controls="admin-sidebar"/);
+  assert.match(js, /adminMain\.inert = true/);
+  assert.match(js, /adminTopbar\.inert = true/);
+  assert.match(js, /adminSectionTabs\.inert = true/);
+  assert.match(js, /sidebar\.querySelector\('\.sidebar-link\.active'\)/);
+  assert.match(js, /matchMedia\('\(min-width: 769px\)'\)/);
+  assert.match(js, /event\.matches[^]*?closeMobileMenu\(\{ restoreFocus: false \}\)/);
+  assert.match(js, /e\.key === 'Tab'/);
+  assert.match(js, /menuReturnFocus/);
+});
+
+test('admin navigation assets are cache-busted together', () => {
+  assert(html.includes('/css/admin.css?v=38'));
+  assert(html.includes('/js/admin.js?v=89'));
+  assert(html.includes('/ui/styles/navigation.css?v=3'));
+  assert(html.includes('/ui/styles/status-indicators.css?v=1'));
+  assert(publicHtml.includes('/ui/styles/navigation.css?v=3'));
+  assert(publicHtml.includes('/ui/styles/components.css?v=3'));
+  assert(publicHtml.includes('/ui/styles/status-indicators.css?v=1'));
+});
+
+test('status indicators use icons rather than color-only dots across site surfaces', () => {
+  for (const source of [css, publicCss, architectureCss]) {
+    assert.match(source, /::before\s*\{\s*content:\s*'\\2713'/, 'missing healthy check icon');
+    assert.match(source, /::before\s*\{\s*content:\s*'\\00d7'/, 'missing failure cross icon');
+    assert.match(source, /::before\s*\{\s*content:\s*'!'/, 'missing issue icon');
+  }
+  assert.match(architectureCss, /\.arch-root \.dot::before \{ content: '\?'; \}/);
+  assert.match(architectureCss, /\.arch-root \.dot\.is-standby::before \{ content: '\\2013'; \}/);
+  assert.match(css, /\.int-status-badge::before/);
+  assert.doesNotMatch(js, /int-status-badge[^<]*(?:🟢|🔴|⚪|⏳)/);
+  assert.match(publicCss, /\.social-status-dot\.green::before \{ content: '\\2713'; \}/);
+  assert.match(publicCss, /\.social-account-item \.account-dot::before \{ content: '\\2713'; \}/);
+  assert.match(publicCss, /\.infra-card-status-dot::before \{ content: '\\2713'; \}/);
+  assert.match(componentsCss, /\.status-dot\.green::before \{ content: '\\2713'; \}/);
+});
+
+test('Frost is the visible board name while command remains the internal key', () => {
+  assert.match(html, /data-panel="command">Frost<\/a>/);
+  assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Frost<\/span>/);
+  assert.match(js, /command:\s*'Frost'/);
+  assert.match(js, /command:\s*\{[\s\S]*?title:\s*'<p>Frost<\/p>'/);
+  assert.match(js, /page\.template === 'command'[\s\S]*?page\.label = 'Frost'/);
+});
+
+test('Frost microphone default is exposed and persisted by Site Defaults', () => {
+  assert.match(html, /<label for="set-default-frost-mic">Frost microphone on by default<\/label>/);
+  assert.match(html, /<select id="set-default-frost-mic"[\s\S]*?<option value="off">Off<\/option>[\s\S]*?<option value="on">On \(default; requires microphone permission\)<\/option>/);
+  assert(js.includes("defaults.frostMicEnabled === true ? 'on' : 'off'"));
+  assert(js.includes("frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on'"));
+});
+
+test('Curator services use one compact row per service', () => {
+  const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- SearXNG -->/);
+  assert(block, 'Curator media services block is missing');
+  assert.strictEqual((block[1].match(/class="curator-service-row"/g) || []).length, 3);
+  for (const service of ['Seerr', 'Radarr', 'Sonarr']) {
+    assert.match(block[1], new RegExp(`<h4>${service}</h4>`));
+  }
+  assert.match(css, /\.curator-service-row\s*\{[^}]*grid-template-columns:\s*72px minmax\(180px, 1fr\) minmax\(180px, 1fr\)/);
+});
+
+test('brand button uses the blue asset and owns site and logout actions', () => {
+  const brand = html.match(/<button[^>]+class="admin-topbar-brand[^"]*"[^>]*>([\s\S]*?)<\/button>/);
+  assert(brand, 'brand menu button exists');
+  assert.match(brand[0], /aria-expanded="false"/);
+  assert.match(brand[1], /src="\/images\/favicon.svg\?v=2" width="24" height="24" alt=""/);
+  assert.doesNotMatch(brand[1], /🦊/);
+  assert.match(html, /<div class="admin-brand-menu hidden"[^>]*id="admin-brand-menu">/);
+  assert.match(html, /class="admin-brand-menu-item"[^>]*>[\s\S]*?View Site<\/a>/);
+  assert.match(html, /class="admin-brand-menu-item admin-brand-menu-logout"[^>]*id="logout-btn"[\s\S]*?Logout<\/button>/);
+  assert.strictEqual((html.match(/id="logout-btn"/g) || []).length, 1);
+  const favicon = fs.readFileSync(path.join(root, 'public', 'images', 'favicon.svg'), 'utf8');
+  assert.match(favicon, /type="hueRotate" values="220"/);
+  assert.match(favicon, /filter="url\(#snow\)"/);
+  assert.doesNotMatch(css, /\.admin-topbar-brand \.fox-emoji\s*\{/);
+});
+
+test('public and Admin headers use one shared navigation contract', () => {
+  for (const source of [publicHtml, html]) {
+    assert.match(source, /class="[^"]*snfx-nav-shell/);
+    assert.match(source, /class="[^"]*snfx-nav-brand/);
+    assert.match(source, /class="[^"]*snfx-nav-links/);
+    assert.match(source, /class="[^"]*snfx-nav-controls/);
+  }
+  const header = html.match(/<header class="admin-topbar snfx-nav-shell">([\s\S]*?)<\/header>/);
+  assert(header, 'shared Admin header is missing');
+  for (const id of ['jellyToggle', 'bubbleToggle', 'snowToggle', 'themeToggle', 'musicToggle']) {
+    assert(header[1].includes(`id="${id}"`), `${id} must be inside the Admin header`);
+    assert.strictEqual((html.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
+  }
+  assert.match(navigationCss, /\.snfx-nav-links\s*\{[^}]*justify-content:\s*flex-start/);
+  assert.match(navigationCss, /\.snfx-nav-links > a:hover,\s*\.snfx-nav-links > a\.active/);
+  assert.match(navigationCss, /@media \(max-width: 768px\)[^]*?\.snfx-nav-controls\s*\{[^}]*position:\s*fixed/);
+});
+
+console.log(`\n${passed} admin navigation checks passed.`);

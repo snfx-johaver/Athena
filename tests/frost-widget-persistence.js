@@ -1,0 +1,562 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { createRequire } = require('node:module');
+const express = require('express');
+const { requireAuth } = require('../lib/sessionGuard');
+const {
+  createWidgetLayoutRepository, createWidgetLayoutRouter, validateWidgetLayout,
+  widgetAccountScope, microsoftWidgetOwner,
+} = require('../lib/widgetLayout');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const copy = value => structuredClone(value);
+const layout = (left = 3) => ({
+  columns: { left, right: 2 },
+  widgets: { clock: { rail: 'left', column: 2, order: 1, minimized: true, removed: false } },
+});
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+};
+let checks = 0;
+async function check(name, fn) {
+  await fn();
+  checks++;
+  console.log(`  ok  ${name}`);
+}
+
+class MemoryPool {
+  rows = new Map();
+  fail = false;
+  async query(sql, params) {
+    if (this.fail) throw new Error('Planted database failure');
+    const [owner, value, expected] = params;
+    const row = this.rows.get(owner);
+    if (sql.startsWith('SELECT')) {
+      assert.match(sql, /WHERE owner_id = \$1/);
+      return { rows: row ? [copy(row)] : [] };
+    }
+    if (sql.startsWith('INSERT')) {
+      assert.match(sql, /ON CONFLICT \(owner_id\) DO NOTHING RETURNING revision/);
+      if (row) return { rows: [] };
+      this.rows.set(owner, { revision: 1, layout: JSON.parse(value) });
+      return { rows: [{ revision: 1 }] };
+    }
+    assert.match(sql, /WHERE owner_id = \$1 AND revision = \$3 RETURNING revision/);
+    if (!row || row.revision !== expected) return { rows: [] };
+    row.revision++;
+    row.layout = JSON.parse(value);
+    return { rows: [{ revision: row.revision }] };
+  }
+}
+
+async function main() {
+  const warn = console.warn;
+  console.warn = (...args) => warn(...args.map(arg => arg instanceof Error ? arg.message : arg));
+  const source = read('public/js/frost/widgetLayoutStore.js');
+  const { createWidgetLayoutStore, validWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const serverSource = read('server.js');
+  const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
+  const csrfEnd = serverSource.indexOf('\n}', serverSource.indexOf('function verifyCsrf(', csrfStart)) + 2;
+  assert.ok(csrfStart > 0 && csrfEnd > csrfStart);
+  const csrf = new Function('crypto', 'CSRF_SAFE_METHODS', serverSource.slice(csrfStart, csrfEnd) + ';return verifyCsrfUnsafe;')(
+    crypto, new Set(['GET', 'HEAD', 'OPTIONS']));
+  const pool = new MemoryPool();
+  const sessions = {
+    a: { authenticated: true, username: 'original', userId: 'admin:11', csrfToken: 'fixture-token' },
+    b: { authenticated: true, username: 'second', userId: 'admin:22', csrfToken: 'fixture-token' },
+    legacy: { authenticated: true, username: 'original', save: done => done() },
+    microsoft: { authenticated: true, username: 'legacy@example.test' },
+    expired: { authenticated: true, userId: 'admin:11', createdAt: Date.now() - 25 * 3600000 },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = sessions[req.headers['x-fixture-session']] || {}; next(); });
+  app.get('/api/auth/check', (req, res) => res.json({
+    authenticated: Boolean(req.session.authenticated),
+    accountScope: req.session.userId ? widgetAccountScope(req.session.userId) : null,
+  }));
+  app.use('/api/frost/widgets/layout', requireAuth, csrf, createWidgetLayoutRouter({
+    pool, users: { getByUsername: async username => username === 'original' ? { id: 11 } : null },
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  async function api(account = 'a', method = 'GET', body, token = 'fixture-token') {
+    const response = await fetch(base + '/api/frost/widgets/layout?owner_id=admin:22', {
+      method, headers: { 'Content-Type': 'application/json', 'X-Fixture-Session': account, 'X-CSRF-Token': token },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, headers: response.headers, data: await response.json() };
+  }
+  const storage = () => {
+    const values = new Map();
+    return { values, getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) };
+  };
+  function client({ account = 'a', local = storage(), transport, timeoutMs = 5000, csrfToken = () => 'fixture-token' } = {}) {
+    const states = [];
+    const live = (url, options) => fetch(base + url, {
+      ...options, headers: { ...options?.headers, 'X-Fixture-Session': account },
+    });
+    const store = createWidgetLayoutStore({
+      storage: local, fetchImpl: transport ? (url, options) => transport(url, options, live) : live,
+      csrfToken, timeoutMs, onStatus: state => states.push(state),
+    });
+    return { store, states, local, latest: () => states.at(-1) };
+  }
+  try {
+    await check('strict canonical validation rejects corrupt columns, widgets and placement', () => {
+      assert.deepEqual(validateWidgetLayout(layout()), layout());
+      for (const value of [null, [], {}, { ...layout(), columns: { left: 7, right: 1 } },
+        { ...layout(), widgets: { unknown: layout().widgets.clock } },
+        ...['column', 'order', 'minimized', 'removed', 'rail'].map(key => ({
+          ...layout(), widgets: { clock: { ...layout().widgets.clock, [key]: 'invalid' } },
+        }))]) assert.throws(() => validateWidgetLayout(value));
+    });
+    await check('six-column layouts validate and round-trip while seventh columns are rejected', async () => {
+        const value = { columns: { left: 6, right: 6 },
+          widgets: { clock: { rail: 'right', column: 5, order: 0, minimized: false, removed: false } } };
+        assert.deepEqual(validateWidgetLayout(value), value);
+        assert.equal(validWidgetLayout(value), true);
+        assert.equal(validWidgetLayout({ ...value, columns: { left: 7, right: 6 } }), false);
+        assert.equal(validWidgetLayout({ ...value,
+          widgets: { clock: { ...value.widgets.clock, column: 6 } } }), false);
+        const repository = createWidgetLayoutRepository(new MemoryPool());
+        assert.deepEqual(await repository.save('six-column-owner', 0, value), { revision: 1 });
+        assert.deepEqual((await repository.get('six-column-owner')).layout, value);
+        const local = storage();
+        let persisted = null;
+        let revision = 0;
+        const makeClient = () => createWidgetLayoutStore({
+          storage: local, csrfToken: () => 'fixture-token',
+          fetchImpl: async (url, options) => {
+            if (url === '/api/auth/check') {
+              return { ok: true, json: async () => ({ authenticated: true }) };
+            }
+            if (options?.method === 'PUT') {
+              persisted = validateWidgetLayout(JSON.parse(options.body).layout);
+              revision++;
+            }
+            return { ok: true, json: async () => ({
+              accountScope: widgetAccountScope('six-column-owner'), revision, layout: persisted,
+            }) };
+          },
+        });
+        const first = makeClient();
+        await first.load();
+        assert.equal(await first.save(value), true);
+        local.values.clear();
+        assert.deepEqual((await makeClient().load()).layout, value);
+        assert.throws(() => validateWidgetLayout({ ...value,
+          widgets: { clock: { ...value.widgets.clock, column: 6 } } }));
+    });
+    await check('immutable identities are namespaced and opaque; Microsoft requires verified issuer and subject', () => {
+      assert.match(widgetAccountScope('admin:11'), /^[a-f0-9]{64}$/);
+      assert.notEqual(widgetAccountScope('admin:11'), widgetAccountScope('admin:22'));
+      assert.throws(() => microsoftWidgetOwner({ email: 'admin@example.test' }));
+      assert.notEqual(microsoftWidgetOwner({ iss: 'issuer', sub: 'one' }), microsoftWidgetOwner({ iss: 'issuer', sub: 'two' }));
+      assert.match(serverSource, /req\.session\.userId = `admin:\$\{user\.id\}`/);
+      assert.match(serverSource, /const userId = microsoftWidgetOwner\(payload\)/);
+      assert.match(serverSource, /req\.session\.microsoftIdentity = \{ issuer: payload\.iss, subject: payload\.sub \}/);
+    });
+    await check('real auth/CSRF guards protect the production mount and route harness', async () => {
+      assert.match(serverSource, /app\.use\('\/api\/frost\/widgets\/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter/);
+      assert.equal((await api('none')).status, 401);
+      assert.equal((await api('expired')).status, 401);
+      assert.equal((await api('a', 'PUT', { layout: layout() }, '')).status, 403);
+      assert.equal((await api('a', 'PUT', { layout: layout() }, 'wrong-token')).status, 403);
+      assert.equal(pool.rows.size, 0);
+    });
+    await check('new account is explicitly empty and response is private and uncached', async () => {
+      const response = await api();
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.data, { accountScope: widgetAccountScope('admin:11'), revision: 0, layout: null });
+      assert.match(response.headers.get('cache-control'), /no-store/);
+      assert.equal(response.headers.get('vary'), 'Cookie');
+    });
+    await check('first save is atomic and body/query cannot select another account owner', async () => {
+      const result = await api('a', 'PUT', {
+        expectedAccountScope: widgetAccountScope('admin:11'), revision: 0, layout: layout(), owner_id: 'admin:22',
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.revision, 1);
+      assert.equal((await api('b')).data.layout, null);
+      assert.equal(pool.rows.has('admin:22'), false);
+      assert.deepEqual((await api()).data.layout, layout());
+    });
+    await check('rename retains immutable account layout and legacy ambiguous sessions fail closed', async () => {
+      sessions.a.username = 'renamed';
+      assert.deepEqual((await api()).data.layout, layout());
+      assert.equal((await api('legacy')).data.accountScope, widgetAccountScope('admin:11'));
+      assert.equal(sessions.legacy.userId, 'admin:11');
+      assert.equal((await api('microsoft')).status, 401);
+    });
+    await check('stale revision conflicts expose current revision without changing content', async () => {
+      const result = await api('a', 'PUT', { expectedAccountScope: widgetAccountScope('admin:11'), revision: 0, layout: layout(1) });
+      assert.equal(result.status, 409);
+      assert.equal(result.data.code, 'WIDGET_LAYOUT_CONFLICT');
+      assert.equal(result.data.revision, 1);
+      assert.deepEqual((await api()).data.layout, layout());
+    });
+    await check('account-switch precondition and malformed payloads reject before writes', async () => {
+      const switched = await api('b', 'PUT', { expectedAccountScope: widgetAccountScope('admin:11'), revision: 1, layout: layout() });
+      assert.equal(switched.status, 409);
+      assert.equal(switched.data.code, 'WIDGET_ACCOUNT_CHANGED');
+      for (const body of [{ revision: -1, layout: layout() }, { revision: 1, layout: {} }]) {
+        assert.equal((await api('a', 'PUT', { ...body, expectedAccountScope: widgetAccountScope('admin:11') })).status, 400);
+      }
+    });
+    await check('foreign expectedAccountScope cannot select an owner; planted owner-selection defect must fail', async () => {
+      const body = { expectedAccountScope: widgetAccountScope('admin:22'), revision: 0, layout: layout() };
+      const before = copy([...pool.rows]);
+      assert.equal((await api('a', 'PUT', body)).status, 409);
+      assert.deepEqual([...pool.rows], before);
+      const original = read('lib/widgetLayout.js');
+      const mutant = original
+        .replace('body.expectedAccountScope !== widgetAccountScope(req.session.userId)', 'false')
+        .replace('repository.save(req.session.userId, body.revision, layout)',
+          "repository.save(body.expectedAccountScope === widgetAccountScope('admin:22') ? 'admin:22' : req.session.userId, body.revision, layout)");
+      assert.notEqual(mutant, original);
+      const module = { exports: {} };
+      new Function('require', 'module', 'exports', mutant)(
+        createRequire(path.join(__dirname, '..', 'lib', 'widgetLayout.js')), module, module.exports);
+      const mutantPool = new MemoryPool();
+      app.use('/planted-owner-defect', requireAuth, csrf, module.exports.createWidgetLayoutRouter({ pool: mutantPool }));
+      await assert.rejects(async () => {
+        const response = await fetch(base + '/planted-owner-defect', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Fixture-Session': 'a', 'X-CSRF-Token': 'fixture-token' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(response.status, 409, 'foreign scope must be rejected, not used to select an owner');
+      }, assert.AssertionError);
+      assert.deepEqual(mutantPool.rows.get('admin:22').layout, layout(), 'control exercised the planted cross-account write');
+    });
+    await check('repository recreated with the same database restores layout; schema uses normal boot block', async () => {
+      assert.deepEqual((await createWidgetLayoutRepository(pool).get('admin:11')).layout, layout());
+      const schema = read('migrate/schema.sql');
+      const table = schema.indexOf('CREATE TABLE IF NOT EXISTS frost_widget_layouts');
+      assert.ok(table > schema.indexOf('-- >>> FROST COMMAND CENTER'));
+      assert.ok(table < schema.indexOf('-- <<< FROST COMMAND CENTER END'));
+      assert.match(schema.slice(table, table + 400), /owner_id\s+VARCHAR\(255\) PRIMARY KEY/);
+      assert.match(serverSource, /FROST COMMAND CENTER/);
+    });
+    await check('database read/write failures are 503, never empty or saved success', async () => {
+      pool.fail = true;
+      try {
+        assert.equal((await api()).status, 503);
+        assert.equal((await api('a', 'PUT', { expectedAccountScope: widgetAccountScope('admin:11'), revision: 1, layout: layout() })).status, 503);
+      } finally { pool.fail = false; }
+    });
+    await check('fresh browser with cleared storage restores both columns and placement from account', async () => {
+      const c = client();
+      assert.deepEqual((await c.store.load()).layout, layout());
+      assert.equal(c.local.values.size, 1);
+      const another = client();
+      assert.deepEqual((await another.store.load()).layout, layout());
+    });
+    await check('migration is offered only for an account with no layout', async () => {
+      assert.equal((await client({ account: 'b' }).store.load()).layout, null);
+      assert.deepEqual((await client().store.load()).layout, layout());
+      const frost = read('public/js/frost/Frost.js');
+      assert.match(frost, /if \(!result\.layout \|\| result\.needsSave\) persistWidgetLayout\(\)/);
+      assert.match(frost, /if \(!saved\) return;[^]*?localStorage\.removeItem\(WIDGET_LAYOUT_KEY\)/);
+    });
+    await check('same-turn changes coalesce; edits during an in-flight write serialize without losing latest', async () => {
+      const gate = deferred();
+      const started = deferred();
+      const writes = [];
+      const c = client({ transport: async (url, options, live) => {
+        if (options.method === 'PUT') {
+          writes.push(JSON.parse(options.body));
+          if (writes.length === 1) { started.resolve(); await gate.promise; }
+        }
+        return live(url, options);
+      } });
+      await c.store.load();
+      const saved = c.store.save(layout(1));
+      c.store.save(layout(2));
+      await started.promise;
+      c.store.save(layout(3));
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].layout.columns.left, 2);
+      assert.equal(c.latest().state, 'saving');
+      gate.resolve();
+      assert.equal(await saved, true);
+      assert.equal(writes.length, 2);
+      assert.equal(writes[1].revision, writes[0].revision + 1);
+      assert.deepEqual((await api()).data.layout, layout(3));
+      assert.equal(c.latest().state, 'saved');
+    });
+    await check('denied localStorage still saves durably to the account', async () => {
+      const c = client({ local: { getItem() { throw new Error('Blocked'); }, setItem() { throw new Error('Blocked'); } } });
+      await c.store.load();
+      assert.equal(await c.store.save(layout(2)), true);
+      assert.equal(c.latest().state, 'saved');
+      assert.deepEqual((await client().store.load()).layout, layout(2));
+    });
+    await check('failed write preserves draft, never announces saved, and retry recovers latest', async () => {
+      let fail = true;
+      const c = client({ transport: (url, options, live) => {
+        if (fail && options.method === 'PUT') throw new Error('Planted offline write');
+        return live(url, options);
+      } });
+      await c.store.load();
+      assert.equal(await c.store.save(layout(1)), false);
+      assert.equal(c.latest().state, 'error');
+      assert.equal(c.store.dirty, true);
+      fail = false;
+      const recovery = await c.store.load();
+      assert.equal(recovery.needsSave, true);
+      assert.deepEqual(recovery.layout, layout(1));
+      assert.equal(await c.store.save(recovery.layout), true);
+    });
+    await check('failed write recovery works in memory even when localStorage is denied', async () => {
+      let fail = true;
+      const c = client({
+        local: { getItem() { throw new Error('Blocked'); }, setItem() { throw new Error('Blocked'); } },
+        transport: (url, options, live) => {
+          if (fail && options.method === 'PUT') throw new Error('Offline');
+          return live(url, options);
+        },
+      });
+      await c.store.load();
+      await c.store.save(layout(3));
+      fail = false;
+      const recovery = await c.store.load();
+      assert.equal(recovery.needsSave, true);
+      assert.deepEqual(recovery.layout, layout(3));
+      assert.equal(await c.store.save(recovery.layout), true);
+    });
+    await check('offline restore uses account-scoped recovery without resetting columns', async () => {
+      const local = storage();
+      await client({ local }).store.load();
+      const c = client({ local, transport: (url, options, live) => {
+        if (url.endsWith('/layout')) throw new Error('Planted backend outage');
+        return live(url, options);
+      } });
+      const result = await c.store.load();
+      assert.equal(result.offline, true);
+      assert.deepEqual(result.layout, layout(3));
+      assert.equal(c.latest().state, 'error');
+      const different = client({ account: 'b', local, transport: (url, options, live) => {
+        if (url.endsWith('/layout')) throw new Error('Planted backend outage');
+        return live(url, options);
+      } });
+      assert.equal((await different.store.load()).unavailable, true);
+      assert.equal(different.store.accountScope, null);
+    });
+    await check('two tabs cannot overwrite each other; explicit reload retains rejected recovery copy', async () => {
+      const a = client();
+      const b = client();
+      await a.store.load();
+      await b.store.load();
+      await a.store.save(layout(1));
+      assert.equal(await b.store.save(layout(2)), false);
+      assert.equal(b.latest().state, 'conflict');
+      assert.equal((await b.store.load()).conflict, true);
+      const restored = await b.store.load({ discardRecovery: true });
+      assert.deepEqual(restored.layout, layout(1));
+      const cache = JSON.parse(b.local.getItem('frost-widget-account-v1:' + widgetAccountScope('admin:11') + ':conflict'));
+      assert.equal(cache.pending, true);
+      assert.deepEqual(cache.layout, layout(2));
+      const fresh = await client({ local: b.local }).store.load();
+      assert.deepEqual(fresh.layout, layout(1));
+      assert.equal(fresh.conflict, undefined, 'explicit reload must remain resolved after reopening');
+      assert.equal(await b.store.save(layout(3)), true);
+      assert.equal(b.latest().state, 'saved');
+    });
+    await check('lost acknowledgement is reconciled despite JSONB object-key reordering', async () => {
+      const c = client({ transport: async (url, options, live) => {
+        const response = await live(url, options);
+        if (options.method === 'PUT') throw new Error('Planted lost acknowledgement after commit');
+        if (url.endsWith('/layout')) {
+          const data = await response.json();
+          if (data.layout) data.layout.widgets = Object.fromEntries(Object.entries(data.layout.widgets).reverse());
+          return { ok: response.ok, json: async () => data };
+        }
+        return response;
+      } });
+      await c.store.load();
+      const next = layout(2);
+      next.widgets.weather = { ...next.widgets.clock, order: 2 };
+      assert.equal(await c.store.save(next), false);
+      const restored = await c.store.load();
+      assert.deepEqual(restored.layout, next);
+      assert.equal(restored.conflict, undefined);
+      assert.equal(restored.needsSave, undefined);
+      assert.equal(c.store.dirty, false);
+    });
+    await check('late read after logout is fenced, and pending writes cannot enter the new account', async () => {
+      const gate = deferred();
+      const started = deferred();
+      const c = client({ transport: async (url, options, live) => {
+        const response = await live(url, options);
+        if (url.endsWith('/layout')) { started.resolve(); await gate.promise; }
+        return response;
+      } });
+      const loading = c.store.load();
+      await started.promise;
+      c.store.reset();
+      gate.resolve();
+      assert.equal((await loading).cancelled, true);
+      assert.equal(c.store.accountScope, null);
+      const switching = client({ transport: (url, options, live) => options.method === 'PUT'
+        ? fetch(base + url, { ...options, headers: { ...options.headers, 'X-Fixture-Session': 'b' } })
+        : live(url, options) });
+      await switching.store.load();
+      assert.equal(await switching.store.save(layout(2)), false);
+      assert.equal(switching.latest().state, 'signed-out');
+      assert.equal(switching.store.accountScope, null);
+      assert.equal((await api('b')).data.layout, null);
+    });
+    await check('late save acknowledgement after reset cannot mark another account saved', async () => {
+      const gate = deferred();
+      const started = deferred();
+      const c = client({ transport: async (url, options, live) => {
+        const response = await live(url, options);
+        if (options.method === 'PUT') { started.resolve(); await gate.promise; }
+        return response;
+      } });
+      await c.store.load();
+      const saving = c.store.save(layout(2));
+      await started.promise;
+      c.store.reset();
+      gate.resolve();
+      assert.equal(await saving, false);
+      assert.notEqual(c.latest().state, 'saved');
+      assert.equal(c.store.dirty, false);
+    });
+    await check('request deadline covers a hung JSON body, not just response headers', async () => {
+      const c = client({ timeoutMs: 20, transport: async () => ({ ok: true, json: () => new Promise(() => {}) }) });
+      assert.equal((await c.store.load()).unavailable, true);
+      assert.match(c.latest().message, /timed out/);
+    });
+    await check('missing CSRF and malformed server data are visible errors rather than saved success', async () => {
+      const c = client({ csrfToken: () => '' });
+      await c.store.load();
+      assert.equal(await c.store.save(layout(1)), false);
+      assert.match(c.latest().message, /security token/);
+      const bad = client({ transport: (url, options, live) => url.endsWith('/layout')
+        ? Promise.resolve({ ok: true, json: async () => ({ accountScope: 'bad', revision: 0, layout: null }) })
+        : live(url, options)         });
+        await check('an asynchronously refreshed CSRF token can save a widget change', async () => {
+          const c = client({ csrfToken: async () => 'fixture-token' });
+          await c.store.load();
+          assert.equal(await c.store.save(layout(2)), true);
+          assert.equal(c.latest().state, 'saved');
+        });
+      assert.equal((await bad.store.load()).unavailable, true);
+      assert.equal(bad.latest().state, 'error');
+    });
+    await check('UI gates restore and every edit route, exposes retry/conflict state, and fences account changes', () => {
+      const frost = read('public/js/frost/Frost.js');
+      assert.match(frost, /let widgetPreferencesReady = false/);
+      assert.ok((frost.match(/if \(!widgetPreferencesReady\) return/g) || []).length >= 4);
+      assert.match(frost, /event\.button !== 0 \|\| !widgetPreferencesReady/);
+      assert.match(frost, /heading\.draggable = false/);
+      assert.doesNotMatch(frost, /surface\.addEventListener\('dragstart'/);
+      assert.match(frost, /if \(!pointerDrag \|\| pointerDrag\.id !== event\.pointerId\) return/);
+      assert.match(frost, /token !== restoreGeneration/);
+      assert.match(frost, /detail\.accountScope !== layoutStore\.accountScope/);
+      assert.doesNotMatch(frost, /detail\.accountScope && layoutStore\.accountScope/);
+      assert.match(frost, /layoutReload\.addEventListener\('click', \(\) => restoreWidgetPreferences\(true\)\)/);
+      assert.doesNotMatch(frost, /Widgets - Not saved/);
+      assert.match(read('public/js/app.js'), /authenticated: authed, accountScope/);
+    });
+    await check('actual UI clears rendered A layout and queued saves before authenticated B restore completes', async () => {
+      pool.rows.set('admin:11', { revision: 100, layout: layout(3) });
+      const second = layout(1);
+      second.widgets.clock = { rail: 'right', column: 0, order: 0, minimized: false, removed: false };
+      pool.rows.set('admin:22', { revision: 1, layout: second });
+      const frost = read('public/js/frost/Frost.js');
+      const start = frost.indexOf("    const layoutRetry = document.createElement('button');");
+      const end = frost.indexOf('    document.body.appendChild(scrim);', start);
+      assert.ok(start > 0 && end > start);
+      const events = {};
+      const node = () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [] });
+      const heading = {};
+      const panel = { dataset: {}, querySelector: () => heading, querySelectorAll: () => [], remove() { this.placement = null; } };
+      const controls = { left: {}, right: {} };
+      const local = storage();
+      const gate = deferred();
+      const started = deferred();
+      let account = 'a';
+      const writes = [];
+      let agentResets = 0;
+      const factory = options => createWidgetLayoutStore({
+        ...options,
+        fetchImpl: async (url, settings) => {
+          if (settings.method === 'PUT') writes.push(account);
+          const response = await fetch(base + url, { ...settings, headers: { ...settings.headers, 'X-Fixture-Session': account } });
+          if (account === 'b' && url.endsWith('/layout') && settings.method !== 'PUT') { started.resolve(); await gate.promise; }
+          return response;
+        },
+      });
+      const ui = new Function('createWidgetLayoutStore', 'deps', `
+        const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets } = deps;
+        const modes = { mode: 'command-center' };
+        const columnStatus = node(), catalogButton = node(), catalogLabel = node(), catalogStatus = node();
+        const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
+        const columnSettings = { querySelector: selector => controls[selector.includes('"left"') ? 'left' : 'right'] };
+        const widgetRegistry = new Map([['clock', panel]]);
+        const columnPreferences = { left: 1, right: 1 };
+        const surface = { style: { setProperty() {} } };
+        const widgetManager = { reconcile() { panel.placement = savedWidgetLayout.clock || { rail: 'left', column: 0 }; } };
+        const WIDGET_LAYOUT_KEY = 'legacy-layout', WIDGET_COLUMNS_KEY = 'legacy-columns';
+        let widgetPreferencesReady = false, savedWidgetLayout = {};
+        function setWidgetMinimized(panel, value) { panel.minimized = value; }
+        function reflowWidgetColumns() {}
+        function renderCatalog() {}
+        function persistWidgetLayout() { queueWidgetPreferences(); }
+        ${frost.slice(start, end)}
+        return {
+          get restoring() { return restoreTask; },
+          get columns() { return {...columnPreferences}; },
+          get widgets() { return savedWidgetLayout; },
+          edit() { columnPreferences.left = 2; queueWidgetPreferences(); },
+          get ready() { return widgetPreferencesReady; }
+        };
+      `)(factory, {
+        agentWidgets: { start() {}, stop() { agentResets++; } },
+        visualWidgets: { start() {}, stop() {} },
+        node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
+        document: { createElement: node, addEventListener: (name, listener) => { events[name] = listener; } },
+        window: { snfxCsrfToken: () => 'fixture-token', addEventListener() {} },
+      });
+      await ui.restoring;
+      assert.equal(ui.columns.left, 3);
+      assert.equal(panel.placement.column, 2);
+      assert.equal(panel.minimized, true);
+      ui.edit();
+      account = 'b';
+      events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:22') } });
+      assert.deepEqual(ui.widgets, {});
+      assert.equal(ui.columns.left, 1);
+      assert.equal(panel.placement.column, 0);
+      assert.equal(panel.minimized, false);
+      assert.equal(ui.ready, false);
+      assert.ok(agentResets > 0, 'account switch must clear private agent snapshots');
+      assert.equal(heading.draggable, false);
+      await started.promise;
+      assert.deepEqual(writes, []);
+      assert.equal(ui.ready, false);
+      gate.resolve();
+      await ui.restoring;
+      assert.equal(ui.ready, true);
+      assert.deepEqual(ui.widgets, second.widgets);
+      assert.equal(panel.placement.rail, 'right');
+      assert.equal(pool.rows.get('admin:11').revision, 100);
+    });
+  } finally {
+    console.warn = warn;
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+  console.log(`\n${checks} widget persistence checks passed\n`);
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

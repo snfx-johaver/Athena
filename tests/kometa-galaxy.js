@@ -354,7 +354,7 @@ ok(constSrc.every(Boolean),
 const RENDER_FNS = [
   'kometaGalaxyStatusLabel', 'kometaGalaxyDuration', 'kometaGalaxyConstellation',
   'kometaGalaxyCamera', 'kometaGalaxyDetail', 'kometaGalaxySearchNotice',
-  'kometaGalaxyPosterNote', 'kometaRenderGalaxy',
+  'kometaGalaxyPosterNote', 'kometaRenderGalaxy', 'kometaGalaxyMoviePanel', 'kometaPlexWatchUrl',
 ];
 const renderFnSrc = RENDER_FNS.map(n => sliceFunction(appSrc, n));
 ok(renderFnSrc.every(Boolean),
@@ -381,6 +381,37 @@ const render = new Function('kometaState', 'escapeHtml', 'kometaUnconfigured',
   (s) => String(s).replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
   () => '<div class="kmt-empty"></div>');
+
+const widgetMovie = {
+  title: 'Widget <movie>', year: 2024, duration: 6000000, rating: 8.1,
+  studio: 'Studio', directors: ['Director'], genres: ['Drama'], collections: ['Collection'],
+  library: 'Movies', summary: 'Full popup detail', plexUrl: 'https://app.plex.tv/desktop/#!/details/1',
+};
+const widgetModel = {
+  galaxy3D: true, galaxyCollections: [{ name: 'Movies', items: [widgetMovie] }],
+  galaxyStats: { totalMovies: 1, libraryCount: 1 }, galaxyMovie: widgetMovie, galaxyQuery: 'Widget',
+};
+const originalState = JSON.stringify(renderState);
+const widgetHtml = render(widgetModel);
+ok(['Widget &lt;movie&gt;', 'Full popup detail', '100 min', '8.1 / 10', 'Director', 'Studio',
+  'Drama', 'Collection', 'Open in Plex', 'data-kmt-movie-close', 'data-kmt-galaxy-control="center"']
+  .every(text => widgetHtml.includes(text)), 'widget model uses the complete section controls and movie popup');
+eq(JSON.stringify(renderState), originalState, 'rendering a widget does not overwrite the main section state');
+const otherHtml = render({ ...widgetModel, galaxyMovie: { title: 'Other instance', plexUrl: 'javascript:alert(1)' } });
+ok(otherHtml.includes('Other instance') && !otherHtml.includes('javascript:') && !otherHtml.includes('Full popup detail'),
+  'independent widget details cannot leak another selection or unsafe Plex links');
+const cameraControl = new Function(sliceFunction(appSrc, 'kometaGalaxyControl') + ';return kometaGalaxyControl;')();
+const cameraCalls = [];
+const camera = {
+  rotateBy: value => cameraCalls.push(['rotate', value]),
+  zoomBy: value => cameraCalls.push(['zoom', value]),
+  resetView: () => cameraCalls.push(['reset']),
+};
+for (const action of ['rotate-left', 'rotate-right', 'zoom-in', 'zoom-out', 'center']) {
+  cameraControl(camera, action, () => cameraCalls.push(['clear']));
+}
+same(cameraCalls, [['rotate', -Math.PI / 12], ['rotate', Math.PI / 12], ['zoom', .78],
+  ['zoom', 1.28], ['reset'], ['clear']], 'widget and section camera controls share exact movement and reset semantics');
 
 function skyWith(collections, eventsEach, durationOf, itemsOf) {
   renderState.galaxyCollections = Array.from({ length: collections }, (unused, i) => ({
@@ -703,11 +734,11 @@ ok(/kometaState\.galaxyCollections/.test(galaxyCode),
 const renderSrc = sliceFunction(appSrc, 'kometaRenderGalaxy');
 ok(renderSrc && renderSrc.length > 500, 'kometaRenderGalaxy was located');
 ok(/galaxyConfigured === false/.test(renderSrc || ''),
-  'an unconfigured host renders the shared not-configured block, not an empty sky');
-ok(/kometaUnconfigured\(/.test(renderSrc || ''),
-  'and it reuses the existing unconfigured renderer rather than inventing a second message');
-ok(/built no collections/.test(renderSrc || ''),
-  'a run that built nothing says so explicitly instead of rendering a blank box');
+  'an unconfigured Plex host renders a configuration message, not an empty sky');
+ok(/Plex is not configured/.test(renderSrc || ''),
+  'the configuration message names Plex rather than blaming the Kometa log');
+ok(/Plex returned no movies/.test(renderSrc || ''),
+  'a readable Plex server with no movies says so explicitly instead of rendering a blank box');
 
 const detailSrc = sliceFunction(appSrc, 'kometaGalaxyDetail');
 ok(detailSrc && detailSrc.length > 400, 'kometaGalaxyDetail was located');
@@ -734,6 +765,27 @@ ok(/keydown/.test(appSrc.slice(appSrc.indexOf('function kometaWire('))),
   'Enter and Space are wired, because an SVG group does not synthesise a click');
 
 // ---- the stylesheet ----
+const overviewScope = '.section-custom--kometa:has(.kmt-tab[data-kmt-tab="overview"][aria-selected="true"]) .section-content';
+const overviewPanelScope = '.kmt-console:has(.kmt-tab[data-kmt-tab="overview"][aria-selected="true"]) .kmt-panel';
+function layoutRule(selector) {
+  const start = cssSrc.indexOf(selector + ' {');
+  return start < 0 ? '' : cssSrc.slice(start, cssSrc.indexOf('}', start) + 1);
+}
+ok(/height:\s*auto;/.test(layoutRule(overviewScope)) && /max-height:\s*none;/.test(layoutRule(overviewScope)),
+  'Curator Overview releases the outer viewport height for complete service cards');
+ok(/overflow:\s*visible;/.test(layoutRule(overviewPanelScope)) &&
+  /flex:\s*0 0 auto;/.test(layoutRule(overviewPanelScope)),
+  'only the selected Overview uses document flow instead of an inner vertical scroller');
+ok(/height:\s*calc\(100vh - 240px\)/.test(layoutRule('.section-custom--kometa .section-content')) &&
+  /overflow-y:\s*auto;/.test(layoutRule('.kmt-panel')),
+  'non-overview Curator working panels retain their viewport and scrolling');
+ok(/overflow:\s*auto;/.test(layoutRule('.kmt-log')) &&
+  /overflow-y:\s*auto;/.test(layoutRule('.kmt-galaxy-detail')) &&
+  /overflow:\s*auto;/.test(layoutRule('.kmt-yaml-diff')),
+  'activity logs, galaxy detail and YAML diffs retain intentional inner scrolling');
+ok(/@media \(max-width: 768px\)[\s\S]*?\.kmt-tabstrip\s*\{[^}]*overflow-x:\s*auto;/.test(cssSrc),
+  'mobile Curator tabs retain horizontal scrolling');
+
 const cssRegion = (() => {
   const from = cssSrc.indexOf('/* ---- Galaxy (.kmt-galaxy-*) ----');
   return from >= 0 ? cssSrc.slice(from) : '';
@@ -832,8 +884,8 @@ eq(posterNote({ configured: true, rendered: 40, artless: 0, budgetApplied: false
 const unconf = posterNote({ configured: false, missing: ['PLEX_TOKEN'] });
 ok(unconf.includes('PLEX_TOKEN'),
   'an unconfigured Plex NAMES the variable that is missing', unconf);
-ok(/not because the artwork is missing/i.test(unconf),
-  'an unconfigured Plex distinguishes "never asked" from "asked and got nothing"', unconf);
+ok(/cannot be loaded/i.test(unconf),
+  'an unconfigured Plex says the galaxy cannot load rather than drawing invented empty frames', unconf);
 
 const artless = posterNote({ configured: true, rendered: 120, artless: 17, budgetApplied: false });
 ok(artless.includes('17') && artless.includes('120'),
@@ -902,6 +954,13 @@ for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kome
 }
 const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
 const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
+ok(/const \{ skipGlobalRateLimit \} = require\('\.\/lib\/globalRateLimitPolicy'\)/.test(serverSrc)
+    && /const globalLimiter = rateLimit\(\{[\s\S]{0,420}?skip:\s*skipGlobalRateLimit/.test(serverSrc),
+  'poster fan-out does not consume the global navigation rate-limit pool');
+ok(/const plexPosterLimiter = rateLimit\(\{[\s\S]{0,220}?max:\s*5000/.test(serverSrc),
+  'poster traffic remains bounded in its own pool');
+ok(/app\.get\('\/api\/kometa\/plex\/poster',\s*requireAuth,\s*plexPosterLimiter,/.test(serverSrc),
+  'the dedicated poster limiter runs only after authentication');
 // Asserted structurally, not by mere presence: an earlier draft of this check
 // only looked for the string "isSafeThumbPath" in the route body, and a planted
 // `if (false && !plex.isSafeThumbPath(thumb))` sailed straight past it. The
@@ -919,6 +978,10 @@ ok(typeGuard,
   posterBody.slice(0, 160));
 ok(/Cache-Control/.test(posterBody) && /private/.test(posterBody),
   'poster responses are marked private, so a shared cache cannot serve one user\u2019s art to another');
+ok(/max-age=31536000/.test(posterBody) && /immutable/.test(posterBody),
+  'unchanged timestamped Plex covers remain cached in the browser for one year');
+ok(/removeHeader\(\s*'Pragma'\s*\)/.test(posterBody),
+  'the API-wide no-cache pragma is removed from immutable poster responses');
 
 // ---- the 3D module's honesty contract, asserted as source ----
 const g3dSrc = fs.readFileSync(path.join(ROOT, 'public/js/galaxy3d.js'), 'utf8');
@@ -935,6 +998,12 @@ ok(/matchMedia\(\s*'\(prefers-reduced-motion: reduce\)'\s*\)/.test(g3dCode),
   'the camera flight actually queries prefers-reduced-motion rather than only mentioning it');
 ok(/wireframe:\s*true/.test(g3dSrc),
   'a missing poster becomes a hollow wireframe frame, not an opaque stand-in panel');
+ok(/this\.frameAll\(\);/.test(g3dCode) && /frameAll\(\)\s*\{/.test(g3dCode),
+  'the 3D renderer fits the initial camera to the galaxy it actually built');
+for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
+  ok(new RegExp(method + '\\([^)]*\\)\\s*\\{').test(g3dCode),
+    `the 3D renderer exposes the ${method} camera control`);
+}
 
 // ---- an empty title list: measured zero vs never asked ----
 // This module cannot be imported here (ES module, needs THREE), so the real
@@ -1081,7 +1150,9 @@ ok(!/plex/i.test(cspBlock),
     {
       const calls = stub({
         '/library/sections': SECTIONS,
-        '/library/sections/1/collections': meta([{ ratingKey: '10', title: 'Marvel', childCount: 47 }]),
+        '/library/sections/1/collections': meta([{
+          ratingKey: '10', title: 'Marvel', titleSort: '_!_100 Marvel', childCount: 47,
+        }]),
         '/library/sections/3/collections': meta([{ ratingKey: '30', title: 'Nederlands' }]),
         '/library/sections/4/collections': meta([]),
         '/library/sections/5/collections': meta([]),
@@ -1096,6 +1167,10 @@ ok(!/plex/i.test(cspBlock),
         'a key the server did not return is never requested -- real section keys are not contiguous');
       eq(out.collections.length, 2,
         'collections from every readable section are aggregated into one list');
+      eq(out.collections[0].sortTitle, '_!_100 Marvel',
+        'the actual Plex sort title is retained for collection-order diagnostics');
+      eq(out.collections[0].sectionTitle, 'HN-Movies',
+        'the collection index identifies the Plex library that owns each collection');
       eq(out.partial, false, 'a library where every section answered is not reported as partial');
       same(out.unreadable, [], 'a fully readable library names no unreadable section');
     }
@@ -1300,25 +1375,171 @@ ok(!/plex/i.test(cspBlock),
       eq(out.total, 0, 'and its total is reported as a real zero');
     }
 
+    // --- the galaxy reads movie libraries directly, independent of Kometa ---
+    {
+      const calls = stub({
+        '/library/sections': SECTIONS,
+        '/identity': { body: { MediaContainer: {
+          machineIdentifier: '0123456789abcdef',
+        } } },
+        '/library/sections/1/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+          { ratingKey: '3613', title: 'Alien', type: 'movie', year: 1979,
+            summary: 'A commercial crew encounters an unknown lifeform.',
+            duration: 7000000, contentRating: '16', audienceRating: 8.5,
+            thumb: '/library/metadata/3613/thumb/1788317699',
+            Collection: [{ tag: 'Alien Collection' }],
+            Genre: [{ tag: 'Science Fiction' }],
+            Director: [{ tag: 'Ridley Scott' }] },
+          { ratingKey: '3614', title: 'Aliens', type: 'movie', year: 1986,
+            thumb: '/library/metadata/3614/thumb/1788317700',
+            Collection: [{ tag: 'Alien Collection' }] },
+        ] } } },
+        '/library/sections/3/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 1, Metadata: [
+          { ratingKey: '9001', title: 'Borgman', type: 'movie', year: 2013,
+            thumb: '/library/metadata/9001/thumb/1788317799' },
+        ] } } },
+      });
+      const out = await plexLib.plexMovieLibraries(PLEX_ENV);
+      eq(out.libraries.length, 2,
+        'each Plex movie section becomes one galaxy library');
+      same(out.libraries.map((library) => library.name), ['HN-Movies', 'HN-Movies Dutch'],
+        'the galaxy groups movies by the Plex library names the user sees');
+      same(out.libraries[0].items.map((item) => item.title), ['Alien', 'Aliens'],
+        'movie titles come directly from the Plex section, not from a Kometa run');
+      same(out.libraries[0].items[0].collections, ['Alien Collection'],
+        'Plex collection membership is carried with each movie for clustering');
+      eq(out.libraries[0].items[0].summary,
+        'A commercial crew encounters an unknown lifeform.',
+        'basic movie details are carried in the bounded library response');
+      same(out.libraries[0].items[0].genres, ['Science Fiction'],
+        'Plex genre tags are preserved for the detail panel');
+      same(out.libraries[0].items[0].directors, ['Ridley Scott'],
+        'Plex director tags are preserved for the detail panel');
+      eq(out.machineIdentifier, '0123456789abcdef',
+        'the server identity is returned separately so the route can build Plex links');
+      eq(plexLib.plexWatchUrl(out.machineIdentifier, '3613'),
+        'https://app.plex.tv/desktop/#!/server/0123456789abcdef/details?key=%2Flibrary%2Fmetadata%2F3613',
+        'watch links target Plex Web without exposing the Plex token');
+      eq(plexLib.plexWatchUrl('https://attacker.example', '3613'), null,
+        'an invalid server identity cannot become a watch-link injection');
+      ok(!calls.some((call) => call.includes('/sections/4/all')),
+        'show libraries are not requested for the movie galaxy');
+      ok(!calls.some((call) => call.includes('/sections/5/all')),
+        'music libraries are not requested for the movie galaxy');
+      eq(out.partial, false, 'two readable movie libraries produce a complete galaxy');
+    }
+    {
+      stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/1/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 27, Metadata: [
+          { ratingKey: '3613', title: 'Alien', type: 'movie',
+            thumb: '/library/metadata/3613/thumb/1788317699' },
+        ] } } },
+        '/library/sections/3/all?type=1&includeCollections=1': { status: 500 },
+      });
+      const out = await plexLib.plexMovieLibraries(PLEX_ENV);
+      eq(out.libraries.length, 1,
+        'one unreadable movie library does not discard the library that answered');
+      eq(out.libraries[0].truncated, true,
+        'a Plex total larger than the returned rows is reported as truncated');
+      eq(out.partial, true,
+        'an unreadable movie library marks the whole galaxy partial');
+      eq(out.unreadable[0].title, 'HN-Movies Dutch',
+        'the partial result names the movie library that could not be read');
+    }
+    {
+      const calls = stub({
+        '/library/sections': SECTIONS,
+        '/library/sections/4/all?type=2&includeCollections=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+          { ratingKey: '7001', title: 'Andor', type: 'show', year: 2022 },
+          { ratingKey: '7002', title: 'Severance', type: 'show', year: 2022 },
+        ] } } },
+      });
+      const out = await plexLib.plexTvLibraries(PLEX_ENV);
+      eq(out.libraries.length, 1,
+        'TV visibility reads Plex show sections without changing the movie galaxy');
+      eq(out.libraries[0].itemCount, 2,
+        'Plex series totals remain measured values');
+      same(out.libraries[0].items.map((item) => item.title), ['Andor', 'Severance'],
+        'TV titles come directly from the Plex show library');
+      ok(calls.some((call) => call.includes('/sections/4/all?type=2')),
+        'the Plex show endpoint is requested with the series media type');
+      ok(!calls.some((call) => call.includes('/sections/1/all')),
+        'movie sections are not requested while measuring TV visibility');
+    }
+
     globalThis.fetch = realFetch;
 
     // --- the route does not claim a complete search it did not perform ---
+    const itemsRouteStart = serverSrc.indexOf("'/api/kometa/plex/items'");
     const itemsRoute = serverSrc.slice(
-      serverSrc.indexOf("'/api/kometa/plex/items'"),
-      serverSrc.indexOf("'/api/kometa/plex/poster'"));
+      itemsRouteStart,
+      serverSrc.indexOf("app.get('/api/kometa/plex/poster'", itemsRouteStart));
     ok(/searchComplete:\s*!found\.partial/.test(itemsRoute),
       'a "not found" answer reports whether the whole library was actually searched');
     ok(/unreadableSections/.test(itemsRoute),
       'a partial search names the sections it could not read');
 
-    // --- a failed lookup is recorded as unanswered, not as artless ---
-    const fetchLoop = appSrc.slice(
-      appSrc.indexOf("'/api/kometa/plex/items?collection='"),
-      appSrc.indexOf('kometaGalaxy3D = new mod.Galaxy3D'));
-    eq((fetchLoop.match(/col\.plexSearchComplete = false/g) || []).length, 2,
-      'both failure paths on the item lookup -- a bad response and a thrown error -- mark the search incomplete');
-    ok(!/continue;\s*\n\s*const data/.test(fetchLoop),
-      'a failed lookup no longer falls through silently, leaving the collection to be reported as artless');
+    // --- the client reads the library payload directly ---
+    ok(appSrc.includes("kometaFetch('/api/kometa/plex/library')"),
+      'the galaxy client asks Plex for movie libraries directly');
+    ok(!appSrc.includes("'/api/kometa/plex/items?collection='"),
+      'the galaxy no longer depends on collection names from the latest Kometa run');
+    ok(/galaxy3D:\s*true/.test(appSrc),
+      'the navigable 3D movie view is the default rather than a hidden opt-in');
+    const mergeSrc = sliceFunction(appSrc, 'kometaGalaxyMergeLibraries');
+    ok(mergeSrc, 'the Plex-library merge function was located');
+    const mergeLibraries = new Function(mergeSrc + '\nreturn kometaGalaxyMergeLibraries;')();
+    const merged = mergeLibraries([
+      { name: 'Movies', items: [
+        { ratingKey: '1', title: 'Alien' },
+        { ratingKey: '2', title: 'Aliens' },
+      ] },
+      { name: 'Movies Dutch', items: [
+        { ratingKey: '1', title: 'Alien' },
+        { ratingKey: '3', title: 'Borgman' },
+      ] },
+    ]);
+    eq(merged.length, 1,
+      'multiple Plex movie libraries become one galaxy rather than separate spheres');
+    same(merged[0].items.map((item) => item.title), ['Alien', 'Aliens', 'Borgman'],
+      'the one galaxy de-duplicates titles by Plex rating key');
+    eq(merged[0].items[2].library, 'Movies Dutch',
+      'each merged title keeps the Plex library it came from for search results');
+    ok(/plexWatchUrl\(result\.machineIdentifier,\s*item\.ratingKey\)/.test(serverSrc),
+      'the authenticated route builds each Plex watch link from validated server data');
+    ok(appSrc.includes('data-kmt-movie-panel="1"'),
+      'the 3D galaxy renders a dedicated movie detail side panel');
+    ok(sliceFunction(appSrc, 'kometaGalaxyMoviePanel'),
+      'the movie detail renderer is in the Kometa module scope, not trapped inside the library merge');
+    ok(appSrc.includes('data-kmt-movie-close="1"'),
+      'the movie detail side panel has an explicit close control');
+    ok(appSrc.includes('Open in Plex'),
+      'the movie detail panel exposes the validated Plex watch link');
+    ok(/parsed\.protocol !== 'https:'[\s\S]{0,180}parsed\.hostname !== plexHost/.test(appSrc),
+      'the client revalidates the server-provided Plex link before rendering it');
+    ok(g3dSrc.includes('new THREE.LineSegments'),
+      'movies sharing a Plex collection are visibly linked');
+    ok(g3dSrc.includes('FOCUS_FADE') && g3dSrc.includes('focusedCollection'),
+      'collection focus fades unrelated titles instead of hiding them');
+    ok(g3dSrc.includes('this.raycaster.intersectObjects(this.meshes, false)'),
+      'movie posters are picked through the renderer rather than overlay hitboxes');
+    for (const control of ['rotate-left', 'rotate-right', 'zoom-in', 'zoom-out', 'center']) {
+      ok(appSrc.includes(`data-kmt-galaxy-control="${control}"`),
+        `the visible camera controls include ${control}`);
+    }
+    ok(/kometaState\.tab === 'galaxy' && nextTab !== 'galaxy'[\s\S]{0,100}kometaGalaxyDeactivate/.test(appSrc),
+      'leaving the Galaxy tab disposes its renderer and loaded Plex data');
+    ok(/MutationObserver/.test(appSrc) && /kometaGalaxyIsOpen/.test(appSrc),
+      'hiding the Kometa section also deactivates the galaxy');
+    ok(/visibilitychange/.test(appSrc) && /document\.visibilityState/.test(appSrc),
+      'a background browser tab does not keep the galaxy active');
+    const mount3d = sliceFunction(appSrc, 'kometaGalaxyMount3D');
+    const mountedPath = mount3d
+      ? mount3d.slice(0, mount3d.indexOf('} catch (err)'))
+      : '';
+    ok(mountedPath && !/kometaPaint\(\)/.test(mountedPath),
+      'mounting WebGL does not repaint away the canvas it just attached to');
 
     // --- the page does not report an unread section as missing artwork ---
     const incomplete = posterNote({

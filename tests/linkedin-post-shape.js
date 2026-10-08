@@ -385,7 +385,8 @@ ok(typeof resolveBlogTitleAndContent === 'function',
     'the header is not left at the top of the body as well',
     'that is the literal duplication this suite exists to prevent');
 }
-ok(/resolveBlogTitleAndContent\(normalized\.text/.test(ROUTER_JS),
+ok(/createBlogCrossPost\(db,\s*\{[^}]*text:\s*normalized\.text/.test(ROUTER_JS)
+    && /resolveBlogTitleAndContent\(text,\s*title\)/.test(ROUTER_JS),
   'the cross-post handler routes the text through that derivation',
   'the helper is correct but unused -- the duplication would be back');
 ok(!/normalized\.text, !scheduledAt/.test(ROUTER_JS),

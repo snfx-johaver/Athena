@@ -24,6 +24,7 @@ const bcrypt = require('bcrypt');
 const formatter = require('../lib/linkedinFormatter');
 const postOrder = require('../lib/postOrder');
 const postGallery = require('../lib/postGallery');
+const { createFrostActionStore } = require('../lib/frostActionStore');
 
 let pool = null;
 let pgAvailable = false;
@@ -257,6 +258,18 @@ const posts = {
     return mapPostRow(rows[0]);
   },
 
+  async getIndexSource(id) {
+    const { rows } = await getPool().query(
+      `SELECT bp.id, bp.title, bp.slug, bp.content, bp.published, bp.updated_at,
+              su.session_username AS owner_username
+         FROM blog_posts bp
+         LEFT JOIN social_users su ON su.id = bp.user_id
+        WHERE bp.id = $1`,
+      [id]
+    );
+    return rows[0] || null;
+  },
+
   async create(post) {
     const id = post.id || require('crypto').randomUUID();
     const title = formatter.normalizeForLinkedIn(post.title || '');
@@ -427,7 +440,9 @@ const frost = {
     // into one bogus shared group -- a wrong answer dressed as a confident one.
     const { rows } = await getPool().query(
       `SELECT key, name, tagline, accent_color, image_url, sort_order, visible,
-              COALESCE(role_key, key) AS role_key
+              COALESCE(role_key, key) AS role_key,
+              COALESCE(runtimes, '[]'::jsonb) AS runtimes,
+              COALESCE(tools, '[]'::jsonb) AS tools
        FROM frost_agents ${where} ORDER BY sort_order ASC, key ASC`
     );
     return rows;
@@ -435,7 +450,7 @@ const frost = {
 
   async listBoards({ visibility, agentKey, limit = 200 } = {}) {
     const params = [];
-    let query = `SELECT id, slug, agent_key, title, summary, body_html, visibility,
+    let query = `SELECT id, slug, agent_key, title, summary, body_md, body_html, visibility,
                         source_path, checksum, published_at, updated_at, metadata,
                         category, pinned, sort_order, synopsis
                  FROM frost_boards WHERE 1=1`;
@@ -517,6 +532,146 @@ const frost = {
        FROM frost_boards`
     );
     return rows[0] || { total: 0, public: 0, private: 0, last_push: null };
+  },
+};
+
+const frostActions = createFrostActionStore(getPool);
+
+const knowledge = {
+  async upsert(document) {
+    const { rows } = await getPool().query(
+      `INSERT INTO knowledge_documents
+         (source_system, source_key, document_type, agent_key, title, content,
+          visibility, trust_domain, source_path, source_hash, source_updated_at, metadata)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       ON CONFLICT (source_system, source_key) DO UPDATE SET
+         document_type = EXCLUDED.document_type,
+         agent_key = EXCLUDED.agent_key,
+         title = EXCLUDED.title,
+         content = EXCLUDED.content,
+         visibility = EXCLUDED.visibility,
+         trust_domain = EXCLUDED.trust_domain,
+         source_path = EXCLUDED.source_path,
+         source_hash = EXCLUDED.source_hash,
+         source_updated_at = EXCLUDED.source_updated_at,
+         metadata = EXCLUDED.metadata,
+         updated_at = NOW()
+       RETURNING *, (xmax = 0) AS inserted`,
+      [
+        document.sourceSystem,
+        document.sourceKey,
+        document.documentType,
+        document.agentKey || null,
+        document.title,
+        document.content,
+        document.visibility,
+        document.trustDomain,
+        document.sourcePath,
+        document.sourceHash,
+        document.sourceUpdatedAt || null,
+        JSON.stringify(document.metadata || {}),
+      ]
+    );
+    return rows[0];
+  },
+
+  async get(id) {
+    const { rows } = await getPool().query(
+      'SELECT * FROM knowledge_documents WHERE id = $1',
+      [id]
+    );
+    return rows[0] || null;
+  },
+
+  async getBySource(sourceSystem, sourceKey, trustDomains) {
+    const { rows } = await getPool().query(
+      `SELECT * FROM knowledge_documents
+        WHERE source_system = $1
+          AND source_key = $2
+          AND trust_domain = ANY($3::text[])`,
+      [sourceSystem, sourceKey, trustDomains]
+    );
+    return rows[0] || null;
+  },
+
+  async list({ trustDomains, sourceSystem, limit = 500 } = {}) {
+    const params = [trustDomains || ['work', 'private', 'shared']];
+    let query = 'SELECT * FROM knowledge_documents WHERE trust_domain = ANY($1::text[])';
+    if (sourceSystem) {
+      params.push(sourceSystem);
+      query += ` AND source_system = $${params.length}`;
+    }
+    params.push(Math.min(Math.max(parseInt(limit, 10) || 500, 1), 1000));
+    query += ` ORDER BY updated_at DESC LIMIT $${params.length}`;
+    const { rows } = await getPool().query(query, params);
+    return rows;
+  },
+
+  async deleteMissing(sourceSystem, sourceKeys) {
+    const { rows } = await getPool().query(
+      `DELETE FROM knowledge_documents
+        WHERE source_system = $1
+          AND NOT (source_key = ANY($2::text[]))
+       RETURNING id, source_key`,
+      [sourceSystem, sourceKeys]
+    );
+    return rows;
+  },
+
+  async keywordSearch(queryText, trustDomains, limit = 6, includeBoards = false) {
+    const query = String(queryText || '').trim();
+    if (!query) return [];
+    const { rows } = await getPool().query(
+      `WITH candidates AS (
+         SELECT id, source_system, source_key, document_type, agent_key, title,
+                LEFT(content, 1600) AS content, visibility, trust_domain,
+                source_path, source_hash, source_updated_at, metadata, updated_at
+           FROM knowledge_documents
+          WHERE trust_domain = ANY($1::text[])
+            AND (
+              title ILIKE '%' || $2 || '%'
+              OR content ILIKE '%' || $2 || '%'
+              OR agent_key ILIKE '%' || $2 || '%'
+            )
+         UNION ALL
+         SELECT id,
+                COALESCE(metadata->>'producer', metadata->>'action_runtime', '') AS source_system,
+                slug AS source_key,
+                'frost_board' AS document_type,
+                agent_key,
+                title,
+                LEFT(CONCAT_WS(E'\n', summary, body_md), 1600) AS content,
+                visibility,
+                metadata->>'trust_domain' AS trust_domain,
+                source_path,
+                checksum AS source_hash,
+                published_at AS source_updated_at,
+                metadata,
+                updated_at
+           FROM frost_boards
+          WHERE $4::boolean = true
+            AND metadata->>'trust_domain' = ANY($1::text[])
+            AND (
+              title ILIKE '%' || $2 || '%'
+              OR summary ILIKE '%' || $2 || '%'
+              OR body_md ILIKE '%' || $2 || '%'
+              OR agent_key ILIKE '%' || $2 || '%'
+            )
+       )
+       SELECT *
+         FROM candidates
+        ORDER BY
+          CASE WHEN title ILIKE '%' || $2 || '%' THEN 0 ELSE 1 END,
+          updated_at DESC
+        LIMIT $3`,
+      [
+        trustDomains,
+        query.slice(0, 200),
+        Math.min(Math.max(parseInt(limit, 10) || 6, 1), 12),
+        includeBoards === true,
+      ]
+    );
+    return rows;
   },
 };
 
@@ -630,6 +785,8 @@ module.exports = {
   posts,
   audit,
   frost,
+  frostActions,
+  knowledge,
   shortLinks,
   // Exported for tests only: lets a test call the real row->API-object mapper
   // with a synthetic Postgres row, so a test can catch a field silently

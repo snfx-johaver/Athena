@@ -24,8 +24,10 @@
       const res = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
       const data = await res.json();
       csrfToken = data.token || '';
+      window.snfxAdminCsrfToken = csrfToken;
     } catch {
       csrfToken = '';
+      window.snfxAdminCsrfToken = '';
     }
   }
 
@@ -54,7 +56,13 @@
     loadPosts();
     loadSettings();
     loadIntegrations();
+    loadWidgets();
     loadUsers();
+    window.setTimeout(() => {
+      const [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
+      const initialLink = document.querySelector(`.sidebar-link[data-panel="${requestedPanel || 'dashboard'}"]`);
+      if (initialLink) initialLink.click();
+    }, 0);
   }
 
   let authBootStarted = false;
@@ -232,39 +240,240 @@
     window.location.reload();
   });
 
-  // ---- SIDEBAR NAV ----
+  // ---- ADMIN NAV ----
+  const adminPanelGroups = {
+    dashboard: 'overview',
+    content: 'content',
+    blog: 'content',
+    shortlinks: 'content',
+    command: 'frost',
+    widgets: 'frost',
+    models3d: 'frost',
+    integrations: 'connections',
+    database: 'connections',
+    logs: 'operations',
+    audit: 'operations',
+    users: 'administration',
+    settings: 'administration',
+  };
+
+  const panelLabels = {
+    dashboard: 'Dashboard',
+    content: 'Site Content',
+    blog: 'Blog Posts',
+    command: 'Frost',
+    shortlinks: 'Short Links',
+    integrations: 'Integrations',
+    widgets: 'Widgets',
+    database: 'Database & Services',
+    logs: 'Logs',
+    audit: 'Audit Trail',
+    users: 'Users',
+    models3d: '3D Models',
+    settings: 'Settings',
+  };
+
+  function activateAdminPanel(panel, updateLocation = true) {
+    const target = document.getElementById(`panel-${panel}`);
+    if (!target) return;
+
+    document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
+      const isActive = link.dataset.panel === panel;
+      link.classList.toggle('active', isActive);
+      if (isActive) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.panel').forEach(candidate => {
+      candidate.classList.toggle('active', candidate === target);
+    });
+    const activeGroup = adminPanelGroups[panel] || 'overview';
+    document.querySelectorAll('.admin-primary-link').forEach(link => {
+      const isActive = link.dataset.adminGroup === activeGroup;
+      link.classList.toggle('active', isActive);
+      if (isActive) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('[data-admin-tabs]').forEach(tablist => {
+      tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
+    });
+    const sectionTabs = document.querySelector('.admin-section-tabs');
+    sectionTabs?.classList.toggle('is-empty', activeGroup === 'overview');
+    document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', activeGroup !== 'overview');
+
+    const currentPanel = document.getElementById('admin-current-panel');
+    if (currentPanel) currentPanel.textContent = panelLabels[panel] || panel;
+    if (updateLocation) {
+      const integrationGroup = panel === 'integrations'
+        ? document.querySelector('.integration-section-nav .active')?.dataset.integrationGroup
+        : '';
+      window.history.replaceState(null, '', integrationGroup ? `#${panel}/${integrationGroup}` : `#${panel}`);
+    }
+
+    closeMobileMenu();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
   document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
     link.addEventListener('click', (e) => {
       e.preventDefault();
-      const panel = link.dataset.panel;
-      document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
-      link.classList.add('active');
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      document.getElementById(`panel-${panel}`).classList.add('active');
-      // Close mobile menu on nav
-      closeMobileMenu();
+      activateAdminPanel(link.dataset.panel);
     });
   });
+
+  document.querySelectorAll('.admin-primary-link').forEach(link => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      activateAdminPanel(link.dataset.defaultPanel);
+    });
+  });
+
+  const brandMenuButton = document.getElementById('admin-brand-menu-button');
+  const brandMenu = document.getElementById('admin-brand-menu');
+  function setBrandMenuOpen(open) {
+    brandMenu.classList.toggle('hidden', !open);
+    brandMenuButton.setAttribute('aria-expanded', String(open));
+  }
+  brandMenuButton.addEventListener('click', () => {
+    setBrandMenuOpen(brandMenuButton.getAttribute('aria-expanded') !== 'true');
+  });
+
+  document.addEventListener('click', (event) => {
+    if (!brandMenuButton.contains(event.target) && !brandMenu.contains(event.target)) setBrandMenuOpen(false);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && brandMenuButton.getAttribute('aria-expanded') === 'true') {
+      setBrandMenuOpen(false);
+      brandMenuButton.focus();
+    }
+  });
+
+  // ---- INTEGRATION GROUPS ----
+  const integrationGroupCopy = {
+    assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
+    media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
+    tools: 'Search, MCP tool hubs, and server-side Grid health probes.',
+    identity: 'Authentication, analytics, and shared queue state.',
+  };
+
+  function activateIntegrationGroup(group, updateLocation = true) {
+    const buttons = Array.from(document.querySelectorAll('[data-integration-group]'));
+    if (!buttons.some(button => button.dataset.integrationGroup === group)) group = 'assistant';
+    buttons.forEach(button => {
+      const isActive = button.dataset.integrationGroup === group;
+      button.classList.toggle('active', isActive);
+      button.setAttribute('aria-pressed', String(isActive));
+    });
+    document.querySelectorAll('[data-integration-section]').forEach(section => {
+      section.hidden = section.dataset.integrationSection !== group;
+    });
+    const summary = document.getElementById('integration-group-summary');
+    if (summary) summary.textContent = integrationGroupCopy[group];
+    if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
+      window.history.replaceState(null, '', `#integrations/${group}`);
+    }
+  }
+
+  function initializeIntegrationCards() {
+    const groupIndexes = {};
+    document.querySelectorAll('[data-integration-section]').forEach(section => {
+      const heading = section.querySelector(':scope > h3');
+      if (!heading) return;
+
+      const group = section.dataset.integrationSection;
+      const index = groupIndexes[group] || 0;
+      groupIndexes[group] = index + 1;
+
+      const header = document.createElement('div');
+      header.className = 'integration-card-heading';
+      section.insertBefore(header, heading);
+      header.appendChild(heading);
+
+      const body = document.createElement('div');
+      body.className = 'integration-card-body';
+      body.id = `integration-card-${group}-${index}`;
+      while (header.nextSibling) body.appendChild(header.nextSibling);
+      section.appendChild(body);
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'integration-card-toggle';
+      toggle.setAttribute('aria-controls', body.id);
+      toggle.setAttribute('aria-label', `Collapse ${heading.textContent.trim()}`);
+      toggle.innerHTML = '<span aria-hidden="true"></span>';
+      header.appendChild(toggle);
+
+      const setExpanded = expanded => {
+        body.hidden = !expanded;
+        section.classList.toggle('is-collapsed', !expanded);
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${heading.textContent.trim()}`);
+      };
+      setExpanded(true);
+      toggle.addEventListener('click', () => {
+        setExpanded(toggle.getAttribute('aria-expanded') !== 'true');
+      });
+    });
+  }
+
+  initializeIntegrationCards();
+  document.querySelectorAll('[data-integration-group]').forEach(button => {
+    button.addEventListener('click', () => activateIntegrationGroup(button.dataset.integrationGroup));
+  });
+  const [, requestedIntegrationGroup] = window.location.hash.replace(/^#/, '').split('/');
+  activateIntegrationGroup(requestedIntegrationGroup || 'assistant', false);
 
   // ---- MOBILE HAMBURGER MENU ----
   const menuToggle = document.getElementById('admin-menu-toggle');
   const menuBackdrop = document.getElementById('admin-menu-backdrop');
   const sidebar = document.getElementById('admin-sidebar');
+  const adminMain = document.getElementById('admin-main');
+  const adminTopbar = document.querySelector('.admin-topbar');
+  const adminSectionTabs = document.querySelector('.admin-section-tabs');
+  let menuReturnFocus = null;
+
+  function mobileMenuFocusable() {
+    if (!sidebar) return [];
+    return [...sidebar.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+  }
 
   function openMobileMenu() {
     if (!menuToggle || !sidebar) return;
+    menuReturnFocus = document.activeElement;
     menuToggle.classList.add('active');
+    menuToggle.setAttribute('aria-label', 'Close admin navigation');
     menuToggle.setAttribute('aria-expanded', 'true');
     sidebar.classList.add('open');
-    if (menuBackdrop) menuBackdrop.classList.add('active');
+    sidebar.setAttribute('role', 'dialog');
+    sidebar.setAttribute('aria-modal', 'true');
+    if (adminMain) adminMain.inert = true;
+    if (adminTopbar) adminTopbar.inert = true;
+    if (adminSectionTabs) adminSectionTabs.inert = true;
+    if (menuBackdrop) {
+      menuBackdrop.classList.add('active');
+      menuBackdrop.setAttribute('aria-hidden', 'false');
+    }
+    document.body.classList.add('admin-menu-open');
+    (sidebar.querySelector('.sidebar-link.active') || mobileMenuFocusable()[0])?.focus();
   }
 
-  function closeMobileMenu() {
+  function closeMobileMenu({ restoreFocus = true } = {}) {
     if (!menuToggle || !sidebar) return;
     menuToggle.classList.remove('active');
+    menuToggle.setAttribute('aria-label', 'Open admin navigation');
     menuToggle.setAttribute('aria-expanded', 'false');
     sidebar.classList.remove('open');
-    if (menuBackdrop) menuBackdrop.classList.remove('active');
+    sidebar.setAttribute('role', 'navigation');
+    sidebar.removeAttribute('aria-modal');
+    if (adminMain) adminMain.inert = false;
+    if (adminTopbar) adminTopbar.inert = false;
+    if (adminSectionTabs) adminSectionTabs.inert = false;
+    if (menuBackdrop) {
+      menuBackdrop.classList.remove('active');
+      menuBackdrop.setAttribute('aria-hidden', 'true');
+    }
+    document.body.classList.remove('admin-menu-open');
+    if (restoreFocus && menuReturnFocus instanceof HTMLElement) menuReturnFocus.focus();
   }
 
   if (menuToggle) {
@@ -276,47 +485,92 @@
   if (menuBackdrop) {
     menuBackdrop.addEventListener('click', closeMobileMenu);
   }
+  const desktopMenuQuery = window.matchMedia('(min-width: 769px)');
+  desktopMenuQuery.addEventListener('change', (event) => {
+    if (event.matches && sidebar?.classList.contains('open')) {
+      closeMobileMenu({ restoreFocus: false });
+    }
+  });
   // Escape key closes admin mobile menu
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && sidebar && sidebar.classList.contains('open')) {
       closeMobileMenu();
-      if (menuToggle) menuToggle.focus();
+      return;
+    }
+    if (e.key === 'Tab' && sidebar && sidebar.classList.contains('open')) {
+      const focusable = mobileMenuFocusable();
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 
   // ---- DASHBOARD ----
   let meshAnimId = null;
   let contentChart = null;
+  const chartMotionAllowed = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const themeMutedColor = () => getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#666';
+  const snfxChartGlow = {
+    id: 'snfxChartGlow',
+    beforeDatasetDraw(chart, args) {
+      const dataset = chart.data.datasets[args.index];
+      const colors = Array.isArray(dataset.backgroundColor) ? dataset.backgroundColor : [dataset.backgroundColor];
+      chart.ctx.save();
+      chart.ctx.shadowColor = colors.find(Boolean) || 'rgba(108, 99, 255, 0.6)';
+      chart.ctx.shadowBlur = 14;
+      chart.ctx.shadowOffsetX = 0;
+      chart.ctx.shadowOffsetY = 0;
+    },
+    afterDatasetDraw(chart) {
+      chart.ctx.restore();
+    },
+  };
 
   async function loadDashboard() {
+    setDashboardServerState('checking', 'Checking', 'Waiting for data');
     try {
-      const data = await (await fetch('/api/admin/dashboard', { headers: headers() })).json();
+      const response = await fetch('/api/admin/dashboard', { headers: headers() });
+      if (!response.ok) throw new Error(`Dashboard request failed with HTTP ${response.status}`);
+      const data = await response.json();
+      const processDot = document.querySelector('#dash-server-badge .dash-dot');
+      if (processDot) {
+        processDot.dataset.statusState = 'live';
+        processDot.setAttribute('aria-label', 'This app process served the dashboard response');
+      }
 
       // ---- Animated counters ----
       animateCounter('ds-posts', data.posts.total);
       animateCounter('ds-published', data.posts.published);
       animateCounter('ds-drafts', data.posts.drafts);
-      animateCounter('ds-pages', data.pages.total);
+      animateCounter('ds-pages', data.pages.visible);
+      document.getElementById('ds-pages')?.closest('.dash-stat-card')?.setAttribute(
+        'aria-label',
+        `${data.pages.visible} of ${data.pages.total} pages visible`,
+      );
 
-      // ---- Ring progress (fraction of max for visual) ----
+      // ---- Ring progress (only where a measured denominator exists) ----
       const maxPosts = Math.max(data.posts.total, 1);
-      setRing('ring-posts', 1); // full ring
-      setRing('ring-published', data.posts.published / maxPosts);
-      setRing('ring-drafts', data.posts.drafts / maxPosts);
-      setRing('ring-pages', data.pages.visible / Math.max(data.pages.total, 1));
-
-      // ---- Sparklines ----
-      drawSparkline('spark-posts', generateSparkData(data.posts.total, 8), '#6c63ff');
-      drawSparkline('spark-published', generateSparkData(data.posts.published, 8), '#4ade80');
-      drawSparkline('spark-drafts', generateSparkData(data.posts.drafts, 8), '#f59e0b');
-      drawSparkline('spark-pages', generateSparkData(data.pages.total, 8), '#38bdf8');
+      setRing('ring-published', data.posts.published / maxPosts,
+        `${data.posts.published} of ${data.posts.total} posts published`);
+      setRing('ring-drafts', data.posts.drafts / maxPosts,
+        `${data.posts.drafts} of ${data.posts.total} posts in draft`);
+      setRing('ring-pages', data.pages.visible / Math.max(data.pages.total, 1),
+        `${data.pages.visible} of ${data.pages.total} pages visible`);
 
       // ---- Uptime ----
       const sec = Math.floor(data.server.uptime);
       const d = Math.floor(sec / 86400);
       const h = Math.floor((sec % 86400) / 3600);
       const m = Math.floor((sec % 3600) / 60);
-      document.getElementById('dash-uptime').textContent = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+      const uptime = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+      setDashboardServerState('online', 'Online', uptime);
 
       // ---- Server info chips ----
       document.getElementById('ds-node').textContent = data.server.nodeVersion;
@@ -326,10 +580,8 @@
 
       // ---- Resource bars ----
       const heapPct = Math.min((data.server.memHeapUsed / data.server.memHeapTotal) * 100, 100);
-      const rssPct = Math.min((data.server.memRss / 512) * 100, 100); // 512MB scale
       const infraPct = (data.infra.configured / data.infra.total) * 100;
       animateBar('bar-heap', heapPct);
-      animateBar('bar-rss', rssPct);
       animateBar('bar-infra', infraPct);
       document.getElementById('bar-heap-label').textContent = `${data.server.memHeapUsed} / ${data.server.memHeapTotal} MB`;
       document.getElementById('bar-rss-label').textContent = `${data.server.memRss} MB`;
@@ -346,16 +598,19 @@
             datasets: [{
               data: [data.posts.published, data.posts.drafts, data.pages.visible, data.pages.hidden],
               backgroundColor: [
-                'rgba(74, 222, 128, 0.8)',
-                'rgba(245, 158, 11, 0.8)',
-                'rgba(56, 189, 248, 0.8)',
-                'rgba(108, 99, 255, 0.4)',
+                'rgba(74, 222, 128, 0.88)',
+                'rgba(245, 158, 11, 0.88)',
+                'rgba(56, 189, 248, 0.88)',
+                'rgba(108, 99, 255, 0.62)',
               ],
-              borderColor: 'rgba(12, 12, 20, 0.8)',
-              borderWidth: 3,
-              hoverOffset: 8,
+              borderColor: 'transparent',
+              borderWidth: 0,
+              hoverBorderColor: 'transparent',
+              hoverBorderWidth: 0,
+              hoverOffset: 7,
             }],
           },
+          plugins: [snfxChartGlow],
           options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -363,10 +618,15 @@
             plugins: {
               legend: {
                 position: 'bottom',
-                labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
+                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
               },
             },
-            animation: { animateRotate: true, duration: 1200, easing: 'easeOutQuart' },
+            animation: chartMotionAllowed
+              ? { animateRotate: true, animateScale: true, duration: 1200, easing: 'easeOutQuart' }
+              : false,
+            transitions: {
+              active: { animation: { duration: chartMotionAllowed ? 220 : 0, easing: 'easeOutQuart' } },
+            },
           },
         });
       }
@@ -378,7 +638,8 @@
       } else {
         listEl.innerHTML = data.posts.latest.map((p, i) => `
           <div class="dash-recent-item" style="animation-delay: ${i * 80}ms">
-            <span class="dash-recent-dot ${p.published ? 'live' : 'draft'}"></span>
+            <span class="dash-recent-dot" data-status-state="${p.published ? 'configured' : 'standby'}"
+              role="img" aria-label="${p.published ? 'Published' : 'Draft'}"></span>
             <span class="dash-recent-title">${escapeHtml(p.title)}</span>
             <span class="dash-recent-date">${p.date || '—'}</span>
           </div>
@@ -398,8 +659,23 @@
       loadDashboardDbStorage();
 
     } catch (e) {
+      const processDot = document.querySelector('#dash-server-badge .dash-dot');
+      if (processDot) {
+        processDot.dataset.statusState = 'unknown';
+        processDot.setAttribute('aria-label', 'App process status could not be measured');
+      }
       console.error('Dashboard load error:', e);
+      setDashboardServerState('unavailable', 'Unavailable', 'No dashboard data');
     }
+  }
+
+  function setDashboardServerState(state, label, detail) {
+    const badge = document.getElementById('dash-server-badge');
+    const status = document.getElementById('dash-server-status');
+    const uptime = document.getElementById('dash-uptime');
+    if (badge) badge.dataset.state = state;
+    if (status) status.textContent = label;
+    if (uptime) uptime.textContent = detail;
   }
 
   async function loadDashboardDbStatus() {
@@ -418,21 +694,21 @@
 
       if (status.postgres && status.tables) {
         pgEl.textContent = 'Connected & migrated';
-        pgDot.className = 'dash-db-dot green';
+        setStatusIndicator(pgDot, 'live', 'PostgreSQL connected and migrated');
       } else if (status.postgres) {
         pgEl.textContent = 'Connected — needs migration';
-        pgDot.className = 'dash-db-dot yellow';
+        setStatusIndicator(pgDot, 'degraded', 'PostgreSQL connected but migrations are incomplete');
       } else {
         pgEl.textContent = 'Not connected';
-        pgDot.className = 'dash-db-dot red';
+        setStatusIndicator(pgDot, 'down', 'PostgreSQL connection check failed');
       }
 
       if (status.redis) {
         redisEl.textContent = 'Connected';
-        redisDot.className = 'dash-db-dot green';
+        setStatusIndicator(redisDot, 'live', 'Redis connection check passed');
       } else {
         redisEl.textContent = 'Not running';
-        redisDot.className = 'dash-db-dot yellow';
+        setStatusIndicator(redisDot, 'standby', 'Redis is not running');
       }
 
       if (status.counts) {
@@ -444,11 +720,18 @@
       }
     } catch {
       pgEl.textContent = 'Unable to check';
-      pgDot.className = 'dash-db-dot red';
+      setStatusIndicator(pgDot, 'unknown', 'PostgreSQL status could not be measured');
       redisEl.textContent = 'Unable to check';
-      redisDot.className = 'dash-db-dot red';
-      postsEl.textContent = '—';
-      accountsEl.textContent = '—';
+      setStatusIndicator(redisDot, 'unknown', 'Redis status could not be measured');
+      postsEl.textContent = 'Unavailable';
+      accountsEl.textContent = 'Unavailable';
+    }
+
+    function setStatusIndicator(element, state, label) {
+      if (!element) return;
+      element.dataset.statusState = state;
+      element.setAttribute('aria-label', label);
+      element.setAttribute('title', label);
     }
   }
 
@@ -469,9 +752,10 @@
   }
 
   // SVG ring animation
-  function setRing(id, fraction) {
+  function setRing(id, fraction, label) {
     const el = document.getElementById(id);
     if (!el) return;
+    if (label) el.closest('[role="img"]')?.setAttribute('aria-label', label);
     const circumference = 2 * Math.PI * 17; // r=17
     const offset = circumference * (1 - Math.max(0, Math.min(1, fraction)));
     el.style.strokeDasharray = circumference;
@@ -480,54 +764,6 @@
       el.style.transition = 'stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1)';
       el.style.strokeDashoffset = offset;
     });
-  }
-
-  // Mini sparkline canvas
-  function drawSparkline(canvasId, data, color) {
-    const canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    const max = Math.max(...data, 1);
-    const step = w / (data.length - 1);
-    // Gradient fill
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, color + '40');
-    grad.addColorStop(1, color + '00');
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    data.forEach((v, i) => {
-      const x = i * step;
-      const y = h - (v / max) * (h - 4) - 2;
-      if (i === 0) ctx.lineTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-    // Line
-    ctx.beginPath();
-    data.forEach((v, i) => {
-      const x = i * step;
-      const y = h - (v / max) * (h - 4) - 2;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
-
-  function generateSparkData(current, count) {
-    const data = [];
-    for (let i = 0; i < count - 1; i++) {
-      data.push(Math.max(0, current - Math.floor(Math.random() * 3)));
-    }
-    data.push(current);
-    return data;
   }
 
   // Animated progress bar
@@ -626,12 +862,10 @@
   document.querySelectorAll('.dash-quick-btn[data-goto], .dash-action-btn[data-goto]').forEach(btn => {
     btn.addEventListener('click', () => {
       const panel = btn.dataset.goto;
-      document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
-      const target = document.querySelector(`.sidebar-link[data-panel="${panel}"]`);
-      if (target) target.classList.add('active');
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      const panelEl = document.getElementById(`panel-${panel}`);
-      if (panelEl) panelEl.classList.add('active');
+      activateAdminPanel(panel);
+      if (panel === 'integrations' && btn.dataset.integrationGroup) {
+        activateIntegrationGroup(btn.dataset.integrationGroup);
+      }
       if (panel === 'blog') {
         document.getElementById('new-post-btn').click();
       }
@@ -743,6 +977,13 @@
       }
     }
     editor.root.innerHTML = content || '';
+    if (window.snfxWritingAssistant) {
+      window.snfxWritingAssistant.attachQuill(editor, {
+        label: editor.root.getAttribute('aria-label') || selector.replace(/^#/, '').replace(/[-_]/g, ' '),
+        mount: editor.root.parentElement,
+        prepend: true,
+      });
+    }
     return editor;
   }
 
@@ -938,6 +1179,16 @@
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
   const pageTemplateIcons = { architecture: '🏗️' };
+  const pageTemplateNames = { architecture: 'Grid' };
+
+  function pageTemplateName(template) {
+    return pageTemplateNames[template] || template;
+  }
+
+  function pageDisplayLabel(label, template) {
+    const value = String(label || '').trim();
+    return template === 'architecture' && /^architecture$/i.test(value) ? 'Grid' : value;
+  }
 
   // Which editor fields the public site actually renders for a section.
   //
@@ -1044,16 +1295,16 @@
       body: '',
     },
     command: {
-      title: '<p>Command</p>',
+      title: '<p>Frost</p>',
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
     kometa: {
-      title: '<p>Kometa</p>',
-      body: '<p>This section renders itself from the Kometa API — this body is not displayed.</p>',
+      title: '<p>Curator</p>',
+      body: '<p>This section renders the Curator workspace — this body is not displayed.</p>',
     },
     architecture: {
-      title: '<p>Architecture</p>',
-      body: '<p>This section renders itself from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
+      title: '<p>Grid</p>',
+      body: '<p>This section renders the Grid from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
     },
   };
 
@@ -1067,6 +1318,12 @@
   let storedSections = {};
 
   function renderPageManager(pages) {
+    pages.forEach(page => {
+      if (page.template === 'command' && /^command$/i.test(String(page.label || '').trim())) {
+        page.label = 'Frost';
+      }
+      page.label = pageDisplayLabel(page.label, page.template);
+    });
     const container = document.getElementById('page-manager');
     container.innerHTML = `
       <div class="page-row page-row--header">
@@ -1086,7 +1343,7 @@
           <span class="page-drag-handle" title="Drag to reorder">⠿</span>
           <span class="page-icon">${pageIcons[p.id] || pageTemplateIcons[p.template] || '📄'}</span>
           <span class="page-label">${escapeHtml(p.label)}</span>
-          ${p.template ? `<span class="page-template-badge">${escapeHtml(p.template)}</span>` : ''}
+          ${p.template ? `<span class="page-template-badge">${escapeHtml(pageTemplateName(p.template))}</span>` : ''}
         </div>
         <div class="page-row-right">
           <div class="page-col-move">
@@ -1680,13 +1937,13 @@
 
     block.innerHTML = `
       <div class="custom-block-header">
-        <h3>${pageIcons[id] || '📄'} ${escapeHtml(label)}</h3>
+        <h3>${pageIcons[id] || pageTemplateIcons[template] || '📄'} ${escapeHtml(pageDisplayLabel(label, template))}</h3>
         <div class="custom-block-header-right">
           <label class="toggle-switch toggle-inline" title="Toggle visibility">
             <input type="checkbox" id="ce-vis-${escapeHtml(id)}" checked onchange="toggleSectionVisibility('${escapeHtml(id)}', this.checked)" />
             <span class="toggle-slider"></span>
           </label>
-          <span class="page-template-badge">${escapeHtml(template)}</span>
+          <span class="page-template-badge">${escapeHtml(pageTemplateName(template))}</span>
         </div>
       </div>
       ${fields.title || fields.body ? `<div id="ce-custom-toolbar-${id}" class="section-toolbar"></div>` : ''}
@@ -1776,7 +2033,9 @@
       const pages = getPageData();
       const page = pages.find(p => p.id === id);
       if (page) {
-        page.label = e.target.value.trim() || label;
+        page.label = pageDisplayLabel(e.target.value.trim() || label, template);
+        block.querySelector('.custom-block-header h3').textContent =
+          `${pageIcons[id] || pageTemplateIcons[template] || '📄'} ${page.label}`;
         renderPageManager(pages);
       }
     });
@@ -2279,13 +2538,21 @@
     if (!window.linkedinFormatter) {
       throw new Error('LinkedIn formatter failed to load');
     }
-    return window.linkedinFormatter.createEditor(selector, {
+    const editor = window.linkedinFormatter.createEditor(selector, {
       placeholder: 'Write your LinkedIn-ready blog post...',
       ariaLabel: 'Blog post content',
       preview: '#pe-linkedin-preview',
       counter: '#pe-linkedin-count',
       copyButton: '#pe-copy-linkedin',
     });
+    if (window.snfxWritingAssistant) {
+      window.snfxWritingAssistant.attachContentEditable(editor.root, {
+        label: 'blog post content',
+        mount: editor.root.parentElement,
+        prepend: true,
+      });
+    }
+    return editor;
   }
 
   function setPostEditorText(text) {
@@ -2638,6 +2905,172 @@
   });
 
   // ---- SETTINGS ----
+  let widgetsLoaded = false;
+  async function loadWidgets() {
+    const list = document.getElementById('widgets-list');
+    if (!list) return;
+    const saveButton = document.getElementById('save-widgets-btn');
+    widgetsLoaded = false;
+    saveButton.disabled = true;
+    try {
+      const response = await fetch('/api/frost/widgets', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: headers(),
+      });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        throw new Error(failure.error || `HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (!Array.isArray(data.enabled) || !Array.isArray(data.catalog)) {
+        throw new Error('Invalid widget catalogue response');
+      }
+      const enabled = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+      const catalog = Array.isArray(data.catalog) ? data.catalog : [];
+      list.replaceChildren();
+      for (const item of catalog) {
+        const row = document.createElement('div');
+        row.className = 'content-block';
+        row.style.display = 'grid';
+        row.style.gridTemplateColumns = 'auto minmax(0, 1fr)';
+        row.style.gap = '12px';
+        row.style.alignItems = 'start';
+        row.style.margin = '0';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = enabled.has(item.id);
+        checkbox.dataset.widgetId = item.id;
+        checkbox.style.marginTop = '4px';
+        const copy = document.createElement('div');
+        const title = document.createElement('strong');
+        title.id = `widget-${item.id}-title`;
+        title.textContent = item.title || item.id;
+        checkbox.setAttribute('aria-labelledby', title.id);
+        const description = document.createElement('span');
+        description.className = 'block-desc';
+        description.style.display = 'block';
+        description.textContent = item.description || '';
+        copy.append(title, description);
+        const settingsTemplate = document.getElementById(`widget-${item.id}-settings-template`);
+        if (settingsTemplate) copy.append(settingsTemplate.content.cloneNode(true));
+        row.append(checkbox, copy);
+        list.appendChild(row);
+      }
+      if (!catalog.length) {
+        list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
+      }
+      const settings = data.settings || {};
+      const setValue = (id, value) => {
+        const input = document.getElementById(id);
+        if (input) input.value = value == null ? '' : value;
+      };
+      setValue('widget-home-assistant-url',
+        typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
+      setValue('widget-home-assistant-mcp-url', '');
+      setValue('widget-home-assistant-mcp-token', '');
+      setValue('widget-github-repository',
+        typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
+      setValue('widget-github-token',
+        typeof settings.githubToken === 'string' ? settings.githubToken : '');
+      setValue('widget-weather-location', settings.weatherLocation || 'Naarden, Netherlands');
+      setValue('widget-weather-latitude', settings.weatherLatitude || '52.29583');
+      setValue('widget-weather-longitude', settings.weatherLongitude || '5.1625');
+      setValue('widget-weather-timezone', settings.weatherTimezone || 'Europe/Amsterdam');
+      setValue('widget-weather-refresh', settings.weatherRefreshMinutes || '30');
+      const githubToken = document.getElementById('widget-github-token');
+      if (githubToken) {
+        githubToken.placeholder = settings.githubTokenConfigured ? 'Configured' : 'Not configured';
+      }
+      const clearGithubToken = document.getElementById('widget-github-token-clear');
+      if (clearGithubToken) clearGithubToken.checked = false;
+      const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url');
+      if (homeAssistantMcpUrl) {
+        homeAssistantMcpUrl.placeholder = settings.homeAssistantMcpUrlConfigured ? 'Configured' : 'Not configured';
+      }
+      const homeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token');
+      if (homeAssistantMcpToken) {
+        homeAssistantMcpToken.placeholder = settings.homeAssistantMcpTokenConfigured ? 'Configured' : 'Not configured';
+      }
+      const clearHomeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url-clear');
+      if (clearHomeAssistantMcpUrl) clearHomeAssistantMcpUrl.checked = false;
+      const clearHomeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token-clear');
+      if (clearHomeAssistantMcpToken) clearHomeAssistantMcpToken.checked = false;
+      widgetsLoaded = true;
+      saveButton.disabled = false;
+    } catch (error) {
+      list.innerHTML = '<p class="status-msg error">Unable to load the widget catalogue.</p>';
+    }
+  }
+
+  document.getElementById('save-widgets-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('widgets-status');
+    const button = document.getElementById('save-widgets-btn');
+    if (!widgetsLoaded) {
+      statusEl.textContent = 'Load the widget catalogue before saving. Reopen Widgets to retry.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
+    const enabled = Array.from(document.querySelectorAll('#widgets-list [data-widget-id]:checked'))
+      .map(input => input.dataset.widgetId);
+    const homeAssistantUrl = document.getElementById('widget-home-assistant-url').value.trim();
+    const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url').value.trim();
+    const homeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token').value.trim();
+    const clearHomeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url-clear').checked;
+    const clearHomeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token-clear').checked;
+    const githubRepository = document.getElementById('widget-github-repository').value.trim();
+    const githubToken = document.getElementById('widget-github-token').value.trim();
+    const clearGithubToken = document.getElementById('widget-github-token-clear').checked;
+    const weatherLocation = document.getElementById('widget-weather-location').value.trim();
+    const weatherLatitude = document.getElementById('widget-weather-latitude').value.trim();
+    const weatherLongitude = document.getElementById('widget-weather-longitude').value.trim();
+    const weatherTimezone = document.getElementById('widget-weather-timezone').value.trim();
+    const weatherRefreshMinutes = document.getElementById('widget-weather-refresh').value.trim();
+    button.disabled = true;
+    statusEl.textContent = 'Saving…';
+    statusEl.className = 'status-msg';
+    try {
+      const response = await fetch('/api/admin/frost/widgets', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: headers(),
+        body: JSON.stringify({
+          enabled,
+          homeAssistantUrl,
+          homeAssistantMcpUrl,
+          homeAssistantMcpToken,
+          clearHomeAssistantMcpUrl,
+          clearHomeAssistantMcpToken,
+          githubRepository,
+          githubToken,
+          clearGithubToken,
+          weatherLocation,
+          weatherLatitude,
+          weatherLongitude,
+          weatherTimezone,
+          weatherRefreshMinutes,
+        }),
+      });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        throw new Error(failure.error || `HTTP ${response.status}`);
+      }
+      statusEl.textContent = '✓ Widget catalogue saved';
+      statusEl.className = 'status-msg success';
+      await loadWidgets();
+    } catch (error) {
+      statusEl.textContent = `✕ ${error.message || 'Failed to save widgets. Check the values and try again.'}`;
+      statusEl.className = 'status-msg error';
+    } finally {
+      button.disabled = !widgetsLoaded;
+      setTimeout(() => { statusEl.textContent = ''; }, 4000);
+    }
+  });
+
+  document.querySelectorAll('.sidebar-link[data-panel="widgets"]').forEach(link => {
+    link.addEventListener('click', loadWidgets);
+  });
+
   async function loadSettings() {
     const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
     document.getElementById('set-sitename').value = settings.siteName || '';
@@ -2681,6 +3114,8 @@
     // documented default.
     document.getElementById('set-default-music-loggedin').value =
       defaults.musicLoggedIn === true ? 'on' : 'off';
+    document.getElementById('set-default-frost-mic').value =
+      defaults.frostMicEnabled === true ? 'on' : 'off';
 
     // Load available models for dropdowns
     try {
@@ -3002,6 +3437,7 @@
         theme: document.getElementById('set-default-theme').value,
         music: musicValue,
         musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
+        frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
       },
     };
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
@@ -3069,6 +3505,7 @@
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
+      document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled === true;
 
       // Microsoft Auth
       document.getElementById('int-ms-client-id').value = data.msClientId || '';
@@ -3081,13 +3518,28 @@
       document.getElementById('int-openclaw-password').value = '';
       document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
       document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
+      document.getElementById('int-copilot-enabled').checked = data.copilotEnabled === true
+        || (data.copilotEnabled === undefined && data.scoutEnabled === true);
+      document.getElementById('int-copilot-url').value = data.copilotUrl || data.scoutUrl || '';
+      document.getElementById('int-copilot-token').value = '';
+      document.getElementById('int-copilot-token').placeholder = data.copilotToken || '(not set)';
       document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
       document.getElementById('int-hermes-url').value = data.hermesUrl || '';
       document.getElementById('int-hermes-key').value = '';
       document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
       document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
+      document.getElementById('int-seerr-url').value = data.seerrUrl || '';
+      document.getElementById('int-seerr-key').value = '';
+      document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
+      document.getElementById('int-radarr-url').value = data.radarrUrl || '';
+      document.getElementById('int-radarr-key').value = '';
+      document.getElementById('int-radarr-key').placeholder = data.radarrApiKey || '(not set)';
+      document.getElementById('int-sonarr-url').value = data.sonarrUrl || '';
+      document.getElementById('int-sonarr-key').value = '';
+      document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
 
       applyMcpToForm(data);
+      document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
 
       // Architecture probe endpoints. Blank means "use the .env default", which
       // is the normal state — these are only filled in when a host moves.
@@ -3097,11 +3549,12 @@
       document.getElementById('int-arch-openclaw').value = data.openclawHttpUrl || '';
 
       // Status badges
-      updateIntegrationStatus('int-searxng-status', data.searxngUrl ? 'configured' : 'not-configured', data.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+      updateSearchIntegrationStatus(data);
       updateArchIntegrationStatus(data);
       const microsoftConfigured = data.msClientId && data.msAllowedEmail;
       updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
-      updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'not-configured', data.gaId ? 'Tracking active' : 'Not configured');
+      updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'standby', data.gaId ? 'Tracking ID configured' : 'Not configured');
+      updateCuratorIntegrationStatus(data);
       updateRedisIntegrationStatus(data.redis);
 
       // Auto-connect to LocalAI and populate model dropdowns
@@ -3116,11 +3569,50 @@
   // the only honest thing they can report is how many of them are set. Whether
   // the endpoints actually answer is what the Architecture page itself measures.
   function updateArchIntegrationStatus(data) {
-    const set = ['lokiUrl', 'grafanaUrl', 'alloyUrl', 'openclawHttpUrl'].filter(k => data[k]).length;
+    const evidence = data.architectureEndpoints || {};
+    const entries = Object.entries(evidence);
+    const effective = entries.filter(([, item]) => item?.origin || item?.origins?.length).length;
+    const overrides = ['lokiUrl', 'grafanaUrl', 'alloyUrl', 'openclawHttpUrl']
+      .filter(key => evidence[key]?.source === 'stored setting').length;
     updateIntegrationStatus(
       'int-arch-status',
-      set ? 'configured' : 'not-configured',
-      set ? `${set} of 4 overridden here, the rest from .env` : 'All four using .env defaults'
+      effective ? 'configured' : 'unknown',
+      effective ? `${effective} effective endpoint groups; ${overrides} stored probe override${overrides === 1 ? '' : 's'}`
+        : 'No effective Grid endpoint origins'
+    );
+    const list = document.getElementById('int-arch-effective');
+    if (!list) return;
+    const labels = {
+      ollamaUrl: 'Ollama', searxngUrl: 'SearXNG', sttUrl: 'Whisper', xttsUrl: 'XTTS',
+      lokiUrl: 'Loki', grafanaUrl: 'Grafana', alloyUrl: 'Alloy', openclawHttpUrl: 'OpenClaw HTTP',
+      mcpHub: 'MCP hub candidates',
+    };
+    list.innerHTML = entries.map(([key, item]) => {
+      const value = item?.origin || (item?.origins || []).join(', ') || 'not configured';
+      return `<div><dt>${escapeHtml(labels[key] || key)}</dt><dd>${escapeHtml(value)}</dd>`
+        + `<dd class="arch-endpoint-source">${escapeHtml(item?.source || 'unknown source')}</dd></div>`;
+    }).join('');
+  }
+
+  function updateSearchIntegrationStatus(data) {
+    const endpoint = data.architectureEndpoints?.searxngUrl;
+    updateIntegrationStatus(
+      'int-searxng-status',
+      endpoint?.origin ? 'configured' : 'unknown',
+      endpoint?.origin ? `Effective origin: ${endpoint.origin} (${endpoint.source})` : 'No effective search origin'
+    );
+  }
+
+  function updateCuratorIntegrationStatus(data) {
+    const services = [
+      data.seerrUrl && data.seerrApiKey,
+      data.radarrUrl && data.radarrApiKey,
+      data.sonarrUrl && data.sonarrApiKey,
+    ].filter(Boolean).length;
+    updateIntegrationStatus(
+      'int-curator-status',
+      services ? 'configured' : 'not-configured',
+      services ? `${services} of 3 services have an effective URL and key` : 'Not configured'
     );
   }
 
@@ -3310,21 +3802,21 @@
 
   async function connectLocalAI(savedData) {
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to model service...</span>';
+    statusEl.innerHTML = integrationBadge('testing', 'Connecting to model service...');
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok && data.models) {
         cachedModels = data.models;
-        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
+        statusEl.innerHTML = integrationBadge('live', `Connected — ${data.models.length} model(s) available`);
         populateModelDropdowns(data.models, savedData);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
+        statusEl.innerHTML = integrationBadge('down', data.error || 'Cannot reach the model service');
         // Still set saved values even if not connected
         setModelDropdownValues(savedData);
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
       setModelDropdownValues(savedData);
     }
   }
@@ -3383,8 +3875,15 @@
   function updateIntegrationStatus(elementId, state, label) {
     const el = document.getElementById(elementId);
     if (!el) return;
-    const dot = state === 'configured' ? '🟢' : '⚪';
-    el.innerHTML = `<span class="int-status-badge int-status-${state}">${dot} ${escapeHtml(label)}</span>`;
+    el.innerHTML = integrationBadge(state, label);
+  }
+
+  function integrationBadge(state, label) {
+    const normalized = {
+      'not-configured': 'standby',
+      error: 'down',
+    }[state] || state;
+    return `<span class="int-status-badge" data-status-state="${escapeHtml(normalized)}">${escapeHtml(label)}</span>`;
   }
 
   function updateRedisIntegrationStatus(redis) {
@@ -3399,9 +3898,9 @@
     const host = redis?.host || '';
     const port = redis?.port || 6379;
     if (redis?.connected) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected</span>';
+      statusEl.innerHTML = integrationBadge('live', 'Connected');
     } else {
-      statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(redis?.error || 'Not connected')}</span>`;
+      statusEl.innerHTML = integrationBadge(redis?.error ? 'down' : 'standby', redis?.error || 'Not connected');
     }
     if (configEl) configEl.textContent = host ? `${host}:${port}` : 'not configured';
   }
@@ -3445,6 +3944,7 @@
       anthropicApiKey: document.getElementById('int-anthropic-key').value.trim(),
       anthropicModel: document.getElementById('int-anthropic-model').value,
       searxngUrl: document.getElementById('int-searxng-url').value.trim(),
+      webSearchDefaultEnabled: document.getElementById('int-web-search-default').checked,
       msClientId: document.getElementById('int-ms-client-id').value.trim(),
       msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
@@ -3452,11 +3952,21 @@
       openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
       openclawPassword: document.getElementById('int-openclaw-password').value.trim(),
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
+      copilotEnabled: document.getElementById('int-copilot-enabled').checked,
+      copilotUrl: document.getElementById('int-copilot-url').value.trim(),
+      copilotToken: document.getElementById('int-copilot-token').value.trim(),
       hermesEnabled: document.getElementById('int-hermes-enabled').checked,
       hermesUrl: document.getElementById('int-hermes-url').value.trim(),
       hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
       hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
+      seerrUrl: document.getElementById('int-seerr-url').value.trim(),
+      seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
+      radarrUrl: document.getElementById('int-radarr-url').value.trim(),
+      radarrApiKey: document.getElementById('int-radarr-key').value.trim(),
+      sonarrUrl: document.getElementById('int-sonarr-url').value.trim(),
+      sonarrApiKey: document.getElementById('int-sonarr-key').value.trim(),
       mcpEnabledProviders: collectMcpProviders(),
+      mcpDefaultEnabled: document.getElementById('int-mcp-default').checked,
       mcpServers: collectMcpServers(),
       mcpTimeoutMs: document.getElementById('int-mcp-timeout').value,
       lokiUrl: document.getElementById('int-arch-loki').value.trim(),
@@ -3470,7 +3980,11 @@
     if (!data.openaiApiKey) delete data.openaiApiKey;
     if (!data.anthropicApiKey) delete data.anthropicApiKey;
     if (!data.openclawPassword) delete data.openclawPassword;
+    if (!data.copilotToken) delete data.copilotToken;
     if (!data.hermesApiKey) delete data.hermesApiKey;
+    if (!data.seerrApiKey) delete data.seerrApiKey;
+    if (!data.radarrApiKey) delete data.radarrApiKey;
+    if (!data.sonarrApiKey) delete data.sonarrApiKey;
 
     try {
       const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
@@ -3481,10 +3995,11 @@
         saveBtn.classList.add('btn-saved');
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
-        updateIntegrationStatus('int-searxng-status', refreshed.searxngUrl ? 'configured' : 'not-configured', refreshed.searxngUrl ? 'Endpoint configured' : 'Using .env default');
+        updateSearchIntegrationStatus(refreshed);
         const microsoftConfigured = refreshed.msClientId && refreshed.msAllowedEmail;
         updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
-        updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'not-configured', refreshed.gaId ? 'Tracking active' : 'Not configured');
+        updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');
+        updateCuratorIntegrationStatus(refreshed);
         updateRedisIntegrationStatus(refreshed.redis);
         updateArchIntegrationStatus(refreshed);
         // Re-rendered from the SAVED state, not from the form. New rows get the
@@ -3515,20 +4030,20 @@
     // Preserve current dropdown selections before re-populating
     const currentSelections = getCurrentModelSelections();
     const statusEl = document.getElementById('int-localai-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Connecting to model service...</span>';
+    statusEl.innerHTML = integrationBadge('testing', 'Connecting to model service...');
     try {
       const res = await fetch('/api/admin/integrations/test-localai', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok && data.models) {
         cachedModels = data.models;
-        statusEl.innerHTML = `<span class="int-status-badge int-status-configured">🟢 Connected — ${data.models.length} model(s) available</span>`;
+        statusEl.innerHTML = integrationBadge('live', `Connected — ${data.models.length} model(s) available`);
         // Re-populate dropdowns but keep current selections
         populateModelDropdowns(data.models, currentSelections);
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 ${escapeHtml(data.error || 'Cannot reach the model service')}</span>`;
+        statusEl.innerHTML = integrationBadge('down', data.error || 'Cannot reach the model service');
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
     }
   });
 
@@ -3572,17 +4087,17 @@
   // Test SearXNG
   document.getElementById('test-searxng-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('int-searxng-status');
-    statusEl.innerHTML = '<span class="int-status-badge int-status-testing">⏳ Testing...</span>';
+    statusEl.innerHTML = integrationBadge('testing', 'Testing...');
     try {
       const res = await fetch('/api/admin/integrations/test-searxng', { method: 'POST', headers: headers() });
       const data = await res.json();
       if (data.ok) {
-        statusEl.innerHTML = '<span class="int-status-badge int-status-configured">🟢 Connected — search working</span>';
+        statusEl.innerHTML = integrationBadge('live', 'Connected — search working');
       } else {
-        statusEl.innerHTML = `<span class="int-status-badge int-status-error">🔴 Failed: ${escapeHtml(data.error)}</span>`;
+        statusEl.innerHTML = integrationBadge('down', `Failed: ${data.error}`);
       }
     } catch (e) {
-      statusEl.innerHTML = '<span class="int-status-badge int-status-error">🔴 Connection error</span>';
+      statusEl.innerHTML = integrationBadge('unknown', 'Connection error');
     }
   });
 
@@ -3597,8 +4112,10 @@
   });
 
   // Load integrations when panel is shown
-  document.querySelector('.sidebar-link[data-panel="integrations"]').addEventListener('click', () => {
-    if (!cachedModels) loadIntegrations();
+  document.querySelectorAll('.sidebar-link[data-panel="integrations"]').forEach(link => {
+    link.addEventListener('click', () => {
+      if (!cachedModels) loadIntegrations();
+    });
   });
 
   // ---- CREDENTIALS ----
@@ -3673,7 +4190,8 @@
       document.getElementById('db-redis-port').value = settings.redis?.port || 6379;
 
       document.getElementById('db-emb-enabled').checked = !!settings.embeddings?.enabled;
-      document.getElementById('db-emb-model').value = settings.embeddings?.model || 'text-embedding-ada-002';
+      document.getElementById('db-emb-model').value = settings.embeddings?.model || 'nomic-embed-text:latest';
+      document.getElementById('db-emb-dimensions').value = settings.embeddings?.dimensions || 768;
 
       document.getElementById('db-li-client-id').value = settings.linkedin?.clientId || '';
       document.getElementById('db-li-client-secret').value = settings.linkedin?.clientSecret || '';
@@ -3737,6 +4255,7 @@
     const pgStatus = document.getElementById('db-pg-status');
     const redisStatus = document.getElementById('db-redis-status');
     const liStatus = document.getElementById('db-li-status');
+    const embStatus = document.getElementById('db-emb-status');
     try {
       const res = await fetch('/social/api/status', { headers: headers() });
       if (!res.ok) throw new Error('Status check failed');
@@ -3767,6 +4286,11 @@
       });
 
       renderLinkedInStatus(liStatus, status.linkedin, status.linkedinScheduledAtRisk);
+      if (embStatus) {
+        const presentation = window.SNFXEmbeddingStatus.format(status.embeddings);
+        embStatus.textContent = presentation.text;
+        embStatus.className = presentation.className;
+      }
     } catch {
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
       pgStatus.className = 'integration-status error';
@@ -3873,6 +4397,7 @@
         embeddings: {
           enabled: document.getElementById('db-emb-enabled').checked,
           model: document.getElementById('db-emb-model').value,
+          dimensions: parseInt(document.getElementById('db-emb-dimensions').value, 10),
         },
         linkedin: {
           clientId: document.getElementById('db-li-client-id').value,
@@ -3893,7 +4418,10 @@
           body: JSON.stringify(settings),
         });
         if (res.ok) {
-          statusEl.textContent = '✓ Settings saved';
+          const result = await res.json();
+          statusEl.textContent = result.embeddingsRebuildStarted
+            ? '✓ Settings saved — site knowledge rebuild started'
+            : '✓ Settings saved';
           statusEl.className = 'status-msg success';
           saveBtn.textContent = '✓ Saved!';
           saveBtn.classList.add('btn-saved');
@@ -3904,6 +4432,7 @@
           statusEl.className = 'status-msg error';
           saveBtn.textContent = '✕ Error';
         }
+
       } catch (e) {
         statusEl.textContent = '✕ ' + e.message;
         statusEl.className = 'status-msg error';
@@ -3915,6 +4444,54 @@
         saveBtn.disabled = false;
         saveBtn.classList.remove('btn-saved');
       }, 2500);
+    });
+  }
+
+  if (document.getElementById('db-emb-rebuild-btn')) {
+    document.getElementById('db-emb-rebuild-btn').addEventListener('click', async () => {
+      const button = document.getElementById('db-emb-rebuild-btn');
+      const statusEl = document.getElementById('db-emb-status');
+      const embeddingSettings = {
+        enabled: document.getElementById('db-emb-enabled').checked,
+        model: document.getElementById('db-emb-model').value,
+        dimensions: parseInt(document.getElementById('db-emb-dimensions').value, 10),
+      };
+      if (!embeddingSettings.enabled) {
+        statusEl.textContent = 'Error — enable embeddings before rebuilding';
+        statusEl.className = 'integration-status error';
+        return;
+      }
+      button.disabled = true;
+      statusEl.textContent = 'Validating settings and starting the site knowledge rebuild...';
+      statusEl.className = 'integration-status warning';
+      try {
+        const saveRes = await fetch('/social/api/admin/settings', {
+          method: 'PUT',
+          headers: headers(),
+          body: JSON.stringify({ embeddings: embeddingSettings }),
+        });
+        const saveResult = await saveRes.json();
+        if (!saveRes.ok) throw new Error(saveResult.error || 'Embedding settings could not be saved');
+
+        if (!saveResult.embeddingsRebuildStarted) {
+          const rebuildRes = await fetch('/social/api/admin/embeddings/rebuild', {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify({ limit: 500 }),
+          });
+          const rebuildResult = await rebuildRes.json();
+          if (!rebuildRes.ok) throw new Error(rebuildResult.error || 'Rebuild failed');
+        }
+
+        statusEl.textContent = 'Indexing — rebuild started in the background';
+        statusEl.className = 'integration-status warning';
+        await checkDbStatus();
+      } catch (err) {
+        statusEl.textContent = 'Error — ' + err.message;
+        statusEl.className = 'integration-status error';
+      } finally {
+        button.disabled = false;
+      }
     });
   }
 
@@ -4346,11 +4923,30 @@
   // ---- DATABASE STORAGE (Dashboard) ----
   let dbTablesChart = null;
 
+  window.addEventListener('snfx-theme-change', () => {
+    const color = themeMutedColor();
+    for (const chart of [contentChart, dbTablesChart]) {
+      if (!chart) continue;
+      chart.options.plugins.legend.labels.color = color;
+      chart.update('none');
+    }
+  });
+
   async function loadDashboardDbStorage() {
+    const valueIds = ['db-size-total', 'db-size-tables', 'db-size-indexes'];
+    const detailsEl = document.getElementById('dash-storage-details');
+    const showUnavailable = () => {
+      for (const id of valueIds) document.getElementById(id).textContent = 'Unavailable';
+      if (detailsEl) detailsEl.textContent = 'Database storage metrics unavailable.';
+    };
     try {
       const res = await fetch('/api/admin/db-stats', { headers: headers() });
+      if (!res.ok) throw new Error(`DB stats request failed with HTTP ${res.status}`);
       const data = await res.json();
-      if (!data.available) return;
+      if (!data.available) {
+        showUnavailable();
+        return;
+      }
 
       function formatBytes(bytes) {
         if (bytes < 1024) return bytes + ' B';
@@ -4369,7 +4965,6 @@
       animateBar('bar-db-indexes', (data.totalIndexBytes / maxBytes) * 100);
 
       // Details chips
-      const detailsEl = document.getElementById('dash-storage-details');
       if (detailsEl && data.tables.length > 0) {
         detailsEl.innerHTML = data.tables.map(t => `
           <div class="dash-storage-chip">
@@ -4390,19 +4985,22 @@
             datasets: [{
               data: data.tables.map(t => t.totalBytes),
               backgroundColor: [
-                'rgba(108, 99, 255, 0.7)',
-                'rgba(0, 212, 170, 0.7)',
-                'rgba(56, 189, 248, 0.7)',
-                'rgba(245, 158, 11, 0.7)',
-                'rgba(239, 68, 68, 0.7)',
-                'rgba(168, 85, 247, 0.7)',
-                'rgba(34, 197, 94, 0.7)',
+                'rgba(108, 99, 255, 0.84)',
+                'rgba(0, 212, 170, 0.84)',
+                'rgba(56, 189, 248, 0.84)',
+                'rgba(245, 158, 11, 0.84)',
+                'rgba(239, 68, 68, 0.84)',
+                'rgba(168, 85, 247, 0.84)',
+                'rgba(34, 197, 94, 0.84)',
               ],
-              borderColor: 'rgba(12, 12, 20, 0.8)',
-              borderWidth: 2,
+              borderColor: 'transparent',
+              borderWidth: 0,
+              hoverBorderColor: 'transparent',
+              hoverBorderWidth: 0,
               hoverOffset: 6,
             }],
           },
+          plugins: [snfxChartGlow],
           options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -4410,18 +5008,24 @@
             plugins: {
               legend: {
                 position: 'bottom',
-                labels: { color: '#999', font: { family: "'Space Grotesk', sans-serif", size: 10 }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
+                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: 10 }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
               },
               tooltip: {
                 callbacks: { label: (ctx) => `${ctx.label}: ${formatBytes(ctx.raw)}` }
               },
             },
-            animation: { animateRotate: true, duration: 1000, easing: 'easeOutQuart' },
+            animation: chartMotionAllowed
+              ? { animateRotate: true, animateScale: true, duration: 1000, easing: 'easeOutQuart' }
+              : false,
+            transitions: {
+              active: { animation: { duration: chartMotionAllowed ? 220 : 0, easing: 'easeOutQuart' } },
+            },
           },
         });
       }
     } catch (e) {
       console.warn('[Dashboard] DB storage load error:', e.message);
+      showUnavailable();
     }
   }
 
@@ -4536,10 +5140,12 @@
   });
 
   // Load logs when panel becomes active
-  document.querySelector('.sidebar-link[data-panel="logs"]').addEventListener('click', () => {
-    logsPage = 0;
-    loadLogs();
-    loadLogsVersionInfo();
+  document.querySelectorAll('.sidebar-link[data-panel="logs"]').forEach(link => {
+    link.addEventListener('click', () => {
+      logsPage = 0;
+      loadLogs();
+      loadLogsVersionInfo();
+    });
   });
 
   // ---- AUDIT TRAIL PANEL ----
@@ -4633,9 +5239,11 @@
   document.getElementById('audit-prev-btn').addEventListener('click', () => { if (auditPage > 0) { auditPage--; loadAudit(); } });
   document.getElementById('audit-next-btn').addEventListener('click', () => { auditPage++; loadAudit(); });
 
-  document.querySelector('.sidebar-link[data-panel="audit"]').addEventListener('click', () => {
-    auditPage = 0;
-    loadAudit();
+  document.querySelectorAll('.sidebar-link[data-panel="audit"]').forEach(link => {
+    link.addEventListener('click', () => {
+      auditPage = 0;
+      loadAudit();
+    });
   });
 
   // ---- FROST COMMAND CENTER PANEL ----
@@ -4785,7 +5393,9 @@
   document.getElementById('command-refresh-btn').addEventListener('click', loadCommand);
   document.getElementById('command-filter-agent').addEventListener('change', renderCommandTable);
   document.getElementById('command-filter-visibility').addEventListener('change', renderCommandTable);
-  document.querySelector('.sidebar-link[data-panel="command"]').addEventListener('click', loadCommand);
+  document.querySelectorAll('.sidebar-link[data-panel="command"]').forEach(link => {
+    link.addEventListener('click', loadCommand);
+  });
 
   // ---- SHORT LINKS ----
   // Admin-only management for snfx.nl/<slug>.
@@ -5036,8 +5646,41 @@
   if (slCreateBtn) slCreateBtn.addEventListener('click', createShortLink);
   const slGenerateBtn = document.getElementById('sl-generate-btn');
   if (slGenerateBtn) slGenerateBtn.addEventListener('click', suggestSlug);
-  const slNavLink = document.querySelector('.sidebar-link[data-panel="shortlinks"]');
-  if (slNavLink) slNavLink.addEventListener('click', loadShortLinks);
+  document.querySelectorAll('.sidebar-link[data-panel="shortlinks"]').forEach(link => {
+    link.addEventListener('click', loadShortLinks);
+  });
+
+  // Genuine editorial prose fields that are plain inputs or textareas. Rich
+  // editors are attached at construction time above. Dynamic rows are observed
+  // because timeline items and image captions can be added after page load.
+  const writingFieldSelectors = {
+    '#pe-title': 'blog post title',
+    '.timeline-desc': 'timeline description',
+    '.gallery-caption': 'gallery image caption and alt text',
+    '.pe-gallery-caption': 'blog image caption',
+  };
+
+  function wireWritingFields(root = document) {
+    if (!window.snfxWritingAssistant) return;
+    Object.entries(writingFieldSelectors).forEach(([selector, label]) => {
+      if (root.matches && root.matches(selector)) {
+        window.snfxWritingAssistant.attachTextControl(root, { label });
+      }
+      if (root.querySelectorAll) {
+        root.querySelectorAll(selector).forEach(element => {
+          window.snfxWritingAssistant.attachTextControl(element, { label });
+        });
+      }
+    });
+  }
+
+  wireWritingFields();
+  const writingFieldObserver = new MutationObserver(records => {
+    records.forEach(record => record.addedNodes.forEach(node => {
+      if (node.nodeType === Node.ELEMENT_NODE) wireWritingFields(node);
+    }));
+  });
+  writingFieldObserver.observe(document.body, { childList: true, subtree: true });
 
   // ---- INIT ----
   bootAuth();

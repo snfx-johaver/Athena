@@ -36,7 +36,12 @@
 //
 // Run: node tests/mcp-client-framing.js
 
-const { parseJsonRpcBody, extractContentText, REASONS } = require('../lib/mcpClient');
+const {
+  parseJsonRpcBody,
+  extractContentText,
+  extractSemanticToolError,
+  REASONS,
+} = require('../lib/mcpClient');
 
 let pass = 0, fail = 0;
 function ok(cond, name, detail) {
@@ -129,6 +134,10 @@ ok(extractContentText({ content: [] }) === '(tool returned no content)',
   'an empty result says so instead of returning an empty string');
 ok(extractContentText({ structuredContent: { version: '2026.9.2' } }).includes('2026.9.2'),
   'structuredContent is read when there are no content blocks');
+ok(extractSemanticToolError('{"error":"HTTP error: 404 - Not Found"}') === 'HTTP error: 404 - Not Found',
+  'an MCP text block containing an error object is not success');
+ok(extractSemanticToolError('{"entity_id":"light.office_joris","state":"on"}') === null,
+  'a normal Home Assistant entity response is not mistaken for an error');
 
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);
