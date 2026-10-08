@@ -2967,6 +2967,8 @@
       };
       setValue('widget-home-assistant-url',
         typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
+      setValue('widget-home-assistant-mcp-url', '');
+      setValue('widget-home-assistant-mcp-token', '');
       setValue('widget-github-repository',
         typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
       setValue('widget-github-token',
@@ -2982,6 +2984,18 @@
       }
       const clearGithubToken = document.getElementById('widget-github-token-clear');
       if (clearGithubToken) clearGithubToken.checked = false;
+      const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url');
+      if (homeAssistantMcpUrl) {
+        homeAssistantMcpUrl.placeholder = settings.homeAssistantMcpUrlConfigured ? 'Configured' : 'Not configured';
+      }
+      const homeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token');
+      if (homeAssistantMcpToken) {
+        homeAssistantMcpToken.placeholder = settings.homeAssistantMcpTokenConfigured ? 'Configured' : 'Not configured';
+      }
+      const clearHomeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url-clear');
+      if (clearHomeAssistantMcpUrl) clearHomeAssistantMcpUrl.checked = false;
+      const clearHomeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token-clear');
+      if (clearHomeAssistantMcpToken) clearHomeAssistantMcpToken.checked = false;
       widgetsLoaded = true;
       saveButton.disabled = false;
     } catch (error) {
@@ -3000,6 +3014,10 @@
     const enabled = Array.from(document.querySelectorAll('#widgets-list [data-widget-id]:checked'))
       .map(input => input.dataset.widgetId);
     const homeAssistantUrl = document.getElementById('widget-home-assistant-url').value.trim();
+    const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url').value.trim();
+    const homeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token').value.trim();
+    const clearHomeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url-clear').checked;
+    const clearHomeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token-clear').checked;
     const githubRepository = document.getElementById('widget-github-repository').value.trim();
     const githubToken = document.getElementById('widget-github-token').value.trim();
     const clearGithubToken = document.getElementById('widget-github-token-clear').checked;
@@ -3019,6 +3037,10 @@
         body: JSON.stringify({
           enabled,
           homeAssistantUrl,
+          homeAssistantMcpUrl,
+          homeAssistantMcpToken,
+          clearHomeAssistantMcpUrl,
+          clearHomeAssistantMcpToken,
           githubRepository,
           githubToken,
           clearGithubToken,

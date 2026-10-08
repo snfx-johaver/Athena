@@ -2066,6 +2066,14 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
   const githubToken = widgetSettings.githubTokenDisabled === true
     ? ''
     : String(storedGithubToken || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  const storedHomeAssistantMcpUrl = decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''));
+  const homeAssistantMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpUrl || process.env.HOME_ASSISTANT_WIDGET_MCP_URL || '').trim();
+  const storedHomeAssistantMcpToken = decrypt(String(widgetSettings.homeAssistantMcpTokenEncrypted || ''));
+  const homeAssistantMcpToken = widgetSettings.homeAssistantMcpTokenDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpToken || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN || '').trim();
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({
@@ -2177,6 +2185,10 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       homeAssistantUrl: normalizeWidgetHttpUrl(
         widgetSettings.homeAssistantUrl
       ),
+      homeAssistantMcpUrl: '',
+      homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
+      homeAssistantMcpToken: '',
+      homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
       githubRepository: String(
         widgetSettings.githubRepository
           || process.env.GITHUB_WIDGET_REPOSITORY
@@ -2215,6 +2227,43 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
   const homeAssistantUrl = normalizeWidgetHttpUrl(rawHomeAssistantUrl);
   if (rawHomeAssistantUrl && !homeAssistantUrl) {
     return res.status(400).json({ error: 'Home Assistant URL must be an HTTP or HTTPS URL without embedded credentials' });
+  }
+  const storedHomeAssistantMcpUrl = decrypt(String(currentWidgetSettings.homeAssistantMcpUrlEncrypted || ''));
+  let homeAssistantMcpUrl = currentWidgetSettings.homeAssistantMcpDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpUrl || process.env.HOME_ASSISTANT_WIDGET_MCP_URL || '').trim();
+  let homeAssistantMcpDisabled = currentWidgetSettings.homeAssistantMcpDisabled === true;
+  if (req.body.clearHomeAssistantMcpUrl === true) {
+    homeAssistantMcpUrl = '';
+    homeAssistantMcpDisabled = true;
+  } else if (Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantMcpUrl')) {
+    const submittedUrl = String(req.body.homeAssistantMcpUrl || '').trim();
+    if (submittedUrl && !submittedUrl.startsWith('••')) {
+      const normalizedUrl = normalizeWidgetHttpUrl(submittedUrl);
+      if (!normalizedUrl) {
+        return res.status(400).json({ error: 'Home Assistant MCP URL must be an HTTP or HTTPS URL' });
+      }
+      homeAssistantMcpUrl = normalizedUrl;
+      homeAssistantMcpDisabled = false;
+    }
+  }
+  const storedHomeAssistantMcpToken = decrypt(String(currentWidgetSettings.homeAssistantMcpTokenEncrypted || ''));
+  let homeAssistantMcpToken = currentWidgetSettings.homeAssistantMcpTokenDisabled === true
+    ? ''
+    : String(storedHomeAssistantMcpToken || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN || '').trim();
+  let homeAssistantMcpTokenDisabled = currentWidgetSettings.homeAssistantMcpTokenDisabled === true;
+  if (req.body.clearHomeAssistantMcpToken === true) {
+    homeAssistantMcpToken = '';
+    homeAssistantMcpTokenDisabled = true;
+  } else if (Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantMcpToken')) {
+    const submittedToken = String(req.body.homeAssistantMcpToken || '').trim();
+    if (submittedToken && !submittedToken.startsWith('••')) {
+      if (submittedToken.length > 4096 || !/^[A-Za-z0-9._~-]+$/.test(submittedToken)) {
+        return res.status(400).json({ error: 'Home Assistant MCP token format is not recognized' });
+      }
+      homeAssistantMcpToken = submittedToken;
+      homeAssistantMcpTokenDisabled = false;
+    }
   }
   const rawGithubRepository = Object.prototype.hasOwnProperty.call(req.body, 'githubRepository')
     ? String(req.body.githubRepository || '').trim()
@@ -2263,28 +2312,61 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
     ...currentWidgetSettings,
     enabled,
     homeAssistantUrl,
+    homeAssistantMcpUrlEncrypted: homeAssistantMcpUrl ? encrypt(homeAssistantMcpUrl) : '',
+    homeAssistantMcpDisabled,
+    homeAssistantMcpTokenEncrypted: homeAssistantMcpToken ? encrypt(homeAssistantMcpToken) : '',
+    homeAssistantMcpTokenDisabled,
     githubRepository,
     githubTokenEncrypted: githubToken ? encrypt(githubToken) : '',
     githubTokenDisabled,
   };
   delete normalized.settings.frostWidgets.githubToken;
+  delete normalized.settings.frostWidgets.homeAssistantMcpUrl;
+  delete normalized.settings.frostWidgets.homeAssistantMcpToken;
   normalized.settings.integrations = integrations;
+  clearMcpCatalogueCache();
   writeJSON('settings.json', normalized.settings);
   dal.audit.log(req.session.username, 'frost.widgets.updated', {
     enabled,
     githubRepository,
     githubTokenConfigured: Boolean(githubToken),
+    homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
+    homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
   }, req.ip);
-  res.json({ success: true, enabled, githubTokenConfigured: Boolean(githubToken) });
+  res.json({
+    success: true,
+    enabled,
+    githubTokenConfigured: Boolean(githubToken),
+    homeAssistantMcpUrlConfigured: Boolean(homeAssistantMcpUrl),
+    homeAssistantMcpTokenConfigured: Boolean(homeAssistantMcpToken),
+  });
 });
 
 function homeAssistantWidgetSnapshot() {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  const widgetSettings = settings.frostWidgets || {};
+  const directMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
+    ? ''
+    : String(
+      decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''))
+        || process.env.HOME_ASSISTANT_WIDGET_MCP_URL
+        || ''
+    ).trim();
+  const directMcpToken = widgetSettings.homeAssistantMcpTokenDisabled === true
+    ? ''
+    : String(
+      decrypt(String(widgetSettings.homeAssistantMcpTokenEncrypted || ''))
+        || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN
+        || ''
+    ).trim();
   return loadHomeAssistantSnapshot({
-    servers: resolveMcpServers(settings.integrations || {}),
+    servers: directMcpUrl
+      ? [{ id: 'home-assistant-widget', name: 'Home Assistant widget', url: directMcpUrl, enabled: true }]
+      : resolveMcpServers(settings.integrations || {}),
     listTools: listMcpToolsCached,
     callTool: callMcpTool,
-    homeUrl: settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
+    mcpToken: directMcpToken,
+    homeUrl: widgetSettings.homeAssistantUrl
       || (settings.integrations || {}).homeAssistantUrl
       || process.env.HOME_ASSISTANT_URL || '',
     onError: message => logger.warn('app', message),
