@@ -28,6 +28,7 @@
   const AGENT_HUB_FLAG_ENV = 'FROST_AGENT_HUB_COORDINATOR_ENABLED';
   const AGENT_ATLAS_FLAG_ENV = 'FROST_AGENT_ATLAS_COORDINATOR_ENABLED';
   const AGENT_SENTINEL_FLAG_ENV = 'FROST_AGENT_SENTINEL_COORDINATOR_ENABLED';
+  const AGENT_FORGE_FLAG_ENV = 'FROST_AGENT_FORGE_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -49,6 +50,7 @@
   const DEFAULT_AGENT_HUB_ENABLED = false;
   const DEFAULT_AGENT_ATLAS_ENABLED = false;
   const DEFAULT_AGENT_SENTINEL_ENABLED = false;
+  const DEFAULT_AGENT_FORGE_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -239,6 +241,14 @@
     return DEFAULT_AGENT_SENTINEL_ENABLED;
   }
 
+  function resolveAgentForgeEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_FORGE_ENABLED;
+  }
+
   function failure(code, message) {
     return { ok: false, error: { code, message } };
   }
@@ -419,6 +429,7 @@
     AGENT_HUB_FLAG_ENV,
     AGENT_ATLAS_FLAG_ENV,
     AGENT_SENTINEL_FLAG_ENV,
+    AGENT_FORGE_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -440,6 +451,7 @@
     DEFAULT_AGENT_HUB_ENABLED,
     DEFAULT_AGENT_ATLAS_ENABLED,
     DEFAULT_AGENT_SENTINEL_ENABLED,
+    DEFAULT_AGENT_FORGE_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -463,6 +475,7 @@
     resolveAgentHubEnabled,
     resolveAgentAtlasEnabled,
     resolveAgentSentinelEnabled,
+    resolveAgentForgeEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

@@ -2,7 +2,7 @@ import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=24';
-import './widgetCoordinator.js?v=21';
+import './widgetCoordinator.js?v=22';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1725,6 +1725,7 @@ async function setupVoice() {
     let agentHubCoordinatorEnabled = false;
     let agentAtlasCoordinatorEnabled = false;
     let agentSentinelCoordinatorEnabled = false;
+    let agentForgeCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1755,7 +1756,8 @@ async function setupVoice() {
           && (!agentNexusCoordinatorEnabled || widgetId !== 'agent-nexus')
           && (!agentHubCoordinatorEnabled || widgetId !== 'agent-hub')
           && (!agentAtlasCoordinatorEnabled || widgetId !== 'agent-atlas')
-          && (!agentSentinelCoordinatorEnabled || widgetId !== 'agent-sentinel'));
+          && (!agentSentinelCoordinatorEnabled || widgetId !== 'agent-sentinel')
+          && (!agentForgeCoordinatorEnabled || widgetId !== 'agent-forge'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2364,6 +2366,14 @@ async function setupVoice() {
         reason, source: 'local-intent', ttlMs: 4000,
       });
     }
+    function presentAgentForge(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present', version: 1, requestId: presentationRequestId(),
+        widgetId: 'agent-forge',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason, source: 'local-intent', ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2730,6 +2740,22 @@ async function setupVoice() {
         } else if (!remainingIds.length) return null;
         command.ids = remainingIds;
       }
+      if (agentForgeCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('agent-forge')) {
+        const remainingIds = command.ids.filter(id => id !== 'agent-forge');
+        if (agentCardPresentationIntent(text, 'forge')) {
+          const result = presentAgentForge('explicit_agent_forge_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Forge Agent.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Forge Agent is disabled by the site configuration.'
+              : 'Forge Agent is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2846,6 +2872,9 @@ async function setupVoice() {
       const agentSentinelIntent = agentSentinelCoordinatorEnabled
         && agentCardPresentationIntent(event.detail?.text, 'sentinel');
       if (agentSentinelIntent) presentAgentSentinel('agent_sentinel_status_request');
+      const agentForgeIntent = agentForgeCoordinatorEnabled
+        && agentCardPresentationIntent(event.detail?.text, 'forge');
+      if (agentForgeIntent) presentAgentForge('agent_forge_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2868,7 +2897,8 @@ async function setupVoice() {
             && (!agentNexusCoordinatorEnabled || id !== 'agent-nexus')
             && (!agentHubCoordinatorEnabled || id !== 'agent-hub')
             && (!agentAtlasCoordinatorEnabled || id !== 'agent-atlas')
-            && (!agentSentinelCoordinatorEnabled || id !== 'agent-sentinel'))
+            && (!agentSentinelCoordinatorEnabled || id !== 'agent-sentinel')
+            && (!agentForgeCoordinatorEnabled || id !== 'agent-forge'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -3211,6 +3241,7 @@ async function setupVoice() {
             ...(data.presentation?.agentHubEnabled === true ? ['agent-hub'] : []),
             ...(data.presentation?.agentAtlasEnabled === true ? ['agent-atlas'] : []),
             ...(data.presentation?.agentSentinelEnabled === true ? ['agent-sentinel'] : []),
+            ...(data.presentation?.agentForgeEnabled === true ? ['agent-forge'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -3239,6 +3270,7 @@ async function setupVoice() {
         agentHubCoordinatorEnabled = data.presentation?.agentHubEnabled === true;
         agentAtlasCoordinatorEnabled = data.presentation?.agentAtlasEnabled === true;
         agentSentinelCoordinatorEnabled = data.presentation?.agentSentinelEnabled === true;
+        agentForgeCoordinatorEnabled = data.presentation?.agentForgeEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
