@@ -1,0 +1,295 @@
+# SNFX agent fabric
+
+The Frost interface has two explicit interaction modes:
+
+- **Chat** (internally `direct`) sends a synchronous streaming turn to Local/Ollama, OpenAI,
+  Anthropic, or Hermes. Frost owns the request, response stream, and any MCP
+  tool loop.
+- **Agent** creates a durable task for an agent runtime. OpenClaw owns its own
+  orchestration and tools. Copilot is represented as the work-agent runtime,
+  but its task transport remains `standby` until a protocol is implemented and
+  verified.
+
+The browser stores the mode in `frost:interactionMode` and the selected runtime
+in the existing `frost:chatProvider` key. A previous explicit OpenClaw
+selection initializes Agent mode, preserving that choice across the migration.
+Changing mode is always visible and never silently changes during a turn.
+The Chat / Agent segmented control sits at the top of the chat panel. Its
+buttons drive the existing mode selector, so routing, conversation restore,
+provider settings and permissions have the same source of truth. Arrow keys,
+Home and End switch modes. The active indicator slides and a brief particle
+burst marks a change; reduced-motion preferences disable those effects.
+
+## Widget controls and layout
+
+Every widget has move, minimize and remove controls. Removal saves the widget's
+rail, column, order and width to the account; Add restores that position.
+The catalogue shows inert layout previews in two columns (one on the narrowest
+phones), with Add/Added buttons rather than placement selectors. New widgets
+use their catalogue defaults. Dragging and arrow controls remain available.
+
+Routing and Curator Galaxy reuse their full sections' controls and inspectors,
+with separate state and rendering lifecycles. Two-column cards occupy their
+position among ordinary cards rather than a separate top row; narrow layouts
+collapse them without changing the saved width or column. Expanded visual
+cards are bounded to 75% of their previous two-column size. Their contents
+remain scrollable when space is tight, and unavailable states retain Refresh.
+
+## Runtime registry and capability policy
+
+`lib/runtimeRegistry.js` is the typed inventory for direct providers, agent
+runtimes, voice, speech-to-text, text-to-speech, and the MCP tool fabric. Its
+public projection deliberately omits endpoint URLs and credentials. It also
+publishes a bounded execution class and data-boundary label so Frost can state
+whether a response was local, cloud-routed, or owned by an agent runtime
+without inferring that from display text.
+
+`lib/capabilityProfiles.js` defines bounded capability profiles. Direct-mode
+MCP catalogues are filtered before tools are sent to a model. The default
+direct tool set is read-oriented; Home Assistant mutation tools are excluded.
+OpenClaw remains responsible for enforcing its own per-agent tool allow/deny
+policy because Frost does not own that runtime's tool execution.
+
+## Dashboard grounding and browser execution
+
+Explicit agent-status questions are resolved against the current pushed Frost
+boards by canonical agent key before generic embedding retrieval. The bounded
+context includes the newest board content, producer timestamp, runtime and trust
+domain, and is delivered in the actual OpenClaw turn for both Chat and Talk.
+OpenClaw is instructed to treat those boards as dashboard authority, distinguish
+them from live process/session activity, and never infer inactivity solely from
+an empty runtime list.
+
+## Shared knowledge projection
+
+Operational Markdown and JSON remain authoritative in Scout and OpenClaw.
+Selected durable sections are projected into PostgreSQL
+`knowledge_documents`; pgvector indexes that projection alongside current
+Frost boards, site content, Grid documentation and approved repository
+Markdown. The projection is not an editable prompt store.
+
+Publishers use explicit manifests. Markdown files require an allowlist of exact
+headings, while the execution-contract catalogue is expanded into one
+structured record per agent. Secrets, credentials, transient runtime state,
+logs and unlisted instructions are not crawled. Each record preserves producer,
+source key/path, document type, agent key, hash, source timestamp, metadata and
+trust domain.
+
+Read and write credentials are separate. Scout can publish and retrieve only
+`work` and `shared`; OpenClaw can publish and retrieve only `private` and
+`shared`. The OpenClaw plugin exposes bounded read-only
+`knowledge_search`/`knowledge_get_document` tools. Search applies the trust
+filter in SQL before vector ranking for knowledge documents and Frost boards,
+then returns bounded excerpts. If embeddings are unavailable, the API falls
+back explicitly to permission-filtered PostgreSQL keyword search instead of
+returning a success-shaped empty semantic result.
+
+Explicit browser instructions are routed before provider chat to the isolated
+browser-task API. The client recognizes direct navigation wording such as
+"open up a browser to example.com"; the main container reaches the worker only
+through `BROWSER_WORKER_URL` on the private Compose network. Browser tasks retain
+their separate approval, pause, takeover and audit boundaries.
+
+## Durable task model
+
+PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in
+`migrate/schema.sql` creates:
+
+- `frost_agent_tasks`
+- `frost_agent_runs`
+- `frost_agent_events`
+- `frost_agent_artifacts`
+- `frost_agent_handoffs`
+- `frost_agent_approvals`
+
+Redis/BullMQ is dispatch infrastructure only. A task row and creation event are
+written before enqueue. If Redis refuses the job, the task is marked `failed`
+with `queue_unavailable` and the API returns `503`; no queued-looking success is
+returned.
+
+Task state is one of `queued`, `running`, `delegated`,
+`waiting_for_approval`, `cancellation_requested`, `cancelled`, `completed`, or
+`failed`. Progress is not estimated: current activity changes on observed
+lifecycle transitions and the numeric value moves from zero to 100 only after a
+verified completion.
+
+## Execution contracts
+
+`integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json` is
+the canonical machine-readable policy for Frost and every Council agent. Each
+entry defines its mandate, decision boundary, allowed runtimes, owned
+operations, capability, approval mode, tool/skill requirements, retry policy,
+audit requirements and named handoffs. `lib/agentExecutionContracts.js`
+enforces the same catalogue at task creation, OpenClaw dispatch and board-action
+creation; display text is never treated as permission.
+
+Structured task requests add an `execution` object:
+
+```json
+{
+  "operation": "market.quote",
+  "approval": { "mode": "observe", "approved": true },
+  "targets": { "symbol": "MSFT" },
+  "contextRefs": [],
+  "constraints": {}
+}
+```
+
+Approval modes are deliberately distinct:
+
+- `observe` permits bounded reads and analysis.
+- `prepare` permits drafts or proposed changes, but not sending or mutation.
+- `execute` permits the contract's exact write/send/mutation only when
+  `approved` is true.
+
+The adapter freezes this context into the runtime prompt. A structured run is
+complete only when the agent returns `SNFX_EXECUTION_RECEIPT` followed by JSON
+containing the exact operation, terminal status, summary, and arrays for
+evidence, changes, validation, handoffs and errors. Missing, malformed or
+mismatched receipts fail closed. Execute-mode work also fails if it has no
+independent validation evidence. The receipt is persisted with the result
+artifact and task audit metadata.
+
+Transient timeout, rate-limit, temporary-unavailable and connection-reset
+errors may be retried at most twice. Permission, approval, invalid-input and
+boundary errors are never retried. Cross-domain work is returned as a named
+handoff to the contract owner rather than duplicated by the current agent.
+
+The site-owned board-action catalogue exposes only bounded OpenClaw operations
+for GRID runtime inspection, CURATOR media inspection, HEARTH channel
+readiness, KEEPER memory hygiene, AUREUS quotes, PULSE wellbeing signals and
+ENVOY private research preparation. Producer-supplied action metadata takes
+precedence. Each action freezes both capability and exact operation, so another
+operation sharing a capability cannot inherit its authorization.
+
+## Authenticated API
+
+All routes require the existing session. Unsafe methods require the existing
+CSRF token, task creation is rate limited, and mutations are audit logged.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/frost/runtimes` | Sanitized runtime registry and support flags |
+| `GET` | `/api/frost/capabilities` | Capability profile catalogue |
+| `GET` | `/api/frost/agents` | Council identities, runtime assignment and sanitized execution contracts |
+| `GET` | `/api/frost/agents/:agentId` | One Council identity and sanitized execution contract |
+| `GET` / `POST` | `/api/frost/tasks` | List or create owned tasks |
+| `GET` | `/api/frost/tasks/:taskId` | Task detail and approval state |
+| `POST` | `/api/frost/tasks/:taskId/cancel` | Request cancellation |
+| `POST` | `/api/frost/tasks/:taskId/approve` | Approve a pending action |
+| `POST` | `/api/frost/tasks/:taskId/reject` | Reject a pending action |
+| `POST` | `/api/frost/tasks/:taskId/message` | Follow up when the runtime supports it |
+| `GET` | `/api/frost/tasks/:taskId/events` | Ordered normalized events |
+| `GET` | `/api/frost/tasks/:taskId/events/stream` | Same events over SSE |
+| `GET` | `/api/frost/tasks/:taskId/artifacts` | Safe artifact metadata |
+
+Normalized events include `task.created`, `task.queued`, `task.started`,
+`task.progress`, `task.cancellation_requested`, `task.cancelled`,
+`task.completed`, `task.failed`, `task.approval_requested`, `task.approved`,
+`task.rejected`, `task.handoff_received`, and `task.artifact_created`.
+
+Completed OpenClaw tasks persist their actual bounded result as an
+`openclaw-result` artifact. A handoff row is created only when a new task names
+an existing task owned by the same user as its parent; runtime events alone
+cannot invent a parent-child relationship.
+
+Gateway approval persistence is opt-in with
+`OPENCLAW_AGENT_APPROVAL_EVENTS=true`. This requests the additional
+`operator.approvals` device scope, strictly matches requested events to the
+active session/run, and resolves an approval at the Gateway before changing
+the durable local decision. Existing paired devices keep their previous
+read/write scope and behavior until the option is enabled and approved.
+
+Current boundaries remain explicit:
+
+- Copilot/Scout task transport is `standby`; repository-driven Scout execution
+  is not claimed until a transport is implemented and verified.
+- Microsoft Graph is installed in OpenClaw, but no inspected agent-callable
+  Graph tool surface has been verified.
+- ABN-AMRO, credit-card and Fidelity connectors are not installed.
+- Wearable and Google Health connectors are not verified.
+- KEEPER must use bounded memory reads/proposals. Broad SQL execution is not an
+  acceptable memory-write boundary and should remain denied until a
+  schema-specific connector exists.
+
+## Compatibility and configuration
+
+Existing Scout database keys, board agent keys, ingest routes, settings fields,
+and environment variables are preserved. User-visible wording is Copilot.
+Configuration resolves in this order:
+
+1. `copilot*` Admin settings
+2. legacy `scout*` Admin settings
+3. `COPILOT_AGENT_*` environment variables
+4. legacy `SCOUT_*` environment variables
+
+The Admin panel writes the new names but never requires existing deployments to
+re-enter configuration. Secret reads remain masked.
+
+Direct mode exposes the server-approved read-only capability profiles beside
+the Tools switch. The selection applies to the next request and is validated
+again by the server; selecting a profile cannot grant a capability that is not
+in `DIRECT_TOOL_DEFAULTS`, and disabling Tools sends no capability request.
+
+## Conversation continuity
+
+Authenticated Frost conversations are stored per session username in
+`frost_chat_conversations` and `frost_chat_messages`. Every list, read, update
+and message write includes the owner in its database predicate. The browser
+shows those conversations in an expandable Chats drawer at the left edge of
+the Frost interface. A thread remains active across panel recreation and page
+reload, and every subsequent Direct, Agent or Talk turn appends to that thread
+until the user explicitly chooses **New chat** or selects another saved chat.
+The stored active ID is accepted only when it appears in the current
+authenticated owner's list. Opening a chat restores its durable user/assistant
+messages plus its Direct/Agent mode and provider/runtime selection.
+Reconnecting banners, typing indicators, partial transcripts and other
+provisional state are never stored.
+
+Direct completions, terminal Agent task summaries and OpenClaw Talk
+transcript/assistant text use the same history contract. Existing Agent Fabric
+tasks are not backfilled into invented dialogue; they remain discoverable in
+the Command Centre Agent Tasks widget.
+
+## Request routing and voice ownership
+
+Text and voice use the same deterministic route precedence:
+
+1. An explicit browser action or follow-up goes to the isolated browser worker.
+2. An informational request in Agent mode, including agent status, overview and
+   progress questions, remains a conversation turn so current board and
+   owner-visible Agent Task context can ground the answer.
+3. Other requests in Agent mode become durable Agent Fabric tasks.
+4. Direct mode uses the selected model, optional search and explicitly enabled
+   MCP capability profiles.
+
+The Activity rail records Browser task, Agent task or agent-status grounding so
+the chosen route is visible rather than inferred from the assistant's wording.
+The selected agent runtime and the spoken transport remain separate facts:
+OpenClaw Talk is the interruptible voice transport for conversational turns,
+while executable Agent-mode actions are persisted and dispatched through Agent
+Fabric.
+
+OpenClaw browser Talk uses the shared AudioHub microphone, local Whisper
+streaming, the paired OpenClaw `main` agent, and local XTTS over the
+authenticated SNFX WebSocket relay. Playback remains in the visible Frost
+chat. Sustained speech during playback cancels the active agent/TTS generation,
+immediately stops scheduled audio, and commits the interruption as the next
+turn on the same session. Echo cancellation is requested by AudioHub; its
+acoustic effectiveness still requires verification on the production
+microphone and speakers.
+
+## Operations
+
+The Command Centre Agent Tasks widget polls only while the Command Centre is
+visible and displays persisted status and current activity. It groups pending
+approvals and failures ahead of active work and recent outcomes, exposes
+approval decisions through the existing authenticated task routes, and reports
+persisted artifact counts without copying artifacts into a second inbox store.
+The Architecture
+view distinguishes live, down, unknown, stale, captured, standby, and disabled
+states. It does not expose internal endpoints.
+
+The worker is started with the application and closed before the database
+during graceful shutdown. Configure the existing `REDIS_HOST` and `REDIS_PORT`
+values for BullMQ. No additional secret is required for the queue.

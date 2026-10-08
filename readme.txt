@@ -40,18 +40,19 @@ AI / MACHINE LEARNING
 - Wake Word:        ONNX Runtime Web (browser-side inference)
 - Speech-to-Text:   Whisper (via LocalAI backend)
 - Chat LLM:         Phi-3-mini / Dolphin-2.6-Mistral (via LocalAI)
+- Site RAG:         Opt-in pgvector retrieval over blog posts, with visibility
+                    filtering, citations, and exact model/dimension matching
 - Text-to-Speech:   Coqui XTTS custom "frost" voice, health-first with Kokoro
                     fallback (see FROST VOICE TTS below)
 - Training:         Python 3.9+, librosa, scikit-learn, openWakeWord
 
 DATA / STORAGE
 --------------
-- Primary:          PostgreSQL (users, blog posts, social scheduler)
-- Fallback:         JSON files (data/*.json) — kept in sync via DAL
-- Configuration:    JSON files (content.json, settings.json)
+- Primary:          PostgreSQL (users, blog posts, social state and scheduler)
+- Configuration:    JSON files (content.json, settings.json, social-settings.json)
 - Job Queue:        BullMQ 5.77.6 (social publish pipeline)
 - Message Broker:   Redis 7-alpine (BullMQ backing store)
-- Data Access:      migrate/dal.js (dual-write JSON↔PostgreSQL)
+- Data Access:      migrate/dal.js (PostgreSQL repositories; no JSON fallback)
 
 DEPLOYMENT
 ----------
@@ -67,11 +68,11 @@ ARCHITECTURE
 SERVER STARTUP SEQUENCE (server.js)
 -----------------------------------
 1. Load .env via dotenv
-2. Initialize JSON data (users, posts, content, settings)
+2. Load file-backed site configuration (content and settings)
 3. Mount Express middleware (helmet, compression, sessions, CSRF)
 4. Set up rate limiters (global, auth, upload, AI)
 5. Mount all API routes
-6. Initialize DAL (PostgreSQL dual-write layer)
+6. Initialize DAL (required PostgreSQL connection)
 7. Initialize social module (PostgreSQL pool, migrations, WS handler, Redis)
 8. Set up WebSocket rate limiting (per-IP message throttle, connection caps)
 9. Serve static files from /public
@@ -84,7 +85,7 @@ MIDDLEWARE STACK
 - express.json()      JSON body parsing (5MB limit)
 - express.urlencoded  Form data parsing (1MB limit)
 - cookieParser()      Cookie parsing
-- session()           Sessions: httpOnly, SameSite=strict, 8h maxAge
+- session()           Sessions: httpOnly, SameSite=lax, 8h maxAge
 - CSRF tokens         Crypto-random tokens per session
 - Request IDs         UUID per request (X-Request-Id header)
 - Content-Type guard  Enforces application/json for /api/* mutations
@@ -105,7 +106,7 @@ AUTHENTICATION
 
 LOCAL (username + password)
 ---------------------------
-- Password stored as bcrypt hash in data/users.json + PostgreSQL (dual-write)
+- Password stored as a bcrypt hash in PostgreSQL admin_users
 - Timing-attack mitigation: hash dummy password on username miss
 - Session regenerated on login (prevent fixation)
 - 8-hour session lifetime, 24-hour absolute timeout
@@ -136,6 +137,7 @@ POSTGRESQL (primary for structured data)
     social_posts       Draft/scheduled/published social content
     publish_logs       Publish attempt audit trail
     blog_posts         Blog articles (PostgreSQL source of truth)
+    embeddings         Permission-aware blog chunks for opt-in Frost retrieval
 
   Tables (managed by migrate/schema.sql):
     scheduled_jobs     Timed job execution queue
@@ -150,22 +152,29 @@ JSON FILES (data/) — configuration
 DATA ACCESS LAYER (migrate/dal.js)
 ----------------------------------
   - PostgreSQL is the source of truth for users and blog posts
-  - Server.js hooks into DAL for posts.create/update/delete and users.update
+  - Runtime user and post reads/writes use PostgreSQL only; there is no JSON
+    fallback or dual-write mode
 
 MIGRATION TOOLING (migrate/)
 -----------------------------
   migrate/schema.sql   Idempotent DDL (ALTER TABLE for existing, CREATE for new)
   migrate/run.js       CLI: --dry-run, --verify, --phase 1|2|3
-  migrate/dal.js       Data Access Layer for runtime dual-write
+  migrate/dal.js       PostgreSQL runtime repositories
   migrate/_inspect.js  Schema inspection utility
 
   Commands:
-    npm run migrate:dry-run    Preview changes without writing
+    node migrate/run.js --dry-run  Preview changes without writing
     npm run migrate:run        Execute full migration
     npm run migrate:verify     Verify data consistency
     npm run migrate:phase1     Users + blog posts only
     npm run migrate:phase2     Social publish logs + scheduled jobs
     npm run migrate:phase3     Embeddings backfill (requires pgvector)
+
+  The legacy migration embeddings backfill remains bounded to 500 blog posts.
+  Admin "Rebuild Site Knowledge" indexes up to 500 permission-aware sources:
+  blog posts, site/Curator sections, Frost boards, Grid tabs, and approved
+  Markdown documentation. Legacy rows without model, dimensions, and visibility
+  metadata are deliberately excluded from retrieval until rebuilt.
 
 CONTENT.JSON SCHEMA
 -------------------
@@ -251,6 +260,129 @@ Files:
   WakeWordDetector.js   ONNX-based wake word inference
   wake-word-processor.js AudioWorklet for real-time audio chunking
 
+Widget layout:
+Open Widgets to select a maximum of one to six columns independently
+for the left and right sides. Columns, positions, minimized and removed states
+are saved together to your signed-in account in PostgreSQL. Clearing the browser
+cache or signing in on another device restores the account layout.
+At 2000 CSS pixels wide each side can use two columns; at 3000 it can use three,
+at 3600 four, at 4200 five, and at 4800 six.
+Below 2000 each side uses one; at 900 and below chat comes first and rails stack,
+and phones use the full-width scrolling layout with touch-sized controls.
+Each column is an independent stack: drop a widget above/below another widget
+or into empty column space without shifting widgets in other columns. Placement
+menus in Widgets also let keyboard/touch users choose any side and column.
+Arrow buttons reorder vertically and move across columns at an edge.
+Smaller layouts combine columns without rewriting their saved positions; they
+return to their assigned columns when space allows. Removed widgets keep their
+column and position when re-added. Existing flat layouts migrate automatically.
+Browser-only preferences migrate only when the account has no saved layout;
+the original copy is kept until the server confirms a save. Account-scoped local
+copies provide offline recovery. Widgets shows loading/saving/saved/error status
+and retry controls. A newer layout from another tab or device produces a conflict
+instead of being overwritten; Reload saved layout archives the rejected local
+copy and restores the account version. Editing is gated during initial restore.
+Old Microsoft sessions need a fresh sign-in to establish a verified stable
+identity. Legacy password sessions with email-shaped usernames also require
+sign-in again; ambiguous identities are never guessed.
+
+Agent widgets:
+Frost's split-agent board view places Work and Private in equal-width adjacent
+panes when the panel has at least 616px available. Narrower panels stack them in
+Work-then-Private order. Filtering, explicit empty states and board routing stay
+separate for each agent identity.
+Board details separate Executive View, Current Report and See Previous. Dated
+report headings delimit runs; dated employee subheadings stay inside their run.
+Appointment-shaped H4 labels provide person tabs in Current and Previous, with
+the full board's people retained in both views even when a refresh omits someone.
+An absent person's tab explains that no notes exist in the selected report; older
+notes remain in Previous, never relabelled as current. All people & shared and
+Shared context remain available. Shared pre-person context stays
+visible when choosing a person; unknown headings remain available through All or
+Shared. Selection is independent per view and resets on board/account changes.
+When supplied, metadata.report_people is the producer-owned roster (name plus
+employee/vendor role). Current keeps every roster member visible, including those
+never mentioned in a report; vendors are labelled separately. Previous also keeps
+historical non-roster people labelled historical. Without a roster, source labels
+across the full board provide stable tabs. No private team names are hardcoded.
+Unstructured boards
+remain complete documents. Arrow keys, Home and End switch these nested tabs.
+Frost status indicators share one accessible vocabulary across overview tiles,
+boards, report status tokens, action receipts and widgets: blue/check = OK,
+yellow/exclamation = issue, red/cross = critical. Unknown uses a grey question mark;
+pending/running and snapshot freshness stay neutral rather than implying health.
+Explicit legacy green/amber tokens and leading status emoji use the same dots,
+with meaningful labels rather than color names; prose, headings, links and code
+do not acquire inferred health labels. Soft pulses stop after 4.4 seconds and are
+disabled with reduced motion.
+Executive priorities require a producer synopsis, not an automatic bullet-count
+summary. Numeric label/value observations and explicitly headed metric tables can
+appear as metrics; source, dashboard and date metadata remain in Current Report
+rather than becoming performance cards.
+Curator Overview grows with its service cards and uses normal document scrolling;
+editor, activity-log and galaxy views retain their bounded working areas. Mobile
+Curator tabs still scroll horizontally.
+The catalogue includes separate cards for all 13 seeded agent identities, including
+Work/Life variants. Existing administrator availability lists remain authoritative:
+enable new cards in Admin > Widgets, then add or arrange them in Frost > Widgets.
+Placement, removal and minimization use the same account-backed layout as other cards.
+Each card's small arrow icon opens that exact agent's board, resolving Work/Life
+members through the existing role view. It has a labelled, keyboard-accessible target.
+Curator and Grid use that same arrow without duplicate text buttons. Short metric
+labels and values share one row; longer readings and briefings retain wrapping.
+The browser-task launcher is a labelled 44px icon button with a brief soft animation,
+not a full-width text action. Reduced motion disables its animation.
+Cards reuse the Command menu's role portraits, cropped to the character; uploaded
+agent portraits from the authenticated board catalogue take precedence. Compact
+headers keep portraits, names and reorder/minimize controls on one row. Cards use
+8px outer padding and small footer links with full 44px touch targets.
+Icon tiles retain full accessible readings and partial/unavailable explanations.
+Reading changes animate once for 450ms (disabled for reduced motion); no decorative
+heartbeat implies agent health. Life cards also show exact-agent Gateway session
+counts when the existing authenticated status projection supplies them.
+Curator reads authenticated Plex/Radarr/Sonarr/Seerr projections; SABnzbd speed comes
+from the existing Home Assistant badge, not a new download-service credential.
+Grid counts actual architecture components, separating probed health from live-only
+evidence, degraded/offline and unknown/stale readings. It never infers health from
+missing logs. Its problem buttons focus the existing 3D map; unknown IDs fail visibly.
+Other cards show their own published briefings and recent owner-scoped tasks, with
+home/security or repository metrics where connected. No mail, calendar or memory
+connector is implied. Task summaries cover the latest 100 returned tasks, not totals.
+Sources refresh independently every 45 seconds while visible, stop when Frost closes,
+and clear on account changes. Failed reads show unavailable rather than retained zeros.
+
+Weather widget:
+The Daily / Hourly switch chooses five daily forecasts or the next five hourly
+forecasts. Hour labels use the configured weather location's time zone, not the
+browser's. Hourly tiles show temperature, condition and rain probability.
+The selected view stays active during refreshes; reopening the page defaults to
+Daily. Missing hourly data is explicitly unavailable and does not hide daily data.
+
+Home Assistant widget:
+The compact badges mirror the dashboard's exact entities, MDI icons, conditions
+and links where exposed by MCP. It does not guess group counts or substitute
+speed-test downloads for SABnzbd. The supplied tomorrow-birthday condition
+intentionally follows today's birthday state. Fire/water alerts link to Security; birthdays to People; Aurora
+to Weather where the supplied YAML omitted a navigation action.
+
+The existing Admin MCP hub supplies exact entity readings; no second HA token
+store or direct browser-to-HA connection is needed. The optional Home Assistant
+URL in Admin > Widgets supplies dashboard links; without it links stay disabled.
+The user-restricted Admin badge stays hidden because MCP does not establish the
+current viewer's HA identity. No raw entity attributes are sent to the browser.
+
+The authenticated HA aggregate refreshes five seconds after each completed read
+while Frost is visible. It has no 45-second value cache; concurrent reads share
+only in-flight work. "Auto-refresh" and a timestamp distinguish these snapshots
+from push-live events, which the existing MCP catalogue does not expose. Failed
+reads clear old values. Lights shows the reported on/off state of light.all_lights,
+and Unavailable for a missing, malformed, unknown or unavailable reading. Unsupported
+light/door/window counts are omitted from the status sentence. MCP does not expose
+HA template expansion, and membership alone cannot establish its group semantics.
+The time-based greeting is hidden because MCP does not supply HA's time zone.
+Entity pictures are not fetched directly from HA; the Aurora badge uses its
+specified MDI icon. Individual reads are not an atomic HA state snapshot.
+
 Wake Word Pipeline:
   1. Audio Capture: 16kHz mono via AudioWorklet (80ms chunks)
   2. Mel-Spectrogram: melspectrogram.onnx -> 32 mel bands
@@ -294,7 +426,7 @@ FROST VOICE TTS — health-first provider selection
   Config: FROST_ENABLED (default ON — set false to take XTTS out of the path
   entirely, probe included), KOKORO_TTS_URL, TTS_FALLBACK_VOICE. See
   .env.example. FROST_ENABLED is unrelated to FROST_INGEST_TOKEN, which guards
-  the Command Center board ingest API and has nothing to do with speech.
+  the Frost board ingest API and has nothing to do with speech.
 
 C. TUBEQR — YouTube Downloader (apps/tubeqr/)
 ----------------------------------------------
@@ -332,7 +464,7 @@ D. SOCIAL SCHEDULER (social/)
 - Schedule posts to LinkedIn, Instagram, Facebook
 - OAuth credential management per provider (encrypted at rest)
 - BullMQ queue: concurrency 3, exponential backoff, 5 retries
-- Real-time status via WebSocket (/social/ws) — rate-limited
+- Account-scoped real-time status via WebSocket (/social/ws) — rate-limited
 - PostgreSQL persistence for posts, accounts, publish history
 
 Module files:
@@ -340,7 +472,7 @@ Module files:
   social/router.js         API endpoints (auth-gated)
   social/db.js             PostgreSQL pool & migrations
   social/queue.js          BullMQ job worker (concurrency: 3)
-  social/ws.js             WebSocket handler (rate-limited)
+  social/ws.js             WebSocket handler (canonical user targeting, rate-limited)
   social/crypto.js         OAuth token encryption at rest
   social/providers/        Platform-specific API integrations
 
@@ -379,31 +511,67 @@ F. 3D SCENE (public/js/scene.js)
 - Mobile detection: reduced pixel ratio & geometry LOD
 - Responsive camera
 
-G. KOMETA (authOnly section, template "kometa")
+G. CURATOR (authOnly section, internal template key "kometa")
 ------------------------------------------------
 Replaces the standalone `kometa-web` container, which ran on NAS port 8008 with
-no authentication of any kind. Two tabs, both behind requireAuth:
+no authentication of any kind. Ten tabs, all behind requireAuth:
 
+  Overview  Truthful health and inventory summary across Plex, Seerr, Kometa,
+            Radarr and Sonarr. Null/unavailable values stay labelled unavailable.
+            The workflow is explicit: request in Seerr, acquire in Radarr/Sonarr,
+            own/watch movies and series in Plex, curate in Kometa. Top-level
+            workit YAML files are syntax-checked without exposing their contents.
+  Operations Recent Seerr requests plus Radarr/Sonarr queue, health, monitored,
+            missing-media and import-list summaries.
   People    Edit the Favourite Actors / Favourite Directors lists. Each list is
             mirrored into two YAML blocks on save — the favourites go into
             "<Kind>" include AND into "Top <Kind>" exclude, so the generic Top
             collection does not duplicate the per-person collections. Losing
             that mirroring silently produces duplicate Plex collections.
+            An explicit Plex coverage check adds measured movie plus TV-series
+            counts for actors and TV-episode counts for directors; failed
+            library reads stay unavailable/partial. Bounded TMDb person search
+            compares movie credits with Plex, Radarr and Seerr truth and can
+            create/edit/toggle/delete validated TMDb Person lists in Radarr.
+  Separator Posters Gallery and replace workflow for existing direct-child PNG
+            assets only. PNGs are decoded, CRC/IEND checked, limited to 5 MiB,
+            required to retain current dimensions, guarded by expected SHA-256,
+            snapshotted, atomically replaced and audited.
+  Configuration Read-only live config.yml summary plus bounded /workit YAML
+            syntax and root-key diagnostics, and a filterable Plex collection
+            index showing actual sort titles. Secrets and raw YAML stay server-side.
+  Advanced YAML Read/validate/diff/save for exactly the nine files in
+            config/kometa-manager-manifest.json. Symlinks and path escape are
+            refused; saves require the expected SHA and create history first.
+  Run       Queues one of two fixed operations: Movies collections-only or
+            overlays-only. A separate runner owns the Docker socket, bounded
+            logs and timeout; the web process never receives the socket.
+  Documentation Sanitized live Movies/TV wiring and official Kometa links.
   Activity  Stat cards (last run status, last activity, errors, warnings,
             collections touched) plus a tailed log viewer.
+  Galaxy    Plex-owned movie/library visualisation and Kometa collection run map.
 
 Endpoints:
   GET /api/kometa/people        { configured, actors, directors }
   PUT /api/kometa/people        Validate -> back up -> write (requires CSRF)
+  GET /api/kometa/people-metrics Plex movie/TV coverage for saved people
   GET /api/kometa/logs          Available meta*.log files
   GET /api/kometa/logs/:name    Server-side tail + stats, computed in one pass
+  GET /api/kometa/definitions   Bounded read-only workit YAML syntax inventory
+  GET /api/kometa/config-summary Sanitized live config.yml/library summary
+  GET /api/kometa/plex/collection-index Plex collection names, counts and sort titles
+  GET /api/curator/overview     Aggregated Plex/Seerr/Kometa/Radarr/Sonarr state
+  GET/PUT /api/kometa/separators[...] Existing PNG inventory/preview/replacement
+  GET/POST/PUT /api/kometa/definitions/editor[...] Manifest-gated YAML workflow
+  GET/POST /api/kometa/jobs[...] Fixed runner jobs, logs and cancellation
+  GET /api/curator/tmdb/search  Bounded server-side TMDb person search
+  GET /api/curator/tmdb/person/:id/filmography Plex/Radarr/Seerr comparison
+  GET/POST/PUT/DELETE /api/curator/radarr/import-lists[...] Validated list management
 
-Deliberate omissions vs kometa-web:
-  - No "Run now" button and no /api/status. The original triggered a container
-    restart through the Docker socket, which is root-equivalent on the NAS. That
-    was tolerable on a LAN-only port; it is not tolerable on an internet-facing
-    host. Kometa applies changes on its own scheduled run at 05:00 and the UI
-    says so, so the absent button does not read as a broken one.
+Plex collection writes remain deliberately unavailable: inventory includes both
+movie and TV collections and their actual sort titles, but this deployment has
+not established a conflict-safe live mutation target in either Plex or one
+specific Kometa source. Curator reports that boundary instead of inventing one.
 
 Name validation (lib/kometaPeople.js) is an allowlist, not a denylist: letters
 of any script, combining marks, digits, space, . ' ’ and -, first character must
@@ -412,17 +580,29 @@ are REJECTED with 400 and named back to the user — never silently dropped. The
 original wrote `indent + "- " + name` unescaped, so a name containing a newline
 injected arbitrary YAML.
 
-Config: KOMETA_PEOPLE_FILE, KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR (see .env.example).
+Config: KOMETA_PEOPLE_FILE, KOMETA_WORKIT_DIR, KOMETA_CONFIG_FILE,
+KOMETA_SEPARATOR_DIR, KOMETA_LOGS_DIR, KOMETA_BACKUP_DIR,
+KOMETA_SCHEDULE_LABEL,
+KOMETA_CONTAINER/KOMETA_JOB_TIMEOUT_MS, TMDB_API_KEY,
+PLEX_URL/TOKEN, SEERR_URL/API_KEY, RADARR_URL/API_KEY and SONARR_URL/API_KEY
+(see .env.example). Media service values may also be saved under Admin >
+Integrations; secrets are masked on reads and never sent to the Curator browser.
 All optional — when the files are absent the API reports configured:false and the
 page renders a calm "not configured on this host" state, so a fresh clone, local
 `npm start` and CI are unaffected.
 
-Under Docker Compose the HOST side of the two mounts comes from .env as well
-(KOMETA_WORKIT_FILE and KOMETA_LOGS_DIR), and those two ARE required — see the
+Under Docker Compose the host-side Kometa mounts come from .env and are required
+— see the
 docker-compose.yml header for why no default is safe for a bind mount. Note that
 KOMETA_LOGS_DIR carries both meanings: the host directory in .env, and the
 container path server.js reads. docker-compose.yml pins the container-side value
 to the mount target so the host path cannot leak in through env_file.
+KOMETA_WORKIT_DIR is mounted read-write because Linux cannot atomically rename
+over an individual file bind mount. The checked-in nine-file manifest is the
+write boundary: browser paths are never accepted, and symlinks/escapes fail.
+KOMETA_SEPARATOR_DIR is a dedicated writable directory. The `kometa-runner`
+service alone mounts `/var/run/docker.sock`; `snfx-online` communicates through
+the `kometa-runner-state` volume and cannot submit command text or arguments.
 
 
 ================================================================================
@@ -430,10 +610,11 @@ SECURITY MEASURES
 ================================================================================
 
 How to verify these claims: see SECURITY.md, or run `npm run test:security`.
-That suite is NOT run by CI -- no workflow invokes it -- and its authenticated
-and ingest checks skip silently unless ADMIN_USER, ADMIN_PASS and
-FROST_INGEST_TOKEN are set, so a green run can cover less than the list below.
-If a control changes, change the code, this list and that test together.
+CI runs that suite after `npm run test:site` against its booted test server with
+ADMIN_USER, ADMIN_PASS and FROST_INGEST_TOKEN set. A standalone run without
+those values still skips authenticated and ingest checks, so a green manual run
+can cover less than the list below. If a control changes, change the code, this
+list and that test together.
 
 NETWORK & TRANSPORT
 -------------------
@@ -549,9 +730,10 @@ Services:
       LAN address. tests/compose-bind-address.js fails the build on a bare
       "9900:3000".
     - Healthcheck: wget /api/health every 30s (3 retries, 30s grace)
-    - Volumes: data/ (read-write), .env (read-only), plus two Kometa mounts
-      whose HOST paths come from .env (KOMETA_WORKIT_FILE read-write, a single
-      file; KOMETA_LOGS_DIR read-only). Both are REQUIRED with no default --
+    - Volumes: data/ (read-write), uploads, runner state, plus Kometa mounts
+      whose HOST paths come from .env (KOMETA_CONFIG_FILE and KOMETA_LOGS_DIR
+      read-only; KOMETA_WORKIT_DIR and KOMETA_SEPARATOR_DIR read-write).
+      All host paths are REQUIRED with no default --
       Docker creates a missing host path rather than refusing, and for a file
       mount that yields a directory where the app expects YAML.
     - Memory: 1GB limit, 256MB reservation
@@ -634,7 +816,7 @@ DEPLOYMENT FOLDER STRUCTURE
     config.js               Runtime configuration
     THIRD_PARTY_NOTICES.md  Legal attribution (COPYed into the image)
     .env                    Environment variables (git-ignored)
-    apps/                   Sub-apps (tubeqr, kometa-runner)
+    apps/                   Sub-apps (tubeqr)
     data/                   JSON data files
     lib/                    Shared modules (origin allowlist, session guard)
     migrate/                Migration tooling & DAL
@@ -871,14 +1053,52 @@ snfx-online/
   AGENTS.md                   Measurement traps a session must read before working
 
   .github/
-    workflows/                CI: commitlint, lint & full unit suite, release
+    workflows/                CI: commitlint, unit + integration suites, release
 
   apps/
+    kometa-runner/
+      Dockerfile              Isolated Docker CLI image; web process has no socket
+      runner.js               Fixed collections/overlays commands, timeout and cancel
     tubeqr/
       router.js               YouTube downloader sub-app (auth-gated)
-    kometa-runner/
-      runner.js               Kometa job runner sidecar (owns the Docker socket)
-      Dockerfile              Sidecar image: node + docker-cli
+
+  integrations/
+    openclaw/
+      README.md               Persistent OpenClaw Talk deployment configuration
+      configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
+      configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
+      install-copilot-runtime.sh    Host installer, validation, restart and receipts
+      snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
+      contracts/
+        FORGE.md              Bounded repository implementation contract
+        GRID.md               Bounded infrastructure-as-code contract
+      snfx-board-publisher/
+        index.mjs             OpenClaw agent_end hook and authenticated board publisher
+        action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
+        payload.mjs           Stable bounded *-life Command Centre payload builder
+        knowledge-sync.mjs    Allowlisted knowledge projection and read-only retrieval tools
+        knowledge-manifest.json Shared execution-contract projection manifest
+        agent-execution-contracts.json Machine-readable mandates, tools, approvals and handoffs
+        openclaw.plugin.json  Plugin identity, activation and configuration schema
+        package.json          OpenClaw extension package entry
+    scout/
+      snfx-knowledge-publisher.mjs One-shot Work/Shared selective knowledge publisher
+      knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
+
+  config/
+    openclaw-searxng.patch.json5 Official SearXNG provider patch with env SecretRef
+    kometa-manager-manifest.json Exact nine-file YAML edit allowlist
+
+  browser-worker/
+    Dockerfile                Isolated Playwright runtime with no published port
+    package.json              Browser-only dependencies
+    package-lock.json         Pinned browser worker dependency versions
+    policy.js                 Public-destination and consequential-action policy
+    worker.js                 Bounded browser jobs, approvals and manual takeover
+
+  unraid-metrics/
+    Dockerfile                Private read-only NVIDIA and storage telemetry runtime
+    worker.js                 Authenticated GPU and Unraid pool percentage endpoint
 
   bin/                        (git-ignored: binaries & runtime output)
     yt-dlp.exe                YouTube download binary
@@ -893,25 +1113,49 @@ snfx-online/
   lib/                        Shared modules (COPYed into the image)
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
-    architectureService.js    Architecture page hourly snapshot cache, cross-sweep MCP hub pin and endpoint resolution (stored -> env -> measured default)
-    architecture/topology.js  Architecture page content model, 32-node binding table and the captured-vs-live figures; kept out of public/ because the markup carries internal addresses
+    architectureService.js    Architecture page minute-scale demand-driven cache, endpoint-sensitive snapshots and cross-sweep MCP hub pin (stored -> env -> measured default)
+    architecture/topology.js  Auth-gated Grid content, semantic routing layers and status bindings; effective configuration, existing provider telemetry, draggable 3D/flat views and reduced-motion support
+    architecture/system.js    Whole-system component catalogue and role-based blueprint layout; additional log-observed services remain explicitly unclassified
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
+    clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
+    globalRateLimitPolicy.js  Public page and safe asset bypass policy for the global limiter
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
     frostMarkdown.js          Markdown rendering for Frost replies
     frostSynopsis.js          Conversation synopsis generation
+    agentBoardContext.js      Deterministic current-board grounding for explicit agent status questions
+    agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
+    frostActions.js           Action-item validation, routing and exact authorization envelopes
+    frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
+    frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
+    siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
+    sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     aiProvider.js             Resolves the configured AI provider display name
+    globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
+    writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
+    frostActions.js           Validates and authorizes actionable board items
+    frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
+    curatorManager.js         TMDb search/filmography and validated Radarr mutations
+    curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
+    kometaConfig.js           Sanitized read-only Kometa config and library summary
+    kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
+    kometaDefinitionsEditor.js Manifest-gated YAML validation, diff, history and atomic save
+    kometaJobs.js             File-backed fixed-command runner queue and bounded logs
     kometaPeople.js           Comment-preserving editor for Kometa's People YAML
     kometaLog.js              Kometa log classification & one-pass statistics
+    kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
+    marketData.js             Bounded cached market quotes with timestamps and explicit failures
+    frostClock.js             Authoritative per-request time context and exact clock answers
+    weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
     linkedinFormatter.js      LinkedIn post formatting
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
     oauthAccountStatus.js     OAuth token liveness for the admin badges (no secrets)
@@ -920,8 +1164,21 @@ snfx-online/
     gatewayIntegrationSettings.js Admin-safe OpenClaw and Hermes settings, masking, and the
                               translation from stored settings into the process environment
                               that the gateway client reads
+    copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
+    openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
+    runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
+    capabilityProfiles.js     Bounded Direct-mode MCP capability policy
+    agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
+    agentFabric.js            Durable agent task lifecycle and normalized events
+    agentRouter.js            Authenticated task/runtime/capability API and SSE
+    chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
+    embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
+    jobs/
+      agentDispatch.js        Separate BullMQ agent dispatch queue and worker
+      connection.js           Shared Redis connection resolution for agent jobs
     mcpClient.js              The only path to an MCP hub: JSON-RPC over Streamable HTTP
                               with every fetch on a deadline, the SSE framing a POST comes
                               back in stripped before parsing, a bounded body, and a
@@ -937,6 +1194,11 @@ snfx-online/
                               run against the hub, and upstream is re-issued into the same
                               response. Bounded to MCP_MAX_TOOL_ITERATIONS rounds, and
                               every refusal or failure is rendered rather than swallowed
+    browserTaskClient.js      Authenticated app-to-worker client and task ownership
+    widgetCatalog.js          Canonical widget catalogue and saved availability
+    widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
+    widgetLayout.js           Account-owned widget layouts and revision-checked saves
+    homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
@@ -963,7 +1225,9 @@ snfx-online/
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
     run.js                    Migration CLI (dry-run, verify, phased)
-    dal.js                    Data Access Layer (dual-write)
+    dal.js                    PostgreSQL runtime repositories
+    agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
+    chatHistoryRepository.js  Owner-scoped Frost conversations and messages
     _inspect.js               Schema inspection utility
 
   public/
@@ -971,6 +1235,10 @@ snfx-online/
     auth-redirect.html        Microsoft OAuth callback page
     admin/
       index.html              Admin panel SPA
+    apps/architecture/
+      architecture.js         Authenticated Grid views, source-labelled telemetry and component inspection
+      architecture.css        Grid universe, flat diagrams and responsive component HUD
+      universe.js             Constellation layout from the existing graph; orbit, pan, flight, search, history and reduced-motion navigation
     apps/tubeqr/
       index.html              TubeQR interface
       tubeqr.css              TubeQR styles
@@ -979,9 +1247,15 @@ snfx-online/
     css/
       style.css               Main site styles
       admin.css               Admin panel styles
+    ui/styles/
+      chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
+      navigation.css          Shared public/Admin navigation layout and controls
     images/                   Static images
     js/
       app.js                  Public site logic
+      agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
+      chat-history-state.js   Durable conversation resume and model-history reconstruction
+      embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
       scene.js                Three.js 3D scene
       frost/
@@ -995,6 +1269,14 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        chatModeBar.js        Accessible Chat / Agent segmented routing control
+        persona.js            Shared public-safe Frost writing and voice persona
+        agentWidgets.js       Per-agent snapshots and Grid component navigation
+        homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
+        visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
+        widgetContext.js      Chat-intent mapping for contextual widget reveal
+        widgetGrid.js         Inline spanning placement within independent widget columns
+        widgetLayoutStore.js  Account layout restore, serialized saves and local recovery
         VoiceController.js    Voice recording & playback
         WakeWordDetector.js   ONNX wake word inference
         wake-word-processor.js AudioWorklet processor
@@ -1009,8 +1291,10 @@ snfx-online/
       socialIcons.js          Contact icon SVGs, choices & derivation (shared with lib/)
       linkUrl.js              Link-scheme allow-list for stored & rendered hrefs
       postGallery.js          Post image allow-list & inline gallery normalisation
+      modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
+    configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -1031,6 +1315,9 @@ snfx-online/
     rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
   docs/
+    agent-fabric.md           Direct/Agent modes, APIs, persistence and operations
+    openclaw-gateway.md       Measured gateway protocol and agent integration
+    openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
     frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
     releases/
@@ -1048,9 +1335,28 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
+    admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
+    agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
+    shared-knowledge.js      Knowledge manifests, trust isolation and retrieval wiring
+    agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
+    agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
+    browser-client-wiring.js  Explicit browser dispatch, floating controls and mobile layout
+    browser-compose-isolation.js No host port, mounts or privileged integrations
+    browser-policy.js         Private-network blocking and action approval classes
+    browser-task-client.js    Worker authentication and per-user task ownership
+    chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
+    client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
+    frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
+    frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
+    frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
+    frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
+    home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
+    writing-assistant.js      Local-only model, security, editor wiring and draft behavior
+    unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above
     site-test.js              End-to-end site checks
+    site-rag.js               RAG permissions, prompt framing, compatibility, sync, citations
     docker-build-context.js   COPY sources survive .dockerignore
     redis-defaults.js         Redis defaults & compose topology
     compose-db-endpoint.js    No hardcoded DB endpoint in compose environment:
@@ -1058,7 +1364,10 @@ snfx-online/
     readme-layout.js          This structure tree matches the repo
     csp-external-origins.js   CSP permits every fetched external origin
     ws-origin.js              WebSocket origin allowlist
+    websocket-session-store.js  HTTP and WebSocket auth share one session store
+    social-ws-isolation.js    Canonical user targeting; no cross-account events
     social-auth-boundary.js   /social mount-level auth
+    social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards
     frost-synopsis.js         Synopsis generation
@@ -1069,10 +1378,24 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    home-assistant-openclaw.js HEARTH-only HA routing, receipts, ambiguity and verification contracts
+    openclaw-copilot-runtime.js
+                              Copilot harness routing, installer and contract checks
+    openclaw-local-voice.js   Local XTTS adapter output and failure contract
+    openclaw-barge-in.js      Sustained-speech interruption and microphone frame forwarding
+    openclaw-realtime.js      Browser relay framing, resampling and explicit failures
+    openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
+    openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback
+    runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
+    agent-fabric.js           Durable lifecycle, queue failure and adapter failure
+    agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring
     openclaw-talk-voice-pipeline.js
                              Gateway deltas reach sentence TTS before final, even when
                              SSE frames split, and terminal failures stay explicit
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
+    openclaw-agntdata-integration.js
+                             ENVOY optional social/Lead research, paid-credit bounds and rollback
+    openclaw-searxng-plugin.js Official package identity, SecretRef config and duplicate-route guard
     gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
                               clients: the settings->env translation is applied on the
                               STARTUP path, not only inside the admin save handler, and an
@@ -1091,6 +1414,9 @@ snfx-online/
                               no font stack is left without a requested family
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
+    curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
+    kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
+    kometa-separators.js      PNG decode/hash/path/backup and mount boundaries
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
     kometa-galaxy.js          Media Galaxy: per-collection names and events are
                               surfaced without changing the old count contract,
@@ -1140,8 +1466,10 @@ snfx-online/
                              convicted, and the engine reports how many declarations
                              it examined so a clean verdict cannot mean "read
                              nothing"
+    theme-surface-contrast.js Shared light surfaces, saved/auto theme authority,
+                             and must-fail contrast controls for public and Admin
     canonical-host.js         Apex redirects to the canonical www host
-    command-table-fit.js      Command Center tables fit; CSS reader is sound
+    command-table-fit.js      Frost board tables fit; CSS reader is sound
     compose-icon-label.js     Compose carries the icon and label metadata
     compose-stop-grace.js     Both services declare an explicit stop_grace_period
                              that outlasts the shutdown watchdog
@@ -1220,9 +1548,15 @@ snfx-online/
     frost-error-honesty.js    A refusal is never reported as an outage
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
+    frost-weather.js          Weather settings, forecast route, and command-centre widget
+    frost-clock.js            Timezone-aware live clock context and deterministic current-time answers
+    frost-chat-mode-bar.js    Chat / Agent routing bridge, keyboard behavior and responsive styling
+    mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
+    login-modal-accessibility.js Dialog semantics, focus trap, inert background and restoration
     frost-pulse-honesty.js    Stack Pulse renders measured vitals only; an idle queue and a dead feed never look the same
     frost-pulse-honesty.mutations.js  Breaks the pulse panel fifteen ways and requires the honesty suite to catch every one
-    architecture-status-honesty.js  Architecture dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position
+    status-indicators.js      Shared truthful status semantics, configuration distinction and reduced motion
+    architecture-status-honesty.js  Grid dots are live/down/unknown and never green by omission; Loki absence is never `down`; the MCP hub is identified by payload, not list position
     speech-evidence.js        Silence never becomes a user utterance; the gate is acoustic
     speech-evidence.mutations.js  Breaks the decoder-loop rule six ways and names the
                              checks that catch each one
@@ -1580,6 +1914,11 @@ snfx-online/
     frost-board-contract.js   What Scout may publish to POST /api/frost/boards and
                              what we promise to do with it; runs the real
                              normaliser and ingest loop lifted from server.js
+    frost-board-actions.js    Owner-scoped Scout/OpenClaw queue, exact Do it now
+                             authorization, stale-board refusal, receipt attribution,
+                             LinkedIn scheduler drafts and separate UI decisions
+    frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production
+                             prompt regressions stay deterministic across 58 scenarios
     public-surface-guard.js   Every anonymous /api response is scrubbed of private
                              addresses, over real HTTP; asserts no unauthenticated
                              route exits by a path the guard cannot see
@@ -1761,6 +2100,7 @@ snfx-online/
     linkedin-post-shape.js    Post shape, cover image intent, excerpt derivation
     linkedin-status.js        OAuth badge reflects the stored token, not config
     linkedin-token-expiry.js  Expired tokens refuse, never fake a refresh; schedule risk
+    metric-visuals.js         Shared chart, ring, and progress animation language
     microsoft-auth.js         Microsoft sign-in boundary
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely

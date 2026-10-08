@@ -1,0 +1,89 @@
+{
+  "plugins": {
+    "entries": {
+      "agntdata-linkedin": {
+        "enabled": true,
+        "config": {
+          "apiKey": "${AGNTDATA_API_KEY}"
+        }
+      },
+      "agntdata-instagram": {
+        "enabled": true,
+        "config": {
+          "apiKey": "${AGNTDATA_API_KEY}"
+        }
+      },
+      "agntdata-youtube": {
+        "enabled": true,
+        "config": {
+          "apiKey": "${AGNTDATA_API_KEY}"
+        }
+      },
+      "agntdata-reddit": {
+        "enabled": true,
+        "config": {
+          "apiKey": "${AGNTDATA_API_KEY}"
+        }
+      },
+      "snfx-agntdata-lead": {
+        "enabled": true,
+        "config": {
+          "apiKey": "${AGNTDATA_API_KEY}"
+        }
+      }
+    }
+  },
+  "agents": {
+    "entries": {
+      "envoy": {
+        "tools": {
+          "allow": [
+            "agntdata_linkedin_Get_Company_By_Domain",
+            "agntdata_linkedin_Get_Company_Details_by_ID",
+            "agntdata_linkedin_Get_Company_Details",
+            "agntdata_linkedin_Get_Company_s_Post",
+            "agntdata_linkedin_Get_Company_Employees_Count",
+            "agntdata_linkedin_Search_Companies",
+            "agntdata_linkedin_Get_Company_Jobs",
+            "agntdata_linkedin_Get_Company_Jobs_Count",
+            "agntdata_linkedin_Search_People",
+            "agntdata_linkedin_Get_Profile_Data",
+            "agntdata_linkedin_Get_Profile_Data_By_URL",
+            "agntdata_linkedin_Get_Profile_Top_Position",
+            "agntdata_linkedin_Get_Profile_Recent_Activity_Time",
+            "agntdata_linkedin_Get_Profile_s_Posts",
+            "agntdata_linkedin_Search_Jobs_V2",
+            "agntdata_linkedin_Get_Job_Details",
+            "agntdata_linkedin_Get_Hiring_Team",
+            "agntdata_linkedin_Search_Posts",
+            "agntdata_linkedin_Get_Post",
+            "agntdata_linkedin_Search_Post_by_Hashtag",
+            "agntdata_linkedin_Search_Locations",
+            "agntdata_linkedin_Health_Check",
+            "agntdata_lead_enrich_company",
+            "agntdata_lead_enrich_person",
+            "agntdata_instagram_Search_users_by_keyword",
+            "agntdata_instagram_Media_info_by_URL",
+            "agntdata_instagram_Media_list__V2__by_user_ID",
+            "agntdata_instagram_User_info__V2__by_username",
+            "agntdata_instagram_Media_by_hashtag",
+            "agntdata_youtube_Youtube_Channel_ID",
+            "agntdata_youtube_Channel_Details",
+            "agntdata_youtube_Channel_Videos",
+            "agntdata_youtube_Video_Details",
+            "agntdata_youtube_Video_Comments",
+            "agntdata_youtube_Video_Subtitles",
+            "agntdata_youtube_Youtube_Search",
+            "agntdata_reddit_Subreddit_Info",
+            "agntdata_reddit_Search_Posts",
+            "agntdata_reddit_Search_Subreddits",
+            "agntdata_reddit_Posts_By_Subreddit",
+            "agntdata_reddit_Post_Details",
+            "agntdata_reddit_Post_Comments_With_Sort",
+            "agntdata_reddit_Comments_By_Subreddit"
+          ]
+        }
+      }
+    }
+  }
+}

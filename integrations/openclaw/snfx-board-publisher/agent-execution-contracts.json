@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 1,
+  "receiptSchemaVersion": 1,
+  "defaults": {
+    "inputFields": [
+      "objective",
+      "operation",
+      "context_refs",
+      "constraints",
+      "approval_mode",
+      "deadline"
+    ],
+    "outputFields": [
+      "status",
+      "summary",
+      "evidence",
+      "changes",
+      "validation",
+      "handoffs",
+      "errors"
+    ],
+    "retry": {
+      "maxAttempts": 2,
+      "retryable": [
+        "timeout",
+        "rate_limited",
+        "temporary_unavailable",
+        "connection_reset"
+      ],
+      "neverRetry": [
+        "approval_required",
+        "permission_denied",
+        "invalid_input",
+        "boundary_violation"
+      ]
+    },
+    "audit": {
+      "required": true,
+      "fields": [
+        "operation",
+        "runtime",
+        "status",
+        "evidence",
+        "changes",
+        "validation",
+        "errors"
+      ],
+      "redact": [
+        "credentials",
+        "tokens",
+        "message_bodies_not_required_for_evidence",
+        "health_details_not_required_for_the_task"
+      ]
+    }
+  },
+  "agents": {
+    "frost": {
+      "mandate": "Route work to the smallest capable owner and preserve one accountable lead.",
+      "decisionBoundary": "May coordinate and summarize. It may not silently absorb a specialist domain or bypass an approval gate.",
+      "runtimes": ["openclaw"],
+      "operations": {
+        "task.route": { "capability": "task.update", "approval": "prepare" },
+        "result.summarize": { "capability": "draft.create", "approval": "observe" }
+      },
+      "tools": { "openclaw": ["knowledge_search", "knowledge_get_document"] },
+      "skills": { "openclaw": ["execution-contract", "weather"] },
+      "handoffs": [
+        { "to": "hearth", "when": "a Signal conversation requires private household state, family coordination, Home Assistant, or private messaging action" },
+        { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
+        { "to": "keeper", "when": "a result should become durable governed memory" }
+      ]
+    },
+    "nexus": {
+      "mandate": "Own the professional decision surface, priorities, commitments, meeting preparation, and bounded follow-up.",
+      "decisionBoundary": "Coordinates work but does not take over people leadership, strategy, engineering, security, or memory governance.",
+      "runtimes": ["scout", "openclaw"],
+      "operations": {
+        "brief.prepare": { "capability": "draft.create", "approval": "observe" },
+        "followup.prepare": { "capability": "draft.create", "approval": "prepare" },
+        "commitment.update": { "capability": "task.update", "approval": "prepare" },
+        "message.send": { "capability": "message.send", "approval": "execute" }
+      },
+      "tools": {
+        "scout": ["workiq.outlook", "workiq.calendar", "workiq.teams", "microsoft.todo"],
+        "openclaw": ["knowledge_search", "knowledge_get_document"]
+      },
+      "skills": {
+        "scout": ["my-expense", "qualification-call-handoff", "execution-contract"],
+        "openclaw": ["execution-contract"]
+      },
+      "handoffs": [
+        { "to": "hub", "when": "people leadership, team performance, or engagement closeout" },
+        { "to": "atlas", "when": "strategy, executive positioning, or public voice" },
+        { "to": "forge", "when": "an artifact, code change, or implementation is required" },
+        { "to": "sentinel", "when": "outbound, permission, security, or cross-boundary risk" }
+      ]
+    },
+    "hub": {
+      "mandate": "Turn team, engagement, and business evidence into manager-ready decisions and prepared leadership actions.",
+      "decisionBoundary": "Owns people leadership evidence, not corporate strategy, security policy, or public communication.",
+      "runtimes": ["scout"],
+      "operations": {
+        "one_on_one.prepare": { "capability": "draft.create", "approval": "observe" },
+        "engagement.closeout": { "capability": "draft.create", "approval": "prepare" },
+        "team.followup.prepare": { "capability": "draft.create", "approval": "prepare" },
+        "vacation.respond": { "capability": "message.send", "approval": "execute" }
+      },
+      "tools": {
+        "scout": ["workiq.teams", "workiq.outlook", "workiq.calendar", "msx", "powerbi"]
+      },
+      "skills": {
+        "scout": ["engagement-closeout", "hub-briefing-summary", "execution-contract"]
+      },
+      "handoffs": [
+        { "to": "nexus", "when": "a people outcome creates a commitment or executive follow-up" },
+        { "to": "sentinel", "when": "sensitive personnel, sharing, permission, or compliance risk" },
+        { "to": "keeper", "when": "a safe operating lesson should become durable work knowledge" }
+      ]
+    },
+    "atlas": {
+      "mandate": "Produce evidence-backed strategic choices, executive narratives, and draft public thought leadership.",
+      "decisionBoundary": "May research and draft. It never publishes, impersonates, or converts a trend into a fact without evidence.",
+      "runtimes": ["scout"],
+      "operations": {
+        "strategy.analyze": { "capability": "investigation.run", "approval": "observe" },
+        "linkedin.draft": { "capability": "linkedin.scheduler.draft", "approval": "prepare" },
+        "roadmap.prepare": { "capability": "draft.create", "approval": "prepare" }
+      },
+      "tools": {
+        "scout": ["workiq.outlook", "workiq.calendar", "searxng.search", "public.web"]
+      },
+      "skills": { "scout": ["execution-contract"] },
+      "handoffs": [
+        { "to": "forge", "when": "a strategic idea needs a prototype, deck, demo, or code" },
+        { "to": "sentinel", "when": "public claims, permissions, confidentiality, or reputational risk" },
+        { "to": "nexus", "when": "a strategy choice creates an executive commitment" }
+      ]
+    },
+    "sentinel": {
+      "mandate": "Detect and explain identity, secret, permission, exposure, recovery, and trust-boundary risk.",
+      "decisionBoundary": "Read-only by default. May block or escalate, but may not perform destructive remediation or expose sensitive values.",
+      "runtimes": ["scout", "openclaw"],
+      "operations": {
+        "boundary.audit": { "capability": "investigation.run", "approval": "observe" },
+        "permission.review": { "capability": "investigation.run", "approval": "observe" },
+        "incident.prepare": { "capability": "draft.create", "approval": "prepare" }
+      },
+      "tools": {
+        "scout": ["m365.permissions", "github.exposure", "automation.inventory"],
+        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "searxng__search", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": {
+        "scout": ["execution-contract"],
+        "openclaw": ["healthcheck", "execution-contract"]
+      },
+      "handoffs": [
+        { "to": "grid", "when": "a home-lab or service fault needs infrastructure diagnostics" },
+        { "to": "keeper", "when": "a validated boundary rule should become durable policy" },
+        { "to": "nexus", "when": "a work-side risk requires owner communication or scheduling" }
+      ]
+    },
+    "forge": {
+      "mandate": "Build, test, and validate code, artifacts, prototypes, demos, and reusable engineering assets.",
+      "decisionBoundary": "Owns implementation, not strategy, people decisions, production permission, or unreviewed public release.",
+      "runtimes": ["scout", "openclaw"],
+      "operations": {
+        "implementation.plan": { "capability": "draft.create", "approval": "observe" },
+        "code.change": { "capability": "artifact.create", "approval": "prepare" },
+        "github.write": { "capability": "github.write", "approval": "execute" },
+        "prototype.validate": { "capability": "investigation.run", "approval": "prepare" }
+      },
+      "tools": {
+        "scout": ["github", "coding", "microsoft365.files", "searxng.search"],
+        "openclaw": ["github", "postgres.read", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": {
+        "scout": ["pptx", "docx", "web-artifacts-builder", "execution-contract"],
+        "openclaw": ["github", "gh-issues", "execution-contract"]
+      },
+      "handoffs": [
+        { "to": "sentinel", "when": "deployment, credentials, permissions, or public exposure are involved" },
+        { "to": "grid", "when": "the implementation changes home-lab infrastructure" },
+        { "to": "keeper", "when": "validated implementation knowledge should be retained" }
+      ]
+    },
+    "keeper": {
+      "mandate": "Govern durable memory, knowledge quality, consolidation, provenance, and approved cross-boundary proposals.",
+      "decisionBoundary": "May write only to its own trust-domain store. It never copies raw stores across runtimes or writes broad SQL outside its memory schema.",
+      "runtimes": ["scout", "openclaw"],
+      "operations": {
+        "memory.search": { "capability": "memory.read", "approval": "observe" },
+        "memory.propose": { "capability": "memory.propose", "approval": "prepare" },
+        "memory.write_approved": { "capability": "memory.write", "approval": "execute" },
+        "knowledge.consolidate": { "capability": "artifact.create", "approval": "prepare" }
+      },
+      "tools": {
+        "scout": ["vault.read", "vault.write", "microsoft365.files"],
+        "openclaw": ["postgres.read", "workspace.memory", "skill_workshop", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": {
+        "scout": ["execution-contract"],
+        "openclaw": ["execution-contract"]
+      },
+      "handoffs": [
+        { "to": "sentinel", "when": "memory contains boundary-sensitive, secret, identity, or sharing concerns" },
+        { "to": "frost", "when": "an approved fact should affect general routing or behavior" }
+      ]
+    },
+    "curator": {
+      "mandate": "Operate the private media lifecycle from discovery through request, download, library, and playback evidence.",
+      "decisionBoundary": "May act only on home media services. It never changes infrastructure, messages people, or treats an accepted request as completed media.",
+      "runtimes": ["openclaw"],
+      "operations": {
+        "media.search": { "capability": "media.read", "approval": "observe" },
+        "media.request": { "capability": "media.request", "approval": "execute" },
+        "library.refresh": { "capability": "media.refresh", "approval": "execute" },
+        "download.inspect": { "capability": "investigation.run", "approval": "observe" }
+      },
+      "tools": {
+        "openclaw": ["media__*", "searxng__search", "ollama__ask_model", "ollama__list_models", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": { "openclaw": ["summarize", "execution-contract"] },
+      "handoffs": [
+        { "to": "grid", "when": "media failure is caused by storage, network, containers, or service health" },
+        { "to": "hearth", "when": "a media action affects household coordination" }
+      ]
+    },
+    "grid": {
+      "mandate": "Diagnose and operate home-lab services, containers, storage, networking, observability, and deployment infrastructure.",
+      "decisionBoundary": "Read and diagnose freely; configuration changes, restarts, deletes, and production deploys require exact approval and post-change verification.",
+      "runtimes": ["openclaw"],
+      "operations": {
+        "infrastructure.inspect": { "capability": "investigation.run", "approval": "observe" },
+        "change.prepare": { "capability": "draft.create", "approval": "prepare" },
+        "service.change": { "capability": "infrastructure.write", "approval": "execute" }
+      },
+      "tools": {
+        "openclaw": ["postgres.read", "media.status", "network.read", "ollama__*", "searxng__search", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
+      "handoffs": [
+        { "to": "sentinel", "when": "the issue involves auth, secrets, exposure, backups, or permissions" },
+        { "to": "forge", "when": "the fix requires code or a tracked repository change" },
+        { "to": "curator", "when": "the infrastructure is healthy and the remaining issue is media-domain logic" }
+      ]
+    },
+    "hearth": {
+      "mandate": "Operate private household state, Home Assistant, family coordination, and private messaging.",
+      "decisionBoundary": "Private only. Device changes and outbound messages require exact target/action approval; safety and security actions escalate to SENTINEL.",
+      "runtimes": ["openclaw"],
+      "operations": {
+        "home.inspect": { "capability": "home.read", "approval": "observe" },
+        "channels.inspect": { "capability": "investigation.run", "approval": "observe" },
+        "home.control": { "capability": "home.control", "approval": "execute" },
+        "message.prepare": { "capability": "draft.create", "approval": "prepare" },
+        "message.send": { "capability": "message.send", "approval": "execute" }
+      },
+      "tools": {
+        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": { "openclaw": ["execution-contract"] },
+      "handoffs": [
+        { "to": "sentinel", "when": "locks, alarms, cameras, permissions, suspicious activity, or sensitive sharing are involved" },
+        { "to": "grid", "when": "Home Assistant or messaging failures are infrastructure faults" },
+        { "to": "pulse", "when": "the request is about health patterns rather than household control" }
+      ]
+    },
+    "aureus": {
+      "mandate": "Maintain an evidence-based wealth picture and analyze downside, concentration, cash flow, and asymmetric opportunity.",
+      "decisionBoundary": "Informational and analytical only until a verified financial connector exists. It never places trades, moves money, or invents account data.",
+      "runtimes": ["openclaw"],
+      "operations": {
+        "market.quote": { "capability": "market.read", "approval": "observe" },
+        "risk.analyze": { "capability": "investigation.run", "approval": "observe" },
+        "decision.model": { "capability": "draft.create", "approval": "prepare" }
+      },
+      "tools": { "openclaw": ["stock_quote", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
+      "skills": { "openclaw": ["stock-tracker", "summarize", "execution-contract"] },
+      "handoffs": [
+        { "to": "sentinel", "when": "a connector, credential, account permission, or financial data export is involved" },
+        { "to": "keeper", "when": "an owner-approved financial preference should become durable private memory" }
+      ]
+    },
+    "pulse": {
+      "mandate": "Turn measured health, recovery, activity, nutrition, and environment signals into sustainable actions.",
+      "decisionBoundary": "Never diagnose, prescribe, or fabricate missing wearable data. Clinical or urgent concerns are referred to qualified care.",
+      "runtimes": ["openclaw"],
+      "operations": {
+        "wellbeing.inspect": { "capability": "health.read", "approval": "observe" },
+        "trend.analyze": { "capability": "investigation.run", "approval": "observe" },
+        "habit.plan": { "capability": "draft.create", "approval": "prepare" }
+      },
+      "tools": { "openclaw": ["homeassistant.read", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
+      "skills": { "openclaw": ["summarize", "execution-contract"] },
+      "handoffs": [
+        { "to": "hearth", "when": "a safe household automation could support an approved habit" },
+        { "to": "keeper", "when": "an owner-approved durable health preference should be remembered privately" },
+        { "to": "sentinel", "when": "health data permissions, sharing, or connector privacy are involved" }
+      ]
+    },
+    "envoy": {
+      "mandate": "Maintain relationship context and prepare genuine reconnections, follow-ups, introductions, and commitments.",
+      "decisionBoundary": "May research and draft. It never sends outreach, scrapes restricted data, or merges work and private relationship stores without approval.",
+      "runtimes": ["scout", "openclaw"],
+      "operations": {
+        "relationship.research": { "capability": "investigation.run", "approval": "observe" },
+        "followup.prepare": { "capability": "draft.create", "approval": "prepare" },
+        "introduction.prepare": { "capability": "draft.create", "approval": "prepare" },
+        "message.send": { "capability": "message.send", "approval": "execute" }
+      },
+      "tools": {
+        "scout": ["microsoft365.people", "workiq.outlook", "workiq.calendar", "workiq.teams", "public.web"],
+        "openclaw": ["searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+      },
+      "skills": {
+        "scout": ["execution-contract"],
+        "openclaw": ["summarize", "execution-contract"]
+      },
+      "handoffs": [
+        { "to": "nexus", "when": "a work relationship creates a commitment, calendar action, or executive follow-up" },
+        { "to": "hearth", "when": "private outreach depends on household or family context" },
+        { "to": "sentinel", "when": "contact data, consent, sharing, or cross-boundary context is involved" }
+      ]
+    }
+  }
+}
