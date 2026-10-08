@@ -1,6 +1,8 @@
 ---
 name: homeassistant-authoritative
 description: Resolve, execute, and verify Home Assistant requests through the native dedicated MCP connection.
+compatibility: Requires the native Home Assistant MCP connection and canonical HEARTH execution contract.
+metadata: {"owner":"SNFX","version":"1.0.0","canonical_agents":["hearth"],"trust_domains":["private"],"risk_level":"high","allowed_tools":["homeassistant__*"],"allowed_capabilities":["home.read","home.control"],"approval_mode":"canonical-contract","capability_approvals":{"home.read":"observe","home.control":"execute"},"input_schema_version":1,"receipt_schema_version":1,"timeout_ms":120000,"retry_policy":{"max_attempts":2,"retryable":["timeout","rate_limited","temporary_unavailable","connection_reset"],"never_retry":["approval_required","permission_denied","invalid_input","boundary_violation"]},"provenance_requirements":{"required":true,"fields":["skill_path","content_sha256","canonical_contract_schema_version","entity_id","observed_property","observed_value"]},"independent_verification":{"required":true,"method":"Re-read every target after execution and compare the exact requested property with the approved effect."}}
 ---
 
 # Authoritative Home Assistant execution

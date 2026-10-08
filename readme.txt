@@ -1132,6 +1132,8 @@ snfx-online/
     frostSynopsis.js          Conversation synopsis generation
     agentBoardContext.js      Deterministic current-board grounding for explicit agent status questions
     agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
+    skillGovernance.js        Fail-closed metadata validation for tracked OpenClaw skills
+    keeperKnowledgeWorkflow.js Fixed default-off KEEPER proposal schema, provenance and task handoff
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities

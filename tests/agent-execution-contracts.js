@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const {
   boardActionPermission,
   contractFor,
@@ -10,6 +12,11 @@ const {
   parseExecutionResult,
   publicContract,
 } = require('../lib/agentExecutionContracts');
+const {
+  TRACKED_SKILLS,
+  validateSkillGovernance,
+  validateTrackedSkills,
+} = require('../lib/skillGovernance');
 
 let passed = 0;
 function check(name, fn) {
@@ -158,6 +165,30 @@ check('public contracts omit tool internals while exposing decisions and handoff
   assert.strictEqual(value.mandate.includes('durable memory'), true);
   assert.strictEqual(value.operations.some((item) => item.id === 'memory.write_approved'), true);
   assert.strictEqual(Object.prototype.hasOwnProperty.call(value, 'tools'), false);
+});
+
+check('every tracked OpenClaw skill has strict canonical governance metadata', () => {
+  const validated = validateTrackedSkills(path.join(__dirname, '..'));
+  assert.deepStrictEqual(validated.map((skill) => skill.path), TRACKED_SKILLS);
+  assert.strictEqual(validated.find((skill) => skill.name === 'stock-tracker')
+    .metadata.capability_approvals['market.read'], 'observe');
+  assert.strictEqual(validated.find((skill) => skill.name === 'homeassistant-authoritative')
+    .metadata.capability_approvals['home.control'], 'execute');
+});
+
+check('skill governance fails closed on missing, unknown, and contradictory metadata', () => {
+  const source = fs.readFileSync(path.join(
+    __dirname, '..', 'integrations', 'openclaw', 'skills', 'stock-tracker', 'SKILL.md'
+  ), 'utf8');
+  const missing = source.replace(/,"independent_verification":\{[^}]+\}/, '');
+  assert.notStrictEqual(missing, source);
+  assert.throws(() => validateSkillGovernance(missing, 'stock-tracker'), /independent_verification/);
+  const unknown = source.replace('"risk_level":"low"', '"risk_level":"low","mystery":true');
+  assert.notStrictEqual(unknown, source);
+  assert.throws(() => validateSkillGovernance(unknown, 'stock-tracker'), /unknown field/);
+  const contradictory = source.replace('"market.read":"observe"', '"market.read":"execute"');
+  assert.notStrictEqual(contradictory, source);
+  assert.throws(() => validateSkillGovernance(contradictory, 'stock-tracker'), /contradicts/);
 });
 
 console.log(`\n${passed} execution contract checks passed`);

@@ -87,6 +87,18 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async getTaskByCorrelation(owner, correlationId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('t')}
+         FROM frost_agent_tasks t
+         WHERE t.owner = $1 AND t.correlation_id = $2
+         ORDER BY t.created_at ASC
+         LIMIT 1`,
+        [owner, correlationId]
+      );
+      return rows[0] || null;
+    },
+
     async listTasks(owner, filters = {}) {
       const params = [owner];
       let where = 't.owner = $1';
