@@ -62,22 +62,25 @@ ok(routeStart > 0 && routeStart < chatRouteStart,
   'the MCP-aware route classifier is registered before chat');
 const routeSource = source.slice(routeStart, chatRouteStart);
 ok(/listMcpToolsCached\(resolveMcpServers\(int\)/.test(routeSource)
-    && /classifyMcpTurn\(provider, model, text, int, catalogue/.test(routeSource),
+    && /classifyMcpTurn\(\s*provider,\s*model,\s*text,\s*int,\s*catalogue,/.test(routeSource),
   'Agent-mode routing is based on the live MCP catalogue');
 ok(/choose the mutation tool rather than a prerequisite search tool/.test(source),
   'state-changing requests are classified by their final MCP effect');
 ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
   'area requests are classified for one bulk MCP mutation');
-ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source),
+ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source)
+    && /if \(homeAssistantOpenclawCutoverEnabled\)[^]*?classifyHomeAssistantTurn\(/.test(routeSource),
   'Home Assistant classification uses a non-executing synthetic route tool');
-ok(/if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
+ok(/if \(homeAssistantOpenclawCutoverEnabled\)[^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
   'Home Assistant routing is decided before the aggregate MCP catalogue is required');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/if \(hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
+ok(/if \(homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
   'Home Assistant profiles are executed only by OpenClaw HEARTH');
+ok(/allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/.test(chatRoute),
+  'the legacy direct MCP catalogue is restored when the HEARTH cutover is off');
 ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
     && /Home Assistant result could not be verified/.test(chatRoute),
   'HEARTH results require a valid structured verification receipt');

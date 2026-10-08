@@ -5,8 +5,8 @@ import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPres
 import './widgetCoordinator.js?v=30';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=67';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=11';
+import { VoiceController } from './VoiceController.js?v=68';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=12';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -4287,6 +4287,9 @@ async function setupVoice() {
 
     tryBrowserTask: (text) => window._frostTryBrowserTask ? window._frostTryBrowserTask(text) : null,
     tryAgentTask: (text) => window._frostTryAgentTask ? window._frostTryAgentTask(text) : null,
+    resolveTurnRoute: (text) => window._frostResolveTurnRoute
+      ? window._frostResolveTurnRoute(text)
+      : Promise.resolve(null),
     tryWidgetTask: (text) => {
       const result = window.SNFXHandleWidgetCommand ? window.SNFXHandleWidgetCommand(text) : null;
       if (!result) return null;

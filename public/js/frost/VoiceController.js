@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=11';
+import { VOICE_CONFIG } from './config.js?v=12';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=7';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=8';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
 
@@ -438,6 +438,7 @@ export class VoiceController {
     this.tryBrowserTask = callbacks.tryBrowserTask || (() => null);
     this.tryAgentTask = callbacks.tryAgentTask || (() => null);
     this.tryWidgetTask = callbacks.tryWidgetTask || (() => null);
+    this.resolveTurnRoute = callbacks.resolveTurnRoute || (() => Promise.resolve(null));
     this.onRequestPath = callbacks.onRequestPath || (() => {});
     // Provisional text while the user is still speaking. Distinct from
     // onTranscript because it is NOT a user turn: it is revised repeatedly,
@@ -2595,6 +2596,9 @@ export class VoiceController {
         return;
       }
       const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;
+      const routedTurn = typeof this.resolveTurnRoute === 'function'
+        ? await this.resolveTurnRoute(userText)
+        : null;
       const shouldSearch = route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'
@@ -2614,6 +2618,12 @@ export class VoiceController {
       const explicitProvider = typeof window !== 'undefined'
         ? explicitVoiceChatProvider(window)
         : '';
+      const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
+        ? routedTurn.capabilityProfiles
+        : null;
+      const requestProvider = routedTurn && routedTurn.provider
+        ? routedTurn.provider
+        : explicitProvider;
 
       const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
         method: 'POST',
@@ -2625,8 +2635,9 @@ export class VoiceController {
           // Keep the voice surface as the fallback when no live picker route
           // is available, while an explicit picker provider wins immediately.
           surface: 'voice',
-          ...(explicitProvider ? { provider: explicitProvider } : {}),
-          mcp: this.isMcpEnabled() === true,
+          ...(requestProvider ? { provider: requestProvider } : {}),
+          mcp: !!routedTurn || this.isMcpEnabled() === true,
+          ...(routedProfiles ? { capabilityProfiles: routedProfiles } : {}),
           webSearch: typeof window !== 'undefined'
             && (window.SNFXFrostSearchEnabled === true
               || (typeof window.SNFXShouldUseWebSearch === 'function'
