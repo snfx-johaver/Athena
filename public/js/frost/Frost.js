@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=17';
-import './widgetCoordinator.js?v=11';
+import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=18';
+import './widgetCoordinator.js?v=12';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1715,6 +1715,7 @@ async function setupVoice() {
     let agentTasksCoordinatorEnabled = false;
     let curatorGalaxyCoordinatorEnabled = false;
     let infrastructureCoordinatorEnabled = false;
+    let serviceCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1735,7 +1736,8 @@ async function setupVoice() {
           && (!routingFlowCoordinatorEnabled || widgetId !== 'routing-flow')
           && (!agentTasksCoordinatorEnabled || widgetId !== 'agent-tasks')
           && (!curatorGalaxyCoordinatorEnabled || widgetId !== 'curator-galaxy')
-          && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure'));
+          && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure')
+          && (!serviceCoordinatorEnabled || widgetId !== 'service'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2228,6 +2230,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentService(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'service',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2428,6 +2442,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (serviceCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('service')) {
+        const remainingIds = command.ids.filter(id => id !== 'service');
+        if (servicePresentationIntent(text)) {
+          const result = presentService('explicit_service_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Agent Services.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Agent Services is disabled by the site configuration.'
+              : 'Agent Services is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2514,6 +2546,9 @@ async function setupVoice() {
       const infrastructureIntent = infrastructureCoordinatorEnabled
         && infrastructurePresentationIntent(event.detail?.text);
       if (infrastructureIntent) presentInfrastructure('infrastructure_status_request');
+      const serviceIntent = serviceCoordinatorEnabled
+        && servicePresentationIntent(event.detail?.text);
+      if (serviceIntent) presentService('service_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2526,7 +2561,8 @@ async function setupVoice() {
             && (!routingFlowCoordinatorEnabled || id !== 'routing-flow')
             && (!agentTasksCoordinatorEnabled || id !== 'agent-tasks')
             && (!curatorGalaxyCoordinatorEnabled || id !== 'curator-galaxy')
-            && (!infrastructureCoordinatorEnabled || id !== 'infrastructure'))
+            && (!infrastructureCoordinatorEnabled || id !== 'infrastructure')
+            && (!serviceCoordinatorEnabled || id !== 'service'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2859,6 +2895,7 @@ async function setupVoice() {
             ...(data.presentation?.agentTasksEnabled === true ? ['agent-tasks'] : []),
             ...(data.presentation?.curatorGalaxyEnabled === true ? ['curator-galaxy'] : []),
             ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
+            ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2877,6 +2914,7 @@ async function setupVoice() {
         agentTasksCoordinatorEnabled = data.presentation?.agentTasksEnabled === true;
         curatorGalaxyCoordinatorEnabled = data.presentation?.curatorGalaxyEnabled === true;
         infrastructureCoordinatorEnabled = data.presentation?.infrastructureEnabled === true;
+        serviceCoordinatorEnabled = data.presentation?.serviceEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

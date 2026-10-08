@@ -333,6 +333,27 @@ check('Infrastructure presentation recognizes status without intercepting host m
     'Configure Unraid',
   ]) assert.equal(module.exports.infrastructurePresentationIntent(text), false, text);
 });
+check('Agent Services presentation recognizes status without intercepting service mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show agent services',
+    'Open service status',
+    'What is the OpenClaw status?',
+    'Inspect Hermes status',
+  ]) assert.equal(module.exports.servicePresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open service status.',
+    'The example says "show OpenClaw status".',
+    'Restart OpenClaw',
+    'Disable Hermes',
+    'Configure agent services',
+  ]) assert.equal(module.exports.servicePresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -456,6 +477,14 @@ check('Infrastructure coordinator presents measured status behind its own flag',
   assert.match(frost, /infrastructurePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentInfrastructure\('infrastructure_status_request'\)/);
   assert.match(frost, /infrastructureCoordinatorEnabled = data\.presentation\?\.infrastructureEnabled === true/);
+});
+check('Agent Services coordinator presents status without changing service lifecycle', () => {
+  assert.match(server, /process\.env\.FROST_SERVICE_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.serviceEnabled === true \? \['service'\] : \[\]/);
+  assert.match(frost, /servicePresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentService\('service_status_request'\)/);
+  assert.match(frost, /serviceCoordinatorEnabled = data\.presentation\?\.serviceEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

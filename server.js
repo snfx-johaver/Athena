@@ -171,6 +171,7 @@ const {
   resolveAgentTasksEnabled: resolveAgentTasksCoordinatorEnabled,
   resolveCuratorGalaxyEnabled: resolveCuratorGalaxyCoordinatorEnabled,
   resolveInfrastructureEnabled: resolveInfrastructureCoordinatorEnabled,
+  resolveServiceEnabled: resolveServiceCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2085,6 +2086,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       infrastructureEnabled: resolveInfrastructureCoordinatorEnabled(
         process.env.FROST_INFRASTRUCTURE_COORDINATOR_ENABLED
+      ),
+      serviceEnabled: resolveServiceCoordinatorEnabled(
+        process.env.FROST_SERVICE_COORDINATOR_ENABLED
       ),
     },
     settings: {
