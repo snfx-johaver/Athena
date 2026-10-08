@@ -167,6 +167,22 @@ export function systemSecurityPresentationIntent(text) {
       && /\b(?:status|state|check|inspect|is|are|what)\b/i.test(input));
 }
 
+export function routingFlowPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:system\\s+routing|routing\\s+map|system\\s+architecture|architecture\\s+map|architectuur)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|current|check|inspect)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

@@ -249,6 +249,27 @@ check('System Security presentation recognizes read-only status without intercep
     'Explain home security systems',
   ]) assert.equal(module.exports.systemSecurityPresentationIntent(text), false, text);
 });
+check('System Routing presentation recognizes bounded map requests', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show the system routing map',
+    'Open the system architecture widget',
+    'Display the architecture map',
+    'Inspect current system routing',
+  ]) assert.equal(module.exports.routingFlowPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open the routing map.',
+    'The example says "show system architecture".',
+    'Explain system architecture',
+    'Design a routing map',
+    'Architecture is important.',
+  ]) assert.equal(module.exports.routingFlowPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -335,6 +356,14 @@ check('System Security coordinator presents the existing read-only widget behind
     frost.indexOf('function revealContextWidgets(ids)')
   );
   assert.doesNotMatch(presenter, /fetch\(|\/api\/|homeAssistant|browser/);
+});
+check('System Routing coordinator presents the existing map behind its own flag', () => {
+  assert.match(server, /process\.env\.FROST_ROUTING_FLOW_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.routingFlowEnabled === true \? \['routing-flow'\] : \[\]/);
+  assert.match(frost, /routingFlowPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentRoutingFlow\('routing_flow_status_request'\)/);
+  assert.match(frost, /routingFlowCoordinatorEnabled = data\.presentation\?\.routingFlowEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

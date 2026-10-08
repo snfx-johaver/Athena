@@ -21,6 +21,7 @@ const {
   BROWSER_TASKS_FLAG_ENV,
   AI_REQUEST_FLOW_FLAG_ENV,
   SYSTEM_SECURITY_FLAG_ENV,
+  ROUTING_FLOW_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -28,6 +29,7 @@ const {
   DEFAULT_BROWSER_TASKS_ENABLED,
   DEFAULT_AI_REQUEST_FLOW_ENABLED,
   DEFAULT_SYSTEM_SECURITY_ENABLED,
+  DEFAULT_ROUTING_FLOW_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -35,6 +37,7 @@ const {
   resolveBrowserTasksEnabled,
   resolveAiRequestFlowEnabled,
   resolveSystemSecurityEnabled,
+  resolveRoutingFlowEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -155,6 +158,15 @@ check('System Security coordinator activation is an independent default-off serv
   assert.strictEqual(resolveSystemSecurityEnabled('true'), true);
   assert.strictEqual(resolveSystemSecurityEnabled('false', 'true'), false);
   assert.match(server, /systemSecurityEnabled:\s*resolveSystemSecurityCoordinatorEnabled\(\s*process\.env\.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED/);
+});
+
+check('System Routing coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(ROUTING_FLOW_FLAG_ENV, 'FROST_ROUTING_FLOW_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_ROUTING_FLOW_ENABLED, false);
+  assert.strictEqual(resolveRoutingFlowEnabled(undefined), false);
+  assert.strictEqual(resolveRoutingFlowEnabled('true'), true);
+  assert.strictEqual(resolveRoutingFlowEnabled('false', 'true'), false);
+  assert.match(server, /routingFlowEnabled:\s*resolveRoutingFlowCoordinatorEnabled\(\s*process\.env\.FROST_ROUTING_FLOW_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {
