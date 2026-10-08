@@ -37,6 +37,7 @@ async function main() {
   const fetches = [];
   const reconnecting = [];
   const terminal = [];
+  const events = [];
   let endCalls = 0;
   const task = { id: '05114493-ae15-4b0a-9d88-14211ab1d32a', title: 'Recover me' };
   const states = [
@@ -61,6 +62,7 @@ async function main() {
     },
     cancelSchedule() {},
     onProgress() {},
+    onEvent(type, data) { events.push([type, data.id]); },
     onReconnecting(latest) { reconnecting.push(latest); },
     onTerminal(latest) {
       terminal.push(latest);
@@ -69,6 +71,14 @@ async function main() {
   }).start();
 
   const source = FakeEventSource.instances[0];
+  source.emit('task.approval_requested', { id: 'event-approval' });
+  source.emit('task.artifact_created', { id: 'event-artifact' });
+  source.emit('task.handoff_received', { id: 'event-handoff' });
+  assert.deepStrictEqual(events, [
+    ['task.approval_requested', 'event-approval'],
+    ['task.artifact_created', 'event-artifact'],
+    ['task.handoff_received', 'event-handoff'],
+  ]);
   source.onerror();
   await flush();
   assert.strictEqual(fetches.length, 1, 'SSE failure must immediately reconcile through authenticated GET');
@@ -108,7 +118,7 @@ async function main() {
   assert.strictEqual(immediateTerminal[0].error_code, 'runtime_failed',
     'terminal SSE must still render the authoritative GET payload');
 
-  console.log('Agent task recovery: 12 checks passed');
+  console.log('Agent task recovery: 13 checks passed');
 }
 
 main().catch((error) => {

@@ -102,6 +102,18 @@ export function mountFrostRequestFlowWidget(host, signal) {
   };
 
   window.addEventListener('frost:request-path', render, { signal });
+  window.addEventListener('frost:lifecycle', event => {
+    const lifecycle = event?.detail;
+    const current = window.SNFXLastRequestPath;
+    if (!lifecycle || lifecycle.projection?.requestFlow !== true || !current) return;
+    if (lifecycle.correlation?.requestId !== current.id) return;
+    render({
+      detail: {
+        ...current,
+        status: lifecycle.state,
+      },
+    });
+  }, { signal });
   if (window.SNFXLastRequestPath) render({ detail: window.SNFXLastRequestPath });
   return { destroy() { root.remove(); } };
 }

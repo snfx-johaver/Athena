@@ -25,6 +25,20 @@
   const SECTION_METRICS_FLAG_ENV = 'FROST_SECTION_METRICS_COORDINATOR_ENABLED';
   const GITHUB_FLAG_ENV = 'FROST_GITHUB_COORDINATOR_ENABLED';
   const AGENT_NEXUS_FLAG_ENV = 'FROST_AGENT_NEXUS_COORDINATOR_ENABLED';
+  const AGENT_HUB_FLAG_ENV = 'FROST_AGENT_HUB_COORDINATOR_ENABLED';
+  const AGENT_ATLAS_FLAG_ENV = 'FROST_AGENT_ATLAS_COORDINATOR_ENABLED';
+  const AGENT_SENTINEL_FLAG_ENV = 'FROST_AGENT_SENTINEL_COORDINATOR_ENABLED';
+  const AGENT_FORGE_FLAG_ENV = 'FROST_AGENT_FORGE_COORDINATOR_ENABLED';
+  const AGENT_KEEPER_FLAG_ENV = 'FROST_AGENT_KEEPER_COORDINATOR_ENABLED';
+  const AGENT_CURATOR_FLAG_ENV = 'FROST_AGENT_CURATOR_COORDINATOR_ENABLED';
+  const AGENT_GRID_FLAG_ENV = 'FROST_AGENT_GRID_COORDINATOR_ENABLED';
+  const AGENT_HEARTH_FLAG_ENV = 'FROST_AGENT_HEARTH_COORDINATOR_ENABLED';
+  const AGENT_AUREUS_FLAG_ENV = 'FROST_AGENT_AUREUS_COORDINATOR_ENABLED';
+  const AGENT_PULSE_FLAG_ENV = 'FROST_AGENT_PULSE_COORDINATOR_ENABLED';
+  const AGENT_ENVOY_FLAG_ENV = 'FROST_AGENT_ENVOY_COORDINATOR_ENABLED';
+  const OPENCLAW_LIFECYCLE_FLAG_ENV = 'FROST_OPENCLAW_LIFECYCLE_PROJECTION_ENABLED';
+  const BROWSER_LIFECYCLE_FLAG_ENV = 'FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED';
+  const HOME_ASSISTANT_LIFECYCLE_FLAG_ENV = 'FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -43,6 +57,20 @@
   const DEFAULT_SECTION_METRICS_ENABLED = false;
   const DEFAULT_GITHUB_ENABLED = false;
   const DEFAULT_AGENT_NEXUS_ENABLED = false;
+  const DEFAULT_AGENT_HUB_ENABLED = false;
+  const DEFAULT_AGENT_ATLAS_ENABLED = false;
+  const DEFAULT_AGENT_SENTINEL_ENABLED = false;
+  const DEFAULT_AGENT_FORGE_ENABLED = false;
+  const DEFAULT_AGENT_KEEPER_ENABLED = false;
+  const DEFAULT_AGENT_CURATOR_ENABLED = false;
+  const DEFAULT_AGENT_GRID_ENABLED = false;
+  const DEFAULT_AGENT_HEARTH_ENABLED = false;
+  const DEFAULT_AGENT_AUREUS_ENABLED = false;
+  const DEFAULT_AGENT_PULSE_ENABLED = false;
+  const DEFAULT_AGENT_ENVOY_ENABLED = false;
+  const DEFAULT_OPENCLAW_LIFECYCLE_ENABLED = false;
+  const DEFAULT_BROWSER_LIFECYCLE_ENABLED = false;
+  const DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -210,6 +238,116 @@
     return DEFAULT_AGENT_NEXUS_ENABLED;
   }
 
+  function resolveAgentHubEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_HUB_ENABLED;
+  }
+
+  function resolveAgentAtlasEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_ATLAS_ENABLED;
+  }
+  function resolveAgentSentinelEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_SENTINEL_ENABLED;
+  }
+
+  function resolveAgentForgeEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_FORGE_ENABLED;
+  }
+
+  function resolveAgentKeeperEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_KEEPER_ENABLED;
+  }
+
+  function resolveAgentCuratorEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_CURATOR_ENABLED;
+  }
+
+  function resolveAgentGridEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_GRID_ENABLED;
+  }
+
+  function resolveAgentHearthEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_HEARTH_ENABLED;
+  }
+
+  function resolveAgentAureusEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_AUREUS_ENABLED;
+  }
+
+  function resolveAgentPulseEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_PULSE_ENABLED;
+  }
+
+  function resolveAgentEnvoyEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_ENVOY_ENABLED;
+  }
+
+  function resolveOpenclawLifecycleEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_OPENCLAW_LIFECYCLE_ENABLED;
+  }
+
+  function resolveBrowserLifecycleEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_BROWSER_LIFECYCLE_ENABLED;
+  }
+
+  function resolveHomeAssistantLifecycleEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED;
+  }
   function failure(code, message) {
     return { ok: false, error: { code, message } };
   }
@@ -387,6 +525,20 @@
     SECTION_METRICS_FLAG_ENV,
     GITHUB_FLAG_ENV,
     AGENT_NEXUS_FLAG_ENV,
+    AGENT_HUB_FLAG_ENV,
+    AGENT_ATLAS_FLAG_ENV,
+    AGENT_SENTINEL_FLAG_ENV,
+    AGENT_FORGE_FLAG_ENV,
+    AGENT_KEEPER_FLAG_ENV,
+    AGENT_CURATOR_FLAG_ENV,
+    AGENT_GRID_FLAG_ENV,
+    AGENT_HEARTH_FLAG_ENV,
+    AGENT_AUREUS_FLAG_ENV,
+    AGENT_PULSE_FLAG_ENV,
+    AGENT_ENVOY_FLAG_ENV,
+    OPENCLAW_LIFECYCLE_FLAG_ENV,
+    BROWSER_LIFECYCLE_FLAG_ENV,
+    HOME_ASSISTANT_LIFECYCLE_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -405,6 +557,20 @@
     DEFAULT_SECTION_METRICS_ENABLED,
     DEFAULT_GITHUB_ENABLED,
     DEFAULT_AGENT_NEXUS_ENABLED,
+    DEFAULT_AGENT_HUB_ENABLED,
+    DEFAULT_AGENT_ATLAS_ENABLED,
+    DEFAULT_AGENT_SENTINEL_ENABLED,
+    DEFAULT_AGENT_FORGE_ENABLED,
+    DEFAULT_AGENT_KEEPER_ENABLED,
+    DEFAULT_AGENT_CURATOR_ENABLED,
+    DEFAULT_AGENT_GRID_ENABLED,
+    DEFAULT_AGENT_HEARTH_ENABLED,
+    DEFAULT_AGENT_AUREUS_ENABLED,
+    DEFAULT_AGENT_PULSE_ENABLED,
+    DEFAULT_AGENT_ENVOY_ENABLED,
+    DEFAULT_OPENCLAW_LIFECYCLE_ENABLED,
+    DEFAULT_BROWSER_LIFECYCLE_ENABLED,
+    DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -425,6 +591,20 @@
     resolveSectionMetricsEnabled,
     resolveGithubEnabled,
     resolveAgentNexusEnabled,
+    resolveAgentHubEnabled,
+    resolveAgentAtlasEnabled,
+    resolveAgentSentinelEnabled,
+    resolveAgentForgeEnabled,
+    resolveAgentKeeperEnabled,
+    resolveAgentCuratorEnabled,
+    resolveAgentGridEnabled,
+    resolveAgentHearthEnabled,
+    resolveAgentAureusEnabled,
+    resolveAgentPulseEnabled,
+    resolveAgentEnvoyEnabled,
+    resolveOpenclawLifecycleEnabled,
+    resolveBrowserLifecycleEnabled,
+    resolveHomeAssistantLifecycleEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

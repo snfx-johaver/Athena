@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
-import { createVisualWidgets } from './visualWidgets.js?v=5';
+import { createVisualWidgets } from './visualWidgets.js?v=6';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=24';
-import './widgetCoordinator.js?v=18';
+import './widgetCoordinator.js?v=30';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1125,6 +1125,20 @@ async function setupVoice() {
 
     window.addEventListener('frost:activity', function(ev) {
       addActivity(ev && ev.detail);
+    });
+    window.addEventListener('frost:lifecycle', function(ev) {
+      const lifecycle = ev && ev.detail;
+      if (!lifecycle || lifecycle.type !== 'frost.lifecycle' || lifecycle.version !== 1) return;
+      if (lifecycle.projection?.activity === true) {
+        addActivity({
+          kind: lifecycle.source,
+          label: lifecycle.summary,
+          detail: lifecycle.entity?.kind?.replace(/-/g, ' '),
+          ms: lifecycle.durationMs,
+          ok: !['failed', 'cancelled', 'interrupted', 'rejected'].includes(lifecycle.state),
+        });
+      }
+      if (lifecycle.projection?.refreshAgentTasks === true) void refreshAgentTasks();
     });
 
     const agentTasksPanel = document.createElement('section');
@@ -3118,6 +3132,13 @@ async function setupVoice() {
             authorizedWidgetIds: enabledWidgetIds,
           },
         });
+        window.dispatchEvent(new CustomEvent('frost:lifecycle-config', {
+          detail: {
+            agentFabric: data.lifecycleProjection?.agentFabricEnabled === true,
+            browserWorker: data.lifecycleProjection?.browserWorkerEnabled === true,
+            homeAssistant: data.lifecycleProjection?.homeAssistantEnabled === true,
+          },
+        }));
         clockCoordinatorEnabled = data.presentation?.clockEnabled === true;
         weatherCoordinatorEnabled = data.presentation?.weatherEnabled === true;
         homeAssistantCoordinatorEnabled = data.presentation?.homeAssistantEnabled === true;
