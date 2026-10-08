@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { clockPresentationIntent, contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand, weatherPresentationIntent } from './widgetContext.js?v=9';
-import './widgetCoordinator.js?v=3';
+import { clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, weatherPresentationIntent } from './widgetContext.js?v=10';
+import './widgetCoordinator.js?v=4';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1707,6 +1707,7 @@ async function setupVoice() {
     let enabledWidgetIds = new Set();
     let clockCoordinatorEnabled = false;
     let weatherCoordinatorEnabled = false;
+    let homeAssistantCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1719,7 +1720,8 @@ async function setupVoice() {
       if (command && !['open', 'expand'].includes(command.action)) return;
       const ids = (command ? command.ids : contextualWidgetIds(text))
         .filter(widgetId => (!clockCoordinatorEnabled || widgetId !== 'clock')
-          && (!weatherCoordinatorEnabled || widgetId !== 'weather'));
+          && (!weatherCoordinatorEnabled || widgetId !== 'weather')
+          && (!homeAssistantCoordinatorEnabled || widgetId !== 'home-assistant'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2116,6 +2118,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentHomeAssistant(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'home-assistant',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2165,6 +2179,24 @@ async function setupVoice() {
             const message = result.error?.code === 'disabled_widget'
               ? 'Weather is disabled by the site configuration.'
               : 'Weather is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (homeAssistantCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('home-assistant')) {
+        const remainingIds = command.ids.filter(id => id !== 'home-assistant');
+        if (homeAssistantPresentationIntent(text)) {
+          const result = presentHomeAssistant('explicit_home_assistant_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Home Assistant.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Home Assistant is disabled by the site configuration.'
+              : 'Home Assistant is unavailable.';
             return { handled: true, message };
           }
         } else if (!remainingIds.length) {
@@ -2234,11 +2266,15 @@ async function setupVoice() {
       if (clockIntent) presentClock('current_time_requested');
       const weatherIntent = weatherCoordinatorEnabled && weatherPresentationIntent(event.detail?.text);
       if (weatherIntent) presentWeather('current_weather_requested');
+      const homeAssistantIntent = homeAssistantCoordinatorEnabled
+        && homeAssistantPresentationIntent(event.detail?.text);
+      if (homeAssistantIntent) presentHomeAssistant('home_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
           .filter(id => (!clockCoordinatorEnabled || id !== 'clock')
-            && (!weatherCoordinatorEnabled || id !== 'weather'))
+            && (!weatherCoordinatorEnabled || id !== 'weather')
+            && (!homeAssistantCoordinatorEnabled || id !== 'home-assistant'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2559,6 +2595,7 @@ async function setupVoice() {
           activeWidgetIds: new Set([
             ...(data.presentation?.clockEnabled === true ? ['clock'] : []),
             ...(data.presentation?.weatherEnabled === true ? ['weather'] : []),
+            ...(data.presentation?.homeAssistantEnabled === true ? ['home-assistant'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2569,6 +2606,7 @@ async function setupVoice() {
         });
         clockCoordinatorEnabled = data.presentation?.clockEnabled === true;
         weatherCoordinatorEnabled = data.presentation?.weatherEnabled === true;
+        homeAssistantCoordinatorEnabled = data.presentation?.homeAssistantEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

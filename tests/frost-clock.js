@@ -157,6 +157,26 @@ check('Weather coordinator intent handles local requests but rejects negation qu
     'Weather systems are complex.',
   ]) assert.equal(module.exports.weatherPresentationIntent(text), false, text);
 });
+check('Home Assistant presentation recognizes bounded home requests and rejects negation and quotation', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show Home Assistant',
+    'What is the thermostat state?',
+    'Turn on the kitchen lights',
+    'Dim the smart home lights',
+  ]) assert.equal(module.exports.homeAssistantPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open Home Assistant.',
+    "Don't turn on the lights.",
+    'The example says "turn on the lights".',
+    'Explain how thermostats work.',
+  ]) assert.equal(module.exports.homeAssistantPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -189,6 +209,14 @@ check('Weather coordinator reuses transient presentation and stays independently
   assert.match(frost, /weatherPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentWeather\('current_weather_requested'\)/);
   assert.match(frost, /weatherCoordinatorEnabled = data\.presentation\?\.weatherEnabled === true/);
+});
+check('Home Assistant coordinator only presents the existing widget behind its own flag', () => {
+  assert.match(server, /process\.env\.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.homeAssistantEnabled === true \? \['home-assistant'\] : \[\]/);
+  assert.match(frost, /homeAssistantPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentHomeAssistant\('home_request'\)/);
+  assert.match(frost, /homeAssistantCoordinatorEnabled = data\.presentation\?\.homeAssistantEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

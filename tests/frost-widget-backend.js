@@ -17,12 +17,15 @@ const {
   FLAG_ENV,
   CLOCK_FLAG_ENV,
   WEATHER_FLAG_ENV,
+  HOME_ASSISTANT_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
+  DEFAULT_HOME_ASSISTANT_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
+  resolveHomeAssistantEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -107,6 +110,15 @@ check('Weather coordinator activation is an independent default-off server flag'
   assert.strictEqual(resolveWeatherEnabled('true'), true);
   assert.strictEqual(resolveWeatherEnabled('false', 'true'), false);
   assert.match(server, /weatherEnabled:\s*resolveWeatherCoordinatorEnabled\(\s*process\.env\.FROST_WEATHER_COORDINATOR_ENABLED/);
+});
+
+check('Home Assistant coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(HOME_ASSISTANT_FLAG_ENV, 'FROST_HOME_ASSISTANT_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_HOME_ASSISTANT_ENABLED, false);
+  assert.strictEqual(resolveHomeAssistantEnabled(undefined), false);
+  assert.strictEqual(resolveHomeAssistantEnabled('true'), true);
+  assert.strictEqual(resolveHomeAssistantEnabled('false', 'true'), false);
+  assert.match(server, /homeAssistantEnabled:\s*resolveHomeAssistantCoordinatorEnabled\(\s*process\.env\.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

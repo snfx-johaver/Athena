@@ -88,10 +88,27 @@ export function weatherPresentationIntent(text) {
   if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:like|outside|today))?|how(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:outside|today))?|what(?:'s| is)\s+(?:the\s+)?forecast|what(?:'s| is)\s+(?:the\s+)?temperature\s+outside|hoe\s+is\s+het\s+weer|wat\s+is\s+de\s+weersverwachting)\s*[?.!]*$/i.test(input)) {
     return true;
   }
+
   return new RegExp(
     `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${weatherTarget}\\b`,
     'i'
   ).test(input);
+}
+
+export function homeAssistantPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:home\\s+assistant|home\\s+automation|smart\\s+home|lights?|lamps?|thermostat|heating|climate|lampen|verlichting)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|turn|switch|set|change|adjust|control)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|turn|switch|set|change|adjust|control|dim|brighten|is|are|what)\b/i.test(input);
 }
 
 export function isExplicitWidgetRequest(text) {
