@@ -33,6 +33,7 @@
   const AGENT_CURATOR_FLAG_ENV = 'FROST_AGENT_CURATOR_COORDINATOR_ENABLED';
   const AGENT_GRID_FLAG_ENV = 'FROST_AGENT_GRID_COORDINATOR_ENABLED';
   const AGENT_HEARTH_FLAG_ENV = 'FROST_AGENT_HEARTH_COORDINATOR_ENABLED';
+  const AGENT_AUREUS_FLAG_ENV = 'FROST_AGENT_AUREUS_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -59,6 +60,7 @@
   const DEFAULT_AGENT_CURATOR_ENABLED = false;
   const DEFAULT_AGENT_GRID_ENABLED = false;
   const DEFAULT_AGENT_HEARTH_ENABLED = false;
+  const DEFAULT_AGENT_AUREUS_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -289,6 +291,14 @@
     return DEFAULT_AGENT_HEARTH_ENABLED;
   }
 
+  function resolveAgentAureusEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_AUREUS_ENABLED;
+  }
+
   function failure(code, message) {
     return { ok: false, error: { code, message } };
   }
@@ -474,6 +484,7 @@
     AGENT_CURATOR_FLAG_ENV,
     AGENT_GRID_FLAG_ENV,
     AGENT_HEARTH_FLAG_ENV,
+    AGENT_AUREUS_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -500,6 +511,7 @@
     DEFAULT_AGENT_CURATOR_ENABLED,
     DEFAULT_AGENT_GRID_ENABLED,
     DEFAULT_AGENT_HEARTH_ENABLED,
+    DEFAULT_AGENT_AUREUS_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -528,6 +540,7 @@
     resolveAgentCuratorEnabled,
     resolveAgentGridEnabled,
     resolveAgentHearthEnabled,
+    resolveAgentAureusEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

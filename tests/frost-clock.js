@@ -725,6 +725,14 @@ check('Hearth Agent coordinator presents status without lifecycle authority', ()
   assert.match(frost, /presentAgentHearth\('agent_hearth_status_request'\)/);
   assert.match(frost, /agentHearthCoordinatorEnabled = data\.presentation\?\.agentHearthEnabled === true/);
 });
+check('Aureus Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_AUREUS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentAureusEnabled === true \? \['agent-aureus'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'aureus'\)/);
+  assert.match(frost, /presentAgentAureus\('agent_aureus_status_request'\)/);
+  assert.match(frost, /agentAureusCoordinatorEnabled = data\.presentation\?\.agentAureusEnabled === true/);
+});
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);
