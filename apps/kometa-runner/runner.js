@@ -6,11 +6,15 @@ const fs = require('fs');
 const path = require('path');
 
 const STATE_DIR = process.env.KOMETA_JOB_DIR || '/state';
-const CONTAINER = process.env.KOMETA_CONTAINER || 'media-kometa-schedule';
+const CONTAINER = process.env.KOMETA_CONTAINER || 'kometa';
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 const LOG_TRUNCATED = '\n=== Runner log limit reached; further output discarded ===\n';
 if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(CONTAINER)) {
   throw new Error('KOMETA_CONTAINER must be a Docker container name, not a command');
+}
+const LIBRARIES = process.env.KOMETA_LIBRARIES || 'HN-Movies';
+if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,127}$/.test(LIBRARIES)) {
+  throw new Error('KOMETA_LIBRARIES must be a Plex library name, not a flag or command');
 }
 const TIMEOUT_MS = Math.min(
   6 * 60 * 60 * 1000,
@@ -20,14 +24,14 @@ const COMMANDS = Object.freeze({
   collections: [
     'exec', CONTAINER, 'python3', 'kometa.py',
     '--config', '/config/config.yml',
-    '--run-libraries', 'Movies',
+    '--run-libraries', LIBRARIES,
     '--ignore-schedules',
     '--collections-only',
   ],
   overlays: [
     'exec', CONTAINER, 'python3', 'kometa.py',
     '--config', '/config/config.yml',
-    '--run-libraries', 'Movies',
+    '--run-libraries', LIBRARIES,
     '--ignore-schedules',
     '--overlays-only',
   ],

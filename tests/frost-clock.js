@@ -661,6 +661,94 @@ check('Nexus Agent coordinator presents status without lifecycle authority', () 
   assert.match(frost, /presentAgentNexus\('agent_nexus_status_request'\)/);
   assert.match(frost, /agentNexusCoordinatorEnabled = data\.presentation\?\.agentNexusEnabled === true/);
 });
+check('Hub Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_HUB_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentHubEnabled === true \? \['agent-hub'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'hub'\)/);
+  assert.match(frost, /presentAgentHub\('agent_hub_status_request'\)/);
+  assert.match(frost, /agentHubCoordinatorEnabled = data\.presentation\?\.agentHubEnabled === true/);
+});
+check('Atlas Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_ATLAS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentAtlasEnabled === true \? \['agent-atlas'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'atlas'\)/);
+  assert.match(frost, /presentAgentAtlas\('agent_atlas_status_request'\)/);
+  assert.match(frost, /agentAtlasCoordinatorEnabled = data\.presentation\?\.agentAtlasEnabled === true/);
+});
+check('Sentinel Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_SENTINEL_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentSentinelEnabled === true \? \['agent-sentinel'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'sentinel'\)/);
+  assert.match(frost, /presentAgentSentinel\('agent_sentinel_status_request'\)/);
+  assert.match(frost, /agentSentinelCoordinatorEnabled = data\.presentation\?\.agentSentinelEnabled === true/);
+});
+check('Forge Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_FORGE_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentForgeEnabled === true \? \['agent-forge'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'forge'\)/);
+  assert.match(frost, /presentAgentForge\('agent_forge_status_request'\)/);
+  assert.match(frost, /agentForgeCoordinatorEnabled = data\.presentation\?\.agentForgeEnabled === true/);
+});
+check('Keeper Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_KEEPER_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentKeeperEnabled === true \? \['agent-keeper'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'keeper'\)/);
+  assert.match(frost, /presentAgentKeeper\('agent_keeper_status_request'\)/);
+  assert.match(frost, /agentKeeperCoordinatorEnabled = data\.presentation\?\.agentKeeperEnabled === true/);
+});
+check('Curator Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_CURATOR_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentCuratorEnabled === true \? \['agent-curator'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'curator'\)/);
+  assert.match(frost, /presentAgentCurator\('agent_curator_status_request'\)/);
+  assert.match(frost, /agentCuratorCoordinatorEnabled = data\.presentation\?\.agentCuratorEnabled === true/);
+});
+check('Grid Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_GRID_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentGridEnabled === true \? \['agent-grid'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'grid'\)/);
+  assert.match(frost, /presentAgentGrid\('agent_grid_status_request'\)/);
+  assert.match(frost, /agentGridCoordinatorEnabled = data\.presentation\?\.agentGridEnabled === true/);
+});
+check('Hearth Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_HEARTH_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentHearthEnabled === true \? \['agent-hearth'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'hearth'\)/);
+  assert.match(frost, /presentAgentHearth\('agent_hearth_status_request'\)/);
+  assert.match(frost, /agentHearthCoordinatorEnabled = data\.presentation\?\.agentHearthEnabled === true/);
+});
+check('Aureus Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_AUREUS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentAureusEnabled === true \? \['agent-aureus'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'aureus'\)/);
+  assert.match(frost, /presentAgentAureus\('agent_aureus_status_request'\)/);
+  assert.match(frost, /agentAureusCoordinatorEnabled = data\.presentation\?\.agentAureusEnabled === true/);
+});
+check('Pulse Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_PULSE_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentPulseEnabled === true \? \['agent-pulse'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'pulse'\)/);
+  assert.match(frost, /presentAgentPulse\('agent_pulse_status_request'\)/);
+  assert.match(frost, /agentPulseCoordinatorEnabled = data\.presentation\?\.agentPulseEnabled === true/);
+});
+check('Envoy Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_ENVOY_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentEnvoyEnabled === true \? \['agent-envoy'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'envoy'\)/);
+  assert.match(frost, /presentAgentEnvoy\('agent_envoy_status_request'\)/);
+  assert.match(frost, /agentEnvoyCoordinatorEnabled = data\.presentation\?\.agentEnvoyEnabled === true/);
+});
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);

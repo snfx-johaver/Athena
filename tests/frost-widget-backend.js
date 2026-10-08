@@ -32,6 +32,17 @@ const {
   SECTION_METRICS_FLAG_ENV,
   GITHUB_FLAG_ENV,
   AGENT_NEXUS_FLAG_ENV,
+  AGENT_HUB_FLAG_ENV,
+  AGENT_ATLAS_FLAG_ENV,
+  AGENT_SENTINEL_FLAG_ENV,
+  AGENT_FORGE_FLAG_ENV,
+  AGENT_KEEPER_FLAG_ENV,
+  AGENT_CURATOR_FLAG_ENV,
+  AGENT_GRID_FLAG_ENV,
+  AGENT_HEARTH_FLAG_ENV,
+  AGENT_AUREUS_FLAG_ENV,
+  AGENT_PULSE_FLAG_ENV,
+  AGENT_ENVOY_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -50,6 +61,17 @@ const {
   DEFAULT_SECTION_METRICS_ENABLED,
   DEFAULT_GITHUB_ENABLED,
   DEFAULT_AGENT_NEXUS_ENABLED,
+  DEFAULT_AGENT_HUB_ENABLED,
+  DEFAULT_AGENT_ATLAS_ENABLED,
+  DEFAULT_AGENT_SENTINEL_ENABLED,
+  DEFAULT_AGENT_FORGE_ENABLED,
+  DEFAULT_AGENT_KEEPER_ENABLED,
+  DEFAULT_AGENT_CURATOR_ENABLED,
+  DEFAULT_AGENT_GRID_ENABLED,
+  DEFAULT_AGENT_HEARTH_ENABLED,
+  DEFAULT_AGENT_AUREUS_ENABLED,
+  DEFAULT_AGENT_PULSE_ENABLED,
+  DEFAULT_AGENT_ENVOY_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -68,6 +90,17 @@ const {
   resolveSectionMetricsEnabled,
   resolveGithubEnabled,
   resolveAgentNexusEnabled,
+  resolveAgentHubEnabled,
+  resolveAgentAtlasEnabled,
+  resolveAgentSentinelEnabled,
+  resolveAgentForgeEnabled,
+  resolveAgentKeeperEnabled,
+  resolveAgentCuratorEnabled,
+  resolveAgentGridEnabled,
+  resolveAgentHearthEnabled,
+  resolveAgentAureusEnabled,
+  resolveAgentPulseEnabled,
+  resolveAgentEnvoyEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -279,6 +312,102 @@ check('Nexus Agent coordinator activation is an independent default-off server f
   assert.strictEqual(resolveAgentNexusEnabled('true'), true);
   assert.strictEqual(resolveAgentNexusEnabled('false', 'true'), false);
   assert.match(server, /agentNexusEnabled:\s*resolveAgentNexusCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_NEXUS_COORDINATOR_ENABLED/);
+});
+check('Hub Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_HUB_FLAG_ENV, 'FROST_AGENT_HUB_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_HUB_ENABLED, false);
+  assert.strictEqual(resolveAgentHubEnabled(undefined), false);
+  assert.strictEqual(resolveAgentHubEnabled('true'), true);
+  assert.strictEqual(resolveAgentHubEnabled('false', 'true'), false);
+  assert.match(server, /agentHubEnabled:\s*resolveAgentHubCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_HUB_COORDINATOR_ENABLED/);
+});
+check('Atlas Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_ATLAS_FLAG_ENV, 'FROST_AGENT_ATLAS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_ATLAS_ENABLED, false);
+  assert.strictEqual(resolveAgentAtlasEnabled(undefined), false);
+  assert.strictEqual(resolveAgentAtlasEnabled('true'), true);
+  assert.strictEqual(resolveAgentAtlasEnabled('false', 'true'), false);
+  assert.match(server, /agentAtlasEnabled:\s*resolveAgentAtlasCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_ATLAS_COORDINATOR_ENABLED/);
+});
+check('Sentinel Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_SENTINEL_FLAG_ENV, 'FROST_AGENT_SENTINEL_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_SENTINEL_ENABLED, false);
+  assert.strictEqual(resolveAgentSentinelEnabled(undefined), false);
+  assert.strictEqual(resolveAgentSentinelEnabled('true'), true);
+  assert.strictEqual(resolveAgentSentinelEnabled('false', 'true'), false);
+  assert.match(server, /agentSentinelEnabled:\s*resolveAgentSentinelCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_SENTINEL_COORDINATOR_ENABLED/);
+});
+
+check('Forge Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_FORGE_FLAG_ENV, 'FROST_AGENT_FORGE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_FORGE_ENABLED, false);
+  assert.strictEqual(resolveAgentForgeEnabled(undefined), false);
+  assert.strictEqual(resolveAgentForgeEnabled('true'), true);
+  assert.strictEqual(resolveAgentForgeEnabled('false', 'true'), false);
+  assert.match(server, /agentForgeEnabled:\s*resolveAgentForgeCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_FORGE_COORDINATOR_ENABLED/);
+});
+
+check('Keeper Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_KEEPER_FLAG_ENV, 'FROST_AGENT_KEEPER_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_KEEPER_ENABLED, false);
+  assert.strictEqual(resolveAgentKeeperEnabled(undefined), false);
+  assert.strictEqual(resolveAgentKeeperEnabled('true'), true);
+  assert.strictEqual(resolveAgentKeeperEnabled('false', 'true'), false);
+  assert.match(server, /agentKeeperEnabled:\s*resolveAgentKeeperCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_KEEPER_COORDINATOR_ENABLED/);
+});
+
+check('Curator Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_CURATOR_FLAG_ENV, 'FROST_AGENT_CURATOR_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_CURATOR_ENABLED, false);
+  assert.strictEqual(resolveAgentCuratorEnabled(undefined), false);
+  assert.strictEqual(resolveAgentCuratorEnabled('true'), true);
+  assert.strictEqual(resolveAgentCuratorEnabled('false', 'true'), false);
+  assert.match(server, /agentCuratorEnabled:\s*resolveAgentCuratorCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_CURATOR_COORDINATOR_ENABLED/);
+});
+
+check('Grid Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_GRID_FLAG_ENV, 'FROST_AGENT_GRID_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_GRID_ENABLED, false);
+  assert.strictEqual(resolveAgentGridEnabled(undefined), false);
+  assert.strictEqual(resolveAgentGridEnabled('true'), true);
+  assert.strictEqual(resolveAgentGridEnabled('false', 'true'), false);
+  assert.match(server, /agentGridEnabled:\s*resolveAgentGridCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_GRID_COORDINATOR_ENABLED/);
+});
+
+check('Hearth Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_HEARTH_FLAG_ENV, 'FROST_AGENT_HEARTH_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_HEARTH_ENABLED, false);
+  assert.strictEqual(resolveAgentHearthEnabled(undefined), false);
+  assert.strictEqual(resolveAgentHearthEnabled('true'), true);
+  assert.strictEqual(resolveAgentHearthEnabled('false', 'true'), false);
+  assert.match(server, /agentHearthEnabled:\s*resolveAgentHearthCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_HEARTH_COORDINATOR_ENABLED/);
+});
+
+check('Aureus Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_AUREUS_FLAG_ENV, 'FROST_AGENT_AUREUS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_AUREUS_ENABLED, false);
+  assert.strictEqual(resolveAgentAureusEnabled(undefined), false);
+  assert.strictEqual(resolveAgentAureusEnabled('true'), true);
+  assert.strictEqual(resolveAgentAureusEnabled('false', 'true'), false);
+  assert.match(server, /agentAureusEnabled:\s*resolveAgentAureusCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_AUREUS_COORDINATOR_ENABLED/);
+});
+
+check('Pulse Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_PULSE_FLAG_ENV, 'FROST_AGENT_PULSE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_PULSE_ENABLED, false);
+  assert.strictEqual(resolveAgentPulseEnabled(undefined), false);
+  assert.strictEqual(resolveAgentPulseEnabled('true'), true);
+  assert.strictEqual(resolveAgentPulseEnabled('false', 'true'), false);
+  assert.match(server, /agentPulseEnabled:\s*resolveAgentPulseCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_PULSE_COORDINATOR_ENABLED/);
+});
+
+check('Envoy Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_ENVOY_FLAG_ENV, 'FROST_AGENT_ENVOY_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_ENVOY_ENABLED, false);
+  assert.strictEqual(resolveAgentEnvoyEnabled(undefined), false);
+  assert.strictEqual(resolveAgentEnvoyEnabled('true'), true);
+  assert.strictEqual(resolveAgentEnvoyEnabled('false', 'true'), false);
+  assert.match(server, /agentEnvoyEnabled:\s*resolveAgentEnvoyCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_ENVOY_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

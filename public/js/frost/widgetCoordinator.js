@@ -348,6 +348,7 @@
     }
     return DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED;
   }
+
   function failure(code, message) {
     return { ok: false, error: { code, message } };
   }

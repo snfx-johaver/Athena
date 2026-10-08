@@ -174,6 +174,9 @@ services:
       - KOMETA_WORKIT_DIR=/app/kometa/workit
       - KOMETA_CONFIG_FILE=/app/kometa/config.yml
       - KOMETA_SEPARATOR_DIR=/app/kometa/separator-posters
+      # The shared job-queue directory, again a mount TARGET from the volumes:
+      # block above rather than a host path. The web process writes fixed-kind
+      # job records here; the kometa-runner sidecar below consumes them.
       - KOMETA_JOB_DIR=/app/data/kometa-runner
 
     depends_on:
@@ -347,7 +350,8 @@ services:
     restart: unless-stopped
     environment:
       - KOMETA_JOB_DIR=/state
-      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-media-kometa-schedule}
+      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-kometa}
+      - KOMETA_LIBRARIES=${KOMETA_LIBRARIES:-HN-Movies}
       - KOMETA_JOB_TIMEOUT_MS=${KOMETA_JOB_TIMEOUT_MS:-21600000}
     volumes:
       - kometa-runner-state:/state

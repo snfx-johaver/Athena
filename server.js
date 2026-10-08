@@ -2156,6 +2156,50 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       agentNexusEnabled: resolveAgentNexusCoordinatorEnabled(
         process.env.FROST_AGENT_NEXUS_COORDINATOR_ENABLED
       ),
+      agentHubEnabled: resolveAgentHubCoordinatorEnabled(
+        process.env.FROST_AGENT_HUB_COORDINATOR_ENABLED
+      ),
+      agentAtlasEnabled: resolveAgentAtlasCoordinatorEnabled(
+        process.env.FROST_AGENT_ATLAS_COORDINATOR_ENABLED
+      ),
+      agentSentinelEnabled: resolveAgentSentinelCoordinatorEnabled(
+        process.env.FROST_AGENT_SENTINEL_COORDINATOR_ENABLED
+      ),
+      agentForgeEnabled: resolveAgentForgeCoordinatorEnabled(
+        process.env.FROST_AGENT_FORGE_COORDINATOR_ENABLED
+      ),
+      agentKeeperEnabled: resolveAgentKeeperCoordinatorEnabled(
+        process.env.FROST_AGENT_KEEPER_COORDINATOR_ENABLED
+      ),
+      agentCuratorEnabled: resolveAgentCuratorCoordinatorEnabled(
+        process.env.FROST_AGENT_CURATOR_COORDINATOR_ENABLED
+      ),
+      agentGridEnabled: resolveAgentGridCoordinatorEnabled(
+        process.env.FROST_AGENT_GRID_COORDINATOR_ENABLED
+      ),
+      agentHearthEnabled: resolveAgentHearthCoordinatorEnabled(
+        process.env.FROST_AGENT_HEARTH_COORDINATOR_ENABLED
+      ),
+      agentAureusEnabled: resolveAgentAureusCoordinatorEnabled(
+        process.env.FROST_AGENT_AUREUS_COORDINATOR_ENABLED
+      ),
+      agentPulseEnabled: resolveAgentPulseCoordinatorEnabled(
+        process.env.FROST_AGENT_PULSE_COORDINATOR_ENABLED
+      ),
+      agentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled(
+        process.env.FROST_AGENT_ENVOY_COORDINATOR_ENABLED
+      ),
+    },
+    lifecycleProjection: {
+      agentFabricEnabled: resolveOpenclawLifecycleEnabled(
+        process.env.FROST_OPENCLAW_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      browserWorkerEnabled: resolveBrowserLifecycleEnabled(
+        process.env.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      homeAssistantEnabled: resolveHomeAssistantLifecycleEnabled(
+        process.env.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED
+      ),
     },
     lifecycleProjection: {
       agentFabricEnabled: resolveOpenclawLifecycleEnabled(
