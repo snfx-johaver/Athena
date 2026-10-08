@@ -177,6 +177,32 @@ check('Home Assistant presentation recognizes bounded home requests and rejects 
     'Explain how thermostats work.',
   ]) assert.equal(module.exports.homeAssistantPresentationIntent(text), false, text);
 });
+check('Browser Tasks presentation recognizes status requests without stealing browser execution', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show Browser Tasks',
+    'Open the browser tasks widget',
+    'What browser tasks are running?',
+    'Check browser automation status',
+    'Show the browser run history',
+  ]) assert.equal(module.exports.browserTasksPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open Browser Tasks.',
+    'The example says "show browser tasks".',
+    'Start the browser task',
+    'Open google.com',
+    'Please visit https://example.com',
+    '/browse example.com',
+    'Click the first browser result',
+    'Explain browser automation',
+    'What is browser automation?',
+  ]) assert.equal(module.exports.browserTasksPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -217,6 +243,19 @@ check('Home Assistant coordinator only presents the existing widget behind its o
   assert.match(frost, /homeAssistantPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentHomeAssistant\('home_request'\)/);
   assert.match(frost, /homeAssistantCoordinatorEnabled = data\.presentation\?\.homeAssistantEnabled === true/);
+});
+check('Browser Tasks coordinator only presents status behind its own flag', () => {
+  assert.match(server, /process\.env\.FROST_BROWSER_TASKS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.browserTasksEnabled === true \? \['browser-tasks'\] : \[\]/);
+  assert.match(frost, /browserTasksPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentBrowserTasks\('browser_tasks_status_request'\)/);
+  assert.match(frost, /browserTasksCoordinatorEnabled = data\.presentation\?\.browserTasksEnabled === true/);
+  const presenter = frost.slice(
+    frost.indexOf('function presentBrowserTasks(reason)'),
+    frost.indexOf('function revealContextWidgets(ids)')
+  );
+  assert.doesNotMatch(presenter, /fetch\(|browser-task-launch|\/api\/frost\/browser\/tasks/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

@@ -18,14 +18,17 @@ const {
   CLOCK_FLAG_ENV,
   WEATHER_FLAG_ENV,
   HOME_ASSISTANT_FLAG_ENV,
+  BROWSER_TASKS_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
   DEFAULT_HOME_ASSISTANT_ENABLED,
+  DEFAULT_BROWSER_TASKS_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
   resolveHomeAssistantEnabled,
+  resolveBrowserTasksEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -119,6 +122,15 @@ check('Home Assistant coordinator activation is an independent default-off serve
   assert.strictEqual(resolveHomeAssistantEnabled('true'), true);
   assert.strictEqual(resolveHomeAssistantEnabled('false', 'true'), false);
   assert.match(server, /homeAssistantEnabled:\s*resolveHomeAssistantCoordinatorEnabled\(\s*process\.env\.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED/);
+});
+
+check('Browser Tasks coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(BROWSER_TASKS_FLAG_ENV, 'FROST_BROWSER_TASKS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_BROWSER_TASKS_ENABLED, false);
+  assert.strictEqual(resolveBrowserTasksEnabled(undefined), false);
+  assert.strictEqual(resolveBrowserTasksEnabled('true'), true);
+  assert.strictEqual(resolveBrowserTasksEnabled('false', 'true'), false);
+  assert.match(server, /browserTasksEnabled:\s*resolveBrowserTasksCoordinatorEnabled\(\s*process\.env\.FROST_BROWSER_TASKS_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

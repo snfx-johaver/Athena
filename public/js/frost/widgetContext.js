@@ -111,6 +111,25 @@ export function homeAssistantPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|state|turn|switch|set|change|adjust|control|dim|brighten|is|are|what)\b/i.test(input);
 }
 
+export function browserTasksPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:browser\\s+tasks?|browser\\s+automation|browser\\s+runs?|web\\s+automation)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:https?:\/\/|www\.|\/browse\b|visit|navigate\s+to|go\s+to|search\s+(?:for|the\s+web)|click|accept|submit|fill)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|running|active|progress|history|check|inspect)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
