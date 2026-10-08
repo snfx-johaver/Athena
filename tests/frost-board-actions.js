@@ -342,6 +342,16 @@ check('UI does not claim completion before a runtime receipt', () => {
   assert.doesNotMatch(clientSource, /status:\s*['"]completed['"]/);
 });
 
+check('board action refresh preserves the reader position and unfinished comments', () => {
+  assert.match(clientSource, /function frostCapturePanelState\(panel\)/);
+  assert.match(clientSource, /scrollTop: panel\.scrollTop/);
+  assert.match(clientSource, /comments\.set\(input\.dataset\.fccActionComment, input\.value\)/);
+  assert.match(clientSource, /active\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(clientSource, /panel\.scrollTop = snapshot\.scrollTop/);
+  assert.match(clientSource,
+    /frostSetTab\(frostState\.activeTab, frostState\.activeBoard, frostState\.activeView,\s*\{ preservePanelState: true \}\)/);
+});
+
 check('MUST-FAIL CONTROL: removing CSRF protection is detected', () => {
   const mutant = serverSource.replace(
     "app.post('/api/frost/actions', requireAuth, verifyCsrf,",
