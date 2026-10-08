@@ -1364,7 +1364,25 @@
                 <div class="form-group">
                   <label for="widget-home-assistant-url">Home Assistant URL</label>
                   <input type="url" id="widget-home-assistant-url" class="input" maxlength="500" autocomplete="off" placeholder="https://home.example.com/…" />
-                  <p class="block-desc">Used only by the “Open Home Assistant” button. Live metrics continue to use the existing MCP Hub connection.</p>
+                  <p class="block-desc">Used only by the “Open Home Assistant” button.</p>
+                </div>
+                <div class="form-group">
+                  <label for="widget-home-assistant-mcp-url">Home Assistant MCP endpoint</label>
+                  <input type="password" id="widget-home-assistant-mcp-url" class="input" maxlength="500" autocomplete="new-password" placeholder="Not configured" />
+                  <p class="block-desc">Dedicated streamable-HTTP endpoint used only for bounded read-only widget snapshots. The saved URL is encrypted server-side and never returned to the browser.</p>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="widget-home-assistant-mcp-url-clear" />
+                    Remove the stored Home Assistant MCP endpoint
+                  </label>
+                </div>
+                <div class="form-group">
+                  <label for="widget-home-assistant-mcp-token">Home Assistant MCP token</label>
+                  <input type="password" id="widget-home-assistant-mcp-token" class="input" maxlength="4096" autocomplete="new-password" placeholder="Not configured" />
+                  <p class="block-desc">Optional bearer credential for the dedicated MCP endpoint. It is encrypted server-side and never returned to the browser.</p>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="widget-home-assistant-mcp-token-clear" />
+                    Remove the stored Home Assistant MCP token
+                  </label>
                 </div>
               </div>
             </template>
@@ -1744,7 +1762,7 @@
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
-  <script src="/js/admin.js?v=88"></script>
+  <script src="/js/admin.js?v=89"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

@@ -168,6 +168,44 @@ async function main() {
     assert.equal(errors.length, 0);
     assert.deepEqual(badge(snapshot, 'light.all_lights').values, [{ text: 'on' }]);
   });
+  await check('direct MCP uses one read-only bulk state call with the bearer token', async () => {
+    const directCalls = [];
+    const direct = await loadHomeAssistantSnapshot({
+      servers: [{ enabled: true, url: 'https://ha-mcp.example.test/private' }],
+      homeUrl: options.url,
+      mcpToken: 'fixture-token',
+      listTools: async (servers, callOptions) => {
+        assert.equal(callOptions.bearerToken, 'fixture-token');
+        return {
+          ok: true,
+          routes: { ha_get_state: servers[0] },
+        };
+      },
+      callTool: async (route, name, args, callOptions) => {
+        directCalls.push({ route, name, args, callOptions });
+        return {
+          ok: true,
+          text: JSON.stringify({
+            data: {
+              success: true,
+              count: args.entity_id.length,
+              states: Object.fromEntries(args.entity_id.map(id => [id, states.get(id)])),
+            },
+          }),
+        };
+      },
+      onError: message => errors.push(message),
+    });
+    assert.equal(direct.connected, true);
+    assert.equal(directCalls.length, 1);
+    assert.equal(directCalls[0].name, 'ha_get_state');
+    assert.equal(directCalls[0].args.entity_id.length, 23);
+    assert.equal(directCalls[0].args.entity_id.includes('binary_sensor.hcn_nas_security_status'), false);
+    assert.deepEqual(directCalls[0].args.fields,
+      ['entity_id', 'state', 'attributes', 'last_changed', 'last_updated']);
+    assert.equal(directCalls[0].callOptions.bearerToken, 'fixture-token');
+    assert.deepEqual(badge(direct, 'light.all_lights').values, [{ text: 'on' }]);
+  });
   await check('Lights refreshes on to off and clears the state when its entity read fails', async () => {
     states.get('light.all_lights').state = 'off';
     const off = await loadHomeAssistantSnapshot(config);
@@ -204,7 +242,7 @@ async function main() {
   await check('missing tools, wrong entity responses and malformed JSON cannot pass as real readings', async () => {
     const missing = await loadHomeAssistantSnapshot({ ...config, listTools: async () => ({ ok: false }) });
     assert.equal(missing.connected, false);
-    assert.match(missing.summary, /exact entity tool is unavailable/);
+    assert.match(missing.summary, /state tool is unavailable/);
     for (const text of ['{bad', JSON.stringify({ entity_id: 'unrelated.entity', state: 'on' })]) {
       const result = await loadHomeAssistantSnapshot({ ...config, callTool: async () => ({ ok: true, text }) });
       assert.equal(result.connected, false);
@@ -214,15 +252,26 @@ async function main() {
     await assert.rejects(loadHomeAssistantSnapshot({ ...config, listTools: async () => { throw Error('upstream failed'); } }), /upstream failed/);
     assert.equal((await loadHomeAssistantSnapshot(config)).connected, true);
   });
-  await check('authenticated no-store aggregate reuses existing MCP settings and URL without token storage', () => {
+  await check('authenticated no-store aggregate uses encrypted direct MCP settings without exposing secrets', () => {
     const server = source('server.js');
     assert.match(server, /app\.get\('\/api\/frost\/widgets\/home-assistant', requireAuth, async/);
     const section = server.slice(server.indexOf('function homeAssistantWidgetSnapshot'), server.indexOf("app.get('/api/frost/widgets/data'"));
+    assert.match(section, /homeAssistantMcpUrlEncrypted/);
+    assert.match(section, /homeAssistantMcpTokenEncrypted/);
+    assert.match(section, /id: 'home-assistant-widget'/);
     assert.match(section, /resolveMcpServers\(settings\.integrations/);
-    assert.match(section, /settings\.frostWidgets\.homeAssistantUrl/);
+    assert.match(section, /widgetSettings\.homeAssistantUrl/);
     assert.match(section, /no-store, no-cache, must-revalidate, private/);
     assert.match(section, /res\.status\(503\)/);
-    assert.doesNotMatch(section, /TOKEN|access_token|WebSocket|text\/event-stream/);
+    assert.doesNotMatch(section, /access_token|WebSocket|text\/event-stream/);
+    const adminSection = server.slice(server.indexOf("app.get('/api/frost/widgets'"),
+      server.indexOf('function homeAssistantWidgetSnapshot'));
+    assert.match(adminSection, /homeAssistantMcpUrlConfigured/);
+    assert.match(adminSection, /homeAssistantMcpTokenConfigured/);
+    assert.match(adminSection, /homeAssistantMcpUrlEncrypted: homeAssistantMcpUrl \? encrypt/);
+    assert.match(adminSection, /homeAssistantMcpTokenEncrypted: homeAssistantMcpToken \? encrypt/);
+    assert.doesNotMatch(adminSection, /homeAssistantMcpUrl:\s*homeAssistantMcpUrl/);
+    assert.doesNotMatch(adminSection, /homeAssistantMcpToken:\s*homeAssistantMcpToken/);
   });
   await check('client polling is bounded, abortable and visibly distinct from event-stream live data', () => {
     const client = source('public/js/frost/homeAssistantWidget.js');
