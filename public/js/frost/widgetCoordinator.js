@@ -23,6 +23,7 @@
   const PULSE_FLAG_ENV = 'FROST_PULSE_COORDINATOR_ENABLED';
   const ACTIVITY_FLAG_ENV = 'FROST_ACTIVITY_COORDINATOR_ENABLED';
   const SECTION_METRICS_FLAG_ENV = 'FROST_SECTION_METRICS_COORDINATOR_ENABLED';
+  const GITHUB_FLAG_ENV = 'FROST_GITHUB_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -39,6 +40,7 @@
   const DEFAULT_PULSE_ENABLED = false;
   const DEFAULT_ACTIVITY_ENABLED = false;
   const DEFAULT_SECTION_METRICS_ENABLED = false;
+  const DEFAULT_GITHUB_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -188,6 +190,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_SECTION_METRICS_ENABLED;
+  }
+
+  function resolveGithubEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_GITHUB_ENABLED;
   }
 
   function failure(code, message) {
@@ -365,6 +375,7 @@
     PULSE_FLAG_ENV,
     ACTIVITY_FLAG_ENV,
     SECTION_METRICS_FLAG_ENV,
+    GITHUB_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -381,6 +392,7 @@
     DEFAULT_PULSE_ENABLED,
     DEFAULT_ACTIVITY_ENABLED,
     DEFAULT_SECTION_METRICS_ENABLED,
+    DEFAULT_GITHUB_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -399,6 +411,7 @@
     resolvePulseEnabled,
     resolveActivityEnabled,
     resolveSectionMetricsEnabled,
+    resolveGithubEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

@@ -30,6 +30,7 @@ const {
   PULSE_FLAG_ENV,
   ACTIVITY_FLAG_ENV,
   SECTION_METRICS_FLAG_ENV,
+  GITHUB_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -46,6 +47,7 @@ const {
   DEFAULT_PULSE_ENABLED,
   DEFAULT_ACTIVITY_ENABLED,
   DEFAULT_SECTION_METRICS_ENABLED,
+  DEFAULT_GITHUB_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -62,6 +64,7 @@ const {
   resolvePulseEnabled,
   resolveActivityEnabled,
   resolveSectionMetricsEnabled,
+  resolveGithubEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -257,6 +260,14 @@ check('Website Sections coordinator activation is an independent default-off ser
   assert.strictEqual(resolveSectionMetricsEnabled('true'), true);
   assert.strictEqual(resolveSectionMetricsEnabled('false', 'true'), false);
   assert.match(server, /sectionMetricsEnabled:\s*resolveSectionMetricsCoordinatorEnabled\(\s*process\.env\.FROST_SECTION_METRICS_COORDINATOR_ENABLED/);
+});
+check('GitHub coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(GITHUB_FLAG_ENV, 'FROST_GITHUB_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_GITHUB_ENABLED, false);
+  assert.strictEqual(resolveGithubEnabled(undefined), false);
+  assert.strictEqual(resolveGithubEnabled('true'), true);
+  assert.strictEqual(resolveGithubEnabled('false', 'true'), false);
+  assert.match(server, /githubEnabled:\s*resolveGithubCoordinatorEnabled\(\s*process\.env\.FROST_GITHUB_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

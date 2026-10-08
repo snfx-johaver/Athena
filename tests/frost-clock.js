@@ -438,6 +438,27 @@ check('Website Sections presentation recognizes metrics without intercepting pub
     'Delete the site section',
   ]) assert.equal(module.exports.sectionMetricsPresentationIntent(text), false, text);
 });
+check('GitHub presentation recognizes metrics without intercepting repository mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show GitHub status',
+    'Display repository activity',
+    'What are the repo metrics?',
+    'Inspect GitHub counts',
+  ]) assert.equal(module.exports.githubPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not show GitHub.',
+    'The example says "show repository activity".',
+    'Create a GitHub issue',
+    'Merge the pull request',
+    'Rerun the GitHub workflow',
+  ]) assert.equal(module.exports.githubPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -601,6 +622,14 @@ check('Website Sections coordinator presents metrics without publishing authorit
   assert.match(frost, /sectionMetricsPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentSectionMetrics\('section_metrics_status_request'\)/);
   assert.match(frost, /sectionMetricsCoordinatorEnabled = data\.presentation\?\.sectionMetricsEnabled === true/);
+});
+check('GitHub coordinator presents metrics without repository mutation authority', () => {
+  assert.match(server, /process\.env\.FROST_GITHUB_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.githubEnabled === true \? \['github'\] : \[\]/);
+  assert.match(frost, /githubPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentGithub\('github_status_request'\)/);
+  assert.match(frost, /githubCoordinatorEnabled = data\.presentation\?\.githubEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

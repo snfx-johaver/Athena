@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { activityPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=22';
-import './widgetCoordinator.js?v=16';
+import { activityPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=23';
+import './widgetCoordinator.js?v=17';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1720,6 +1720,7 @@ async function setupVoice() {
     let pulseCoordinatorEnabled = false;
     let activityCoordinatorEnabled = false;
     let sectionMetricsCoordinatorEnabled = false;
+    let githubCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1745,7 +1746,8 @@ async function setupVoice() {
           && (!siteCoordinatorEnabled || widgetId !== 'site')
           && (!pulseCoordinatorEnabled || widgetId !== 'pulse')
           && (!activityCoordinatorEnabled || widgetId !== 'activity')
-          && (!sectionMetricsCoordinatorEnabled || widgetId !== 'section-metrics'));
+          && (!sectionMetricsCoordinatorEnabled || widgetId !== 'section-metrics')
+          && (!githubCoordinatorEnabled || widgetId !== 'github'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2298,6 +2300,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentGithub(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'github',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2584,6 +2598,22 @@ async function setupVoice() {
         } else if (!remainingIds.length) return null;
         command.ids = remainingIds;
       }
+      if (githubCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('github')) {
+        const remainingIds = command.ids.filter(id => id !== 'github');
+        if (githubPresentationIntent(text)) {
+          const result = presentGithub('explicit_github_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened GitHub.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'GitHub is disabled by the site configuration.'
+              : 'GitHub is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2685,6 +2715,9 @@ async function setupVoice() {
       const sectionMetricsIntent = sectionMetricsCoordinatorEnabled
         && sectionMetricsPresentationIntent(event.detail?.text);
       if (sectionMetricsIntent) presentSectionMetrics('section_metrics_status_request');
+      const githubIntent = githubCoordinatorEnabled
+        && githubPresentationIntent(event.detail?.text);
+      if (githubIntent) presentGithub('github_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2702,7 +2735,8 @@ async function setupVoice() {
             && (!siteCoordinatorEnabled || id !== 'site')
             && (!pulseCoordinatorEnabled || id !== 'pulse')
             && (!activityCoordinatorEnabled || id !== 'activity')
-            && (!sectionMetricsCoordinatorEnabled || id !== 'section-metrics'))
+            && (!sectionMetricsCoordinatorEnabled || id !== 'section-metrics')
+            && (!githubCoordinatorEnabled || id !== 'github'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -3040,6 +3074,7 @@ async function setupVoice() {
             ...(data.presentation?.pulseEnabled === true ? ['pulse'] : []),
             ...(data.presentation?.activityEnabled === true ? ['activity'] : []),
             ...(data.presentation?.sectionMetricsEnabled === true ? ['section-metrics'] : []),
+            ...(data.presentation?.githubEnabled === true ? ['github'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -3063,6 +3098,7 @@ async function setupVoice() {
         pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true;
         activityCoordinatorEnabled = data.presentation?.activityEnabled === true;
         sectionMetricsCoordinatorEnabled = data.presentation?.sectionMetricsEnabled === true;
+        githubCoordinatorEnabled = data.presentation?.githubEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

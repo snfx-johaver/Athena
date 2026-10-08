@@ -128,7 +128,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
 });
 
 check('the presentation coordinator shadows the compatibility path without DOM authority', () => {
-  assert.match(frost, /import '\.\/widgetCoordinator\.js\?v=16'/);
+  assert.match(frost, /import '\.\/widgetCoordinator\.js\?v=17'/);
   assert.match(frost, /createWidgetCoordinator\(\)/);
   assert.match(frost, /shadowEnabled: data\.presentation\?\.shadowEnabled === true/);
   assert.match(frost, /knownWidgetIds: new Set\(catalog\.map\(item => item\.id\)\)/);
@@ -324,8 +324,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=149/);
-  assert.match(frost, /widgetContext\.js\?v=22/);
+  assert.match(index, /Frost\.js\?v=150/);
+  assert.match(frost, /widgetContext\.js\?v=23/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=74/);
   assert.match(index, /app\.js\?v=140/);

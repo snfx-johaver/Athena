@@ -321,6 +321,25 @@ export function sectionMetricsPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|metrics|counts?|check|inspect|what|which|how)\b/i.test(input);
 }
 
+export function githubPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:github|github\\s+status|repository\\s+activity|repo\\s+activity|repository\\s+metrics|repo\\s+metrics)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|open|close|merge|delete|remove|push|commit|publish|deploy|rerun|retry|approve|comment)\b[^.!?]{0,40}\b(?:issue|pull\s+request|pr|workflow|commit|branch|repository|repo)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|display|reveal|status|activity|metrics|counts?|check|inspect|what|which|how)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
