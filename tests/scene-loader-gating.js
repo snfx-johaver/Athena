@@ -143,6 +143,15 @@ test('the October 1 atmosphere and background composition remain intact', () => 
   assert.match(src, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
   assert.match(src, /vec2 displacement = vec2\(n1 - 0\.5, n2 - 0\.5\) \* 0\.025;/);
   assert.match(src, /pos \+= displacement \+ uMouse \* 0\.012 \* centerFalloff;/);
+  assert.match(src, /renderer\.toneMappingExposure = 1\.4;/);
+  assert.match(src, /bloom\.strength = isMobile \? 0\.2 : 0\.35;/);
+  assert.match(src, /setRGB\(0\.35, 0\.32, 0\.9\)/);
+  assert.match(src, /m === modelGlow\.children\[0\] \? 0\.08 : 0\.04/);
+  assert.match(src, /fox\.group\.position\.x = width <= 480 \? 7 : width <= 768 \? 5 : 0;/);
+  assert.match(src, /fox\.group\.position\.y = width <= 480 \? -4 : width <= 768 \? 0 : 10;/);
+  assert.match(src, /fox = new ArcticFox\(\);\s*applyResponsiveHeroComposition\(\);/);
+  assert.match(src,
+    /if \(abstractBackground\) abstractBackground\.resize\(w, h\);\s*applyResponsiveHeroComposition\(\);/);
 });
 
 test('the wait is bounded so the loader can never trap the user', () => {
