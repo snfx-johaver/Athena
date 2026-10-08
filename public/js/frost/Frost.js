@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=16';
-import './widgetCoordinator.js?v=10';
+import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=17';
+import './widgetCoordinator.js?v=11';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1714,6 +1714,7 @@ async function setupVoice() {
     let routingFlowCoordinatorEnabled = false;
     let agentTasksCoordinatorEnabled = false;
     let curatorGalaxyCoordinatorEnabled = false;
+    let infrastructureCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1733,7 +1734,8 @@ async function setupVoice() {
           && (!systemSecurityCoordinatorEnabled || widgetId !== 'system-security')
           && (!routingFlowCoordinatorEnabled || widgetId !== 'routing-flow')
           && (!agentTasksCoordinatorEnabled || widgetId !== 'agent-tasks')
-          && (!curatorGalaxyCoordinatorEnabled || widgetId !== 'curator-galaxy'));
+          && (!curatorGalaxyCoordinatorEnabled || widgetId !== 'curator-galaxy')
+          && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2214,6 +2216,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentInfrastructure(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'infrastructure',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2396,6 +2410,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (infrastructureCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('infrastructure')) {
+        const remainingIds = command.ids.filter(id => id !== 'infrastructure');
+        if (infrastructurePresentationIntent(text)) {
+          const result = presentInfrastructure('explicit_infrastructure_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Infrastructure.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Infrastructure is disabled by the site configuration.'
+              : 'Infrastructure is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2479,6 +2511,9 @@ async function setupVoice() {
       const curatorGalaxyIntent = curatorGalaxyCoordinatorEnabled
         && curatorGalaxyPresentationIntent(event.detail?.text);
       if (curatorGalaxyIntent) presentCuratorGalaxy('curator_galaxy_view_request');
+      const infrastructureIntent = infrastructureCoordinatorEnabled
+        && infrastructurePresentationIntent(event.detail?.text);
+      if (infrastructureIntent) presentInfrastructure('infrastructure_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2490,7 +2525,8 @@ async function setupVoice() {
             && (!systemSecurityCoordinatorEnabled || id !== 'system-security')
             && (!routingFlowCoordinatorEnabled || id !== 'routing-flow')
             && (!agentTasksCoordinatorEnabled || id !== 'agent-tasks')
-            && (!curatorGalaxyCoordinatorEnabled || id !== 'curator-galaxy'))
+            && (!curatorGalaxyCoordinatorEnabled || id !== 'curator-galaxy')
+            && (!infrastructureCoordinatorEnabled || id !== 'infrastructure'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2822,6 +2858,7 @@ async function setupVoice() {
             ...(data.presentation?.routingFlowEnabled === true ? ['routing-flow'] : []),
             ...(data.presentation?.agentTasksEnabled === true ? ['agent-tasks'] : []),
             ...(data.presentation?.curatorGalaxyEnabled === true ? ['curator-galaxy'] : []),
+            ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2839,6 +2876,7 @@ async function setupVoice() {
         routingFlowCoordinatorEnabled = data.presentation?.routingFlowEnabled === true;
         agentTasksCoordinatorEnabled = data.presentation?.agentTasksEnabled === true;
         curatorGalaxyCoordinatorEnabled = data.presentation?.curatorGalaxyEnabled === true;
+        infrastructureCoordinatorEnabled = data.presentation?.infrastructureEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

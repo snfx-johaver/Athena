@@ -17,6 +17,7 @@
   const ROUTING_FLOW_FLAG_ENV = 'FROST_ROUTING_FLOW_COORDINATOR_ENABLED';
   const AGENT_TASKS_FLAG_ENV = 'FROST_AGENT_TASKS_COORDINATOR_ENABLED';
   const CURATOR_GALAXY_FLAG_ENV = 'FROST_CURATOR_GALAXY_COORDINATOR_ENABLED';
+  const INFRASTRUCTURE_FLAG_ENV = 'FROST_INFRASTRUCTURE_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -27,6 +28,7 @@
   const DEFAULT_ROUTING_FLOW_ENABLED = false;
   const DEFAULT_AGENT_TASKS_ENABLED = false;
   const DEFAULT_CURATOR_GALAXY_ENABLED = false;
+  const DEFAULT_INFRASTRUCTURE_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -128,6 +130,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_CURATOR_GALAXY_ENABLED;
+  }
+
+  function resolveInfrastructureEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_INFRASTRUCTURE_ENABLED;
   }
 
   function failure(code, message) {
@@ -299,6 +309,7 @@
     ROUTING_FLOW_FLAG_ENV,
     AGENT_TASKS_FLAG_ENV,
     CURATOR_GALAXY_FLAG_ENV,
+    INFRASTRUCTURE_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -309,6 +320,7 @@
     DEFAULT_ROUTING_FLOW_ENABLED,
     DEFAULT_AGENT_TASKS_ENABLED,
     DEFAULT_CURATOR_GALAXY_ENABLED,
+    DEFAULT_INFRASTRUCTURE_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -321,6 +333,7 @@
     resolveRoutingFlowEnabled,
     resolveAgentTasksEnabled,
     resolveCuratorGalaxyEnabled,
+    resolveInfrastructureEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

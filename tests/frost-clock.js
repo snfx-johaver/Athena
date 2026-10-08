@@ -312,6 +312,27 @@ check('Curator Galaxy presentation recognizes browsing without intercepting medi
     'Refresh the Plex library',
   ]) assert.equal(module.exports.curatorGalaxyPresentationIntent(text), false, text);
 });
+check('Infrastructure presentation recognizes status without intercepting host mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show infrastructure status',
+    'Open host metrics',
+    'What is the CPU usage?',
+    'Inspect NAS health',
+  ]) assert.equal(module.exports.infrastructurePresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open infrastructure.',
+    'The example says "show CPU usage".',
+    'Restart the NAS',
+    'Format the disk',
+    'Configure Unraid',
+  ]) assert.equal(module.exports.infrastructurePresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -427,6 +448,14 @@ check('Curator Galaxy coordinator presents the existing visual library behind it
   assert.match(frost, /curatorGalaxyPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentCuratorGalaxy\('curator_galaxy_view_request'\)/);
   assert.match(frost, /curatorGalaxyCoordinatorEnabled = data\.presentation\?\.curatorGalaxyEnabled === true/);
+});
+check('Infrastructure coordinator presents measured status behind its own flag', () => {
+  assert.match(server, /process\.env\.FROST_INFRASTRUCTURE_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.infrastructureEnabled === true \? \['infrastructure'\] : \[\]/);
+  assert.match(frost, /infrastructurePresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentInfrastructure\('infrastructure_status_request'\)/);
+  assert.match(frost, /infrastructureCoordinatorEnabled = data\.presentation\?\.infrastructureEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
