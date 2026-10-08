@@ -661,6 +661,14 @@ check('Nexus Agent coordinator presents status without lifecycle authority', () 
   assert.match(frost, /presentAgentNexus\('agent_nexus_status_request'\)/);
   assert.match(frost, /agentNexusCoordinatorEnabled = data\.presentation\?\.agentNexusEnabled === true/);
 });
+check('Hub Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_HUB_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentHubEnabled === true \? \['agent-hub'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'hub'\)/);
+  assert.match(frost, /presentAgentHub\('agent_hub_status_request'\)/);
+  assert.match(frost, /agentHubCoordinatorEnabled = data\.presentation\?\.agentHubEnabled === true/);
+});
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);

@@ -178,6 +178,7 @@ const {
   resolveSectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled,
   resolveGithubEnabled: resolveGithubCoordinatorEnabled,
   resolveAgentNexusEnabled: resolveAgentNexusCoordinatorEnabled,
+  resolveAgentHubEnabled: resolveAgentHubCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2113,6 +2114,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       agentNexusEnabled: resolveAgentNexusCoordinatorEnabled(
         process.env.FROST_AGENT_NEXUS_COORDINATOR_ENABLED
+      ),
+      agentHubEnabled: resolveAgentHubCoordinatorEnabled(
+        process.env.FROST_AGENT_HUB_COORDINATOR_ENABLED
       ),
     },
     settings: {
