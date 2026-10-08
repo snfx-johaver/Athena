@@ -91,11 +91,8 @@ fi
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
-KOMETA_RUNNER_CONTAINER="snfx-kometa-runner"
 KOMETA_RUNNER_SERVICE="kometa-runner"
-BROWSER_CONTAINER="snfx-browser-worker"
 BROWSER_SERVICE="browser-worker"
-UNRAID_METRICS_CONTAINER="snfx-unraid-metrics"
 UNRAID_METRICS_SERVICE="unraid-metrics"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
 LABEL="${DEPLOY_LABEL:-snfx-5.0}"
@@ -1199,6 +1196,23 @@ fi
 docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" \
   || die "build or start failed. The previous image is preserved as
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
+
+compose_container_id() {
+  local service="$1" id
+  id="$(docker compose ps -q "$service" 2>/dev/null | head -n 1 | tr -d '\r\n')"
+  [ -n "$id" ] || die "Compose did not report a container for service ${service}.
+    docker compose ps ${service}
+    docker compose logs --tail 100 ${service}"
+  printf '%s' "$id"
+}
+
+# `container_name` is the requested final name, not a reliable runtime handle.
+# Compose can leave a healthy replacement under a generated name after a prior
+# recreate. Resolve the actual container IDs from the service model that `up`
+# just used, so verification observes the containers it started.
+BROWSER_CONTAINER="$(compose_container_id "$BROWSER_SERVICE")"
+UNRAID_METRICS_CONTAINER="$(compose_container_id "$UNRAID_METRICS_SERVICE")"
+KOMETA_RUNNER_CONTAINER="$(compose_container_id "$KOMETA_RUNNER_SERVICE")"
 
 # ---------------------------------------------------------------------------
 say "Verifying"

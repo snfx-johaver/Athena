@@ -158,6 +158,18 @@ check('deploy reconciles the uploads bind mount',
 check('deploy reports the version from inside the container',
   /docker exec "\$CONTAINER" node -p "require\('\/app\/package\.json'\)\.version"/.test(deploy));
 
+check('deploy resolves sidecar containers from Compose service IDs',
+  /compose_container_id\(\)[\s\S]*docker compose ps -q "\$service"/.test(deploy)
+    && /BROWSER_CONTAINER="\$\(compose_container_id "\$BROWSER_SERVICE"\)"/.test(deploy)
+    && /UNRAID_METRICS_CONTAINER="\$\(compose_container_id "\$UNRAID_METRICS_SERVICE"\)"/.test(deploy)
+    && /KOMETA_RUNNER_CONTAINER="\$\(compose_container_id "\$KOMETA_RUNNER_SERVICE"\)"/.test(deploy),
+  'container_name is not the runtime identity after every Compose replacement');
+
+check('sidecar IDs are resolved after Compose starts the services',
+  deploy.indexOf('docker compose up -d --build')
+    < deploy.indexOf('BROWSER_CONTAINER="$(compose_container_id'),
+  'resolving before up can observe a stale container from the previous release');
+
 // ---------------------------------------------------------------------------
 // the rollback guards
 // ---------------------------------------------------------------------------
