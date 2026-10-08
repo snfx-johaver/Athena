@@ -20,6 +20,14 @@
   };
   let msClientId = '';
   window.SNFXFrostCommandCenterEnabled = false;
+  var lifecycleProjector = window.SNFXLifecycleEvents
+    ? window.SNFXLifecycleEvents.createBrowserProjector(window)
+    : null;
+  var homeAssistantProgressIndex = 0;
+  var homeAssistantProgressRequestId = '';
+  window.addEventListener('frost:lifecycle-config', function(event) {
+    if (lifecycleProjector) lifecycleProjector.configure(event && event.detail);
+  });
   const defaultsReady = fetch('/api/settings/public')
     .then(r => r.json())
     .then(settings => {
@@ -9489,6 +9497,11 @@
             status: task && task.status,
           },
         }));
+        if (lifecycleProjector) {
+          lifecycleProjector.projectBrowserSnapshot(task, {
+            requestId: activeBrowserRequestPathId,
+          });
+        }
       }
 
       function browserTaskCommand(operation, payload) {
@@ -9888,6 +9901,14 @@
             task: task,
             fetch: fetch,
             EventSource: EventSource,
+            onEvent: function(_eventType, eventData) {
+              if (lifecycleProjector) {
+                lifecycleProjector.projectAgentFabric(eventData, {
+                  requestId: requestPath.id,
+                  taskId: task.id,
+                });
+              }
+            },
             onProgress: function(data) {
               updateRequestPath('responding', null, requestPath.id);
               taskMessage.innerHTML = formatMarkdown(
@@ -10758,7 +10779,20 @@
           var msgDiv = appendMessage('assistant', '');
           var streamParser = window.FrostChatStream.createChatStreamParser({
             provider: currentProvider,
-            onMetadata: applyRequestPathSignal,
+            onMetadata: function(metadata) {
+              applyRequestPathSignal(metadata);
+              if (!lifecycleProjector || !metadata || !metadata.homeAssistant) return;
+              var lifecycleRequestId = window.SNFXLastRequestPath && window.SNFXLastRequestPath.id;
+              if (lifecycleRequestId !== homeAssistantProgressRequestId) {
+                homeAssistantProgressRequestId = lifecycleRequestId;
+                homeAssistantProgressIndex = 0;
+              }
+              lifecycleProjector.projectHomeAssistant(metadata, {
+                requestId: lifecycleRequestId,
+                progressIndex: metadata.homeAssistant.type === 'progress'
+                  ? homeAssistantProgressIndex++ : homeAssistantProgressIndex,
+              });
+            },
             onDelta: function(content) {
               assistantText += content;
               tokensSinceTick++;

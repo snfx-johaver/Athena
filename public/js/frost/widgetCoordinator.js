@@ -36,6 +36,9 @@
   const AGENT_AUREUS_FLAG_ENV = 'FROST_AGENT_AUREUS_COORDINATOR_ENABLED';
   const AGENT_PULSE_FLAG_ENV = 'FROST_AGENT_PULSE_COORDINATOR_ENABLED';
   const AGENT_ENVOY_FLAG_ENV = 'FROST_AGENT_ENVOY_COORDINATOR_ENABLED';
+  const OPENCLAW_LIFECYCLE_FLAG_ENV = 'FROST_OPENCLAW_LIFECYCLE_PROJECTION_ENABLED';
+  const BROWSER_LIFECYCLE_FLAG_ENV = 'FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED';
+  const HOME_ASSISTANT_LIFECYCLE_FLAG_ENV = 'FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -65,6 +68,9 @@
   const DEFAULT_AGENT_AUREUS_ENABLED = false;
   const DEFAULT_AGENT_PULSE_ENABLED = false;
   const DEFAULT_AGENT_ENVOY_ENABLED = false;
+  const DEFAULT_OPENCLAW_LIFECYCLE_ENABLED = false;
+  const DEFAULT_BROWSER_LIFECYCLE_ENABLED = false;
+  const DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -319,6 +325,30 @@
     return DEFAULT_AGENT_ENVOY_ENABLED;
   }
 
+  function resolveOpenclawLifecycleEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_OPENCLAW_LIFECYCLE_ENABLED;
+  }
+
+  function resolveBrowserLifecycleEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_BROWSER_LIFECYCLE_ENABLED;
+  }
+
+  function resolveHomeAssistantLifecycleEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED;
+  }
+
   function failure(code, message) {
     return { ok: false, error: { code, message } };
   }
@@ -507,6 +537,9 @@
     AGENT_AUREUS_FLAG_ENV,
     AGENT_PULSE_FLAG_ENV,
     AGENT_ENVOY_FLAG_ENV,
+    OPENCLAW_LIFECYCLE_FLAG_ENV,
+    BROWSER_LIFECYCLE_FLAG_ENV,
+    HOME_ASSISTANT_LIFECYCLE_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -536,6 +569,9 @@
     DEFAULT_AGENT_AUREUS_ENABLED,
     DEFAULT_AGENT_PULSE_ENABLED,
     DEFAULT_AGENT_ENVOY_ENABLED,
+    DEFAULT_OPENCLAW_LIFECYCLE_ENABLED,
+    DEFAULT_BROWSER_LIFECYCLE_ENABLED,
+    DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -567,6 +603,9 @@
     resolveAgentAureusEnabled,
     resolveAgentPulseEnabled,
     resolveAgentEnvoyEnabled,
+    resolveOpenclawLifecycleEnabled,
+    resolveBrowserLifecycleEnabled,
+    resolveHomeAssistantLifecycleEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

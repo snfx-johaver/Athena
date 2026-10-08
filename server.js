@@ -189,6 +189,9 @@ const {
   resolveAgentAureusEnabled: resolveAgentAureusCoordinatorEnabled,
   resolveAgentPulseEnabled: resolveAgentPulseCoordinatorEnabled,
   resolveAgentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled,
+  resolveOpenclawLifecycleEnabled,
+  resolveBrowserLifecycleEnabled,
+  resolveHomeAssistantLifecycleEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2157,6 +2160,17 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       agentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled(
         process.env.FROST_AGENT_ENVOY_COORDINATOR_ENABLED
+      ),
+    },
+    lifecycleProjection: {
+      agentFabricEnabled: resolveOpenclawLifecycleEnabled(
+        process.env.FROST_OPENCLAW_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      browserWorkerEnabled: resolveBrowserLifecycleEnabled(
+        process.env.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      homeAssistantEnabled: resolveHomeAssistantLifecycleEnabled(
+        process.env.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED
       ),
     },
     settings: {

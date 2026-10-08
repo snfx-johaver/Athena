@@ -17,6 +17,13 @@
     'task.cancellation_requested',
   ];
   const TERMINAL_EVENTS = ['task.completed', 'task.failed', 'task.cancelled'];
+  const PASSIVE_EVENTS = [
+    'task.approval_requested',
+    'task.approved',
+    'task.rejected',
+    'task.artifact_created',
+    'task.handoff_received',
+  ];
   const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
 
   function create(options) {
@@ -111,14 +118,32 @@
         source.addEventListener(eventType, function(event) {
           if (stopped) return;
           try {
-            options.onProgress(JSON.parse(event.data));
+            const data = JSON.parse(event.data);
+            if (typeof options.onEvent === 'function') options.onEvent(eventType, data);
+            options.onProgress(data);
+          } catch (_) {
+            void reconcile(false);
+          }
+        });
+      });
+      PASSIVE_EVENTS.forEach(function(eventType) {
+        source.addEventListener(eventType, function(event) {
+          if (stopped || typeof options.onEvent !== 'function') return;
+          try {
+            options.onEvent(eventType, JSON.parse(event.data));
           } catch (_) {
             void reconcile(false);
           }
         });
       });
       TERMINAL_EVENTS.forEach(function(eventType) {
-        source.addEventListener(eventType, function() {
+        source.addEventListener(eventType, function(event) {
+          if (stopped) return;
+          if (typeof options.onEvent === 'function') {
+            try {
+              options.onEvent(eventType, JSON.parse(event.data));
+            } catch (_) {}
+          }
           void reconcile(true);
         });
       });
@@ -133,5 +158,5 @@
     return { start };
   }
 
-  return { create, TERMINAL_STATUSES };
+  return { create, TERMINAL_STATUSES, PROGRESS_EVENTS, PASSIVE_EVENTS, TERMINAL_EVENTS };
 }));
