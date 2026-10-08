@@ -1,7 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=7';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=24';
+import './widgetCoordinator.js?v=18';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1704,6 +1705,66 @@ async function setupVoice() {
     // Start closed rather than briefly exposing every locally constructed
     // widget before the administrator-owned catalogue has loaded.
     let enabledWidgetIds = new Set();
+    let clockCoordinatorEnabled = false;
+    let weatherCoordinatorEnabled = false;
+    let homeAssistantCoordinatorEnabled = false;
+    let browserTasksCoordinatorEnabled = false;
+    let aiRequestFlowCoordinatorEnabled = false;
+    let systemSecurityCoordinatorEnabled = false;
+    let routingFlowCoordinatorEnabled = false;
+    let agentTasksCoordinatorEnabled = false;
+    let curatorGalaxyCoordinatorEnabled = false;
+    let infrastructureCoordinatorEnabled = false;
+    let serviceCoordinatorEnabled = false;
+    let siteCoordinatorEnabled = false;
+    let pulseCoordinatorEnabled = false;
+    let activityCoordinatorEnabled = false;
+    let sectionMetricsCoordinatorEnabled = false;
+    let githubCoordinatorEnabled = false;
+    let agentNexusCoordinatorEnabled = false;
+    const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
+    const presentationRequestId = () => {
+      if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID();
+      }
+      return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    };
+    function shadowPresentation(text, parsedCommand = null) {
+      const command = parsedCommand || parseWidgetCommand(text);
+      if (command && !['open', 'expand'].includes(command.action)) return;
+      const ids = (command ? command.ids : contextualWidgetIds(text))
+        .filter(widgetId => (!clockCoordinatorEnabled || widgetId !== 'clock')
+          && (!weatherCoordinatorEnabled || widgetId !== 'weather')
+          && (!homeAssistantCoordinatorEnabled || widgetId !== 'home-assistant')
+          && (!browserTasksCoordinatorEnabled || widgetId !== 'browser-tasks')
+          && (!aiRequestFlowCoordinatorEnabled || widgetId !== 'request-flow')
+          && (!systemSecurityCoordinatorEnabled || widgetId !== 'system-security')
+          && (!routingFlowCoordinatorEnabled || widgetId !== 'routing-flow')
+          && (!agentTasksCoordinatorEnabled || widgetId !== 'agent-tasks')
+          && (!curatorGalaxyCoordinatorEnabled || widgetId !== 'curator-galaxy')
+          && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure')
+          && (!serviceCoordinatorEnabled || widgetId !== 'service')
+          && (!siteCoordinatorEnabled || widgetId !== 'site')
+          && (!pulseCoordinatorEnabled || widgetId !== 'pulse')
+          && (!activityCoordinatorEnabled || widgetId !== 'activity')
+          && (!sectionMetricsCoordinatorEnabled || widgetId !== 'section-metrics')
+          && (!githubCoordinatorEnabled || widgetId !== 'github')
+          && (!agentNexusCoordinatorEnabled || widgetId !== 'agent-nexus'));
+      for (const widgetId of ids) {
+        presentationCoordinator.present({
+          type: 'widget.present',
+          version: 1,
+          requestId: presentationRequestId(),
+          widgetId,
+          behavior: command && command.action === 'expand'
+            ? ['expand', 'focus', 'highlight']
+            : ['open', 'expand', 'focus', 'highlight'],
+          reason: command ? 'explicit_widget_request' : 'contextual_widget_match',
+          source: 'local-intent',
+          ttlMs: 4000,
+        });
+      }
+    }
     const defaultOrder = {
       clock: 0,
       weather: 1,
@@ -1826,20 +1887,29 @@ async function setupVoice() {
       const next = {};
       for (const [id, panel] of widgetRegistry.entries()) {
         const connected = widgetConnected(panel);
-        const side = connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail);
+        const presentation = activePresentations.get(id);
+        const persisted = presentation
+          ? JSON.parse(presentation.layoutSnapshot)
+          : savedWidgetLayout[id] || {};
+        const persistedConnected = presentation ? presentation.wasConnected : connected;
+        const side = persistedConnected
+          ? (presentation ? persisted.rail : widgetRail(panel))
+          : (persisted.rail || panel.dataset.defaultRail);
         next[id] = {
           rail: side,
-          column: widgetColumn(panel, side),
-          order: savedWidgetLayout[id]?.order ?? defaultOrder[id],
-          minimized: panel.classList.contains('is-minimized'),
-          removed: !connected && savedWidgetLayout[id]?.removed === true,
-          ...(panel.dataset.widgetResizable === 'true' ? { span: savedWidgetLayout[id]?.span === 2 ? 2 : 1 } : {}),
+          column: presentation ? persisted.column : widgetColumn(panel, side),
+          order: persisted.order ?? defaultOrder[id],
+          minimized: presentation ? presentation.wasMinimized : panel.classList.contains('is-minimized'),
+          removed: !persistedConnected && persisted.removed === true,
+          ...(panel.dataset.widgetResizable === 'true' ? { span: persisted.span === 2 ? 2 : 1 } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
       // same order. Re-adding then restores position even across reloads.
       for (const [railName, rail] of [['left', railLeft], ['right', railRight]]) {
-        const ordered = Array.from(rail.querySelectorAll('.frost-cc-widget')).map(panel => panel.dataset.widgetId);
+        const ordered = Array.from(rail.querySelectorAll('.frost-cc-widget'))
+          .filter(panel => panel.dataset.contextPeek !== 'true')
+          .map(panel => panel.dataset.widgetId);
         const detached = Object.keys(next)
           .filter(id => next[id].rail === railName && !ordered.includes(id))
           .sort((a, b) => next[a].order - next[b].order);
@@ -1850,10 +1920,10 @@ async function setupVoice() {
       queueWidgetPreferences();
     }
 
-    function placeWidget(panel, requestedRail) {
+    function placeWidget(panel, requestedRail, temporary = false) {
       const id = panel.dataset.widgetId;
       if (enabledWidgetIds && !enabledWidgetIds.has(id)) return;
-      if (savedWidgetLayout[id]?.removed === true) return;
+      if (savedWidgetLayout[id]?.removed === true && !temporary) return;
       if (panel.dataset.widgetReady === 'false') return;
       const saved = savedWidgetLayout[id] || {};
       const railName = (requestedRail || saved.rail || panel.dataset.defaultRail) === 'right' ? 'right' : 'left';
@@ -1988,6 +2058,274 @@ async function setupVoice() {
     contextNotice.setAttribute('role', 'status');
     surface.appendChild(contextNotice);
     const contextTimers = new Map();
+    const activePresentations = new Map();
+    function setContextPeekControls(panel, peeking) {
+      panel.dataset.contextPeek = peeking ? 'true' : 'false';
+      for (const button of panel.querySelectorAll('.frost-cc-widget-control')) {
+        button.disabled = peeking || !widgetPreferencesReady;
+      }
+    }
+    function presentWidgetAction(action) {
+      const panel = widgetRegistry.get(action.widgetId);
+      if (!panel || panel.dataset.widgetReady === 'false') {
+        throw new Error(`Widget is unavailable: ${action.widgetId}`);
+      }
+      let state = activePresentations.get(action.widgetId);
+      if (!state) {
+        state = {
+          wasConnected: widgetConnected(panel),
+          wasMinimized: panel.classList.contains('is-minimized'),
+          layoutSnapshot: JSON.stringify(savedWidgetLayout[action.widgetId] || {}),
+          timer: null,
+        };
+        activePresentations.set(action.widgetId, state);
+      }
+      clearTimeout(state.timer);
+      if (!state.wasConnected) {
+        setContextPeekControls(panel, true);
+        placeWidget(
+          panel,
+          savedWidgetLayout[action.widgetId]?.rail || panel.dataset.defaultRail,
+          true
+        );
+      }
+      if (action.behavior.includes('expand')) setWidgetMinimized(panel, false);
+      if (action.behavior.includes('highlight')) panel.classList.add('is-context-widget');
+      const label = panel.getAttribute('aria-label') || action.widgetId;
+      contextNotice.textContent = `Showing ${label} alongside the chat.`;
+      const heading = panel.querySelector('.frost-cc-widget-heading');
+      if (action.behavior.includes('focus') && heading) heading.focus({ preventScroll: true });
+      if (!usesChatFirstMobileLayout()) {
+        panel.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        });
+      }
+      state.timer = setTimeout(() => {
+        panel.classList.remove('is-context-widget');
+        const layoutUnchanged = JSON.stringify(savedWidgetLayout[action.widgetId] || {})
+          === state.layoutSnapshot;
+        if (layoutUnchanged && !state.wasConnected) {
+          if (panel.contains(document.activeElement)) {
+            const chatFocus = panel.closest('.frost-cc-surface')
+              ?.querySelector('.frost-panel textarea, .frost-panel input, .frost-panel button');
+            if (chatFocus) chatFocus.focus({ preventScroll: true });
+          }
+          panel.remove();
+          setContextPeekControls(panel, false);
+          refreshWidgetColumns();
+        } else if (layoutUnchanged) {
+          setWidgetMinimized(panel, state.wasMinimized);
+        }
+        activePresentations.delete(action.widgetId);
+      }, action.ttlMs);
+      return { label, temporary: !state.wasConnected };
+    }
+    function presentClock(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'clock',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentWeather(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'weather',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentHomeAssistant(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'home-assistant',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentBrowserTasks(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'browser-tasks',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentRequestFlow(reason, source = 'local-intent') {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'request-flow',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source,
+        ttlMs: 4000,
+      });
+    }
+    function presentSystemSecurity(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'system-security',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentRoutingFlow(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'routing-flow',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentAgentTasks(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'agent-tasks',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentCuratorGalaxy(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'curator-galaxy',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentInfrastructure(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'infrastructure',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentService(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'service',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentSite(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'site',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentPulse(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'pulse',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentActivity(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'activity',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentSectionMetrics(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'section-metrics',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentGithub(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'github',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
+    function presentAgentNexus(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'agent-nexus',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2007,6 +2345,305 @@ async function setupVoice() {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return null;
       const command = parseWidgetCommand(text);
       if (!command) return null;
+      shadowPresentation(text, command);
+      if (clockCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('clock')) {
+        const remainingIds = command.ids.filter(id => id !== 'clock');
+        if (clockPresentationIntent(text)) {
+          const result = presentClock('explicit_clock_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Clock.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Clock is disabled by the site configuration.'
+              : 'Clock is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (weatherCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('weather')) {
+        const remainingIds = command.ids.filter(id => id !== 'weather');
+        if (weatherPresentationIntent(text)) {
+          const result = presentWeather('explicit_weather_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Weather.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Weather is disabled by the site configuration.'
+              : 'Weather is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (homeAssistantCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('home-assistant')) {
+        const remainingIds = command.ids.filter(id => id !== 'home-assistant');
+        if (homeAssistantPresentationIntent(text)) {
+          const result = presentHomeAssistant('explicit_home_assistant_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Home Assistant.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Home Assistant is disabled by the site configuration.'
+              : 'Home Assistant is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (browserTasksCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('browser-tasks')) {
+        const remainingIds = command.ids.filter(id => id !== 'browser-tasks');
+        if (browserTasksPresentationIntent(text)) {
+          const result = presentBrowserTasks('explicit_browser_tasks_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Browser Tasks.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Browser Tasks is disabled by the site configuration.'
+              : 'Browser Tasks is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (aiRequestFlowCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('request-flow')) {
+        const remainingIds = command.ids.filter(id => id !== 'request-flow');
+        if (requestFlowPresentationIntent(text)) {
+          const result = presentRequestFlow('explicit_request_flow_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened AI Request Flow.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'AI Request Flow is disabled by the site configuration.'
+              : 'AI Request Flow is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (systemSecurityCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('system-security')) {
+        const remainingIds = command.ids.filter(id => id !== 'system-security');
+        if (systemSecurityPresentationIntent(text)) {
+          const result = presentSystemSecurity('explicit_system_security_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened System Security.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'System Security is disabled by the site configuration.'
+              : 'System Security is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (routingFlowCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('routing-flow')) {
+        const remainingIds = command.ids.filter(id => id !== 'routing-flow');
+        if (routingFlowPresentationIntent(text)) {
+          const result = presentRoutingFlow('explicit_routing_flow_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened System Routing Map.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'System Routing Map is disabled by the site configuration.'
+              : 'System Routing Map is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (agentTasksCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('agent-tasks')) {
+        const remainingIds = command.ids.filter(id => id !== 'agent-tasks');
+        if (agentTasksPresentationIntent(text)) {
+          const result = presentAgentTasks('explicit_agent_tasks_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Agent Tasks.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Agent Tasks is disabled by the site configuration.'
+              : 'Agent Tasks is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (curatorGalaxyCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('curator-galaxy')) {
+        const remainingIds = command.ids.filter(id => id !== 'curator-galaxy');
+        if (curatorGalaxyPresentationIntent(text)) {
+          const result = presentCuratorGalaxy('explicit_curator_galaxy_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Curator Galaxy.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Curator Galaxy is disabled by the site configuration.'
+              : 'Curator Galaxy is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (infrastructureCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('infrastructure')) {
+        const remainingIds = command.ids.filter(id => id !== 'infrastructure');
+        if (infrastructurePresentationIntent(text)) {
+          const result = presentInfrastructure('explicit_infrastructure_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Infrastructure.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Infrastructure is disabled by the site configuration.'
+              : 'Infrastructure is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (serviceCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('service')) {
+        const remainingIds = command.ids.filter(id => id !== 'service');
+        if (servicePresentationIntent(text)) {
+          const result = presentService('explicit_service_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Agent Services.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Agent Services is disabled by the site configuration.'
+              : 'Agent Services is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (siteCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('site')) {
+        const remainingIds = command.ids.filter(id => id !== 'site');
+        if (sitePresentationIntent(text)) {
+          const result = presentSite('explicit_site_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Site Status.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Site Status is disabled by the site configuration.'
+              : 'Site Status is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (pulseCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('pulse')) {
+        const remainingIds = command.ids.filter(id => id !== 'pulse');
+        if (pulsePresentationIntent(text)) {
+          const result = presentPulse('explicit_stack_pulse_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Stack Pulse.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Stack Pulse is disabled by the site configuration.'
+              : 'Stack Pulse is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (activityCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('activity')) {
+        const remainingIds = command.ids.filter(id => id !== 'activity');
+        if (activityPresentationIntent(text)) {
+          const result = presentActivity('explicit_activity_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Frost Activity.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Frost Activity is disabled by the site configuration.'
+              : 'Frost Activity is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
+      if (sectionMetricsCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('section-metrics')) {
+        const remainingIds = command.ids.filter(id => id !== 'section-metrics');
+        if (sectionMetricsPresentationIntent(text)) {
+          const result = presentSectionMetrics('explicit_section_metrics_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Website Sections.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Website Sections is disabled by the site configuration.'
+              : 'Website Sections is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
+      if (githubCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('github')) {
+        const remainingIds = command.ids.filter(id => id !== 'github');
+        if (githubPresentationIntent(text)) {
+          const result = presentGithub('explicit_github_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened GitHub.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'GitHub is disabled by the site configuration.'
+              : 'GitHub is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
+      if (agentNexusCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('agent-nexus')) {
+        const remainingIds = command.ids.filter(id => id !== 'agent-nexus');
+        if (agentCardPresentationIntent(text, 'nexus')) {
+          const result = presentAgentNexus('explicit_agent_nexus_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Nexus Agent.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Nexus Agent is disabled by the site configuration.'
+              : 'Nexus Agent is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2065,7 +2702,76 @@ async function setupVoice() {
         if (event.cancelable) event.preventDefault();
         return;
       }
-      const revealed = revealContextWidgets(contextualWidgetIds(event.detail?.text));
+      const clockIntent = clockCoordinatorEnabled && clockPresentationIntent(event.detail?.text);
+      if (clockIntent) presentClock('current_time_requested');
+      const weatherIntent = weatherCoordinatorEnabled && weatherPresentationIntent(event.detail?.text);
+      if (weatherIntent) presentWeather('current_weather_requested');
+      const homeAssistantIntent = homeAssistantCoordinatorEnabled
+        && homeAssistantPresentationIntent(event.detail?.text);
+      if (homeAssistantIntent) presentHomeAssistant('home_request');
+      const browserTasksIntent = browserTasksCoordinatorEnabled
+        && browserTasksPresentationIntent(event.detail?.text);
+      if (browserTasksIntent) presentBrowserTasks('browser_tasks_status_request');
+      const requestFlowIntent = aiRequestFlowCoordinatorEnabled
+        && requestFlowPresentationIntent(event.detail?.text);
+      if (requestFlowIntent) presentRequestFlow('request_flow_status_request');
+      const systemSecurityIntent = systemSecurityCoordinatorEnabled
+        && systemSecurityPresentationIntent(event.detail?.text);
+      if (systemSecurityIntent) presentSystemSecurity('system_security_status_request');
+      const routingFlowIntent = routingFlowCoordinatorEnabled
+        && routingFlowPresentationIntent(event.detail?.text);
+      if (routingFlowIntent) presentRoutingFlow('routing_flow_status_request');
+      const agentTasksIntent = agentTasksCoordinatorEnabled
+        && agentTasksPresentationIntent(event.detail?.text);
+      if (agentTasksIntent) presentAgentTasks('agent_tasks_status_request');
+      const curatorGalaxyIntent = curatorGalaxyCoordinatorEnabled
+        && curatorGalaxyPresentationIntent(event.detail?.text);
+      if (curatorGalaxyIntent) presentCuratorGalaxy('curator_galaxy_view_request');
+      const infrastructureIntent = infrastructureCoordinatorEnabled
+        && infrastructurePresentationIntent(event.detail?.text);
+      if (infrastructureIntent) presentInfrastructure('infrastructure_status_request');
+      const serviceIntent = serviceCoordinatorEnabled
+        && servicePresentationIntent(event.detail?.text);
+      if (serviceIntent) presentService('service_status_request');
+      const siteIntent = siteCoordinatorEnabled
+        && sitePresentationIntent(event.detail?.text);
+      if (siteIntent) presentSite('site_status_request');
+      const pulseIntent = pulseCoordinatorEnabled
+        && pulsePresentationIntent(event.detail?.text);
+      if (pulseIntent) presentPulse('stack_pulse_status_request');
+      const activityIntent = activityCoordinatorEnabled
+        && activityPresentationIntent(event.detail?.text);
+      if (activityIntent) presentActivity('activity_history_request');
+      const sectionMetricsIntent = sectionMetricsCoordinatorEnabled
+        && sectionMetricsPresentationIntent(event.detail?.text);
+      if (sectionMetricsIntent) presentSectionMetrics('section_metrics_status_request');
+      const githubIntent = githubCoordinatorEnabled
+        && githubPresentationIntent(event.detail?.text);
+      if (githubIntent) presentGithub('github_status_request');
+      const agentNexusIntent = agentNexusCoordinatorEnabled
+        && agentCardPresentationIntent(event.detail?.text, 'nexus');
+      if (agentNexusIntent) presentAgentNexus('agent_nexus_status_request');
+      shadowPresentation(event.detail?.text);
+      const revealed = revealContextWidgets(
+        contextualWidgetIds(event.detail?.text)
+          .filter(id => (!clockCoordinatorEnabled || id !== 'clock')
+            && (!weatherCoordinatorEnabled || id !== 'weather')
+            && (!homeAssistantCoordinatorEnabled || id !== 'home-assistant')
+            && (!browserTasksCoordinatorEnabled || id !== 'browser-tasks')
+            && (!aiRequestFlowCoordinatorEnabled || id !== 'request-flow')
+            && (!systemSecurityCoordinatorEnabled || id !== 'system-security')
+            && (!routingFlowCoordinatorEnabled || id !== 'routing-flow')
+            && (!agentTasksCoordinatorEnabled || id !== 'agent-tasks')
+            && (!curatorGalaxyCoordinatorEnabled || id !== 'curator-galaxy')
+            && (!infrastructureCoordinatorEnabled || id !== 'infrastructure')
+            && (!serviceCoordinatorEnabled || id !== 'service')
+            && (!siteCoordinatorEnabled || id !== 'site')
+            && (!pulseCoordinatorEnabled || id !== 'pulse')
+            && (!activityCoordinatorEnabled || id !== 'activity')
+            && (!sectionMetricsCoordinatorEnabled || id !== 'section-metrics')
+            && (!githubCoordinatorEnabled || id !== 'github')
+            && (!agentNexusCoordinatorEnabled || id !== 'agent-nexus'))
+      );
       if (!revealed.length) return;
       persistWidgetLayout();
       contextNotice.textContent = 'Showing ' + revealed.map(panel => panel.getAttribute('aria-label')).join(', ') + ' alongside the chat.';
@@ -2077,6 +2783,10 @@ async function setupVoice() {
     });
     window.addEventListener('frost:request-path', () => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      if (aiRequestFlowCoordinatorEnabled) {
+        presentRequestFlow('request_path_updated', 'request-path');
+        return;
+      }
       const panel = widgetRegistry.get('request-flow');
       if (!panel || !enabledWidgetIds.has('request-flow') || panel.dataset.widgetReady === 'false') return;
       savedWidgetLayout['request-flow'] = {
@@ -2282,7 +2992,7 @@ async function setupVoice() {
           copy.append(title, description);
           const button = document.createElement('button');
           button.type = 'button';
-          const attached = widgetConnected(panel);
+          const attached = widgetConnected(panel) && panel.dataset.contextPeek !== 'true';
           button.dataset.catalogWidget = item.id;
           button.dataset.catalogAction = 'add';
           button.textContent = attached ? 'Added' : 'Add';
@@ -2354,8 +3064,16 @@ async function setupVoice() {
       if (!button) return;
       const id = button.dataset.catalogWidget;
       const panel = widgetRegistry.get(id);
-      if (!panel || button.disabled || widgetConnected(panel)) return;
+      const contextPeek = panel && panel.dataset.contextPeek === 'true';
+      if (!panel || button.disabled || (widgetConnected(panel) && !contextPeek)) return;
+      if (contextPeek) {
+        const presentation = activePresentations.get(id);
+        if (presentation) clearTimeout(presentation.timer);
+        activePresentations.delete(id);
+        panel.classList.remove('is-context-widget');
+      }
       savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+      if (contextPeek) setContextPeekControls(panel, false);
       placeWidget(panel);
       persistWidgetLayout();
       refreshWidgetColumns();
@@ -2372,6 +3090,51 @@ async function setupVoice() {
         }
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        presentationCoordinator.configure({
+          shadowEnabled: data.presentation?.shadowEnabled === true,
+          activeWidgetIds: new Set([
+            ...(data.presentation?.clockEnabled === true ? ['clock'] : []),
+            ...(data.presentation?.weatherEnabled === true ? ['weather'] : []),
+            ...(data.presentation?.homeAssistantEnabled === true ? ['home-assistant'] : []),
+            ...(data.presentation?.browserTasksEnabled === true ? ['browser-tasks'] : []),
+            ...(data.presentation?.aiRequestFlowEnabled === true ? ['request-flow'] : []),
+            ...(data.presentation?.systemSecurityEnabled === true ? ['system-security'] : []),
+            ...(data.presentation?.routingFlowEnabled === true ? ['routing-flow'] : []),
+            ...(data.presentation?.agentTasksEnabled === true ? ['agent-tasks'] : []),
+            ...(data.presentation?.curatorGalaxyEnabled === true ? ['curator-galaxy'] : []),
+            ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
+            ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
+            ...(data.presentation?.siteEnabled === true ? ['site'] : []),
+            ...(data.presentation?.pulseEnabled === true ? ['pulse'] : []),
+            ...(data.presentation?.activityEnabled === true ? ['activity'] : []),
+            ...(data.presentation?.sectionMetricsEnabled === true ? ['section-metrics'] : []),
+            ...(data.presentation?.githubEnabled === true ? ['github'] : []),
+            ...(data.presentation?.agentNexusEnabled === true ? ['agent-nexus'] : []),
+          ]),
+          presenter: presentWidgetAction,
+          policy: {
+            knownWidgetIds: new Set(catalog.map(item => item.id)),
+            enabledWidgetIds,
+            authorizedWidgetIds: enabledWidgetIds,
+          },
+        });
+        clockCoordinatorEnabled = data.presentation?.clockEnabled === true;
+        weatherCoordinatorEnabled = data.presentation?.weatherEnabled === true;
+        homeAssistantCoordinatorEnabled = data.presentation?.homeAssistantEnabled === true;
+        browserTasksCoordinatorEnabled = data.presentation?.browserTasksEnabled === true;
+        aiRequestFlowCoordinatorEnabled = data.presentation?.aiRequestFlowEnabled === true;
+        systemSecurityCoordinatorEnabled = data.presentation?.systemSecurityEnabled === true;
+        routingFlowCoordinatorEnabled = data.presentation?.routingFlowEnabled === true;
+        agentTasksCoordinatorEnabled = data.presentation?.agentTasksEnabled === true;
+        curatorGalaxyCoordinatorEnabled = data.presentation?.curatorGalaxyEnabled === true;
+        infrastructureCoordinatorEnabled = data.presentation?.infrastructureEnabled === true;
+        serviceCoordinatorEnabled = data.presentation?.serviceEnabled === true;
+        siteCoordinatorEnabled = data.presentation?.siteEnabled === true;
+        pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true;
+        activityCoordinatorEnabled = data.presentation?.activityEnabled === true;
+        sectionMetricsCoordinatorEnabled = data.presentation?.sectionMetricsEnabled === true;
+        githubCoordinatorEnabled = data.presentation?.githubEnabled === true;
+        agentNexusCoordinatorEnabled = data.presentation?.agentNexusEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
@@ -2606,7 +3369,9 @@ async function setupVoice() {
       for (const panel of widgetRegistry.values()) {
         const heading = panel.querySelector('.frost-cc-widget-heading');
         if (heading) heading.draggable = false;
-        for (const button of panel.querySelectorAll('.frost-cc-widget-control')) button.disabled = !enabled;
+        for (const button of panel.querySelectorAll('.frost-cc-widget-control')) {
+          button.disabled = !enabled || panel.dataset.contextPeek === 'true';
+        }
       }
       if (!catalogBackdrop.hidden) renderCatalog();
     }

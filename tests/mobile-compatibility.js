@@ -58,8 +58,10 @@ check('viewport surfaces and pointer coordinates compensate for global density',
   assert.match(scene, /renderer\.setSize\(w, h, false\)/);
 });
 
-check('October atmosphere and infrastructure carousel remain mobile-compatible', () => {
+check('scene viewport, October atmosphere, and infrastructure carousel remain mobile-compatible', () => {
   const app = read('public/js/app.js');
+  assert.match(scene, /const initialRenderViewport = renderViewportSize\(\)/);
+  assert.match(scene, /const \{ width: w, height: h \} = renderViewportSize\(\)/);
   assert.match(scene, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
   assert.match(scene, /gl_Position = vec4\(pos, 0\.0, 1\.0\)/);
   assert.match(scene, /pos \+= displacement \+ uMouse \* 0\.012 \* centerFalloff/);

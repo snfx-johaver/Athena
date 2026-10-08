@@ -9,6 +9,7 @@ const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const styleCss = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
 const schemaSql = fs.readFileSync(path.join(root, 'migrate/schema.sql'), 'utf8');
 const dalJs = fs.readFileSync(path.join(root, 'migrate/dal.js'), 'utf8');
+const serverJs = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 let passed = 0;
 let failed = 0;
 
@@ -58,6 +59,24 @@ function fakeDocument() {
       return node;
     },
   };
+}
+
+function assertRoleKeySchema(source) {
+  const create = source.match(/CREATE TABLE IF NOT EXISTS frost_agents \([\s\S]*?\n\);/);
+  assert.ok(create, 'frost_agents CREATE TABLE is missing');
+  assert.match(create[0], /\brole_key\s+VARCHAR\(40\)/,
+    'fresh databases do not create role_key');
+
+  const add = 'ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);';
+  const backfill = source.match(
+    /UPDATE frost_agents\s+SET role_key = key\s+WHERE role_key IS NULL OR BTRIM\(role_key\) = '';/,
+  );
+  assert.ok(source.includes(add), 'existing databases do not add role_key idempotently');
+  assert.ok(backfill, 'existing rows are not deterministically backfilled from key');
+
+  const seedStart = source.indexOf('INSERT INTO frost_agents');
+  assert.ok(source.indexOf(add) < backfill.index && backfill.index < seedStart,
+    'the additive migration must run before seeded rows are read or updated');
 }
 
 const start = appJs.indexOf('  const frostAgentAliases = Object.freeze({');
@@ -179,6 +198,49 @@ check('the boards API data source includes agent runtimes', () => {
   );
   assert.ok(agentsQuery, 'could not isolate dal.frost.agents()');
   assert.match(agentsQuery[0], /COALESCE\(runtimes,\s*'\[\]'::jsonb\)\s+AS runtimes/);
+});
+
+check('fresh and upgraded schemas provide a deterministic role_key', () => {
+  assertRoleKeySchema(schemaSql);
+});
+
+check('seeded agents keep explicit role identities without overwriting custom groups', () => {
+  const seed = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
+  assert.match(seed, /\(key, role_key, name,/);
+  for (const key of agents.map(([agentKey]) => agentKey)) {
+    assert.match(seed, new RegExp(`\\('${key}',\\s*'${key}',`),
+      `${key} is not seeded with its canonical role identity`);
+  }
+  assert.match(
+    seed,
+    /role_key = COALESCE\(NULLIF\(frost_agents\.role_key, ''\), EXCLUDED\.role_key\)/,
+    'an idempotent reapply would erase or fail to repair role assignments',
+  );
+});
+
+check('the DAL and boards endpoint consume the migrated role_key without masking errors', () => {
+  const agentsQuery = dalJs.match(
+    /async agents\(\{ includeHidden = false \} = \{\}\) \{[\s\S]*?return rows;\n  \}/,
+  );
+  assert.ok(agentsQuery, 'could not isolate dal.frost.agents()');
+  assert.match(agentsQuery[0], /COALESCE\(role_key,\s*key\)\s+AS role_key/);
+
+  const route = serverJs.match(
+    /app\.get\('\/api\/frost\/boards', requireAuth, async \(req, res\) => \{[\s\S]*?\n\}\);/,
+  );
+  assert.ok(route, 'could not isolate the boards route');
+  assert.match(route[0], /dal\.frost\.agents\(\)/);
+  assert.match(route[0], /dal\.frost\.listBoards/);
+  assert.match(route[0], /res\.status\(500\)\.json\(\{ error: 'Failed to load boards' \}\)/,
+    'database failures must remain explicit rather than becoming an empty success');
+});
+
+check('MUST-FAIL CONTROL: removing the upgrade ALTER is detected', () => {
+  const mutated = schemaSql.replace(
+    'ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);',
+    '-- role_key migration removed',
+  );
+  assert.throws(() => assertRoleKeySchema(mutated), /do not add role_key idempotently/);
 });
 
 check('Envoy is one identity with two trust-domain sections', () => {

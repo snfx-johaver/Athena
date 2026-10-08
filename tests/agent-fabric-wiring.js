@@ -40,7 +40,7 @@ check('schema block contains every durable entity and boot applies the block', (
   assert.ok(server.includes("split('-- >>> AGENT FABRIC BEGIN')"));
   assert.ok(server.includes("split('-- <<< AGENT FABRIC END')"));
   assert.ok(!schema.includes("WHERE tagline LIKE '%(Scout)%'"));
-  assert.ok(schema.includes("'nexus',    'NEXUS'"));
+  assert.ok(schema.includes("'nexus',    'nexus',    'NEXUS'"));
   assert.ok(schema.includes("'[\"scout\",\"openclaw\"]'"));
   const rosterSeed = schema.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
   assert.ok(!rosterSeed.includes("('nexus-life',"));

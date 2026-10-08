@@ -11,6 +11,7 @@ const homeWidget = read('public/js/frost/homeAssistantWidget.js');
 const visualWidgets = read('public/js/frost/visualWidgets.js');
 const requestFlow = read('public/js/frost/requestFlowWidget.js');
 const widgetContext = read('public/js/frost/widgetContext.js');
+const widgetCoordinator = read('public/js/frost/widgetCoordinator.js');
 const widgetCatalog = read('lib/widgetCatalog.js');
 const widgetLayout = read('lib/widgetLayout.js');
 const widgetLayoutStore = read('public/js/frost/widgetLayoutStore.js');
@@ -91,7 +92,7 @@ check('system routing, request flow and Curator are independent visual widgets',
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-request-flow-node/);
   assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
-  assert.match(frost, /span: savedWidgetLayout\[id\]\?\.span === 2 \? 2 : 1/);
+  assert.match(frost, /span: persisted\.span === 2 \? 2 : 1/);
   assert.match(widgetLayout, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
   assert.match(widgetLayoutStore, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
   assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
@@ -124,6 +125,35 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
   assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
+});
+
+check('the presentation coordinator shadows the compatibility path without DOM authority', () => {
+  assert.match(frost, /import '\.\/widgetCoordinator\.js\?v=18'/);
+  assert.match(frost, /createWidgetCoordinator\(\)/);
+  assert.match(frost, /shadowEnabled: data\.presentation\?\.shadowEnabled === true/);
+  assert.match(frost, /knownWidgetIds: new Set\(catalog\.map\(item => item\.id\)\)/);
+  assert.match(frost, /shadowPresentation\(text, command\)/);
+  assert.match(frost, /shadowPresentation\(event\.detail\?\.text\)/);
+  assert.match(widgetCoordinator, /const DEFAULT_SHADOW_ENABLED = false/);
+  assert.match(widgetCoordinator, /function validateWidgetPresentation/);
+  assert.match(widgetCoordinator, /function createWidgetCoordinator/);
+  assert.doesNotMatch(widgetCoordinator, /querySelector|classList|scrollIntoView|innerHTML|outerHTML/);
+});
+
+check('Clock presentation peeks without saving and only catalogue Add makes removal permanent', () => {
+  assert.match(frost, /function placeWidget\(panel, requestedRail, temporary = false\)/);
+  assert.match(frost, /savedWidgetLayout\[id\]\?\.removed === true && !temporary/);
+  assert.match(frost, /panel\.dataset\.contextPeek = peeking \? 'true' : 'false'/);
+  assert.match(frost, /const attached = widgetConnected\(panel\) && panel\.dataset\.contextPeek !== 'true'/);
+  assert.match(frost, /const contextPeek = panel && panel\.dataset\.contextPeek === 'true'/);
+  assert.match(frost, /if \(presentation\) clearTimeout\(presentation\.timer\)/);
+  assert.match(frost, /activePresentations\.delete\(id\)/);
+  assert.match(frost, /if \(contextPeek\) setContextPeekControls\(panel, false\);\s*placeWidget\(panel\)/);
+  assert.match(frost, /layoutSnapshot: JSON\.stringify\(savedWidgetLayout\[action\.widgetId\] \|\| \{\}\)/);
+  assert.match(frost, /layoutUnchanged && !state\.wasConnected/);
+  assert.match(frost, /const presentation = activePresentations\.get\(id\)/);
+  assert.match(frost, /presentation \? presentation\.wasMinimized/);
+  assert.match(frost, /filter\(panel => panel\.dataset\.contextPeek !== 'true'\)/);
 });
 
 check('every catalogue widget has an executable natural-language context', () => {
@@ -294,8 +324,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=133/);
-  assert.match(frost, /widgetContext\.js\?v=7/);
+  assert.match(index, /Frost\.js\?v=151/);
+  assert.match(frost, /widgetContext\.js\?v=24/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=74/);
   assert.match(index, /app\.js\?v=142/);
@@ -389,6 +419,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
      function queueWidgetPreferences() { localStorage.setItem('test', JSON.stringify(savedWidgetLayout)); }
      const WIDGET_LAYOUT_KEY = 'test';
      const enabledWidgetIds = new Set(widgetRegistry.keys());
+     const activePresentations = new Map();
      const defaultOrder = { clock: 0, weather: 1, github: 0, infrastructure: 1 };
      function renderCatalog() {}
      function syncHomeAssistant() {}

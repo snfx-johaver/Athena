@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.30.1](https://github.com/snfx-johaver/snfx-online/compare/v5.30.0...v5.30.1) (2026-10-08)
+
+
+### Fixed
+
+* **deps:** bump proxy-addr, compression and qs to clear audit advisories ([3a62b1c](https://github.com/snfx-johaver/snfx-online/commit/3a62b1c0eefe88a6d4c53c99065777f697b14cbe))
+
 ## [5.30.0](https://github.com/snfx-johaver/snfx-online/compare/v5.29.17...v5.30.0) (2026-10-01)
 
 

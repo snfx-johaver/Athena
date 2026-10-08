@@ -443,15 +443,13 @@ function setThemeEffects(theme) {
   ensureModelEffects();
 
   if (theme === 'light') {
-    renderer.setClearColor(0xdce3ed);
-    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
-    renderer.toneMappingExposure = 1.08;
-    bloom.strength = isMobile ? 0.08 : 0.14;
-    // Cool restrained rim glow keeps the model separate from the pale scene.
+    renderer.setClearColor(0xf0f0f5);
+    scene.fog = new THREE.FogExp2(0xf0f0f5, 0.004);
+    // Bright white glow
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(0.28, 0.36, 0.72);
-        m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.09 : 0.035;
+        m.material.uniforms.uColor.value.setRGB(1, 1, 1);
+        m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.25 : 0.1;
       });
       modelGlow.visible = true;
     }
@@ -516,7 +514,7 @@ composer.addPass(new RenderPass(scene, camera));
 
 // Bloom (subtle, reduced on mobile)
 const bloom = new UnrealBloomPass(
-  new THREE.Vector2(initialRenderViewport.width, initialRenderViewport.height),
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
   isMobile ? 0.2 : 0.35, 0.2, isMobile ? 0.95 : 0.9
 );
 composer.addPass(bloom);
@@ -3167,10 +3165,6 @@ async function init() {
   } catch (e) { /* use defaults */ }
   updateLoader('SETTINGS LOADED');
 
-  // The server value is a default, not an override. The anti-flicker script and
-  // theme manager both give a saved preference priority, so the WebGL clear
-  // colour must resolve through the same authority or it can paint a dark scene
-  // behind light-theme text until another subsystem happens to correct it.
   const storedTheme = localStorage.getItem('snfx-theme');
   const resolvedTheme = window.SNFXTheme
     ? window.SNFXTheme.resolvePreference(storedTheme, siteTheme)
@@ -3186,8 +3180,8 @@ async function init() {
 
   // Apply theme to 3D scene
   if (resolvedTheme === 'light') {
-    renderer.setClearColor(0xdce3ed);
-    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
+    renderer.setClearColor(0xf0f0f5);
+    scene.fog = new THREE.FogExp2(0xf0f0f5, 0.004);
   }
 
   // ---- Build scene objects with progress ----
@@ -3290,7 +3284,6 @@ async function init() {
   // Hide the loader once the heavy assets are genuinely on screen, not on a
   // fixed timer. See whenCriticalAssetsReady() for the bounds.
   const criticalAssets = fox ? [fox.ready, fox.textureReady] : [];
-  sceneInitialized = true;
 
   // ---- ACCESSIBILITY: Reduced motion — render one static frame, no animation loop ----
   if (prefersReducedMotion) {
@@ -3298,7 +3291,6 @@ async function init() {
     // one and only frame these users ever get is the one without the fox in it.
     whenCriticalAssetsReady(criticalAssets).then(() => {
       hideLoader();
-      reconcileSceneTheme();
       composer.render();
     });
     return;
@@ -3310,6 +3302,7 @@ async function init() {
     hideLoader();
   });
 
+  sceneInitialized = true;
   animate();
 }
 
@@ -3436,11 +3429,10 @@ function animate() {
 
   if (scrollProgress < 0.02) {
     // Hero: standard dolly-in with parallax
-    const narrow = window.innerWidth <= 768;
-    camera.position.x += ((narrow ? mouse.sx * 4 : mouse.sx * 15) - camera.position.x) * 0.02;
-    camera.position.y += ((narrow ? 5 : 10) + mouse.sy * (narrow ? 3 : 10) - camera.position.y) * 0.03;
+    camera.position.x += (mouse.sx * 15 - camera.position.x) * 0.02;
+    camera.position.y += (10 + mouse.sy * 10 - camera.position.y) * 0.03;
     camera.position.z = cameraZ;
-    camera.lookAt(narrow ? 4 : 0, narrow ? 0 : 5, 0);
+    camera.lookAt(0, 5, 0);
   } else if (spine && spine.spineCurve && scrollProgress < 0.95) {
     // Follow spine path as user scrolls
     const spineT = Math.min((scrollProgress - 0.02) / 0.93, 1); // 0→1 over scroll 2%→95%

@@ -158,6 +158,28 @@ const {
   normalizeEnabled: normalizeWidgetIds,
   publicCatalog: publicWidgetCatalog,
 } = require('./lib/widgetCatalog');
+const {
+  TYPE: WIDGET_PRESENTATION_TYPE,
+  VERSION: WIDGET_PRESENTATION_VERSION,
+  resolveShadowEnabled: resolveWidgetPresentationShadowEnabled,
+  resolveClockEnabled: resolveClockCoordinatorEnabled,
+  resolveWeatherEnabled: resolveWeatherCoordinatorEnabled,
+  resolveHomeAssistantEnabled: resolveHomeAssistantCoordinatorEnabled,
+  resolveBrowserTasksEnabled: resolveBrowserTasksCoordinatorEnabled,
+  resolveAiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled,
+  resolveSystemSecurityEnabled: resolveSystemSecurityCoordinatorEnabled,
+  resolveRoutingFlowEnabled: resolveRoutingFlowCoordinatorEnabled,
+  resolveAgentTasksEnabled: resolveAgentTasksCoordinatorEnabled,
+  resolveCuratorGalaxyEnabled: resolveCuratorGalaxyCoordinatorEnabled,
+  resolveInfrastructureEnabled: resolveInfrastructureCoordinatorEnabled,
+  resolveServiceEnabled: resolveServiceCoordinatorEnabled,
+  resolveSiteEnabled: resolveSiteCoordinatorEnabled,
+  resolvePulseEnabled: resolvePulseCoordinatorEnabled,
+  resolveActivityEnabled: resolveActivityCoordinatorEnabled,
+  resolveSectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled,
+  resolveGithubEnabled: resolveGithubCoordinatorEnabled,
+  resolveAgentNexusEnabled: resolveAgentNexusCoordinatorEnabled,
+} = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt } = require('./social/crypto');
@@ -2048,6 +2070,64 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
   res.json({
     catalog: publicWidgetCatalog(enabled),
     enabled,
+    presentation: {
+      type: WIDGET_PRESENTATION_TYPE,
+      version: WIDGET_PRESENTATION_VERSION,
+      shadowEnabled: resolveWidgetPresentationShadowEnabled(
+        process.env.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED
+      ),
+      clockEnabled: resolveClockCoordinatorEnabled(
+        process.env.FROST_CLOCK_COORDINATOR_ENABLED
+      ),
+      weatherEnabled: resolveWeatherCoordinatorEnabled(
+        process.env.FROST_WEATHER_COORDINATOR_ENABLED
+      ),
+      homeAssistantEnabled: resolveHomeAssistantCoordinatorEnabled(
+        process.env.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED
+      ),
+      browserTasksEnabled: resolveBrowserTasksCoordinatorEnabled(
+        process.env.FROST_BROWSER_TASKS_COORDINATOR_ENABLED
+      ),
+      aiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled(
+        process.env.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED
+      ),
+      systemSecurityEnabled: resolveSystemSecurityCoordinatorEnabled(
+        process.env.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED
+      ),
+      routingFlowEnabled: resolveRoutingFlowCoordinatorEnabled(
+        process.env.FROST_ROUTING_FLOW_COORDINATOR_ENABLED
+      ),
+      agentTasksEnabled: resolveAgentTasksCoordinatorEnabled(
+        process.env.FROST_AGENT_TASKS_COORDINATOR_ENABLED
+      ),
+      curatorGalaxyEnabled: resolveCuratorGalaxyCoordinatorEnabled(
+        process.env.FROST_CURATOR_GALAXY_COORDINATOR_ENABLED
+      ),
+      infrastructureEnabled: resolveInfrastructureCoordinatorEnabled(
+        process.env.FROST_INFRASTRUCTURE_COORDINATOR_ENABLED
+      ),
+      serviceEnabled: resolveServiceCoordinatorEnabled(
+        process.env.FROST_SERVICE_COORDINATOR_ENABLED
+      ),
+      siteEnabled: resolveSiteCoordinatorEnabled(
+        process.env.FROST_SITE_COORDINATOR_ENABLED
+      ),
+      pulseEnabled: resolvePulseCoordinatorEnabled(
+        process.env.FROST_PULSE_COORDINATOR_ENABLED
+      ),
+      activityEnabled: resolveActivityCoordinatorEnabled(
+        process.env.FROST_ACTIVITY_COORDINATOR_ENABLED
+      ),
+      sectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled(
+        process.env.FROST_SECTION_METRICS_COORDINATOR_ENABLED
+      ),
+      githubEnabled: resolveGithubCoordinatorEnabled(
+        process.env.FROST_GITHUB_COORDINATOR_ENABLED
+      ),
+      agentNexusEnabled: resolveAgentNexusCoordinatorEnabled(
+        process.env.FROST_AGENT_NEXUS_COORDINATOR_ENABLED
+      ),
+    },
     settings: {
       homeAssistantUrl: normalizeWidgetHttpUrl(
         widgetSettings.homeAssistantUrl

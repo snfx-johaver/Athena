@@ -38,6 +38,333 @@ export function contextualWidgetIds(text) {
     .slice(0, 3);
 }
 
+function withoutQuotedExamples(text) {
+  return text
+    .replace(/"[^"\r\n]*"/g, ' ')
+    .replace(/“[^”\r\n]*”/g, ' ')
+    .replace(/'[^'\r\n]*'/g, ' ')
+    .replace(/`[^`\r\n]*`/g, ' ');
+}
+
+export function clockPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const clockTarget = '(?:the\\s+)?(?:clock|time\\s+widget|widget\\s+(?:for|of)\\s+time|tijdwidget|widget\\s+(?:voor|van)\\s+tijd)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,50}\\b(?:open|show|display|reveal|bring\\s+up|pull\\s+up)?[^.!?]{0,20}${clockTarget}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?(?:current\s+|local\s+)?time|what\s+time\s+is\s+it(?:\s+now)?|hoe\s+laat\s+is\s+het)\s*[?.!]*$/i.test(input)) {
+    return true;
+  }
+
+  if (/^(?:please\s+)?(?:show|tell)\s+me\s+(?:the\s+)?(?:current\s+|local\s+)?time\s*[?.!]*$/i.test(input)) {
+    return true;
+  }
+  return new RegExp(
+    `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${clockTarget}\\b`,
+    'i'
+  ).test(input);
+}
+
+export function weatherPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const weatherTarget = '(?:the\\s+)?(?:weather|weather\\s+widget|forecast|temperature\\s+outside|outside\\s+temperature|weer|weersverwachting)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,50}\\b(?:open|show|display|reveal|bring\\s+up|pull\\s+up)?[^.!?]{0,20}${weatherTarget}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:weather|forecast|temperature)\s+(?:in|for|at)\s+[a-z]/i.test(input)) return false;
+  if (/\b(?:time|clock)\b/i.test(input)) return false;
+  if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:like|outside|today))?|how(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:outside|today))?|what(?:'s| is)\s+(?:the\s+)?forecast|what(?:'s| is)\s+(?:the\s+)?temperature\s+outside|hoe\s+is\s+het\s+weer|wat\s+is\s+de\s+weersverwachting)\s*[?.!]*$/i.test(input)) {
+    return true;
+  }
+
+  return new RegExp(
+    `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${weatherTarget}\\b`,
+    'i'
+  ).test(input);
+}
+
+export function homeAssistantPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:home\\s+assistant|home\\s+automation|smart\\s+home|lights?|lamps?|thermostat|heating|climate|lampen|verlichting)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|turn|switch|set|change|adjust|control)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|turn|switch|set|change|adjust|control|dim|brighten|is|are|what)\b/i.test(input);
+}
+
+export function browserTasksPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:browser\\s+tasks?|browser\\s+automation|browser\\s+runs?|web\\s+automation)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:https?:\/\/|www\.|\/browse\b|visit|navigate\s+to|go\s+to|search\s+(?:for|the\s+web)|click|accept|submit|fill)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|running|active|progress|history|check|inspect)\b/i.test(input);
+}
+
+export function requestFlowPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:ai\\s+request\\s+flow|request\\s+flow|tool\\s+flow|live\\s+route|current\\s+request\\s+route)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|progress|current|live|check|inspect)\b/i.test(input);
+}
+
+export function systemSecurityPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const widgetTarget = '(?:system\\s+security|security\\s+status|home\\s+security|security\\s+widget|beveiliging)';
+  const stateTarget = '(?:alarm|doors?|locks?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}(?:${widgetTarget}|${stateTarget})\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (new RegExp(`^(?:please\\s+)?(?:lock|unlock|arm|disarm|open|close|set|change)\\b[^.!?]{0,30}\\b${stateTarget}\\b`, 'i').test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b(?:show|open|display|reveal|check|inspect)\\b[^.!?]{0,50}\\b${widgetTarget}\\b`, 'i').test(input)
+    || (new RegExp(`\\b${stateTarget}\\b`, 'i').test(input)
+      && /\b(?:status|state|check|inspect|is|are|what)\b/i.test(input));
+}
+
+export function routingFlowPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:system\\s+routing|routing\\s+map|system\\s+architecture|architecture\\s+map|architectuur)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|current|check|inspect)\b/i.test(input);
+}
+
+export function agentTasksPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:agent\\s+tasks?|agent\\s+jobs?|delegated\\s+tasks?|openclaw\\s+tasks?|copilot\\s+tasks?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|start|run|assign|delegate|cancel|stop|delete|retry)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|running|active|progress|history|check|inspect|what|which)\b/i.test(input);
+}
+
+export function curatorGalaxyPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:curator\\s+galaxy|movie\\s+galaxy|plex\\s+galaxy|movie\\s+librar(?:y|ies)|filmcollectie|film\\s+galaxy)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:play|stream|delete|remove|add|download|scan|refresh)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|browse|view|check|inspect|what)\b/i.test(input);
+}
+
+export function infrastructurePresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:infrastructure|infrastructure\\s+status|host\\s+metrics|cpu|gpu|disk|storage|nas|unraid|synology|host\\s+uptime)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:restart|reboot|shutdown|delete|format|mount|unmount|configure|change|set)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|usage|load|health|check|inspect|what|how)\b/i.test(input);
+}
+
+export function servicePresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:agent\\s+services?|service\\s+status|runtime\\s+status|openclaw\\s+status|hermes\\s+status)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:start|stop|restart|enable|disable|configure|change|set)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|health|check|inspect|what|which)\b/i.test(input);
+}
+
+export function sitePresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:site\\s+status|website\\s+status|website\\s+availability|snfx\\s+status|public\\s+site)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:deploy|publish|restart|stop|start|configure|change|edit)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|availability|health|check|inspect|is|what)\b/i.test(input);
+}
+
+export function pulsePresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:stack\\s+pulse|host\\s+load|system\\s+load|speech\\s+queue)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:clear|cancel|flush|restart|stop|start|configure|change|set)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|load|health|progress|check|inspect|what|how)\b/i.test(input);
+}
+
+export function activityPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:frost\\s+activity|recent\\s+activity|model\\s+activity|recent\\s+actions?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:clear|delete|remove|retry|repeat|run|execute)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|history|check|inspect|what|which)\b/i.test(input);
+}
+
+export function sectionMetricsPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:website\\s+sections?|section\\s+metrics|social\\s+scheduler|blog\\s+metrics|site\\s+sections?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|publish|schedule|post|edit|delete|remove|refresh|sync|configure|change|set)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|metrics|counts?|check|inspect|what|which|how)\b/i.test(input);
+}
+
+export function githubPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:github|github\\s+status|repository\\s+activity|repo\\s+activity|repository\\s+metrics|repo\\s+metrics)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|open|close|merge|delete|remove|push|commit|publish|deploy|rerun|retry|approve|comment)\b[^.!?]{0,40}\b(?:issue|pull\s+request|pr|workflow|commit|branch|repository|repo)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|display|reveal|status|activity|metrics|counts?|check|inspect|what|which|how)\b/i.test(input);
+}
+
+export function agentCardPresentationIntent(text, agentKey) {
+  if (typeof text !== 'string' || typeof agentKey !== 'string') return false;
+  const normalizedKey = agentKey.trim().toLowerCase();
+  const names = new Set([
+    'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy',
+  ]);
+  if (!names.has(normalizedKey)) return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = `(?:${normalizedKey}\\s+agent|agent\\s+${normalizedKey})`;
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|start|run|assign|delegate|cancel|stop|delete|retry|approve|reject|configure|change|set)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|metrics|activity|tasks?|check|inspect|what|which|how)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

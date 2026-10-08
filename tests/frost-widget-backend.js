@@ -11,6 +11,66 @@ const {
 } = require('../lib/widgetCatalog');
 const { finite, homeAssistant, parseJson, percent } = require('../lib/widgetData');
 const { marketSnapshot, normalizeSymbol, quoteFromChart } = require('../lib/marketData');
+const {
+  TYPE,
+  VERSION,
+  FLAG_ENV,
+  CLOCK_FLAG_ENV,
+  WEATHER_FLAG_ENV,
+  HOME_ASSISTANT_FLAG_ENV,
+  BROWSER_TASKS_FLAG_ENV,
+  AI_REQUEST_FLOW_FLAG_ENV,
+  SYSTEM_SECURITY_FLAG_ENV,
+  ROUTING_FLOW_FLAG_ENV,
+  AGENT_TASKS_FLAG_ENV,
+  CURATOR_GALAXY_FLAG_ENV,
+  INFRASTRUCTURE_FLAG_ENV,
+  SERVICE_FLAG_ENV,
+  SITE_FLAG_ENV,
+  PULSE_FLAG_ENV,
+  ACTIVITY_FLAG_ENV,
+  SECTION_METRICS_FLAG_ENV,
+  GITHUB_FLAG_ENV,
+  AGENT_NEXUS_FLAG_ENV,
+  DEFAULT_SHADOW_ENABLED,
+  DEFAULT_CLOCK_ENABLED,
+  DEFAULT_WEATHER_ENABLED,
+  DEFAULT_HOME_ASSISTANT_ENABLED,
+  DEFAULT_BROWSER_TASKS_ENABLED,
+  DEFAULT_AI_REQUEST_FLOW_ENABLED,
+  DEFAULT_SYSTEM_SECURITY_ENABLED,
+  DEFAULT_ROUTING_FLOW_ENABLED,
+  DEFAULT_AGENT_TASKS_ENABLED,
+  DEFAULT_CURATOR_GALAXY_ENABLED,
+  DEFAULT_INFRASTRUCTURE_ENABLED,
+  DEFAULT_SERVICE_ENABLED,
+  DEFAULT_SITE_ENABLED,
+  DEFAULT_PULSE_ENABLED,
+  DEFAULT_ACTIVITY_ENABLED,
+  DEFAULT_SECTION_METRICS_ENABLED,
+  DEFAULT_GITHUB_ENABLED,
+  DEFAULT_AGENT_NEXUS_ENABLED,
+  resolveShadowEnabled,
+  resolveClockEnabled,
+  resolveWeatherEnabled,
+  resolveHomeAssistantEnabled,
+  resolveBrowserTasksEnabled,
+  resolveAiRequestFlowEnabled,
+  resolveSystemSecurityEnabled,
+  resolveRoutingFlowEnabled,
+  resolveAgentTasksEnabled,
+  resolveCuratorGalaxyEnabled,
+  resolveInfrastructureEnabled,
+  resolveServiceEnabled,
+  resolveSiteEnabled,
+  resolvePulseEnabled,
+  resolveActivityEnabled,
+  resolveSectionMetricsEnabled,
+  resolveGithubEnabled,
+  resolveAgentNexusEnabled,
+  validateWidgetPresentation,
+  createWidgetCoordinator,
+} = require('../public/js/frost/widgetCoordinator');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -65,6 +125,300 @@ check('widget routes are authenticated and widget writes are CSRF protected', ()
   assert.match(server, /app\.put\('\/api\/admin\/frost\/widgets', requireAuth, verifyCsrf,/);
   assert.match(server, /Unknown widget id:/);
   assert.match(server, /Home Assistant URL must be an HTTP or HTTPS URL/);
+});
+
+check('presentation shadow mode is independently server-controlled and defaults off', () => {
+  assert.strictEqual(FLAG_ENV, 'FROST_WIDGET_PRESENTATION_SHADOW_ENABLED');
+  assert.strictEqual(DEFAULT_SHADOW_ENABLED, false);
+  assert.strictEqual(resolveShadowEnabled(undefined), false);
+  assert.strictEqual(resolveShadowEnabled('true'), true);
+  assert.strictEqual(resolveShadowEnabled('false', 'true'), false);
+  assert.match(server, /shadowEnabled:\s*resolveWidgetPresentationShadowEnabled\(\s*process\.env\.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED/);
+});
+
+check('Clock coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(CLOCK_FLAG_ENV, 'FROST_CLOCK_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_CLOCK_ENABLED, false);
+  assert.strictEqual(resolveClockEnabled(undefined), false);
+  assert.strictEqual(resolveClockEnabled('true'), true);
+  assert.strictEqual(resolveClockEnabled('false', 'true'), false);
+  assert.match(server, /clockEnabled:\s*resolveClockCoordinatorEnabled\(\s*process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
+});
+
+check('Weather coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(WEATHER_FLAG_ENV, 'FROST_WEATHER_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_WEATHER_ENABLED, false);
+  assert.strictEqual(resolveWeatherEnabled(undefined), false);
+  assert.strictEqual(resolveWeatherEnabled('true'), true);
+  assert.strictEqual(resolveWeatherEnabled('false', 'true'), false);
+  assert.match(server, /weatherEnabled:\s*resolveWeatherCoordinatorEnabled\(\s*process\.env\.FROST_WEATHER_COORDINATOR_ENABLED/);
+});
+
+check('Home Assistant coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(HOME_ASSISTANT_FLAG_ENV, 'FROST_HOME_ASSISTANT_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_HOME_ASSISTANT_ENABLED, false);
+  assert.strictEqual(resolveHomeAssistantEnabled(undefined), false);
+  assert.strictEqual(resolveHomeAssistantEnabled('true'), true);
+  assert.strictEqual(resolveHomeAssistantEnabled('false', 'true'), false);
+  assert.match(server, /homeAssistantEnabled:\s*resolveHomeAssistantCoordinatorEnabled\(\s*process\.env\.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED/);
+});
+
+check('Browser Tasks coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(BROWSER_TASKS_FLAG_ENV, 'FROST_BROWSER_TASKS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_BROWSER_TASKS_ENABLED, false);
+  assert.strictEqual(resolveBrowserTasksEnabled(undefined), false);
+  assert.strictEqual(resolveBrowserTasksEnabled('true'), true);
+  assert.strictEqual(resolveBrowserTasksEnabled('false', 'true'), false);
+  assert.match(server, /browserTasksEnabled:\s*resolveBrowserTasksCoordinatorEnabled\(\s*process\.env\.FROST_BROWSER_TASKS_COORDINATOR_ENABLED/);
+});
+
+check('AI Request Flow coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AI_REQUEST_FLOW_FLAG_ENV, 'FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AI_REQUEST_FLOW_ENABLED, false);
+  assert.strictEqual(resolveAiRequestFlowEnabled(undefined), false);
+  assert.strictEqual(resolveAiRequestFlowEnabled('true'), true);
+  assert.strictEqual(resolveAiRequestFlowEnabled('false', 'true'), false);
+  assert.match(server, /aiRequestFlowEnabled:\s*resolveAiRequestFlowCoordinatorEnabled\(\s*process\.env\.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED/);
+});
+
+check('System Security coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SYSTEM_SECURITY_FLAG_ENV, 'FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SYSTEM_SECURITY_ENABLED, false);
+  assert.strictEqual(resolveSystemSecurityEnabled(undefined), false);
+  assert.strictEqual(resolveSystemSecurityEnabled('true'), true);
+  assert.strictEqual(resolveSystemSecurityEnabled('false', 'true'), false);
+  assert.match(server, /systemSecurityEnabled:\s*resolveSystemSecurityCoordinatorEnabled\(\s*process\.env\.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED/);
+});
+
+check('System Routing coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(ROUTING_FLOW_FLAG_ENV, 'FROST_ROUTING_FLOW_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_ROUTING_FLOW_ENABLED, false);
+  assert.strictEqual(resolveRoutingFlowEnabled(undefined), false);
+  assert.strictEqual(resolveRoutingFlowEnabled('true'), true);
+  assert.strictEqual(resolveRoutingFlowEnabled('false', 'true'), false);
+  assert.match(server, /routingFlowEnabled:\s*resolveRoutingFlowCoordinatorEnabled\(\s*process\.env\.FROST_ROUTING_FLOW_COORDINATOR_ENABLED/);
+});
+
+check('Agent Tasks coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_TASKS_FLAG_ENV, 'FROST_AGENT_TASKS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_TASKS_ENABLED, false);
+  assert.strictEqual(resolveAgentTasksEnabled(undefined), false);
+  assert.strictEqual(resolveAgentTasksEnabled('true'), true);
+  assert.strictEqual(resolveAgentTasksEnabled('false', 'true'), false);
+  assert.match(server, /agentTasksEnabled:\s*resolveAgentTasksCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_TASKS_COORDINATOR_ENABLED/);
+});
+
+check('Curator Galaxy coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(CURATOR_GALAXY_FLAG_ENV, 'FROST_CURATOR_GALAXY_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_CURATOR_GALAXY_ENABLED, false);
+  assert.strictEqual(resolveCuratorGalaxyEnabled(undefined), false);
+  assert.strictEqual(resolveCuratorGalaxyEnabled('true'), true);
+  assert.strictEqual(resolveCuratorGalaxyEnabled('false', 'true'), false);
+  assert.match(server, /curatorGalaxyEnabled:\s*resolveCuratorGalaxyCoordinatorEnabled\(\s*process\.env\.FROST_CURATOR_GALAXY_COORDINATOR_ENABLED/);
+});
+check('Infrastructure coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(INFRASTRUCTURE_FLAG_ENV, 'FROST_INFRASTRUCTURE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_INFRASTRUCTURE_ENABLED, false);
+  assert.strictEqual(resolveInfrastructureEnabled(undefined), false);
+  assert.strictEqual(resolveInfrastructureEnabled('true'), true);
+  assert.strictEqual(resolveInfrastructureEnabled('false', 'true'), false);
+  assert.match(server, /infrastructureEnabled:\s*resolveInfrastructureCoordinatorEnabled\(\s*process\.env\.FROST_INFRASTRUCTURE_COORDINATOR_ENABLED/);
+});
+check('Agent Services coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SERVICE_FLAG_ENV, 'FROST_SERVICE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SERVICE_ENABLED, false);
+  assert.strictEqual(resolveServiceEnabled(undefined), false);
+  assert.strictEqual(resolveServiceEnabled('true'), true);
+  assert.strictEqual(resolveServiceEnabled('false', 'true'), false);
+  assert.match(server, /serviceEnabled:\s*resolveServiceCoordinatorEnabled\(\s*process\.env\.FROST_SERVICE_COORDINATOR_ENABLED/);
+});
+check('Site Status coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SITE_FLAG_ENV, 'FROST_SITE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SITE_ENABLED, false);
+  assert.strictEqual(resolveSiteEnabled(undefined), false);
+  assert.strictEqual(resolveSiteEnabled('true'), true);
+  assert.strictEqual(resolveSiteEnabled('false', 'true'), false);
+  assert.match(server, /siteEnabled:\s*resolveSiteCoordinatorEnabled\(\s*process\.env\.FROST_SITE_COORDINATOR_ENABLED/);
+});
+check('Stack Pulse coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(PULSE_FLAG_ENV, 'FROST_PULSE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_PULSE_ENABLED, false);
+  assert.strictEqual(resolvePulseEnabled(undefined), false);
+  assert.strictEqual(resolvePulseEnabled('true'), true);
+  assert.strictEqual(resolvePulseEnabled('false', 'true'), false);
+  assert.match(server, /pulseEnabled:\s*resolvePulseCoordinatorEnabled\(\s*process\.env\.FROST_PULSE_COORDINATOR_ENABLED/);
+});
+check('Frost Activity coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(ACTIVITY_FLAG_ENV, 'FROST_ACTIVITY_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_ACTIVITY_ENABLED, false);
+  assert.strictEqual(resolveActivityEnabled(undefined), false);
+  assert.strictEqual(resolveActivityEnabled('true'), true);
+  assert.strictEqual(resolveActivityEnabled('false', 'true'), false);
+  assert.match(server, /activityEnabled:\s*resolveActivityCoordinatorEnabled\(\s*process\.env\.FROST_ACTIVITY_COORDINATOR_ENABLED/);
+});
+check('Website Sections coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SECTION_METRICS_FLAG_ENV, 'FROST_SECTION_METRICS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SECTION_METRICS_ENABLED, false);
+  assert.strictEqual(resolveSectionMetricsEnabled(undefined), false);
+  assert.strictEqual(resolveSectionMetricsEnabled('true'), true);
+  assert.strictEqual(resolveSectionMetricsEnabled('false', 'true'), false);
+  assert.match(server, /sectionMetricsEnabled:\s*resolveSectionMetricsCoordinatorEnabled\(\s*process\.env\.FROST_SECTION_METRICS_COORDINATOR_ENABLED/);
+});
+check('GitHub coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(GITHUB_FLAG_ENV, 'FROST_GITHUB_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_GITHUB_ENABLED, false);
+  assert.strictEqual(resolveGithubEnabled(undefined), false);
+  assert.strictEqual(resolveGithubEnabled('true'), true);
+  assert.strictEqual(resolveGithubEnabled('false', 'true'), false);
+  assert.match(server, /githubEnabled:\s*resolveGithubCoordinatorEnabled\(\s*process\.env\.FROST_GITHUB_COORDINATOR_ENABLED/);
+});
+check('Nexus Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_NEXUS_FLAG_ENV, 'FROST_AGENT_NEXUS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_NEXUS_ENABLED, false);
+  assert.strictEqual(resolveAgentNexusEnabled(undefined), false);
+  assert.strictEqual(resolveAgentNexusEnabled('true'), true);
+  assert.strictEqual(resolveAgentNexusEnabled('false', 'true'), false);
+  assert.match(server, /agentNexusEnabled:\s*resolveAgentNexusCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_NEXUS_COORDINATOR_ENABLED/);
+});
+
+check('presentation validation accepts only registered enabled authorized widgets', () => {
+  const knownWidgetIds = new Set(['clock', 'weather', 'system-security']);
+  const enabledWidgetIds = new Set(['clock', 'system-security']);
+  const authorizedWidgetIds = new Set(['clock']);
+  const base = {
+    type: TYPE,
+    version: VERSION,
+    requestId: 'req-123',
+    widgetId: 'clock',
+    behavior: ['open', 'expand', 'focus', 'highlight'],
+    reason: 'current_time_requested',
+    source: 'local-intent',
+    ttlMs: 4000,
+  };
+  const policy = { knownWidgetIds, enabledWidgetIds, authorizedWidgetIds };
+  assert.deepStrictEqual(validateWidgetPresentation(base, policy).action, base);
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'selector:#clock' }, policy).error.code,
+    'invalid_widget_id'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'unknown-widget' }, policy).error.code,
+    'unknown_widget'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'weather' }, policy).error.code,
+    'disabled_widget'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'system-security' }, policy).error.code,
+    'unauthorized_widget'
+  );
+});
+
+check('presentation validation rejects selectors HTML scripts executable fields and malformed correlation', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock']),
+    enabledWidgetIds: new Set(['clock']),
+    authorizedWidgetIds: new Set(['clock']),
+  };
+  const base = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['open'], reason: 'current_time_requested', source: 'local-intent', ttlMs: 4000,
+  };
+  for (const [field, value] of [
+    ['selector', '#clock'],
+    ['html', '<img src=x onerror=alert(1)>'],
+    ['script', 'alert(1)'],
+    ['payload', { execute: true }],
+    ['onPresent', () => {}],
+  ]) {
+    assert.strictEqual(
+      validateWidgetPresentation({ ...base, [field]: value }, policy).error.code,
+      'unexpected_field',
+      field
+    );
+  }
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, behavior: ['open', 'execute'] }, policy).error.code,
+    'invalid_behavior'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, requestId: '<script>' }, policy).error.code,
+    'invalid_request_id'
+  );
+  const getterPayload = {};
+  Object.defineProperty(getterPayload, 'type', { enumerable: true, get() { throw new Error('executed'); } });
+  assert.strictEqual(validateWidgetPresentation(getterPayload, policy).error.code, 'invalid_action');
+});
+
+check('the coordinator is inert while off and validates without presenting in shadow mode', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock']),
+    enabledWidgetIds: new Set(['clock']),
+    authorizedWidgetIds: new Set(['clock']),
+  };
+  const action = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['open'], reason: 'current_time_requested', source: 'local-intent', ttlMs: 4000,
+  };
+  const observed = [];
+  const coordinator = createWidgetCoordinator({ policy, onShadowAction: value => observed.push(value) });
+  assert.strictEqual(coordinator.present(action).error.code, 'presentation_disabled');
+  assert.strictEqual(observed.length, 0);
+  coordinator.configure({ shadowEnabled: true });
+  assert.strictEqual(coordinator.present(action).mode, 'shadow');
+  assert.strictEqual(observed.length, 1);
+  assert.strictEqual(coordinator.present({ ...action, html: '<b>x</b>' }).error.code, 'unexpected_field');
+  assert.strictEqual(observed.length, 1);
+});
+
+check('active presentation is limited to the independently enabled widget set', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock', 'weather']),
+    enabledWidgetIds: new Set(['clock', 'weather']),
+    authorizedWidgetIds: new Set(['clock', 'weather']),
+  };
+  const calls = [];
+  const coordinator = createWidgetCoordinator({
+    policy,
+    activeWidgetIds: new Set(['clock']),
+    presenter: action => {
+      calls.push(action.widgetId);
+      return { temporary: true };
+    },
+  });
+  const action = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['open'], reason: 'current_time_requested', source: 'local-intent', ttlMs: 4000,
+  };
+  const active = coordinator.present(action);
+  assert.strictEqual(active.mode, 'active');
+  assert.deepStrictEqual(active.result, { temporary: true });
+  assert.deepStrictEqual(calls, ['clock']);
+  assert.strictEqual(
+    coordinator.present({ ...action, widgetId: 'weather' }).error.code,
+    'widget_not_active'
+  );
+  assert.deepStrictEqual(calls, ['clock']);
+});
+
+check('must-fail controls prove forbidden operations are not accepted accidentally', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock']),
+    enabledWidgetIds: new Set(['clock']),
+    authorizedWidgetIds: new Set(['clock']),
+  };
+  const unsafe = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['execute'], reason: 'current_time_requested', source: 'local-intent',
+    ttlMs: 4000, selector: '#clock',
+  };
+  assert.throws(() => {
+    assert.strictEqual(validateWidgetPresentation(unsafe, policy).ok, true);
+  }, /false !== true/);
+  assert.throws(() => {
+    assert.strictEqual(resolveShadowEnabled(undefined), true);
+  }, /false !== true/);
 });
 
 check('market symbols are bounded and quote changes are derived from provider evidence', () => {
