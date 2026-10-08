@@ -3126,13 +3126,6 @@ function whenCriticalAssetsReady(assets) {
   return Promise.all([floor, Promise.race([settled, timeout])]);
 }
 
-// ---- FADE-IN SYSTEM ----
-let fadeInProgress = 0;
-const fadeInDuration = 2.5; // seconds
-let fadeInStartTime = 0;
-// --- PERFORMANCE: Collect materials once to avoid per-frame full traverse ---
-let fadeInMaterials = null;
-
 // ---- INIT & ANIMATE ----
 let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
 let scrollProgress = 0;
@@ -3206,8 +3199,6 @@ async function init() {
     // Add model glow for light mode (created once, toggled via theme event)
     // Initialize glow/vapor for the current theme
     setThemeEffects(resolvedTheme);
-    // Start invisible for fade-in
-    fox.group.traverse(c => { if (c.material) { c.material.transparent = true; } });
     // 'MODEL READY' used to be reported here, at construction time, which was
     // simply untrue -- the download had barely started. Report it when the
     // model has actually arrived so the progress bar means something.
@@ -3306,9 +3297,8 @@ async function init() {
   }
 
   whenCriticalAssetsReady(criticalAssets).then(() => {
-    hideLoader();
-    fadeInStartTime = performance.now() * 0.001;
     if (volumetric) volumetric.group.visible = true;
+    hideLoader();
   });
 
   sceneInitialized = true;
@@ -3427,39 +3417,6 @@ function animate() {
     audioMid = audio.mid;
     audioHigh = audio.high;
     audioEnergy = audio.energy;
-  }
-
-  // ---- Fade-in ----
-  if (fox && fadeInStartTime > 0 && fadeInProgress < 1) {
-    fadeInProgress = Math.min((time - fadeInStartTime) / fadeInDuration, 1);
-    const eased = fadeInProgress * fadeInProgress * (3 - 2 * fadeInProgress); // smoothstep
-
-    // --- PERFORMANCE: Collect materials once, reuse cached list ---
-    if (!fadeInMaterials) {
-      fadeInMaterials = [];
-      fox.group.traverse(c => {
-        if (c.material) {
-          const hasUniformOpacity = c.material.uniforms && c.material.uniforms.uOpacity;
-          const baseOp = hasUniformOpacity
-            ? c.material.uniforms.uOpacity.value
-            : c.material.opacity;
-          fadeInMaterials.push({ material: c.material, baseOpacity: baseOp, hasUniform: !!hasUniformOpacity });
-        }
-      });
-    }
-
-    for (const entry of fadeInMaterials) {
-      if (entry.hasUniform) {
-        entry.material.uniforms.uOpacity.value = entry.baseOpacity * eased;
-      } else {
-        entry.material.opacity = entry.baseOpacity * eased;
-      }
-    }
-
-    // Fade volumetric
-    if (volumetric) {
-      volumetric.cone.material.uniforms.uOpacity.value = 0.12 * eased;
-    }
   }
 
   // Smooth mouse

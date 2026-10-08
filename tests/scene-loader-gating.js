@@ -121,6 +121,24 @@ test('the loader waits on the real assets', () => {
     'hideLoader must be called from the asset gate');
 });
 
+test('the loader reveal keeps the fox opaque over the animated background', () => {
+  assert.doesNotMatch(
+    src,
+    /fox\.group\.traverse\([^]*?material\.transparent\s*=\s*true/,
+    'making the fox transparent exposes the abstract background pattern through its fur',
+  );
+  assert.doesNotMatch(
+    src,
+    /fadeInMaterials|material\.opacity\s*=\s*entry\.baseOpacity\s*\*\s*eased/,
+    'the loader transition must reveal an already-opaque fox instead of alpha-fading its materials',
+  );
+  assert.match(
+    src,
+    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = true;\s*hideLoader\(\);/,
+    'the gated reveal must still enable the scene lighting and dismiss the loader',
+  );
+});
+
 test('the wait is bounded so the loader can never trap the user', () => {
   assert.match(src, /CRITICAL_ASSET_TIMEOUT_MS/, 'there must be a timeout constant');
   assert.match(src, /Promise\.race\(\[settled, timeout\]\)/,
