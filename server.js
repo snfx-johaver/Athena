@@ -165,6 +165,7 @@ const {
   resolveWeatherEnabled: resolveWeatherCoordinatorEnabled,
   resolveHomeAssistantEnabled: resolveHomeAssistantCoordinatorEnabled,
   resolveBrowserTasksEnabled: resolveBrowserTasksCoordinatorEnabled,
+  resolveAiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2061,6 +2062,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       browserTasksEnabled: resolveBrowserTasksCoordinatorEnabled(
         process.env.FROST_BROWSER_TASKS_COORDINATOR_ENABLED
+      ),
+      aiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled(
+        process.env.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED
       ),
     },
     settings: {

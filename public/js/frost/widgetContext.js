@@ -130,6 +130,22 @@ export function browserTasksPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|state|running|active|progress|history|check|inspect)\b/i.test(input);
 }
 
+export function requestFlowPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:ai\\s+request\\s+flow|request\\s+flow|tool\\s+flow|live\\s+route|current\\s+request\\s+route)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|progress|current|live|check|inspect)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

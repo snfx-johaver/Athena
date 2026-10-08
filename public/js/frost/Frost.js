@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, weatherPresentationIntent } from './widgetContext.js?v=11';
-import './widgetCoordinator.js?v=5';
+import { browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=12';
+import './widgetCoordinator.js?v=6';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1709,6 +1709,7 @@ async function setupVoice() {
     let weatherCoordinatorEnabled = false;
     let homeAssistantCoordinatorEnabled = false;
     let browserTasksCoordinatorEnabled = false;
+    let aiRequestFlowCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1723,7 +1724,8 @@ async function setupVoice() {
         .filter(widgetId => (!clockCoordinatorEnabled || widgetId !== 'clock')
           && (!weatherCoordinatorEnabled || widgetId !== 'weather')
           && (!homeAssistantCoordinatorEnabled || widgetId !== 'home-assistant')
-          && (!browserTasksCoordinatorEnabled || widgetId !== 'browser-tasks'));
+          && (!browserTasksCoordinatorEnabled || widgetId !== 'browser-tasks')
+          && (!aiRequestFlowCoordinatorEnabled || widgetId !== 'request-flow'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2144,6 +2146,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentRequestFlow(reason, source = 'local-intent') {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'request-flow',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source,
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2236,6 +2250,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (aiRequestFlowCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('request-flow')) {
+        const remainingIds = command.ids.filter(id => id !== 'request-flow');
+        if (requestFlowPresentationIntent(text)) {
+          const result = presentRequestFlow('explicit_request_flow_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened AI Request Flow.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'AI Request Flow is disabled by the site configuration.'
+              : 'AI Request Flow is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2304,13 +2336,17 @@ async function setupVoice() {
       const browserTasksIntent = browserTasksCoordinatorEnabled
         && browserTasksPresentationIntent(event.detail?.text);
       if (browserTasksIntent) presentBrowserTasks('browser_tasks_status_request');
+      const requestFlowIntent = aiRequestFlowCoordinatorEnabled
+        && requestFlowPresentationIntent(event.detail?.text);
+      if (requestFlowIntent) presentRequestFlow('request_flow_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
           .filter(id => (!clockCoordinatorEnabled || id !== 'clock')
             && (!weatherCoordinatorEnabled || id !== 'weather')
             && (!homeAssistantCoordinatorEnabled || id !== 'home-assistant')
-            && (!browserTasksCoordinatorEnabled || id !== 'browser-tasks'))
+            && (!browserTasksCoordinatorEnabled || id !== 'browser-tasks')
+            && (!aiRequestFlowCoordinatorEnabled || id !== 'request-flow'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2323,6 +2359,10 @@ async function setupVoice() {
     });
     window.addEventListener('frost:request-path', () => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      if (aiRequestFlowCoordinatorEnabled) {
+        presentRequestFlow('request_path_updated', 'request-path');
+        return;
+      }
       const panel = widgetRegistry.get('request-flow');
       if (!panel || !enabledWidgetIds.has('request-flow') || panel.dataset.widgetReady === 'false') return;
       savedWidgetLayout['request-flow'] = {
@@ -2633,6 +2673,7 @@ async function setupVoice() {
             ...(data.presentation?.weatherEnabled === true ? ['weather'] : []),
             ...(data.presentation?.homeAssistantEnabled === true ? ['home-assistant'] : []),
             ...(data.presentation?.browserTasksEnabled === true ? ['browser-tasks'] : []),
+            ...(data.presentation?.aiRequestFlowEnabled === true ? ['request-flow'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2645,6 +2686,7 @@ async function setupVoice() {
         weatherCoordinatorEnabled = data.presentation?.weatherEnabled === true;
         homeAssistantCoordinatorEnabled = data.presentation?.homeAssistantEnabled === true;
         browserTasksCoordinatorEnabled = data.presentation?.browserTasksEnabled === true;
+        aiRequestFlowCoordinatorEnabled = data.presentation?.aiRequestFlowEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

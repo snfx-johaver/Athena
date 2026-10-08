@@ -12,11 +12,13 @@
   const WEATHER_FLAG_ENV = 'FROST_WEATHER_COORDINATOR_ENABLED';
   const HOME_ASSISTANT_FLAG_ENV = 'FROST_HOME_ASSISTANT_COORDINATOR_ENABLED';
   const BROWSER_TASKS_FLAG_ENV = 'FROST_BROWSER_TASKS_COORDINATOR_ENABLED';
+  const AI_REQUEST_FLOW_FLAG_ENV = 'FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
   const DEFAULT_HOME_ASSISTANT_ENABLED = false;
   const DEFAULT_BROWSER_TASKS_ENABLED = false;
+  const DEFAULT_AI_REQUEST_FLOW_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -78,6 +80,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_BROWSER_TASKS_ENABLED;
+  }
+
+  function resolveAiRequestFlowEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AI_REQUEST_FLOW_ENABLED;
   }
 
   function failure(code, message) {
@@ -244,11 +254,13 @@
     WEATHER_FLAG_ENV,
     HOME_ASSISTANT_FLAG_ENV,
     BROWSER_TASKS_FLAG_ENV,
+    AI_REQUEST_FLOW_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
     DEFAULT_HOME_ASSISTANT_ENABLED,
     DEFAULT_BROWSER_TASKS_ENABLED,
+    DEFAULT_AI_REQUEST_FLOW_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -256,6 +268,7 @@
     resolveWeatherEnabled,
     resolveHomeAssistantEnabled,
     resolveBrowserTasksEnabled,
+    resolveAiRequestFlowEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

@@ -203,6 +203,28 @@ check('Browser Tasks presentation recognizes status requests without stealing br
     'What is browser automation?',
   ]) assert.equal(module.exports.browserTasksPresentationIntent(text), false, text);
 });
+check('AI Request Flow presentation recognizes bounded route-status requests', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show the AI request flow',
+    'Open the request flow widget',
+    'Check the current request route',
+    'Display the live route',
+    'Inspect tool flow status',
+  ]) assert.equal(module.exports.requestFlowPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open the AI request flow.',
+    'The example says "show the request flow".',
+    'Explain request flow architecture',
+    'Create a request flow diagram',
+    'Tool flow is an architectural concept.',
+  ]) assert.equal(module.exports.requestFlowPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -256,6 +278,26 @@ check('Browser Tasks coordinator only presents status behind its own flag', () =
     frost.indexOf('function revealContextWidgets(ids)')
   );
   assert.doesNotMatch(presenter, /fetch\(|browser-task-launch|\/api\/frost\/browser\/tasks/);
+});
+check('AI Request Flow coordinator migrates context and live request-path presentation only', () => {
+  assert.match(server, /process\.env\.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.aiRequestFlowEnabled === true \? \['request-flow'\] : \[\]/);
+  assert.match(frost, /requestFlowPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentRequestFlow\('request_flow_status_request'\)/);
+  assert.match(frost, /presentRequestFlow\('request_path_updated', 'request-path'\)/);
+  assert.match(frost, /aiRequestFlowCoordinatorEnabled = data\.presentation\?\.aiRequestFlowEnabled === true/);
+  const activePath = frost.slice(
+    frost.indexOf("window.addEventListener('frost:request-path'"),
+    frost.indexOf('const catalogBackdrop', frost.indexOf("window.addEventListener('frost:request-path'"))
+  );
+  assert.match(activePath, /if \(aiRequestFlowCoordinatorEnabled\)[^]*?presentRequestFlow\('request_path_updated', 'request-path'\)[^]*?return;/);
+  const coordinatorBranch = activePath.slice(
+    activePath.indexOf('if (aiRequestFlowCoordinatorEnabled)'),
+    activePath.indexOf("const panel = widgetRegistry.get('request-flow')")
+  );
+  assert.doesNotMatch(coordinatorBranch, /persistWidgetLayout\(|savedWidgetLayout/);
+  assert.match(activePath, /persistWidgetLayout\(\)/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
