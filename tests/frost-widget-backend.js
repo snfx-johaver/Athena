@@ -39,6 +39,7 @@ const {
   AGENT_KEEPER_FLAG_ENV,
   AGENT_CURATOR_FLAG_ENV,
   AGENT_GRID_FLAG_ENV,
+  AGENT_HEARTH_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -64,6 +65,7 @@ const {
   DEFAULT_AGENT_KEEPER_ENABLED,
   DEFAULT_AGENT_CURATOR_ENABLED,
   DEFAULT_AGENT_GRID_ENABLED,
+  DEFAULT_AGENT_HEARTH_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -89,6 +91,7 @@ const {
   resolveAgentKeeperEnabled,
   resolveAgentCuratorEnabled,
   resolveAgentGridEnabled,
+  resolveAgentHearthEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -360,6 +363,15 @@ check('Grid Agent coordinator activation is an independent default-off server fl
   assert.strictEqual(resolveAgentGridEnabled('true'), true);
   assert.strictEqual(resolveAgentGridEnabled('false', 'true'), false);
   assert.match(server, /agentGridEnabled:\s*resolveAgentGridCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_GRID_COORDINATOR_ENABLED/);
+});
+
+check('Hearth Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_HEARTH_FLAG_ENV, 'FROST_AGENT_HEARTH_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_HEARTH_ENABLED, false);
+  assert.strictEqual(resolveAgentHearthEnabled(undefined), false);
+  assert.strictEqual(resolveAgentHearthEnabled('true'), true);
+  assert.strictEqual(resolveAgentHearthEnabled('false', 'true'), false);
+  assert.match(server, /agentHearthEnabled:\s*resolveAgentHearthCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_HEARTH_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {
