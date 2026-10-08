@@ -59,6 +59,11 @@
 #
 set -uo pipefail
 
+say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+ok()   { printf '    \033[32mok\033[0m   %s\n' "$*"; }
+warn() { printf '    \033[33mwarn\033[0m %s\n' "$*"; }
+die()  { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
+
 PAYLOAD="${1:-}"
 
 # BACKUP-ONLY MODE. `deploy-snfx-5.0.sh --backup-only [label]` runs the Backing
@@ -86,6 +91,12 @@ fi
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
 CONTAINER="snfx-online"
+KOMETA_RUNNER_CONTAINER="snfx-kometa-runner"
+KOMETA_RUNNER_SERVICE="kometa-runner"
+BROWSER_CONTAINER="snfx-browser-worker"
+BROWSER_SERVICE="browser-worker"
+UNRAID_METRICS_CONTAINER="snfx-unraid-metrics"
+UNRAID_METRICS_SERVICE="unraid-metrics"
 BACKUP_DIR="${DEPLOY_DIR}/.deploy-backup"
 LABEL="${DEPLOY_LABEL:-snfx-5.0}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -97,11 +108,6 @@ case "$DRY_RUN" in
 esac
 [ "$DRY_RUN" = 0 ] || [ -n "$BACKUP_ONLY" ] ||
   die "DRY_RUN=1 requires --backup-only"
-
-say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
-ok()   { printf '    \033[32mok\033[0m   %s\n' "$*"; }
-warn() { printf '    \033[33mwarn\033[0m %s\n' "$*"; }
-die()  { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 say "Preflight"
@@ -367,6 +373,44 @@ owned_backups() {
   done
 }
 
+backup_families() {
+  local dir="$1" suffix="$2" suffix_re f base
+  case "$suffix" in
+    .tar.gz) suffix_re='\.tar\.gz' ;;
+    .sql.gz) suffix_re='\.sql\.gz' ;;
+    *)
+      warn "retention: unsupported backup suffix '$suffix' -- pruning nothing."
+      return 0
+      ;;
+  esac
+  for f in "$dir"/*"$suffix"; do
+    [ -e "$f" ] || continue
+    base="${f##*/}"
+    if [[ "$base" =~ ^(.+)-[0-9]{8}-[0-9]{6}${suffix_re}$ ]]; then
+      printf '%s-\n' "${BASH_REMATCH[1]}"
+    fi
+  done | sort -u
+}
+
+prune_all_backups() {
+  local suffix="$1" keep="$2" families prefix
+  families="$(
+    {
+      backup_families "$BACKUP_DIR" "$suffix"
+      # A dry run has no new file on disk, but its would-be family must still
+      # be exercised exactly as a real backup made by this invocation would be.
+      if [ "$DRY_RUN" = 1 ]; then printf '%s-\n' "$LABEL"; fi
+    } | sort -u
+  )"
+  [ -n "$families" ] || return 0
+  while IFS= read -r prefix; do
+    [ -n "$prefix" ] || continue
+    prune_backups "$suffix" "$keep" "$prefix"
+  done <<BACKUP_FAMILIES
+$families
+BACKUP_FAMILIES
+}
+
 prune_backups() {
   local suffix="$1" keep="$2" list count newest doomed n f left sig
   # IDENTITY. The population a retention policy may delete has to be the
@@ -381,11 +425,11 @@ prune_backups() {
   # `ok: retention: pruned 24 old *.tar.gz, 10 remain of 34` -- with all three
   # numbers correct.
   #
-  # Scope the glob to the label this run owns, so what retention may delete
-  # equals what this run would have created. Each family is then retained
-  # independently and a singleton checkpoint is never in scope at all. The
-  # prefix is a parameter so the tests drive the same code path production
-  # does, rather than a permissive default that only they ever see.
+  # Scope this operation to exactly one label family. prune_all_backups()
+  # discovers every timestamp-shaped family and invokes this function once per
+  # family, so a label rename does not orphan the old series and no family can
+  # consume another family's keep budget. Singleton and two-file checkpoints
+  # remain below the threshold and are left untouched.
   #
   # The dumps have the same shape: 12 *.sql.gz across 3 families, 10 of them
   # this script's and the other two hand-made -- db-511, db-pre512 -- and being
@@ -546,7 +590,7 @@ prune_backups() {
   list="$(
     {
       owned_backups "$BACKUP_DIR" "$prefix" "$stamp" "$suffix"
-      if [ "$DRY_RUN" = 1 ]; then
+      if [ "$DRY_RUN" = 1 ] && [ "$prefix" = "${LABEL-}-" ]; then
         case "$suffix" in
           .tar.gz) printf '%s\n' "$BACKUP" ;;
           .sql.gz) printf '%s\n' "$DB_BACKUP" ;;
@@ -600,7 +644,7 @@ prune_backups() {
   loose="$(
     {
       owned_backups "$BACKUP_DIR" "$prefix" '*' "$suffix"
-      if [ "$DRY_RUN" = 1 ]; then
+      if [ "$DRY_RUN" = 1 ] && [ "$prefix" = "${LABEL-}-" ]; then
         case "$suffix" in
           .tar.gz) printf '%s\n' "$BACKUP" ;;
           .sql.gz) printf '%s\n' "$DB_BACKUP" ;;
@@ -674,7 +718,7 @@ PRUNE_LIST
   ok "retention: pruned $n old *$suffix, $left remain of $count"
 }
 
-prune_backups '.tar.gz' "$KEEP_BACKUPS"
+prune_all_backups '.tar.gz' "$KEEP_BACKUPS"
 
 # GATE THE DUMP PRUNE ON THE VERDICT THIS SCRIPT ALREADY REACHED, rather than
 # on the weaker one prune_backups can reach by itself.
@@ -711,7 +755,7 @@ prune_backups '.tar.gz' "$KEEP_BACKUPS"
 # DRY_RUN has no dump to verify and must still exercise the retention report,
 # so it keeps the path it always had.
 if [ "$DRY_RUN" = 1 ] || [ -n "$DB_BACKUP_OK" ]; then
-  prune_backups '.sql.gz' "$KEEP_BACKUPS"
+  prune_all_backups '.sql.gz' "$KEEP_BACKUPS"
 else
   warn "retention: NOT pruning *.sql.gz -- no verified new dump this run. Old
        dumps are kept precisely because this run failed to replace them."
@@ -1143,7 +1187,16 @@ fi
 say "Building and starting"
 # ---------------------------------------------------------------------------
 
-docker compose up -d --build "$CONTAINER" \
+if ! grep -qE '^BROWSER_WORKER_TOKEN=.{32,}$' .env 2>/dev/null; then
+  BROWSER_WORKER_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  [ "${#BROWSER_WORKER_TOKEN}" -eq 64 ] ||
+    die "could not generate BROWSER_WORKER_TOKEN"
+  printf '\nBROWSER_WORKER_TOKEN=%s\n' "$BROWSER_WORKER_TOKEN" >> .env
+  chmod 600 .env 2>/dev/null || true
+  ok "generated dedicated browser-worker token"
+fi
+
+docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" \
   || die "build or start failed. The previous image is preserved as
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
@@ -1165,6 +1218,47 @@ done
     docker logs --tail 100 ${CONTAINER}
     rollback: bash ${DEPLOY_DIR}/scripts/rollback-snfx-5.0.sh"
 ok "container is healthy"
+
+BROWSER_HEALTHY=""
+for _ in $(seq 1 45); do
+  sleep 2
+  BROWSER_STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$BROWSER_CONTAINER" 2>/dev/null || echo unknown)"
+  if [ "$BROWSER_STATUS" = "healthy" ]; then
+    BROWSER_HEALTHY="yes"; break
+  fi
+  if [ "$BROWSER_STATUS" = "unhealthy" ]; then break; fi
+done
+[ -n "$BROWSER_HEALTHY" ] || die "browser worker did not become healthy.
+    docker logs --tail 100 ${BROWSER_CONTAINER}
+    the main site may still be healthy, but browser tasks are unavailable"
+ok "browser worker is healthy and private"
+
+UNRAID_METRICS_HEALTHY=""
+for _ in $(seq 1 45); do
+  sleep 2
+  UNRAID_METRICS_STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$UNRAID_METRICS_CONTAINER" 2>/dev/null || echo unknown)"
+  if [ "$UNRAID_METRICS_STATUS" = "healthy" ]; then
+    UNRAID_METRICS_HEALTHY="yes"; break
+  fi
+  if [ "$UNRAID_METRICS_STATUS" = "unhealthy" ]; then break; fi
+done
+[ -n "$UNRAID_METRICS_HEALTHY" ] || die "Unraid metrics worker did not become healthy.
+    docker logs --tail 100 ${UNRAID_METRICS_CONTAINER}
+    the main site may still be healthy, but GPU and disk metrics are unavailable"
+ok "Unraid metrics worker is healthy and private"
+
+KOMETA_RUNNER_RUNNING=""
+for _ in $(seq 1 45); do
+  sleep 2
+  KOMETA_RUNNER_STATE="$(docker inspect -f '{{.State.Running}}' "$KOMETA_RUNNER_CONTAINER" 2>/dev/null || echo false)"
+  if [ "$KOMETA_RUNNER_STATE" = "true" ]; then
+    KOMETA_RUNNER_RUNNING="yes"; break
+  fi
+done
+[ -n "$KOMETA_RUNNER_RUNNING" ] || die "Kometa runner did not remain running.
+    docker logs --tail 100 ${KOMETA_RUNNER_CONTAINER}
+    Curator run jobs are unavailable"
+ok "Kometa runner is running and isolated"
 
 VERSION="$(docker exec "$CONTAINER" node -p "require('/app/package.json').version" 2>/dev/null || echo unknown)"
 ok "running version ${VERSION}"

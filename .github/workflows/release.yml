@@ -204,8 +204,12 @@ jobs:
       # `default: ${{ github.token }}` -- it is not promoted to required. The
       # `permissions: contents: write` grant at the top of this file is still
       # exactly what v3 documents as its requirement.
+      #
+      # Pinned to the commit behind the annotated v3.0.3 tag, reviewed
+      # 2026-09-30. A mutable major tag is not acceptable here: this action runs
+      # with contents:write and receives GITHUB_TOKEN.
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: v${{ steps.notes.outputs.version }}
           name: v${{ steps.notes.outputs.version }}
