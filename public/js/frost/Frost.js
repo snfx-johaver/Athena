@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=20';
-import './widgetCoordinator.js?v=14';
+import { activityPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=21';
+import './widgetCoordinator.js?v=15';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1718,6 +1718,7 @@ async function setupVoice() {
     let serviceCoordinatorEnabled = false;
     let siteCoordinatorEnabled = false;
     let pulseCoordinatorEnabled = false;
+    let activityCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1741,7 +1742,8 @@ async function setupVoice() {
           && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure')
           && (!serviceCoordinatorEnabled || widgetId !== 'service')
           && (!siteCoordinatorEnabled || widgetId !== 'site')
-          && (!pulseCoordinatorEnabled || widgetId !== 'pulse'));
+          && (!pulseCoordinatorEnabled || widgetId !== 'pulse')
+          && (!activityCoordinatorEnabled || widgetId !== 'activity'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2270,6 +2272,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentActivity(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'activity',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2524,6 +2538,22 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (activityCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('activity')) {
+        const remainingIds = command.ids.filter(id => id !== 'activity');
+        if (activityPresentationIntent(text)) {
+          const result = presentActivity('explicit_activity_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Frost Activity.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Frost Activity is disabled by the site configuration.'
+              : 'Frost Activity is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2619,6 +2649,9 @@ async function setupVoice() {
       const pulseIntent = pulseCoordinatorEnabled
         && pulsePresentationIntent(event.detail?.text);
       if (pulseIntent) presentPulse('stack_pulse_status_request');
+      const activityIntent = activityCoordinatorEnabled
+        && activityPresentationIntent(event.detail?.text);
+      if (activityIntent) presentActivity('activity_history_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2634,7 +2667,8 @@ async function setupVoice() {
             && (!infrastructureCoordinatorEnabled || id !== 'infrastructure')
             && (!serviceCoordinatorEnabled || id !== 'service')
             && (!siteCoordinatorEnabled || id !== 'site')
-            && (!pulseCoordinatorEnabled || id !== 'pulse'))
+            && (!pulseCoordinatorEnabled || id !== 'pulse')
+            && (!activityCoordinatorEnabled || id !== 'activity'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2970,6 +3004,7 @@ async function setupVoice() {
             ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
             ...(data.presentation?.siteEnabled === true ? ['site'] : []),
             ...(data.presentation?.pulseEnabled === true ? ['pulse'] : []),
+            ...(data.presentation?.activityEnabled === true ? ['activity'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2991,6 +3026,7 @@ async function setupVoice() {
         serviceCoordinatorEnabled = data.presentation?.serviceEnabled === true;
         siteCoordinatorEnabled = data.presentation?.siteEnabled === true;
         pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true;
+        activityCoordinatorEnabled = data.presentation?.activityEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

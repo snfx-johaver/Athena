@@ -21,6 +21,7 @@
   const SERVICE_FLAG_ENV = 'FROST_SERVICE_COORDINATOR_ENABLED';
   const SITE_FLAG_ENV = 'FROST_SITE_COORDINATOR_ENABLED';
   const PULSE_FLAG_ENV = 'FROST_PULSE_COORDINATOR_ENABLED';
+  const ACTIVITY_FLAG_ENV = 'FROST_ACTIVITY_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -35,6 +36,7 @@
   const DEFAULT_SERVICE_ENABLED = false;
   const DEFAULT_SITE_ENABLED = false;
   const DEFAULT_PULSE_ENABLED = false;
+  const DEFAULT_ACTIVITY_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -168,6 +170,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_PULSE_ENABLED;
+  }
+
+  function resolveActivityEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_ACTIVITY_ENABLED;
   }
 
   function failure(code, message) {
@@ -343,6 +353,7 @@
     SERVICE_FLAG_ENV,
     SITE_FLAG_ENV,
     PULSE_FLAG_ENV,
+    ACTIVITY_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -357,6 +368,7 @@
     DEFAULT_SERVICE_ENABLED,
     DEFAULT_SITE_ENABLED,
     DEFAULT_PULSE_ENABLED,
+    DEFAULT_ACTIVITY_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -373,6 +385,7 @@
     resolveServiceEnabled,
     resolveSiteEnabled,
     resolvePulseEnabled,
+    resolveActivityEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

@@ -396,6 +396,27 @@ check('Stack Pulse presentation recognizes load status without intercepting queu
     'Configure system load',
   ]) assert.equal(module.exports.pulsePresentationIntent(text), false, text);
 });
+check('Frost Activity presentation recognizes history without intercepting execution', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show Frost activity',
+    'Open recent activity',
+    'What is the model activity?',
+    'Inspect recent actions',
+  ]) assert.equal(module.exports.activityPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open recent activity.',
+    'The example says "show model activity".',
+    'Clear recent activity',
+    'Repeat the recent action',
+    'Execute the last action',
+  ]) assert.equal(module.exports.activityPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -543,6 +564,14 @@ check('Stack Pulse coordinator presents status without queue mutation authority'
   assert.match(frost, /pulsePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentPulse\('stack_pulse_status_request'\)/);
   assert.match(frost, /pulseCoordinatorEnabled = data\.presentation\?\.pulseEnabled === true/);
+});
+check('Frost Activity coordinator presents history without execution authority', () => {
+  assert.match(server, /process\.env\.FROST_ACTIVITY_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.activityEnabled === true \? \['activity'\] : \[\]/);
+  assert.match(frost, /activityPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentActivity\('activity_history_request'\)/);
+  assert.match(frost, /activityCoordinatorEnabled = data\.presentation\?\.activityEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

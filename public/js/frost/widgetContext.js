@@ -285,6 +285,23 @@ export function pulsePresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|state|load|health|progress|check|inspect|what|how)\b/i.test(input);
 }
 
+export function activityPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:frost\\s+activity|recent\\s+activity|model\\s+activity|recent\\s+actions?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:clear|delete|remove|retry|repeat|run|execute)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|history|check|inspect|what|which)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
