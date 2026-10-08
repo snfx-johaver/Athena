@@ -7580,6 +7580,8 @@
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
       var openclawConfigured = false;
+      var homeAssistantOpenclawCutoverEnabled = false;
+      var browserWorkerCutoverEnabled = false;
       var configuredAgentRuntimes = [];
       var agentRuntimesReady = false;
       var directCapabilityProfiles = [];
@@ -7693,6 +7695,8 @@
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
         openclawConfigured = configured.indexOf('openclaw') !== -1;
+        homeAssistantOpenclawCutoverEnabled = cfg && cfg.homeAssistantOpenclawCutoverEnabled === true;
+        browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
         var stored = frostReadStoredProvider();
@@ -9143,7 +9147,7 @@
       }
 
       function resolveHomeAssistantControlProvider() {
-        if (openclawConfigured) return 'openclaw';
+        if (homeAssistantOpenclawCutoverEnabled && openclawConfigured) return 'openclaw';
         return '';
       }
 
@@ -9177,7 +9181,7 @@
           if (!response.ok) return null;
           return response.json();
         }).then(function(route) {
-          if (!route || route.route !== 'mcp'
+          if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
               || !Array.isArray(route.capabilityProfiles)
               || !route.capabilityProfiles.length) return null;
           return route;
@@ -9185,6 +9189,24 @@
           return null;
         }).finally(function() {
           clearTimeout(timeout);
+        });
+      }
+      function resolveFutureTurnRoute(text) {
+        var explicitHomeAssistantControl = isExplicitHomeAssistantControlRequest(text);
+        if (!homeAssistantOpenclawCutoverEnabled && !explicitHomeAssistantControl) {
+          return Promise.resolve(null);
+        }
+        return resolveMcpTurnRoute(text).then(function(route) {
+          if (route || !explicitHomeAssistantControl) return route;
+          var provider = homeAssistantOpenclawCutoverEnabled
+            ? resolveHomeAssistantControlProvider()
+            : resolveMcpRoutingProvider();
+          if (!provider) return null;
+          return {
+            route: homeAssistantOpenclawCutoverEnabled ? 'homeassistant' : 'mcp',
+            provider: provider,
+            capabilityProfiles: ['home-read', 'home-control'],
+          };
         });
       }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
@@ -9652,8 +9674,12 @@
 
       window._frostTryBrowserTask = function(text) {
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text, 'voice');
-        return isExplicitBrowserTask(text) ? startBrowserTask(text, 'voice') : null;
+        return browserWorkerCutoverEnabled && isExplicitBrowserTask(text)
+          ? startBrowserTask(text, 'voice')
+          : null;
       };
+
+      window._frostResolveTurnRoute = resolveFutureTurnRoute;
 
       window._frostTryAgentTask = function(text) {
         if (interactionMode !== 'agent'
@@ -9757,10 +9783,11 @@
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
           userHistoryEntry.channel = 'browser';
           continueBrowserTask(text, 'text');
-        } else if (isExplicitBrowserTask(text)) {
+        } else if (browserWorkerCutoverEnabled && isExplicitBrowserTask(text)) {
           userHistoryEntry.channel = 'browser';
           startBrowserTask(text, 'text');
-        } else if (isExplicitHomeAssistantControlRequest(text)) {
+        } else if (homeAssistantOpenclawCutoverEnabled
+            && isExplicitHomeAssistantControlRequest(text)) {
           userHistoryEntry.channel = 'direct';
           var homeControlProvider = resolveHomeAssistantControlProvider();
           if (!homeControlProvider) {
@@ -10675,7 +10702,7 @@
         var requestProvider = (routedMcpTurn && routedMcpTurn.provider)
           || homeControlProvider
           || currentProvider;
-        var requestMcpEnabled = !!(routedMcpTurn || homeControlProvider) || isMcpEnabled;
+        var requestMcpEnabled = !!(routedMcpTurn || isHomeControlRequest) || isMcpEnabled;
         var turnCapabilityProfiles;
         if (routedProfiles) {
           turnCapabilityProfiles = routedProfiles.slice();

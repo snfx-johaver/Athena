@@ -1146,6 +1146,7 @@ snfx-online/
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
+    frostCutoverFlags.js      Default-off Home Assistant and browser-worker strangler flags
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
     kometaConfig.js           Sanitized read-only Kometa config and library summary

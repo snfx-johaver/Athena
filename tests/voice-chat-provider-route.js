@@ -495,7 +495,8 @@ ok(/surface: 'voice'/.test(VC_JS),
   'without this the server cannot route the turn and the change is inert');
 
 ok(/explicitVoiceChatProvider\(window\)/.test(VC_JS)
-  && /\.\.\.\(explicitProvider \? \{ provider: explicitProvider \} : \{\}\)/.test(VC_JS),
+  && /requestProvider = routedTurn && routedTurn\.provider[^]*?: explicitProvider/.test(VC_JS)
+  && /\.\.\.\(requestProvider \? \{ provider: requestProvider \} : \{\}\)/.test(VC_JS),
   'VoiceController preserves explicit non-OpenClaw picker providers',
   'OpenClaw must defer to the independent Talk route while Local/OpenAI remain explicit');
 
@@ -508,7 +509,7 @@ ok(/timeoutMs:\s*CHAT_TIMEOUT_MS,\s*maxRetries:\s*1,\s*retryOnTimeout:\s*false/.
   'spoken agent turns dispatch exactly once',
   'a disconnected response is not proof the tool-capable agent request never reached OpenClaw');
 
-ok(/mcp: this\.isMcpEnabled\(\) === true/.test(VC_JS),
+ok(/mcp: !!routedTurn \|\| this\.isMcpEnabled\(\) === true/.test(VC_JS),
   'VoiceController sends the live MCP toggle state on spoken turns',
   'without this Tools can visibly be ON while the voice request silently\n      '
   + 'takes the plain-model path');
@@ -534,8 +535,8 @@ ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
   'the shared persona carries the canonical Frost response style');
 ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
   'the shared persona preserves truth and capability boundaries');
-ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=141')
-    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=163'),
+ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=142')
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=164'),
   'the shared persona loads before typed and spoken Frost consumers');
 
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',

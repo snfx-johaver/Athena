@@ -756,7 +756,10 @@ check('voice search and live weather use the same server-side evidence path', ()
   assert.match(server, /loadWeatherForecast\(req\.ip\)[^]*use it instead of claiming real-time weather is unavailable/);
 });
 check('explicit browser work wins over Agent routing instead of becoming an ordinary prompt', () => {
-  const browser = app.indexOf('} else if (isExplicitBrowserTask(text)) {', app.indexOf('function sendMessage()'));
+  const browser = app.indexOf(
+    '} else if (browserWorkerCutoverEnabled && isExplicitBrowserTask(text)) {',
+    app.indexOf('function sendMessage()'),
+  );
   const agent = app.indexOf("doAgentTask(text, 'text');", browser);
   assert.ok(browser >= 0 && agent > browser);
 });

@@ -14,6 +14,11 @@ const {
   parseHomeAssistantReceipt,
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
+const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
+const {
+  HOME_ASSISTANT_OPENCLAW_CUTOVER_ENV,
+  isHomeAssistantOpenclawCutoverEnabled,
+} = require('../lib/frostCutoverFlags');
 
 let passed = 0;
 let failed = 0;
@@ -78,6 +83,52 @@ check('the dedicated HEARTH route is selected only by HA profiles', () => {
   assert.strictEqual(hasHomeAssistantProfile(['conversation-basic']), false);
   assert.strictEqual(hasHomeAssistantProfile(['home-read']), true);
   assert.strictEqual(hasHomeAssistantProfile(['home-control']), true);
+});
+
+check('the Home Assistant strangler flag is default-off and reversible OFF ON OFF ON', () => {
+  const sequence = [undefined, 'true', 'false', 'true'].map((value) =>
+    isHomeAssistantOpenclawCutoverEnabled(
+      value === undefined ? {} : { [HOME_ASSISTANT_OPENCLAW_CUTOVER_ENV]: value },
+    ));
+  assert.deepStrictEqual(sequence, [false, true, false, true]);
+  assert.throws(
+    () => assert.deepStrictEqual(sequence, [true, true, true, true]),
+    assert.AssertionError,
+    'must-fail control: a stuck-on flag must be detected',
+  );
+});
+
+check('the legacy MCP catalogue and HEARTH catalogue switch without duplication', () => {
+  const server = { id: 'hub' };
+  const catalogue = {
+    ok: true,
+    tools: [
+      { name: 'homeassistant__get_entity' },
+      { name: 'homeassistant__call_service_tool' },
+      { name: 'searxng__search' },
+    ],
+    routes: {
+      homeassistant__get_entity: server,
+      homeassistant__call_service_tool: server,
+      searxng__search: server,
+    },
+  };
+  const legacy = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
+    allowHomeAssistant: true,
+  });
+  const hearth = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
+    allowHomeAssistant: false,
+  });
+  assert.deepStrictEqual(
+    legacy.tools.map((tool) => tool.name),
+    ['homeassistant__get_entity', 'homeassistant__call_service_tool'],
+  );
+  assert.deepStrictEqual(hearth.tools, []);
+  assert.throws(
+    () => assert.deepStrictEqual(legacy.tools, hearth.tools),
+    assert.AssertionError,
+    'must-fail control: the route switch must change the executable catalogue',
+  );
 });
 
 check('the classification tool is domain-agnostic and cannot execute', () => {
@@ -226,9 +277,14 @@ check('operational prompts isolate HEARTH and require exact verification', () =>
 
 check('server routes HA before board and site context are loaded', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const profileRoute = server.indexOf('if (hasHomeAssistantProfile(requestedProfiles))');
+  const profileRoute = server.indexOf(
+    'if (homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile(requestedProfiles))',
+  );
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
+  assert.match(server, /if \(homeAssistantOpenclawCutoverEnabled\) \{[\s\S]*?classifyHomeAssistantTurn\(/);
+  assert.match(server, /allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/);
+  assert.match(server, /homeAssistantOpenclawCutoverEnabled:\s*isHomeAssistantOpenclawCutoverEnabled\(\)/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);
   assert.match(server, /reason:\s*parsed\.reason/);

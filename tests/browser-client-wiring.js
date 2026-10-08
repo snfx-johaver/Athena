@@ -13,6 +13,11 @@ const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.j
 const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
 const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.css'), 'utf8');
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const {
+  BROWSER_WORKER_CUTOVER_ENV,
+  isBrowserWorkerCutoverEnabled,
+} = require('../lib/frostCutoverFlags');
 let checks = 0;
 function check(label, fn) {
   fn();
@@ -21,6 +26,21 @@ function check(label, fn) {
 }
 
 console.log('\nbrowser task client wiring');
+
+check('the browser-worker strangler flag is default-off and reversible OFF ON OFF ON', () => {
+  const sequence = [undefined, 'true', 'false', 'true'].map((value) =>
+    isBrowserWorkerCutoverEnabled(
+      value === undefined ? {} : { [BROWSER_WORKER_CUTOVER_ENV]: value },
+    ));
+  assert.deepStrictEqual(sequence, [false, true, false, true]);
+  assert.throws(
+    () => assert.deepStrictEqual(sequence, [true, true, true, true]),
+    assert.AssertionError,
+    'must-fail control: a stuck-on browser cutover must be detected',
+  );
+  assert.match(server, /browserWorkerCutoverEnabled:\s*isBrowserWorkerCutoverEnabled\(\)/);
+  assert.match(server, /if \(!isBrowserWorkerCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
+});
 
 check('browser intent is narrow and leaves ordinary questions and search alone', () => {
   const match = app.match(/function isExplicitBrowserTask\(text\) \{([\s\S]*?)\n      \}/);
@@ -69,6 +89,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
+        browserWorkerCutoverEnabled: true,
+        homeAssistantOpenclawCutoverEnabled: false,
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
         persistDurableMessage() {},
         publishRequestPath() {},
@@ -93,6 +115,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
       inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
       currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
+      browserWorkerCutoverEnabled: true,
+      homeAssistantOpenclawCutoverEnabled: true,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {},
       publishRequestPath() {},
@@ -116,6 +140,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
+      browserWorkerCutoverEnabled: true,
       appendMessage: (role, text) => replies.push([role, text]),
       chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
       publishRequestPath() {}, shouldUseWebSearch: () => false,
@@ -143,6 +168,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
+      browserWorkerCutoverEnabled: true,
       appendMessage: (role, text) => replies.push([role, text]),
       chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
       publishRequestPath() {}, shouldUseWebSearch: () => false,
@@ -185,6 +211,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       sendBtn: { disabled: false },
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
       currentProvider: 'copilot', interactionMode: 'agent',
+      browserWorkerCutoverEnabled: true,
+      homeAssistantOpenclawCutoverEnabled: false,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
       resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
@@ -202,8 +230,80 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(browserWorkerCutoverEnabled && isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(homeAssistantOpenclawCutoverEnabled[\s\S]*?isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
+});
+
+check('rollback changes only future browser dispatch and never replays an active action', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const calls = [];
+  const context = {
+    window: {},
+    browserWorkerCutoverEnabled: false,
+    startBrowserTask: (text) => { calls.push(['start', text]); return Promise.resolve(); },
+    continueBrowserTask: (text) => { calls.push(['follow-up', text]); return Promise.resolve(); },
+    canContinueBrowserTask: () => false,
+  };
+  vm.runInNewContext(`${detect}\n${followUp}\n${bridge}`, context);
+  assert.strictEqual(context.window._frostTryBrowserTask('Open google.com'), null);
+  context.browserWorkerCutoverEnabled = true;
+  context.window._frostTryBrowserTask('Open google.com');
+  context.browserWorkerCutoverEnabled = false;
+  context.canContinueBrowserTask = () => true;
+  context.window._frostTryBrowserTask('Click the first result');
+  context.canContinueBrowserTask = () => false;
+  assert.strictEqual(context.window._frostTryBrowserTask('Open example.com'), null);
+  context.browserWorkerCutoverEnabled = true;
+  context.window._frostTryBrowserTask('Open example.com');
+  assert.deepStrictEqual(calls, [
+    ['start', 'Open google.com'],
+    ['follow-up', 'Click the first result'],
+    ['start', 'Open example.com'],
+  ]);
+  assert.throws(
+    () => assert.deepStrictEqual(calls, [
+      ['start', 'Open google.com'],
+      ['start', 'Open google.com'],
+      ['start', 'Open example.com'],
+    ]),
+    assert.AssertionError,
+    'must-fail control: disabling must not replay or restart the active task',
+  );
+});
+
+check('typed browser language stays on ordinary chat while the cutover is off', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
+  const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
+  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const calls = [];
+  vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+    inputEl: { value: 'Open google.com', style: {} },
+    isStreaming: false,
+    isSearchEnabled: false,
+    currentProvider: 'local',
+    interactionMode: 'direct',
+    isMcpEnabled: false,
+    browserWorkerCutoverEnabled: false,
+    homeAssistantOpenclawCutoverEnabled: false,
+    appendMessage() {},
+    chatHistory: [],
+    boundSearchContext() {},
+    persistDurableMessage() {},
+    publishRequestPath() {},
+    shouldUseWebSearch: () => false,
+    isExplicitHomeAssistantControlRequest: () => false,
+    canContinueBrowserTask: () => false,
+    isBrowserFollowUp: () => false,
+    continueBrowserTask: () => calls.push('follow-up'),
+    doAgentTask: () => calls.push('agent'),
+    startBrowserTask: () => calls.push('browser'),
+    doSearchThenChat: () => calls.push('search'),
+    doChat: () => calls.push('chat'),
+  });
+  assert.deepStrictEqual(calls, ['chat']);
 });
 
 check('voice bridge shares browser and durable agent task routing with typed chat', () => {
@@ -219,6 +319,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const task = Promise.resolve();
   const context = {
     window: {},
+    browserWorkerCutoverEnabled: true,
     startBrowserTask: text => { calls.push(['start', text]); return task; },
     continueBrowserTask: text => { calls.push(['follow-up', text]); return task; },
     canContinueBrowserTask: () => false,
@@ -518,6 +619,54 @@ async function checkVoiceDispatch() {
     });
     await controller._doChat('Turn off the office lights');
     assert.deepStrictEqual(calls, ['agent', 'listen']);
+  }
+  {
+    let requestBody;
+    const controller = {
+      tryBrowserTask: () => null,
+      tryAgentTask: () => null,
+      tryWidgetTask: () => null,
+      resolveTurnRoute: async () => ({
+        route: 'homeassistant',
+        provider: 'openclaw',
+        capabilityProfiles: ['home-read', 'home-control'],
+      }),
+      onRequestPath() {},
+      config: { CHAT_ENDPOINT: '/api/ai/chat', CHAT_MODEL: 'voice-model' },
+      chatHistory: [],
+      conversationActive: true,
+      _setState() {},
+      _setStates() {},
+      resumeListening() {},
+      async _fetchWithRetry(_url, options) {
+        requestBody = JSON.parse(options.body);
+        return {
+          ok: true,
+          headers: { get: () => null },
+          body: { getReader: () => ({ read: async () => ({ done: true }) }) },
+        };
+      },
+      _createStreamingSpeech: () => ({ finish: async () => {}, feed() {} }),
+      isMcpEnabled: () => false,
+      onResponseComplete() {},
+      onError: message => { throw new Error(message); },
+    };
+    vm.runInNewContext(`
+      controller._doChat = ({${method[0]}})._doChat;
+    `, {
+      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
+      explicitVoiceChatProvider: () => 'local',
+      recordVoiceActivity() {},
+      voiceChatFailureMessage: error => error.message,
+    });
+    await controller._doChat('Turn off the office lights');
+    assert.strictEqual(requestBody.provider, 'openclaw');
+    assert.strictEqual(requestBody.mcp, true);
+    assert.deepStrictEqual(
+      JSON.parse(JSON.stringify(requestBody.capabilityProfiles)),
+      ['home-read', 'home-control'],
+    );
   }
   checks++;
   console.log('  ok  actual voice dispatcher shares browser and agent routing without duplicate chat dispatch');

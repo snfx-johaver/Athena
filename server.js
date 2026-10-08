@@ -230,6 +230,10 @@ const {
   DIRECT_TOOL_SELECTABLE,
   filterMcpCatalogue,
 } = require('./lib/capabilityProfiles');
+const {
+  isHomeAssistantOpenclawCutoverEnabled,
+  isBrowserWorkerCutoverEnabled,
+} = require('./lib/frostCutoverFlags');
 const { executionVisibility } = require('./lib/runtimeRegistry');
 const pkg = require('./package.json');
 const app = express();
@@ -2446,6 +2450,12 @@ function browserTaskOwner(req) {
 // worker uses its own bounded local planner and can therefore never make a
 // LOCAL/OpenClaw switch appear to succeed while silently routing elsewhere.
 app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  if (!isBrowserWorkerCutoverEnabled()) {
+    return res.status(409).json({
+      error: 'Browser worker cutover is disabled',
+      reason: 'cutover_disabled',
+    });
+  }
   const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
   if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
   const owner = browserTaskOwner(req);
@@ -6103,6 +6113,8 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     ),
     webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
+    homeAssistantOpenclawCutoverEnabled: isHomeAssistantOpenclawCutoverEnabled(),
+    browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
   });
 });
 
@@ -6279,8 +6291,8 @@ async function mcpUpstreamRequest(provider, options) {
   return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: localModel };
 }
 
-async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
-  const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE);
+async function classifyMcpTurn(provider, model, text, int, catalogue, signal, options = {}) {
+  const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE, options);
   if (!filtered.ok) return { route: 'agent', capabilityProfiles: [] };
   const routingTools = filtered.tools.filter(tool => tool.name !== 'homeassistant__entity_action');
   const upstream = await mcpUpstreamRequest(provider, {
@@ -6332,7 +6344,7 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal) {
   const profiles = new Set();
   for (const toolName of selected) {
     for (const profile of DIRECT_TOOL_SELECTABLE) {
-      const scoped = filterMcpCatalogue(catalogue, [profile]);
+      const scoped = filterMcpCatalogue(catalogue, [profile], options);
       if ((scoped.tools || []).some(tool => tool.name === toolName)) {
         profiles.add(profile);
         break;
@@ -6428,25 +6440,36 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     return res.status(424).json({ error: 'Routing provider is unavailable' });
   }
   const timeoutMs = resolveMcpTimeoutMs(int);
+  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
 
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
-    const homeAssistantDecision = await classifyHomeAssistantTurn(
-      provider,
-      model,
-      text,
-      int,
-      homeAssistantContext(req.session),
-      abort.signal,
-    );
-    if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    if (homeAssistantOpenclawCutoverEnabled) {
+      const homeAssistantDecision = await classifyHomeAssistantTurn(
+        provider,
+        model,
+        text,
+        int,
+        homeAssistantContext(req.session),
+        abort.signal,
+      );
+      if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    }
     if (!isMcpEnabledFor(provider, int)) {
       return res.json({ route: 'agent', capabilityProfiles: [] });
     }
     const catalogue = await listMcpToolsCached(resolveMcpServers(int), { timeoutMs });
     if (!catalogue.ok) return res.status(503).json({ error: 'MCP tool catalogue is unavailable' });
-    const decision = await classifyMcpTurn(provider, model, text, int, catalogue, abort.signal);
+    const decision = await classifyMcpTurn(
+      provider,
+      model,
+      text,
+      int,
+      catalogue,
+      abort.signal,
+      { allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled },
+    );
     return res.json({ ...decision, provider });
   } catch (error) {
     if (abort.signal.aborted || res.destroyed) return undefined;
@@ -6639,7 +6662,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  if (hasHomeAssistantProfile(requestedProfiles)) {
+  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
+  if (homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile(requestedProfiles)) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable('openclaw', int)) {
@@ -6785,7 +6809,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
         ? homeAssistantControlRequirement(latestUserText)
         : null;
-      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
+      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles, {
+        allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled,
+      });
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {
         console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));

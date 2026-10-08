@@ -286,7 +286,13 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.match(adminJs, /headers: headers\(\)/);
   assert.match(adminJs, /typeof settings\.homeAssistantUrl === 'string'/);
   assert.match(adminJs, /setValue\('widget-home-assistant-url'/);
+  assert.match(adminJs, /homeAssistantMcpUrlConfigured/);
+  assert.match(adminJs, /clearHomeAssistantMcpUrl/);
+  assert.match(adminJs, /homeAssistantMcpTokenConfigured/);
+  assert.match(adminJs, /clearHomeAssistantMcpToken/);
   assert.match(adminHtml, /id="widget-home-assistant-url"/);
+  assert.match(adminHtml, /id="widget-home-assistant-mcp-url"/);
+  assert.match(adminHtml, /id="widget-home-assistant-mcp-token"/);
   assert.match(adminHtml, /id="widget-github-repository"/);
   assert.match(adminHtml, /id="widget-github-token"/);
   assert.match(adminHtml, /id="widget-weather-settings-template"/);
