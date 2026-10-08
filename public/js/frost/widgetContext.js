@@ -200,6 +200,23 @@ export function agentTasksPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|state|running|active|progress|history|check|inspect|what|which)\b/i.test(input);
 }
 
+export function curatorGalaxyPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:curator\\s+galaxy|movie\\s+galaxy|plex\\s+galaxy|movie\\s+librar(?:y|ies)|filmcollectie|film\\s+galaxy)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:play|stream|delete|remove|add|download|scan|refresh)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|browse|view|check|inspect|what)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

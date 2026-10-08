@@ -291,6 +291,27 @@ check('Agent Tasks presentation recognizes status without intercepting task muta
     'Delegate this task to Copilot',
   ]) assert.equal(module.exports.agentTasksPresentationIntent(text), false, text);
 });
+check('Curator Galaxy presentation recognizes browsing without intercepting media mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show the Curator Galaxy',
+    'Open the movie galaxy',
+    'Browse the Plex galaxy',
+    'View the movie library',
+  ]) assert.equal(module.exports.curatorGalaxyPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open the Curator Galaxy.',
+    'The example says "show the movie galaxy".',
+    'Play a movie from Plex',
+    'Delete a movie from the library',
+    'Refresh the Plex library',
+  ]) assert.equal(module.exports.curatorGalaxyPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -398,6 +419,14 @@ check('Agent Tasks coordinator presents status without changing task lifecycle',
     frost.indexOf('function revealContextWidgets(ids)')
   );
   assert.doesNotMatch(presenter, /fetch\(|frost:agent-task|cancelAgent|retryAgent/);
+});
+check('Curator Galaxy coordinator presents the existing visual library behind its own flag', () => {
+  assert.match(server, /process\.env\.FROST_CURATOR_GALAXY_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.curatorGalaxyEnabled === true \? \['curator-galaxy'\] : \[\]/);
+  assert.match(frost, /curatorGalaxyPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentCuratorGalaxy\('curator_galaxy_view_request'\)/);
+  assert.match(frost, /curatorGalaxyCoordinatorEnabled = data\.presentation\?\.curatorGalaxyEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
