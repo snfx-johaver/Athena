@@ -126,17 +126,21 @@ test('the loader waits on the real assets', () => {
     'hideLoader must be called from the asset gate');
 });
 
-test('loaded fox materials are hidden before the loader starts fading', () => {
-  assert.match(src, /function prepareFoxFadeIn\(\)/,
-    'the loaded model needs an explicit pre-fade material pass');
-  assert.match(src, /fadeInMaterials = \[\];\s*if \(!fox\?\.group\) return;/,
-    'admin pages without a fox must not throw before the loader is hidden');
-  assert.match(src, /material\.transparent\s*=\s*true;[\s\S]*?material\.needsUpdate\s*=\s*true;/,
-    'late transparency changes must invalidate the compiled material state');
+test('the loader reveal keeps the fox opaque over the animated background', () => {
+  assert.doesNotMatch(
+    src,
+    /fox\.group\.traverse\([^]*?material\.transparent\s*=\s*true/,
+    'making the fox transparent exposes the abstract background pattern through its fur',
+  );
+  assert.doesNotMatch(
+    src,
+    /fadeInMaterials|material\.opacity\s*=\s*entry\.baseOpacity\s*\*\s*eased/,
+    'the loader transition must reveal an already-opaque fox instead of alpha-fading its materials',
+  );
   assert.match(
     src,
-    /prepareFoxFadeIn\(\);[\s\S]*?composer\.render\(\);[\s\S]*?hideLoader\(\);/,
-    'the transparent materials must be rendered before the loader reveals the scene',
+    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = true;\s*composer\.render\(\);\s*hideLoader\(\);/,
+    'the gated reveal must render the opaque scene before dismissing the loader',
   );
 });
 

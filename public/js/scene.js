@@ -3128,36 +3128,6 @@ function whenCriticalAssetsReady(assets) {
   return Promise.all([floor, Promise.race([settled, timeout])]);
 }
 
-// ---- FADE-IN SYSTEM ----
-let fadeInProgress = 0;
-const fadeInDuration = 2.5; // seconds
-let fadeInStartTime = 0;
-// --- PERFORMANCE: Collect materials once to avoid per-frame full traverse ---
-let fadeInMaterials = null;
-
-function prepareFoxFadeIn() {
-  fadeInMaterials = [];
-  if (!fox?.group) return;
-  fox.group.traverse((child) => {
-    if (!child.material) return;
-    const materials = Array.isArray(child.material) ? child.material : [child.material];
-    for (const material of materials) {
-      const hasUniformOpacity = material.uniforms && material.uniforms.uOpacity;
-      const baseOpacity = hasUniformOpacity
-        ? material.uniforms.uOpacity.value
-        : material.opacity;
-      fadeInMaterials.push({ material, baseOpacity, hasUniform: !!hasUniformOpacity });
-      if (hasUniformOpacity) {
-        material.uniforms.uOpacity.value = 0;
-      } else {
-        material.transparent = true;
-        material.opacity = 0;
-        material.needsUpdate = true;
-      }
-    }
-  });
-}
-
 // ---- INIT & ANIMATE ----
 let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
 let scrollProgress = 0;
@@ -3335,11 +3305,6 @@ async function init() {
   }
 
   whenCriticalAssetsReady(criticalAssets).then(() => {
-    // Put every asynchronously loaded fox material at zero opacity before the
-    // loader starts fading. Otherwise the model can render fully exposed for
-    // one frame and only then be reset by the animation loop.
-    prepareFoxFadeIn();
-    fadeInStartTime = performance.now() * 0.001;
     if (volumetric) volumetric.group.visible = true;
     composer.render();
     hideLoader();
@@ -3460,25 +3425,6 @@ function animate() {
     audioMid = audio.mid;
     audioHigh = audio.high;
     audioEnergy = audio.energy;
-  }
-
-  // ---- Fade-in ----
-  if (fox && fadeInStartTime > 0 && fadeInProgress < 1) {
-    fadeInProgress = Math.min((time - fadeInStartTime) / fadeInDuration, 1);
-    const eased = fadeInProgress * fadeInProgress * (3 - 2 * fadeInProgress); // smoothstep
-
-    for (const entry of fadeInMaterials) {
-      if (entry.hasUniform) {
-        entry.material.uniforms.uOpacity.value = entry.baseOpacity * eased;
-      } else {
-        entry.material.opacity = entry.baseOpacity * eased;
-      }
-    }
-
-    // Fade volumetric
-    if (volumetric) {
-      volumetric.cone.material.uniforms.uOpacity.value = 0.12 * eased;
-    }
   }
 
   // Smooth mouse
