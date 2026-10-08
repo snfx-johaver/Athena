@@ -1525,6 +1525,7 @@ snfx-online/
     graceful-shutdown.js      The SIGTERM listener really registers, and a hook that never settles still exits 143 rather than hanging into a SIGKILL
     frost-reasoning-wiring.js server.js still calls the fix; no LAN leak; 0.85 default
     scene-loader-gating.js    Loader waits for the fox instead of a 400ms guess
+    scene-october-visual-baseline.js  October 1 fox, volumetric light, displaced background, and dark composition values
     frost-command-center-flag.js  Feature flag: default OFF, stored false wins
     frost-state.js            Frost voice state machine transitions
     frost-command-center-wiring.js  The flag stays wired; /api/version exists

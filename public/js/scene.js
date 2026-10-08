@@ -458,6 +458,8 @@ function setThemeEffects(theme) {
   } else {
     renderer.setClearColor(0x050508);
     scene.fog = new THREE.FogExp2(0x050508, 0.003);
+    renderer.toneMappingExposure = 1.4;
+    bloom.strength = isMobile ? 0.2 : 0.35;
     // Soft organic glow in dark
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
@@ -498,6 +500,13 @@ const camera = new THREE.PerspectiveCamera(
   500,
 );
 camera.position.set(0, 10, 75); // closer starting distance
+
+function applyResponsiveHeroComposition() {
+  if (!fox) return;
+  const width = window.innerWidth;
+  fox.group.position.x = width <= 480 ? 7 : width <= 768 ? 5 : 0;
+  fox.group.position.y = width <= 480 ? -4 : width <= 768 ? 0 : 10;
+}
 
 // ---- POST-PROCESSING ----
 const composer = new EffectComposer(renderer);
@@ -1104,8 +1113,7 @@ class VolumetricBacklight {
 
           // Vertical — strongest at source (top), fading down with noise
           float vertNoise = snoise(vec3(angle * 2.0, vUv.y * 3.0 + uTime * 0.1, uTime * 0.05)) * 0.15;
-          float verticalEdge = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
-          float vertical = verticalEdge * max(0.85 + vertNoise, 0.0);
+          float vertical = smoothstep(0.0, 0.3, vUv.y) * smoothstep(1.0, 0.25, vUv.y + vertNoise);
 
           // Atmospheric shimmer
           float shimmer = 0.92 + sin(uTime * 0.7 + angle * 3.0) * 0.05
@@ -1222,8 +1230,7 @@ class VolumetricBacklight {
           float flares = smoothstep(0.3, 0.8, flareNoise) * (1.0 - smoothstep(0.4, 1.1, dist));
           flares *= 0.15;
 
-          float geometryEdgeFade = 1.0 - smoothstep(0.76, 0.98, dist);
-          float intensity = (core + corona + flares) * geometryEdgeFade;
+          float intensity = (core + corona + flares);
 
           // Gentle breathing
           intensity *= 0.92 + sin(uTime * 0.5) * 0.06 + sin(uTime * 1.3 + noise * 3.0) * 0.02;
@@ -2867,7 +2874,7 @@ class AbstractBackgroundShader {
       uScroll: { value: 0 },
     };
 
-    const geo = new THREE.PlaneGeometry(2, 2, 1, 1);
+    const geo = new THREE.PlaneGeometry(2.4, 2.4, 64, 64);
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: /* glsl */`
@@ -2877,10 +2884,31 @@ class AbstractBackgroundShader {
         varying vec2 vUv;
         varying float vEdge;
 
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
         void main() {
           vUv = uv;
+          vec2 pos = position.xy;
+          float n1 = noise(pos * 2.0 + vec2(uTime * 0.04, -uScroll * 0.7));
+          float n2 = noise(pos.yx * 2.8 - vec2(uTime * 0.03, uScroll * 0.5));
+          vec2 displacement = vec2(n1 - 0.5, n2 - 0.5) * 0.025;
+          float centerFalloff = 1.0 - smoothstep(0.0, 1.0, length(vUv - 0.5) * 2.0);
+          pos += displacement + uMouse * 0.012 * centerFalloff;
           vEdge = smoothstep(0.2, 1.0, length(vUv - 0.5) * 2.0);
-          gl_Position = vec4(position.xy, 0.0, 1.0);
+          gl_Position = vec4(pos, 0.0, 1.0);
         }
       `,
       fragmentShader: /* glsl */`
@@ -3166,6 +3194,7 @@ async function init() {
   // ---- Build scene objects with progress ----
   if (!isAdminPage) {
     fox = new ArcticFox();
+    applyResponsiveHeroComposition();
     fox.glowingEyesEnabled = glowingEyes;
     if (mainModel) {
       fox.loadModel(mainModel);
@@ -3255,6 +3284,7 @@ async function init() {
       composer.setSize(w, h);
       bloom.resolution.set(w, h);
       if (abstractBackground) abstractBackground.resize(w, h);
+      applyResponsiveHeroComposition();
     }, 100);
   });
 
