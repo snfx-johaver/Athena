@@ -34,6 +34,7 @@ const {
   AGENT_NEXUS_FLAG_ENV,
   AGENT_HUB_FLAG_ENV,
   AGENT_ATLAS_FLAG_ENV,
+  AGENT_SENTINEL_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -54,6 +55,7 @@ const {
   DEFAULT_AGENT_NEXUS_ENABLED,
   DEFAULT_AGENT_HUB_ENABLED,
   DEFAULT_AGENT_ATLAS_ENABLED,
+  DEFAULT_AGENT_SENTINEL_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -74,6 +76,7 @@ const {
   resolveAgentNexusEnabled,
   resolveAgentHubEnabled,
   resolveAgentAtlasEnabled,
+  resolveAgentSentinelEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -301,6 +304,14 @@ check('Atlas Agent coordinator activation is an independent default-off server f
   assert.strictEqual(resolveAgentAtlasEnabled('true'), true);
   assert.strictEqual(resolveAgentAtlasEnabled('false', 'true'), false);
   assert.match(server, /agentAtlasEnabled:\s*resolveAgentAtlasCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_ATLAS_COORDINATOR_ENABLED/);
+});
+check('Sentinel Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_SENTINEL_FLAG_ENV, 'FROST_AGENT_SENTINEL_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_SENTINEL_ENABLED, false);
+  assert.strictEqual(resolveAgentSentinelEnabled(undefined), false);
+  assert.strictEqual(resolveAgentSentinelEnabled('true'), true);
+  assert.strictEqual(resolveAgentSentinelEnabled('false', 'true'), false);
+  assert.match(server, /agentSentinelEnabled:\s*resolveAgentSentinelCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_SENTINEL_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

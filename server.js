@@ -180,6 +180,7 @@ const {
   resolveAgentNexusEnabled: resolveAgentNexusCoordinatorEnabled,
   resolveAgentHubEnabled: resolveAgentHubCoordinatorEnabled,
   resolveAgentAtlasEnabled: resolveAgentAtlasCoordinatorEnabled,
+  resolveAgentSentinelEnabled: resolveAgentSentinelCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2121,6 +2122,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       agentAtlasEnabled: resolveAgentAtlasCoordinatorEnabled(
         process.env.FROST_AGENT_ATLAS_COORDINATOR_ENABLED
+      ),
+      agentSentinelEnabled: resolveAgentSentinelCoordinatorEnabled(
+        process.env.FROST_AGENT_SENTINEL_COORDINATOR_ENABLED
       ),
     },
     settings: {
