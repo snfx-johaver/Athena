@@ -1396,8 +1396,6 @@ snfx-online/
                              Gateway deltas reach sentence TTS before final, even when
                              SSE frames split, and terminal failures stay explicit
     openclaw-gateway-status.js OpenClaw and Hermes status integration, auth controls and non-leakage
-    openclaw-agntdata-integration.js
-                             ENVOY optional social/Lead research, paid-credit bounds and rollback
     openclaw-searxng-plugin.js Official package identity, SecretRef config and duplicate-route guard
     gateway-settings-wiring.js data/settings.json alone configures the gateway AND Hermes
                               clients: the settings->env translation is applied on the
