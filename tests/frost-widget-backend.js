@@ -31,6 +31,7 @@ const {
   ACTIVITY_FLAG_ENV,
   SECTION_METRICS_FLAG_ENV,
   GITHUB_FLAG_ENV,
+  AGENT_NEXUS_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -48,6 +49,7 @@ const {
   DEFAULT_ACTIVITY_ENABLED,
   DEFAULT_SECTION_METRICS_ENABLED,
   DEFAULT_GITHUB_ENABLED,
+  DEFAULT_AGENT_NEXUS_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -65,6 +67,7 @@ const {
   resolveActivityEnabled,
   resolveSectionMetricsEnabled,
   resolveGithubEnabled,
+  resolveAgentNexusEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -268,6 +271,14 @@ check('GitHub coordinator activation is an independent default-off server flag',
   assert.strictEqual(resolveGithubEnabled('true'), true);
   assert.strictEqual(resolveGithubEnabled('false', 'true'), false);
   assert.match(server, /githubEnabled:\s*resolveGithubCoordinatorEnabled\(\s*process\.env\.FROST_GITHUB_COORDINATOR_ENABLED/);
+});
+check('Nexus Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_NEXUS_FLAG_ENV, 'FROST_AGENT_NEXUS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_NEXUS_ENABLED, false);
+  assert.strictEqual(resolveAgentNexusEnabled(undefined), false);
+  assert.strictEqual(resolveAgentNexusEnabled('true'), true);
+  assert.strictEqual(resolveAgentNexusEnabled('false', 'true'), false);
+  assert.match(server, /agentNexusEnabled:\s*resolveAgentNexusCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_NEXUS_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

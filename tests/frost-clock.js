@@ -459,6 +459,28 @@ check('GitHub presentation recognizes metrics without intercepting repository mu
     'Rerun the GitHub workflow',
   ]) assert.equal(module.exports.githubPresentationIntent(text), false, text);
 });
+check('agent card presentation recognizes Nexus status without intercepting lifecycle actions', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show the Nexus agent',
+    'Open Agent Nexus status',
+    'What are the Nexus agent metrics?',
+    'Inspect Nexus agent activity',
+  ]) assert.equal(module.exports.agentCardPresentationIntent(text, 'nexus'), true, text);
+  for (const text of [
+    'Do not show the Nexus agent.',
+    'The example says "show Nexus agent".',
+    'Run the Nexus agent',
+    'Assign a task to Agent Nexus',
+    'Configure the Nexus agent',
+  ]) assert.equal(module.exports.agentCardPresentationIntent(text, 'nexus'), false, text);
+  assert.equal(module.exports.agentCardPresentationIntent('Show unknown agent', 'unknown'), false);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -630,6 +652,14 @@ check('GitHub coordinator presents metrics without repository mutation authority
   assert.match(frost, /githubPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentGithub\('github_status_request'\)/);
   assert.match(frost, /githubCoordinatorEnabled = data\.presentation\?\.githubEnabled === true/);
+});
+check('Nexus Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_NEXUS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentNexusEnabled === true \? \['agent-nexus'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'nexus'\)/);
+  assert.match(frost, /presentAgentNexus\('agent_nexus_status_request'\)/);
+  assert.match(frost, /agentNexusCoordinatorEnabled = data\.presentation\?\.agentNexusEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

@@ -340,6 +340,31 @@ export function githubPresentationIntent(text) {
     && /\b(?:show|display|reveal|status|activity|metrics|counts?|check|inspect|what|which|how)\b/i.test(input);
 }
 
+export function agentCardPresentationIntent(text, agentKey) {
+  if (typeof text !== 'string' || typeof agentKey !== 'string') return false;
+  const normalizedKey = agentKey.trim().toLowerCase();
+  const names = new Set([
+    'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy',
+  ]);
+  if (!names.has(normalizedKey)) return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = `(?:${normalizedKey}\\s+agent|agent\\s+${normalizedKey})`;
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|start|run|assign|delegate|cancel|stop|delete|retry|approve|reject|configure|change|set)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|metrics|activity|tasks?|check|inspect|what|which|how)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
