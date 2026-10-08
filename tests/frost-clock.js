@@ -270,6 +270,27 @@ check('System Routing presentation recognizes bounded map requests', () => {
     'Architecture is important.',
   ]) assert.equal(module.exports.routingFlowPresentationIntent(text), false, text);
 });
+check('Agent Tasks presentation recognizes status without intercepting task mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show the agent tasks',
+    'Open agent jobs status',
+    'Which delegated tasks are running?',
+    'Inspect OpenClaw task progress',
+  ]) assert.equal(module.exports.agentTasksPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open agent tasks.',
+    'The example says "show agent tasks".',
+    'Create an agent task',
+    'Cancel the delegated task',
+    'Delegate this task to Copilot',
+  ]) assert.equal(module.exports.agentTasksPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -364,6 +385,19 @@ check('System Routing coordinator presents the existing map behind its own flag'
   assert.match(frost, /routingFlowPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentRoutingFlow\('routing_flow_status_request'\)/);
   assert.match(frost, /routingFlowCoordinatorEnabled = data\.presentation\?\.routingFlowEnabled === true/);
+});
+check('Agent Tasks coordinator presents status without changing task lifecycle', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_TASKS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentTasksEnabled === true \? \['agent-tasks'\] : \[\]/);
+  assert.match(frost, /agentTasksPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentAgentTasks\('agent_tasks_status_request'\)/);
+  assert.match(frost, /agentTasksCoordinatorEnabled = data\.presentation\?\.agentTasksEnabled === true/);
+  const presenter = frost.slice(
+    frost.indexOf('function presentAgentTasks(reason)'),
+    frost.indexOf('function revealContextWidgets(ids)')
+  );
+  assert.doesNotMatch(presenter, /fetch\(|frost:agent-task|cancelAgent|retryAgent/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

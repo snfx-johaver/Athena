@@ -15,6 +15,7 @@
   const AI_REQUEST_FLOW_FLAG_ENV = 'FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED';
   const SYSTEM_SECURITY_FLAG_ENV = 'FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED';
   const ROUTING_FLOW_FLAG_ENV = 'FROST_ROUTING_FLOW_COORDINATOR_ENABLED';
+  const AGENT_TASKS_FLAG_ENV = 'FROST_AGENT_TASKS_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -23,6 +24,7 @@
   const DEFAULT_AI_REQUEST_FLOW_ENABLED = false;
   const DEFAULT_SYSTEM_SECURITY_ENABLED = false;
   const DEFAULT_ROUTING_FLOW_ENABLED = false;
+  const DEFAULT_AGENT_TASKS_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -108,6 +110,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_ROUTING_FLOW_ENABLED;
+  }
+
+  function resolveAgentTasksEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_AGENT_TASKS_ENABLED;
   }
 
   function failure(code, message) {
@@ -277,6 +287,7 @@
     AI_REQUEST_FLOW_FLAG_ENV,
     SYSTEM_SECURITY_FLAG_ENV,
     ROUTING_FLOW_FLAG_ENV,
+    AGENT_TASKS_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -285,6 +296,7 @@
     DEFAULT_AI_REQUEST_FLOW_ENABLED,
     DEFAULT_SYSTEM_SECURITY_ENABLED,
     DEFAULT_ROUTING_FLOW_ENABLED,
+    DEFAULT_AGENT_TASKS_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -295,6 +307,7 @@
     resolveAiRequestFlowEnabled,
     resolveSystemSecurityEnabled,
     resolveRoutingFlowEnabled,
+    resolveAgentTasksEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

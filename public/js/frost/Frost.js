@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=14';
-import './widgetCoordinator.js?v=8';
+import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=15';
+import './widgetCoordinator.js?v=9';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1712,6 +1712,7 @@ async function setupVoice() {
     let aiRequestFlowCoordinatorEnabled = false;
     let systemSecurityCoordinatorEnabled = false;
     let routingFlowCoordinatorEnabled = false;
+    let agentTasksCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1729,7 +1730,8 @@ async function setupVoice() {
           && (!browserTasksCoordinatorEnabled || widgetId !== 'browser-tasks')
           && (!aiRequestFlowCoordinatorEnabled || widgetId !== 'request-flow')
           && (!systemSecurityCoordinatorEnabled || widgetId !== 'system-security')
-          && (!routingFlowCoordinatorEnabled || widgetId !== 'routing-flow'));
+          && (!routingFlowCoordinatorEnabled || widgetId !== 'routing-flow')
+          && (!agentTasksCoordinatorEnabled || widgetId !== 'agent-tasks'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2186,6 +2188,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentAgentTasks(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'agent-tasks',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2332,6 +2346,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (agentTasksCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('agent-tasks')) {
+        const remainingIds = command.ids.filter(id => id !== 'agent-tasks');
+        if (agentTasksPresentationIntent(text)) {
+          const result = presentAgentTasks('explicit_agent_tasks_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Agent Tasks.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Agent Tasks is disabled by the site configuration.'
+              : 'Agent Tasks is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2409,6 +2441,9 @@ async function setupVoice() {
       const routingFlowIntent = routingFlowCoordinatorEnabled
         && routingFlowPresentationIntent(event.detail?.text);
       if (routingFlowIntent) presentRoutingFlow('routing_flow_status_request');
+      const agentTasksIntent = agentTasksCoordinatorEnabled
+        && agentTasksPresentationIntent(event.detail?.text);
+      if (agentTasksIntent) presentAgentTasks('agent_tasks_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2418,7 +2453,8 @@ async function setupVoice() {
             && (!browserTasksCoordinatorEnabled || id !== 'browser-tasks')
             && (!aiRequestFlowCoordinatorEnabled || id !== 'request-flow')
             && (!systemSecurityCoordinatorEnabled || id !== 'system-security')
-            && (!routingFlowCoordinatorEnabled || id !== 'routing-flow'))
+            && (!routingFlowCoordinatorEnabled || id !== 'routing-flow')
+            && (!agentTasksCoordinatorEnabled || id !== 'agent-tasks'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2748,6 +2784,7 @@ async function setupVoice() {
             ...(data.presentation?.aiRequestFlowEnabled === true ? ['request-flow'] : []),
             ...(data.presentation?.systemSecurityEnabled === true ? ['system-security'] : []),
             ...(data.presentation?.routingFlowEnabled === true ? ['routing-flow'] : []),
+            ...(data.presentation?.agentTasksEnabled === true ? ['agent-tasks'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2763,6 +2800,7 @@ async function setupVoice() {
         aiRequestFlowCoordinatorEnabled = data.presentation?.aiRequestFlowEnabled === true;
         systemSecurityCoordinatorEnabled = data.presentation?.systemSecurityEnabled === true;
         routingFlowCoordinatorEnabled = data.presentation?.routingFlowEnabled === true;
+        agentTasksCoordinatorEnabled = data.presentation?.agentTasksEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

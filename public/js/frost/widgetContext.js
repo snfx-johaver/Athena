@@ -183,6 +183,23 @@ export function routingFlowPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|current|check|inspect)\b/i.test(input);
 }
 
+export function agentTasksPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:agent\\s+tasks?|agent\\s+jobs?|delegated\\s+tasks?|openclaw\\s+tasks?|copilot\\s+tasks?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|start|run|assign|delegate|cancel|stop|delete|retry)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|running|active|progress|history|check|inspect|what|which)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
