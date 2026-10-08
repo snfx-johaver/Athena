@@ -146,6 +146,27 @@ export function requestFlowPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|state|progress|current|live|check|inspect)\b/i.test(input);
 }
 
+export function systemSecurityPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const widgetTarget = '(?:system\\s+security|security\\s+status|home\\s+security|security\\s+widget|beveiliging)';
+  const stateTarget = '(?:alarm|doors?|locks?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}(?:${widgetTarget}|${stateTarget})\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (new RegExp(`^(?:please\\s+)?(?:lock|unlock|arm|disarm|open|close|set|change)\\b[^.!?]{0,30}\\b${stateTarget}\\b`, 'i').test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b(?:show|open|display|reveal|check|inspect)\\b[^.!?]{0,50}\\b${widgetTarget}\\b`, 'i').test(input)
+    || (new RegExp(`\\b${stateTarget}\\b`, 'i').test(input)
+      && /\b(?:status|state|check|inspect|is|are|what)\b/i.test(input));
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

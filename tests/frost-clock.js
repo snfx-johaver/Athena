@@ -225,6 +225,30 @@ check('AI Request Flow presentation recognizes bounded route-status requests', (
     'Tool flow is an architectural concept.',
   ]) assert.equal(module.exports.requestFlowPresentationIntent(text), false, text);
 });
+check('System Security presentation recognizes read-only status without intercepting mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show system security',
+    'Open the security status widget',
+    'What is the alarm state?',
+    'Are the doors locked?',
+    'Check the locks status',
+  ]) assert.equal(module.exports.systemSecurityPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open system security.',
+    'The example says "show security status".',
+    'Lock the doors',
+    'Unlock the front door',
+    'Arm the alarm',
+    'Open the door',
+    'Explain home security systems',
+  ]) assert.equal(module.exports.systemSecurityPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -298,6 +322,19 @@ check('AI Request Flow coordinator migrates context and live request-path presen
   );
   assert.doesNotMatch(coordinatorBranch, /persistWidgetLayout\(|savedWidgetLayout/);
   assert.match(activePath, /persistWidgetLayout\(\)/);
+});
+check('System Security coordinator presents the existing read-only widget behind its own flag', () => {
+  assert.match(server, /process\.env\.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.systemSecurityEnabled === true \? \['system-security'\] : \[\]/);
+  assert.match(frost, /systemSecurityPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentSystemSecurity\('system_security_status_request'\)/);
+  assert.match(frost, /systemSecurityCoordinatorEnabled = data\.presentation\?\.systemSecurityEnabled === true/);
+  const presenter = frost.slice(
+    frost.indexOf('function presentSystemSecurity(reason)'),
+    frost.indexOf('function revealContextWidgets(ids)')
+  );
+  assert.doesNotMatch(presenter, /fetch\(|\/api\/|homeAssistant|browser/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

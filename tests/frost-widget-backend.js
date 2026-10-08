@@ -20,18 +20,21 @@ const {
   HOME_ASSISTANT_FLAG_ENV,
   BROWSER_TASKS_FLAG_ENV,
   AI_REQUEST_FLOW_FLAG_ENV,
+  SYSTEM_SECURITY_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
   DEFAULT_HOME_ASSISTANT_ENABLED,
   DEFAULT_BROWSER_TASKS_ENABLED,
   DEFAULT_AI_REQUEST_FLOW_ENABLED,
+  DEFAULT_SYSTEM_SECURITY_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
   resolveHomeAssistantEnabled,
   resolveBrowserTasksEnabled,
   resolveAiRequestFlowEnabled,
+  resolveSystemSecurityEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -143,6 +146,15 @@ check('AI Request Flow coordinator activation is an independent default-off serv
   assert.strictEqual(resolveAiRequestFlowEnabled('true'), true);
   assert.strictEqual(resolveAiRequestFlowEnabled('false', 'true'), false);
   assert.match(server, /aiRequestFlowEnabled:\s*resolveAiRequestFlowCoordinatorEnabled\(\s*process\.env\.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED/);
+});
+
+check('System Security coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SYSTEM_SECURITY_FLAG_ENV, 'FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SYSTEM_SECURITY_ENABLED, false);
+  assert.strictEqual(resolveSystemSecurityEnabled(undefined), false);
+  assert.strictEqual(resolveSystemSecurityEnabled('true'), true);
+  assert.strictEqual(resolveSystemSecurityEnabled('false', 'true'), false);
+  assert.match(server, /systemSecurityEnabled:\s*resolveSystemSecurityCoordinatorEnabled\(\s*process\.env\.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

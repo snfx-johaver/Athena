@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=12';
-import './widgetCoordinator.js?v=6';
+import { browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, homeAssistantPresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=13';
+import './widgetCoordinator.js?v=7';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1710,6 +1710,7 @@ async function setupVoice() {
     let homeAssistantCoordinatorEnabled = false;
     let browserTasksCoordinatorEnabled = false;
     let aiRequestFlowCoordinatorEnabled = false;
+    let systemSecurityCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1725,7 +1726,8 @@ async function setupVoice() {
           && (!weatherCoordinatorEnabled || widgetId !== 'weather')
           && (!homeAssistantCoordinatorEnabled || widgetId !== 'home-assistant')
           && (!browserTasksCoordinatorEnabled || widgetId !== 'browser-tasks')
-          && (!aiRequestFlowCoordinatorEnabled || widgetId !== 'request-flow'));
+          && (!aiRequestFlowCoordinatorEnabled || widgetId !== 'request-flow')
+          && (!systemSecurityCoordinatorEnabled || widgetId !== 'system-security'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2158,6 +2160,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentSystemSecurity(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'system-security',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2268,6 +2282,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (systemSecurityCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('system-security')) {
+        const remainingIds = command.ids.filter(id => id !== 'system-security');
+        if (systemSecurityPresentationIntent(text)) {
+          const result = presentSystemSecurity('explicit_system_security_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened System Security.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'System Security is disabled by the site configuration.'
+              : 'System Security is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2339,6 +2371,9 @@ async function setupVoice() {
       const requestFlowIntent = aiRequestFlowCoordinatorEnabled
         && requestFlowPresentationIntent(event.detail?.text);
       if (requestFlowIntent) presentRequestFlow('request_flow_status_request');
+      const systemSecurityIntent = systemSecurityCoordinatorEnabled
+        && systemSecurityPresentationIntent(event.detail?.text);
+      if (systemSecurityIntent) presentSystemSecurity('system_security_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2346,7 +2381,8 @@ async function setupVoice() {
             && (!weatherCoordinatorEnabled || id !== 'weather')
             && (!homeAssistantCoordinatorEnabled || id !== 'home-assistant')
             && (!browserTasksCoordinatorEnabled || id !== 'browser-tasks')
-            && (!aiRequestFlowCoordinatorEnabled || id !== 'request-flow'))
+            && (!aiRequestFlowCoordinatorEnabled || id !== 'request-flow')
+            && (!systemSecurityCoordinatorEnabled || id !== 'system-security'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2674,6 +2710,7 @@ async function setupVoice() {
             ...(data.presentation?.homeAssistantEnabled === true ? ['home-assistant'] : []),
             ...(data.presentation?.browserTasksEnabled === true ? ['browser-tasks'] : []),
             ...(data.presentation?.aiRequestFlowEnabled === true ? ['request-flow'] : []),
+            ...(data.presentation?.systemSecurityEnabled === true ? ['system-security'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2687,6 +2724,7 @@ async function setupVoice() {
         homeAssistantCoordinatorEnabled = data.presentation?.homeAssistantEnabled === true;
         browserTasksCoordinatorEnabled = data.presentation?.browserTasksEnabled === true;
         aiRequestFlowCoordinatorEnabled = data.presentation?.aiRequestFlowEnabled === true;
+        systemSecurityCoordinatorEnabled = data.presentation?.systemSecurityEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
