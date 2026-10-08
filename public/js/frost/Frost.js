@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=19';
-import './widgetCoordinator.js?v=13';
+import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=20';
+import './widgetCoordinator.js?v=14';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1717,6 +1717,7 @@ async function setupVoice() {
     let infrastructureCoordinatorEnabled = false;
     let serviceCoordinatorEnabled = false;
     let siteCoordinatorEnabled = false;
+    let pulseCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1739,7 +1740,8 @@ async function setupVoice() {
           && (!curatorGalaxyCoordinatorEnabled || widgetId !== 'curator-galaxy')
           && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure')
           && (!serviceCoordinatorEnabled || widgetId !== 'service')
-          && (!siteCoordinatorEnabled || widgetId !== 'site'));
+          && (!siteCoordinatorEnabled || widgetId !== 'site')
+          && (!pulseCoordinatorEnabled || widgetId !== 'pulse'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2256,6 +2258,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentPulse(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'pulse',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2492,6 +2506,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (pulseCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('pulse')) {
+        const remainingIds = command.ids.filter(id => id !== 'pulse');
+        if (pulsePresentationIntent(text)) {
+          const result = presentPulse('explicit_stack_pulse_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Stack Pulse.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Stack Pulse is disabled by the site configuration.'
+              : 'Stack Pulse is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2584,6 +2616,9 @@ async function setupVoice() {
       const siteIntent = siteCoordinatorEnabled
         && sitePresentationIntent(event.detail?.text);
       if (siteIntent) presentSite('site_status_request');
+      const pulseIntent = pulseCoordinatorEnabled
+        && pulsePresentationIntent(event.detail?.text);
+      if (pulseIntent) presentPulse('stack_pulse_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2598,7 +2633,8 @@ async function setupVoice() {
             && (!curatorGalaxyCoordinatorEnabled || id !== 'curator-galaxy')
             && (!infrastructureCoordinatorEnabled || id !== 'infrastructure')
             && (!serviceCoordinatorEnabled || id !== 'service')
-            && (!siteCoordinatorEnabled || id !== 'site'))
+            && (!siteCoordinatorEnabled || id !== 'site')
+            && (!pulseCoordinatorEnabled || id !== 'pulse'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2933,6 +2969,7 @@ async function setupVoice() {
             ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
             ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
             ...(data.presentation?.siteEnabled === true ? ['site'] : []),
+            ...(data.presentation?.pulseEnabled === true ? ['pulse'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2953,6 +2990,7 @@ async function setupVoice() {
         infrastructureCoordinatorEnabled = data.presentation?.infrastructureEnabled === true;
         serviceCoordinatorEnabled = data.presentation?.serviceEnabled === true;
         siteCoordinatorEnabled = data.presentation?.siteEnabled === true;
+        pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {

@@ -27,6 +27,7 @@ const {
   INFRASTRUCTURE_FLAG_ENV,
   SERVICE_FLAG_ENV,
   SITE_FLAG_ENV,
+  PULSE_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -40,6 +41,7 @@ const {
   DEFAULT_INFRASTRUCTURE_ENABLED,
   DEFAULT_SERVICE_ENABLED,
   DEFAULT_SITE_ENABLED,
+  DEFAULT_PULSE_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -53,6 +55,7 @@ const {
   resolveInfrastructureEnabled,
   resolveServiceEnabled,
   resolveSiteEnabled,
+  resolvePulseEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -224,6 +227,14 @@ check('Site Status coordinator activation is an independent default-off server f
   assert.strictEqual(resolveSiteEnabled('true'), true);
   assert.strictEqual(resolveSiteEnabled('false', 'true'), false);
   assert.match(server, /siteEnabled:\s*resolveSiteCoordinatorEnabled\(\s*process\.env\.FROST_SITE_COORDINATOR_ENABLED/);
+});
+check('Stack Pulse coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(PULSE_FLAG_ENV, 'FROST_PULSE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_PULSE_ENABLED, false);
+  assert.strictEqual(resolvePulseEnabled(undefined), false);
+  assert.strictEqual(resolvePulseEnabled('true'), true);
+  assert.strictEqual(resolvePulseEnabled('false', 'true'), false);
+  assert.match(server, /pulseEnabled:\s*resolvePulseCoordinatorEnabled\(\s*process\.env\.FROST_PULSE_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

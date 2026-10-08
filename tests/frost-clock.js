@@ -375,6 +375,27 @@ check('Site Status presentation recognizes availability without intercepting dep
     'Edit the public site',
   ]) assert.equal(module.exports.sitePresentationIntent(text), false, text);
 });
+check('Stack Pulse presentation recognizes load status without intercepting queue mutations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show Stack Pulse',
+    'Open host load',
+    'What is the system load?',
+    'Inspect speech queue status',
+  ]) assert.equal(module.exports.pulsePresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open Stack Pulse.',
+    'The example says "show system load".',
+    'Clear the speech queue',
+    'Restart the stack',
+    'Configure system load',
+  ]) assert.equal(module.exports.pulsePresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -514,6 +535,14 @@ check('Site Status coordinator presents availability without deployment authorit
   assert.match(frost, /sitePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentSite\('site_status_request'\)/);
   assert.match(frost, /siteCoordinatorEnabled = data\.presentation\?\.siteEnabled === true/);
+});
+check('Stack Pulse coordinator presents status without queue mutation authority', () => {
+  assert.match(server, /process\.env\.FROST_PULSE_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.pulseEnabled === true \? \['pulse'\] : \[\]/);
+  assert.match(frost, /pulsePresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentPulse\('stack_pulse_status_request'\)/);
+  assert.match(frost, /pulseCoordinatorEnabled = data\.presentation\?\.pulseEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
