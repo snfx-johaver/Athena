@@ -37,6 +37,7 @@ const {
   AGENT_SENTINEL_FLAG_ENV,
   AGENT_FORGE_FLAG_ENV,
   AGENT_KEEPER_FLAG_ENV,
+  AGENT_CURATOR_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -60,6 +61,7 @@ const {
   DEFAULT_AGENT_SENTINEL_ENABLED,
   DEFAULT_AGENT_FORGE_ENABLED,
   DEFAULT_AGENT_KEEPER_ENABLED,
+  DEFAULT_AGENT_CURATOR_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -83,6 +85,7 @@ const {
   resolveAgentSentinelEnabled,
   resolveAgentForgeEnabled,
   resolveAgentKeeperEnabled,
+  resolveAgentCuratorEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -336,6 +339,15 @@ check('Keeper Agent coordinator activation is an independent default-off server 
   assert.strictEqual(resolveAgentKeeperEnabled('true'), true);
   assert.strictEqual(resolveAgentKeeperEnabled('false', 'true'), false);
   assert.match(server, /agentKeeperEnabled:\s*resolveAgentKeeperCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_KEEPER_COORDINATOR_ENABLED/);
+});
+
+check('Curator Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_CURATOR_FLAG_ENV, 'FROST_AGENT_CURATOR_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_CURATOR_ENABLED, false);
+  assert.strictEqual(resolveAgentCuratorEnabled(undefined), false);
+  assert.strictEqual(resolveAgentCuratorEnabled('true'), true);
+  assert.strictEqual(resolveAgentCuratorEnabled('false', 'true'), false);
+  assert.match(server, /agentCuratorEnabled:\s*resolveAgentCuratorCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_CURATOR_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {
