@@ -53,6 +53,18 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- express-session state must survive application container replacement. The
+-- table shape matches connect-pg-simple; existing deployments can add it
+-- without changing or invalidating any current application data.
+CREATE TABLE IF NOT EXISTS user_sessions (
+  sid VARCHAR NOT NULL COLLATE "default" PRIMARY KEY,
+  sess JSON NOT NULL,
+  expire TIMESTAMP(6) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_expire
+  ON user_sessions (expire);
+
 -- pgvector remains optional so a deployment can run the site without RAG.
 -- The unbounded vector type is deliberate: compatibility is enforced by the
 -- embedding_model + embedding_dimensions predicates, rather than silently

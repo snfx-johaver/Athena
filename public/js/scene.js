@@ -3116,6 +3116,27 @@ let fadeInStartTime = 0;
 // --- PERFORMANCE: Collect materials once to avoid per-frame full traverse ---
 let fadeInMaterials = null;
 
+function prepareFoxFadeIn() {
+  fadeInMaterials = [];
+  fox.group.traverse((child) => {
+    if (!child.material) return;
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    for (const material of materials) {
+      const hasUniformOpacity = material.uniforms && material.uniforms.uOpacity;
+      const baseOpacity = hasUniformOpacity
+        ? material.uniforms.uOpacity.value
+        : material.opacity;
+      fadeInMaterials.push({ material, baseOpacity, hasUniform: !!hasUniformOpacity });
+      if (hasUniformOpacity) {
+        material.uniforms.uOpacity.value = 0;
+      } else {
+        material.transparent = true;
+        material.opacity = 0;
+      }
+    }
+  });
+}
+
 // ---- INIT & ANIMATE ----
 let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
 let scrollProgress = 0;
@@ -3193,8 +3214,6 @@ async function init() {
     // Add model glow for light mode (created once, toggled via theme event)
     // Initialize glow/vapor for the current theme
     setThemeEffects(resolvedTheme);
-    // Start invisible for fade-in
-    fox.group.traverse(c => { if (c.material) { c.material.transparent = true; } });
     // 'MODEL READY' used to be reported here, at construction time, which was
     // simply untrue -- the download had barely started. Report it when the
     // model has actually arrived so the progress bar means something.
@@ -3295,9 +3314,13 @@ async function init() {
   }
 
   whenCriticalAssetsReady(criticalAssets).then(() => {
-    hideLoader();
+    // Put every asynchronously loaded fox material at zero opacity before the
+    // loader starts fading. Otherwise the model can render fully exposed for
+    // one frame and only then be reset by the animation loop.
+    prepareFoxFadeIn();
     fadeInStartTime = performance.now() * 0.001;
     if (volumetric) volumetric.group.visible = true;
+    hideLoader();
   });
 
   animate();
@@ -3421,20 +3444,6 @@ function animate() {
   if (fox && fadeInStartTime > 0 && fadeInProgress < 1) {
     fadeInProgress = Math.min((time - fadeInStartTime) / fadeInDuration, 1);
     const eased = fadeInProgress * fadeInProgress * (3 - 2 * fadeInProgress); // smoothstep
-
-    // --- PERFORMANCE: Collect materials once, reuse cached list ---
-    if (!fadeInMaterials) {
-      fadeInMaterials = [];
-      fox.group.traverse(c => {
-        if (c.material) {
-          const hasUniformOpacity = c.material.uniforms && c.material.uniforms.uOpacity;
-          const baseOp = hasUniformOpacity
-            ? c.material.uniforms.uOpacity.value
-            : c.material.opacity;
-          fadeInMaterials.push({ material: c.material, baseOpacity: baseOp, hasUniform: !!hasUniformOpacity });
-        }
-      });
-    }
 
     for (const entry of fadeInMaterials) {
       if (entry.hasUniform) {

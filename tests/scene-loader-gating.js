@@ -117,8 +117,18 @@ test('the loader waits on the real assets', () => {
     'there must be a single place that decides when the page is presentable');
   assert.match(src, /\[fox\.ready, fox\.textureReady\]/,
     'the gate must wait on the model and its texture');
-  assert.match(src, /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*\n\s*hideLoader\(\);/,
+  assert.match(src, /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{[\s\S]*?hideLoader\(\);/,
     'hideLoader must be called from the asset gate');
+});
+
+test('loaded fox materials are hidden before the loader starts fading', () => {
+  assert.match(src, /function prepareFoxFadeIn\(\)/,
+    'the loaded model needs an explicit pre-fade material pass');
+  assert.match(
+    src,
+    /prepareFoxFadeIn\(\);[\s\S]*?fadeInStartTime\s*=[\s\S]*?hideLoader\(\);/,
+    'materials must reach zero opacity before the loader reveals the scene',
+  );
 });
 
 test('the wait is bounded so the loader can never trap the user', () => {
