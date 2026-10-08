@@ -188,6 +188,7 @@ const {
   resolveAgentHearthEnabled: resolveAgentHearthCoordinatorEnabled,
   resolveAgentAureusEnabled: resolveAgentAureusCoordinatorEnabled,
   resolveAgentPulseEnabled: resolveAgentPulseCoordinatorEnabled,
+  resolveAgentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2153,6 +2154,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       agentPulseEnabled: resolveAgentPulseCoordinatorEnabled(
         process.env.FROST_AGENT_PULSE_COORDINATOR_ENABLED
+      ),
+      agentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled(
+        process.env.FROST_AGENT_ENVOY_COORDINATOR_ENABLED
       ),
     },
     settings: {
