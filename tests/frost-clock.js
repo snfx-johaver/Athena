@@ -693,6 +693,14 @@ check('Forge Agent coordinator presents status without lifecycle authority', () 
   assert.match(frost, /presentAgentForge\('agent_forge_status_request'\)/);
   assert.match(frost, /agentForgeCoordinatorEnabled = data\.presentation\?\.agentForgeEnabled === true/);
 });
+check('Keeper Agent coordinator presents status without lifecycle authority', () => {
+  assert.match(server, /process\.env\.FROST_AGENT_KEEPER_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.agentKeeperEnabled === true \? \['agent-keeper'\] : \[\]/);
+  assert.match(frost, /agentCardPresentationIntent\(event\.detail\?\.text, 'keeper'\)/);
+  assert.match(frost, /presentAgentKeeper\('agent_keeper_status_request'\)/);
+  assert.match(frost, /agentKeeperCoordinatorEnabled = data\.presentation\?\.agentKeeperEnabled === true/);
+});
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);
