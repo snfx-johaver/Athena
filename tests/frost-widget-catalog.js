@@ -11,6 +11,7 @@ const homeWidget = read('public/js/frost/homeAssistantWidget.js');
 const visualWidgets = read('public/js/frost/visualWidgets.js');
 const requestFlow = read('public/js/frost/requestFlowWidget.js');
 const widgetContext = read('public/js/frost/widgetContext.js');
+const widgetCoordinator = read('public/js/frost/widgetCoordinator.js');
 const widgetCatalog = read('lib/widgetCatalog.js');
 const widgetLayout = read('lib/widgetLayout.js');
 const widgetLayoutStore = read('public/js/frost/widgetLayoutStore.js');
@@ -124,6 +125,19 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
   assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-widget\.is-context-widget/);
+});
+
+check('the presentation coordinator shadows the compatibility path without DOM authority', () => {
+  assert.match(frost, /import '\.\/widgetCoordinator\.js\?v=1'/);
+  assert.match(frost, /createWidgetCoordinator\(\)/);
+  assert.match(frost, /shadowEnabled: data\.presentation\?\.shadowEnabled === true/);
+  assert.match(frost, /knownWidgetIds: new Set\(catalog\.map\(item => item\.id\)\)/);
+  assert.match(frost, /shadowPresentation\(text, command\)/);
+  assert.match(frost, /shadowPresentation\(event\.detail\?\.text\)/);
+  assert.match(widgetCoordinator, /const DEFAULT_SHADOW_ENABLED = false/);
+  assert.match(widgetCoordinator, /function validateWidgetPresentation/);
+  assert.match(widgetCoordinator, /function createWidgetCoordinator/);
+  assert.doesNotMatch(widgetCoordinator, /querySelector|classList|scrollIntoView|innerHTML|outerHTML/);
 });
 
 check('every catalogue widget has an executable natural-language context', () => {
@@ -294,7 +308,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=133/);
+  assert.match(index, /Frost\.js\?v=134/);
   assert.match(frost, /widgetContext\.js\?v=7/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=74/);

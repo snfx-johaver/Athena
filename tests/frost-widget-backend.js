@@ -11,6 +11,15 @@ const {
 } = require('../lib/widgetCatalog');
 const { finite, homeAssistant, parseJson, percent } = require('../lib/widgetData');
 const { marketSnapshot, normalizeSymbol, quoteFromChart } = require('../lib/marketData');
+const {
+  TYPE,
+  VERSION,
+  FLAG_ENV,
+  DEFAULT_SHADOW_ENABLED,
+  resolveShadowEnabled,
+  validateWidgetPresentation,
+  createWidgetCoordinator,
+} = require('../public/js/frost/widgetCoordinator');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -65,6 +74,125 @@ check('widget routes are authenticated and widget writes are CSRF protected', ()
   assert.match(server, /app\.put\('\/api\/admin\/frost\/widgets', requireAuth, verifyCsrf,/);
   assert.match(server, /Unknown widget id:/);
   assert.match(server, /Home Assistant URL must be an HTTP or HTTPS URL/);
+});
+
+check('presentation shadow mode is independently server-controlled and defaults off', () => {
+  assert.strictEqual(FLAG_ENV, 'FROST_WIDGET_PRESENTATION_SHADOW_ENABLED');
+  assert.strictEqual(DEFAULT_SHADOW_ENABLED, false);
+  assert.strictEqual(resolveShadowEnabled(undefined), false);
+  assert.strictEqual(resolveShadowEnabled('true'), true);
+  assert.strictEqual(resolveShadowEnabled('false', 'true'), false);
+  assert.match(server, /shadowEnabled:\s*resolveWidgetPresentationShadowEnabled\(\s*process\.env\.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED/);
+});
+
+check('presentation validation accepts only registered enabled authorized widgets', () => {
+  const knownWidgetIds = new Set(['clock', 'weather', 'system-security']);
+  const enabledWidgetIds = new Set(['clock', 'system-security']);
+  const authorizedWidgetIds = new Set(['clock']);
+  const base = {
+    type: TYPE,
+    version: VERSION,
+    requestId: 'req-123',
+    widgetId: 'clock',
+    behavior: ['open', 'expand', 'focus', 'highlight'],
+    reason: 'current_time_requested',
+    source: 'local-intent',
+    ttlMs: 4000,
+  };
+  const policy = { knownWidgetIds, enabledWidgetIds, authorizedWidgetIds };
+  assert.deepStrictEqual(validateWidgetPresentation(base, policy).action, base);
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'selector:#clock' }, policy).error.code,
+    'invalid_widget_id'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'unknown-widget' }, policy).error.code,
+    'unknown_widget'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'weather' }, policy).error.code,
+    'disabled_widget'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, widgetId: 'system-security' }, policy).error.code,
+    'unauthorized_widget'
+  );
+});
+
+check('presentation validation rejects selectors HTML scripts executable fields and malformed correlation', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock']),
+    enabledWidgetIds: new Set(['clock']),
+    authorizedWidgetIds: new Set(['clock']),
+  };
+  const base = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['open'], reason: 'current_time_requested', source: 'local-intent', ttlMs: 4000,
+  };
+  for (const [field, value] of [
+    ['selector', '#clock'],
+    ['html', '<img src=x onerror=alert(1)>'],
+    ['script', 'alert(1)'],
+    ['payload', { execute: true }],
+    ['onPresent', () => {}],
+  ]) {
+    assert.strictEqual(
+      validateWidgetPresentation({ ...base, [field]: value }, policy).error.code,
+      'unexpected_field',
+      field
+    );
+  }
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, behavior: ['open', 'execute'] }, policy).error.code,
+    'invalid_behavior'
+  );
+  assert.strictEqual(
+    validateWidgetPresentation({ ...base, requestId: '<script>' }, policy).error.code,
+    'invalid_request_id'
+  );
+  const getterPayload = {};
+  Object.defineProperty(getterPayload, 'type', { enumerable: true, get() { throw new Error('executed'); } });
+  assert.strictEqual(validateWidgetPresentation(getterPayload, policy).error.code, 'invalid_action');
+});
+
+check('the coordinator is inert while off and validates without presenting in shadow mode', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock']),
+    enabledWidgetIds: new Set(['clock']),
+    authorizedWidgetIds: new Set(['clock']),
+  };
+  const action = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['open'], reason: 'current_time_requested', source: 'local-intent', ttlMs: 4000,
+  };
+  const observed = [];
+  const coordinator = createWidgetCoordinator({ policy, onShadowAction: value => observed.push(value) });
+  assert.strictEqual(coordinator.present(action).error.code, 'shadow_disabled');
+  assert.strictEqual(observed.length, 0);
+  coordinator.configure({ shadowEnabled: true });
+  assert.strictEqual(coordinator.present(action).mode, 'shadow');
+  assert.strictEqual(observed.length, 1);
+  assert.strictEqual(coordinator.present({ ...action, html: '<b>x</b>' }).error.code, 'unexpected_field');
+  assert.strictEqual(observed.length, 1);
+});
+
+check('must-fail controls prove forbidden operations are not accepted accidentally', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock']),
+    enabledWidgetIds: new Set(['clock']),
+    authorizedWidgetIds: new Set(['clock']),
+  };
+  const unsafe = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['execute'], reason: 'current_time_requested', source: 'local-intent',
+    ttlMs: 4000, selector: '#clock',
+  };
+  assert.throws(() => {
+    assert.strictEqual(validateWidgetPresentation(unsafe, policy).ok, true);
+  }, /false !== true/);
+  assert.throws(() => {
+    assert.strictEqual(resolveShadowEnabled(undefined), true);
+  }, /false !== true/);
 });
 
 check('market symbols are bounded and quote changes are derived from provider evidence', () => {

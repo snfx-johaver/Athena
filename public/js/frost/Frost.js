@@ -2,6 +2,7 @@ import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
 import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=7';
+import './widgetCoordinator.js?v=1';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1704,6 +1705,32 @@ async function setupVoice() {
     // Start closed rather than briefly exposing every locally constructed
     // widget before the administrator-owned catalogue has loaded.
     let enabledWidgetIds = new Set();
+    const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
+    const presentationRequestId = () => {
+      if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID();
+      }
+      return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    };
+    function shadowPresentation(text, parsedCommand = null) {
+      const command = parsedCommand || parseWidgetCommand(text);
+      if (command && !['open', 'expand'].includes(command.action)) return;
+      const ids = command ? command.ids : contextualWidgetIds(text);
+      for (const widgetId of ids) {
+        presentationCoordinator.present({
+          type: 'widget.present',
+          version: 1,
+          requestId: presentationRequestId(),
+          widgetId,
+          behavior: command && command.action === 'expand'
+            ? ['expand', 'focus', 'highlight']
+            : ['open', 'expand', 'focus', 'highlight'],
+          reason: command ? 'explicit_widget_request' : 'contextual_widget_match',
+          source: 'local-intent',
+          ttlMs: 4000,
+        });
+      }
+    }
     const defaultOrder = {
       clock: 0,
       weather: 1,
@@ -2007,6 +2034,7 @@ async function setupVoice() {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return null;
       const command = parseWidgetCommand(text);
       if (!command) return null;
+      shadowPresentation(text, command);
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2065,6 +2093,7 @@ async function setupVoice() {
         if (event.cancelable) event.preventDefault();
         return;
       }
+      shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(contextualWidgetIds(event.detail?.text));
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2372,6 +2401,14 @@ async function setupVoice() {
         }
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        presentationCoordinator.configure({
+          shadowEnabled: data.presentation?.shadowEnabled === true,
+          policy: {
+            knownWidgetIds: new Set(catalog.map(item => item.id)),
+            enabledWidgetIds,
+            authorizedWidgetIds: enabledWidgetIds,
+          },
+        });
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
