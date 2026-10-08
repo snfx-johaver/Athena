@@ -41,6 +41,7 @@ const {
   AGENT_GRID_FLAG_ENV,
   AGENT_HEARTH_FLAG_ENV,
   AGENT_AUREUS_FLAG_ENV,
+  AGENT_PULSE_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -68,6 +69,7 @@ const {
   DEFAULT_AGENT_GRID_ENABLED,
   DEFAULT_AGENT_HEARTH_ENABLED,
   DEFAULT_AGENT_AUREUS_ENABLED,
+  DEFAULT_AGENT_PULSE_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -95,6 +97,7 @@ const {
   resolveAgentGridEnabled,
   resolveAgentHearthEnabled,
   resolveAgentAureusEnabled,
+  resolveAgentPulseEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -384,6 +387,15 @@ check('Aureus Agent coordinator activation is an independent default-off server 
   assert.strictEqual(resolveAgentAureusEnabled('true'), true);
   assert.strictEqual(resolveAgentAureusEnabled('false', 'true'), false);
   assert.match(server, /agentAureusEnabled:\s*resolveAgentAureusCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_AUREUS_COORDINATOR_ENABLED/);
+});
+
+check('Pulse Agent coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(AGENT_PULSE_FLAG_ENV, 'FROST_AGENT_PULSE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_AGENT_PULSE_ENABLED, false);
+  assert.strictEqual(resolveAgentPulseEnabled(undefined), false);
+  assert.strictEqual(resolveAgentPulseEnabled('true'), true);
+  assert.strictEqual(resolveAgentPulseEnabled('false', 'true'), false);
+  assert.match(server, /agentPulseEnabled:\s*resolveAgentPulseCoordinatorEnabled\(\s*process\.env\.FROST_AGENT_PULSE_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {
