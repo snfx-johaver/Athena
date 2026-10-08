@@ -97,6 +97,9 @@ services:
     volumes:
       # Persistent JSON data (users, posts, content, settings)
       - ./data:/app/data
+      # Shared queue only; the web writes fixed job records and the isolated
+      # runner consumes them. This submount contains no application settings.
+      - kometa-runner-state:/app/data/kometa-runner
       # Uploaded media. RUNTIME USER CONTENT, and the only reason it needs a
       # line here is that the Dockerfile carries `COPY public/ ./public/`: an
       # image uploaded through the admin UI is written inside the container, and
@@ -160,6 +163,10 @@ services:
       # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such line
       # -- server.js already defaults them to the targets used above.
       - KOMETA_LOGS_DIR=/app/kometa/logs
+      # The shared job-queue directory, again a mount TARGET from the volumes:
+      # block above rather than a host path. The web process writes fixed-kind
+      # job records here; the kometa-runner sidecar below consumes them.
+      - KOMETA_JOB_DIR=/app/data/kometa-runner
 
     depends_on:
       redis:
@@ -352,5 +359,38 @@ services:
     labels:
       net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
 
+  # The only component with Docker access. The web process communicates by
+  # writing fixed-kind job records to the shared state directory; it never sees
+  # the socket and never accepts command strings or arguments from a browser.
+  kometa-runner:
+    build: ./apps/kometa-runner
+    container_name: snfx-kometa-runner
+    restart: unless-stopped
+    environment:
+      - KOMETA_JOB_DIR=/state
+      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-kometa}
+      - KOMETA_LIBRARIES=${KOMETA_LIBRARIES:-HN-Movies}
+      - KOMETA_JOB_TIMEOUT_MS=${KOMETA_JOB_TIMEOUT_MS:-21600000}
+    volumes:
+      - kometa-runner-state:/state
+      - /var/run/docker.sock:/var/run/docker.sock
+    stop_grace_period: 30s
+    pids_limit: 64
+    mem_limit: 128m
+    mem_reservation: 32m
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    labels:
+      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
+
 volumes:
   redis-data:
+  kometa-runner-state:
