@@ -72,3 +72,23 @@ public/uploads/*
 # rule exists for -- the build step is deliberate, so the file being untracked
 # must not depend on remembering to delete it.
 snfx-payload.tar
+
+# Deploy-time scratch written on the host by scripts/deploy-snfx-5.0.sh and by
+# the agent build harness. None of it is source, and all of it accumulates in
+# the working directory the deploy script runs from -- which is a checkout.
+#
+# This section exists because it was missing. The NAS checkout had drifted to
+# roughly 1,700 untracked files of this shape (build-agent-execution*/ alone was
+# 1,396, .deploy-manifest/ 165, backups/ 60), and that volume is precisely what
+# made the genuinely-untracked source hard to see: `git status` was unreadable,
+# so nobody read it, so 203 real files sat uncommitted for weeks. Ignoring the
+# noise is what makes the signal legible. Do not drop these rules.
+*.bak*
+*.tar
+backups/
+build-agent-execution*/
+.deploy-manifest/
+.deploy-build/
+.deploy-backup/
+deployment-pre-*.txt
+docker-compose.yml.pre-*
