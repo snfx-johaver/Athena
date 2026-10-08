@@ -126,8 +126,8 @@ test('loaded fox materials are hidden before the loader starts fading', () => {
     'the loaded model needs an explicit pre-fade material pass');
   assert.match(
     src,
-    /prepareFoxFadeIn\(\);[\s\S]*?fadeInStartTime\s*=[\s\S]*?hideLoader\(\);/,
-    'materials must reach zero opacity before the loader reveals the scene',
+    /prepareFoxFadeIn\(\);[\s\S]*?composer\.render\(\);[\s\S]*?hideLoader\(\);/,
+    'the transparent materials must be rendered before the loader reveals the scene',
   );
 });
 

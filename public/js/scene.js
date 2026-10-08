@@ -3320,6 +3320,7 @@ async function init() {
     prepareFoxFadeIn();
     fadeInStartTime = performance.now() * 0.001;
     if (volumetric) volumetric.group.visible = true;
+    composer.render();
     hideLoader();
   });
 
