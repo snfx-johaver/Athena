@@ -162,6 +162,7 @@ const {
   VERSION: WIDGET_PRESENTATION_VERSION,
   resolveShadowEnabled: resolveWidgetPresentationShadowEnabled,
   resolveClockEnabled: resolveClockCoordinatorEnabled,
+  resolveWeatherEnabled: resolveWeatherCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2049,6 +2050,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       clockEnabled: resolveClockCoordinatorEnabled(
         process.env.FROST_CLOCK_COORDINATOR_ENABLED
+      ),
+      weatherEnabled: resolveWeatherCoordinatorEnabled(
+        process.env.FROST_WEATHER_COORDINATOR_ENABLED
       ),
     },
     settings: {

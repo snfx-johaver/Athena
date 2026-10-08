@@ -132,10 +132,35 @@ check('Clock coordinator intent handles direct requests but rejects negation quo
     'Lots of time.',
   ]) assert.equal(module.exports.clockPresentationIntent(text), false, text);
 });
+check('Weather coordinator intent handles local requests but rejects negation quotations and named locations', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    "What's the weather?",
+    'How is the weather outside?',
+    'What is the forecast?',
+    'What is the temperature outside?',
+    'Open the weather widget',
+    'Toon de weersverwachting',
+  ]) assert.equal(module.exports.weatherPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open the weather.',
+    "Don't show the forecast.",
+    'The documentation says "open the weather widget".',
+    'What is the weather in Tokyo?',
+    'What is the forecast for Amsterdam?',
+    'What is the time and weather?',
+    'Weather systems are complex.',
+  ]) assert.equal(module.exports.weatherPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
-  assert.match(frost, /activeWidgetIds: data\.presentation\?\.clockEnabled === true\s*\? new Set\(\['clock'\]\)/);
+  assert.match(frost, /data\.presentation\?\.clockEnabled === true \? \['clock'\] : \[\]/);
   assert.match(frost, /clockPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentClock\('current_time_requested'\)/);
   assert.match(frost, /placeWidget\([^]*?true\s*\)/);
@@ -156,6 +181,14 @@ check('Clock coordinator stays local, transient and independently reversible', (
   assert.match(persistence, /const presentation = activePresentations\.get\(id\)/);
   assert.match(persistence, /presentation \? presentation\.wasMinimized/);
   assert.match(persistence, /panel\.dataset\.contextPeek !== 'true'/);
+});
+check('Weather coordinator reuses transient presentation and stays independently reversible', () => {
+  assert.match(server, /process\.env\.FROST_WEATHER_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.weatherEnabled === true \? \['weather'\] : \[\]/);
+  assert.match(frost, /weatherPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentWeather\('current_weather_requested'\)/);
+  assert.match(frost, /weatherCoordinatorEnabled = data\.presentation\?\.weatherEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

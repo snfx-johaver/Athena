@@ -9,8 +9,10 @@
   const VERSION = 1;
   const FLAG_ENV = 'FROST_WIDGET_PRESENTATION_SHADOW_ENABLED';
   const CLOCK_FLAG_ENV = 'FROST_CLOCK_COORDINATOR_ENABLED';
+  const WEATHER_FLAG_ENV = 'FROST_WEATHER_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
+  const DEFAULT_WEATHER_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -48,6 +50,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_CLOCK_ENABLED;
+  }
+
+  function resolveWeatherEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_WEATHER_ENABLED;
   }
 
   function failure(code, message) {
@@ -211,12 +221,15 @@
     VERSION,
     FLAG_ENV,
     CLOCK_FLAG_ENV,
+    WEATHER_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
+    DEFAULT_WEATHER_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
     resolveClockEnabled,
+    resolveWeatherEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

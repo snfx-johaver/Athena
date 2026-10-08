@@ -61,11 +61,35 @@ export function clockPresentationIntent(text) {
   if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?(?:current\s+|local\s+)?time|what\s+time\s+is\s+it(?:\s+now)?|hoe\s+laat\s+is\s+het)\s*[?.!]*$/i.test(input)) {
     return true;
   }
+
   if (/^(?:please\s+)?(?:show|tell)\s+me\s+(?:the\s+)?(?:current\s+|local\s+)?time\s*[?.!]*$/i.test(input)) {
     return true;
   }
   return new RegExp(
     `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${clockTarget}\\b`,
+    'i'
+  ).test(input);
+}
+
+export function weatherPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const weatherTarget = '(?:the\\s+)?(?:weather|weather\\s+widget|forecast|temperature\\s+outside|outside\\s+temperature|weer|weersverwachting)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,50}\\b(?:open|show|display|reveal|bring\\s+up|pull\\s+up)?[^.!?]{0,20}${weatherTarget}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:weather|forecast|temperature)\s+(?:in|for|at)\s+[a-z]/i.test(input)) return false;
+  if (/\b(?:time|clock)\b/i.test(input)) return false;
+  if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:like|outside|today))?|how(?:'s| is)\s+(?:the\s+)?weather(?:\s+(?:outside|today))?|what(?:'s| is)\s+(?:the\s+)?forecast|what(?:'s| is)\s+(?:the\s+)?temperature\s+outside|hoe\s+is\s+het\s+weer|wat\s+is\s+de\s+weersverwachting)\s*[?.!]*$/i.test(input)) {
+    return true;
+  }
+  return new RegExp(
+    `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${weatherTarget}\\b`,
     'i'
   ).test(input);
 }

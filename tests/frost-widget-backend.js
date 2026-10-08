@@ -16,10 +16,13 @@ const {
   VERSION,
   FLAG_ENV,
   CLOCK_FLAG_ENV,
+  WEATHER_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
+  DEFAULT_WEATHER_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
+  resolveWeatherEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -95,6 +98,15 @@ check('Clock coordinator activation is an independent default-off server flag', 
   assert.strictEqual(resolveClockEnabled('true'), true);
   assert.strictEqual(resolveClockEnabled('false', 'true'), false);
   assert.match(server, /clockEnabled:\s*resolveClockCoordinatorEnabled\(\s*process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
+});
+
+check('Weather coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(WEATHER_FLAG_ENV, 'FROST_WEATHER_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_WEATHER_ENABLED, false);
+  assert.strictEqual(resolveWeatherEnabled(undefined), false);
+  assert.strictEqual(resolveWeatherEnabled('true'), true);
+  assert.strictEqual(resolveWeatherEnabled('false', 'true'), false);
+  assert.match(server, /weatherEnabled:\s*resolveWeatherCoordinatorEnabled\(\s*process\.env\.FROST_WEATHER_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

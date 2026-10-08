@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { clockPresentationIntent, contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=8';
-import './widgetCoordinator.js?v=2';
+import { clockPresentationIntent, contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand, weatherPresentationIntent } from './widgetContext.js?v=9';
+import './widgetCoordinator.js?v=3';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1706,6 +1706,7 @@ async function setupVoice() {
     // widget before the administrator-owned catalogue has loaded.
     let enabledWidgetIds = new Set();
     let clockCoordinatorEnabled = false;
+    let weatherCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1717,7 +1718,8 @@ async function setupVoice() {
       const command = parsedCommand || parseWidgetCommand(text);
       if (command && !['open', 'expand'].includes(command.action)) return;
       const ids = (command ? command.ids : contextualWidgetIds(text))
-        .filter(widgetId => !clockCoordinatorEnabled || widgetId !== 'clock');
+        .filter(widgetId => (!clockCoordinatorEnabled || widgetId !== 'clock')
+          && (!weatherCoordinatorEnabled || widgetId !== 'weather'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2102,6 +2104,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentWeather(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'weather',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2133,6 +2147,24 @@ async function setupVoice() {
             const message = result.error?.code === 'disabled_widget'
               ? 'Clock is disabled by the site configuration.'
               : 'Clock is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
+      if (weatherCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('weather')) {
+        const remainingIds = command.ids.filter(id => id !== 'weather');
+        if (weatherPresentationIntent(text)) {
+          const result = presentWeather('explicit_weather_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Weather.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Weather is disabled by the site configuration.'
+              : 'Weather is unavailable.';
             return { handled: true, message };
           }
         } else if (!remainingIds.length) {
@@ -2200,10 +2232,13 @@ async function setupVoice() {
       }
       const clockIntent = clockCoordinatorEnabled && clockPresentationIntent(event.detail?.text);
       if (clockIntent) presentClock('current_time_requested');
+      const weatherIntent = weatherCoordinatorEnabled && weatherPresentationIntent(event.detail?.text);
+      if (weatherIntent) presentWeather('current_weather_requested');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
-          .filter(id => !clockCoordinatorEnabled || id !== 'clock')
+          .filter(id => (!clockCoordinatorEnabled || id !== 'clock')
+            && (!weatherCoordinatorEnabled || id !== 'weather'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2521,9 +2556,10 @@ async function setupVoice() {
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
         presentationCoordinator.configure({
           shadowEnabled: data.presentation?.shadowEnabled === true,
-          activeWidgetIds: data.presentation?.clockEnabled === true
-            ? new Set(['clock'])
-            : new Set(),
+          activeWidgetIds: new Set([
+            ...(data.presentation?.clockEnabled === true ? ['clock'] : []),
+            ...(data.presentation?.weatherEnabled === true ? ['weather'] : []),
+          ]),
           presenter: presentWidgetAction,
           policy: {
             knownWidgetIds: new Set(catalog.map(item => item.id)),
@@ -2532,6 +2568,7 @@ async function setupVoice() {
           },
         });
         clockCoordinatorEnabled = data.presentation?.clockEnabled === true;
+        weatherCoordinatorEnabled = data.presentation?.weatherEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
