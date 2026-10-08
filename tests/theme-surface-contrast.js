@@ -67,6 +67,9 @@ const siteCss = read('public/css/style.css');
 const adminCss = read('public/css/admin.css');
 const sceneJs = read('public/js/scene.js');
 const themeJs = read('public/ui/theme.js');
+const appJs = read('public/js/app.js');
+const indexHtml = read('public/index.html');
+const frostHtml = read('public/frost/index.html');
 
 const lightText = declaration(tokens, '[data-theme="light"]', '--text');
 const lightMuted = declaration(tokens, '[data-theme="light"]', '--muted');
@@ -148,6 +151,14 @@ ok(priorResolver('light', 'dark') === 'dark',
   'CONTROL: prior scene resolver ignores a saved light preference');
 ok(/resolvePreference\(storedTheme,\s*siteTheme\)/.test(sceneJs),
   'WebGL scene resolves through the same preference authority as the UI');
+ok(/localStorage\.setItem\('snfx-theme-default', featureDefaults\.theme\)/.test(appJs),
+  'the server theme default is cached for the next prepaint bootstrap');
+ok(/if \(window\.SNFXTheme\)[^]*?SNFXTheme\.init\(/.test(appJs),
+  'standalone Frost initializes the shared theme even before a toggle button exists');
+for (const [name, html] of [['homepage', indexHtml], ['Frost', frostHtml]]) {
+  ok(/localStorage\.getItem\('snfx-theme-default'\)\|\|'dark'/.test(html),
+    `${name} prepaint uses the cached server default instead of an unrelated OS preference`);
+}
 ok(/function documentSceneTheme\(\)[^]*?getAttribute\('data-theme'\) === 'light'/.test(sceneJs),
   'WebGL scene reads the resolved DOM theme instead of maintaining a second preference');
 ok(/function reconcileSceneTheme\(\)[^]*?authoritativeTheme === appliedSceneTheme[^]*?setThemeEffects\(authoritativeTheme\)/.test(sceneJs),

@@ -3382,9 +3382,9 @@ function applySceneConfig() {
   SCENE_CONFIG.profile = SCENE_CONFIG.lowPowerMode ? 'low-power' : 'full';
   if (bloom) bloom.enabled = SCENE_CONFIG.postProcessing.bloom && heavyEffectsEnabled;
   if (chromaPass) chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && heavyEffectsEnabled;
-  colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection && heavyEffectsEnabled;
+  colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection;
   filmPass.enabled = SCENE_CONFIG.postProcessing.grain && heavyEffectsEnabled;
-  vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette && heavyEffectsEnabled;
+  vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette;
   renderer.shadowMap.enabled = heavyEffectsEnabled;
   if (abstractBackground) abstractBackground.setEnabled(isAbstractBackgroundEnabled());
 }
@@ -3559,8 +3559,7 @@ function animate() {
   // Update film grain time uniform
   filmPass.uniforms.uTime.value = time;
 
-  if (SCENE_CONFIG.lowPowerMode) renderer.render(scene, camera);
-  else composer.render();
+  composer.render();
 }
 
 // Wait for DOM then init

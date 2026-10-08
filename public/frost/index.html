@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <script>
-    (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t)t=localStorage.getItem('snfx-theme-default')||'dark';if(t==='auto')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0a12" />
@@ -44,7 +44,7 @@
   <script src="/js/agent-task-recovery.js?v=1"></script>
   <script src="/js/mcp-preference.js?v=1"></script>
   <script src="/js/frost/persona.js?v=1"></script>
-  <script src="/js/app.js?v=140"></script>
+  <script src="/js/app.js?v=141"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=2"></script>
   <script src="/apps/architecture/universe.js?v=4"></script>
   <script src="/apps/architecture/architecture.js?v=25"></script>

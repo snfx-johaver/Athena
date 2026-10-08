@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <script>
-    (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t)})();
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t)t=localStorage.getItem('snfx-theme-default')||'dark';if(t==='auto')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#e7ebf2" />

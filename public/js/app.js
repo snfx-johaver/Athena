@@ -24,6 +24,9 @@
     .then(r => r.json())
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
+      if (['dark', 'light', 'auto'].includes(featureDefaults.theme)) {
+        localStorage.setItem('snfx-theme-default', featureDefaults.theme);
+      }
       msClientId = settings.msClientId || '';
       window.SNFXFrostCommandCenterEnabled = !!(
         settings.frostCommandCenter && settings.frostCommandCenter.enabled
@@ -175,6 +178,7 @@
       renderSongList();
     }
 
+    let musicDefaultEnabled = false;
     let musicDefaultSong = null; // null = random, string = specific filename
     // The logged-in music setting. Off (false) is the default and means music is
     // suppressed once the visitor authenticates.
@@ -184,16 +188,37 @@
     // `music` setting describes, rather than permanently clearing it.
     let musicAuthSuppressed = false;
 
-    // Music is explicit opt-in. Page load, scrolling, keyboard navigation and
-    // unrelated clicks must never start audio.
+    let musicUnlockRegistered = false;
+    function registerMusicUnlock() {
+      if (musicUnlockRegistered) return;
+      musicUnlockRegistered = true;
+      const events = ['click', 'keydown', 'touchstart', 'scroll'];
+      function unlock() {
+        if (!musicDefaultEnabled || musicAuthSuppressed || !songSourceReady) return;
+        startMusic('default').then((started) => {
+          if (!started) return;
+          events.forEach((eventName) => document.removeEventListener(eventName, unlock));
+        });
+      }
+      events.forEach((eventName) => {
+        document.addEventListener(eventName, unlock, { passive: true });
+      });
+    }
+
     function startMusic(origin) {
-      if (!['toggle', 'selection', 'ended'].includes(origin) || !songSourceReady) {
+      if (!['default', 'toggle', 'selection', 'ended'].includes(origin) || !songSourceReady) {
+        return Promise.resolve(false);
+      }
+      if (origin === 'default' && (!musicDefaultEnabled || musicAuthSuppressed)) {
         return Promise.resolve(false);
       }
       return bgMusic.play().then(() => {
         musicToggle.classList.add('playing');
         return true;
-      }).catch(() => false);
+      }).catch(() => {
+        if (origin === 'default') registerMusicUnlock();
+        return false;
+      });
     }
 
     // Apply server music default
@@ -202,6 +227,8 @@
       let musicSetting = featureDefaults.music;
       if (musicSetting === true) musicSetting = 'random';
       else if (musicSetting === false) musicSetting = 'off';
+
+      musicDefaultEnabled = musicSetting !== 'off';
 
       // Separate setting, separate meaning: this one governs logged-in visitors
       // only. Anything other than an explicit true reads as off, so a missing
@@ -272,6 +299,7 @@
             bgMusic.src = '/audio/' + encodeURIComponent(currentSong);
             songSourceReady = true;
             renderSongList();
+            startMusic('default');
           });
         } else {
           renderSongList();
@@ -5385,7 +5413,7 @@
 
     // ---- Theme (light/dark/auto) toggle ----
     const themeBtn = document.getElementById('themeToggle');
-    if (themeBtn && window.SNFXTheme) {
+    if (window.SNFXTheme) {
       // Wait for server defaults to load, then initialize theme
       defaultsReady.then(() => {
         window.snfxTheme = SNFXTheme.init({

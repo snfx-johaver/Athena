@@ -224,16 +224,17 @@ if (LISTENER_SRC) {
 }
 
 // ---------------------------------------------------------------------------
-// C. Music starts only from an explicit player action
+// C. The configured default starts music without bypassing auth suppression
 // ---------------------------------------------------------------------------
-console.log('\n  explicit music start boundary (app.js)');
+console.log('\n  configured default music startup (app.js)');
 
 const START_SRC = extractFn(APP_JS, 'startMusic');
+const UNLOCK_SRC = extractFn(APP_JS, 'registerMusicUnlock');
 ok(typeof START_SRC === 'string' && START_SRC.length > 40, 'startMusic was lifted out of app.js');
-ok(!APP_JS.includes('_registerMusicUnlock'),
-  'the generic first-interaction autoplay unlock no longer exists');
-ok(!/startMusic\(\)/.test(APP_JS),
-  'no call can start music without naming an explicit player origin');
+ok(typeof UNLOCK_SRC === 'string' && UNLOCK_SRC.length > 40,
+  'the browser autoplay fallback was lifted out of app.js');
+ok(/startMusic\('default'\)/.test(APP_JS),
+  'the configured default is attempted after the song source is ready');
 ok(/<audio id="bgMusic" preload="none"><\/audio>/.test(INDEX_HTML),
   'the page carries no implicit background.mp3 source and does not preload audio');
 
@@ -243,6 +244,7 @@ function musicSandbox(state) {
   const sandbox = Object.assign({
     plays: 0,
     pauses: 0,
+    musicDefaultEnabled: true,
     musicAuthSuppressed: false,
     songSourceReady: true,
   }, state || {});
@@ -252,12 +254,31 @@ function musicSandbox(state) {
     pause() { sandbox.pauses++; sandbox.bgMusic.paused = true; },
   };
   sandbox.musicToggle = { classList: { add() {}, remove() {} } };
+  sandbox.registerMusicUnlock = function () {};
   vm.createContext(sandbox);
   return sandbox;
 }
 
 if (START_SRC) {
-  const explicit = musicSandbox();
+  const configured = musicSandbox();
+  vm.runInContext(START_SRC + "\nstartMusic('default');", configured);
+  ok(configured.plays === 1,
+    'the configured music default starts playback',
+    `expected 1 play, got ${configured.plays}`);
+
+  const disabled = musicSandbox({ musicDefaultEnabled: false });
+  vm.runInContext(START_SRC + "\nstartMusic('default');", disabled);
+  ok(disabled.plays === 0,
+    'the off setting prevents default playback',
+    `called play() ${disabled.plays} time(s)`);
+
+  const suppressed = musicSandbox({ musicAuthSuppressed: true });
+  vm.runInContext(START_SRC + "\nstartMusic('default');", suppressed);
+  ok(suppressed.plays === 0,
+    'login suppression prevents default playback',
+    `called play() ${suppressed.plays} time(s)`);
+
+  const explicit = musicSandbox({ musicAuthSuppressed: true });
   vm.runInContext(START_SRC + "\nstartMusic('toggle');", explicit);
   ok(explicit.plays === 1,
     'the music toggle still starts playback (positive control)',
@@ -268,10 +289,13 @@ if (START_SRC) {
     const arg = origin === undefined ? '' : JSON.stringify(origin);
     vm.runInContext(START_SRC + `\nstartMusic(${arg});`, passive);
     ok(passive.plays === 0,
-      `${origin || 'missing'} origin cannot start background audio`,
+      `${origin || 'missing'} cannot masquerade as a configured or player origin`,
       `called play() ${passive.plays} time(s)`);
   }
 }
+
+ok(/if \(!musicDefaultEnabled \|\| musicAuthSuppressed \|\| !songSourceReady\) return;/.test(UNLOCK_SRC || ''),
+  'the autoplay unlock cannot resurrect disabled or auth-suppressed music');
 
 // ---------------------------------------------------------------------------
 // C2. The listener itself, EXECUTED end to end

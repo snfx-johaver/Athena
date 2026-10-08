@@ -75,12 +75,16 @@ test('adaptive quality reacts by elapsed time instead of waiting for 60 slow fra
     'waiting for 60 frames can leave a 3 FPS page overloaded for 20 seconds');
 });
 
-test('low-power mode bypasses every full-screen post-processing pass', () => {
-  assert.match(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection && heavyEffectsEnabled;/);
-  assert.match(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette && heavyEffectsEnabled;/);
+test('low-power mode preserves the October color treatment', () => {
+  assert.match(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection;/);
+  assert.match(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette;/);
   assert.match(src, /renderer\.shadowMap\.enabled = heavyEffectsEnabled;/);
-  assert.match(src, /if \(SCENE_CONFIG\.lowPowerMode\) renderer\.render\(scene, camera\);\s*else composer\.render\(\);/,
-    'low-power mode still pays for the post-processing composer');
+  assert.doesNotMatch(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection && heavyEffectsEnabled;/,
+    'low-power mode must not remove the historical cool color correction');
+  assert.doesNotMatch(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette && heavyEffectsEnabled;/,
+    'low-power mode must not remove the historical dark vignette');
+  assert.match(src, /filmPass\.uniforms\.uTime\.value = time;\s*composer\.render\(\);/,
+    'low-power mode must keep the lightweight October post-processing path');
 });
 
 test('model loading reports real readiness', () => {
