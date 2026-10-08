@@ -214,6 +214,7 @@ CREATE INDEX IF NOT EXISTS idx_logs_level_cat ON logs(level, category);
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS frost_agents (
   key          VARCHAR(40) PRIMARY KEY,
+  role_key     VARCHAR(40),
   name         VARCHAR(80) NOT NULL,
   tagline      TEXT DEFAULT '',
   accent_color VARCHAR(20) DEFAULT '#6c63ff',
@@ -224,8 +225,15 @@ CREATE TABLE IF NOT EXISTS frost_agents (
   tools        JSONB DEFAULT '[]'::jsonb
 );
 
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS role_key VARCHAR(40);
 ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS runtimes JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS tools JSONB DEFAULT '[]'::jsonb;
+
+-- Existing canonical rows predate role_key. Backfill deterministically while
+-- leaving any explicit grouping assignment intact.
+UPDATE frost_agents
+SET role_key = key
+WHERE role_key IS NULL OR BTRIM(role_key) = '';
 
 CREATE TABLE IF NOT EXISTS frost_boards (
   id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -333,33 +341,34 @@ CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
 -- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
 -- and tool availability are metadata; neither is encoded in the agent name.
 INSERT INTO frost_agents
-  (key, name, tagline, accent_color, image_url, sort_order, runtimes, tools)
+  (key, role_key, name, tagline, accent_color, image_url, sort_order, runtimes, tools)
 VALUES
-  ('nexus',    'NEXUS',    'Executive orchestration across work and private life', '#6c63ff', '/images/frost/nexus-tab.png', 1,
+  ('nexus',    'nexus',    'NEXUS',    'Executive orchestration across work and private life', '#6c63ff', '/images/frost/nexus-tab.png', 1,
     '["scout","openclaw"]', '["Microsoft 365","Private briefings"]'),
-  ('hub',      'HUB',      'Team leadership and MSX business context', '#00d4aa', '/images/frost/hub-tab.png', 2,
+  ('hub',      'hub',      'HUB',      'Team leadership and MSX business context', '#00d4aa', '/images/frost/hub-tab.png', 2,
     '["scout"]', '["Microsoft 365","Teams"]'),
-  ('atlas',    'ATLAS',    'Strategic thinking and long-range direction', '#4a9eff', '/images/frost/atlas-tab.png', 3,
+  ('atlas',    'atlas',    'ATLAS',    'Strategic thinking and long-range direction', '#4a9eff', '/images/frost/atlas-tab.png', 3,
     '["scout"]', '["Strategy","Planning"]'),
-  ('sentinel', 'SENTINEL', 'Systems, secrets and boundaries', '#ff4757', '/images/frost/sentinel-tab.png', 4,
+  ('sentinel', 'sentinel', 'SENTINEL', 'Systems, secrets and boundaries', '#ff4757', '/images/frost/sentinel-tab.png', 4,
     '["scout","openclaw"]', '["Work security","Home security"]'),
-  ('forge',    'FORGE',    'Design, creation and innovation', '#ff9f43', '/images/frost/forge-tab.png', 5,
+  ('forge',    'forge',    'FORGE',    'Design, creation and innovation', '#ff9f43', '/images/frost/forge-tab.png', 5,
     '["scout","openclaw"]', '["GitHub","Home lab"]'),
-  ('keeper',   'KEEPER',   'Memory and knowledge', '#a55eea', '/images/frost/keeper-tab.png', 6,
+  ('keeper',   'keeper',   'KEEPER',   'Memory and knowledge', '#a55eea', '/images/frost/keeper-tab.png', 6,
     '["scout","openclaw"]', '["Work knowledge","Private memory"]'),
-  ('curator',  'CURATOR',  'Home media and entertainment', '#ff6b9d', '/images/frost/curator-tab.png', 7,
+  ('curator',  'curator',  'CURATOR',  'Home media and entertainment', '#ff6b9d', '/images/frost/curator-tab.png', 7,
     '["openclaw"]', '["Plex","Radarr","Sonarr","Seerr","SABnzbd"]'),
-  ('grid',     'GRID',     'Infrastructure and home lab', '#26de81', '/images/frost/grid-tab.png', 8,
+  ('grid',     'grid',     'GRID',     'Infrastructure and home lab', '#26de81', '/images/frost/grid-tab.png', 8,
     '["openclaw"]', '["Infrastructure","Service monitoring"]'),
-  ('hearth',   'HEARTH',   'Family, household and private messaging', '#fd79a8', '/images/frost/hearth-tab.png', 9,
+  ('hearth',   'hearth',   'HEARTH',   'Family, household and private messaging', '#fd79a8', '/images/frost/hearth-tab.png', 9,
     '["openclaw"]', '["Home Assistant","Family and household state"]'),
-  ('aureus',   'AUREUS',   'Protect the base, then compound asymmetric upside', '#d7a93b', '/images/frost/aureus-tab.png', 10,
+  ('aureus',   'aureus',   'AUREUS',   'Protect the base, then compound asymmetric upside', '#d7a93b', '/images/frost/aureus-tab.png', 10,
     '["openclaw"]', '["ABN-AMRO","Creditcards","Fidelity"]'),
-  ('pulse',    'PULSE',    'Sustainable health, performance and longevity', '#e14f9a', '/images/frost/pulse-tab.png', 11,
+  ('pulse',    'pulse',    'PULSE',    'Sustainable health, performance and longevity', '#e14f9a', '/images/frost/pulse-tab.png', 11,
     '["openclaw"]', '["Home Assistant health/environment sensors","Wearable data (TBD)","Google Health"]'),
-  ('envoy',    'ENVOY',    'Genuine relationships and long-term reciprocity', '#6d8de8', '/images/frost/envoy-tab.png', 12,
+  ('envoy',    'envoy',    'ENVOY',    'Genuine relationships and long-term reciprocity', '#6d8de8', '/images/frost/envoy-tab.png', 12,
     '["scout","openclaw"]', '["Microsoft 365 People","Outlook","Teams","LinkedIn/public research"]')
 ON CONFLICT (key) DO UPDATE SET
+  role_key = COALESCE(NULLIF(frost_agents.role_key, ''), EXCLUDED.role_key),
   name = EXCLUDED.name,
   tagline = EXCLUDED.tagline,
   accent_color = EXCLUDED.accent_color,
