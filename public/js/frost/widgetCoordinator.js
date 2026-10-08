@@ -22,6 +22,7 @@
   const SITE_FLAG_ENV = 'FROST_SITE_COORDINATOR_ENABLED';
   const PULSE_FLAG_ENV = 'FROST_PULSE_COORDINATOR_ENABLED';
   const ACTIVITY_FLAG_ENV = 'FROST_ACTIVITY_COORDINATOR_ENABLED';
+  const SECTION_METRICS_FLAG_ENV = 'FROST_SECTION_METRICS_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -37,6 +38,7 @@
   const DEFAULT_SITE_ENABLED = false;
   const DEFAULT_PULSE_ENABLED = false;
   const DEFAULT_ACTIVITY_ENABLED = false;
+  const DEFAULT_SECTION_METRICS_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -178,6 +180,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_ACTIVITY_ENABLED;
+  }
+
+  function resolveSectionMetricsEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_SECTION_METRICS_ENABLED;
   }
 
   function failure(code, message) {
@@ -354,6 +364,7 @@
     SITE_FLAG_ENV,
     PULSE_FLAG_ENV,
     ACTIVITY_FLAG_ENV,
+    SECTION_METRICS_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -369,6 +380,7 @@
     DEFAULT_SITE_ENABLED,
     DEFAULT_PULSE_ENABLED,
     DEFAULT_ACTIVITY_ENABLED,
+    DEFAULT_SECTION_METRICS_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -386,6 +398,7 @@
     resolveSiteEnabled,
     resolvePulseEnabled,
     resolveActivityEnabled,
+    resolveSectionMetricsEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

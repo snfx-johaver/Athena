@@ -29,6 +29,7 @@ const {
   SITE_FLAG_ENV,
   PULSE_FLAG_ENV,
   ACTIVITY_FLAG_ENV,
+  SECTION_METRICS_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -44,6 +45,7 @@ const {
   DEFAULT_SITE_ENABLED,
   DEFAULT_PULSE_ENABLED,
   DEFAULT_ACTIVITY_ENABLED,
+  DEFAULT_SECTION_METRICS_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -59,6 +61,7 @@ const {
   resolveSiteEnabled,
   resolvePulseEnabled,
   resolveActivityEnabled,
+  resolveSectionMetricsEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -246,6 +249,14 @@ check('Frost Activity coordinator activation is an independent default-off serve
   assert.strictEqual(resolveActivityEnabled('true'), true);
   assert.strictEqual(resolveActivityEnabled('false', 'true'), false);
   assert.match(server, /activityEnabled:\s*resolveActivityCoordinatorEnabled\(\s*process\.env\.FROST_ACTIVITY_COORDINATOR_ENABLED/);
+});
+check('Website Sections coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SECTION_METRICS_FLAG_ENV, 'FROST_SECTION_METRICS_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SECTION_METRICS_ENABLED, false);
+  assert.strictEqual(resolveSectionMetricsEnabled(undefined), false);
+  assert.strictEqual(resolveSectionMetricsEnabled('true'), true);
+  assert.strictEqual(resolveSectionMetricsEnabled('false', 'true'), false);
+  assert.match(server, /sectionMetricsEnabled:\s*resolveSectionMetricsCoordinatorEnabled\(\s*process\.env\.FROST_SECTION_METRICS_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

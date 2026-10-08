@@ -417,6 +417,27 @@ check('Frost Activity presentation recognizes history without intercepting execu
     'Execute the last action',
   ]) assert.equal(module.exports.activityPresentationIntent(text), false, text);
 });
+check('Website Sections presentation recognizes metrics without intercepting publishing', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show Website Sections',
+    'Open section metrics',
+    'What are the blog metrics?',
+    'Inspect the Social Scheduler counts',
+  ]) assert.equal(module.exports.sectionMetricsPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open Website Sections.',
+    'The example says "show section metrics".',
+    'Publish a blog post',
+    'Schedule a social post',
+    'Delete the site section',
+  ]) assert.equal(module.exports.sectionMetricsPresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -572,6 +593,14 @@ check('Frost Activity coordinator presents history without execution authority',
   assert.match(frost, /activityPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentActivity\('activity_history_request'\)/);
   assert.match(frost, /activityCoordinatorEnabled = data\.presentation\?\.activityEnabled === true/);
+});
+check('Website Sections coordinator presents metrics without publishing authority', () => {
+  assert.match(server, /process\.env\.FROST_SECTION_METRICS_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.sectionMetricsEnabled === true \? \['section-metrics'\] : \[\]/);
+  assert.match(frost, /sectionMetricsPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentSectionMetrics\('section_metrics_status_request'\)/);
+  assert.match(frost, /sectionMetricsCoordinatorEnabled = data\.presentation\?\.sectionMetricsEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

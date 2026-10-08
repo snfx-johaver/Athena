@@ -175,6 +175,7 @@ const {
   resolveSiteEnabled: resolveSiteCoordinatorEnabled,
   resolvePulseEnabled: resolvePulseCoordinatorEnabled,
   resolveActivityEnabled: resolveActivityCoordinatorEnabled,
+  resolveSectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2101,6 +2102,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       activityEnabled: resolveActivityCoordinatorEnabled(
         process.env.FROST_ACTIVITY_COORDINATOR_ENABLED
+      ),
+      sectionMetricsEnabled: resolveSectionMetricsCoordinatorEnabled(
+        process.env.FROST_SECTION_METRICS_COORDINATOR_ENABLED
       ),
     },
     settings: {

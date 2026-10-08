@@ -302,6 +302,25 @@ export function activityPresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|history|check|inspect|what|which)\b/i.test(input);
 }
 
+export function sectionMetricsPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:website\\s+sections?|section\\s+metrics|social\\s+scheduler|blog\\s+metrics|site\\s+sections?)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:create|publish|schedule|post|edit|delete|remove|refresh|sync|configure|change|set)\b/i.test(input)) {
+    return false;
+  }
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|metrics|counts?|check|inspect|what|which|how)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { activityPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=21';
-import './widgetCoordinator.js?v=15';
+import { activityPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=22';
+import './widgetCoordinator.js?v=16';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1719,6 +1719,7 @@ async function setupVoice() {
     let siteCoordinatorEnabled = false;
     let pulseCoordinatorEnabled = false;
     let activityCoordinatorEnabled = false;
+    let sectionMetricsCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1743,7 +1744,8 @@ async function setupVoice() {
           && (!serviceCoordinatorEnabled || widgetId !== 'service')
           && (!siteCoordinatorEnabled || widgetId !== 'site')
           && (!pulseCoordinatorEnabled || widgetId !== 'pulse')
-          && (!activityCoordinatorEnabled || widgetId !== 'activity'));
+          && (!activityCoordinatorEnabled || widgetId !== 'activity')
+          && (!sectionMetricsCoordinatorEnabled || widgetId !== 'section-metrics'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2284,6 +2286,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentSectionMetrics(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'section-metrics',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2554,6 +2568,22 @@ async function setupVoice() {
         } else if (!remainingIds.length) return null;
         command.ids = remainingIds;
       }
+      if (sectionMetricsCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('section-metrics')) {
+        const remainingIds = command.ids.filter(id => id !== 'section-metrics');
+        if (sectionMetricsPresentationIntent(text)) {
+          const result = presentSectionMetrics('explicit_section_metrics_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Website Sections.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Website Sections is disabled by the site configuration.'
+              : 'Website Sections is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) return null;
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2652,6 +2682,9 @@ async function setupVoice() {
       const activityIntent = activityCoordinatorEnabled
         && activityPresentationIntent(event.detail?.text);
       if (activityIntent) presentActivity('activity_history_request');
+      const sectionMetricsIntent = sectionMetricsCoordinatorEnabled
+        && sectionMetricsPresentationIntent(event.detail?.text);
+      if (sectionMetricsIntent) presentSectionMetrics('section_metrics_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2668,7 +2701,8 @@ async function setupVoice() {
             && (!serviceCoordinatorEnabled || id !== 'service')
             && (!siteCoordinatorEnabled || id !== 'site')
             && (!pulseCoordinatorEnabled || id !== 'pulse')
-            && (!activityCoordinatorEnabled || id !== 'activity'))
+            && (!activityCoordinatorEnabled || id !== 'activity')
+            && (!sectionMetricsCoordinatorEnabled || id !== 'section-metrics'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -3005,6 +3039,7 @@ async function setupVoice() {
             ...(data.presentation?.siteEnabled === true ? ['site'] : []),
             ...(data.presentation?.pulseEnabled === true ? ['pulse'] : []),
             ...(data.presentation?.activityEnabled === true ? ['activity'] : []),
+            ...(data.presentation?.sectionMetricsEnabled === true ? ['section-metrics'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -3027,6 +3062,7 @@ async function setupVoice() {
         siteCoordinatorEnabled = data.presentation?.siteEnabled === true;
         pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true;
         activityCoordinatorEnabled = data.presentation?.activityEnabled === true;
+        sectionMetricsCoordinatorEnabled = data.presentation?.sectionMetricsEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
