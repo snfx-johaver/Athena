@@ -221,6 +221,7 @@ const { createAgentFabricRepository } = require('./migrate/agentFabricRepository
 const { createRuntimeAdapters } = require('./lib/agentRuntimeAdapters');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter } = require('./lib/agentRouter');
+const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
@@ -1207,6 +1208,8 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
     const settings = readJSON('settings.json');
     return { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   },
+  keeperKnowledgeWorkflowEnabled: isKeeperKnowledgeWorkflowEnabled(process.env),
+  getBoard: (slug) => dal.frost.getBoard(slug),
   audit: (...args) => dal.audit.log(...args),
 }));
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({

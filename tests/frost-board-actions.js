@@ -3,11 +3,20 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const express = require('express');
 
 const root = path.join(__dirname, '..');
 const actions = require('../lib/frostActions');
+const { createAgentRouter } = require('../lib/agentRouter');
 const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const { createFrostActionStore } = require('../lib/frostActionStore');
+const {
+  FLAG_ENV,
+  isKeeperKnowledgeWorkflowEnabled,
+  normaliseKeeperKnowledgeProposal,
+  publicWorkflowAvailability,
+  taskInputForProposal,
+} = require('../lib/keeperKnowledgeWorkflow');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const clientSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const schemaSource = fs.readFileSync(path.join(root, 'migrate', 'schema.sql'), 'utf8');
@@ -53,6 +62,81 @@ function item(overrides = {}) {
   };
 }
 
+async function runWorkflowRouter(enabled, state, request) {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.session = { username: 'owner@example.com' };
+    next();
+  });
+  app.use(createAgentRouter({
+    keeperKnowledgeWorkflowEnabled: enabled,
+    writeLimiter: (_req, _res, next) => next(),
+    readIntegrations: () => ({}),
+    audit() {},
+    getBoard: async (slug) => state.boards.get(slug) || null,
+    repository: {
+      async getTaskByCorrelation(_owner, correlationId) {
+        return state.byCorrelation.get(correlationId) || null;
+      },
+      async getTask(taskId) {
+        return state.tasks.get(taskId) || null;
+      },
+      async listEvents() {
+        return [{ id: 42 }];
+      },
+      async listArtifacts() {
+        return [];
+      },
+    },
+    service: {
+      async createTask(input) {
+        state.createCalls += 1;
+        const task = {
+          id: '40000000-0000-4000-8000-000000000001',
+          owner: 'owner@example.com',
+          status: 'queued',
+          runtime_id: input.runtimeId,
+          agent_id: input.agentId,
+          parent_task_id: input.parentTaskId,
+          correlation_id: input.correlationId,
+          repository_context: {
+            ...input.repositoryContext,
+            execution: input.execution,
+          },
+          sensitivity: input.sensitivity,
+        };
+        state.tasks.set(task.id, task);
+        state.byCorrelation.set(task.correlation_id, task);
+        return { ok: true, task };
+      },
+      events: { on() {}, off() {} },
+    },
+  }));
+  app.use((_req, res) => res.status(404).json({ legacy: true }));
+  const server = await new Promise((resolve) => {
+    const value = app.listen(0, '127.0.0.1', () => resolve(value));
+  });
+  try {
+    const address = server.address();
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}${request.path}`,
+      {
+        method: request.method || 'GET',
+        headers: request.body ? { 'content-type': 'application/json' } : {},
+        body: request.body ? JSON.stringify(request.body) : undefined,
+      },
+    );
+    return {
+      status: response.status,
+      text: await response.text(),
+    };
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 console.log('\nfrost board actions\n');
 
 check('normalises bounded producer action items without dropping the scheduler contract', () => {
@@ -92,6 +176,187 @@ check('catalogue actions fail closed until their operation has a strict schema',
     actionType: 'do_now',
     owner: 'joris@example.com',
     idempotencyKey: '12345678-1234-4234-9234-123456789abc',
+  });
+
+  check('KEEPER knowledge proposal workflow is default-off and exposes bounded availability only when enabled', () => {
+    assert.strictEqual(isKeeperKnowledgeWorkflowEnabled({}), false);
+    assert.strictEqual(isKeeperKnowledgeWorkflowEnabled({ [FLAG_ENV]: 'true' }), true);
+    assert.deepStrictEqual(publicWorkflowAvailability(), {
+      type: 'keeper-knowledge-proposal',
+      schema_version: 1,
+      source_requirement: 'completed-specialist-task',
+      target_agent: 'keeper',
+      operation: 'memory.propose',
+      durable_write_operation: 'memory.write_approved',
+      durable_write_requires_approval: true,
+      external_execution: false,
+      evidence_types: ['task_event', 'task_artifact', 'board'],
+    });
+  });
+
+  check('fixed KEEPER workflow freezes cross-domain evidence, approval, and provenance', () => {
+    const normalized = normaliseKeeperKnowledgeProposal({
+      schema_version: 1,
+      workflow_id: '10000000-0000-4000-8000-000000000001',
+      idempotency_key: '10000000-0000-4000-8000-000000000002',
+      correlation_id: '10000000-0000-4000-8000-000000000003',
+      source_task_id: '10000000-0000-4000-8000-000000000004',
+      source_agent: 'aureus',
+      source_runtime: 'openclaw',
+      source_trust_domain: 'private',
+      target_agent: 'keeper',
+      target_runtime: 'openclaw',
+      target_trust_domain: 'shared',
+      proposal_key: 'finance/risk-preference',
+      evidence_refs: [
+        { type: 'task_event', id: '42' },
+        { type: 'board', id: 'aureus-mandate', sha256: 'a'.repeat(64) },
+      ],
+      approval_state: 'required',
+    });
+    assert.ifError(normalized.error);
+    assert.strictEqual(normalized.workflow.externalExecution, false);
+    assert.strictEqual(normalized.workflow.approvalState, 'required');
+    assert.match(normalized.workflow.fingerprint, /^[a-f0-9]{64}$/);
+    const task = taskInputForProposal(normalized.workflow, {
+      id: normalized.workflow.sourceTaskId,
+      correlation_id: '20000000-0000-4000-8000-000000000001',
+      runtime_id: 'openclaw',
+      agent_id: 'aureus',
+      result_summary: 'Measured risk evidence.',
+      completed_at: '2026-10-08T20:00:00.000Z',
+    });
+    assert.strictEqual(task.execution.operation, 'memory.propose');
+    assert.strictEqual(task.execution.approvalMode, 'prepare');
+    assert.strictEqual(task.repositoryContext.workflow.sourceProvenance.taskId,
+      normalized.workflow.sourceTaskId);
+    assert.match(task.repositoryContext.workflow.sourceProvenance.resultSha256, /^[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(task), /Measured risk evidence/);
+  });
+
+  check('fixed KEEPER workflow rejects unknown fields, missing measured boards, and bypassed approval', () => {
+    const base = {
+      schema_version: 1,
+      workflow_id: '10000000-0000-4000-8000-000000000001',
+      idempotency_key: '10000000-0000-4000-8000-000000000002',
+      correlation_id: '10000000-0000-4000-8000-000000000003',
+      source_task_id: '10000000-0000-4000-8000-000000000004',
+      source_agent: 'aureus',
+      source_runtime: 'openclaw',
+      source_trust_domain: 'private',
+      target_agent: 'keeper',
+      target_runtime: 'openclaw',
+      target_trust_domain: 'shared',
+      proposal_key: 'finance/risk-preference',
+      evidence_refs: [
+        { type: 'task_event', id: '42' },
+        { type: 'board', id: 'aureus-mandate', sha256: 'a'.repeat(64) },
+      ],
+      approval_state: 'required',
+    };
+    assert.match(normaliseKeeperKnowledgeProposal({ ...base, secret: 'raw' }).error, /unknown field/);
+    assert.match(normaliseKeeperKnowledgeProposal({
+      ...base,
+      evidence_refs: [{ type: 'task_event', id: '42' }, { type: 'task_event', id: '43' }],
+    }).error, /board evidence/);
+    assert.match(normaliseKeeperKnowledgeProposal({ ...base, approval_state: 'approved' }).error,
+      /must remain required/);
+  });
+
+  check('off-on-off-on drill is reversible, idempotent, approval-gated, and never executes externally', async () => {
+    const sourceTaskId = '50000000-0000-4000-8000-000000000001';
+    const body = {
+      schema_version: 1,
+      workflow_id: '50000000-0000-4000-8000-000000000002',
+      idempotency_key: '50000000-0000-4000-8000-000000000003',
+      correlation_id: '50000000-0000-4000-8000-000000000004',
+      source_task_id: sourceTaskId,
+      source_agent: 'aureus',
+      source_runtime: 'openclaw',
+      source_trust_domain: 'private',
+      target_agent: 'keeper',
+      target_runtime: 'openclaw',
+      target_trust_domain: 'shared',
+      proposal_key: 'finance/risk-preference',
+      evidence_refs: [
+        { type: 'task_event', id: '42' },
+        { type: 'board', id: 'aureus-mandate', sha256: 'c'.repeat(64) },
+      ],
+      approval_state: 'required',
+    };
+    const state = {
+      createCalls: 0,
+      byCorrelation: new Map(),
+      tasks: new Map([[sourceTaskId, {
+        id: sourceTaskId,
+        owner: 'owner@example.com',
+        status: 'completed',
+        runtime_id: 'openclaw',
+        agent_id: 'aureus',
+        correlation_id: '50000000-0000-4000-8000-000000000005',
+        sensitivity: 'private',
+        result_summary: 'Measured private evidence that must not enter the workflow envelope.',
+        completed_at: '2026-10-08T20:00:00.000Z',
+      }]]),
+      boards: new Map([['aureus-mandate', {
+        slug: 'aureus-mandate',
+        checksum: 'c'.repeat(64),
+      }]]),
+    };
+
+    const offBefore = await runWorkflowRouter(false, state, {
+      path: '/workflows/keeper-knowledge-proposal',
+    });
+    assert.deepStrictEqual(offBefore, { status: 404, text: '{"legacy":true}' });
+
+    const available = await runWorkflowRouter(true, state, {
+      path: '/workflows/keeper-knowledge-proposal',
+    });
+    assert.strictEqual(available.status, 200);
+    assert.strictEqual(JSON.parse(available.text).workflow.external_execution, false);
+
+    const created = await runWorkflowRouter(true, state, {
+      path: '/workflows/keeper-knowledge-proposal',
+      method: 'POST',
+      body,
+    });
+    assert.strictEqual(created.status, 202);
+    const createdPayload = JSON.parse(created.text);
+    assert.strictEqual(createdPayload.replayed, false);
+    assert.strictEqual(createdPayload.task.repository_context.execution.operation, 'memory.propose');
+    assert.strictEqual(createdPayload.task.repository_context.execution.approvalMode, 'prepare');
+    assert.strictEqual(createdPayload.task.repository_context.workflow.approvalState, 'required');
+    assert.strictEqual(createdPayload.task.repository_context.workflow.externalExecution, false);
+    assert.match(
+      createdPayload.task.repository_context.workflow.sourceProvenance.resultSha256,
+      /^[a-f0-9]{64}$/,
+    );
+    assert.doesNotMatch(created.text, /Measured private evidence/);
+    assert.strictEqual(state.createCalls, 1);
+
+    const replay = await runWorkflowRouter(true, state, {
+      path: '/workflows/keeper-knowledge-proposal',
+      method: 'POST',
+      body,
+    });
+    assert.strictEqual(replay.status, 200);
+    assert.strictEqual(JSON.parse(replay.text).replayed, true);
+    assert.strictEqual(state.createCalls, 1);
+
+    const offAfter = await runWorkflowRouter(false, state, {
+      path: '/workflows/keeper-knowledge-proposal',
+    });
+    assert.deepStrictEqual(offAfter, offBefore);
+    assert.strictEqual(state.createCalls, 1);
+
+    const onAfterRollback = await runWorkflowRouter(true, state, {
+      path: '/workflows/keeper-knowledge-proposal',
+      method: 'POST',
+      body,
+    });
+    assert.strictEqual(onAfterRollback.status, 200);
+    assert.strictEqual(JSON.parse(onAfterRollback.text).replayed, true);
+    assert.strictEqual(state.createCalls, 1);
   });
   assert.match(prepared.error, /no strict board-action schema/);
 });
@@ -274,6 +539,16 @@ check('browser create is session authenticated and CSRF protected', () => {
   assert.match(serverSource,
     /app\.post\('\/api\/frost\/actions', requireAuth, verifyCsrf,/);
   assert.match(serverSource, /Board item is stale or no longer exists/);
+});
+
+check('workflow routes are conditionally registered behind the independent server flag', () => {
+  const routerSource = fs.readFileSync(path.join(root, 'lib', 'agentRouter.js'), 'utf8');
+  assert.match(serverSource, /isKeeperKnowledgeWorkflowEnabled\(process\.env\)/);
+  assert.match(serverSource, /getBoard: \(slug\) => dal\.frost\.getBoard\(slug\)/);
+  assert.match(routerSource, /if \(options\.keeperKnowledgeWorkflowEnabled === true\)/);
+  assert.match(routerSource, /router\.post\('\/workflows\/keeper-knowledge-proposal'/);
+  assert.match(routerSource, /sourceTask\.status !== 'completed'/);
+  assert.match(routerSource, /Measured board evidence is stale or missing/);
 });
 
 check('board ingestion attaches site-owned action catalogue only when the producer omitted actions', () => {

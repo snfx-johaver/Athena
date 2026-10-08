@@ -3,6 +3,10 @@
 const assert = require('assert');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+const {
+  normaliseKeeperKnowledgeProposal,
+  taskInputForProposal,
+} = require('../lib/keeperKnowledgeWorkflow');
 
 let passed = 0;
 let failed = 0;
@@ -56,6 +60,11 @@ function memoryRepository() {
     async getTask(id, owner) {
       const task = tasks.get(id);
       return task && (!owner || task.owner === owner) ? { ...task } : null;
+    },
+    async getTaskByCorrelation(owner, correlationId) {
+      const task = [...tasks.values()].find((candidate) =>
+        candidate.owner === owner && candidate.correlation_id === correlationId);
+      return task ? { ...task } : null;
     },
     async updateTask(id, patch) {
       Object.assign(tasks.get(id), {
@@ -423,6 +432,7 @@ function memoryRepository() {
         async startTask() { return { ok: true, text: 'unused' }; },
       }]]),
     });
+
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
     const parent = await service.createTask({
       objective: 'Parent work',
@@ -450,6 +460,80 @@ function memoryRepository() {
       error: 'Parent task not found',
     });
     assert.strictEqual(repository.handoffs.length, 1);
+  });
+
+  await check('KEEPER proposal reuses tasks, named handoff, contract receipt, and no external write', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(task) {
+          if (task.agent_id !== 'keeper') {
+            return { ok: true, text: 'Measured source completed.' };
+          }
+          assert.strictEqual(task.repository_context.execution.operation, 'memory.propose');
+          assert.strictEqual(task.repository_context.workflow.externalExecution, false);
+          return {
+            ok: true,
+            text: 'Governed proposal prepared.',
+            receipt: {
+              valid: true,
+              status: 'completed',
+              operation: 'memory.propose',
+              summary: 'Governed proposal prepared.',
+              evidence: task.repository_context.workflow.evidenceRefs,
+              changes: [],
+              validation: ['Board checksum and source task evidence retained'],
+              handoffs: ['AUREUS to KEEPER'],
+              errors: [],
+            },
+          };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const source = await service.createTask({
+      objective: 'Measure portfolio risk.',
+      runtimeId: 'openclaw',
+      agentId: 'aureus',
+      sensitivity: 'private',
+    }, 'owner@example.com');
+    await service.executeTask(source.task.id);
+    const normalized = normaliseKeeperKnowledgeProposal({
+      schema_version: 1,
+      workflow_id: '30000000-0000-4000-8000-000000000001',
+      idempotency_key: '30000000-0000-4000-8000-000000000002',
+      correlation_id: '30000000-0000-4000-8000-000000000003',
+      source_task_id: source.task.id,
+      source_agent: 'aureus',
+      source_runtime: 'openclaw',
+      source_trust_domain: 'private',
+      target_agent: 'keeper',
+      target_runtime: 'openclaw',
+      target_trust_domain: 'shared',
+      proposal_key: 'finance/risk-preference',
+      evidence_refs: [
+        { type: 'task_event', id: String(repository.events.at(-1).id) },
+        { type: 'board', id: 'aureus-mandate', sha256: 'b'.repeat(64) },
+      ],
+      approval_state: 'required',
+    });
+    assert.ifError(normalized.error);
+    const sourceTask = await repository.getTask(source.task.id);
+    const proposal = await service.createTask(
+      taskInputForProposal(normalized.workflow, sourceTask),
+      'owner@example.com',
+    );
+    assert.strictEqual(proposal.ok, true);
+    assert.strictEqual(repository.handoffs.length, 1);
+    assert.match(repository.handoffs[0].safe_summary, /aureus to keeper/);
+    await service.executeTask(proposal.task.id);
+    const completed = await repository.getTask(proposal.task.id);
+    assert.strictEqual(completed.status, 'completed');
+    assert.strictEqual(repository.artifacts.at(-1).metadata.executionReceipt.operation, 'memory.propose');
+    assert.strictEqual(repository.artifacts.at(-1).metadata.executionReceipt.changes.length, 0);
+    assert.strictEqual(repository.approvals.size, 0);
   });
 
   await check('actual runtime approval events persist and resolve through the live adapter', async () => {
