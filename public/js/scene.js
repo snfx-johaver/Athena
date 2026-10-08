@@ -3132,6 +3132,7 @@ function prepareFoxFadeIn() {
       } else {
         material.transparent = true;
         material.opacity = 0;
+        material.needsUpdate = true;
       }
     }
   });
