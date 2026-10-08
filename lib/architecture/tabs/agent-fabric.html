@@ -1,0 +1,40 @@
+<div class="bus">
+  <b>One UI, explicit execution modes.</b> Direct turns are synchronous model
+  interactions. Agent turns become durable tasks. Talk uses the same visible
+  conversation while its audio transport remains separate.
+</div>
+
+<div class="zone green">
+  <h2>Execution paths</h2>
+  <div class="grid g3">
+    <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
+      <div class="t">Direct</div><div class="d">Local, OpenAI, Anthropic or Hermes. Provider identity is explicit; unusable providers fail without silent fallback.</div></div>
+    <div class="node g"><span class="dot" data-arch-node="agent-fabric-api"></span>
+      <div class="t">Agent</div><div class="d">Authenticated task, run, event, artifact, handoff, capability and approval APIs.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
+      <div class="t">Talk</div><div class="d">Whisper transcript, OpenClaw response and XTTS output are appended to the same conversation.</div></div>
+  </div>
+</div>
+
+<div class="zone amber">
+  <h2>Durability and recovery</h2>
+  <div class="grid g3">
+    <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
+      <div class="t">PostgreSQL truth</div><div class="d">Tasks and owner-scoped conversations survive reloads and container replacement.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="agent-dispatch-queue"></span>
+      <div class="t">Redis / BullMQ dispatch</div><div class="d">Dispatch failure becomes a durable failed task, never a success-shaped response.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="agent-approval-gate"></span>
+      <div class="t">Approval boundary</div><div class="d">Only runtimes that implement approval advertise it; requests and decisions are audited.</div></div>
+  </div>
+</div>
+
+<div class="zone cyan">
+  <h2>Conversation continuity</h2>
+  <div class="call good">
+    The Chats drawer lists only the authenticated owner's conversations. The
+    selected thread remains active across panel reconstruction and reload.
+    <b>New chat</b> is the only normal boundary that clears it. Direct, Agent,
+    provider and Talk metadata remain attached to the thread; completed Agent
+    tasks remain authoritative and are not reconstructed as invented messages.
+  </div>
+</div>

@@ -1,310 +1,52 @@
-<div class="legend">
-    <span><i style="background:var(--f-cyan)"></i>Browser / frontend</span>
-    <span><i style="background:var(--f-green)"></i>snfx-online (Node)</span>
-    <span><i style="background:var(--f-rose)"></i>GPU / inference</span>
-    <span><i style="background:var(--f-blue)"></i>MCP &amp; tools</span>
-    <span><i style="background:var(--f-amber)"></i>Data &amp; ingress</span>
-    <span><i style="background:var(--f-violet)"></i>External / cloud</span>
+<div class="bus">
+  <b>Current production Grid.</b> SNFX serves public content, Admin,
+  Frost chat, durable Agent tasks, Command Centre boards and authenticated
+  Grid status from one Node application. PostgreSQL is durable truth;
+  Redis carries dispatch work; inference and voice remain self-hosted by default.
+</div>
+
+<div class="zone cyan">
+  <h2>Human-facing surfaces</h2>
+  <div class="grid g4">
+    <div class="node c"><span class="dot" data-arch-node="snfx-public-site"></span>
+      <div class="t">Public site</div><div class="d">Content, blog, apps, Frost and explicit-only music playback.</div></div>
+    <div class="node c"><span class="dot" data-arch-node="frost-command-center"></span>
+      <div class="t">Frost Command Centre</div><div class="d">Direct chat, Agent tasks, boards, runtime activity and artifacts.</div></div>
+    <div class="node c"><span class="dot" data-arch-node="admin-myspace"></span>
+      <div class="t">Admin</div><div class="d">Provider, voice, widget, database, embedding and integration configuration.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
+      <div class="t">OpenClaw Talk</div><div class="d">Authenticated browser relay at <span class="mono">WS /api/ai/openclaw/realtime</span>.</div></div>
   </div>
+</div>
 
-  <div class="bus">
-    <b>Two machines, not one.</b> The <b>Synology .2</b> terminates TLS for all 12 vhosts, holds 117 TB of storage and runs
-    the *arr stack on <span class="mono">8001–8007</span>; Home Assistant is a <b>VM on it</b> at <span class="mono">.4</span>.
-    The <b>Unraid .5</b> runs <b>40 containers</b> and the only GPU. So a request enters on one box and is served by another.<br><br>
-    <b>Network reality inside .5:</b> almost every container sits in its <b>own</b> Docker network, reaching the others by
-    <b>hairpinning through 192.168.1.5</b> and a published port. Measured: <b>19 networks hold exactly one container</b>;
-    only five hold more than one —
-    <span class="mono">mcp-proxy_default</span> (<b>8</b>), <span class="mono">observability_net</span> (4),
-    <span class="mono">acp_net</span> (2), <span class="mono">snfx-online_default</span> (app+redis),
-    <span class="mono">voice-xtts_default</span> (adapter→xtts, the one real DNS hop: <span class="mono">http://xtts:8020</span>).
-    Note the 8: the <b>ninth proxy, <span class="mono">media</span>, is deployed separately</b> in
-    <span class="mono">mcp-media_default</span> — which is why its URL is <span class="mono">:10516/mcp</span> and not
-    <span class="mono">:1051X/servers/&lt;name&gt;/mcp</span> like the other eight.
+<div class="zone green">
+  <h2>Chat and task behavior</h2>
+  <div class="grid g3">
+    <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
+      <div class="t">Direct</div><div class="d">Streaming provider turn with bounded search, RAG and capability-filtered MCP tools.</div></div>
+    <div class="node g"><span class="dot" data-arch-node="openclaw-agent-runtime"></span>
+      <div class="t">Agent / OpenClaw</div><div class="d">Durable task execution. SSE interruption reconciles through authenticated task status and bounded polling.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
+      <div class="t">Resumable history</div><div class="d">One owner-scoped active conversation continues across reloads and modes until explicit <b>New chat</b>.</div></div>
   </div>
+</div>
 
-  <!-- ---------- VOICE PIPELINE ---------- -->
-  <div class="zone cyan">
-    <h2>▶ Voice pipeline — microphone to loudspeaker</h2>
-    <div class="hint">The path a single spoken turn takes. Lanes show where each step physically executes.</div>
-
-    <div class="lane browser">
-      <div class="lbl"><b>BROWSER</b><span>public/js/frost/*</span></div>
-      <div class="flow">
-        <div class="step">
-          <div class="h"><span class="n">1</span>AudioHub</div>
-          <div class="s">One shared mic, one AudioContext per sample rate. Four consumers borrow it.</div>
-          <div class="k">mono · EC+NS+AGC on</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">2</span>Wake word</div>
-          <div class="s">AudioWorklet resamples to 16 kHz and emits 80 ms frames to an ONNX chain.</div>
-          <div class="k">mel → embedding → frost.onnx</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">3</span>PreListener</div>
-          <div class="s">Energy trigger with pre-roll, so the first syllable is not clipped. Confirmed by Whisper.</div>
-          <div class="k">preroll 2000ms · cap 8000ms</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">4</span>VAD / endpointing</div>
-          <div class="s">Energy gate decides speech, then a silence window closes the turn.</div>
-          <div class="k">gate 10 · poll 50ms · hang 1500ms</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">5</span>Framing</div>
-          <div class="s">PCM16 mono frames over a WebSocket; silence is deliberately still sent.</div>
-          <div class="k">16 kHz · 250 ms frames</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="lane node">
-      <div class="lbl"><b>NODE</b><span>snfx-online :9900</span></div>
-      <div class="flow">
-        <div class="step">
-          <div class="h"><span class="n">6</span>STT proxy</div>
-          <div class="s">Browser never talks to Whisper directly. Origin allow-list + signed session + per-IP cap.</div>
-          <div class="k">WS /api/ai/transcribe/stream</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">7</span>Chat turn</div>
-          <div class="s">Transcript becomes an LLM call, provider-routed; voice turns carry surface:'voice'.</div>
-          <div class="k">POST /api/ai/chat · SSE</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">8</span>Optional search</div>
-          <div class="s">Opt-in per turn. Deadline-bounded against SearXNG.</div>
-          <div class="k">POST /api/ai/search</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">9</span>TTS proxy</div>
-          <div class="s">Health-checks XTTS, picks engine, serialises synthesis through a single-flight queue.</div>
-          <div class="k">POST /api/ai/tts</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="lane gpu">
-      <div class="lbl"><b>INFERENCE</b><span>containers on .5</span></div>
-      <div class="flow">
-        <div class="step">
-          <div class="h"><span class="n">6b</span>faster-whisper</div>
-          <div class="s">CUDA. Runs its own <b>Silero VAD</b> — second VAD layer, deliberately not authoritative.</div>
-          <div class="k">:10020 · large-v3 · silero-vad-ggml</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">7b</span>LLM</div>
-          <div class="s">Ollama is the local brain. Hermes and OpenClaw are agent planes; cloud is optional.</div>
-          <div class="k">:10000 · :10004 · :10003</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">9b</span>XTTS / Kokoro</div>
-          <div class="s">XTTS is your cloned voice and is the default. Kokoro is the fallback.</div>
-          <div class="k">:10024 via :10022 · :10021</div>
-        </div>
-        <div class="step">
-          <div class="h"><span class="n">10</span>Playback</div>
-          <div class="s">Back in the browser: sentence-chunked, word-reveal timed, scheduled to avoid gaps.</div>
-          <div class="k">speechChunker.js</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="call good">
-      <span class="cap">Correction to your sketch</span>
-      <b>VAD is not missing — it is two-layer.</b> The browser owns endpointing with an energy gate
-      (<span class="mono">SPEECH_LEVEL_THRESHOLD = 10</span>, polled every <span class="mono">50 ms</span>, hang-over
-      <span class="mono">1500 ms</span> default, clamped 500–5000, recorder hard-stop <span class="mono">10 s</span>).
-      The server runs <span class="mono">silero-vad-ggml</span> inside faster-whisper. The browser keeps streaming silence
-      on purpose, so the server VAD can never decide the end of your sentence. What you <i>don't</i> have is a
-      neural VAD in the browser — that is the gap, and it is in the proposed design.
-    </div>
+<div class="zone blue">
+  <h2>Knowledge and tools</h2>
+  <div class="grid g4">
+    <div class="node b"><span class="dot" data-arch-node="mcp-hub"></span>
+      <div class="t">MCP hub</div><div class="d">Shared transport; catalogue is filtered by runtime capability profiles before model use.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="mcp-proxy-searxng"></span>
+      <div class="t">OpenClaw web search</div><div class="d">The official SearXNG plugin replaces OpenClaw's redundant direct MCP entry; the shared proxy remains available to SNFX and other consumers as one of eight MCP proxies.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="snfx-postgres"></span>
+      <div class="t">Permission-aware RAG</div><div class="d">Blog-post-only vectors, authorization before ranking, bounded context and metadata-only citations.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="openclaw-board-publisher"></span>
+      <div class="t">Board producers</div><div class="d">OpenClaw publishes life-board completions; work-side producers keep their existing keys.</div></div>
   </div>
+</div>
 
-  <!-- ---------- FRONTENDS ---------- -->
-  <div class="zone cyan">
-    <h2>▶ Frontends — who can actually speak and listen</h2>
-    <div class="hint">Every surface that reaches the voice stack, and what it is wired for.</div>
-    <div class="grid g5">
-      <div class="node c"><span class="dot" data-arch-node="snfx-public-site"></span>
-        <div class="t">snfx.nl public site</div>
-        <div class="d">Frost modules load on the page. <b>Voice in + out.</b> Wake word, orb states, TTS reveal.</div>
-      </div>
-      <div class="node c"><span class="dot" data-arch-node="frost-command-center"></span>
-        <div class="t">Frost Command Center</div>
-        <div class="d">Gated by a server flag read from <span class="mono">/api/settings/public</span>. <b>Voice in + out</b>, boards &amp; tabs.</div>
-      </div>
-      <div class="node c"><span class="dot" data-arch-node="admin-myspace"></span>
-        <div class="t">Admin <span class="port">/myspace</span></div>
-        <div class="d">Tunes the voice stack — silence window, provider, VAD model. <b>No spoken interaction.</b></div>
-      </div>
-      <div class="node b"><span class="dot" data-arch-node="open-webui"></span>
-        <div class="t">Open WebUI <span class="port">:10001</span></div>
-        <div class="d">Separate frontend with its <b>own</b> STT/TTS and its own tool access via mcpo. Shares only Ollama.</div>
-      </div>
-      <div class="node b"><span class="dot" data-arch-node="openclaw-console"></span>
-        <div class="t">OpenClaw <span class="port">:10003</span></div>
-        <div class="d">Agent console. Reachable from snfx.nl as a chat provider, but no voice of its own.</div>
-      </div>
-      <div class="node v"><span class="dot" data-arch-node="scout-work"></span>
-        <div class="t">Scout <span class="port">work</span></div>
-        <div class="d">Windows endpoints, outside both NAS boxes. <b>Voice via Azure</b>, not the local GPU. Its own 6 MCP servers.</div>
-      </div>
-      <div class="node g"><span class="dot" data-arch-node="arr-uis"></span>
-        <div class="t">*arr UIs <span class="port">.2:8001-8007</span></div>
-        <div class="d">Sonarr, Radarr, Prowlarr, Bazarr, Profilarr, qBittorrent — all on the <b>Synology</b>, not the Unraid. No voice.</div>
-      </div>
-    </div>
-    <div class="call bad">
-      <span class="cap">The split that answers your MCP question</span>
-      <b>snfx.nl has no MCP client at all.</b> The only occurrence of "mcp" in <span class="mono">server.js</span> is a
-      dashboard tab definition: <span class="mono">{ key: 'mcp', name: 'MCP', accent_color: '#00d4aa', … }</span>. So the
-      <b>LOCAL</b>, <b>OPENAI</b> and <b>ANTHROPIC</b> providers are raw model calls with no path to Home Assistant,
-      Postgres or WhatsApp. The one exception is the <b>OPENCLAW</b> provider — not because the app gained tools, but
-      because OpenClaw is an agent runtime holding its <b>own</b> nine MCP connections. See the Routing tab.
-    </div>
-  </div>
-
-  <!-- ---------- SERVICES ---------- -->
-  <div class="grid g2">
-    <div class="zone green">
-      <h2>▶ snfx-online — the application</h2>
-      <div class="hint">Node app, port 9900 → 3000. The only surface with a public front door.</div>
-      <div class="grid g2">
-        <div class="node g"><span class="dot" data-arch-node="snfx-online"></span><div class="t">snfx-online <span class="port">:9900</span></div>
-          <div class="d">Express + WS. Site, blog, admin, social scheduler, Frost.</div></div>
-        <div class="node g"><span class="dot" data-arch-node="snfx-redis"></span><div class="t">snfx-redis</div>
-          <div class="d">Event bus, job queue, ephemeral state. Only true DNS neighbour: <span class="mono">redis:6379</span>.</div></div>
-        <div class="node a"><span class="dot" data-arch-node="snfx-postgres"></span><div class="t">snfx-postgres <span class="port">:9999</span></div>
-          <div class="d">PG 17 + VectorChord. System of record <b>and</b> vector memory. Single instance.</div></div>
-        <div class="node a"><span class="dot" data-arch-node="voice-telemetry"></span><div class="t">Voice telemetry</div>
-          <div class="d">Turn metrics land in the <span class="mono">logs</span> table, category <span class="mono">voice</span> — survives container recreate.</div></div>
-      </div>
-      <h3 class="sec">HTTP / WS surface used by voice</h3>
-      <table>
-        <tr><th>Route</th><th>Purpose</th></tr>
-        <tr><td class="mono">WS /api/ai/transcribe/stream</td><td>PCM16 frames → faster-whisper</td></tr>
-        <tr><td class="mono">POST /api/ai/transcribe</td><td>Batch webm → Whisper (pre-listener confirm)</td></tr>
-        <tr><td class="mono">POST /api/ai/chat</td><td>Provider-routed LLM turn, SSE stream</td></tr>
-        <tr><td class="mono">POST /api/ai/tts</td><td>XTTS → Kokoro fallback, single-flight</td></tr>
-        <tr><td class="mono">POST /api/ai/search</td><td>SearXNG, deadline-bounded</td></tr>
-        <tr><td class="mono">GET /api/ai/config</td><td>Publishes VAD + silence tuning to the client</td></tr>
-        <tr><td class="mono">WS /api/ai/realtime</td><td>Realtime LLM proxy</td></tr>
-        <tr><td class="mono">POST /api/ai/wake-word-report</td><td>Wake-word telemetry</td></tr>
-      </table>
-    </div>
-
-    <div class="zone rose">
-      <h2>▶ Inference plane</h2>
-      <div class="hint">One RTX PRO 4500 Blackwell shared by everything below.</div>
-      <div class="grid g2">
-        <div class="node r"><span class="dot" data-arch-node="whisper"></span><div class="t">voice-snfx-whisper <span class="port">:10020</span></div>
-          <div class="d">faster-whisper CUDA. <b>large-v3</b>. Silero VAD inside.</div></div>
-        <div class="node r"><span class="dot" data-arch-node="xtts"></span><div class="t">voice-coqui-xtts <span class="port">:10024</span></div>
-          <div class="d">Your cloned voice. Behind adapter <span class="port">:10022</span>. <b>Serialised</b> — one caller at a time.</div></div>
-        <div class="node r"><span class="dot" data-arch-node="kokoro" data-arch-caveat="1"></span><div class="t">voice-kokoro-tts <span class="port">:10021</span></div>
-          <div class="d">British TTS fallback. <b>CPU image</b> — no GPU acceleration.</div></div>
-        <div class="node r"><span class="dot" data-arch-node="ollama"></span><div class="t">ollama <span class="port">:10000</span></div>
-          <div class="d">qwen3.6:27b / 8b. Reached as <span class="mono">LOCALAI_BASE_URL</span> — the name is historical.</div></div>
-        <div class="node v"><span class="dot" data-arch-node="hermes"></span><div class="t">hermes <span class="port">:10004</span></div>
-          <div class="d">Self-learning agent control plane.</div></div>
-        <div class="node v"><span class="dot" data-arch-node="openclaw"></span><div class="t">openclaw <span class="port">:10003</span></div>
-          <div class="d">Frost Council agents. Ollama backbone.</div></div>
-      </div>
-      <div class="call">
-        <span class="cap">Contention</span>
-        Whisper (CUDA), Ollama and XTTS all draw on the <b>same GPU</b>, and XTTS synthesis is explicitly serialised
-        because the upstream server hands one caller another caller's audio. A long generation and a spoken reply
-        therefore compete.
-      </div>
-    </div>
-  </div>
-
-  <!-- ---------- MCP ---------- -->
-  <div class="zone blue">
-    <h2>▶ Tool plane — MCP</h2>
-    <div class="hint">Fully built and well isolated — but consumed by <b>three independent clients</b> that know nothing of each other.</div>
-    <div class="grid g4">
-      <div class="node b"><span class="dot" data-arch-node="mcp-proxies"></span><div class="t">9 × mcp-proxy <span class="port">:10510-18</span></div>
-        <div class="d">One process per server, each with its own reconnect loop — a single shared process used to take every tool down at once. <b>This is the real tool plane.</b></div></div>
-      <div class="node b"><span class="dot" data-arch-node="mcp-hub"></span><div class="t">mcp-hub <span class="port">:10550</span></div>
-        <div class="d">Aggregator. <b>9 upstreams, 175 tools</b>, named <span class="mono">&lt;upstream&gt;__&lt;tool&gt;</span>, registry v17. Polls every 120 s because stateless HTTP upstreams never signal death.</div></div>
-      <div class="node b"><span class="dot" data-arch-node="mcpo"></span><div class="t">mcpo <span class="port">:10502</span></div>
-        <div class="d">OpenAPI bridge — how Open WebUI gets tools. Serves <b>7 of 9</b>; <span class="mono">network</span> and <span class="mono">protect</span> return <b>404</b>.</div></div>
-      <div class="node r"><span class="dot" data-arch-node="openclaw-direct" data-arch-caveat="1"></span><div class="t">openclaw — direct</div>
-        <div class="d">Its own <span class="mono">mcp.servers</span> block lists <b>all nine proxies by IP and port</b>. It <b>bypasses mcp-hub entirely</b> — including the 79 tools mcpo withholds.</div></div>
-    </div>
-    <div class="grid g5" style="margin-top:10px">
-      <div class="node b"><div class="t">ollama · 3</div><div class="d">ai cluster</div></div>
-      <div class="node b"><div class="t">postgres · 9</div><div class="d">data cluster</div></div>
-      <div class="node b"><div class="t">searxng · 1</div><div class="d">search cluster</div></div>
-      <div class="node b"><div class="t">whatsapp 34 · signal 8</div><div class="d">message cluster</div></div>
-      <div class="node b"><div class="t">media 12 · network 61 · protect 18</div><div class="d">media / unifi</div></div>
-    </div>
-    <div class="call bad">
-      <span class="cap">Policy lives in four places and they disagree</span>
-      Tool exposure is decided <b>per consumer</b>, not centrally. mcpo withholds <span class="mono">network</span> and
-      <span class="mono">protect</span>; OpenClaw does not. And <b>mcp-hub enforces nothing</b> — it has no auth and no
-      scoping (<span class="mono">/consumers</span> and <span class="mono">/scopes</span> are 404, with an invented-path
-      control returning 404 too, so the probe discriminates). Anything on the LAN that reaches
-      <span class="mono">:10550</span> gets all 175 tools.
-      <br><br>
-      <b>snfx.nl is now the fourth consumer</b> (<span class="mono">lib/mcpClient.js</span>, live in 5.28.0). Every model
-      provider can switch MCP on — except OpenClaw, which already holds the tools natively and is deliberately excluded
-      rather than double-wired. Its scoping granularity is <b>coarser than OpenClaw's</b>: a hub entry is
-      <span class="mono">enabled</span> or not, so a provider with MCP on sees <i>every</i> tool that entry fronts.
-      There is no per-tool deny list on this side. That is not a fault — it is the honest shape of a server-level toggle,
-      and it is worth knowing before the surface grows.
-    </div>
-    <div class="call good">
-      <span class="cap">"Should OpenClaw just talk to mcp-hub instead of nine proxies?"</span>
-      <b>Not as it stands — and the reason is the opposite of what it looks like.</b> OpenClaw is currently the <i>only</i>
-      consumer that enforces real policy: its config gives <b>every agent its own</b>
-      <span class="mono">tools.allow</span>/<span class="mono">tools.deny</span> list — GRID may read Postgres but not
-      <span class="mono">execute_sql</span>; HEARTH may read Home Assistant but not
-      <span class="mono">call_service_tool</span>; NEXUS LIFE is <span class="mono">deny:["*"]</span>. The hub has no
-      concept of a consumer, so routing through it would <b>flatten nine scoped agents into one unscoped client</b> —
-      and add a single point of failure in front of tools that currently survive it. Consolidate <i>after</i> the hub
-      learns per-consumer scopes, not before. That ordering is proposal ◆2 on the next tab.
-    </div>
-  </div>
-
-  <!-- ---------- WORK SIDE ---------- -->
-  <div class="zone violet">
-    <h2>▶ The other half — Scout on the work side</h2>
-    <div class="hint">Same identity, different trust domain. None of it runs on either NAS.</div>
-    <div class="grid g4">
-      <div class="node v"><span class="dot" data-arch-node="scout-runtime"></span><div class="t">Scout runtime</div>
-        <div class="d">Runs on Windows endpoints — laptop, two Cloud PCs, desktop. Config <span class="mono">~/.copilot/m-mcp-servers.json</span>; the top-level key <b>must</b> be <span class="mono">mcpServers</span>.</div></div>
-      <div class="node v"><span class="dot" data-arch-node="scout-mcp-servers"></span><div class="t">6 MCP servers, no hub</div>
-        <div class="d"><span class="mono">msx-mcp</span> 25 · <span class="mono">powerbi-modeling</span> 21 read-only · <span class="mono">playwright</span> 22 · <span class="mono">filesystem</span> 14 · <span class="mono">powerbi-remote</span> 4 · <span class="mono">azure_devops</span>. Each is a local process — nothing listens on a network.</div></div>
-      <div class="node v"><span class="dot" data-arch-node="cloud-inference"></span><div class="t">Cloud inference</div>
-        <div class="d">Anthropic Claude, OpenAI, Azure Speech (<span class="mono">en-GB-OliverNeural</span>) and Azure Fast STT. <b>No local GPU</b> — if the internet drops, Scout stops entirely.</div></div>
-      <div class="node a"><span class="dot" data-arch-node="acp-boundary"></span><div class="t">The boundary</div>
-        <div class="d"><span class="mono">acp-gateway :10006</span> brokers envelopes, each needing approval. <span class="mono">frost_memory</span> and <span class="mono">scout_memory</span> cannot read each other; <span class="mono">joris_core</span> is read-only to both.</div></div>
-    </div>
-  </div>
-
-  <!-- ---------- EDGE ---------- -->
-  <div class="zone amber">
-    <h2>▶ Ingress &amp; storage — the Synology does four jobs</h2>
-    <div class="hint">Every one of these is a reason the .2 is on the critical path for things it does not compute.</div>
-    <div class="grid g4">
-      <div class="node a"><span class="dot" data-arch-node="unifi-gateway"></span><div class="t">UniFi gateway <span class="port">.1.1</span></div>
-        <div class="d">Firewall, WireGuard, VLANs. 1 Gbit symmetric. Exposed to the estate as 61 <span class="mono">network</span> + 18 <span class="mono">protect</span> tools.</div></div>
-      <div class="node a"><span class="dot" data-arch-node="reverse-proxy" data-arch-caveat="1"></span><div class="t">① Reverse proxy <span class="port">.1.2:443</span></div>
-        <div class="d">TLS for <b>12 vhosts</b>, incl. snfx.nl → <span class="mono">.1.5:9900</span>. <b>Compute is on the other NAS</b> — every request and every WebSocket frame crosses machines.</div></div>
-      <div class="node a"><span class="dot" data-arch-node="port80-forward" data-arch-caveat="1"></span><div class="t">② Port 80 forward</div>
-        <div class="d"><b>Known defect:</b> serves the DSM landing page instead of a 301. HTTPS unaffected; the deploy script flags it every run.</div></div>
-      <div class="node a"><span class="dot" data-arch-node="storage"></span><div class="t">③ Storage <span class="port">DS3622xs+</span></div>
-        <div class="d"><b>117 TB</b> across volume1/2/3. Every media file the *arr stack and Plex touch lives here; the Unraid mounts it.</div></div>
-    </div>
-    <div class="grid g3" style="margin-top:10px">
-      <div class="node g"><span class="dot" data-arch-node="arr-stack"></span><div class="t">④ The *arr stack <span class="port">.2:8001-8007</span></div>
-        <div class="d">Sonarr, Radarr, Prowlarr, Bazarr, Profilarr, qBittorrent — all on the <b>Synology</b>. The <span class="mono">media</span> MCP proxy on the Unraid reaches back across to drive them.</div></div>
-      <div class="node g"><span class="dot" data-arch-node="home-assistant"></span><div class="t">⑤ Home Assistant <span class="port">VM → .1.4:8123</span></div>
-        <div class="d">Not a container — a <b>VM hosted on the Synology</b> with its own IP. So an HA tool call is Unraid → proxy → Synology VM: <b>three hops for a light switch</b>.</div></div>
-      <div class="node r"><span class="dot" data-arch-node="synology-consequence" data-arch-caveat="1"></span><div class="t">The consequence</div>
-        <div class="d">The .2 is ingress, storage, media control <i>and</i> hypervisor. If it reboots, snfx.nl is unreachable, Plex has no files, the *arr stack stops and Home Assistant dies — even though the Unraid is fine.</div></div>
-    </div>
-  </div>
+<div class="call">
+  <div class="cap">Privacy boundary</div>
+  Conversation history, task status and Grid data require an authenticated
+  owner. SNFX does not expose OpenClaw's unfiltered native session list.
+</div>
