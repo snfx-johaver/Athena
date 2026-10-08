@@ -161,6 +161,7 @@ const {
   TYPE: WIDGET_PRESENTATION_TYPE,
   VERSION: WIDGET_PRESENTATION_VERSION,
   resolveShadowEnabled: resolveWidgetPresentationShadowEnabled,
+  resolveClockEnabled: resolveClockCoordinatorEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
@@ -2045,6 +2046,9 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       version: WIDGET_PRESENTATION_VERSION,
       shadowEnabled: resolveWidgetPresentationShadowEnabled(
         process.env.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED
+      ),
+      clockEnabled: resolveClockCoordinatorEnabled(
+        process.env.FROST_CLOCK_COORDINATOR_ENABLED
       ),
     },
     settings: {

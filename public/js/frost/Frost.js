@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=7';
-import './widgetCoordinator.js?v=1';
+import { clockPresentationIntent, contextualWidgetIds, isExplicitWidgetRequest, parseWidgetCommand } from './widgetContext.js?v=8';
+import './widgetCoordinator.js?v=2';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1705,6 +1705,7 @@ async function setupVoice() {
     // Start closed rather than briefly exposing every locally constructed
     // widget before the administrator-owned catalogue has loaded.
     let enabledWidgetIds = new Set();
+    let clockCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1715,7 +1716,8 @@ async function setupVoice() {
     function shadowPresentation(text, parsedCommand = null) {
       const command = parsedCommand || parseWidgetCommand(text);
       if (command && !['open', 'expand'].includes(command.action)) return;
-      const ids = command ? command.ids : contextualWidgetIds(text);
+      const ids = (command ? command.ids : contextualWidgetIds(text))
+        .filter(widgetId => !clockCoordinatorEnabled || widgetId !== 'clock');
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -1853,20 +1855,29 @@ async function setupVoice() {
       const next = {};
       for (const [id, panel] of widgetRegistry.entries()) {
         const connected = widgetConnected(panel);
-        const side = connected ? widgetRail(panel) : (savedWidgetLayout[id]?.rail || panel.dataset.defaultRail);
+        const presentation = activePresentations.get(id);
+        const persisted = presentation
+          ? JSON.parse(presentation.layoutSnapshot)
+          : savedWidgetLayout[id] || {};
+        const persistedConnected = presentation ? presentation.wasConnected : connected;
+        const side = persistedConnected
+          ? (presentation ? persisted.rail : widgetRail(panel))
+          : (persisted.rail || panel.dataset.defaultRail);
         next[id] = {
           rail: side,
-          column: widgetColumn(panel, side),
-          order: savedWidgetLayout[id]?.order ?? defaultOrder[id],
-          minimized: panel.classList.contains('is-minimized'),
-          removed: !connected && savedWidgetLayout[id]?.removed === true,
-          ...(panel.dataset.widgetResizable === 'true' ? { span: savedWidgetLayout[id]?.span === 2 ? 2 : 1 } : {}),
+          column: presentation ? persisted.column : widgetColumn(panel, side),
+          order: persisted.order ?? defaultOrder[id],
+          minimized: presentation ? presentation.wasMinimized : panel.classList.contains('is-minimized'),
+          removed: !persistedConnected && persisted.removed === true,
+          ...(panel.dataset.widgetResizable === 'true' ? { span: persisted.span === 2 ? 2 : 1 } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
       // same order. Re-adding then restores position even across reloads.
       for (const [railName, rail] of [['left', railLeft], ['right', railRight]]) {
-        const ordered = Array.from(rail.querySelectorAll('.frost-cc-widget')).map(panel => panel.dataset.widgetId);
+        const ordered = Array.from(rail.querySelectorAll('.frost-cc-widget'))
+          .filter(panel => panel.dataset.contextPeek !== 'true')
+          .map(panel => panel.dataset.widgetId);
         const detached = Object.keys(next)
           .filter(id => next[id].rail === railName && !ordered.includes(id))
           .sort((a, b) => next[a].order - next[b].order);
@@ -1877,10 +1888,10 @@ async function setupVoice() {
       queueWidgetPreferences();
     }
 
-    function placeWidget(panel, requestedRail) {
+    function placeWidget(panel, requestedRail, temporary = false) {
       const id = panel.dataset.widgetId;
       if (enabledWidgetIds && !enabledWidgetIds.has(id)) return;
-      if (savedWidgetLayout[id]?.removed === true) return;
+      if (savedWidgetLayout[id]?.removed === true && !temporary) return;
       if (panel.dataset.widgetReady === 'false') return;
       const saved = savedWidgetLayout[id] || {};
       const railName = (requestedRail || saved.rail || panel.dataset.defaultRail) === 'right' ? 'right' : 'left';
@@ -2015,6 +2026,82 @@ async function setupVoice() {
     contextNotice.setAttribute('role', 'status');
     surface.appendChild(contextNotice);
     const contextTimers = new Map();
+    const activePresentations = new Map();
+    function setContextPeekControls(panel, peeking) {
+      panel.dataset.contextPeek = peeking ? 'true' : 'false';
+      for (const button of panel.querySelectorAll('.frost-cc-widget-control')) {
+        button.disabled = peeking || !widgetPreferencesReady;
+      }
+    }
+    function presentWidgetAction(action) {
+      const panel = widgetRegistry.get(action.widgetId);
+      if (!panel || panel.dataset.widgetReady === 'false') {
+        throw new Error(`Widget is unavailable: ${action.widgetId}`);
+      }
+      let state = activePresentations.get(action.widgetId);
+      if (!state) {
+        state = {
+          wasConnected: widgetConnected(panel),
+          wasMinimized: panel.classList.contains('is-minimized'),
+          layoutSnapshot: JSON.stringify(savedWidgetLayout[action.widgetId] || {}),
+          timer: null,
+        };
+        activePresentations.set(action.widgetId, state);
+      }
+      clearTimeout(state.timer);
+      if (!state.wasConnected) {
+        setContextPeekControls(panel, true);
+        placeWidget(
+          panel,
+          savedWidgetLayout[action.widgetId]?.rail || panel.dataset.defaultRail,
+          true
+        );
+      }
+      if (action.behavior.includes('expand')) setWidgetMinimized(panel, false);
+      if (action.behavior.includes('highlight')) panel.classList.add('is-context-widget');
+      const label = panel.getAttribute('aria-label') || action.widgetId;
+      contextNotice.textContent = `Showing ${label} alongside the chat.`;
+      const heading = panel.querySelector('.frost-cc-widget-heading');
+      if (action.behavior.includes('focus') && heading) heading.focus({ preventScroll: true });
+      if (!usesChatFirstMobileLayout()) {
+        panel.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        });
+      }
+      state.timer = setTimeout(() => {
+        panel.classList.remove('is-context-widget');
+        const layoutUnchanged = JSON.stringify(savedWidgetLayout[action.widgetId] || {})
+          === state.layoutSnapshot;
+        if (layoutUnchanged && !state.wasConnected) {
+          if (panel.contains(document.activeElement)) {
+            const chatFocus = panel.closest('.frost-cc-surface')
+              ?.querySelector('.frost-panel textarea, .frost-panel input, .frost-panel button');
+            if (chatFocus) chatFocus.focus({ preventScroll: true });
+          }
+          panel.remove();
+          setContextPeekControls(panel, false);
+          refreshWidgetColumns();
+        } else if (layoutUnchanged) {
+          setWidgetMinimized(panel, state.wasMinimized);
+        }
+        activePresentations.delete(action.widgetId);
+      }, action.ttlMs);
+      return { label, temporary: !state.wasConnected };
+    }
+    function presentClock(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'clock',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2035,6 +2122,24 @@ async function setupVoice() {
       const command = parseWidgetCommand(text);
       if (!command) return null;
       shadowPresentation(text, command);
+      if (clockCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('clock')) {
+        const remainingIds = command.ids.filter(id => id !== 'clock');
+        if (clockPresentationIntent(text)) {
+          const result = presentClock('explicit_clock_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Clock.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Clock is disabled by the site configuration.'
+              : 'Clock is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2093,8 +2198,13 @@ async function setupVoice() {
         if (event.cancelable) event.preventDefault();
         return;
       }
+      const clockIntent = clockCoordinatorEnabled && clockPresentationIntent(event.detail?.text);
+      if (clockIntent) presentClock('current_time_requested');
       shadowPresentation(event.detail?.text);
-      const revealed = revealContextWidgets(contextualWidgetIds(event.detail?.text));
+      const revealed = revealContextWidgets(
+        contextualWidgetIds(event.detail?.text)
+          .filter(id => !clockCoordinatorEnabled || id !== 'clock')
+      );
       if (!revealed.length) return;
       persistWidgetLayout();
       contextNotice.textContent = 'Showing ' + revealed.map(panel => panel.getAttribute('aria-label')).join(', ') + ' alongside the chat.';
@@ -2311,7 +2421,7 @@ async function setupVoice() {
           copy.append(title, description);
           const button = document.createElement('button');
           button.type = 'button';
-          const attached = widgetConnected(panel);
+          const attached = widgetConnected(panel) && panel.dataset.contextPeek !== 'true';
           button.dataset.catalogWidget = item.id;
           button.dataset.catalogAction = 'add';
           button.textContent = attached ? 'Added' : 'Add';
@@ -2383,8 +2493,16 @@ async function setupVoice() {
       if (!button) return;
       const id = button.dataset.catalogWidget;
       const panel = widgetRegistry.get(id);
-      if (!panel || button.disabled || widgetConnected(panel)) return;
+      const contextPeek = panel && panel.dataset.contextPeek === 'true';
+      if (!panel || button.disabled || (widgetConnected(panel) && !contextPeek)) return;
+      if (contextPeek) {
+        const presentation = activePresentations.get(id);
+        if (presentation) clearTimeout(presentation.timer);
+        activePresentations.delete(id);
+        panel.classList.remove('is-context-widget');
+      }
       savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+      if (contextPeek) setContextPeekControls(panel, false);
       placeWidget(panel);
       persistWidgetLayout();
       refreshWidgetColumns();
@@ -2403,12 +2521,17 @@ async function setupVoice() {
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
         presentationCoordinator.configure({
           shadowEnabled: data.presentation?.shadowEnabled === true,
+          activeWidgetIds: data.presentation?.clockEnabled === true
+            ? new Set(['clock'])
+            : new Set(),
+          presenter: presentWidgetAction,
           policy: {
             knownWidgetIds: new Set(catalog.map(item => item.id)),
             enabledWidgetIds,
             authorizedWidgetIds: enabledWidgetIds,
           },
         });
+        clockCoordinatorEnabled = data.presentation?.clockEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
@@ -2643,7 +2766,9 @@ async function setupVoice() {
       for (const panel of widgetRegistry.values()) {
         const heading = panel.querySelector('.frost-cc-widget-heading');
         if (heading) heading.draggable = false;
-        for (const button of panel.querySelectorAll('.frost-cc-widget-control')) button.disabled = !enabled;
+        for (const button of panel.querySelectorAll('.frost-cc-widget-control')) {
+          button.disabled = !enabled || panel.dataset.contextPeek === 'true';
+        }
       }
       if (!catalogBackdrop.hidden) renderCatalog();
     }

@@ -38,6 +38,38 @@ export function contextualWidgetIds(text) {
     .slice(0, 3);
 }
 
+function withoutQuotedExamples(text) {
+  return text
+    .replace(/"[^"\r\n]*"/g, ' ')
+    .replace(/“[^”\r\n]*”/g, ' ')
+    .replace(/'[^'\r\n]*'/g, ' ')
+    .replace(/`[^`\r\n]*`/g, ' ');
+}
+
+export function clockPresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const clockTarget = '(?:the\\s+)?(?:clock|time\\s+widget|widget\\s+(?:for|of)\\s+time|tijdwidget|widget\\s+(?:voor|van)\\s+tijd)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,50}\\b(?:open|show|display|reveal|bring\\s+up|pull\\s+up)?[^.!?]{0,20}${clockTarget}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/^(?:please\s+)?(?:what(?:'s| is)\s+(?:the\s+)?(?:current\s+|local\s+)?time|what\s+time\s+is\s+it(?:\s+now)?|hoe\s+laat\s+is\s+het)\s*[?.!]*$/i.test(input)) {
+    return true;
+  }
+  if (/^(?:please\s+)?(?:show|tell)\s+me\s+(?:the\s+)?(?:current\s+|local\s+)?time\s*[?.!]*$/i.test(input)) {
+    return true;
+  }
+  return new RegExp(
+    `\\b(?:show|open|display|reveal|bring\\s+up|pull\\s+up|toon|laat\\s+zien)\\b[^.!?]{0,40}\\b${clockTarget}\\b`,
+    'i'
+  ).test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

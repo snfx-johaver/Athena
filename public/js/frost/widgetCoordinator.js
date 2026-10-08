@@ -8,7 +8,9 @@
   const TYPE = 'widget.present';
   const VERSION = 1;
   const FLAG_ENV = 'FROST_WIDGET_PRESENTATION_SHADOW_ENABLED';
+  const CLOCK_FLAG_ENV = 'FROST_CLOCK_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
+  const DEFAULT_CLOCK_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -38,6 +40,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_SHADOW_ENABLED;
+  }
+
+  function resolveClockEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_CLOCK_ENABLED;
   }
 
   function failure(code, message) {
@@ -141,6 +151,10 @@
   function createWidgetCoordinator(options = {}) {
     let shadowEnabled = options.shadowEnabled === true;
     let policy = options.policy || {};
+    let activeWidgetIds = options.activeWidgetIds instanceof Set
+      ? options.activeWidgetIds
+      : new Set();
+    let presenter = typeof options.presenter === 'function' ? options.presenter : null;
     let onShadowAction = typeof options.onShadowAction === 'function'
       ? options.onShadowAction
       : null;
@@ -151,14 +165,41 @@
           shadowEnabled = next.shadowEnabled === true;
         }
         if (Object.prototype.hasOwnProperty.call(next, 'policy')) policy = next.policy || {};
+        if (Object.prototype.hasOwnProperty.call(next, 'activeWidgetIds')) {
+          activeWidgetIds = next.activeWidgetIds instanceof Set ? next.activeWidgetIds : new Set();
+        }
+        if (Object.prototype.hasOwnProperty.call(next, 'presenter')) {
+          presenter = typeof next.presenter === 'function' ? next.presenter : null;
+        }
         if (Object.prototype.hasOwnProperty.call(next, 'onShadowAction')) {
           onShadowAction = typeof next.onShadowAction === 'function' ? next.onShadowAction : null;
         }
       },
       present(action) {
-        if (!shadowEnabled) return failure('shadow_disabled', 'Widget presentation shadow mode is disabled');
+        if (!shadowEnabled && activeWidgetIds.size === 0) {
+          return failure('presentation_disabled', 'Widget presentation is disabled');
+        }
         const validated = validateWidgetPresentation(action, policy);
         if (!validated.ok) return validated;
+        if (activeWidgetIds.has(validated.action.widgetId)) {
+          if (!presenter) return failure('presenter_unavailable', 'Widget presenter is unavailable');
+          try {
+            return {
+              ok: true,
+              mode: 'active',
+              action: validated.action,
+              result: presenter(validated.action),
+            };
+          } catch (error) {
+            return failure(
+              'presentation_failed',
+              error && error.message ? String(error.message) : 'Widget presentation failed'
+            );
+          }
+        }
+        if (!shadowEnabled) {
+          return failure('widget_not_active', `Widget presentation is not active: ${validated.action.widgetId}`);
+        }
         if (onShadowAction) onShadowAction(validated.action);
         return { ok: true, mode: 'shadow', action: validated.action };
       },
@@ -169,10 +210,13 @@
     TYPE,
     VERSION,
     FLAG_ENV,
+    CLOCK_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
+    DEFAULT_CLOCK_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
+    resolveClockEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

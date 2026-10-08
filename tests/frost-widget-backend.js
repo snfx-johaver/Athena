@@ -15,8 +15,11 @@ const {
   TYPE,
   VERSION,
   FLAG_ENV,
+  CLOCK_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
+  DEFAULT_CLOCK_ENABLED,
   resolveShadowEnabled,
+  resolveClockEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -83,6 +86,15 @@ check('presentation shadow mode is independently server-controlled and defaults 
   assert.strictEqual(resolveShadowEnabled('true'), true);
   assert.strictEqual(resolveShadowEnabled('false', 'true'), false);
   assert.match(server, /shadowEnabled:\s*resolveWidgetPresentationShadowEnabled\(\s*process\.env\.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED/);
+});
+
+check('Clock coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(CLOCK_FLAG_ENV, 'FROST_CLOCK_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_CLOCK_ENABLED, false);
+  assert.strictEqual(resolveClockEnabled(undefined), false);
+  assert.strictEqual(resolveClockEnabled('true'), true);
+  assert.strictEqual(resolveClockEnabled('false', 'true'), false);
+  assert.match(server, /clockEnabled:\s*resolveClockCoordinatorEnabled\(\s*process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {
@@ -167,13 +179,43 @@ check('the coordinator is inert while off and validates without presenting in sh
   };
   const observed = [];
   const coordinator = createWidgetCoordinator({ policy, onShadowAction: value => observed.push(value) });
-  assert.strictEqual(coordinator.present(action).error.code, 'shadow_disabled');
+  assert.strictEqual(coordinator.present(action).error.code, 'presentation_disabled');
   assert.strictEqual(observed.length, 0);
   coordinator.configure({ shadowEnabled: true });
   assert.strictEqual(coordinator.present(action).mode, 'shadow');
   assert.strictEqual(observed.length, 1);
   assert.strictEqual(coordinator.present({ ...action, html: '<b>x</b>' }).error.code, 'unexpected_field');
   assert.strictEqual(observed.length, 1);
+});
+
+check('active presentation is limited to the independently enabled widget set', () => {
+  const policy = {
+    knownWidgetIds: new Set(['clock', 'weather']),
+    enabledWidgetIds: new Set(['clock', 'weather']),
+    authorizedWidgetIds: new Set(['clock', 'weather']),
+  };
+  const calls = [];
+  const coordinator = createWidgetCoordinator({
+    policy,
+    activeWidgetIds: new Set(['clock']),
+    presenter: action => {
+      calls.push(action.widgetId);
+      return { temporary: true };
+    },
+  });
+  const action = {
+    type: TYPE, version: VERSION, requestId: 'req-123', widgetId: 'clock',
+    behavior: ['open'], reason: 'current_time_requested', source: 'local-intent', ttlMs: 4000,
+  };
+  const active = coordinator.present(action);
+  assert.strictEqual(active.mode, 'active');
+  assert.deepStrictEqual(active.result, { temporary: true });
+  assert.deepStrictEqual(calls, ['clock']);
+  assert.strictEqual(
+    coordinator.present({ ...action, widgetId: 'weather' }).error.code,
+    'widget_not_active'
+  );
+  assert.deepStrictEqual(calls, ['clock']);
 });
 
 check('must-fail controls prove forbidden operations are not accepted accidentally', () => {

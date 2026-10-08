@@ -104,6 +104,59 @@ check('explicit time-widget commands open the Clock locally instead of reaching 
   assert.match(app, /window\.SNFXHandleWidgetCommand/);
   assert.match(app, /if \(widgetHandled\) \{[\s\S]*?widgetResult\.message/);
 });
+check('Clock coordinator intent handles direct requests but rejects negation quotations and unrelated time', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'What time is it?',
+    "What's the current time?",
+    'Show me the time.',
+    'Open the clock',
+    'Please reveal the time widget',
+    'Hoe laat is het?',
+    'Toon de tijdwidget',
+  ]) assert.equal(module.exports.clockPresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open the clock.',
+    "Don't show me the time widget.",
+    'Never reveal the clock',
+    'The documentation says "open the clock".',
+    'Translate “What time is it?”',
+    'What time is my meeting?',
+    'What is the time in Tokyo?',
+    'What is the time and weather?',
+    'Lots of time.',
+  ]) assert.equal(module.exports.clockPresentationIntent(text), false, text);
+});
+check('Clock coordinator stays local, transient and independently reversible', () => {
+  assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /activeWidgetIds: data\.presentation\?\.clockEnabled === true\s*\? new Set\(\['clock'\]\)/);
+  assert.match(frost, /clockPresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentClock\('current_time_requested'\)/);
+  assert.match(frost, /placeWidget\([^]*?true\s*\)/);
+  assert.match(frost, /panel\.dataset\.contextPeek/);
+  const presenter = frost.slice(
+    frost.indexOf('function presentWidgetAction(action)'),
+    frost.indexOf('function presentClock(reason)')
+  );
+  assert.ok(presenter.length > 500);
+  assert.doesNotMatch(presenter, /persistWidgetLayout\(/);
+  assert.doesNotMatch(presenter, /savedWidgetLayout\[[^\]]+\]\s*=/);
+  assert.match(presenter, /setWidgetMinimized\(panel, state\.wasMinimized\)/);
+  assert.match(presenter, /window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)/);
+  const persistence = frost.slice(
+    frost.indexOf('function persistWidgetLayout()'),
+    frost.indexOf('function placeWidget(')
+  );
+  assert.match(persistence, /const presentation = activePresentations\.get\(id\)/);
+  assert.match(persistence, /presentation \? presentation\.wasMinimized/);
+  assert.match(persistence, /panel\.dataset\.contextPeek !== 'true'/);
+});
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
   assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);
