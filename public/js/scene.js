@@ -163,10 +163,28 @@ const ColorCorrectionShader = {
 // ---- RENDERER ----
 const canvas = document.getElementById('webgl');
 
+function renderViewportSize() {
+  const rootZoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom);
+  const rootScale = Number.isFinite(rootZoom) && rootZoom > 0 ? rootZoom : 1;
+  let transformScaleX = 1;
+  let transformScaleY = 1;
+  const transform = getComputedStyle(canvas).transform;
+  if (transform && transform !== 'none') {
+    const matrix = new DOMMatrixReadOnly(transform);
+    transformScaleX = Math.hypot(matrix.a, matrix.b) || 1;
+    transformScaleY = Math.hypot(matrix.c, matrix.d) || 1;
+  }
+  return {
+    width: Math.round(window.innerWidth / (rootScale * transformScaleX)),
+    height: Math.round(window.innerHeight / (rootScale * transformScaleY)),
+  };
+}
+
 let contextLost = false;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(pixelRatio);
+const initialRenderViewport = renderViewportSize();
+renderer.setSize(initialRenderViewport.width, initialRenderViewport.height, false);
 renderer.setClearColor(0x050508);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.4;
@@ -187,6 +205,11 @@ canvas.addEventListener('webglcontextrestored', () => {
 // Live theme switching support
 let modelGlow = null;
 let modelVapor = null;
+let appliedSceneTheme = null;
+
+function documentSceneTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
 
 function ensureModelEffects() {
   if (!fox) return;
@@ -415,16 +438,20 @@ function ensureModelEffects() {
 }
 
 function setThemeEffects(theme) {
+  theme = theme === 'light' ? 'light' : 'dark';
+  appliedSceneTheme = theme;
   ensureModelEffects();
 
   if (theme === 'light') {
-    renderer.setClearColor(0xf0f0f5);
-    scene.fog = new THREE.FogExp2(0xf0f0f5, 0.004);
-    // Bright white glow
+    renderer.setClearColor(0xdce3ed);
+    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
+    renderer.toneMappingExposure = 1.08;
+    bloom.strength = isMobile ? 0.08 : 0.14;
+    // Cool restrained rim glow keeps the model separate from the pale scene.
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(1, 1, 1);
-        m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.25 : 0.1;
+        m.material.uniforms.uColor.value.setRGB(0.28, 0.36, 0.72);
+        m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.09 : 0.035;
       });
       modelGlow.visible = true;
     }
@@ -433,6 +460,8 @@ function setThemeEffects(theme) {
   } else {
     renderer.setClearColor(0x050508);
     scene.fog = new THREE.FogExp2(0x050508, 0.003);
+    renderer.toneMappingExposure = 1.4;
+    bloom.strength = isMobile ? 0.2 : 0.35;
     // Soft organic glow in dark
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
@@ -446,8 +475,19 @@ function setThemeEffects(theme) {
   }
 }
 
-window.addEventListener('snfx-theme-change', (e) => {
-  setThemeEffects(e.detail);
+function reconcileSceneTheme() {
+  const authoritativeTheme = documentSceneTheme();
+  if (authoritativeTheme === appliedSceneTheme) return false;
+  setThemeEffects(authoritativeTheme);
+  return true;
+}
+
+function renderReducedMotionThemeFrame() {
+  if (prefersReducedMotion && sceneInitialized) composer.render();
+}
+
+window.addEventListener('snfx-theme-change', () => {
+  if (reconcileSceneTheme()) renderReducedMotionThemeFrame();
 });
 
 // ---- SCENE ----
@@ -455,8 +495,20 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x050508, 0.004);
 
 // ---- CAMERA — starts at 1.5m (150 units), dolly-in to 100 on load ----
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 500);
+const camera = new THREE.PerspectiveCamera(
+  55,
+  initialRenderViewport.width / initialRenderViewport.height,
+  0.1,
+  500,
+);
 camera.position.set(0, 10, 75); // closer starting distance
+
+function applyResponsiveHeroComposition() {
+  if (!fox) return;
+  const width = window.innerWidth;
+  fox.group.position.x = width <= 480 ? 7 : width <= 768 ? 5 : 0;
+  fox.group.position.y = width <= 480 ? -4 : width <= 768 ? 0 : 10;
+}
 
 // ---- POST-PROCESSING ----
 const composer = new EffectComposer(renderer);
@@ -464,7 +516,7 @@ composer.addPass(new RenderPass(scene, camera));
 
 // Bloom (subtle, reduced on mobile)
 const bloom = new UnrealBloomPass(
-  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  new THREE.Vector2(initialRenderViewport.width, initialRenderViewport.height),
   isMobile ? 0.2 : 0.35, 0.2, isMobile ? 0.95 : 0.9
 );
 composer.addPass(bloom);
@@ -2817,7 +2869,10 @@ class AbstractBackgroundShader {
     this.uniforms = {
       uTime: { value: 0 },
       uMouse: { value: new THREE.Vector2(0, 0) },
-      uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+      uResolution: { value: new THREE.Vector2(
+        initialRenderViewport.width,
+        initialRenderViewport.height,
+      ) },
       uScroll: { value: 0 },
     };
 
@@ -3073,85 +3128,6 @@ function whenCriticalAssetsReady(assets) {
   return Promise.all([floor, Promise.race([settled, timeout])]);
 }
 
-// ---- FADE-IN SYSTEM ----
-let fadeInProgress = 0;
-const fadeInDuration = 2.5; // seconds
-let fadeInStartTime = 0;
-// --- PERFORMANCE: Collect materials once to avoid per-frame full traverse ---
-let fadeInMaterials = null;
-
-// ---- AMBIENT ARCTIC WIND (Web Audio API — synthesized) ----
-class AmbientWind {
-  constructor() {
-    this.ctx = null;
-    this.started = false;
-  }
-
-  start() {
-    if (this.started) return;
-    try {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const bufferSize = 2 * this.ctx.sampleRate; // 2 seconds
-      const buffer = this.ctx.createBuffer(2, bufferSize, this.ctx.sampleRate);
-
-      // Fill with filtered noise
-      for (let ch = 0; ch < 2; ch++) {
-        const data = buffer.getChannelData(ch);
-        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-        for (let i = 0; i < bufferSize; i++) {
-          const white = Math.random() * 2 - 1;
-          // Pink noise approximation (Voss-McCartney)
-          b0 = 0.99886 * b0 + white * 0.0555179;
-          b1 = 0.99332 * b1 + white * 0.0750759;
-          b2 = 0.96900 * b2 + white * 0.1538520;
-          b3 = 0.86650 * b3 + white * 0.3104856;
-          b4 = 0.55000 * b4 + white * 0.5329522;
-          b5 = -0.7616 * b5 - white * 0.0168980;
-          data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
-          b6 = white * 0.115926;
-        }
-      }
-
-      const src = this.ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-
-      // Low-pass for deep wind rumble
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 400;
-      lp.Q.value = 0.5;
-
-      // Gentle LFO modulation on volume
-      const gain = this.ctx.createGain();
-      gain.gain.value = 0;
-
-      const lfo = this.ctx.createOscillator();
-      lfo.frequency.value = 0.15; // very slow modulation
-      const lfoGain = this.ctx.createGain();
-      lfoGain.gain.value = 0.015;
-
-      lfo.connect(lfoGain);
-      lfoGain.connect(gain.gain);
-      lfo.start();
-
-      src.connect(lp);
-      lp.connect(gain);
-      gain.connect(this.ctx.destination);
-      src.start();
-
-      this.gain = gain;
-      this.started = true;
-
-      // Fade in over 3 seconds
-      gain.gain.setValueAtTime(0, this.ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.06, this.ctx.currentTime + 3);
-    } catch (e) { /* Web Audio not available */ }
-  }
-}
-
-const ambientWind = new AmbientWind();
-
 // ---- INIT & ANIMATE ----
 let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
 let scrollProgress = 0;
@@ -3159,6 +3135,15 @@ let scroll01 = 0;
 let smoothScroll = 0;
 let scrollVelocity = 0;
 let sceneInitialized = false;
+
+const sceneThemeObserver = new MutationObserver((records) => {
+  if (!records.some((record) => record.attributeName === 'data-theme')) return;
+  if (reconcileSceneTheme()) renderReducedMotionThemeFrame();
+});
+sceneThemeObserver.observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ['data-theme'],
+});
 
 async function init() {
   updateLoader('CONNECTING');
@@ -3182,24 +3167,33 @@ async function init() {
   } catch (e) { /* use defaults */ }
   updateLoader('SETTINGS LOADED');
 
-  // Resolve 'auto' theme to system preference
-  let resolvedTheme = siteTheme;
-  if (siteTheme === 'auto') {
-    resolvedTheme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  }
+  // The server value is a default, not an override. The anti-flicker script and
+  // theme manager both give a saved preference priority, so the WebGL clear
+  // colour must resolve through the same authority or it can paint a dark scene
+  // behind light-theme text until another subsystem happens to correct it.
+  const storedTheme = localStorage.getItem('snfx-theme');
+  const resolvedTheme = window.SNFXTheme
+    ? window.SNFXTheme.resolvePreference(storedTheme, siteTheme)
+    : (() => {
+        const pref = ['dark', 'light', 'auto'].includes(storedTheme) ? storedTheme : siteTheme;
+        return pref === 'auto'
+          ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : pref;
+      })();
 
   // Apply theme
   document.documentElement.setAttribute('data-theme', resolvedTheme);
 
   // Apply theme to 3D scene
   if (resolvedTheme === 'light') {
-    renderer.setClearColor(0xf0f0f5);
-    scene.fog = new THREE.FogExp2(0xf0f0f5, 0.004);
+    renderer.setClearColor(0xdce3ed);
+    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
   }
 
   // ---- Build scene objects with progress ----
   if (!isAdminPage) {
     fox = new ArcticFox();
+    applyResponsiveHeroComposition();
     fox.glowingEyesEnabled = glowingEyes;
     if (mainModel) {
       fox.loadModel(mainModel);
@@ -3211,8 +3205,6 @@ async function init() {
     // Add model glow for light mode (created once, toggled via theme event)
     // Initialize glow/vapor for the current theme
     setThemeEffects(resolvedTheme);
-    // Start invisible for fade-in
-    fox.group.traverse(c => { if (c.material) { c.material.transparent = true; } });
     // 'MODEL READY' used to be reported here, at construction time, which was
     // simply untrue -- the download had barely started. Report it when the
     // model has actually arrived so the progress bar means something.
@@ -3282,33 +3274,23 @@ async function init() {
   window.addEventListener('resize', () => {
     if (resizeTimeout) clearTimeout(resizeTimeout);
     resizeTimeout = setTimeout(() => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const { width: w, height: h } = renderViewportSize();
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
       composer.setSize(w, h);
       bloom.resolution.set(w, h);
       if (abstractBackground) abstractBackground.resize(w, h);
+      applyResponsiveHeroComposition();
     }, 100);
   });
-
-  // Start ambient wind on first interaction
-  const startWind = () => {
-    ambientWind.start();
-    document.removeEventListener('click', startWind);
-    document.removeEventListener('scroll', startWind);
-    document.removeEventListener('touchstart', startWind);
-  };
-  document.addEventListener('click', startWind, { once: true });
-  document.addEventListener('scroll', startWind, { once: true });
-  document.addEventListener('touchstart', startWind, { once: true });
 
   updateLoader('READY');
 
   // Hide the loader once the heavy assets are genuinely on screen, not on a
   // fixed timer. See whenCriticalAssetsReady() for the bounds.
   const criticalAssets = fox ? [fox.ready, fox.textureReady] : [];
+  sceneInitialized = true;
 
   // ---- ACCESSIBILITY: Reduced motion — render one static frame, no animation loop ----
   if (prefersReducedMotion) {
@@ -3316,18 +3298,18 @@ async function init() {
     // one and only frame these users ever get is the one without the fox in it.
     whenCriticalAssetsReady(criticalAssets).then(() => {
       hideLoader();
+      reconcileSceneTheme();
       composer.render();
     });
     return;
   }
 
   whenCriticalAssetsReady(criticalAssets).then(() => {
-    hideLoader();
-    fadeInStartTime = performance.now() * 0.001;
     if (volumetric) volumetric.group.visible = true;
+    composer.render();
+    hideLoader();
   });
 
-  sceneInitialized = true;
   animate();
 }
 
@@ -3356,9 +3338,9 @@ let fpsFrameCount = 0;
 let fpsLastTime = performance.now();
 let currentFps = 60;
 let qualityLevel = 2; // 0=low, 1=medium, 2=high
-let fpsCheckInterval = 0;
 const FPS_LOW_THRESHOLD = 25;
 const FPS_RECOVER_THRESHOLD = 50;
+const FPS_SAMPLE_MS = 1500;
 
 function applySceneConfig() {
   const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode;
@@ -3368,6 +3350,7 @@ function applySceneConfig() {
   colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection;
   filmPass.enabled = SCENE_CONFIG.postProcessing.grain && heavyEffectsEnabled;
   vignettePass.enabled = SCENE_CONFIG.postProcessing.vignette;
+  renderer.shadowMap.enabled = heavyEffectsEnabled;
   if (abstractBackground) abstractBackground.setEnabled(isAbstractBackgroundEnabled());
 }
 
@@ -3379,10 +3362,8 @@ function setSceneLowPowerMode(fpsLowPowerMode) {
 }
 
 function checkFpsAndAdapt() {
-  fpsCheckInterval++;
-  if (fpsCheckInterval < 60) return; // check every ~60 frames
-  fpsCheckInterval = 0;
   const now = performance.now();
+  if (now - fpsLastTime < FPS_SAMPLE_MS) return;
   const elapsed = (now - fpsLastTime) / 1000;
   currentFps = fpsFrameCount / elapsed;
   fpsFrameCount = 0;
@@ -3428,6 +3409,7 @@ function applyQualityPreset(level) {
 function animate() {
   animationFrameId = requestAnimationFrame(animate);
   if (animationPaused || contextLost) return;
+  reconcileSceneTheme();
   fpsFrameCount++;
   checkFpsAndAdapt();
   const time = performance.now() * 0.001;
@@ -3445,39 +3427,6 @@ function animate() {
     audioEnergy = audio.energy;
   }
 
-  // ---- Fade-in ----
-  if (fox && fadeInStartTime > 0 && fadeInProgress < 1) {
-    fadeInProgress = Math.min((time - fadeInStartTime) / fadeInDuration, 1);
-    const eased = fadeInProgress * fadeInProgress * (3 - 2 * fadeInProgress); // smoothstep
-
-    // --- PERFORMANCE: Collect materials once, reuse cached list ---
-    if (!fadeInMaterials) {
-      fadeInMaterials = [];
-      fox.group.traverse(c => {
-        if (c.material) {
-          const hasUniformOpacity = c.material.uniforms && c.material.uniforms.uOpacity;
-          const baseOp = hasUniformOpacity
-            ? c.material.uniforms.uOpacity.value
-            : c.material.opacity;
-          fadeInMaterials.push({ material: c.material, baseOpacity: baseOp, hasUniform: !!hasUniformOpacity });
-        }
-      });
-    }
-
-    for (const entry of fadeInMaterials) {
-      if (entry.hasUniform) {
-        entry.material.uniforms.uOpacity.value = entry.baseOpacity * eased;
-      } else {
-        entry.material.opacity = entry.baseOpacity * eased;
-      }
-    }
-
-    // Fade volumetric
-    if (volumetric) {
-      volumetric.cone.material.uniforms.uOpacity.value = 0.12 * eased;
-    }
-  }
-
   // Smooth mouse
   mouse.sx += (mouse.x - mouse.sx) * 0.03;
   mouse.sy += (mouse.y - mouse.sy) * 0.03;
@@ -3487,10 +3436,11 @@ function animate() {
 
   if (scrollProgress < 0.02) {
     // Hero: standard dolly-in with parallax
-    camera.position.x += (mouse.sx * 15 - camera.position.x) * 0.02;
-    camera.position.y += (10 + mouse.sy * 10 - camera.position.y) * 0.03;
+    const narrow = window.innerWidth <= 768;
+    camera.position.x += ((narrow ? mouse.sx * 4 : mouse.sx * 15) - camera.position.x) * 0.02;
+    camera.position.y += ((narrow ? 5 : 10) + mouse.sy * (narrow ? 3 : 10) - camera.position.y) * 0.03;
     camera.position.z = cameraZ;
-    camera.lookAt(0, 5, 0);
+    camera.lookAt(narrow ? 4 : 0, narrow ? 0 : 5, 0);
   } else if (spine && spine.spineCurve && scrollProgress < 0.95) {
     // Follow spine path as user scrolls
     const spineT = Math.min((scrollProgress - 0.02) / 0.93, 1); // 0→1 over scroll 2%→95%

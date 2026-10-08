@@ -24,6 +24,13 @@
     return pref === 'auto' ? systemTheme() : pref;
   }
 
+  function resolvePreference(stored, fallback) {
+    var pref = THEMES.indexOf(stored) !== -1
+      ? stored
+      : (THEMES.indexOf(fallback) !== -1 ? fallback : 'dark');
+    return resolve(pref);
+  }
+
   /**
    * init({ storageKey, attribute, defaultTheme, toggleBtn, onResolve })
    *  - storageKey:    localStorage key  (e.g. 'snfx-theme' | 'snfx-admin-theme')
@@ -52,6 +59,8 @@
       } else {
         document.documentElement.setAttribute(attr, resolved);
       }
+      var themeColor = document.querySelector('meta[name="theme-color"]');
+      if (themeColor) themeColor.setAttribute('content', resolved === 'light' ? '#e7ebf2' : '#0a0a12');
       // Update toggle button icons
       if (btn) {
         var moonEl = btn.querySelector('[data-icon="moon"]');
@@ -101,5 +110,10 @@
     };
   }
 
-  window.SNFXTheme = { init: init, resolve: resolve, THEMES: THEMES };
+  window.SNFXTheme = {
+    init: init,
+    resolve: resolve,
+    resolvePreference: resolvePreference,
+    THEMES: THEMES,
+  };
 })();

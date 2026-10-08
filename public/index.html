@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <!-- Anti-flicker: apply saved theme before any rendering -->
   <script>
-    (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t)t=localStorage.getItem('snfx-theme-default')||'dark';if(t==='auto')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0a0a12" />
   <title>SNFX — Home of Joris Haverkort</title>
   <meta name="description" content="SNFX is the home of Joris Haverkort: digital experiments, technology, writing, systems, and creative projects." />
   <meta name="keywords" content="Joris Haverkort, SNFX, technology, digital experience, creative projects, systems, writing" />
@@ -41,19 +42,23 @@
 
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <!-- SNFX Design System -->
-  <link rel="stylesheet" href="/ui/styles/tokens.css?v=1" />
-  <link rel="stylesheet" href="/ui/styles/base.css?v=1" />
-  <link rel="stylesheet" href="/ui/styles/components.css?v=1" />
+  <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
+  <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
+  <link rel="stylesheet" href="/ui/styles/components.css?v=3" />
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=32" />
+  <link rel="stylesheet" href="/css/style.css?v=74" />
+  <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=3" />
   <!-- Every rule inside is scoped under .frost-cc-active, which is only ever
        written when the server-side flag is on. Loading it unconditionally is
        deliberate: injecting the link at enable time would make turning the
        feature on a network round trip into an unstyled interface. -->
-  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=7" />
-  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=1" />
-  <link rel="stylesheet" href="/apps/architecture/architecture.css?v=3" />
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=53" />
+  <link rel="stylesheet" href="/ui/styles/chat-mode-bar.css?v=4" />
+  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=4" />
+  <link rel="stylesheet" href="/apps/architecture/architecture.css?v=23" />
+  <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -104,7 +109,7 @@
   <!-- Loader -->
   <div id="loader" role="status" aria-label="Loading">
     <div class="loader-inner">
-      <div class="loader-fox">🦊</div>
+      <img class="loader-fox" src="/images/favicon.svg?v=2" width="64" height="64" alt="" />
       <div class="loader-bar"><div class="loader-fill"></div></div>
       <span class="loader-text">INITIALIZING</span>
     </div>
@@ -114,18 +119,18 @@
   <canvas id="webgl" aria-hidden="true"></canvas>
 
   <!-- Navigation -->
-  <nav id="nav">
+  <nav id="nav" class="snfx-nav-shell">
     <div class="nav-glow"></div>
-    <button class="nav-logo" id="navLogoBtn" title="Login"><span class="nav-logo-fox hidden" id="navFox">🦊</span> SNFX</button>
+    <button class="nav-logo snfx-nav-brand" id="navLogoBtn" title="Login"><img class="snfx-nav-brand-mark hidden" id="navFox" src="/images/favicon.svg?v=2" width="24" height="24" alt="" /><span class="snfx-nav-brand-text">SNFX</span></button>
     <div class="nav-user-dropdown hidden" id="navUserDropdown">
       <div class="nav-user-dropdown-status">Signed in as <strong>admin</strong></div>
       <a href="/admin" class="nav-user-dropdown-item">🛠️ Admin Panel</a>
       <button class="nav-user-dropdown-item nav-user-dropdown-logout" id="navDropdownLogout">🚪 Logout</button>
     </div>
-    <div class="nav-links">
+    <div class="nav-links snfx-nav-links">
       <!-- Nav links built dynamically from content.json sortOrder -->
     </div>
-    <div class="nav-controls">
+    <div class="nav-controls snfx-nav-controls">
       <button id="jellyToggle" class="jelly-toggle active" aria-label="Toggle jellyfish" title="Toggle jellyfish">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
@@ -189,9 +194,7 @@
   <canvas id="nav-particles"></canvas>
 
   <!-- Background Music -->
-  <audio id="bgMusic" preload="auto">
-    <source src="/audio/background.mp3" type="audio/mpeg" />
-  </audio>
+  <audio id="bgMusic" preload="none"></audio>
 
   <!-- Mobile Menu -->
   <div id="mobileMenuBackdrop" class="mobile-menu-backdrop"></div>
@@ -295,21 +298,21 @@
             <!-- Glass Stat Cards (matching admin style) -->
             <div class="social-stats-grid">
               <div class="social-stat-card">
-                <div class="social-stat-ring ring-amber">
-                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-scheduled"/></svg>
-                </div>
-                <div class="social-stat-info">
-                  <span class="social-stat-number" id="sstat-scheduled">0</span>
-                  <span class="social-stat-label">Scheduled</span>
-                </div>
-              </div>
-              <div class="social-stat-card">
                 <div class="social-stat-ring ring-green">
                   <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-published"/></svg>
                 </div>
                 <div class="social-stat-info">
                   <span class="social-stat-number" id="sstat-published">0</span>
                   <span class="social-stat-label">Published</span>
+                </div>
+              </div>
+              <div class="social-stat-card">
+                <div class="social-stat-ring ring-amber">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="social-ring-bg"/><circle cx="20" cy="20" r="17" class="social-ring-fill" id="sring-scheduled"/></svg>
+                </div>
+                <div class="social-stat-info">
+                  <span class="social-stat-number" id="sstat-scheduled">0</span>
+                  <span class="social-stat-label">Scheduled</span>
                 </div>
               </div>
               <div class="social-stat-card">
@@ -331,12 +334,15 @@
                    written once and land in both places. LinkedIn itself has no
                    title field: the title is composed into the first line of the
                    outgoing text, which is exactly where LinkedIn shows it. -->
-              <input type="text" class="social-composer-field" id="socialPostTitle" maxlength="200"
-                     placeholder="Title" title="Post title" />
+              <input type="text" class="social-composer-field" id="socialPostTitle" name="socialPostTitle"
+                     maxlength="200" autocomplete="off" aria-label="Post title"
+                     placeholder="Title…" title="Post title" />
               <div class="social-composer-editor" id="socialPostEditor"></div>
               <textarea class="social-composer-text hidden" id="socialPostText" placeholder="What's on your mind?" rows="4"></textarea>
-              <input type="url" class="social-composer-field" id="socialPostLinkedInUrl" maxlength="500"
-                     placeholder="LinkedIn Post URL (filled in automatically once published)"
+              <input type="url" class="social-composer-field" id="socialPostLinkedInUrl"
+                     name="socialPostLinkedInUrl" maxlength="500" autocomplete="off"
+                     aria-label="LinkedIn post URL"
+                     placeholder="LinkedIn post URL (filled in automatically once published)…"
                      title="LinkedIn post URL" />
               <div class="linkedin-formatter-meta social-formatter-meta">
                 <span id="socialLinkedInCount" class="linkedin-formatter-count">0 / 3000</span>
@@ -362,8 +368,12 @@
                   </button>
                   <div class="social-schedule-picker hidden" id="socialSchedulePicker">
                     <div class="social-picker-row">
-                      <input type="date" id="socialPickDate" class="social-picker-input" title="Pick date" />
-                      <input type="time" id="socialPickTime" class="social-picker-input" value="09:00" title="Pick time" />
+                      <input type="date" id="socialPickDate" name="socialPickDate"
+                             class="social-picker-input" autocomplete="off"
+                             aria-label="Publication date" title="Pick date" />
+                      <input type="time" id="socialPickTime" name="socialPickTime"
+                             class="social-picker-input" value="09:00" autocomplete="off"
+                             aria-label="Publication time" title="Pick time" />
                     </div>
                     <div class="social-picker-quick">
                       <button type="button" class="social-quick-btn" data-offset="1">Tomorrow 9am</button>
@@ -379,10 +389,12 @@
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                     Add Image
                   </button>
-                  <input type="file" id="socialFileInput" accept="image/*" class="hidden" title="Upload media" />
+                  <input type="file" id="socialFileInput" name="socialFileInput" accept="image/*"
+                         class="hidden" aria-label="Upload post image" title="Upload media" />
                   <div class="social-upload-preview hidden" id="socialUploadPreview">
                     <img id="socialPreviewImg" alt="preview" />
-                    <button type="button" class="social-upload-remove" id="socialRemoveImg">✕</button>
+                    <button type="button" class="social-upload-remove" id="socialRemoveImg"
+                            aria-label="Remove uploaded image">✕</button>
                   </div>
                 </div>
               </div>
@@ -413,9 +425,9 @@
           <div class="social-sidebar">
             <div class="social-calendar" id="socialCalendar">
               <div class="social-cal-header">
-                <button class="social-cal-nav" id="socialCalPrev">‹</button>
+                <button class="social-cal-nav" id="socialCalPrev" aria-label="Previous month">‹</button>
                 <span class="social-cal-month" id="socialCalMonth"></span>
-                <button class="social-cal-nav" id="socialCalNext">›</button>
+                <button class="social-cal-nav" id="socialCalNext" aria-label="Next month">›</button>
               </div>
               <div class="social-cal-grid" id="socialCalGrid">
                 <!-- Generated dynamically -->
@@ -577,13 +589,13 @@
   </div>
 
   <!-- Login Modal -->
-  <div id="loginModal" class="login-modal">
+  <div id="loginModal" class="login-modal" aria-hidden="true">
     <div class="login-modal-backdrop" id="loginModalBackdrop"></div>
-    <div class="login-modal-panel">
-      <button class="login-modal-close" id="loginModalClose">✕</button>
+    <div class="login-modal-panel" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle" aria-describedby="loginModalDescription">
+      <button type="button" class="login-modal-close" id="loginModalClose" aria-label="Close sign in dialog">✕</button>
       <div class="login-modal-logo"><span class="login-modal-logo-fox">🦊</span> SNFX</div>
-      <h2 class="login-modal-title">Sign In</h2>
-      <p class="login-modal-sub">Access admin area</p>
+      <h2 class="login-modal-title" id="loginModalTitle">Sign In</h2>
+      <p class="login-modal-sub" id="loginModalDescription">Access admin area</p>
       <form id="mainLoginForm">
         <div class="login-modal-field">
           <label for="loginUser">Username</label>
@@ -680,25 +692,32 @@
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollToPlugin.min.js"></script>
   <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/ort.min.js"></script>
-  <script type="module" src="/js/scene.js?v=13"></script>
+  <script type="module" src="/js/scene.js?v=38"></script>
   <!-- SNFX Design System modules -->
-  <script src="/ui/theme.js?v=1"></script>
+  <script src="/ui/theme.js?v=3"></script>
   <script src="/ui/audio.js?v=1"></script>
   <!-- Site application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
+  <script src="/utils/writingAssistant.js?v=1"></script>
+  <script src="/utils/modalFocus.js?v=1"></script>
   <!-- Must precede app.js: app.js reads window.SNFXChatFailure at IIFE time -->
-  <script src="/js/chat-failure.js?v=2"></script>
-  <script src="/js/app.js?v=66"></script>
+  <script src="/js/chat-failure.js?v=4"></script>
+  <script src="/js/chat-history-state.js?v=4"></script>
+  <script src="/js/agent-task-recovery.js?v=1"></script>
+  <script src="/js/mcp-preference.js?v=1"></script>
+  <script src="/js/frost/persona.js?v=1"></script>
+  <script src="/js/app.js?v=142"></script>
+  <script type="module" src="/js/frost/chatModeBar.js?v=2"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
-  <script src="/apps/architecture/architecture.js?v=2"></script>
+  <script src="/apps/architecture/universe.js?v=4"></script>
+  <script src="/apps/architecture/architecture.js?v=25"></script>
   <!-- Loaded as classic scripts so they are available to the module below and
        to Node's test suite from the same file. See speechChunker.js. -->
-  <script src="/js/frost/chatStream.js?v=1"></script>
-  <script src="/js/frost/speechChunker.js?v=3"></script>
+  <script src="/js/frost/chatStream.js?v=2"></script>
+  <script src="/js/frost/speechChunker.js?v=4"></script>
   <script src="/js/frost/speechPipeline.js?v=2"></script>
   <script src="/js/frost/sttStream.js?v=1"></script>
   <script src="/js/frost/speechText.js?v=1"></script>
@@ -707,6 +726,6 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=6"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=60"></script>
+  <script type="module" src="/js/frost/Frost.js?v=151"></script>
 </body>
 </html>

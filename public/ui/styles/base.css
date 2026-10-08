@@ -9,7 +9,19 @@
   box-sizing: border-box;
 }
 
-html { font-size: 16px; }
+html {
+  font-size: 16px;
+  color-scheme: dark;
+  overflow-x: hidden;
+  /* Match the calmer information density of 80% browser zoom site-wide while
+     preserving each viewport's existing responsive layout and breakpoints. */
+  zoom: 0.8;
+}
+
+html[data-theme="light"],
+html[data-admin-theme="light"] {
+  color-scheme: light;
+}
 
 body {
   background: var(--bg);
@@ -17,10 +29,13 @@ body {
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
+button, a, input, select, textarea { touch-action: manipulation; }
 
 img, video { max-width: 100%; height: auto; }
 
@@ -31,8 +46,14 @@ img, video { max-width: 100%; height: auto; }
 
 /* ---- Focus ---- */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+select,
+option {
+  background-color: var(--surface-control);
+  color: var(--text);
 }
 
 /* ---- Scrollbar ---- */

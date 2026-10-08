@@ -103,6 +103,12 @@ export function fetchWithDeadline(fetchImpl, url, options, timeoutMs) {
     return fetchImpl(url, options);
   }
   const controller = new AbortController();
+  const externalSignal = options && options.signal;
+  const abortFromExternal = () => controller.abort(externalSignal.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) abortFromExternal();
+    else externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+  }
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -115,5 +121,8 @@ export function fetchWithDeadline(fetchImpl, url, options, timeoutMs) {
       }
       throw err;
     })
-    .finally(() => clearTimeout(timer));
+    .finally(() => {
+      clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', abortFromExternal);
+    });
 }

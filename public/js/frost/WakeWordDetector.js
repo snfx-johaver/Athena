@@ -11,7 +11,8 @@
  * Requires ONNX models in /models/wakeword/:
  *   melspectrogram.onnx, embedding_model.onnx, frost.onnx
  *
- * Requires onnxruntime-web loaded via script tag or importmap.
+ * Loads onnxruntime-web when detection starts, avoiding the inference runtime
+ * cost for visitors who never activate Frost voice.
  */
 
 // openWakeWord inference constants
@@ -22,6 +23,29 @@ const MEL_WINDOW = 76;          // mel frames needed for one embedding
 const MEL_HOP = 5;              // slide between embeddings
 const N_CONTEXT = 16;           // consecutive embeddings for classification
 const MODELS_BASE = '/models/wakeword';
+const ORT_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/ort.min.js';
+let ortReady = null;
+
+function loadOnnxRuntime() {
+  if (globalThis.ort) return Promise.resolve(globalThis.ort);
+  if (ortReady) return ortReady;
+  ortReady = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = ORT_SCRIPT_URL;
+    script.async = true;
+    script.dataset.snfxOnnxRuntime = 'true';
+    script.addEventListener('load', () => {
+      if (globalThis.ort) resolve(globalThis.ort);
+      else reject(new Error('onnxruntime-web loaded without exposing globalThis.ort'));
+    }, { once: true });
+    script.addEventListener('error', () => reject(new Error('onnxruntime-web failed to load')), { once: true });
+    document.head.appendChild(script);
+  }).catch(error => {
+    ortReady = null;
+    throw error;
+  });
+  return ortReady;
+}
 
 // Identifies this consumer to the shared AudioHub. Stable, because releasing
 // under a different name than you acquired under leaves the microphone on.
@@ -174,10 +198,11 @@ export class WakeWordDetector {
       // working fallback on the ones I cannot.
     }
 
-    // Get onnxruntime-web — loaded via CDN script tag
-    const ort = globalThis.ort;
-    if (!ort) {
-      console.warn('[WakeWord] onnxruntime-web not loaded — wake word disabled, mic level still active');
+    let ort = null;
+    try {
+      ort = await loadOnnxRuntime();
+    } catch (error) {
+      console.warn('[WakeWord] onnxruntime-web unavailable — wake word disabled, mic level still active:', error.message);
       // A blocked CDN is a fault, not a slow download. Without this the
       // detector sits at modelsLoaded=false forever and the surface would
       // report "loading" for the rest of the session -- a progress bar that

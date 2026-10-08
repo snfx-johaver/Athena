@@ -3,6 +3,7 @@ export const VOICE_CONFIG = {
   // Realtime pipeline (WebSocket)
   REALTIME_ENDPOINT: '/api/ai/realtime',
   REALTIME_MODEL: 'AIpipeline',
+  OPENCLAW_BROWSER_TALK: false,
 
   // Fallback individual endpoints (HTTP, proxied through Express)
   CHAT_ENDPOINT: '/api/ai/chat',
@@ -107,7 +108,7 @@ export const VOICE_CONFIG = {
   VOICE_ID: 'frost',
   SPEECH_SPEED: 1.0,
 
-  SYSTEM_PROMPT: `You are Frost, an advanced AI assistant. You are sophisticated, precise, and slightly formal in tone. Keep responses concise and spoken-word friendly - no markdown, no bullet points, no lists. Plain natural sentences only.`
+  SYSTEM_PROMPT: globalThis.FrostPersona?.voice?.() || ''
 };
 
 // Load dynamic config from server (updates VOICE_CONFIG in place)
@@ -141,6 +142,11 @@ export async function loadVoiceConfig() {
       // is a boolean, so `false` is a meaningful answer that must be able to
       // turn streaming back OFF, not a missing value to be ignored.
       VOICE_CONFIG.STT_STREAMING = cfg.sttStreaming === true;
+      VOICE_CONFIG.OPENCLAW_BROWSER_TALK = cfg.openclawBrowserTalk === true;
+      if (typeof cfg.openclawRealtimeEndpoint === 'string'
+        && cfg.openclawRealtimeEndpoint.startsWith('/api/ai/')) {
+        VOICE_CONFIG.REALTIME_ENDPOINT = cfg.openclawRealtimeEndpoint;
+      }
 
       // Range-checked on arrival, same rule as the silence window above: out
       // of range is IGNORED in favour of the default rather than clamped, so a

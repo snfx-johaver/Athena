@@ -2,16 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t)t=localStorage.getItem('snfx-theme-default')||'dark';if(t==='auto')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#e7ebf2" />
   <title>TubeQR — SNFX</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
-  <link rel="stylesheet" href="/css/style.css?v=32" />
-  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=1" />
+  <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
+  <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
+  <link rel="stylesheet" href="/css/style.css?v=74" />
+  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=4" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
 </head>
-<body data-theme="dark">
+<body>
   <div class="tubeqr-app">
     <!-- Header with back link -->
     <header class="tubeqr-header">
@@ -50,7 +56,7 @@
     <section class="tubeqr-panel active" id="panel-downloader">
       <div class="tubeqr-card">
         <div class="tubeqr-input-group">
-          <input type="url" id="video-url" placeholder="Paste YouTube URL here..." autocomplete="off" />
+          <input type="url" id="video-url" name="video-url" aria-label="YouTube URL" placeholder="Paste a YouTube URL…" autocomplete="off" />
           <button id="fetch-info-btn" class="tubeqr-btn-primary">
             <span class="tubeqr-btn-text">Fetch Video</span>
             <span class="tubeqr-btn-loader"></span>
@@ -108,7 +114,7 @@
           <div class="tubeqr-qr-form">
             <div class="tubeqr-input-group vertical">
               <label for="qr-text">Content</label>
-              <textarea id="qr-text" rows="3" placeholder="Enter URL, text, email, phone number..."></textarea>
+              <textarea id="qr-text" name="qr-text" rows="3" placeholder="Enter a URL, text, email, or phone number…"></textarea>
             </div>
 
             <div class="tubeqr-qr-options">
@@ -178,6 +184,10 @@
     </section>
   </div>
 
+  <script src="/ui/theme.js?v=3"></script>
+  <script>
+    window.SNFXTheme && SNFXTheme.init({ storageKey: 'snfx-theme', attribute: 'data-theme', defaultTheme: 'auto' });
+  </script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
 </body>
 </html>
