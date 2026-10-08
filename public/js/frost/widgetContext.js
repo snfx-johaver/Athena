@@ -251,6 +251,23 @@ export function servicePresentationIntent(text) {
     && /\b(?:show|open|display|reveal|status|state|health|check|inspect|what|which)\b/i.test(input);
 }
 
+export function sitePresentationIntent(text) {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return false;
+  const target = '(?:site\\s+status|website\\s+status|website\\s+availability|snfx\\s+status|public\\s+site)';
+  const negated = new RegExp(
+    `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
+    'i'
+  );
+  if (negated.test(input)) return false;
+  if (/\b(?:deploy|publish|restart|stop|start|configure|change|edit)\b/i.test(input)) return false;
+  return new RegExp(`\\b${target}\\b`, 'i').test(input)
+    && /\b(?:show|open|display|reveal|status|state|availability|health|check|inspect|is|what)\b/i.test(input);
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);

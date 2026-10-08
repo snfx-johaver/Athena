@@ -354,6 +354,27 @@ check('Agent Services presentation recognizes status without intercepting servic
     'Configure agent services',
   ]) assert.equal(module.exports.servicePresentationIntent(text), false, text);
 });
+check('Site Status presentation recognizes availability without intercepting deployment', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const text of [
+    'Show site status',
+    'Open website availability',
+    'Is the public site available?',
+    'Check SNFX status',
+  ]) assert.equal(module.exports.sitePresentationIntent(text), true, text);
+  for (const text of [
+    'Do not open site status.',
+    'The example says "show website status".',
+    'Deploy the public site',
+    'Restart the website',
+    'Edit the public site',
+  ]) assert.equal(module.exports.sitePresentationIntent(text), false, text);
+});
 check('Clock coordinator stays local, transient and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -485,6 +506,14 @@ check('Agent Services coordinator presents status without changing service lifec
   assert.match(frost, /servicePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentService\('service_status_request'\)/);
   assert.match(frost, /serviceCoordinatorEnabled = data\.presentation\?\.serviceEnabled === true/);
+});
+check('Site Status coordinator presents availability without deployment authority', () => {
+  assert.match(server, /process\.env\.FROST_SITE_COORDINATOR_ENABLED/);
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  assert.match(frost, /data\.presentation\?\.siteEnabled === true \? \['site'\] : \[\]/);
+  assert.match(frost, /sitePresentationIntent\(event\.detail\?\.text\)/);
+  assert.match(frost, /presentSite\('site_status_request'\)/);
+  assert.match(frost, /siteCoordinatorEnabled = data\.presentation\?\.siteEnabled === true/);
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);

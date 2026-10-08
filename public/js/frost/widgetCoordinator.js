@@ -19,6 +19,7 @@
   const CURATOR_GALAXY_FLAG_ENV = 'FROST_CURATOR_GALAXY_COORDINATOR_ENABLED';
   const INFRASTRUCTURE_FLAG_ENV = 'FROST_INFRASTRUCTURE_COORDINATOR_ENABLED';
   const SERVICE_FLAG_ENV = 'FROST_SERVICE_COORDINATOR_ENABLED';
+  const SITE_FLAG_ENV = 'FROST_SITE_COORDINATOR_ENABLED';
   const DEFAULT_SHADOW_ENABLED = false;
   const DEFAULT_CLOCK_ENABLED = false;
   const DEFAULT_WEATHER_ENABLED = false;
@@ -31,6 +32,7 @@
   const DEFAULT_CURATOR_GALAXY_ENABLED = false;
   const DEFAULT_INFRASTRUCTURE_ENABLED = false;
   const DEFAULT_SERVICE_ENABLED = false;
+  const DEFAULT_SITE_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
     'behavior', 'reason', 'source', 'ttlMs',
@@ -148,6 +150,14 @@
       if (parsed !== undefined) return parsed;
     }
     return DEFAULT_SERVICE_ENABLED;
+  }
+
+  function resolveSiteEnabled(...candidates) {
+    for (const candidate of candidates) {
+      const parsed = parseFlag(candidate);
+      if (parsed !== undefined) return parsed;
+    }
+    return DEFAULT_SITE_ENABLED;
   }
 
   function failure(code, message) {
@@ -321,6 +331,7 @@
     CURATOR_GALAXY_FLAG_ENV,
     INFRASTRUCTURE_FLAG_ENV,
     SERVICE_FLAG_ENV,
+    SITE_FLAG_ENV,
     DEFAULT_SHADOW_ENABLED,
     DEFAULT_CLOCK_ENABLED,
     DEFAULT_WEATHER_ENABLED,
@@ -333,6 +344,7 @@
     DEFAULT_CURATOR_GALAXY_ENABLED,
     DEFAULT_INFRASTRUCTURE_ENABLED,
     DEFAULT_SERVICE_ENABLED,
+    DEFAULT_SITE_ENABLED,
     ALLOWED_BEHAVIORS,
     parseFlag,
     resolveShadowEnabled,
@@ -347,6 +359,7 @@
     resolveCuratorGalaxyEnabled,
     resolveInfrastructureEnabled,
     resolveServiceEnabled,
+    resolveSiteEnabled,
     validateWidgetPresentation,
     createWidgetCoordinator,
   });

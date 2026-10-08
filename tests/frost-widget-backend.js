@@ -26,6 +26,7 @@ const {
   CURATOR_GALAXY_FLAG_ENV,
   INFRASTRUCTURE_FLAG_ENV,
   SERVICE_FLAG_ENV,
+  SITE_FLAG_ENV,
   DEFAULT_SHADOW_ENABLED,
   DEFAULT_CLOCK_ENABLED,
   DEFAULT_WEATHER_ENABLED,
@@ -38,6 +39,7 @@ const {
   DEFAULT_CURATOR_GALAXY_ENABLED,
   DEFAULT_INFRASTRUCTURE_ENABLED,
   DEFAULT_SERVICE_ENABLED,
+  DEFAULT_SITE_ENABLED,
   resolveShadowEnabled,
   resolveClockEnabled,
   resolveWeatherEnabled,
@@ -50,6 +52,7 @@ const {
   resolveCuratorGalaxyEnabled,
   resolveInfrastructureEnabled,
   resolveServiceEnabled,
+  resolveSiteEnabled,
   validateWidgetPresentation,
   createWidgetCoordinator,
 } = require('../public/js/frost/widgetCoordinator');
@@ -213,6 +216,14 @@ check('Agent Services coordinator activation is an independent default-off serve
   assert.strictEqual(resolveServiceEnabled('true'), true);
   assert.strictEqual(resolveServiceEnabled('false', 'true'), false);
   assert.match(server, /serviceEnabled:\s*resolveServiceCoordinatorEnabled\(\s*process\.env\.FROST_SERVICE_COORDINATOR_ENABLED/);
+});
+check('Site Status coordinator activation is an independent default-off server flag', () => {
+  assert.strictEqual(SITE_FLAG_ENV, 'FROST_SITE_COORDINATOR_ENABLED');
+  assert.strictEqual(DEFAULT_SITE_ENABLED, false);
+  assert.strictEqual(resolveSiteEnabled(undefined), false);
+  assert.strictEqual(resolveSiteEnabled('true'), true);
+  assert.strictEqual(resolveSiteEnabled('false', 'true'), false);
+  assert.match(server, /siteEnabled:\s*resolveSiteCoordinatorEnabled\(\s*process\.env\.FROST_SITE_COORDINATOR_ENABLED/);
 });
 
 check('presentation validation accepts only registered enabled authorized widgets', () => {

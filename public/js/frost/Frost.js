@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=5';
-import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=18';
-import './widgetCoordinator.js?v=12';
+import { agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, requestFlowPresentationIntent, routingFlowPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=19';
+import './widgetCoordinator.js?v=13';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
 import { VoiceController } from './VoiceController.js?v=67';
@@ -1716,6 +1716,7 @@ async function setupVoice() {
     let curatorGalaxyCoordinatorEnabled = false;
     let infrastructureCoordinatorEnabled = false;
     let serviceCoordinatorEnabled = false;
+    let siteCoordinatorEnabled = false;
     const presentationCoordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator();
     const presentationRequestId = () => {
       if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1737,7 +1738,8 @@ async function setupVoice() {
           && (!agentTasksCoordinatorEnabled || widgetId !== 'agent-tasks')
           && (!curatorGalaxyCoordinatorEnabled || widgetId !== 'curator-galaxy')
           && (!infrastructureCoordinatorEnabled || widgetId !== 'infrastructure')
-          && (!serviceCoordinatorEnabled || widgetId !== 'service'));
+          && (!serviceCoordinatorEnabled || widgetId !== 'service')
+          && (!siteCoordinatorEnabled || widgetId !== 'site'));
       for (const widgetId of ids) {
         presentationCoordinator.present({
           type: 'widget.present',
@@ -2242,6 +2244,18 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    function presentSite(reason) {
+      return presentationCoordinator.present({
+        type: 'widget.present',
+        version: 1,
+        requestId: presentationRequestId(),
+        widgetId: 'site',
+        behavior: ['open', 'expand', 'focus', 'highlight'],
+        reason,
+        source: 'local-intent',
+        ttlMs: 4000,
+      });
+    }
     function revealContextWidgets(ids) {
       const revealed = [];
       for (const id of ids) {
@@ -2460,6 +2474,24 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
+      if (siteCoordinatorEnabled
+          && ['open', 'expand'].includes(command.action)
+          && command.ids.includes('site')) {
+        const remainingIds = command.ids.filter(id => id !== 'site');
+        if (sitePresentationIntent(text)) {
+          const result = presentSite('explicit_site_status_request');
+          if (!remainingIds.length) {
+            if (result.ok) return { handled: true, message: 'Opened Site Status.' };
+            const message = result.error?.code === 'disabled_widget'
+              ? 'Site Status is disabled by the site configuration.'
+              : 'Site Status is unavailable.';
+            return { handled: true, message };
+          }
+        } else if (!remainingIds.length) {
+          return null;
+        }
+        command.ids = remainingIds;
+      }
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -2549,6 +2581,9 @@ async function setupVoice() {
       const serviceIntent = serviceCoordinatorEnabled
         && servicePresentationIntent(event.detail?.text);
       if (serviceIntent) presentService('service_status_request');
+      const siteIntent = siteCoordinatorEnabled
+        && sitePresentationIntent(event.detail?.text);
+      if (siteIntent) presentSite('site_status_request');
       shadowPresentation(event.detail?.text);
       const revealed = revealContextWidgets(
         contextualWidgetIds(event.detail?.text)
@@ -2562,7 +2597,8 @@ async function setupVoice() {
             && (!agentTasksCoordinatorEnabled || id !== 'agent-tasks')
             && (!curatorGalaxyCoordinatorEnabled || id !== 'curator-galaxy')
             && (!infrastructureCoordinatorEnabled || id !== 'infrastructure')
-            && (!serviceCoordinatorEnabled || id !== 'service'))
+            && (!serviceCoordinatorEnabled || id !== 'service')
+            && (!siteCoordinatorEnabled || id !== 'site'))
       );
       if (!revealed.length) return;
       persistWidgetLayout();
@@ -2896,6 +2932,7 @@ async function setupVoice() {
             ...(data.presentation?.curatorGalaxyEnabled === true ? ['curator-galaxy'] : []),
             ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
             ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
+            ...(data.presentation?.siteEnabled === true ? ['site'] : []),
           ]),
           presenter: presentWidgetAction,
           policy: {
@@ -2915,6 +2952,7 @@ async function setupVoice() {
         curatorGalaxyCoordinatorEnabled = data.presentation?.curatorGalaxyEnabled === true;
         infrastructureCoordinatorEnabled = data.presentation?.infrastructureEnabled === true;
         serviceCoordinatorEnabled = data.presentation?.serviceEnabled === true;
+        siteCoordinatorEnabled = data.presentation?.siteEnabled === true;
         catalogLoaded = true;
         catalogError = '';
         for (const item of catalog) {
