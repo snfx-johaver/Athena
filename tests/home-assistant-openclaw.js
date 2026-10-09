@@ -323,6 +323,21 @@ check('classifier streams must be valid and complete before no-route is accepted
     sawFinishReason: true,
     malformed: false,
   }).decision.capabilityProfiles, ['home-read']);
+  for (const calls of [
+    [{ name: '', arguments: '' }],
+    [{ name: 'unknown', arguments: '{}' }],
+    [
+      { name: 'route_home_assistant', arguments: '{"operation":"read"}' },
+      { name: 'route_home_assistant', arguments: '{"operation":"control"}' },
+    ],
+  ]) {
+    assert.deepStrictEqual(homeAssistantClassificationFromStream({
+      calls,
+      sawDone: true,
+      sawFinishReason: true,
+      malformed: false,
+    }), unavailable);
+  }
 });
 
 check('the authoritative route excludes HA from aggregate MCP while preserving another integration', () => {
@@ -461,6 +476,38 @@ check('observed or verified results without an actual value are rejected', () =>
     parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
     { ok: false, reason: 'invalid_homeassistant_receipt' },
   );
+});
+
+check('successful reads require exact observed evidence for every resolved entity', () => {
+  const receipt = validReceipt({
+    status: 'read_only',
+    intent: { operation: 'read', property: 'state' },
+    progress: [{ stage: 'resolve', status: 'completed' }],
+    results: [{
+      entityId: 'light.office_desk',
+      requested: { property: 'state' },
+      after: { property: 'state', value: 'on' },
+      status: 'observed',
+    }],
+  });
+  assert.strictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`).ok,
+    true,
+  );
+  for (const results of [
+    [],
+    [{ ...receipt.results[0], status: 'verified' }],
+    [{ ...receipt.results[0], requested: { property: 'brightness' } }],
+    [{ ...receipt.results[0], after: { property: 'brightness', value: 50 } }],
+    [{ ...receipt.results[0], entityId: 'light.other' }],
+  ]) {
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(
+        `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify({ ...receipt, results })}`
+      ),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
 });
 
 check('verified receipts reject failed or contradictory per-entity evidence', () => {

@@ -39,6 +39,9 @@ Use this skill for every Home Assistant read or action.
     `resolve`, `capability_check`, `execute`, and `verify`. When a capability
     check refuses an action, mark `execute` and `verify` as `skipped`; do not
     omit them.
-11. When the prompt requests `SNFX_HOME_ASSISTANT_RESULT`, return the concise
+11. Every successful read-only receipt includes exactly one `observed` result
+    for every resolved entity, naming the requested property and its concrete
+    observed value.
+12. When the prompt requests `SNFX_HOME_ASSISTANT_RESULT`, return the concise
    user result first, followed by the exact marker and one JSON object matching
    the schema in the prompt. Output nothing after the JSON object.

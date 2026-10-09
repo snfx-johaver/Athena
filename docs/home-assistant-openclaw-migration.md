@@ -46,6 +46,9 @@ direct-provider tool loop is built.
   must match the requested effect; empty, failed, or contradictory evidence is
   rejected. A top-level verified receipt must contain exactly one verified
   result for every resolved entity.
+- A successful `read_only` receipt must contain exactly one `observed` result
+  for every resolved entity, naming the requested property and a concrete
+  observed value. Read claims without that evidence fail closed.
 - Resolved entity IDs are stored in the authenticated SNFX session and supplied
   to HEARTH for follow-ups such as "turn those off" or "make them red".
 
