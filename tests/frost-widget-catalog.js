@@ -115,6 +115,13 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(frost, /removeWidget\(panel\)/);
   assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
+  assert.match(frost, /if \(command\.all\)/);
+  assert.match(frost, /for \(const \[id, panel\] of widgetRegistry\.entries\(\)\)/);
+  assert.match(frost, /command\.action === 'minimize' && !widgetConnected\(panel\)/);
+  assert.match(frost, /cancelWidgetPresentation\(id\)/);
+  assert.match(frost, /removeWidget\(panel, false\)/);
+  assert.match(frost, /Closed all widgets\./);
+  assert.match(frost, /Minimized all open widgets\./);
   assert.match(frost, /is disabled by the site configuration/);
   assert.match(frost, /if \(!affected\.length\) \{[\s\S]*?handled: true/);
   assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
@@ -140,20 +147,22 @@ check('the presentation coordinator shadows the compatibility path without DOM a
   assert.doesNotMatch(widgetCoordinator, /querySelector|classList|scrollIntoView|innerHTML|outerHTML/);
 });
 
-check('Clock presentation peeks without saving and only catalogue Add makes removal permanent', () => {
-  assert.match(frost, /function placeWidget\(panel, requestedRail, temporary = false\)/);
-  assert.match(frost, /savedWidgetLayout\[id\]\?\.removed === true && !temporary/);
-  assert.match(frost, /panel\.dataset\.contextPeek = peeking \? 'true' : 'false'/);
-  assert.match(frost, /const attached = widgetConnected\(panel\) && panel\.dataset\.contextPeek !== 'true'/);
-  assert.match(frost, /const contextPeek = panel && panel\.dataset\.contextPeek === 'true'/);
-  assert.match(frost, /if \(presentation\) clearTimeout\(presentation\.timer\)/);
+check('widget presentation stays open while explicit commands remain reversible', () => {
+  assert.match(frost, /function placeWidget\(panel, requestedRail\)/);
+  assert.match(frost, /savedWidgetLayout\[id\]\?\.removed === true\) return/);
+  assert.match(frost, /savedWidgetLayout\[action\.widgetId\][^]*?removed:\s*false/);
+  assert.match(frost, /placeWidget\(panel, savedWidgetLayout\[action\.widgetId\]\?\.rail \|\| panel\.dataset\.defaultRail\)/);
+  assert.match(frost, /persistWidgetLayout\(\)/);
+  assert.match(frost, /function cancelWidgetPresentation\(id\)/);
+  assert.match(frost, /clearTimeout\(state\.timer\)/);
   assert.match(frost, /activePresentations\.delete\(id\)/);
-  assert.match(frost, /if \(contextPeek\) setContextPeekControls\(panel, false\);\s*placeWidget\(panel\)/);
-  assert.match(frost, /layoutSnapshot: JSON\.stringify\(savedWidgetLayout\[action\.widgetId\] \|\| \{\}\)/);
-  assert.match(frost, /layoutUnchanged && !state\.wasConnected/);
-  assert.match(frost, /const presentation = activePresentations\.get\(id\)/);
-  assert.match(frost, /presentation \? presentation\.wasMinimized/);
-  assert.match(frost, /filter\(panel => panel\.dataset\.contextPeek !== 'true'\)/);
+  const presenter = frost.slice(
+    frost.indexOf('function presentWidgetAction(action)'),
+    frost.indexOf('function presentClock(reason)')
+  );
+  assert.doesNotMatch(presenter, /panel\.remove\(\)|state\.wasMinimized|state\.wasConnected|layoutSnapshot/);
+  assert.match(frost, /cancelWidgetPresentation\(id\)[^]*?removeWidget\(panel, false\)/);
+  assert.match(frost, /cancelWidgetPresentation\(id\)[^]*?setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
 });
 
 check('every catalogue widget has an executable natural-language context', () => {
@@ -330,8 +339,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=167/);
-  assert.match(frost, /widgetContext\.js\?v=24/);
+  assert.match(index, /Frost\.js\?v=168/);
+  assert.match(frost, /widgetContext\.js\?v=25/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=74/);
   assert.match(index, /app\.js\?v=146/);
