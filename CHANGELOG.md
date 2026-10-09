@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.12](https://github.com/snfx-johaver/snfx-online/compare/v5.32.11...v5.32.12) (2026-10-09)
+
+
+### Fixed
+
+* **widgets:** minimize disconnected entries ([#273](https://github.com/snfx-johaver/snfx-online/issues/273)) ([584ce49](https://github.com/snfx-johaver/snfx-online/commit/584ce493f92ceaa9034642f93f0dc62656f3c4bd))
+
 ## [5.32.11](https://github.com/snfx-johaver/snfx-online/compare/v5.32.10...v5.32.11) (2026-10-09)
 
 
