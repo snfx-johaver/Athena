@@ -1208,6 +1208,7 @@ snfx-online/
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
+    homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     hermesAgent.js            Authenticated Hermes health and model probe
     postOrder.js              Blog post read order & move-one-step arithmetic

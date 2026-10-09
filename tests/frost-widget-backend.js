@@ -657,6 +657,39 @@ check('browser routes are separate from chat and preserve request-scoped provide
     assert.strictEqual(result.infrastructure.synology.diskPercent, 56.8);
     assert.ok(result.infrastructure.synology.uptimeSeconds >= 3500);
   });
+  const bearerCalls = [];
+  const directResult = await homeAssistant({
+    ...homeOptions,
+    homeUrl: 'https://home.example.com/direct-token-test',
+    mcpToken: 'fixture-token',
+    listTools: async (servers, callOptions) => {
+      bearerCalls.push({ operation: 'listTools', servers, callOptions });
+      return {
+        ok: true,
+        routes: Object.fromEntries(names.map((name) => [name, servers[0]])),
+      };
+    },
+    callTool: async (route, name, args, callOptions) => {
+      bearerCalls.push({ operation: 'callTool', route, name, callOptions });
+      const key = name + (args.domain ? ':' + args.domain : args.query ? ':' + args.query : '');
+      return { ok: true, text: responses[key] || responses[name] || '{}' };
+    },
+  });
+  check('direct Home Assistant enrichment forwards bounded bearer options and extracts Synology uptime', () => {
+    assert.strictEqual(directResult.infrastructure.synology.cpuPercent, 12);
+    assert.strictEqual(directResult.infrastructure.synology.memoryPercent, 34);
+    assert.strictEqual(directResult.infrastructure.synology.diskPercent, 56.8);
+    assert.ok(directResult.infrastructure.synology.uptimeSeconds >= 3500);
+    assert.ok(bearerCalls.some(call => call.operation === 'listTools'));
+    assert.ok(bearerCalls.some(call => call.operation === 'callTool'));
+    for (const call of bearerCalls) {
+      assert.deepStrictEqual(call.callOptions, {
+        timeoutMs: 4000,
+        bearerToken: 'fixture-token',
+      });
+    }
+    assert.doesNotMatch(JSON.stringify(directResult), /fixture-token/);
+  });
   delete result.infrastructure;
   const cached = await homeAssistant(homeOptions);
   check('mutating one response cannot erase the cached NAS metrics', () => {
