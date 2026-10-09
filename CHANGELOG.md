@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.14](https://github.com/snfx-johaver/snfx-online/compare/v5.32.13...v5.32.14) (2026-10-09)
+
+
+### Fixed
+
+* **kometa:** fail runner jobs on authoritative log errors ([#261](https://github.com/snfx-johaver/snfx-online/issues/261)) ([55b2ab2](https://github.com/snfx-johaver/snfx-online/commit/55b2ab2d3a2499ab5a49afd89f38584080080d2d))
+
 ## [5.32.13](https://github.com/snfx-johaver/snfx-online/compare/v5.32.12...v5.32.13) (2026-10-09)
 
 ## [5.32.12](https://github.com/snfx-johaver/snfx-online/compare/v5.32.11...v5.32.12) (2026-10-09)
