@@ -709,7 +709,7 @@ check('server routes HA before board and site context are loaded', () => {
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(
     server,
-    /async function classifyHomeAssistantTurn[^]*?try \{[^]*?await mcpUpstreamRequest[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
+    /async function classifyHomeAssistantTurn[^]*?let sawDone = false;[^]*?let sawFinishReason = false;[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
   );
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
