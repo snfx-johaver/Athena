@@ -73,14 +73,19 @@ ok(/choose the mutation tool rather than a prerequisite search tool/.test(source
 ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
   'area requests are classified for one bulk MCP mutation');
 ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source)
-    && /const homeAssistantDecision = await classifyHomeAssistantTurn\(/.test(routeSource),
+    && /const homeAssistantClassification = await classifyHomeAssistantTurn\(/.test(routeSource),
   'Home Assistant classification uses a non-executing synthetic route tool');
-ok(/classifyHomeAssistantTurn\([^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
+ok(/classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification\.decision;[^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
   'Home Assistant routing is decided before the aggregate MCP catalogue is required');
+ok(/homeAssistantClassifierProvider\(provider\)/.test(source)
+    && /classifierProvider !== provider[^]*?resolveRequestChatModel\(\s*classifierProvider,\s*''/.test(source),
+  'unsupported answer providers use the deterministic local-only classifier fallback');
+ok(/if \(!homeAssistantClassification\.ok\)[^]*?status\(503\)[^]*?Home Assistant routing classifier is unavailable/.test(routeSource),
+  'an unavailable HA classifier fails explicitly instead of falling through to agent routing');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/const homeAssistantDecision = hasHomeAssistantProfile\(requestedProfiles\)[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
+ok(/const homeAssistantClassification = hasHomeAssistantProfile\(requestedProfiles\)[^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
   'only server-classified Home Assistant turns are executed by OpenClaw HEARTH');
 ok(!/allowHomeAssistant/.test(chatRoute)

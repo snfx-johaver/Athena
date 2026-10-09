@@ -11,6 +11,7 @@ const {
   HOME_ASSISTANT_ROUTE_TOOL,
   hasHomeAssistantProfile,
   homeAssistantContext,
+  homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
   homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
@@ -81,6 +82,23 @@ check('the dedicated HEARTH route is selected only by HA profiles', () => {
   assert.strictEqual(hasHomeAssistantProfile(['conversation-basic']), false);
   assert.strictEqual(hasHomeAssistantProfile(['home-read']), true);
   assert.strictEqual(hasHomeAssistantProfile(['home-control']), true);
+});
+
+check('every accepted chat provider has a deterministic HA classifier provider', () => {
+  assert.deepStrictEqual({
+    local: homeAssistantClassifierProvider('local'),
+    openai: homeAssistantClassifierProvider('openai'),
+    anthropic: homeAssistantClassifierProvider('anthropic'),
+    hermes: homeAssistantClassifierProvider('hermes'),
+    openclaw: homeAssistantClassifierProvider('openclaw'),
+  }, {
+    local: 'local',
+    openai: 'openai',
+    anthropic: 'local',
+    hermes: 'hermes',
+    openclaw: 'local',
+  });
+  assert.strictEqual(homeAssistantClassifierProvider('unknown'), '');
 });
 
 check('route decisions grant reads narrowly and require the control profile for every write', () => {
@@ -516,11 +534,12 @@ check('server routes HA before board and site context are loaded', () => {
   const profileRoute = server.indexOf('if (homeAssistantDecision)');
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
-  assert.match(server, /const homeAssistantDecision = await classifyHomeAssistantTurn\(/);
+  assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
+  assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
   assert.doesNotMatch(server, /allowHomeAssistant/);
-  assert.match(server, /return homeAssistantRouteDecision\(args\)/);
+  assert.match(server, /decision:\s*homeAssistantRouteDecision\(args\)/);
   assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);

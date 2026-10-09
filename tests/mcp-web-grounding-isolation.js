@@ -87,7 +87,7 @@ check('chat classifies HA before web search while aggregate private tools still 
 
 check('private execution paths require the server boundary', () => {
   assert.match(server,
-    /const homeAssistantDecision = hasHomeAssistantProfile\(requestedProfiles\)/);
+    /const homeAssistantClassification = hasHomeAssistantProfile\(requestedProfiles\)/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /res\.setHeader\('X-SNFX-MCP-Boundary', 'private'\)/);
   assert.match(server, /if \(mcpBoundary\.privateMcpAllowed && mcpRequested\)/);
@@ -96,7 +96,10 @@ check('private execution paths require the server boundary', () => {
 
 check('HA classification precedes the public-boundary fallback on the route endpoint', () => {
   const routeStart = server.indexOf("app.post('/api/ai/route'");
-  const classifier = server.indexOf('const homeAssistantDecision = await classifyHomeAssistantTurn(', routeStart);
+  const classifier = server.indexOf(
+    'const homeAssistantClassification = await classifyHomeAssistantTurn(',
+    routeStart,
+  );
   const publicFallback = server.indexOf('if (!mcpBoundary.privateMcpAllowed)', classifier);
   assert.ok(routeStart > 0 && classifier > routeStart && publicFallback > classifier);
 });

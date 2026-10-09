@@ -20,12 +20,17 @@ direct-provider tool loop is built.
 
 - SNFX classifies Home Assistant turns with a non-executing synthetic route
   tool. The classifier has no fixed device-domain list.
+- The classifier uses the selected provider when it supports synthetic tool
+  calls (`local`, `openai`, or `hermes`). `anthropic` and `openclaw` use the
+  local classifier only; this never changes the provider selected to answer
+  the turn. An unavailable classifier fails routing explicitly.
 - The authoritative HEARTH route has no runtime cutover selector. Route
   classification and execution have one server-owned path, so a stale browser
   config or environment flag cannot silently restore the removed aggregate-hub
   owner.
-- `home-read` and `home-control` profiles are intercepted before Frost board
-  context, site RAG, or web-search context is loaded.
+- A fresh server-classified HA decision, not merely the presence of
+  `home-read` or `home-control`, is intercepted before Frost board context,
+  site RAG, or web-search context is loaded.
 - Operational turns are pinned to the OpenClaw `hearth` agent.
 - HEARTH resolves current areas, devices, entities, aliases, state, and
   capabilities through its native Home Assistant MCP connection.

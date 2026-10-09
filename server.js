@@ -117,6 +117,7 @@ const {
   HOME_ASSISTANT_ROUTE_TOOL,
   hasHomeAssistantProfile,
   homeAssistantContext,
+  homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
   homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
@@ -6519,7 +6520,24 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
 }
 
 async function classifyHomeAssistantTurn(provider, model, text, int, context, signal) {
-  const upstream = await mcpUpstreamRequest(provider, {
+  const classifierProvider = homeAssistantClassifierProvider(provider);
+  if (!classifierProvider) {
+    return { ok: false, reason: 'homeassistant_classifier_unavailable' };
+  }
+  let classifierModel = model;
+  if (classifierProvider !== provider) {
+    const selection = await resolveRequestChatModel(
+      classifierProvider,
+      '',
+      int,
+      signal,
+    );
+    if (!selection.ok) {
+      return { ok: false, reason: 'homeassistant_classifier_unavailable' };
+    }
+    classifierModel = selection.model;
+  }
+  const upstream = await mcpUpstreamRequest(classifierProvider, {
     messages: [
       {
         role: 'system',
@@ -6528,11 +6546,13 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
       { role: 'user', content: text },
     ],
     tools: [HOME_ASSISTANT_ROUTE_TOOL],
-    model,
+    model: classifierModel,
     int,
     signal,
   });
-  if (!upstream.ok || !upstream.chunks) return null;
+  if (!upstream.ok || !upstream.chunks) {
+    return { ok: false, reason: 'homeassistant_classifier_unavailable' };
+  }
 
   const reader = createSseLineReader();
   const calls = createToolCallAccumulator();
@@ -6553,14 +6573,14 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
   for (const payload of reader.flush()) ingest(payload);
 
   const selected = calls.calls().find(call => call.name === 'route_home_assistant');
-  if (!selected) return null;
+  if (!selected) return { ok: true, decision: null };
   let args = {};
   try {
     args = selected.arguments ? JSON.parse(selected.arguments) : {};
   } catch {
-    return null;
+    return { ok: true, decision: null };
   }
-  return homeAssistantRouteDecision(args);
+  return { ok: true, decision: homeAssistantRouteDecision(args) };
 }
 
 app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
@@ -6595,7 +6615,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     if (!selection.ok) return sendChatModelSelectionError(res, selection);
     const model = selection.model;
     setChatModelSelectionHeaders(res, selection);
-    const homeAssistantDecision = await classifyHomeAssistantTurn(
+    const homeAssistantClassification = await classifyHomeAssistantTurn(
       provider,
       model,
       text,
@@ -6603,6 +6623,13 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       homeAssistantContext(req.session),
       abort.signal,
     );
+    if (!homeAssistantClassification.ok) {
+      return res.status(503).json({
+        error: 'Home Assistant routing classifier is unavailable',
+        reason: homeAssistantClassification.reason,
+      });
+    }
+    const homeAssistantDecision = homeAssistantClassification.decision;
     if (homeAssistantDecision) return res.json(homeAssistantDecision);
     if (!mcpBoundary.privateMcpAllowed) {
       return res.json({
@@ -6812,7 +6839,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  const homeAssistantDecision = hasHomeAssistantProfile(requestedProfiles)
+  const homeAssistantClassification = hasHomeAssistantProfile(requestedProfiles)
       && latestUserText.trim()
     ? await classifyHomeAssistantTurn(
       provider,
@@ -6821,6 +6848,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       providerIntegrations,
       homeAssistantContext(req.session),
     )
+    : null;
+  if (homeAssistantClassification && !homeAssistantClassification.ok) {
+    return res.status(503).json({
+      error: 'Home Assistant routing classifier is unavailable',
+      reason: homeAssistantClassification.reason,
+    });
+  }
+  const homeAssistantDecision = homeAssistantClassification
+    ? homeAssistantClassification.decision
     : null;
   if (homeAssistantDecision) {
     const settings = readJSON('settings.json');
