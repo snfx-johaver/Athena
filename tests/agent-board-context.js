@@ -7,6 +7,7 @@ const {
   buildAgentBoardContext,
   buildAgentTaskContext,
   detectAgentBoardRequest,
+  executiveBoardText,
   selectBoards,
 } = require('../lib/agentBoardContext');
 
@@ -92,6 +93,45 @@ check('all-agent overviews stay bounded to the newest board per agent', () => {
     'KEEPER Memory',
     'NEXUS Commitments',
   ]);
+});
+
+check('structured executive context replaces operational Markdown narration', () => {
+  const text = executiveBoardText({
+    executive: {
+      schema_version: 1,
+      headline: '1 approval needs owner input',
+      as_of: '2026-10-09T12:00:00.000Z',
+      items: [{
+        id: 'approval-1',
+        type: 'approval',
+        title: 'Approve the renewal',
+        status: 'open',
+        owner: 'Joris',
+        due_date: '2026-10-11',
+        priority: 'high',
+      }],
+      kpis: [],
+    },
+  }, 1200);
+  assert.match(text, /Approve the renewal/);
+  assert.doesNotMatch(text, /Bottom line|Today summary|acting agent/i);
+
+  const context = buildAgentBoardContext([{
+    id: 4,
+    slug: 'nexus-structured',
+    agent_key: 'nexus',
+    title: 'Structured board',
+    body_md: '## Bottom line\nActing agent: NEXUS. Audit loop details.',
+    updated_at: '2026-10-09T12:00:00.000Z',
+    metadata: {
+      executive: JSON.parse(text),
+      action_runtime: 'scout',
+      trust_domain: 'work',
+    },
+  }], detectAgentBoardRequest('What is the Nexus board status?'));
+  assert.match(context.message.content, /executive:/);
+  assert.match(context.message.content, /Approve the renewal/);
+  assert.doesNotMatch(context.message.content, /Audit loop details/);
 });
 
 check('agent context stays compact enough for the direct local model', () => {

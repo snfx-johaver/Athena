@@ -17,6 +17,15 @@ const DEFAULT_CAPABILITIES = [
   "message.send",
   "task.update",
 ];
+const OPERATION_SCHEMAS = Object.freeze({
+  "infrastructure.inspect": Object.freeze({ capability: "investigation.run", payload: ["scope"] }),
+  "media.search": Object.freeze({ capability: "media.read", payload: ["scope"] }),
+  "channels.inspect": Object.freeze({ capability: "investigation.run", payload: ["scope"] }),
+  "memory.search": Object.freeze({ capability: "memory.read", payload: ["scope"] }),
+  "market.quote": Object.freeze({ capability: "market.read", payload: ["symbol"] }),
+  "wellbeing.inspect": Object.freeze({ capability: "health.read", payload: ["scope"] }),
+  "relationship.research": Object.freeze({ capability: "investigation.run", payload: ["scope"] }),
+});
 
 function safeWorkerId(value) {
   const worker = String(value || "").trim();
@@ -32,11 +41,27 @@ function safeAction(value) {
   const authorizationMode = String(value.authorization_mode || "");
   if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
   if (!/^[a-z0-9_-]{1,40}$/.test(agentKey)) return null;
-  if (!["done", "dismiss", "snooze", "send", "do_now"].includes(actionType)) return null;
+  if (!["done", "dismiss", "snooze", "reopen", "send", "do_now"].includes(actionType)) return null;
   if (!/^[a-z][a-z0-9_.-]{1,79}$/.test(capability)) return null;
   if (!["feedback", "prepare", "execute"].includes(authorizationMode)) return null;
   if (!value.action_payload || typeof value.action_payload !== "object") return null;
   return { ...value, id, agent_key: agentKey, action_type: actionType, capability, authorization_mode: authorizationMode };
+}
+
+function strictAgentOperation(action) {
+  const target = action.action_payload?.target || {};
+  const payload = action.action_payload?.payload || {};
+  if (target.type !== "agent-operation"
+      || Object.keys(target).some(key => !["type", "operation"].includes(key))) return null;
+  const operation = String(target.operation || "");
+  const schema = OPERATION_SCHEMAS[operation];
+  if (!schema || schema.capability !== action.capability
+      || Object.keys(payload).some(key => !schema.payload.includes(key))) return null;
+  if (operation === "market.quote") {
+    return /^[A-Z][A-Z0-9.-]{0,9}$/.test(String(payload.symbol || "")) ? operation : null;
+  }
+  return typeof payload.scope === "string"
+    && /^[a-z0-9][a-z0-9._:-]{0,119}$/.test(payload.scope) ? operation : null;
 }
 
 function executionPermission(action) {
@@ -291,7 +316,7 @@ export function createActionConsumer({
     let result;
     if (!allowedAgents.has(action.agent_key)) {
       result = { status: "blocked", summary: `Agent ${action.agent_key} is not allowed by this plugin.` };
-    } else if (["done", "dismiss", "snooze"].includes(action.action_type)) {
+    } else if (["done", "dismiss", "snooze", "reopen"].includes(action.action_type)) {
       result = {
         status: "completed",
         summary: `${action.action_type} feedback stored for ${action.item_id}.`,
@@ -306,7 +331,7 @@ export function createActionConsumer({
       result = { status: "blocked", summary: "Immediate execution was not explicitly authorized." };
     } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
-    } else if (action.capability !== "message.send") {
+    } else if (action.capability !== "message.send" && !strictAgentOperation(action)) {
       result = {
         status: "blocked",
         summary: `Capability ${action.capability} has no strict OpenClaw board-action schema.`,
@@ -386,4 +411,5 @@ export const testing = {
   parseAgentResult,
   safeAction,
   safeWorkerId,
+  strictAgentOperation,
 };

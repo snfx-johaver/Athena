@@ -161,7 +161,7 @@ check('catalogue adds only bounded OpenClaw actions for measured board capabilit
   }), []);
 });
 
-check('catalogue actions fail closed until their operation has a strict schema', () => {
+check('catalogue read actions execute only through their strict operation schema', () => {
   const actionItem = catalogActionItems({
     slug: 'pulse-mandate',
     metadata: { action_runtime: 'openclaw' },
@@ -358,7 +358,9 @@ check('catalogue actions fail closed until their operation has a strict schema',
     assert.strictEqual(JSON.parse(onAfterRollback.text).replayed, true);
     assert.strictEqual(state.createCalls, 1);
   });
-  assert.match(prepared.error, /no strict board-action schema/);
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.authorizationMode, 'execute');
+  assert.strictEqual(prepared.action.actionPayload.target.operation, 'wellbeing.inspect');
 });
 
 check('an action cannot substitute another operation that shares its broad capability', () => {
@@ -583,26 +585,27 @@ check('runtime acknowledgement requires an attributed receipt', () => {
 
 check('LinkedIn completion atomically creates only a scheduler draft', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /action\.capability === 'linkedin\.scheduler\.draft'/);
+  assert.match(storeSource,
+    /action\.action_type === 'send'[\s\S]*action\.capability === 'linkedin\.scheduler\.draft'/);
   assert.match(storeSource, /ARRAY\['linkedin'\]::text\[\],'draft',NULL/);
   assert.doesNotMatch(storeSource, /schedulePost|publish-now|ARRAY\['linkedin'\]::text\[\],'scheduled'/);
 });
 
 check('acknowledgement blocks when the published board checksum changed', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /current_board_checksum !== action\.board_checksum/);
+  assert.match(storeSource, /!feedbackAction && action\.current_board_checksum !== action\.board_checksum/);
   assert.match(storeSource, /Board changed after authorization; request a new action/);
 });
 
 check('lost acknowledgement responses replay the terminal receipt without a live lease', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked'\)/);
+  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked', 'needs_approval'\)/);
   assert.match(storeSource,
-    /if \(\['completed', 'failed', 'blocked'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
+    /if \(\['completed', 'failed', 'blocked', 'needs_approval'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
 });
 
-check('UI exposes five separate decisions and a per-item comment', () => {
-  for (const type of ['done', 'dismiss', 'snooze', 'send', 'do_now']) {
+check('UI exposes lifecycle decisions, safe reopening, and a per-item comment', () => {
+  for (const type of ['done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now']) {
     assert.match(clientSource, new RegExp(`data-fcc-action="${type}"`));
   }
   assert.match(clientSource, /data-fcc-action-comment/);

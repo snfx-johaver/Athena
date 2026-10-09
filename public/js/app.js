@@ -788,7 +788,7 @@
   // by this site and comes from /api/frost/boards. Only the board bodies are
   // pushed in from outside. The section is authOnly, so this only ever runs for
   // an authenticated visitor — the endpoint enforces that independently.
-  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'overview', employeeViews: {}, data: null, actions: [] };
+  let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'executive', employeeViews: {}, data: null, actions: [] };
   let frostActionPollTimer = null;
 
   const frostAgentAliases = Object.freeze({
@@ -1263,45 +1263,45 @@
     return metrics;
   }
 
-  function frostExecutiveAction(sections) {
-    const match = (sections || []).find(section =>
-      /^(suggested (next )?(move|actions?)|next action|recommended action)/i.test(section.title));
-    return match ? frostPlainText(match.html, 420) : '';
+  function frostSafeBoardUrl(value) {
+    const input = String(value || '').trim();
+    if (!input || input.length > 1000 || /[\u0000-\u001f\u007f]/.test(input)) return '';
+    if (/^\/(?!\/)[^\s]*$/.test(input)) return input;
+    try {
+      const url = new URL(input, window.location.origin);
+      return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+    } catch (error) {
+      return '';
+    }
+
+    function frostBoardViewUrl(board, view) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('frostTab', frostState.activeTab);
+      url.searchParams.set('frostBoard', board.slug);
+      url.searchParams.set('frostView', view);
+      return url.href;
+    }
   }
 
-  function frostExecutiveView(board, report) {
-    const syn = board.synopsis && !board.synopsis.derived ? frostSynopsis(board, false) : '';
-    const metrics = frostExecutiveMetrics(report.current);
-    const action = frostExecutiveAction(report.sections);
-    const status = board.synopsis && !board.synopsis.derived && FROST_STATUS_WORD[board.synopsis.status]
-      ? board.synopsis.status : '';
-    const metricHtml = metrics.length
-      ? '<div class="fcc-exec-metrics">' + metrics.map(metric =>
-          '<div class="fcc-exec-metric"><span>' + escapeHtml(metric.label) + '</span><strong>' +
-            escapeHtml(metric.value) + '</strong></div>').join('') + '</div>'
-      : '';
-    const actionHtml = action
-      ? '<section class="fcc-exec-action"><span aria-hidden="true">\u2192</span><div>' +
-          '<h4>Recommended Next Move</h4><p>' + escapeHtml(action) + '</p></div></section>'
-      : '';
-    return '<div class="fcc-exec-view">' +
-      (status
-        ? '<div class="fcc-exec-status is-' + status + '">' + frostStatusDot(status, '', true) +
-            escapeHtml(FROST_STATUS_WORD[status]) + '</div>' : '') +
-      (syn ? '<section class="fcc-exec-priorities"><h4>Priority Signals</h4>' + syn + '</section>' : '') +
-      metricHtml + actionHtml +
-      (!syn && !metrics.length && !action
-        ? '<p class="fcc-exec-empty">No executive snapshot was published. Open the current report for source detail.</p>'
-        : '') +
-    '</div>';
+  function frostIsProcessNarration(value) {
+    return /\b(?:bottom line|today(?:'s)? summary|acting agent|supporting agents?|schema|audit (?:loop|mechanics?)|how (?:this|the) (?:board|process) works?|publication held|run cutoff|source identities?|reconciled privately|no business action)\b/i
+      .test(String(value || ''));
   }
 
-  function frostBoardViewTabs(report, activeView) {
-    const tabs = [
-      ['overview', 'Executive View'],
-      ['current', 'Current Report'],
-    ];
-    if (report.history) tabs.push(['history', 'See Previous (' + report.historyCount + ')']);
+  function frostFormatExecutiveDate(value) {
+    if (!value) return '';
+    const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T12:00:00' : value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric',
+    }).format(date);
+  }
+
+  function frostBoardViewTabs(report, activeView, hasActions) {
+    const tabs = [['executive', 'Executive']];
+    if (hasActions) tabs.push(['actions', 'Actions']);
+    tabs.push(['markdown', 'Markdown']);
+    if (report.history) tabs.push(['history', 'History (' + report.historyCount + ')']);
     return '<div class="fcc-board-views" role="tablist" aria-label="Board views">' +
       tabs.map(tab => '<button type="button" role="tab" class="fcc-board-view' +
         (activeView === tab[0] ? ' is-active' : '') + '" aria-selected="' +
@@ -1330,6 +1330,40 @@
     return actions.find(action => action.board_slug === boardSlug && action.item_id === itemId) || null;
   }
 
+  function frostBoardActionDisposition(action) {
+    if (!action) return { state: 'open', label: 'Open' };
+    if (action.item_state && typeof action.item_state === 'object' && action.item_state.state) {
+      const itemState = { ...action.item_state };
+      if (itemState.state === 'snoozed' && itemState.until) {
+        itemState.label = 'Snoozed until ' + frostFormatExecutiveDate(itemState.until);
+      }
+      return itemState;
+    }
+    const pending = action.status === 'queued' || action.status === 'running';
+    if (pending && ['done', 'dismiss', 'snooze', 'reopen'].includes(action.action_type)) {
+      return { state: 'pending', label: action.action_type + ' pending' };
+    }
+    if (action.status === 'completed') {
+      if (action.action_type === 'dismiss') return { state: 'dismissed', label: 'Dismissed' };
+      if (action.action_type === 'done' || ['send', 'do_now'].includes(action.action_type)) {
+        return { state: 'done', label: 'Completed' };
+      }
+      if (action.action_type === 'reopen') return { state: 'open', label: 'Reopened' };
+      if (action.action_type === 'snooze') {
+        const until = new Date(action.feedback && action.feedback.snooze_until ||
+          action.not_before || action.requested_at);
+        if (!Number.isNaN(until.getTime()) && until.getTime() > Date.now()) {
+          return { state: 'snoozed', label: 'Snoozed until ' + frostFormatExecutiveDate(until) };
+        }
+        return { state: 'open', label: 'Snooze ended' };
+      }
+    }
+    if (action.status === 'needs_approval') return { state: 'open', label: 'Approval needed' };
+    if (action.status === 'blocked') return { state: 'open', label: 'Blocked' };
+    if (action.status === 'failed') return { state: 'open', label: 'Failed' };
+    return { state: 'open', label: action.status.replace(/_/g, ' ') };
+  }
+
   function frostBoardActionScope(item) {
     const target = item && item.target && typeof item.target === 'object' ? item.target : {};
     const payload = item && item.payload && typeof item.payload === 'object' ? item.payload : {};
@@ -1341,26 +1375,48 @@
     };
   }
 
+  function frostActionStatusHtml(action) {
+    if (!action) return '<span class="fcc-action-status is-open">Open</span>';
+    const disposition = frostBoardActionDisposition(action);
+    const tone = action.status === 'completed' ? 'green'
+      : action.status === 'failed' ? 'red'
+        : ['blocked', 'needs_approval'].includes(action.status) ? 'amber' : 'neutral';
+    const nextStep = action.status === 'queued' ? 'Waiting for the runtime to claim this request.'
+      : action.status === 'running' ? 'The runtime is executing the frozen request.'
+        : action.status === 'needs_approval' ? 'Review the receipt and approve the exact next step.'
+          : action.status === 'failed' ? 'Fix the reported error, then retry the action.'
+            : action.status === 'blocked' ? 'The runtime refused this scope. Review the error before retrying.'
+              : '';
+    const detail = action.error || action.receipt && action.receipt.summary || nextStep;
+    return '<div class="fcc-action-result" role="status" aria-live="polite">' +
+      '<span class="fcc-action-status is-' + escapeHtml(action.status) + '">' +
+        frostStatusDot(tone, '', true) + escapeHtml(disposition.label) + '</span>' +
+      (detail ? '<p>' + escapeHtml(detail) + '</p>' : '') +
+    '</div>';
+  }
+
   function frostBoardActionControls(board) {
     const items = frostBoardActionItems(board);
-    if (!items.length) return '';
+    if (!items.length) return '<p class="fcc-exec-empty">No open actions.</p>';
     const runtime = frostBoardActionRuntime(board);
-    return '<section class="fcc-actions" aria-label="Action items">' +
-      '<div class="fcc-actions-head"><div><h4>Action items</h4><p>Send exact decisions to ' +
-        escapeHtml(runtime === 'openclaw' ? 'OpenClaw' : 'Scout') + '.</p></div>' +
-        '<span>' + items.length + '</span></div>' +
-      '<div class="fcc-action-list">' + items.map(item => {
-        const current = frostBoardActionStatus(board.slug, item.id);
+    const classified = items.map(item => {
+      const action = frostBoardActionStatus(board.slug, item.id);
+      return { item, action, disposition: frostBoardActionDisposition(action) };
+    });
+    const open = classified.filter(entry => entry.disposition.state === 'open');
+    const history = classified.filter(entry => entry.disposition.state !== 'open');
+    const renderItems = (entries, resolved) => entries.map(entry => {
+        const item = entry.item;
+        const current = entry.action;
         const preview = String(item.suggested_action || item.label);
         const scope = frostBoardActionScope(item);
-        const status = current
-          ? '<span class="fcc-action-status is-' + escapeHtml(current.status) + '">' +
-              frostStatusDot(current.status === 'completed' ? 'green' : current.status === 'failed' ? 'red'
-                : ['blocked', 'needs_approval'].includes(current.status) ? 'amber' : 'neutral', '', true) +
-              escapeHtml(current.status.replace(/_/g, ' ')) + '</span>'
-          : '';
+        const url = frostSafeBoardUrl(item.url);
+        const meta = [item.owner ? 'Owner: ' + item.owner : '',
+          item.due_date ? 'Due: ' + frostFormatExecutiveDate(item.due_date) : '',
+          item.priority ? item.priority + ' priority' : ''].filter(Boolean);
         return '<article class="fcc-action-item" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
           '<div class="fcc-action-copy"><h5>' + escapeHtml(item.label) + '</h5>' +
+            (meta.length ? '<p class="fcc-action-meta">' + escapeHtml(meta.join(' \u00b7 ')) + '</p>' : '') +
             (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
             '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
             (scope.target
@@ -1369,37 +1425,177 @@
             (scope.content
               ? '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
               : '') +
-            '<label class="fcc-action-comment"><span>Your comments</span>' +
+            (url ? '<a class="fcc-action-source" href="' + escapeHtml(url) +
+              '" target="_blank" rel="noopener noreferrer">Open source</a>' : '') +
+            (!resolved ? '<label class="fcc-action-comment"><span>Instructions</span>' +
               '<textarea rows="2" maxlength="2000" data-fcc-action-comment="' +
-                escapeHtml(item.id) + '" placeholder="Add tone, angle, constraints, or wording preferences"></textarea>' +
-            '</label>' +
-            status +
+                escapeHtml(item.id) + '" name="frost-action-comment-' + escapeHtml(item.id) +
+                '" autocomplete="off" placeholder="Add constraints or wording preferences\u2026"></textarea>' +
+            '</label>' : '') +
+            frostActionStatusHtml(current) +
           '</div>' +
           '<div class="fcc-action-buttons" role="group" aria-label="Actions for ' +
             escapeHtml(item.label) + '">' +
-            '<button type="button" data-fcc-action="done">Done</button>' +
-            '<button type="button" data-fcc-action="dismiss">Dismiss</button>' +
-            '<button type="button" data-fcc-action="snooze">Snooze 7d</button>' +
-            '<button type="button" data-fcc-action="send">' +
+            (resolved && entry.disposition.state !== 'pending'
+              ? '<button type="button" data-fcc-action="reopen">Reopen</button>'
+              : resolved ? ''
+                : '<button type="button" data-fcc-action="done">Complete</button>' +
+                '<button type="button" data-fcc-action="dismiss">Dismiss</button>' +
+                '<button type="button" data-fcc-action="snooze">Snooze 7 days</button>' +
+                '<button type="button" data-fcc-action="send">' +
               escapeHtml(item.action_label || ('Send to ' +
                 (runtime === 'openclaw' ? 'OpenClaw' : 'Scout'))) + '</button>' +
-            (item.immediate
-              ? '<button type="button" class="is-primary" data-fcc-action="do_now">Do it now</button>'
-              : '') +
+                (item.immediate
+                  ? '<button type="button" class="is-primary" data-fcc-action="do_now">Execute now</button>'
+                  : '')) +
           '</div>' +
         '</article>';
-      }).join('') + '</div></section>';
+      }).join('');
+    return '<section class="fcc-actions" aria-label="Action items">' +
+      '<div class="fcc-actions-head"><div><h4>Open Actions</h4><p>Exact requests and feedback route to ' +
+        escapeHtml(runtime === 'openclaw' ? 'OpenClaw' : 'Scout') + '.</p></div>' +
+        '<span aria-label="' + open.length + ' open actions">' + open.length + '</span></div>' +
+      (open.length ? '<div class="fcc-action-list">' + renderItems(open, false) + '</div>'
+        : '<p class="fcc-exec-empty">No open actions.</p>') +
+      (history.length
+        ? '<details class="fcc-action-history"><summary>Resolved & pending (' + history.length +
+          ')</summary><div class="fcc-action-list">' + renderItems(history, true) + '</div></details>'
+        : '') +
+    '</section>';
+  }
+
+  function frostExecutiveData(board, report) {
+    const raw = board && board.metadata && board.metadata.executive;
+    const structured = raw && raw.schema_version === 1 ? raw : null;
+    const actionItems = frostBoardActionItems(board);
+    const items = structured && Array.isArray(structured.items) ? structured.items.slice() : [];
+    const bound = new Set(items.map(item => item.action_id).filter(Boolean));
+    actionItems.forEach(item => {
+      if (bound.has(item.id)) return;
+      const disposition = frostBoardActionDisposition(frostBoardActionStatus(board.slug, item.id));
+      if (disposition.state !== 'open') return;
+      items.push({
+        id: 'action:' + item.id,
+        type: 'task',
+        title: item.label,
+        detail: item.detail || '',
+        status: 'open',
+        owner: item.owner || '',
+        due_date: item.due_date || '',
+        priority: item.priority || 'medium',
+        url: item.url || '',
+        action_id: item.id,
+      });
+    });
+    if (!structured && board.synopsis && !board.synopsis.derived) {
+      (board.synopsis.items || []).filter(item => !frostIsProcessNarration(item)).slice(0, 5)
+        .forEach((title, index) => items.push({
+          id: 'legacy:' + index, type: 'issue', title, detail: '', status: 'open',
+          owner: '', due_date: '', priority: 'medium', url: '', action_id: '',
+        }));
+    }
+    return {
+      headline: structured && !frostIsProcessNarration(structured.headline) ? structured.headline : '',
+      items: items.filter(item => !frostIsProcessNarration(item.title) && !frostIsProcessNarration(item.detail)),
+      kpis: structured && Array.isArray(structured.kpis)
+        ? structured.kpis : frostExecutiveMetrics(report.current).map((metric, index) => ({
+          id: 'legacy-kpi:' + index, label: metric.label, value: metric.value,
+          unit: '', status: 'neutral', url: '', measured_at: '',
+        })),
+      source_links: structured && Array.isArray(structured.source_links) ? structured.source_links : [],
+      as_of: structured && structured.as_of || board.published_at || board.updated_at || '',
+      stale_after: structured && structured.stale_after || '',
+    };
+  }
+
+  function frostExecutiveView(board, report) {
+    const executive = frostExecutiveData(board, report);
+    const today = new Date();
+    const stale = executive.stale_after && new Date(executive.stale_after).getTime() < Date.now();
+    const active = executive.items.filter(item => !['done', 'dismissed'].includes(item.status));
+    const counts = {
+      actions: active.filter(item => item.type === 'task').length,
+      overdue: active.filter(item => item.status === 'overdue' ||
+        item.due_date && new Date(item.due_date + 'T23:59:59').getTime() < today.getTime()).length,
+      blockers: active.filter(item => ['blocker', 'issue', 'risk'].includes(item.type) ||
+        item.status === 'blocked').length,
+      decisions: active.filter(item => ['decision', 'approval'].includes(item.type)).length,
+    };
+    const countCards = [
+      ['Open Actions', counts.actions],
+      ['Overdue', counts.overdue],
+      ['Issues & Risks', counts.blockers],
+      ['Decisions', counts.decisions],
+      ['Stale Data', stale ? 1 : 0],
+    ].filter(entry => entry[1] > 0);
+    const countHtml = countCards.length ? '<div class="fcc-exec-counts">' +
+      countCards.map(entry => '<div class="fcc-exec-count"><strong>' +
+        new Intl.NumberFormat().format(entry[1]) + '</strong><span>' + escapeHtml(entry[0]) +
+        '</span></div>').join('') + '</div>' : '';
+    const itemHtml = active.length ? '<section class="fcc-exec-section"><div class="fcc-exec-section-head">' +
+      '<h4>Needs Attention</h4><span>' + active.length + '</span></div><div class="fcc-exec-items">' +
+      active.sort((a, b) => ['critical', 'high', 'medium', 'low'].indexOf(a.priority) -
+        ['critical', 'high', 'medium', 'low'].indexOf(b.priority)).map(item => {
+          const url = frostSafeBoardUrl(item.url);
+          const due = frostFormatExecutiveDate(item.due_date);
+          return '<article class="fcc-exec-item is-' + escapeHtml(item.priority || 'medium') + '">' +
+            '<div class="fcc-exec-item-main"><span class="fcc-exec-kind">' +
+              escapeHtml(item.type) + '</span><h5>' + escapeHtml(item.title) + '</h5>' +
+              (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') + '</div>' +
+            '<dl class="fcc-exec-meta">' +
+              (item.owner ? '<div><dt>Owner</dt><dd>' + escapeHtml(item.owner) + '</dd></div>' : '') +
+              (due ? '<div><dt>Due</dt><dd>' + escapeHtml(due) + '</dd></div>' : '') +
+              '<div><dt>Priority</dt><dd>' + escapeHtml(item.priority || 'medium') + '</dd></div>' +
+            '</dl>' +
+            (url ? '<a href="' + escapeHtml(url) +
+              '" target="_blank" rel="noopener noreferrer">Open source</a>'
+              : item.action_id ? '<a href="' + escapeHtml(frostBoardViewUrl(board, 'actions')) +
+                '">Open action</a>' : '') +
+          '</article>';
+        }).join('') + '</div></section>' : '';
+    const kpiHtml = executive.kpis.length ? '<section class="fcc-exec-section"><div class="fcc-exec-section-head">' +
+      '<h4>Measured KPIs</h4></div><div class="fcc-exec-metrics">' + executive.kpis.map(kpi => {
+        const url = frostSafeBoardUrl(kpi.url);
+        const body = '<span>' + escapeHtml(kpi.label) + '</span><strong>' +
+          escapeHtml(kpi.value + (kpi.unit ? ' ' + kpi.unit : '')) + '</strong>' +
+          (kpi.measured_at ? '<small>As of ' + escapeHtml(frostFormatExecutiveDate(kpi.measured_at)) + '</small>' : '');
+        return url ? '<a class="fcc-exec-metric is-' + escapeHtml(kpi.status) + '" href="' +
+          escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + body + '</a>'
+          : '<div class="fcc-exec-metric is-' + escapeHtml(kpi.status) + '">' + body + '</div>';
+      }).join('') + '</div></section>' : '';
+    const links = executive.source_links.map(link => {
+      const url = frostSafeBoardUrl(link.url);
+      return url ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' +
+        escapeHtml(link.label) + '</a>' : '';
+    }).filter(Boolean);
+    return '<div class="fcc-exec-view">' +
+      '<header class="fcc-exec-header">' +
+        '<div><p class="fcc-exec-eyebrow">Decision Surface</p><h4>' +
+          escapeHtml(executive.headline || (active.length ? 'Attention required' : 'No action required')) +
+          '</h4></div>' +
+        '<div class="fcc-exec-freshness' + (stale ? ' is-stale' : '') + '">' +
+          (stale ? 'Stale \u00b7 ' : 'As of ') + escapeHtml(frostFormatExecutiveDate(executive.as_of) || 'Unknown') +
+        '</div>' +
+      '</header>' +
+      countHtml + itemHtml + kpiHtml +
+      (links.length ? '<nav class="fcc-exec-links" aria-label="Board sources">' + links.join('') + '</nav>' : '') +
+      (!active.length && !executive.kpis.length
+        ? '<p class="fcc-exec-empty">No open actions, decisions, blockers, risks, or measured KPIs.</p>' : '') +
+    '</div>';
   }
 
   // Full board, used by the detail view. The durable source remains intact,
-  // but history is a separate subview and the default is an executive surface.
+  // but Markdown and history are separate subviews and the default is executive.
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const report = frostReportParts(board.body_html || '');
-    const view = activeView === 'history' && report.history
-      ? 'history' : activeView === 'current' ? 'current' : 'overview';
-    const content = view === 'overview' ? frostExecutiveView(board, report)
-      : frostEmployeeReport(view === 'history' ? report.history : report.current,
+    const hasActions = frostBoardActionItems(board).length > 0;
+    const view = activeView === 'history' && report.history ? 'history'
+      : activeView === 'actions' && hasActions ? 'actions'
+        : activeView === 'markdown' ? 'markdown' : 'executive';
+    const content = view === 'executive' ? frostExecutiveView(board, report)
+      : view === 'actions' ? frostBoardActionControls(board)
+        : frostEmployeeReport(view === 'history' ? report.history : report.current,
         board.body_html || '', frostState.employeeViews[view] || '', view === 'history',
         board.metadata && board.metadata.report_people);
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
@@ -1412,8 +1608,7 @@
       '</header>' +
       (!board.synopsis && board.summary
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
-      frostBoardActionControls(board) +
-      frostBoardViewTabs(report, view) +
+      frostBoardViewTabs(report, view, hasActions) +
       '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
         view + '">' + content + '</div>' +
     '</article>';
@@ -1776,8 +1971,8 @@
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
     frostState.activeView = frostState.activeBoard
-      ? (boardView || (boardChanged ? 'overview' : frostState.activeView) || 'overview')
-      : 'overview';
+      ? (boardView || (boardChanged ? 'executive' : frostState.activeView) || 'executive')
+      : 'executive';
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = btn.dataset.fccTab === key;
@@ -1794,6 +1989,18 @@
       panel.innerHTML = frostRenderPanel(key, frostState.data);
       frostWireFilter(panel);
       frostRestorePanelState(panel, panelState);
+    }
+    if (!options || options.updateUrl !== false) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('frostTab', frostState.activeTab);
+      if (frostState.activeBoard) {
+        url.searchParams.set('frostBoard', frostState.activeBoard);
+        url.searchParams.set('frostView', frostState.activeView);
+      } else {
+        url.searchParams.delete('frostBoard');
+        url.searchParams.delete('frostView');
+      }
+      window.history.replaceState(window.history.state, '', url);
     }
     if (window.ScrollTrigger) window.ScrollTrigger.refresh();
   }
@@ -1901,6 +2108,10 @@
       .find(candidate => candidate.id === (itemNode && itemNode.dataset.fccActionItem));
     const actionType = button.dataset.fccAction;
     if (!board || !item || !actionType || button.disabled) return;
+
+    if (actionType === 'dismiss' && !window.confirm(
+      'Dismiss this item as no longer relevant? You can reopen it from action history.'
+    )) return;
 
     if (actionType === 'do_now') {
       const runtime = frostBoardActionRuntime(board) === 'openclaw' ? 'OpenClaw' : 'Scout';
@@ -2010,6 +2221,18 @@
       if (requestState !== frostState) return;
       const actionsBody = actionsRes.ok ? await actionsRes.json() : { actions: [] };
       frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
+      const params = new URLSearchParams(window.location.search);
+      const requestedTab = params.get('frostTab');
+      const requestedBoard = params.get('frostBoard');
+      const requestedView = params.get('frostView');
+      if (requestedTab && (data.tabs || []).some(tab => tab.key === requestedTab)) {
+        frostState.activeTab = requestedTab;
+      }
+      if (requestedBoard && (data.boards || []).some(board => board.slug === requestedBoard)) {
+        frostState.activeBoard = requestedBoard;
+        frostState.activeView = ['executive', 'actions', 'markdown', 'history'].includes(requestedView)
+          ? requestedView : 'executive';
+      }
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
       frostScheduleActionRefresh();
@@ -2052,7 +2275,7 @@
       loaded: false,
       activeTab: 'overview',
       activeBoard: null,
-      activeView: 'overview',
+      activeView: 'executive',
       employeeViews: {},
       data: null,
       actions: [],

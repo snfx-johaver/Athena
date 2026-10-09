@@ -1,4 +1,110 @@
 const MAX_TEXT = 20000;
+const ITEM_TYPES = new Set(["task", "issue", "risk", "blocker", "decision", "approval"]);
+const ITEM_STATUSES = new Set(["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"]);
+const PRIORITIES = new Set(["critical", "high", "medium", "low"]);
+const KPI_STATUSES = new Set(["good", "watch", "bad", "neutral"]);
+const LINK_TYPES = new Set(["source", "issue", "pull_request", "task", "document", "board"]);
+
+function stableId(value) {
+  const id = String(value || "").trim();
+  return /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(id) ? id : "";
+}
+
+function safeUrl(value) {
+  const input = String(value || "").trim();
+  if (!input || input.length > 1000 || /[\u0000-\u001f\u007f]/.test(input)) return "";
+  if (/^\/(?!\/)[^\s]*$/.test(input)) return input;
+  try {
+    const url = new URL(input);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function executiveMetadata(value, occurredAt, succeeded, runId) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const items = Array.isArray(source.items) ? source.items.slice(0, 100).map(raw => {
+    const id = stableId(raw?.id);
+    const type = String(raw?.type || "").toLowerCase();
+    const status = String(raw?.status || "open").toLowerCase();
+    const priority = String(raw?.priority || "medium").toLowerCase();
+    const title = String(raw?.title || "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!id || !ITEM_TYPES.has(type) || !ITEM_STATUSES.has(status)
+        || !PRIORITIES.has(priority) || !title) return null;
+    return {
+      id,
+      type,
+      title,
+      detail: String(raw.detail || "").replace(/\s+/g, " ").trim().slice(0, 1000),
+      status,
+      owner: String(raw.owner || "").trim().slice(0, 120),
+      due_date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.due_date || "")) ? raw.due_date : "",
+      priority,
+      url: safeUrl(raw.url),
+      action_id: stableId(raw.action_id),
+    };
+  }).filter(Boolean) : [];
+  if (!succeeded && !items.length) {
+    items.push({
+      id: `run-failed:${stableId(runId) || "latest"}`,
+      type: "issue",
+      title: "Latest OpenClaw run failed",
+      detail: "Open the Markdown tab or runtime receipt for the exact failure.",
+      status: "blocked",
+      owner: "",
+      due_date: "",
+      priority: "high",
+      url: "",
+      action_id: "",
+    });
+  }
+  const links = Array.isArray(source.source_links) ? source.source_links.slice(0, 30).map(raw => {
+    const id = stableId(raw?.id);
+    const url = safeUrl(raw?.url);
+    const label = String(raw?.label || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const type = String(raw?.type || "source").toLowerCase();
+    return id && url && label && LINK_TYPES.has(type)
+      ? { id, label, url, type }
+      : null;
+  }).filter(Boolean) : [];
+  const kpis = Array.isArray(source.kpis) ? source.kpis.slice(0, 24).map(raw => {
+    const id = stableId(raw?.id);
+    const label = String(raw?.label || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const value = String(raw?.value || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const status = String(raw?.status || "neutral").toLowerCase();
+    const url = safeUrl(raw?.url);
+    if (!id || !label || !value || !KPI_STATUSES.has(status) || raw?.url && !url) return null;
+    return {
+      id,
+      label,
+      value,
+      unit: String(raw.unit || "").trim().slice(0, 40),
+      status,
+      url,
+      measured_at: raw.measured_at || "",
+    };
+  }).filter(Boolean) : [];
+  return {
+    schema_version: 1,
+    headline: String(source.headline || (!succeeded ? "Runtime attention required" : ""))
+      .replace(/\s+/g, " ").trim().slice(0, 300),
+    items,
+    kpis,
+    source_links: links,
+    as_of: occurredAt,
+    stale_after: source.stale_after || "",
+  };
+}
+
+function actionItems(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 100).filter(item =>
+    item && typeof item === "object" && stableId(item.id)
+      && String(item.label || item.title || "").trim()
+      && /^[a-z][a-z0-9_.-]{1,79}$/.test(String(item.capability || ""))
+  );
+}
 
 export function resolveAgentId(context = {}) {
   const direct = String(context.agentId || "").trim();
@@ -53,6 +159,14 @@ export function boardPayload({ agentId, event, context }) {
     assistantText ? "## Result" : "",
     assistantText,
   ].filter(Boolean).join("\n");
+  const structured = event?.board && typeof event.board === "object" ? event.board : {};
+  const executive = executiveMetadata(
+    structured.executive || event?.executive,
+    occurredAt,
+    succeeded,
+    event?.runId,
+  );
+  const actions = actionItems(structured.action_items || event?.action_items);
 
   return {
     slug: `openclaw-${agentId}-activity`,
@@ -77,6 +191,10 @@ export function boardPayload({ agentId, event, context }) {
       agentId,
       runId: event?.runId ? String(event.runId).slice(0, 200) : null,
       sessionKey: context?.sessionKey ? String(context.sessionKey).slice(0, 200) : null,
+      executive,
+      ...(actions.length ? { action_items: actions } : {}),
     },
   };
 }
+
+export const testing = { actionItems, executiveMetadata, safeUrl, stableId };

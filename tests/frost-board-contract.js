@@ -89,11 +89,15 @@ function buildNormalise(mutate) {
     src = next;
   }
   // eslint-disable-next-line no-new-func
-  return new Function('frostSynopsis', 'frostMarkdown', 'frostActions', 'catalogActionItems', src)(
+  return new Function(
+    'frostSynopsis', 'frostMarkdown', 'frostActions', 'catalogActionItems',
+    'frostExecutiveMetadata', src
+  )(
     require('../lib/frostSynopsis'),
     require('../lib/frostMarkdown'),
     require('../lib/frostActions'),
     require('../lib/frostBoardActionCatalog').catalogActionItems,
+    require('../lib/frostExecutiveMetadata'),
   );
 }
 
@@ -370,6 +374,61 @@ check('metadata beyond the 65536-character cap is explicitly rejected', () => {
   }, knownTabKeys);
   assert.ok(!board);
   assert.match(error, /metadata exceeds 65536/);
+});
+
+check('structured executive metadata and action bindings are stored canonically', () => {
+  const b = norm({
+    slug: 'atlas-linkedin-draft-queue',
+    agent_key: 'atlas',
+    metadata: {
+      action_items: [{
+        id: 'candidate-1',
+        label: 'Develop candidate 1',
+        capability: 'linkedin.scheduler.draft',
+        target: { type: 'snfx-linkedin-scheduler', mode: 'draft' },
+        payload: { source_path: 'queue.md', section_key: 'candidate-1' },
+      }],
+      executive: {
+        schema_version: 1,
+        headline: '1 draft decision',
+        items: [{
+          id: 'candidate-1',
+          type: 'decision',
+          title: 'Select candidate 1',
+          status: 'open',
+          priority: 'high',
+          action_id: 'candidate-1',
+        }],
+        kpis: [],
+        source_links: [],
+      },
+    },
+  });
+  assert.strictEqual(b.metadata.executive.schema_version, 1);
+  assert.strictEqual(b.metadata.executive.items[0].action_id, 'candidate-1');
+});
+
+check('unknown executive action bindings reject the board instead of rendering a dead button', () => {
+  const { board, error } = normaliseFrostBoard({
+    slug: 'atlas-linkedin-draft-queue',
+    agent_key: 'atlas',
+    metadata: {
+      action_items: [],
+      executive: {
+        schema_version: 1,
+        items: [{
+          id: 'candidate-1',
+          type: 'decision',
+          title: 'Select candidate 1',
+          status: 'open',
+          priority: 'high',
+          action_id: 'missing-action',
+        }],
+      },
+    },
+  }, knownTabKeys);
+  assert.ok(!board);
+  assert.match(error, /references an unknown action item/);
 });
 
 check('an unknown agent_key is SILENTLY DROPPED to null, not rejected', () => {
