@@ -112,7 +112,10 @@ const {
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
-const { routeSentinelLinkedinDraft } = require('./lib/sentinelLinkedinDraft');
+const {
+  responseMetadata: sentinelLinkedinResponseMetadata,
+  routeSentinelLinkedinDraft,
+} = require('./lib/sentinelLinkedinDraft');
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
@@ -7455,6 +7458,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
         res.write(mcpContentChunk(sentinelLinkedin.text));
+        const sentinelMetadata = sentinelLinkedinResponseMetadata(sentinelLinkedin);
+        if (sentinelMetadata) {
+          res.write(`data: ${JSON.stringify({
+            choices: [{ delta: {}, index: 0, finish_reason: null }],
+            snfx: sentinelMetadata,
+          })}\n\n`);
+        }
         res.write('data: [DONE]\n\n');
         return res.end();
       }

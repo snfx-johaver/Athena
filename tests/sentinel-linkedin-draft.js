@@ -7,6 +7,7 @@ const {
   BOARD_SLUG,
   buildAction,
   classifySentinelLinkedinRequest,
+  responseMetadata,
   routeSentinelLinkedinDraft,
 } = require('../lib/sentinelLinkedinDraft');
 
@@ -175,6 +176,14 @@ async function main() {
       + 'Then publish it to LinkedIn.';
     assert.ok(padded.length > 3000);
     assert.strictEqual(classifySentinelLinkedinRequest(padded).externalRequested, true);
+    for (const prompt of [
+      'SENTINEL, create a LinkedIn draft preview and upload it to LinkedIn.',
+      'SENTINEL, create a LinkedIn draft preview and put it on LinkedIn.',
+      'SENTINEL, create a LinkedIn draft preview and make it public.',
+      'SENTINEL, create a LinkedIn draft preview and release it.',
+    ]) {
+      assert.strictEqual(classifySentinelLinkedinRequest(prompt).externalRequested, true, prompt);
+    }
   });
 
   await check('does not create drafts for advisory or explanatory prompts', () => {
@@ -193,6 +202,18 @@ async function main() {
     assert.strictEqual(
       classifySentinelLinkedinRequest(
         'Ask SENTINEL whether creating a local LinkedIn draft preview is appropriate.',
+      ),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, create an explanation of how to draft a LinkedIn preview.',
+      ),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, create a guide explaining how to prepare a LinkedIn draft preview.',
       ),
       null,
     );
@@ -256,6 +277,16 @@ async function main() {
     assert.strictEqual(creates.length, 1);
     assert.strictEqual(creates[0].action.capability, 'linkedin.scheduler.draft');
     assert.strictEqual(creates[0].action.authorizationMode, 'prepare');
+    assert.deepStrictEqual(responseMetadata(result), {
+      external_action: {
+        status: 'unavailable',
+        reason: 'no_authorized_linkedin_publish_or_schedule_action',
+      },
+    });
+    assert.match(
+      serverSource,
+      /sentinelLinkedinResponseMetadata\(sentinelLinkedin\)[\s\S]*?snfx: sentinelMetadata/,
+    );
   });
 
   await check('fails closed when the completed receipt has no final preview', async () => {
