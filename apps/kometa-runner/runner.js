@@ -4,6 +4,8 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const readline = require('readline');
+const { createStats, accumulateLine, finalizeStats } = require('../../lib/kometaLog');
 
 const STATE_DIR = process.env.KOMETA_JOB_DIR || '/state';
 const CONTAINER = process.env.KOMETA_CONTAINER || 'kometa';
@@ -86,6 +88,12 @@ async function execute(filePath) {
   };
   writeLog(`=== Kometa ${job.kind} run started at ${job.startedAt} ===\n\n`);
   const child = spawn('docker', args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+  // Classify all output, including lines beyond the persisted log's size cap.
+  const logStats = createStats();
+  for (const input of [child.stdout, child.stderr]) {
+    readline.createInterface({ input, crlfDelay: Infinity })
+      .on('line', (line) => accumulateLine(logStats, line));
+  }
   child.stdout.on('data', writeLog);
   child.stderr.on('data', writeLog);
 
@@ -115,7 +123,7 @@ async function execute(filePath) {
 
   job.status = canceled ? 'canceled'
     : timedOut ? 'timed_out'
-      : exitCode === 0 ? 'succeeded' : 'failed';
+      : exitCode === 0 && finalizeStats(logStats).errors === 0 ? 'succeeded' : 'failed';
   job.exitCode = exitCode;
   job.finishedAt = now();
   writeLog(`\n=== Kometa ${job.kind} run ${job.status} at ${job.finishedAt}` +
@@ -141,7 +149,11 @@ async function loop() {
   }
 }
 
-loop().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  loop().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { execute };
