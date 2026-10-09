@@ -1,5 +1,6 @@
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import {
   boardPayload,
   latestMessage,
@@ -9,11 +10,38 @@ import {
 import { createActionConsumer } from "./action-consumer.mjs";
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 
+const require = createRequire(import.meta.url);
+const { collectCatalogue } = require("../safe-mcp-catalogue.js");
+
 const DEFAULT_AGENTS = [
   "nexus", "sentinel", "forge", "keeper", "curator",
   "grid", "hearth", "aureus", "pulse", "envoy",
 ];
 const DEFAULT_TIMEOUT_MS = 10000;
+
+function projectMessagingStatus(catalogue, channels) {
+  const byName = new Map(catalogue.servers.map((server) => [
+    String(server.displayName || "").trim().toLowerCase(),
+    server,
+  ]));
+  return Object.fromEntries(channels.map((channel) => {
+    const server = byName.get(channel);
+    const connected = server?.reachable === true;
+    const unavailable = !server || server.enabled === false || server.healthCode === "unreachable";
+    return [channel, {
+      connected,
+      state: connected ? "connected" : unavailable ? "disconnected" : "degraded",
+      transportHealth: connected ? "healthy" : unavailable ? "unavailable" : "degraded",
+      errorCode: connected ? "none"
+        : server?.healthCode === "probe_error" ? "probe_failed"
+          : "unavailable",
+    }];
+  }));
+}
+
+function safeMessagingStatus(channels) {
+  return projectMessagingStatus(collectCatalogue(), channels);
+}
 
 export default definePluginEntry({
   id: "snfx-board-publisher",
@@ -76,6 +104,7 @@ export default definePluginEntry({
       agentIds: [...allowedAgents],
       execute: async ({ agentId, message, timeoutMs: actionTimeoutMs }) =>
         api.runtime.subagent.complete({ agentId, message, timeoutMs: actionTimeoutMs }),
+      inspectChannels: async (channels) => safeMessagingStatus(channels),
       logger: api.logger,
     }));
 
@@ -134,4 +163,6 @@ export const testing = {
   createActionConsumer,
   createKnowledgeSyncService,
   registerKnowledgeTools,
+  projectMessagingStatus,
+  safeMessagingStatus,
 };

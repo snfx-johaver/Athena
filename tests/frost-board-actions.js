@@ -385,6 +385,26 @@ check('an action cannot substitute another operation that shares its broad capab
   assert.match(prepared.error, /not owned/);
 });
 
+check('channel status remains an automatic observe-only action', () => {
+  const prepared = actions.prepareActionRequest({
+    board: board({
+      slug: 'openclaw-hearth-channels',
+      agent_key: 'hearth',
+      metadata: { action_runtime: 'openclaw' },
+    }),
+    item: catalogActionItems({
+      slug: 'openclaw-hearth-channels',
+      metadata: { action_runtime: 'openclaw' },
+    })[0],
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    idempotencyKey: '12345678-1234-4234-9234-123456789abe',
+  });
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.authorizationMode, 'observe');
+  assert.strictEqual(prepared.action.actionPayload.target.operation, 'channels.inspect');
+});
+
 check('rejects duplicate stable item IDs', () => {
   const result = actions.normaliseActionItems([item(), item()]);
   assert.match(result.error, /Duplicate action item id/);
@@ -557,6 +577,9 @@ check('message.send rejects producer fields outside its exact schema', () => {
 
   check('message approval UI exposes revisioned Edit, Approve & Send, and Cancel controls', () => {
     assert.match(clientSource, /data-fcc-message-body/);
+    assert.match(clientSource, /const isStatusOnly = item\.target && item\.target\.operation === 'channels\.inspect'/);
+    assert.match(clientSource, /payload\.message_revision = approvedMessageRevision/);
+    assert.doesNotMatch(clientSource, /await frostCsrfToken\(\)[\s\S]{0,1000}messageBody\.value/);
     assert.match(clientSource, /data-message-revision/);
     assert.match(clientSource, /Approve &amp; Send/);
     assert.match(clientSource, /data-fcc-message-edit/);

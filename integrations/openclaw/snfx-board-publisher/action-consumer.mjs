@@ -49,7 +49,7 @@ function safeAction(value) {
   if (!/^[a-z0-9_-]{1,40}$/.test(agentKey)) return null;
   if (!["done", "dismiss", "snooze", "reopen", "send", "do_now"].includes(actionType)) return null;
   if (!/^[a-z][a-z0-9_.-]{1,79}$/.test(capability)) return null;
-  if (!["feedback", "prepare", "execute"].includes(authorizationMode)) return null;
+  if (!["feedback", "observe", "prepare", "execute"].includes(authorizationMode)) return null;
   if (!value.action_payload || typeof value.action_payload !== "object") return null;
   return { ...value, id, agent_key: agentKey, action_type: actionType, capability, authorization_mode: authorizationMode };
 }
@@ -84,8 +84,7 @@ function executionPermission(action) {
   if (!operation) {
     return { ok: false, summary: `Capability ${action.capability} is not owned by ${action.agent_key}.` };
   }
-  const expected = operation[1].approval === "execute" ? "execute"
-    : operation[1].approval === "prepare" ? "prepare" : action.authorization_mode;
+  const expected = operation[1].approval;
   if (action.authorization_mode !== expected) {
     return { ok: false, summary: `Capability ${action.capability} requires ${expected} authorization.` };
   }
@@ -366,6 +365,7 @@ export function createActionConsumer({
   capabilities = DEFAULT_CAPABILITIES,
   agentIds,
   execute,
+  inspectChannels,
   logger = console,
 }) {
   const normalizedEndpoint = String(endpoint || "").replace(/\/+$/, "");
@@ -432,7 +432,10 @@ export function createActionConsumer({
       };
     } else if (!allowedCapabilities.has(action.capability)) {
       result = { status: "blocked", summary: `Capability ${action.capability} is not allowed by this plugin.` };
-    } else if (action.action_type === "do_now" && action.authorization_mode !== "execute") {
+    } else if (action.action_type === "do_now"
+        && action.authorization_mode !== "execute"
+        && !(action.authorization_mode === "observe"
+          && action.action_payload?.target?.operation === "channels.inspect")) {
       result = { status: "blocked", summary: "Immediate execution was not explicitly authorized." };
     } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
@@ -448,12 +451,56 @@ export function createActionConsumer({
         result = { status: "blocked", summary: messageApproval.summary };
       } else if (!permission.ok) {
         result = { status: "blocked", summary: permission.summary };
+      } else if (permission.operation === "channels.inspect") {
+        if (typeof inspectChannels !== "function") {
+          result = {
+            status: "blocked",
+            summary: "Safe channel status inspection is unavailable.",
+            errors: ["safe_status_unavailable"],
+          };
+        } else {
+          const projection = projectChannelStatus(
+            await inspectChannels(["signal", "whatsapp"]),
+            ["signal", "whatsapp"],
+          );
+          result = projection ? {
+            status: "completed",
+            schemaVersion: contractCatalog.receiptSchemaVersion,
+            operation: "channels.inspect",
+            summary: renderChannelStatus(projection),
+            projection,
+            evidence: [],
+            changes: [],
+            validation: [],
+            handoffs: [],
+            errors: [],
+          } : {
+            status: "failed",
+            summary: "Safe channel status inspection returned an invalid projection.",
+            errors: ["invalid_channel_status_projection"],
+          };
+        }
       } else {
-        const execution = await executeWithRetry(execute, {
+        if (action.capability === "message.send") {
+          const dispatching = {
+            id: action.id,
+            status: "blocked",
+            schemaVersion: contractCatalog.receiptSchemaVersion,
+            operation: "message.send",
+            summary: "Delivery outcome is unknown after dispatch interruption; the action was not retried.",
+            errors: ["delivery_outcome_unknown"],
+          };
+          await persistSpool(spoolPath, dispatching);
+          spool.set(action.id, dispatching);
+        }
+        const executionInput = {
           agentId: action.agent_key,
           message: actionPrompt(action, permission),
           timeoutMs: Math.max(timeoutMs, 120000),
-        });
+        };
+        const execution = action.capability === "message.send"
+          ? await execute(executionInput)
+          : await executeWithRetry(execute, executionInput);
         result = parseAgentResult(execution && execution.text, permission.operation, {
           statusChannels: permission.operation === "channels.inspect"
             ? ["signal", "whatsapp"]
