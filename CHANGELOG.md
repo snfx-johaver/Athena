@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.2](https://github.com/snfx-johaver/snfx-online/compare/v5.32.1...v5.32.2) (2026-10-09)
+
+
+### Fixed
+
+* **home:** restore overwritten homepage safeguards ([#259](https://github.com/snfx-johaver/snfx-online/issues/259)) ([938c983](https://github.com/snfx-johaver/snfx-online/commit/938c983d34165ce6f10e164bd85767fba956f21c))
+
 ## [5.32.1](https://github.com/snfx-johaver/snfx-online/compare/v5.32.0...v5.32.1) (2026-10-09)
 
 
