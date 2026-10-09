@@ -116,8 +116,9 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /removeWidget\(panel\)/);
   assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
   assert.match(frost, /if \(command\.all\)/);
+  assert.match(frost, /applyWidgetCommandToAll\(command\.action\)/);
   assert.match(frost, /for \(const \[id, panel\] of widgetRegistry\.entries\(\)\)/);
-  assert.match(frost, /command\.action === 'minimize' && !widgetConnected\(panel\)/);
+  assert.match(frost, /action === 'minimize' && savedWidgetLayout\[id\]\?\.removed === true/);
   assert.match(frost, /cancelWidgetPresentation\(id\)/);
   assert.match(frost, /removeWidget\(panel, false\)/);
   assert.match(frost, /Closed all widgets\./);
@@ -163,6 +164,96 @@ check('widget presentation stays open while explicit commands remain reversible'
   assert.doesNotMatch(presenter, /panel\.remove\(\)|state\.wasMinimized|state\.wasConnected|layoutSnapshot/);
   assert.match(frost, /cancelWidgetPresentation\(id\)[^]*?removeWidget\(panel, false\)/);
   assert.match(frost, /cancelWidgetPresentation\(id\)[^]*?setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
+});
+
+function globalWidgetCommandHarness(source = frost) {
+  const start = source.indexOf('    function applyWidgetCommandToAll(action)');
+  const end = source.indexOf('    const handleWidgetCommand = text =>', start);
+  assert.ok(start > 0 && end > start, 'global widget command extraction failed');
+  const ids = CATALOG.map(item => item.id);
+  assert.equal(ids.length, 28, 'the acceptance-equivalent registry must contain all 28 widgets');
+  const savedWidgetLayout = Object.fromEntries(ids.map(id => [id, {
+    rail: id === 'activity' ? 'right' : 'left',
+    column: 0,
+    order: ids.indexOf(id),
+    minimized: false,
+    removed: false,
+  }]));
+  const connected = new Set(ids.filter(id => id !== 'activity'));
+  const minimizedInDom = new Set();
+  const removedFromDom = new Set();
+  const cancelled = new Set();
+  let persisted = 0;
+  const widgetRegistry = new Map(ids.map(id => [id, {
+    dataset: { widgetId: id },
+    getAttribute(name) { return name === 'aria-label' ? id : null; },
+  }]));
+  const apply = new Function(
+    'widgetRegistry', 'savedWidgetLayout', 'cancelWidgetPresentation', 'removeWidget',
+    'widgetConnected', 'setWidgetMinimized', 'persistWidgetLayout',
+    `${source.slice(start, end)}; return applyWidgetCommandToAll;`
+  )(
+    widgetRegistry,
+    savedWidgetLayout,
+    id => cancelled.add(id),
+    panel => {
+      removedFromDom.add(panel.dataset.widgetId);
+      savedWidgetLayout[panel.dataset.widgetId].removed = true;
+    },
+    panel => connected.has(panel.dataset.widgetId),
+    (panel, value) => {
+      assert.equal(value, true);
+      minimizedInDom.add(panel.dataset.widgetId);
+    },
+    () => { persisted += 1; }
+  );
+  return {
+    apply, ids, savedWidgetLayout, connected, minimizedInDom, removedFromDom, cancelled,
+    persisted: () => persisted,
+  };
+}
+
+check('global minimize persists all 28 widgets including a disconnected registered panel', () => {
+  const h = globalWidgetCommandHarness();
+  const affected = h.apply('minimize');
+  assert.equal(affected.length, 28);
+  assert.equal(h.cancelled.size, 28);
+  assert.equal(h.minimizedInDom.size, 27);
+  assert.equal(h.minimizedInDom.has('activity'), false);
+  assert.equal(h.savedWidgetLayout.activity.removed, false);
+  assert.equal(h.savedWidgetLayout.activity.minimized, true);
+  assert.ok(h.ids.every(id => h.savedWidgetLayout[id].minimized === true));
+  assert.equal(h.persisted(), 1);
+});
+
+check('global minimize skips removed entries without reopening them', () => {
+  const h = globalWidgetCommandHarness();
+  h.savedWidgetLayout.activity.removed = true;
+  const affected = h.apply('minimize');
+  assert.equal(affected.length, 27);
+  assert.equal(h.savedWidgetLayout.activity.removed, true);
+  assert.equal(h.savedWidgetLayout.activity.minimized, false);
+  assert.equal(h.cancelled.has('activity'), false);
+});
+
+check('global close still removes the complete registered set', () => {
+  const h = globalWidgetCommandHarness();
+  const affected = h.apply('close');
+  assert.equal(affected.length, 28);
+  assert.equal(h.removedFromDom.size, 28);
+  assert.ok(h.ids.every(id => h.savedWidgetLayout[id].removed === true));
+  assert.equal(h.persisted(), 1);
+});
+
+check('must-fail control rejects the released disconnected-widget continue', () => {
+  const mutant = frost.replace(
+    "if (action === 'minimize' && savedWidgetLayout[id]?.removed === true) continue;",
+    "if (action === 'minimize' && !widgetConnected(panel)) continue;"
+  );
+  assert.notEqual(mutant, frost, 'mutation must alter the global minimize guard');
+  const h = globalWidgetCommandHarness(mutant);
+  h.apply('minimize');
+  assert.throws(() => assert.equal(h.savedWidgetLayout.activity.minimized, true));
 });
 
 check('every catalogue widget has an executable natural-language context', () => {
@@ -339,7 +430,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=169/);
+  assert.match(index, /Frost\.js\?v=170/);
   assert.match(frost, /widgetContext\.js\?v=25/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=74/);
