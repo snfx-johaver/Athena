@@ -6,9 +6,11 @@ const path = require('path');
 
 const {
   HOME_ASSISTANT_AGENT_ID,
+  HOME_ASSISTANT_CONTEXT_TTL_MS,
   HOME_ASSISTANT_RECEIPT_MARKER,
   HOME_ASSISTANT_ROUTE_TOOL_NAME,
   HOME_ASSISTANT_ROUTE_TOOL,
+  createHomeAssistantClassifierCallAccumulator,
   hasHomeAssistantProfile,
   homeAssistantContext,
   homeAssistantClassificationFromToolCall,
@@ -302,16 +304,17 @@ check('classifier tool-call failures are unavailable rather than no-route succes
 check('classifier streams must be valid and complete before no-route is accepted', () => {
   const unavailable = { ok: false, reason: 'homeassistant_classifier_unavailable' };
   for (const stream of [
-    { calls: [], sawDone: false, sawFinishReason: true, malformed: false },
-    { calls: [], sawDone: true, sawFinishReason: false, malformed: false },
-    { calls: [], sawDone: true, sawFinishReason: true, malformed: true },
+    { calls: [], sawDone: false, finishReason: 'stop', malformed: false },
+    { calls: [], sawDone: true, finishReason: '', malformed: false },
+    { calls: [], sawDone: true, finishReason: 'stop', malformed: true },
+    { calls: [], sawDone: true, finishReason: 'tool_calls', malformed: false },
   ]) {
     assert.deepStrictEqual(homeAssistantClassificationFromStream(stream), unavailable);
   }
   assert.deepStrictEqual(homeAssistantClassificationFromStream({
     calls: [],
     sawDone: true,
-    sawFinishReason: true,
+    finishReason: 'stop',
     malformed: false,
   }), {
     ok: true,
@@ -320,7 +323,7 @@ check('classifier streams must be valid and complete before no-route is accepted
   assert.deepStrictEqual(homeAssistantClassificationFromStream({
     calls: [{ name: 'route_home_assistant', arguments: '{"operation":"read"}' }],
     sawDone: true,
-    sawFinishReason: true,
+    finishReason: 'tool_calls',
     malformed: false,
   }).decision.capabilityProfiles, ['home-read']);
   for (const calls of [
@@ -334,10 +337,47 @@ check('classifier streams must be valid and complete before no-route is accepted
     assert.deepStrictEqual(homeAssistantClassificationFromStream({
       calls,
       sawDone: true,
-      sawFinishReason: true,
+      finishReason: 'tool_calls',
       malformed: false,
     }), unavailable);
   }
+});
+
+check('classifier-specific accumulation rejects malformed and conflicting fragments', () => {
+  for (const fragments of [
+    { invalid: true },
+    [],
+    [null],
+    [{ index: 0, function: {} }],
+    [{ index: 0, function: { name: 'route_home_assistant', arguments: {} } }],
+    [
+      { index: 0, function: { name: 'unknown', arguments: '' } },
+      { index: 0, function: { name: 'route_home_assistant', arguments: '{}' } },
+    ],
+  ]) {
+    const accumulator = createHomeAssistantClassifierCallAccumulator();
+    accumulator.ingest(fragments);
+    assert.strictEqual(accumulator.result().malformed, true);
+  }
+  const accumulator = createHomeAssistantClassifierCallAccumulator();
+  accumulator.ingest([{
+    index: 0,
+    id: 'call_1',
+    type: 'function',
+    function: { name: 'route_home_assistant', arguments: '{"opera' },
+  }]);
+  accumulator.ingest([{
+    index: 0,
+    function: { arguments: 'tion":"read"}' },
+  }]);
+  assert.deepStrictEqual(accumulator.result(), {
+    calls: [{
+      id: 'call_1',
+      name: 'route_home_assistant',
+      arguments: '{"operation":"read"}',
+    }],
+    malformed: false,
+  });
 });
 
 check('the authoritative route excludes HA from aggregate MCP while preserving another integration', () => {
@@ -716,7 +756,7 @@ check('only resolved entity identifiers become follow-up context', () => {
     `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(validReceipt())}`,
   );
   storeHomeAssistantContext(session, parsed.receipt, 1234);
-  assert.deepStrictEqual(homeAssistantContext(session), {
+  assert.deepStrictEqual(homeAssistantContext(session, 1234), {
     entities: [{
       entityId: 'light.office_desk',
       name: 'Office desk',
@@ -728,6 +768,11 @@ check('only resolved entity identifiers become follow-up context', () => {
     intent: { operation: 'control', property: 'color' },
     updatedAt: 1234,
   });
+  assert.strictEqual(
+    homeAssistantContext(session, 1234 + HOME_ASSISTANT_CONTEXT_TTL_MS + 1),
+    null,
+  );
+  assert.strictEqual(homeAssistantContext(session, 1233), null);
 });
 
 check('operational prompts isolate HEARTH and require exact verification', () => {
@@ -756,8 +801,9 @@ check('server routes HA before board and site context are loaded', () => {
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(
     server,
-    /async function classifyHomeAssistantTurn[^]*?let sawDone = false;[^]*?let sawFinishReason = false;[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
+    /async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCallAccumulator\(\)[^]*?let sawDone = false;[^]*?let finishReason = '';[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
   );
+  assert.match(server, /if \(homeAssistantDecision\)[^]*?status\(503\)[^]*?Authoritative Home Assistant control is unavailable[^]*?status\(503\)[^]*?Authoritative Home Assistant execution failed[^]*?status\(503\)[^]*?Home Assistant result could not be verified/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
   assert.doesNotMatch(server, /allowHomeAssistant/);

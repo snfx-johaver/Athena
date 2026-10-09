@@ -115,6 +115,7 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
+  createHomeAssistantClassifierCallAccumulator,
   homeAssistantClassificationFromStream,
   homeAssistantContext,
   homeAssistantClassifierProvider,
@@ -6556,9 +6557,9 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
     }
 
     const reader = createSseLineReader();
-    const calls = createToolCallAccumulator();
+    const calls = createHomeAssistantClassifierCallAccumulator();
     let sawDone = false;
-    let sawFinishReason = false;
+    let finishReason = '';
     let malformed = false;
     const ingest = (payload) => {
       if (!payload) return;
@@ -6574,7 +6575,10 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
         return;
       }
       const choice = parsed.choices && parsed.choices[0];
-      if (choice && choice.finish_reason) sawFinishReason = true;
+      if (choice && choice.finish_reason) {
+        if (finishReason && finishReason !== choice.finish_reason) malformed = true;
+        finishReason = choice.finish_reason;
+      }
       const delta = choice && choice.delta;
       if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
     };
@@ -6583,11 +6587,12 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
     }
     for (const payload of reader.flush()) ingest(payload);
 
+    const accumulated = calls.result();
     return homeAssistantClassificationFromStream({
-      calls: calls.calls(),
+      calls: accumulated.calls,
       sawDone,
-      sawFinishReason,
-      malformed,
+      finishReason,
+      malformed: malformed || accumulated.malformed,
     });
   } catch {
     return { ok: false, reason: 'homeassistant_classifier_unavailable' };
@@ -6780,7 +6785,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable(requested, int)) {
-      return res.status(424).json({
+      return res.status(503).json({
         error: `${requested} is not configured`,
         provider: requested,
         reason: 'not_configured',
@@ -6809,7 +6814,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Only reachable via voiceChatProvider:'auto' mirroring a cloudProvider
       // this build does not know. Named as a configuration fault rather than
       // quietly answering with something the operator did not choose.
-      return res.status(424).json({
+      return res.status(503).json({
         error: `${requested} is not a known chat provider`,
         provider: requested,
         reason: 'not_configured',
@@ -6872,7 +6877,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable('openclaw', int)) {
-      return res.status(424).json({
+      return res.status(503).json({
         error: 'Authoritative Home Assistant control is unavailable',
         provider: 'openclaw',
         reason: 'not_configured',
@@ -6901,6 +6906,14 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         signal: openclawAbort.signal,
         agentId: HOME_ASSISTANT_AGENT_ID,
       });
+    } catch (error) {
+      if (openclawAbort.signal.aborted || res.destroyed) return undefined;
+      console.error('[Home Assistant] OpenClaw execution failed:', error && error.message);
+      return res.status(503).json({
+        error: 'Authoritative Home Assistant execution failed',
+        provider: 'openclaw',
+        reason: 'upstream_error',
+      });
     } finally {
       unbindClientAbandonment();
     }
@@ -6920,7 +6933,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
     if (result.reason === 'client_gone' || res.writableEnded) return undefined;
     if (!result.ok) {
-      return res.status(424).json({
+      return res.status(503).json({
         error: 'Authoritative Home Assistant execution failed',
         provider: 'openclaw',
         reason: result.reason,
@@ -6929,7 +6942,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const parsed = parseHomeAssistantReceipt(result.text);
     if (!parsed.ok) {
       console.error('[Home Assistant] OpenClaw returned no valid execution receipt:', parsed.reason);
-      return res.status(502).json({
+      return res.status(503).json({
         error: 'Home Assistant result could not be verified',
         provider: 'openclaw',
         reason: parsed.reason,
