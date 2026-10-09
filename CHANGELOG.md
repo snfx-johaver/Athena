@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.1](https://github.com/snfx-johaver/snfx-online/compare/v5.33.0...v5.33.1) (2026-10-09)
+
+
+### Fixed
+
+* **openclaw:** sanitize MCP catalogue collection ([74fcda6](https://github.com/snfx-johaver/snfx-online/commit/74fcda61b1540f0e9dd750b48c4ee5b5cfbca051))
+
 ## [5.33.0](https://github.com/snfx-johaver/snfx-online/compare/v5.32.15...v5.33.0) (2026-10-09)
 
 
