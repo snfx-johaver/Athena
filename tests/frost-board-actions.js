@@ -577,6 +577,7 @@ check('message.send rejects producer fields outside its exact schema', () => {
 
   check('message approval UI exposes revisioned Edit, Approve & Send, and Cancel controls', () => {
     assert.match(clientSource, /data-fcc-message-body/);
+    assert.match(clientSource, /board_checksum: board\.checksum/);
     assert.match(clientSource, /const isStatusOnly = item\.target && item\.target\.operation === 'channels\.inspect'/);
     assert.match(clientSource, /payload\.message_revision = approvedMessageRevision/);
     assert.doesNotMatch(clientSource, /await frostCsrfToken\(\)[\s\S]{0,1000}messageBody\.value/);
@@ -591,6 +592,7 @@ check('message.send rejects producer fields outside its exact schema', () => {
     assert.match(clientSource, /Attachments:/);
     assert.match(clientSource, /Reply context:/);
     assert.match(serverSource, /messageRevision: req\.body\.message_revision/);
+    assert.match(serverSource, /requestedChecksum !== String\(board\.checksum \|\| ''\)/);
   });
   assert.match(prepared.error, /exact target and message content|no strict board-action schema/);
 });
