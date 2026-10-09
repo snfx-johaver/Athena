@@ -115,7 +115,7 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
-  homeAssistantClassificationFromToolCall,
+  homeAssistantClassificationFromStream,
   homeAssistantContext,
   homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
@@ -6476,15 +6476,25 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
 
   const reader = createSseLineReader();
   const calls = createToolCallAccumulator();
+  let sawDone = false;
+  let sawFinishReason = false;
+  let malformed = false;
   const ingest = (payload) => {
-    if (!payload || payload === '[DONE]') return;
+    if (!payload) return;
+    if (payload === '[DONE]') {
+      sawDone = true;
+      return;
+    }
     let parsed;
     try {
       parsed = JSON.parse(payload);
     } catch {
+      malformed = true;
       return;
     }
-    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+    const choice = parsed.choices && parsed.choices[0];
+    if (choice && choice.finish_reason) sawFinishReason = true;
+    const delta = choice && choice.delta;
     if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
   };
   for await (const chunk of upstream.chunks) {
@@ -6573,8 +6583,12 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
     }
     for (const payload of reader.flush()) ingest(payload);
 
-    const selected = calls.calls().find(call => call.name === 'route_home_assistant');
-    return homeAssistantClassificationFromToolCall(selected);
+    return homeAssistantClassificationFromStream({
+      calls: calls.calls(),
+      sawDone,
+      sawFinishReason,
+      malformed,
+    });
   } catch {
     return { ok: false, reason: 'homeassistant_classifier_unavailable' };
   }

@@ -12,6 +12,7 @@ const {
   hasHomeAssistantProfile,
   homeAssistantContext,
   homeAssistantClassificationFromToolCall,
+  homeAssistantClassificationFromStream,
   homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
   homeAssistantRoutingSystemPrompt,
@@ -298,6 +299,32 @@ check('classifier tool-call failures are unavailable rather than no-route succes
   );
 });
 
+check('classifier streams must be valid and complete before no-route is accepted', () => {
+  const unavailable = { ok: false, reason: 'homeassistant_classifier_unavailable' };
+  for (const stream of [
+    { calls: [], sawDone: false, sawFinishReason: true, malformed: false },
+    { calls: [], sawDone: true, sawFinishReason: false, malformed: false },
+    { calls: [], sawDone: true, sawFinishReason: true, malformed: true },
+  ]) {
+    assert.deepStrictEqual(homeAssistantClassificationFromStream(stream), unavailable);
+  }
+  assert.deepStrictEqual(homeAssistantClassificationFromStream({
+    calls: [],
+    sawDone: true,
+    sawFinishReason: true,
+    malformed: false,
+  }), {
+    ok: true,
+    decision: null,
+  });
+  assert.deepStrictEqual(homeAssistantClassificationFromStream({
+    calls: [{ name: 'route_home_assistant', arguments: '{"operation":"read"}' }],
+    sawDone: true,
+    sawFinishReason: true,
+    malformed: false,
+  }).decision.capabilityProfiles, ['home-read']);
+});
+
 check('the authoritative route excludes HA from aggregate MCP while preserving another integration', () => {
   const catalogue = {
     ok: true,
@@ -559,6 +586,26 @@ check('missing and malformed receipts fail closed', () => {
         candidates: [{ type: 'area', id: 'office', name: 'Office', entityIds: ['bad'] }],
       },
     },
+    {
+      ...validReceipt(),
+      status: 'needs_clarification',
+      intent: { operation: 'read', property: 'state' },
+      progress: [{ stage: 'resolve', status: 'completed' }],
+      resolution: {
+        query: 'office light',
+        reason: 'ambiguous',
+        entities: [],
+        candidates: [
+          {
+            type: 'entity',
+            entityId: 'light.office_desk',
+            entityIds: ['light.other'],
+          },
+          { type: 'entity', entityId: 'light.office_ceiling' },
+        ],
+      },
+      results: [],
+    },
   ];
   for (const receipt of malformedEntries) {
     assert.deepStrictEqual(
@@ -662,12 +709,12 @@ check('server routes HA before board and site context are loaded', () => {
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(
     server,
-    /async function classifyHomeAssistantTurn[^]*?try \{[^]*?await mcpUpstreamRequest[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromToolCall\(selected\);[^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
+    /async function classifyHomeAssistantTurn[^]*?try \{[^]*?await mcpUpstreamRequest[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
   );
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
   assert.doesNotMatch(server, /allowHomeAssistant/);
-  assert.match(server, /return homeAssistantClassificationFromToolCall\(selected\)/);
+  assert.match(server, /return homeAssistantClassificationFromStream\(\{/);
   assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);

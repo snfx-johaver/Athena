@@ -82,7 +82,7 @@ ok(/homeAssistantClassifierProvider\(provider\)/.test(source)
   'unsupported answer providers use the deterministic local-only classifier fallback');
 ok(/if \(!homeAssistantClassification\.ok\)[^]*?status\(503\)[^]*?Home Assistant routing classifier is unavailable/.test(routeSource),
   'an unavailable HA classifier fails explicitly instead of falling through to agent routing');
-ok(/async function classifyHomeAssistantTurn[^]*?try \{[^]*?await mcpUpstreamRequest[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromToolCall\(selected\);[^]*?catch \{[^]*?homeassistant_classifier_unavailable/.test(source),
+ok(/async function classifyHomeAssistantTurn[^]*?try \{[^]*?await mcpUpstreamRequest[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/.test(source),
   'classifier model, transport, stream, and malformed tool-call failures share the explicit unavailable path');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
