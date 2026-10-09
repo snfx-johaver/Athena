@@ -7829,8 +7829,11 @@
       if (!systemPrompt) throw new Error('Frost persona failed to load');
 
       var chatHistory = [{ role: 'system', content: systemPrompt }];
-      var currentModel = 'dolphin-2.6-mistral-7b';
-      var configuredChatModel = currentModel;
+      // Empty until /api/ai/config resolves. The server owns the provider
+      // default, so a fast startup turn cannot resurrect a retired client
+      // default from the old LocalAI deployment.
+      var currentModel = '';
+      var configuredChatModel = '';
       var isSearchEnabled = false;
       var searchPreferenceTouched = false;
       // Per-turn tool grant. Admin chooses the default for providers without
@@ -11128,6 +11131,11 @@
         .then(function(response) {
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
+          var resolvedModel = response.headers.get('X-SNFX-AI-Model');
+          if (resolvedModel && requestProvider === 'local' && resolvedModel !== currentModel) {
+            currentModel = resolvedModel;
+            modelSelect.value = resolvedModel;
+          }
           executionVisibility = readExecutionVisibility(response);
           var measuredTimings = {};
           try {

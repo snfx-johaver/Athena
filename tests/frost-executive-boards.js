@@ -323,7 +323,7 @@ check('ingestion validates structured executive metadata and action references',
 check('asset versions publish both changed client assets on every Frost entry point', () => {
   for (const html of [index, frostIndex]) {
     assert.match(html, /\/css\/style\.css\?v=75/);
-    assert.match(html, /\/js\/app\.js\?v=150/);
+    assert.match(html, /\/js\/app\.js\?v=151/);
   }
 });
 

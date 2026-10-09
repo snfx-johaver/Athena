@@ -3849,7 +3849,12 @@
       const select = document.getElementById(field.id);
       if (!select) continue;
       const currentVal = savedData ? (savedData[field.key] || '') : '';
+      const savedUnavailable = currentVal && models.indexOf(currentVal) === -1
+        ? `<option value="${escapeHtml(currentVal)}" selected disabled data-model-state="unavailable">`
+          + `${escapeHtml(currentVal)} (unavailable)</option>`
+        : '';
       select.innerHTML = modelEmptyOption(field) +
+        savedUnavailable +
         models.map(m => `<option value="${escapeHtml(m)}" ${m === currentVal ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
     }
   }
@@ -3861,10 +3866,12 @@
       if (!select) continue;
       const val = savedData[field.key] || '';
       if (val) {
-        // If option exists, select it; otherwise add it
+        // The catalogue is unavailable, so the saved value is shown as
+        // unverified rather than reintroduced as if it were a valid choice.
         if (!select.querySelector(`option[value="${CSS.escape(val)}"]`)) {
           select.innerHTML = modelEmptyOption(field) +
-            `<option value="${escapeHtml(val)}" selected>${escapeHtml(val)}</option>`;
+            `<option value="${escapeHtml(val)}" selected disabled data-model-state="unknown">`
+            + `${escapeHtml(val)} (availability unknown)</option>`;
         } else {
           select.value = val;
         }

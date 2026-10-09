@@ -29,6 +29,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { selectChatModel } = require('../lib/chatModelSelection');
 
 const ROOT = path.join(__dirname, '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
@@ -95,8 +96,17 @@ check('embedding-only LocalAI models are rejected before chat dispatch',
     && isChatCapableModelId('qwen3:8b') === true);
 check('the models endpoint filters by the same server-side capability classifier',
   /data\.filter\(model => isChatCapableModelId\(model && model\.id\)\)/.test(serverSrc));
+const nonChatSelection = selectChatModel({
+  provider: 'local',
+  requestedModel: 'nomic-embed-text:latest',
+  availableLocalModels: ['nomic-embed-text:latest', 'qwen3:8b'],
+  isChatCapable: isChatCapableModelId,
+});
 check('chat rejects a non-chat model with an honest client error before upstream',
-  /!isChatCapableModelId\(model\)[^]*?status\(422\)[^]*?model_not_chat_capable/.test(serverSrc));
+  nonChatSelection.ok === false
+    && nonChatSelection.status === 422
+    && nonChatSelection.reason === 'model_not_chat_capable'
+    && /sendChatModelSelectionError\(res, selection\)/.test(serverSrc));
 check('the picker resets invalid selections to a real available chat model',
   /available\.indexOf\(currentModel\) === -1[^]*?configuredChatModel[^]*?available\[0\]/.test(appSrc));
 
