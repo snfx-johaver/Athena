@@ -209,16 +209,19 @@ check('KEEPER hygiene receipts discard private prose and preserve only aggregate
           { check: 'stale_proposals', status: 'unavailable', count: 0 },
         ],
         changes: [],
-        validation: ['aggregate-query-completed'],
+        validation: ['private-memory-value=VALIDATION_MUST_NOT_PERSIST'],
         handoffs: [],
-        errors: [],
+        errors: ['private-memory-value=ERROR_MUST_NOT_PERSIST'],
       }),
     'memory.hygiene_status',
   );
   assert.strictEqual(parsed.receipt.valid, true);
   assert.match(parsed.text, /^Memory hygiene status:/);
   assert.doesNotMatch(JSON.stringify(parsed), /DO_NOT_PERSIST/);
+  assert.doesNotMatch(JSON.stringify(parsed), /MUST_NOT_PERSIST/);
   assert.deepStrictEqual(parsed.receipt.changes, []);
+  assert.deepStrictEqual(parsed.receipt.validation, []);
+  assert.deepStrictEqual(parsed.receipt.errors, []);
 });
 
 check('ENVOY public protocol research freezes public-only tools and forbids private dispatch', () => {
@@ -258,16 +261,19 @@ check('ENVOY public research receipts persist public evidence without private pr
           sourceDate: '2025-06-18',
         }],
         changes: [],
-        validation: ['public-source-read'],
+        validation: ['private MCP result: VALIDATION_MUST_NOT_PERSIST'],
         handoffs: [],
-        errors: [],
+        errors: ['private MCP result: ERROR_MUST_NOT_PERSIST'],
       }),
     'public.protocol_research',
   );
   assert.strictEqual(parsed.receipt.valid, true);
   assert.match(parsed.text, /Current MCP protocol version: 2025-06-18/);
   assert.doesNotMatch(JSON.stringify(parsed), /DO_NOT_PERSIST/);
+  assert.doesNotMatch(JSON.stringify(parsed), /MUST_NOT_PERSIST/);
   assert.match(JSON.stringify(parsed.receipt.evidence), /modelcontextprotocol\.io/);
+  assert.deepStrictEqual(parsed.receipt.validation, []);
+  assert.deepStrictEqual(parsed.receipt.errors, []);
 });
 
 check('execution receipts fail closed when malformed or mismatched', () => {

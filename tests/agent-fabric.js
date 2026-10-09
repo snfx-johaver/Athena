@@ -514,6 +514,80 @@ function memoryRepository() {
       ['task.completed', 'task.failed', 'task.cancelled'].includes(event.event_type)).length, 1);
   });
 
+  await check('cancellation is rejected after result settlement begins', async () => {
+    const repository = memoryRepository();
+    let releaseArtifact;
+    let artifactStarted = false;
+    const originalCreateArtifact = repository.createArtifact;
+    repository.createArtifact = async (input) => {
+      artifactStarted = true;
+      await new Promise((resolve) => { releaseArtifact = resolve; });
+      return originalCreateArtifact(input);
+    };
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { return { ok: true, text: 'Final result' }; },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Finalize this result',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const executing = service.executeTask(created.task.id);
+    while (!artifactStarted) await new Promise((resolve) => setImmediate(resolve));
+    const cancellation = await service.cancelTask(created.task.id, 'owner@example.com');
+    assert.strictEqual(cancellation.ok, false);
+    assert.strictEqual(cancellation.status, 409);
+    assert.match(cancellation.error, /already being finalized/i);
+    releaseArtifact();
+    await executing;
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'completed');
+    assert.strictEqual(repository.events.filter((event) =>
+      ['task.completed', 'task.failed', 'task.cancelled'].includes(event.event_type)).length, 1);
+  });
+
+  await check('cancellation is rejected while an exception result is finalized', async () => {
+    const repository = memoryRepository();
+    let releaseFailure;
+    let failureStarted = false;
+    const originalFinishRun = repository.finishRun;
+    repository.finishRun = async (...args) => {
+      failureStarted = true;
+      await new Promise((resolve) => { releaseFailure = resolve; });
+      return originalFinishRun(...args);
+    };
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask() { throw new Error('planted runtime failure'); },
+      }]]),
+      logger: { error() {} },
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Fail while finalizing',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const executing = service.executeTask(created.task.id);
+    while (!failureStarted) await new Promise((resolve) => setImmediate(resolve));
+    const cancellation = await service.cancelTask(created.task.id, 'owner@example.com');
+    assert.strictEqual(cancellation.ok, false);
+    assert.strictEqual(cancellation.status, 409);
+    assert.match(cancellation.error, /already being finalized/i);
+    releaseFailure();
+    await executing;
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'failed');
+    assert.strictEqual(task.error_code, 'runtime_exception');
+    assert.strictEqual(repository.events.filter((event) =>
+      ['task.completed', 'task.failed', 'task.cancelled'].includes(event.event_type)).length, 1);
+  });
+
   await check('success-shaped empty runtime output is persisted as failure', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({

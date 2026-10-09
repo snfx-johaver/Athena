@@ -475,7 +475,13 @@ function fakePackages(scenario = {}) {
       assert.strictEqual(scenario.agentCalls[2].sessionKey, rotatedKey);
     });
     await check('a repeatedly archived session stops after the single recovery retry', async () => {
-      const scenario = {};
+      const scenario = {
+        clock: 0,
+        requestDurations: {
+          'chat.history': [2, 3],
+          agent: [5, 7],
+        },
+      };
       const packages = fakePackages(scenario);
       scenario.agentErrors = [
         (params) => new packages.GatewayClientRequestError(
@@ -496,6 +502,7 @@ function fakePackages(scenario = {}) {
         sessionId: 'repeated-archived-session',
         clientPackages: packages,
         deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-repeat-'))),
+        now: () => scenario.clock,
       });
       assert.strictEqual(result.ok, false);
       assert.strictEqual(result.reason, 'gateway_error');
@@ -503,6 +510,7 @@ function fakePackages(scenario = {}) {
       assert.match(result.summary, /active model session/i);
       assert.strictEqual(scenario.agentCalls.length, 2);
       assert.notStrictEqual(scenario.agentCalls[0].sessionKey, scenario.agentCalls[1].sessionKey);
+      assert.strictEqual(result.timings.totalMs, 17);
     });
     await check('rotated session keys remain isolated by browser session and agent', async () => {
       const scenario = {};
@@ -806,6 +814,46 @@ function fakePackages(scenario = {}) {
     assert.strictEqual(lifecycle.some((event) =>
       event.stage === 'tool' && event.tool === 'public.web'), true);
     assert.doesNotMatch(JSON.stringify(lifecycle), /PRIVATE CONTENT MUST NOT LEAK/);
+  });
+
+  await check('post-tool terminal failures retain tool and synthesis attribution', async () => {
+    const failedTool = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Use one bounded tool.' }],
+      sessionId: 'failed-tool-stage',
+      clientPackages: fakePackages({
+        agentEvents: [{
+          stream: 'tool',
+          data: { phase: 'result', toolName: 'public.web', status: 'failed' },
+        }],
+        terminal: { status: 'error', providerStarted: true },
+      }),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-failed-tool-stage-'))),
+    });
+    assert.strictEqual(failedTool.code, 'tool_failed');
+    assert.strictEqual(failedTool.stage, 'tool');
+
+    const synthesis = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Use one bounded tool.' }],
+      sessionId: 'post-tool-synthesis-stage',
+      clientPackages: fakePackages({
+        agentEvents: [{
+          stream: 'tool',
+          data: { phase: 'result', toolName: 'public.web', status: 'completed' },
+        }],
+        terminal: { status: 'error', providerStarted: true },
+      }),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-synthesis-stage-'))),
+    });
+    assert.strictEqual(synthesis.code, 'synthesis_failed');
+    assert.strictEqual(synthesis.stage, 'synthesis');
   });
 
   await check('the configured budget is shared across model phases deterministically', async () => {
