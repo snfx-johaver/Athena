@@ -8,6 +8,8 @@ PLUGIN_SPEC="${OPENCLAW_COPILOT_PLUGIN_SPEC:-@openclaw/copilot@2026.9.8}"
 AGENTS="${OPENCLAW_COPILOT_AGENTS:-FORGE}"
 MODEL="${OPENCLAW_COPILOT_MODEL:-github-copilot/auto}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SAFE_CATALOGUE="$SCRIPT_DIR/safe-mcp-catalogue.js"
+SAFE_CATALOGUE_POLICY="$SCRIPT_DIR/../../config/openclaw-mcp-catalogue.policy.json"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 receipt() { printf 'RECEIPT %s=%s\n' "$1" "$2"; }
@@ -93,3 +95,10 @@ receipt runtime copilot
 receipt agents "$AGENTS"
 receipt model "$MODEL"
 receipt host_config "$HOST_CONFIG"
+
+SAFE_CATALOGUE_TMP="/tmp/snfx-safe-mcp-catalogue.js"
+SAFE_CATALOGUE_POLICY_TMP="/tmp/snfx-safe-mcp-catalogue.policy.json"
+docker cp "$SAFE_CATALOGUE" "$CONTAINER:$SAFE_CATALOGUE_TMP"
+docker cp "$SAFE_CATALOGUE_POLICY" "$CONTAINER:$SAFE_CATALOGUE_POLICY_TMP"
+docker exec "$CONTAINER" node "$SAFE_CATALOGUE_TMP" --policy "$SAFE_CATALOGUE_POLICY_TMP"
+docker exec -u 0 "$CONTAINER" rm -f "$SAFE_CATALOGUE_TMP" "$SAFE_CATALOGUE_POLICY_TMP"

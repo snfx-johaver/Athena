@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "servers": {
+    "homeassistant": {
+      "displayName": "Home Assistant",
+      "routeClass": "direct"
+    },
+    "mcp-hub": {
+      "displayName": "MCP Hub",
+      "routeClass": "proxy"
+    }
+  },
+  "routing": [
+    {
+      "toolPrefix": "homeassistant__",
+      "allowedRouteClasses": [
+        "direct"
+      ]
+    }
+  ]
+}

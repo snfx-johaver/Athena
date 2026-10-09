@@ -8,6 +8,13 @@ const PLUGIN_ID = 'searxng';
 const OFFICIAL_PACKAGE = '@openclaw/searxng-plugin';
 const DEFAULT_MCP_SERVER_ID = 'searxng';
 const PATCH_FILE = path.join(__dirname, '..', 'config', 'openclaw-searxng.patch.json5');
+const SAFE_MCP_CATALOGUE = path.join(
+  __dirname,
+  '..',
+  'integrations',
+  'openclaw',
+  'safe-mcp-catalogue.js'
+);
 
 function parseVersion(value) {
   const match = String(value || '').match(/\b(\d{4})\.(\d+)\.(\d+)\b/);
@@ -153,6 +160,8 @@ function main(env = process.env, runImpl = run) {
     runImpl('openclaw', ['config', 'validate', '--json'], { env });
   }
 
+  runImpl(process.execPath, [SAFE_MCP_CATALOGUE], { env });
+
   console.log(
     'Configured the official OpenClaw SearXNG provider. ' +
     'Run an agent web-search turn and confirm SearXNG receives the query before declaring live activation complete.'
@@ -174,6 +183,7 @@ module.exports = {
   OFFICIAL_PACKAGE,
   PATCH_FILE,
   PLUGIN_ID,
+  SAFE_MCP_CATALOGUE,
   commandLabel,
   compareVersions,
   configPathForMcpServer,
