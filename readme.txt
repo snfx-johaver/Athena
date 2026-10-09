@@ -603,6 +603,11 @@ write boundary: browser paths are never accepted, and symlinks/escapes fail.
 KOMETA_SEPARATOR_DIR is a dedicated writable directory. The `kometa-runner`
 service alone mounts `/var/run/docker.sock`; `snfx-online` communicates through
 the `kometa-runner-state` volume and cannot submit command text or arguments.
+The runner uses lib/kometaLog.js to classify each run's stdout/stderr. ERROR or
+CRITICAL log levels mark the job failed even when Docker exits 0; warnings alone
+do not. Cancellation, timeout, and the original exit code remain unchanged.
+Build the sidecar from the repository root with its targeted-copy Dockerfile
+(docker build -f apps/kometa-runner/Dockerfile .), as configured in Compose.
 
 
 ================================================================================
@@ -1426,6 +1431,7 @@ snfx-online/
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
+    kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries
     kometa-sort.js            Sort A-Z: no false dirty flag, order is stable
     kometa-galaxy.js          Media Galaxy: per-collection names and events are

@@ -2,8 +2,9 @@ FROM node:24.20.0-alpine
 
 RUN apk add --no-cache docker-cli
 
-WORKDIR /runner
-COPY runner.js ./
+WORKDIR /app/apps/kometa-runner
+COPY apps/kometa-runner/runner.js ./
+COPY lib/kometaLog.js /app/lib/kometaLog.js
 
 # This sidecar owns the Docker socket and therefore already has host-root
 # authority. It has no listener, application credentials, or source mounts;

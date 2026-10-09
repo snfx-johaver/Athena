@@ -349,7 +349,9 @@ services:
   # writing fixed-kind job records to the shared state directory; it never sees
   # the socket and never accepts command strings or arguments from a browser.
   kometa-runner:
-    build: ./apps/kometa-runner
+    build:
+      context: .
+      dockerfile: apps/kometa-runner/Dockerfile
     container_name: snfx-kometa-runner
     restart: unless-stopped
     environment:
