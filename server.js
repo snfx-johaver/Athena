@@ -66,7 +66,10 @@ const {
   buildLocalChatBody,
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
-const { selectChatModel } = require('./lib/chatModelSelection');
+const {
+  normalizeLocalModelCatalogue,
+  selectChatModel,
+} = require('./lib/chatModelSelection');
 const {
   WRITING_MODEL,
   createWritingTransformer,
@@ -6227,13 +6230,13 @@ async function loadLocalChatModels(signal, options = {}) {
       return { ok: false, status: resp.status, reason: 'model_catalog_unavailable' };
     }
     const data = await resp.json();
+    const catalogue = normalizeLocalModelCatalogue(data, isChatCapableModelId);
+    if (!catalogue.ok) {
+      return { ok: false, status: 0, reason: catalogue.reason };
+    }
     return {
       ok: true,
-      models: Array.isArray(data && data.data)
-        ? data.data
-          .map(model => String(model && model.id || '').trim())
-          .filter(model => model && isChatCapableModelId(model))
-        : [],
+      models: catalogue.models,
       data,
     };
   } catch (error) {
@@ -6305,11 +6308,16 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
       return res.status(failure.status).json({ error: `${getAiProviderName()}: ${failure.error}` });
     }
     const data = await resp.json();
+    const catalogue = normalizeLocalModelCatalogue(data, isChatCapableModelId);
+    if (!catalogue.ok) {
+      return res.status(502).json({ error: `Cannot read ${getAiProviderName()} model catalogue` });
+    }
     res.json({
-      ...data,
-      data: Array.isArray(data && data.data)
-        ? data.data.filter(model => isChatCapableModelId(model && model.id))
-        : [],
+      ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
+      data: catalogue.entries.filter((model) => {
+        const id = typeof model === 'string' ? model : model && (model.id || model.name);
+        return isChatCapableModelId(id);
+      }),
     });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });

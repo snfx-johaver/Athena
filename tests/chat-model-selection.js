@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   configuredModel,
+  normalizeLocalModelCatalogue,
   selectChatModel,
 } = require('../lib/chatModelSelection');
 const { chatFailureMessage } = require('../public/js/chat-failure');
@@ -16,6 +17,68 @@ const integrations = {
 };
 const available = ['qwen3:8b', 'llama3.2:latest'];
 const isChatCapable = model => !model.includes('embed');
+
+const topLevelCatalogue = normalizeLocalModelCatalogue(
+  [{ id: 'qwen3:8b' }, { name: 'llama3.2:latest' }],
+  isChatCapable
+);
+assert.deepStrictEqual(topLevelCatalogue.models, available);
+const topLevelRuntime = selectChatModel({
+  provider: 'local',
+  requestedModel: 'qwen3:8b',
+  integrations,
+  availableLocalModels: topLevelCatalogue.models,
+  isChatCapable,
+});
+assert.strictEqual(
+  topLevelRuntime.ok,
+  true,
+  'MUST-FAIL control: removing top-level catalogue support must reject a valid runtime model'
+);
+const topLevelAdminAdmission = selectChatModel({
+  provider: 'local',
+  requestedModel: 'llama3.2:latest',
+  integrations: { ...integrations, localaiChatModel: 'llama3.2:latest' },
+  availableLocalModels: topLevelCatalogue.models,
+  isChatCapable,
+});
+assert.strictEqual(
+  topLevelAdminAdmission.ok,
+  true,
+  'MUST-FAIL control: settings admission must accept an available model from a top-level catalogue'
+);
+
+const malformedCatalogue = normalizeLocalModelCatalogue(
+  { object: 'list', models: [{ id: 'qwen3:8b' }] },
+  isChatCapable
+);
+assert.strictEqual(
+  malformedCatalogue.ok,
+  false,
+  'MUST-FAIL control: malformed HTTP-200 catalogue shapes must not become confirmed empty inventory'
+);
+const malformedRuntime = selectChatModel({
+  provider: 'local',
+  requestedModel: 'qwen3:8b',
+  integrations,
+  availableLocalModels: malformedCatalogue.models,
+  isChatCapable,
+});
+assert.strictEqual(malformedRuntime.ok, false);
+assert.strictEqual(malformedRuntime.reason, 'model_catalog_unavailable');
+assert.notStrictEqual(malformedRuntime.reason, 'model_unavailable');
+const malformedAdminAdmission = selectChatModel({
+  provider: 'local',
+  requestedModel: 'qwen3:8b',
+  integrations,
+  availableLocalModels: malformedCatalogue.models,
+  isChatCapable,
+});
+assert.strictEqual(
+  malformedAdminAdmission.reason,
+  'model_catalog_unavailable',
+  'settings admission must reject malformed successful catalogues as unknown, not absent'
+);
 
 const stale = selectChatModel({
   provider: 'local',
@@ -146,6 +209,16 @@ assert.match(
   server,
   /if \('localaiChatModel' in body\) \{[\s\S]*?loadLocalChatModels[\s\S]*?selectChatModel/,
   'settings admission must validate a saved local chat model against the live catalogue'
+);
+assert.match(
+  server,
+  /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)[\s\S]*?if \(!catalogue\.ok\)/,
+  'runtime and settings admission must classify malformed successful catalogues as unknown'
+);
+assert.doesNotMatch(
+  server,
+  /Array\.isArray\(data && data\.data\)[\s\S]{0,200}:\s*\[\]/,
+  'MUST-FAIL control: unsupported catalogue shapes must not silently become confirmed empty inventory'
 );
 assert.doesNotMatch(
   server,
