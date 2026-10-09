@@ -6785,7 +6785,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable(requested, int)) {
-      return res.status(503).json({
+      return res.status(424).json({
         error: `${requested} is not configured`,
         provider: requested,
         reason: 'not_configured',
@@ -6814,7 +6814,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Only reachable via voiceChatProvider:'auto' mirroring a cloudProvider
       // this build does not know. Named as a configuration fault rather than
       // quietly answering with something the operator did not choose.
-      return res.status(503).json({
+      return res.status(424).json({
         error: `${requested} is not a known chat provider`,
         provider: requested,
         reason: 'not_configured',
