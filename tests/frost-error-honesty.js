@@ -94,8 +94,14 @@ check('embedding-only LocalAI models are rejected before chat dispatch',
   isChatCapableModelId('nomic-embed-text:latest') === false
     && isChatCapableModelId('text-embedding-3-small') === false
     && isChatCapableModelId('qwen3:8b') === true);
+const modelsEndpointStart = serverSrc.indexOf("app.get('/api/ai/models'");
+const modelsEndpointEnd = serverSrc.indexOf('// Web search via SearXNG', modelsEndpointStart);
+const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
+  ? ''
+  : serverSrc.slice(modelsEndpointStart, modelsEndpointEnd);
 check('the models endpoint filters by the same server-side capability classifier',
-  /data\.filter\(model => isChatCapableModelId\(model && model\.id\)\)/.test(serverSrc));
+  /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)/.test(modelsEndpointSrc)
+    && /return isChatCapableModelId\(id\)/.test(modelsEndpointSrc));
 const nonChatSelection = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
@@ -231,15 +237,10 @@ check(
   `500 mapped to ${backend500.status} "${backend500.error}"`
 );
 
-const modelsRouteStart = serverSrc.indexOf("app.get('/api/ai/models'");
-const modelsRouteEnd = serverSrc.indexOf('// Web search via SearXNG', modelsRouteStart);
-const modelsRoute = modelsRouteStart === -1 || modelsRouteEnd === -1
-  ? ''
-  : serverSrc.slice(modelsRouteStart, modelsRouteEnd);
 check(
   'the model probe route uses the proxy failure classifier',
-  /describeAiProxyFailure\(resp\.status\)/.test(modelsRoute)
-    && !/LocalAI unreachable/.test(modelsRoute),
+  /describeAiProxyFailure\(resp\.status\)/.test(modelsEndpointSrc)
+    && !/LocalAI unreachable/.test(modelsEndpointSrc),
   'the route can regress by re-collapsing upstream 401/403/500 into a guessed outage'
 );
 
