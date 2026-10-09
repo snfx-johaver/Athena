@@ -367,6 +367,26 @@ check('success without verification stages is rejected', () => {
   );
 });
 
+check('verified control progress is exact, ordered, and completed', () => {
+  const validProgress = validReceipt().progress;
+  for (const progress of [
+    [validProgress[0], validProgress[2], validProgress[1], validProgress[3]],
+    validProgress.map((entry, index) => (
+      index === 2 ? { ...entry, status: 'failed' } : entry
+    )),
+    validProgress.map((entry, index) => (
+      index === 3 ? { ...entry, status: 'skipped' } : entry
+    )),
+    [...validProgress, { stage: 'verify', status: 'completed' }],
+  ]) {
+    const receipt = validReceipt({ progress });
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
+});
+
 check('observed or verified results without an actual value are rejected', () => {
   const receipt = validReceipt({
     results: [{
@@ -574,6 +594,7 @@ check('server routes HA before board and site context are loaded', () => {
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
   assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
+  assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)/);
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);

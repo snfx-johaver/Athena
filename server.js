@@ -115,7 +115,6 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
-  hasHomeAssistantProfile,
   homeAssistantContext,
   homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
@@ -6839,8 +6838,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  const homeAssistantClassification = hasHomeAssistantProfile(requestedProfiles)
-      && latestUserText.trim()
+  const homeAssistantClassification = latestUserText.trim()
     ? await classifyHomeAssistantTurn(
       provider,
       model,

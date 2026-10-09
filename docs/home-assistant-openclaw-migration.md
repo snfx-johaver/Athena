@@ -30,12 +30,14 @@ direct-provider tool loop is built.
   owner.
 - A fresh server-classified HA decision, not merely the presence of
   `home-read` or `home-control`, is intercepted before Frost board context,
-  site RAG, or web-search context is loaded.
+  site RAG, or web-search context is loaded. Chat reclassification runs even
+  when a stale or direct client omitted capability profiles.
 - Operational turns are pinned to the OpenClaw `hearth` agent.
 - HEARTH resolves current areas, devices, entities, aliases, state, and
   capabilities through its native Home Assistant MCP connection.
 - State-changing requests must return all four stages:
-  `resolve`, `capability_check`, `execute`, and `verify`.
+  `resolve`, `capability_check`, `execute`, and `verify`, exactly once and in
+  that order. A verified receipt requires all four stages to be completed.
 - SNFX accepts a result only when it contains a valid
   `SNFX_HOME_ASSISTANT_RESULT` receipt. Missing, malformed, incomplete, or
   success-shaped receipts fail closed.
