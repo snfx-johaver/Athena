@@ -117,11 +117,28 @@
     return { clear, read, resolve, write };
   }
 
+  function scrollLatestAfterLayout(viewport, requestFrame) {
+    if (!viewport) return false;
+    const schedule = typeof requestFrame === 'function'
+      ? requestFrame
+      : typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : null;
+    if (!schedule) return false;
+    schedule(function() {
+      schedule(function() {
+        viewport.scrollTop = viewport.scrollHeight;
+      });
+    });
+    return true;
+  }
+
   return {
     buildAgentTaskObjective,
     chooseActive,
     createActiveThreadStore,
     modeLabel,
     resume,
+    scrollLatestAfterLayout,
   };
 }));

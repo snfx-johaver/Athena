@@ -8428,6 +8428,20 @@
       var historyReady = Promise.resolve();
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
 
+      function scrollConversationToLatestAfterLayout() {
+        if (!panel.classList.contains('open')) return false;
+        return window.SNFXChatHistoryState.scrollLatestAfterLayout(
+          messagesEl,
+          window.requestAnimationFrame.bind(window)
+        );
+      }
+
+      function scrollConversationToLatestOnOpen() {
+        Promise.resolve(historyReady)
+          .catch(function() {})
+          .then(scrollConversationToLatestAfterLayout);
+      }
+
       function setHistoryDrawer(open) {
         historyDrawer.classList.toggle('open', open);
         historyDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -8539,6 +8553,7 @@
             item.setAttribute('aria-selected', item.dataset.conversationId === conversation.id ? 'true' : 'false');
           });
           historyStatus.hidden = true;
+          scrollConversationToLatestAfterLayout();
         }).catch(function(error) {
           historyStatus.hidden = false;
           historyStatus.textContent = error.message || 'Conversation could not be opened.';
@@ -8721,6 +8736,15 @@
         else renderEmptyConversation();
       });
 
+      if (typeof MutationObserver === 'function') {
+        var frostPanelWasOpen = panel.classList.contains('open');
+        new MutationObserver(function() {
+          var open = panel.classList.contains('open');
+          if (open && !frostPanelWasOpen) scrollConversationToLatestOnOpen();
+          frostPanelWasOpen = open;
+        }).observe(panel, { attributes: true, attributeFilter: ['class'] });
+      }
+
       function openFrostPanel() {
         panel.classList.add('open');
         orb.style.visibility = 'hidden';
@@ -8728,6 +8752,7 @@
         orb.style.transform = 'scale(0.5)';
         orb.style.pointerEvents = 'none';
         muteBtn.style.display = 'none';
+        if (typeof MutationObserver !== 'function') scrollConversationToLatestOnOpen();
         setTimeout(function() { inputEl.focus(); }, 600);
       }
 
