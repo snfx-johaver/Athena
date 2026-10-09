@@ -10,6 +10,8 @@ const ROOT = path.join(__dirname, '..');
 const SOURCE = path.join(ROOT, 'integrations', 'openclaw', 'safe-mcp-catalogue.js');
 const TEST = path.join(__dirname, 'openclaw-mcp-catalogue.js');
 const original = fs.readFileSync(SOURCE, 'utf8').replace(/\r\n/g, '\n');
+const POLICY = path.join(ROOT, 'config', 'openclaw-mcp-catalogue.policy.json');
+const originalPolicy = fs.readFileSync(POLICY, 'utf8').replace(/\r\n/g, '\n');
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-mcp-catalogue-'));
 
 const mutations = [
@@ -30,6 +32,24 @@ const mutations = [
   ],
 ];
 
+const policyMutations = [
+  [
+    'omitting Network ownership',
+    /,\s*\{\s*"toolPrefix": "network__"[\s\S]*?"requireReadOnly": true\s*\}/,
+    '',
+  ],
+  [
+    'assigning Protect to the wrong route class',
+    /("toolPrefix": "protect__"[\s\S]*?"allowedRouteClasses": \[\s*)"proxy"/,
+    '$1"direct"',
+  ],
+  [
+    'overlapping the Network namespace',
+    /"toolPrefix": "network__"/,
+    '"toolPrefix": "protect_"',
+  ],
+];
+
 let caught = 0;
 try {
   for (const [label, anchor, replacement] of mutations) {
@@ -47,8 +67,22 @@ try {
     caught += 1;
     console.log(`  \u2713 caught ${label}`);
   }
+  for (const [label, anchor, replacement] of policyMutations) {
+    const mutant = originalPolicy.replace(anchor, replacement);
+    assert.notStrictEqual(mutant, originalPolicy, `policy mutation must change source: ${label}`);
+    const mutantPath = path.join(tempDir, `policy-${caught}.json`);
+    fs.writeFileSync(mutantPath, mutant);
+    const result = spawnSync(process.execPath, [TEST], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, OPENCLAW_MCP_POLICY_SRC: mutantPath },
+    });
+    assert.notStrictEqual(result.status, 0, `MUST-FAIL CONTROL: ${label}`);
+    caught += 1;
+    console.log(`  \u2713 caught ${label}`);
+  }
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }
 
-console.log(`\nOpenClaw MCP catalogue mutations: ${caught}/${mutations.length} caught\n`);
+console.log(`\nOpenClaw MCP catalogue mutations: ${caught}/${mutations.length + policyMutations.length} caught\n`);

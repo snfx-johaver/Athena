@@ -51,6 +51,7 @@ const ENUMS = {
   errorCode: new Set([
     'auth_required', 'invalid_response', 'permission_denied', 'probe_failed',
     'protocol_error', 'route_class_mismatch', 'route_class_unknown',
+    'namespace_owner_overlap',
     'route_not_read_only', 'timeout', 'tls_error', 'unavailable',
   ]),
   routingStatus: new Set(['accepted', 'drift', 'unverifiable']),
@@ -140,6 +141,18 @@ function loadPolicy(filePath = DEFAULT_POLICY) {
   }
   const servers = isRecord(parsed.servers) ? parsed.servers : {};
   const routing = Array.isArray(parsed.routing) ? parsed.routing : [];
+  const prefixes = routing
+    .filter(isRecord)
+    .map((row) => String(row.toolPrefix || ''))
+    .filter(Boolean);
+  for (let index = 0; index < prefixes.length; index += 1) {
+    for (let other = index + 1; other < prefixes.length; other += 1) {
+      if (prefixes[index].startsWith(prefixes[other])
+          || prefixes[other].startsWith(prefixes[index])) {
+        throw new Error('MCP catalogue policy contains overlapping tool prefixes');
+      }
+    }
+  }
   return { schemaVersion: SCHEMA_VERSION, servers, routing };
 }
 
@@ -300,7 +313,18 @@ function projectCatalogue({ statusRaw, probes, policy, generatedAt }) {
       status = 'unverifiable';
       code = 'route_class_unknown';
     } else {
+      const owners = new Map();
       for (const tool of matching) {
+        const ids = owners.get(tool.name) || new Set();
+        ids.add(tool.serverId);
+        owners.set(tool.name, ids);
+      }
+      if ([...owners.values()].some((ids) => ids.size > 1)) {
+        status = 'drift';
+        code = 'namespace_owner_overlap';
+      }
+      for (const tool of matching) {
+        if (code) break;
         const server = servers.find((item) => item.id === tool.serverId);
         if (!server || server.routeClass === 'unknown') {
           status = 'unverifiable';

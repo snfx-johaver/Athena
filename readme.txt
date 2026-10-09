@@ -1410,6 +1410,8 @@ snfx-online/
     openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback
     openclaw-mcp-catalogue.js Secret-planted safe projection, schema and routing drift checks
     openclaw-mcp-catalogue.mutations.js launch/config/endpoint leak must-fail controls
+    openclaw-grid-tools.js   Exact read-only Network/Protect grants from the safe catalogue
+    grid-operational-prompts.js Fifty-prompt Network/Protect routing and receipt-grounding streak
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
     agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring

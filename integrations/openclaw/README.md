@@ -24,15 +24,38 @@ objects, environment values, stdio arguments, working directories, raw
 diagnostics, response bodies, redirects, or unknown properties.
 
 `config/openclaw-mcp-catalogue.policy.json` is the source-controlled
-classification boundary. The current policy accepts `homeassistant__*` only
-from the direct Home Assistant server. An unclassified owner, absent tool
-ownership, or a proxy-class owner is reported as unverifiable or drift; it is
-never silently accepted.
+classification boundary. The policy accepts `homeassistant__*` only from the
+direct Home Assistant server, and read-only `network__*` / `protect__*` only
+from the classified MCP Hub proxy. An unclassified owner, absent tool
+ownership, namespace overlap, writable Network/Protect tool, or route-class
+drift is reported as unverifiable or drift; it is never silently accepted.
 
 The Signal and Copilot installers run this collector after their existing
 runtime checks. `scripts/configure-openclaw-searxng.js` also runs it after
 removing the obsolete MCP route. Do not replace those calls with shell pipes,
 debug capture, `tee`, workflow artifacts, or direct raw JSON serialization.
+
+To correct GRID tool allowlist drift without granting mutation authority, run
+the safe collector to a private temporary file, then patch the live config from
+that sanitized projection:
+
+```bash
+umask 077
+node integrations/openclaw/safe-mcp-catalogue.js > /tmp/snfx-safe-mcp.json
+node integrations/openclaw/configure-grid-tools.js \
+  --config /home/node/.openclaw/openclaw.json \
+  --catalogue /tmp/snfx-safe-mcp.json \
+  --agent GRID \
+  --write
+rm -f /tmp/snfx-safe-mcp.json
+```
+
+The patch replaces only GRID's `network__*` / `protect__*` allowlist entries
+with the exact read-only tool names whose ownership the safe catalogue accepted.
+It preserves unrelated GRID tools and fails closed when either namespace is
+missing, writable, overlapping, or misowned. Restart OpenClaw and rerun the
+safe collector after the patch; do not apply this correction from SNFX without
+coordinator authorization.
 
 ## Signal channel with Home Assistant coexistence
 

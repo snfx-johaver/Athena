@@ -235,7 +235,7 @@
         "service.change": { "capability": "infrastructure.write", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["postgres.read", "media.status", "network.read", "ollama__*", "searxng__search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["postgres__*", "media__*", "network__*", "protect__*", "ollama__*", "searxng__search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
       "handoffs": [
