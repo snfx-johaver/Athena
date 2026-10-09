@@ -2447,25 +2447,32 @@ async function setupVoice() {
       }
       return revealed;
     }
+    function applyWidgetCommandToAll(action) {
+      const affected = [];
+      for (const [id, panel] of widgetRegistry.entries()) {
+        if (action === 'minimize' && savedWidgetLayout[id]?.removed === true) continue;
+        cancelWidgetPresentation(id);
+        if (action === 'close') {
+          removeWidget(panel, false);
+        } else {
+          savedWidgetLayout[id] = {
+            ...(savedWidgetLayout[id] || {}),
+            minimized: true,
+          };
+          if (widgetConnected(panel)) setWidgetMinimized(panel, true);
+        }
+        affected.push(panel.getAttribute('aria-label') || id);
+      }
+      if (affected.length) persistWidgetLayout();
+      return affected;
+    }
     const handleWidgetCommand = text => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return null;
       const command = parseWidgetCommand(text);
       if (!command) return null;
       shadowPresentation(text, command);
       if (command.all) {
-        const affected = [];
-        for (const [id, panel] of widgetRegistry.entries()) {
-          if (command.action === 'minimize' && !widgetConnected(panel)) continue;
-          cancelWidgetPresentation(id);
-          if (command.action === 'close') {
-            removeWidget(panel, false);
-          } else {
-            savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
-            setWidgetMinimized(panel, true);
-          }
-          affected.push(panel.getAttribute('aria-label') || id);
-        }
-        if (affected.length) persistWidgetLayout();
+        const affected = applyWidgetCommandToAll(command.action);
         return {
           handled: true,
           message: command.action === 'close'
