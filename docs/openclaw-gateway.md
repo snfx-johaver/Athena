@@ -507,3 +507,55 @@ keeps the configured OpenClaw agent-turn budget (`OPENCLAW_AGENT_TIMEOUT_MS`,
 default 120000 ms). It deliberately does not inherit the much shorter Gateway
 connection/probe timeout (`integrations.openclawTimeoutMs`, default 4000 ms).
 Model selection remains owned by OpenClaw's agent configuration.
+
+## MCP catalogue credential containment
+
+OpenClaw's upstream CLI currently builds machine output from resolved transport
+descriptions:
+
+1. `src/cli/mcp-cli.ts` `buildMcpStatusEntries()` assigns
+   `resolved.description` to the JSON `launch` property.
+2. The same file's `readMcpProbeResult()` assigns each catalogue server's
+   `launchSummary` to another JSON `launch` property.
+3. `openclaw mcp status --json` and `openclaw mcp probe --json` serialize those
+   objects through `defaultRuntime.writeJson(...)`.
+
+That chain is owned by OpenClaw, not this repository. A resolved HTTP
+description can contain the complete endpoint, including a private
+Home Assistant MCP path capability. Argument-level token redaction does not
+fix this class of leak, and partial URL redaction is not an acceptable
+boundary: userinfo, path, query, fragment, headers, environment values,
+redirects, or nested diagnostics can each carry credentials.
+
+The source-controlled containment is
+`integrations/openclaw/safe-mcp-catalogue.js`. It is the only automation file
+allowed to invoke raw MCP status/probe JSON. Raw bytes remain transient inside
+that process, are size-bounded, and are never included in thrown errors. The
+process emits only a closed projection validated with additional properties
+forbidden. Each enabled server is probed separately so a tool can be associated
+with an opaque server ID and checked against the direct/proxy policy without
+publishing its endpoint.
+
+The exact upstream remediation is to replace both CLI JSON DTOs with one
+machine-safe allowlisted catalogue type that never contains a resolved launch
+description or raw diagnostic. It should expose only schema/version/time,
+opaque identity and safe display metadata, configured/enabled/reachable,
+transport/auth/approval enums, bounded timeout/parallel values, capability
+booleans/counts, safe tool metadata, and closed coarse error codes. The
+upstream type and its nested tool/schema types must reject additional
+properties, and regression tests must plant credentials in URLs, userinfo,
+paths, queries, fragments, headers, env, stdio arguments, redirects,
+diagnostics, exceptions, bodies, and arbitrary nested values. Both
+`status --json` and `probe --json` need whole-serialization secret scans and
+must-fail mutations that reintroduce `launch`, config spreading, or endpoint
+interpolation.
+
+Local containment cannot make the installed OpenClaw CLI safe for an operator
+who runs either raw JSON command directly. It also cannot recover descriptions
+or input schemas that the current probe JSON does not provide; those fields
+remain absent rather than guessed. Static-header authentication is reported as
+`unknown` because current status JSON does not expose a safe class distinct
+from endpoint/config detail. Direct/proxy acceptance depends on the
+source-controlled policy and per-server tool ownership; unclassified servers
+fail closed as unverifiable. No installed OpenClaw distribution file is
+modified or hot-patched by this repository.

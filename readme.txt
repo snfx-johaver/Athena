@@ -1076,6 +1076,7 @@ snfx-online/
       configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
       configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
       install-copilot-runtime.sh    Host installer, validation, restart and receipts
+      safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       contracts/
         FORGE.md              Bounded repository implementation contract
@@ -1096,6 +1097,7 @@ snfx-online/
       knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
   config/
+    openclaw-mcp-catalogue.policy.json Safe display/route classification for MCP inventory
     openclaw-searxng.patch.json5 Official SearXNG provider patch with env SecretRef
     kometa-manager-manifest.json Exact nine-file YAML edit allowlist
 
@@ -1406,6 +1408,8 @@ snfx-online/
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
     openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
     openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback
+    openclaw-mcp-catalogue.js Secret-planted safe projection, schema and routing drift checks
+    openclaw-mcp-catalogue.mutations.js launch/config/endpoint leak must-fail controls
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
     agent-fabric-wiring.js    Schema, API, UI, dashboard and compatibility wiring

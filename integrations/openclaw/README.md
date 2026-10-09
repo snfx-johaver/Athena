@@ -1,5 +1,39 @@
 # OpenClaw deployment integration
 
+## Safe MCP inventory and status collection
+
+Repository automation must never print, save, attach, or forward the raw output
+of `openclaw mcp status --json` or `openclaw mcp probe --json`. Both commands
+currently include resolved launch metadata, and a launch string can contain a
+private bearer-style path capability even when ordinary token flags are
+redacted.
+
+Use only:
+
+```sh
+node integrations/openclaw/safe-mcp-catalogue.js
+```
+
+The collector captures raw CLI output only inside its process, probes each
+enabled server separately to retain tool ownership, and emits one validated
+allowlisted projection. It exposes opaque server IDs, source-controlled display
+names and route classes, transport/auth/approval enums, bounded timeouts,
+parallel and capability flags, counts, safe tool metadata, and coarse error
+codes. It never emits launch strings, URLs, endpoints, config, headers, auth
+objects, environment values, stdio arguments, working directories, raw
+diagnostics, response bodies, redirects, or unknown properties.
+
+`config/openclaw-mcp-catalogue.policy.json` is the source-controlled
+classification boundary. The current policy accepts `homeassistant__*` only
+from the direct Home Assistant server. An unclassified owner, absent tool
+ownership, or a proxy-class owner is reported as unverifiable or drift; it is
+never silently accepted.
+
+The Signal and Copilot installers run this collector after their existing
+runtime checks. `scripts/configure-openclaw-searxng.js` also runs it after
+removing the obsolete MCP route. Do not replace those calls with shell pipes,
+debug capture, `tee`, workflow artifacts, or direct raw JSON serialization.
+
 ## Signal channel with Home Assistant coexistence
 
 Use `install-signal-channel.sh` only with an already-linked
