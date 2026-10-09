@@ -11,6 +11,14 @@ with the human in Frost's session and route only the bounded private work:
   account or device;
 - never send an outbound message without an exact approved target and exact
   approved content binding;
+- refuse unapproved send or reply requests before asking for message content or
+  dispatching a connector tool;
+- keep preview-only work unsent and do not call communication connectors while
+  preparing it;
+- when target and content are available, present the safe channel/account
+  label, recipients, exact body, attachments, and reply context for owner
+  review. Approval binds one immutable revision; editing creates a new revision
+  and invalidates the prior approval;
 - preserve the existing Signal MCP action path. The channel transport is not a
   replacement for approved `message.send` actions.
 

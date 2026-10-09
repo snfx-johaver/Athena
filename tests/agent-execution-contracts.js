@@ -462,6 +462,26 @@ check('another GRID tool family remains a valid positive control', () => {
   }]).receipt.valid, true);
 });
 
+check('completed sends require verified delivery evidence', () => {
+  const parsed = parseExecutionResult(
+    'Sent.\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({
+        schemaVersion: 1,
+        status: 'completed',
+        operation: 'message.send',
+        summary: 'Sent.',
+        evidence: [],
+        changes: ['message sent'],
+        validation: [],
+        handoffs: [],
+        errors: [],
+      }),
+    'message.send',
+  );
+  assert.strictEqual(parsed.receipt.valid, false);
+  assert.strictEqual(parsed.receipt.error, 'missing_delivery_receipt');
+});
+
 check('board actions are constrained by agent ownership and authorization', () => {
   assert.strictEqual(
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,

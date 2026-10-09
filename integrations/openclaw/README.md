@@ -107,7 +107,16 @@ This channel configuration does not remove or replace any `mcp.servers.signal`
 entry. HEARTH retains the existing Signal MCP tool/action path. Every
 `message.send` execution additionally requires an exact target and exact
 content approval binding; changed target or content is blocked before the
-OpenClaw agent runs.
+OpenClaw agent runs. Unapproved send and reply requests are refused before
+content solicitation or connector dispatch. Channel-readiness operations accept
+only a closed projection of connection state, transport health, and a coarse
+error code; account identifiers, contacts, inventories, activity timestamps,
+message content, and authentication detail are rejected at the response
+boundary. Message drafts remain automatic. Actual sends expose an editable
+preview with the safe channel/account label, recipients, exact body,
+attachments, and reply context; approval freezes one hashed revision for
+exactly-once execution, while an edit creates a new revision that requires a
+new approval.
 
 The same bounded config patch grants only `outlook_mail_read` and
 `outlook_mail_write` to HEARTH's explicit `tools.allow`. Production uses the
