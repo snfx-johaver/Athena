@@ -1,7 +1,7 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=6';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=25';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=26';
 import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
@@ -2466,19 +2466,82 @@ async function setupVoice() {
       if (affected.length) persistWidgetLayout();
       return affected;
     }
+    function applyTargetedWidgetCommand(command, text) {
+      const affected = [];
+      const unavailable = [];
+      for (const id of command.ids) {
+        const panel = widgetRegistry.get(id);
+        const item = catalog.find(entry => entry.id === id);
+        const label = explicitWidgetCommandLabel(text, id)
+          || panel?.getAttribute('aria-label') || item?.title || id;
+        if (!enabledWidgetIds.has(id)) {
+          unavailable.push(`${label} is disabled by the site configuration`);
+          continue;
+        }
+        if (!panel || panel.dataset.widgetReady === 'false') {
+          unavailable.push(`${label} is unavailable`);
+          continue;
+        }
+        cancelWidgetPresentation(id);
+        if (command.action === 'close') {
+          affected.push(label);
+          removeWidget(panel, false);
+        } else {
+          savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+          setWidgetMinimized(panel, command.action === 'minimize');
+          placeWidget(panel);
+          affected.push(label);
+          if (['open', 'expand'].includes(command.action)) {
+            const heading = panel.querySelector('.frost-cc-widget-heading');
+            if (heading) heading.focus({ preventScroll: true });
+          }
+        }
+      }
+      if (!affected.length) {
+        return unavailable.length
+          ? { handled: true, status: 'unavailable', message: unavailable.join('. ') + '.' }
+          : null;
+      }
+      persistWidgetLayout();
+      const verb = {
+        open: 'Opened',
+        close: 'Closed',
+        minimize: 'Minimized',
+        expand: 'Expanded',
+      }[command.action];
+      if (command.action === 'open' || command.action === 'expand') {
+        const panel = widgetRegistry.get(command.ids[0]);
+        if (panel && panel.isConnected) {
+          panel.scrollIntoView({ block: 'nearest', inline: 'nearest',
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        }
+      }
+      return {
+        handled: true,
+        status: 'handled',
+        message: verb + ' ' + affected.join(', ') + '.'
+          + (unavailable.length ? ' ' + unavailable.join('. ') + '.' : ''),
+      };
+    }
     const handleWidgetCommand = text => {
-      if (!widgetPreferencesReady || modes.mode !== 'command-center') return null;
+      if (!widgetPreferencesReady || modes.mode !== 'command-center') {
+        return { handled: false, status: 'not_applicable' };
+      }
       const command = parseWidgetCommand(text);
-      if (!command) return null;
+      if (!command) return { handled: false, status: 'not_applicable' };
       shadowPresentation(text, command);
       if (command.all) {
         const affected = applyWidgetCommandToAll(command.action);
         return {
           handled: true,
+          status: 'handled',
           message: command.action === 'close'
             ? 'Closed all widgets.'
             : affected.length ? 'Minimized all open widgets.' : 'No open widgets to minimize.',
         };
+      }
+      if (isExplicitWidgetCommand(text)) {
+        return applyTargetedWidgetCommand(command, text);
       }
       if (clockCoordinatorEnabled
           && ['open', 'expand'].includes(command.action)
@@ -2954,61 +3017,13 @@ async function setupVoice() {
         } else if (!remainingIds.length) return null;
         command.ids = remainingIds;
       }
-      const affected = [];
-      const unavailable = [];
-      for (const id of command.ids) {
-        const panel = widgetRegistry.get(id);
-        const item = catalog.find(entry => entry.id === id);
-        const label = panel?.getAttribute('aria-label') || item?.title || id;
-        if (!enabledWidgetIds.has(id)) {
-          unavailable.push(`${label} is disabled by the site configuration`);
-          continue;
-        }
-        if (!panel || panel.dataset.widgetReady === 'false') {
-          unavailable.push(`${label} is unavailable`);
-          continue;
-        }
-        cancelWidgetPresentation(id);
-        if (command.action === 'close') {
-          affected.push(label);
-          removeWidget(panel, false);
-        } else {
-          savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
-          setWidgetMinimized(panel, command.action === 'minimize');
-          placeWidget(panel);
-          affected.push(label);
-        }
-      }
-      if (!affected.length) {
-        return unavailable.length
-          ? { handled: true, message: unavailable.join('. ') + '.' }
-          : null;
-      }
-      persistWidgetLayout();
-      const verb = {
-        open: 'Opened',
-        close: 'Closed',
-        minimize: 'Minimized',
-        expand: 'Expanded',
-      }[command.action];
-      if (command.action === 'open' || command.action === 'expand') {
-        const panel = widgetRegistry.get(command.ids[0]);
-        if (panel && panel.isConnected) {
-          panel.scrollIntoView({ block: 'nearest', inline: 'nearest',
-            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-        }
-      }
-      return {
-        handled: true,
-        message: verb + ' ' + affected.join(', ') + '.'
-          + (unavailable.length ? ' ' + unavailable.join('. ') + '.' : ''),
-      };
+      return applyTargetedWidgetCommand(command, text);
     };
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
       const commandResult = handleWidgetCommand(event.detail?.text);
-      if (commandResult) {
+      if (commandResult?.handled) {
         if (event.detail && typeof event.detail === 'object') event.detail.result = commandResult;
         if (event.cancelable) event.preventDefault();
         return;

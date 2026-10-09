@@ -13,6 +13,7 @@ const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.j
 const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
 const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.css'), 'utf8');
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
+const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
@@ -23,6 +24,16 @@ function check(label, fn) {
   fn();
   checks += 1;
   console.log(`  ok  ${label}`);
+}
+
+function loadWidgetContext() {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContextSource.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  return module.exports;
 }
 
 console.log('\nbrowser task client wiring');
@@ -233,6 +244,70 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     });
     assert.deepStrictEqual(calls, ['agent'],
       'task-only Copilot runtime must not be sent to /api/ai/chat');
+  }
+  {
+    const widgetContext = loadWidgetContext();
+    for (const text of [
+      'Show the Grid widget and keep it open.',
+      'OPEN AGENT GRID WIDGET!',
+      'Show the Browser widget and keep it open.',
+    ]) {
+      const calls = [];
+      vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+        inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
+        currentProvider: 'copilot', interactionMode: 'agent', isMcpEnabled: false,
+        browserWorkerCutoverEnabled: true,
+        homeAssistantOpenclawCutoverEnabled: false,
+        appendMessage() {}, chatHistory: [], boundSearchContext() {},
+        persistDurableMessage() {}, publishRequestPath() {},
+        resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
+        shouldUseWebSearch: () => false,
+        isExplicitHomeAssistantControlRequest: () => false,
+        canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+        continueBrowserTask: () => calls.push('follow-up'),
+        doAgentTask: () => calls.push('agent'),
+        startBrowserTask: () => calls.push('browser'),
+        doSearchThenChat: () => calls.push('search'),
+        doChat: () => calls.push('chat'),
+        window: {
+          SNFXHandleWidgetCommand(value) {
+            return widgetContext.parseWidgetCommand(value)
+              ? { handled: true, message: 'Opened Grid Agent.' }
+              : null;
+          },
+        },
+      });
+      assert.deepStrictEqual(calls, [], `${text} must not create an Agent task`);
+    }
+    const calls = [];
+    vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      inputEl: { value: 'Ask the Grid agent to inspect the NAS.', style: {} },
+      isStreaming: false, isSearchEnabled: false,
+      sendBtn: { disabled: false },
+      currentProvider: 'copilot', interactionMode: 'agent', isMcpEnabled: false,
+      browserWorkerCutoverEnabled: true,
+      homeAssistantOpenclawCutoverEnabled: false,
+      appendMessage() {}, chatHistory: [], boundSearchContext() {},
+      persistDurableMessage() {}, publishRequestPath() {},
+      resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
+      shouldUseWebSearch: () => false,
+      isExplicitHomeAssistantControlRequest: () => false,
+      canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
+      continueBrowserTask: () => calls.push('follow-up'),
+      doAgentTask: () => calls.push('agent'),
+      startBrowserTask: () => calls.push('browser'),
+      doSearchThenChat: () => calls.push('search'),
+      doChat: () => calls.push('chat'),
+      window: {
+        SNFXHandleWidgetCommand(value) {
+          return widgetContext.parseWidgetCommand(value)
+            ? { handled: true, message: 'Opened Grid Agent.' }
+            : null;
+        },
+      },
+    });
+    assert.deepStrictEqual(calls, ['agent'],
+      'an ordinary Grid-agent request must retain Agent-mode delegation');
   }
 });
 
