@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.0](https://github.com/snfx-johaver/snfx-online/compare/v5.32.15...v5.33.0) (2026-10-09)
+
+
+### Added
+
+* **frost:** redesign boards as executive action surfaces ([8a26d60](https://github.com/snfx-johaver/snfx-online/commit/8a26d60b14a0708ad7353174721b65757e17c515))
+
+
+### Fixed
+
+* **frost:** preserve board views and action state ([0688c07](https://github.com/snfx-johaver/snfx-online/commit/0688c07e9f110394f76686d86dd50107fe52cd5e))
+
 ## [5.32.15](https://github.com/snfx-johaver/snfx-online/compare/v5.32.14...v5.32.15) (2026-10-09)
 
 
