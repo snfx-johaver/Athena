@@ -9009,7 +9009,6 @@
       // Send message
       var activeBrowserTask = null;
       var activeBrowserRequestPathId = '';
-      var browserTaskPoll = null;
       var browserTaskPanel = null;
       var browserTaskBody = null;
       var browserTaskImage = null;
@@ -9019,6 +9018,17 @@
       var browserTaskStatus = null;
       var browserTaskResultReported = false;
       var browserFollowupReceipt = '';
+      var browserTaskPoller = window.SNFXAgentTaskRecovery.createPoller({
+        poll: pollBrowserTask,
+        visibility: function() {
+          return document.hidden ? 'hidden' : 'visible';
+        },
+        onError: function(error) {
+          updateRequestPath('interrupted', null, activeBrowserRequestPathId);
+          browserTaskStatus.textContent = error.message || 'Browser task unavailable';
+        },
+      });
+      document.addEventListener('visibilitychange', browserTaskPoller.visibilityChanged);
 
       function isExplicitBrowserTask(text) {
         var value = String(text || '').trim();
@@ -9463,10 +9473,7 @@
             activeBrowserTask = null;
             if (closingActiveTask) updateRequestPath('interrupted', null, activeBrowserRequestPathId);
             activeBrowserRequestPathId = '';
-            if (browserTaskPoll) {
-              clearInterval(browserTaskPoll);
-              browserTaskPoll = null;
-            }
+            browserTaskPoller.stop();
             browserTaskPanel.hidden = true;
             if (closingActiveTask) {
               window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
@@ -9617,21 +9624,20 @@
       function ensureBrowserTaskPolling(task) {
         var status = task && task.status;
         if (status === 'awaiting_followup' || ['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
-          if (browserTaskPoll) clearInterval(browserTaskPoll);
-          browserTaskPoll = null;
+          browserTaskPoller.stop();
           return;
         }
-        if (!browserTaskPoll && activeBrowserTask) {
-          browserTaskPoll = setInterval(pollBrowserTask, 1500);
-        }
+        if (activeBrowserTask) browserTaskPoller.start();
       }
 
       function pollBrowserTask() {
-        if (!activeBrowserTask) return;
-        fetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id), { cache: 'no-store' })
+        if (!activeBrowserTask) return Promise.resolve(false);
+        var taskId = activeBrowserTask.id;
+        return fetch('/api/frost/browser/tasks/' + encodeURIComponent(taskId), { cache: 'no-store' })
           .then(function(response) {
             return response.json().then(function(body) {
               if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
+              if (!activeBrowserTask || activeBrowserTask.id !== taskId) return false;
               renderBrowserTask(body);
               if (body.status === 'awaiting_followup' && body.result) {
                 var lastEvent = Array.isArray(body.events) && body.events.length
@@ -9647,8 +9653,7 @@
                   chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
                 }
                 updateRequestPath('responding', null, activeBrowserRequestPathId);
-                ensureBrowserTaskPolling(body);
-                return;
+                return false;
               }
               if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
                 updateRequestPath(
@@ -9657,19 +9662,16 @@
                   null,
                   activeBrowserRequestPathId
                 );
-                clearInterval(browserTaskPoll);
-                browserTaskPoll = null;
                 if (!browserTaskResultReported) {
                   browserTaskResultReported = true;
                   var result = body.result || body.error || ('Browser task ' + body.status);
                   appendMessage('assistant', 'Sir, ' + result);
                   chatHistory.push({ role: 'assistant', content: 'Sir, ' + result });
                 }
+                return false;
               }
+              return true;
             });
-          }).catch(function(error) {
-            updateRequestPath('interrupted', null, activeBrowserRequestPathId);
-            browserTaskStatus.textContent = error.message || 'Browser task unavailable';
           });
       }
 
@@ -9704,9 +9706,8 @@
               routingReason: 'browser-task',
             });
             chatHistory.push({ role: 'assistant', content: 'I have opened the isolated browser, Sir.' });
-            if (browserTaskPoll) clearInterval(browserTaskPoll);
-            browserTaskPoll = setInterval(pollBrowserTask, 1500);
-            pollBrowserTask();
+            browserTaskPoller.stop();
+            browserTaskPoller.start();
           });
         }).catch(function(error) {
           updateRequestPath('failed', null, requestPath.id);

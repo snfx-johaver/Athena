@@ -514,7 +514,10 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(app, /Browser result: /);
   assert.match(app, /receipt !== browserFollowupReceipt/);
   assert.match(app, /ensureBrowserTaskPolling\(body\)/);
-  assert.match(app, /status === 'awaiting_followup'[\s\S]*?clearInterval\(browserTaskPoll\)/);
+  assert.match(app, /status === 'awaiting_followup'[\s\S]*?browserTaskPoller\.stop\(\)/);
+  assert.match(app, /createPoller\(\{[\s\S]*?visibility:[\s\S]*?document\.hidden/);
+  assert.match(app, /visibilitychange', browserTaskPoller\.visibilityChanged/);
+  assert.doesNotMatch(app, /setInterval\(pollBrowserTask/);
   assert.match(worker, /job\.takeover \|\| job\.pendingApproval/);
 });
 
