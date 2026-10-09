@@ -10,9 +10,13 @@ const root = path.join(__dirname, '..');
 const suite = path.join(__dirname, 'mcp-telemetry-fail-closed.js');
 const contractPath = path.join(root, 'lib', 'mcpTelemetryContract.js');
 const loopPath = path.join(root, 'lib', 'mcpToolLoop.js');
+const serverPath = path.join(root, 'server.js');
+const appPath = path.join(root, 'public', 'js', 'app.js');
 const originals = {
   contract: fs.readFileSync(contractPath, 'utf8'),
   loop: fs.readFileSync(loopPath, 'utf8'),
+  server: fs.readFileSync(serverPath, 'utf8'),
+  app: fs.readFileSync(appPath, 'utf8'),
 };
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-mcp-telemetry-mutants-'));
 
@@ -34,6 +38,18 @@ const mutations = [
     target: 'loop',
     anchor: "if (toolRequirement.mode === 'required' && !requiredToolSatisfied) {\n      return {",
     replacement: "if (false) {\n      return {",
+  },
+  {
+    name: 'route classification calls a model before applying the required telemetry contract',
+    target: 'server',
+    anchor: 'const toolRequirement = connectorTelemetryToolRequirement(text);',
+    replacement: "const toolRequirement = { mode: 'optional', namespaces: [], evidence: null };",
+  },
+  {
+    name: 'client routing discards required telemetry failure and delegates to an agent',
+    target: 'app',
+    anchor: 'if (body && body.requiredTelemetryUnavailable === true) {',
+    replacement: 'if (false) {',
   },
 ];
 
@@ -63,7 +79,11 @@ try {
     fs.writeFileSync(mutantPath, mutant);
     const result = run(mutation.target === 'contract'
       ? { MCP_TELEMETRY_CONTRACT_SRC: mutantPath }
-      : { MCP_TOOL_LOOP_SRC: mutantPath });
+      : mutation.target === 'loop'
+        ? { MCP_TOOL_LOOP_SRC: mutantPath }
+        : mutation.target === 'server'
+          ? { MCP_SERVER_SRC: mutantPath }
+          : { MCP_APP_SRC: mutantPath });
     assert.notStrictEqual(result.status, 0,
       `MUST-FAIL CONTROL missed: ${mutation.name}\n${result.stdout}\n${result.stderr}`);
     caught += 1;

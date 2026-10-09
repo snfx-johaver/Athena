@@ -9600,6 +9600,16 @@
           }),
         }).then(function(response) {
           return response.json().catch(function() { return {}; }).then(function(body) {
+            if (!response.ok && body && body.requiredTelemetryUnavailable === true) {
+              return {
+                route: 'required-telemetry-unavailable',
+                provider: provider,
+                connector: body.connector,
+                label: body.label,
+                reason: body.reason,
+                requiredTelemetryUnavailable: true,
+              };
+            }
             if (response.ok) return body;
             return {
               route: 'routing-error',
@@ -9609,6 +9619,7 @@
             };
           });
         }).then(function(route) {
+          if (route && route.requiredTelemetryUnavailable === true) return route;
           if (isMcpRoutingFailure(route)) return route;
           if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
               || !Array.isArray(route.capabilityProfiles)
@@ -9624,6 +9635,18 @@
         }).finally(function() {
           clearTimeout(timeout);
         });
+      }
+      function renderRequiredTelemetryUnavailable(route) {
+        var label = route && route.label === 'Signal' ? 'Signal' : 'WhatsApp';
+        var message = 'Live ' + label + ' status is unavailable because the authorized connector '
+          + 'telemetry tool could not be reached. No connection status is being asserted.';
+        appendMessage('assistant', message);
+        chatHistory.push({ role: 'assistant', content: message, channel: 'direct' });
+        persistDurableMessage('assistant', message, {
+          mode: 'direct',
+          provider: 'mcp-connector-telemetry',
+        });
+        return message;
       }
       function resolveFutureTurnRoute(text) {
         return resolveMcpTurnRoute(text);
@@ -10171,6 +10194,10 @@
             || isExplicitHomeAssistantControlRequest(text)
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
+          if (route && route.requiredTelemetryUnavailable === true) {
+            renderRequiredTelemetryUnavailable(route);
+            return;
+          }
           if (isMcpRoutingFailure(route)) {
             var error = new Error(mcpRoutingFailureMessage(route));
             error.status = route.status;
@@ -10311,6 +10338,16 @@
           sendBtn.disabled = true;
           resolveMcpTurnRoute(text).then(function(route) {
             isStreaming = false;
+            if (route && route.requiredTelemetryUnavailable === true) {
+              sendBtn.disabled = false;
+              userHistoryEntry.channel = 'direct';
+              publishRequestPath('direct-chat', text, 'text', {
+                mcp: true,
+                runtimeId: route.provider,
+              });
+              renderRequiredTelemetryUnavailable(route);
+              return;
+            }
             if (isMcpRoutingFailure(route)) {
               surfaceMcpRoutingFailure(route);
               return;

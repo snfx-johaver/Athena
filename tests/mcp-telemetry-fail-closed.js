@@ -82,6 +82,17 @@ async function main() {
     );
   });
 
+  await check('common current availability wording also requires live evidence', () => {
+    for (const prompt of [
+      'Is WhatsApp down right now?',
+      'Is WhatsApp up?',
+      'Can I use Signal right now?',
+      'Is Signal operational?',
+    ]) {
+      assert.strictEqual(connectorTelemetryToolRequirement(prompt).mode, 'required', prompt);
+    }
+  });
+
   await check('optional non-telemetry MCP augmentation remains best effort', () => {
     assert.deepStrictEqual(
       connectorTelemetryToolRequirement('Explain how Signal safety numbers work'),
@@ -168,6 +179,35 @@ async function main() {
         error.name = init.signal.aborted ? 'AbortError' : 'Error';
         throw error;
       },
+    });
+    assert.strictEqual(cancelled.reason, REASONS.CANCELLED);
+    await listToolsCached(servers, {
+      fetchImpl: async () => {
+        calls += 1;
+        throw new Error('offline');
+      },
+    });
+    assert.strictEqual(calls, 2);
+  });
+
+  await check('cancellation while reading the catalogue body is not cached', async () => {
+    clearCatalogueCache();
+    let calls = 0;
+    const servers = [{ id: 'hub', name: 'hub', url: 'http://hub.invalid/mcp', enabled: true }];
+    const controller = new AbortController();
+    const cancelled = await listToolsCached(servers, {
+      signal: controller.signal,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+          calls += 1;
+          controller.abort();
+          const error = new Error('aborted while reading');
+          error.name = 'AbortError';
+          throw error;
+        },
+      }),
     });
     assert.strictEqual(cancelled.reason, REASONS.CANCELLED);
     await listToolsCached(servers, {
@@ -266,10 +306,19 @@ async function main() {
   });
 
   await check('the direct chat route fails closed before model generation', () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const source = fs.readFileSync(
+      process.env.MCP_SERVER_SRC || path.join(__dirname, '..', 'server.js'),
+      'utf8',
+    );
     assert.ok(source.length > 10000);
-    const routeStart = source.indexOf("app.post('/api/ai/chat'");
+    const classifierStart = source.indexOf("app.post('/api/ai/route'");
+    const routeStart = source.indexOf("app.post('/api/ai/chat'", classifierStart);
+    const classifier = source.slice(classifierStart, routeStart);
     const route = source.slice(routeStart, source.indexOf('\n// Audio transcription', routeStart));
+    const routeRequirement = classifier.indexOf('connectorTelemetryToolRequirement(text)');
+    const routeModelSelection = classifier.indexOf('resolveRequestChatModel');
+    assert.ok(routeRequirement > 0 && routeModelSelection > routeRequirement);
+    assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?communications-read[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
     const requirement = route.indexOf('connectorTelemetryToolRequirement(latestUserText)');
     const unavailable = route.indexOf("toolRequirement.mode === 'required'");
     const loop = route.indexOf('runOpenAiToolLoop');
@@ -277,6 +326,16 @@ async function main() {
     assert.match(route, /catalogueSatisfiesRequirement\(catalogue, toolRequirement\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)/);
     assert.match(route, /if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)/);
     assert.match(route, /Tools failed for this turn[^]*?answering with the selected model without tools/);
+  });
+
+  await check('client routing renders required telemetry failure instead of delegating to an agent', () => {
+    const app = fs.readFileSync(
+      process.env.MCP_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'),
+      'utf8',
+    );
+    assert.match(app, /body\.requiredTelemetryUnavailable === true[^]*?route: 'required-telemetry-unavailable'/);
+    assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
+    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
   });
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
