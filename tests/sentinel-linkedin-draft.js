@@ -114,6 +114,24 @@ async function main() {
       ),
       null,
     );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'Ask SENTINEL to review whether to post the LinkedIn draft.',
+      ),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, prepare a local LinkedIn draft preview; do not share it.',
+      ).kind,
+      'draft',
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, create a LinkedIn draft; never submit the draft.',
+      ).kind,
+      'draft',
+    );
   });
 
   await check('refuses publication or scheduling authority deterministically', () => {
