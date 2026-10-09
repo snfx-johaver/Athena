@@ -95,11 +95,14 @@ async function main() {
   assert.match(chatRoute, /if \(abort\.signal\.aborted \|\| res\.destroyed\) return/);
   assert.doesNotMatch(chatRoute, /req\.on\('close'/,
     'normal request-body completion must never cancel a chat provider or MCP turn');
-  assert.ok(
-    (chatRoute.match(/res\.on\('close'[^]*?clientClosed = true/g) || []).length >= 4,
-    'each direct provider must convert response abandonment into the shared cancellation signal',
+  assert.match(serverSource, /function createDirectChatAbort\(res\)[^]*?controller\.abort\(\)/);
+  assert.strictEqual(
+    (chatRoute.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length,
+    4,
+    'each direct provider must actively abort fetch and relay work on response abandonment',
   );
   assert.match(relaySource, /while \(!isCancelled\(\)/);
+  assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);
   assert.match(relaySource, /await reader\.cancel\(\)/,
     'the shared relay must cancel the upstream reader after abandonment');
   console.log('Client abandonment lifecycle: 2 real HTTP checks and chat route wiring passed');

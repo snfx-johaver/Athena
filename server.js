@@ -5717,6 +5717,14 @@ function startStreamingAiResponse(res) {
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 }
 
+function createDirectChatAbort(res) {
+  const controller = new AbortController();
+  res.on('close', function() {
+    if (!res.writableEnded) controller.abort();
+  });
+  return controller;
+}
+
 function shouldUseSiteRag(query) {
   const text = String(query || '').replace(/\s+/g, ' ').trim();
   if (!text) return false;
@@ -7166,6 +7174,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const settings = readJSON('settings.json');
       const int = settings.integrations || {};
       const openaiModel = model || int.openaiModel || 'gpt-4o';
+      const requestAbort = createDirectChatAbort(res);
       const resp = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -7173,6 +7182,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Authorization': `Bearer ${apiKey}`,
         },
         body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
+        signal: requestAbort.signal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -7185,18 +7195,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // fix was meant to close everywhere, not just for OpenClaw.
       res.setHeader('X-SNFX-AI-Label', `OpenAI / ${openaiModel}`);
       startStreamingAiResponse(res);
-      let clientClosed = false;
-      res.on('close', function() {
-        if (!res.writableEnded) clientClosed = true;
-      });
       await relayOpenAiCompatibleStream({
         body: resp.body,
         destination: res,
         provider: 'openai',
         serviceName: 'OpenAI',
-        isCancelled: () => clientClosed || res.destroyed,
+        signal: requestAbort.signal,
+        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
-      if (!clientClosed && !res.writableEnded) res.end();
+      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
 
     } else if (provider === 'anthropic') {
       const apiKey = getAnthropicKey();
@@ -7214,6 +7221,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       };
       if (systemMsg) anthropicBody.system = systemMsg.content;
 
+      const requestAbort = createDirectChatAbort(res);
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
@@ -7222,6 +7230,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify(anthropicBody),
+        signal: requestAbort.signal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -7232,18 +7241,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
       startStreamingAiResponse(res);
-      let clientClosed = false;
-      res.on('close', function() {
-        if (!res.writableEnded) clientClosed = true;
-      });
       await relayAnthropicStream({
         body: resp.body,
         destination: res,
         provider: 'anthropic',
         serviceName: 'Anthropic',
-        isCancelled: () => clientClosed || res.destroyed,
+        signal: requestAbort.signal,
+        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
-      if (!clientClosed && !res.writableEnded) res.end();
+      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
 
     } else if (provider === 'hermes') {
       const cfg = getHermesChatConfig();
@@ -7255,6 +7261,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
       const hermesModel = model || 'hermes-agent';
       const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
+      const requestAbort = createDirectChatAbort(res);
       const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -7262,7 +7269,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Authorization': 'Bearer ' + cfg.apiKey,
         },
         body: JSON.stringify(hermesBody),
-        signal: AbortSignal.timeout(cfg.timeoutMs),
+        signal: AbortSignal.any([requestAbort.signal, AbortSignal.timeout(cfg.timeoutMs)]),
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -7275,18 +7282,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Same rail-honesty fix as the OpenAI/Anthropic branches above.
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
       startStreamingAiResponse(res);
-      let clientClosed = false;
-      res.on('close', function() {
-        if (!res.writableEnded) clientClosed = true;
-      });
       await relayOpenAiCompatibleStream({
         body: resp.body,
         destination: res,
         provider: 'hermes',
         serviceName: 'Hermes',
-        isCancelled: () => clientClosed || res.destroyed,
+        signal: requestAbort.signal,
+        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
-      if (!clientClosed && !res.writableEnded) res.end();
+      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
 
     } else if (provider === 'openclaw-talk') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw Talk / Frost');
@@ -7448,6 +7452,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         stream: true,
         reasoningEffort: getReasoningEffort(),
       });
+      const requestAbort = createDirectChatAbort(res);
       const localInit = {
         method: 'POST',
         headers: {
@@ -7455,6 +7460,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
         },
         body: JSON.stringify(chatBody),
+        signal: requestAbort.signal,
       };
       let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', localInit);
       // Ollama builds older than 0.33 do not know `reasoning_effort`. They
@@ -7473,20 +7479,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider: 'local', reason: 'upstream_error' });
       }
       startStreamingAiResponse(res);
-      let clientClosed = false;
-      res.on('close', function() {
-        if (!res.writableEnded) clientClosed = true;
-      });
       await relayOpenAiCompatibleStream({
         body: resp.body,
         destination: res,
         provider: 'local',
         serviceName: getAiProviderName(),
-        isCancelled: () => clientClosed || res.destroyed,
+        signal: requestAbort.signal,
+        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
-      if (!clientClosed && !res.writableEnded) res.end();
+      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
     }
   } catch (e) {
+    if (res.destroyed) return;
     // `provider` is always assigned before this point (validated above), so
     // an honest client-visible error still says which provider it was even
     // when the failure is a thrown exception rather than a non-2xx response.

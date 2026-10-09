@@ -20,6 +20,7 @@ const encoder = new TextEncoder();
 function bodyFrom(chunks, options = {}) {
   let index = 0;
   let cancelled = false;
+  let releasePending = null;
   return {
     get cancelled() { return cancelled; },
     getReader() {
@@ -27,11 +28,20 @@ function bodyFrom(chunks, options = {}) {
         async read() {
           if (typeof options.beforeRead === 'function') options.beforeRead(index);
           if (options.errorAt === index) throw options.error || new Error('upstream failed');
+          if (options.pendingAt === index) {
+            return new Promise((resolve) => {
+              releasePending = resolve;
+            });
+          }
           if (index >= chunks.length) return { done: true, value: undefined };
           return { done: false, value: encoder.encode(chunks[index++]) };
         },
         async cancel() {
           cancelled = true;
+          if (releasePending) {
+            releasePending({ done: true, value: undefined });
+            releasePending = null;
+          }
         },
       };
     },
@@ -84,6 +94,7 @@ async function relay(chunks, options = {}) {
     destination,
     provider: options.provider || 'hermes',
     serviceName: options.serviceName || 'Hermes',
+    signal: options.signal,
     isCancelled: options.isCancelled || (() => false),
   });
   return { body, destination, result, rendered: rendered(destination.output) };
@@ -206,6 +217,27 @@ async function check(name, fn) {
     assert.strictEqual(outcome.body.cancelled, true);
   });
 
+  await check('client cancellation interrupts an already-pending upstream read', async () => {
+    const controller = new AbortController();
+    const pending = relay([], {
+      signal: controller.signal,
+      isCancelled: () => controller.signal.aborted,
+      body: { pendingAt: 0 },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+    const outcome = await Promise.race([
+      pending,
+      new Promise((_, reject) => setTimeout(
+        () => reject(new Error('pending upstream read was not interrupted')),
+        100,
+      )),
+    ]);
+    assert.strictEqual(outcome.result.error.reason, 'cancelled');
+    assert.strictEqual(outcome.destination.output, '');
+    assert.strictEqual(outcome.body.cancelled, true);
+  });
+
   await check('DONE with no visible content produces a user-visible empty-response failure', async () => {
     const outcome = await relay([
       'data: {"choices":[{"delta":{"content":"   "},"finish_reason":null}]}\n\n',
@@ -288,6 +320,8 @@ async function check(name, fn) {
     assert.strictEqual((route.match(/await relayOpenAiCompatibleStream\(\{/g) || []).length, 3);
     assert.strictEqual((route.match(/await relayAnthropicStream\(\{/g) || []).length, 1);
     assert.doesNotMatch(route, /pumpAnthropic|function pumpHermes/);
+    assert.strictEqual((route.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length, 4);
+    assert.strictEqual((route.match(/signal: requestAbort\.signal/g) || []).length >= 7, true);
   });
 
   console.log(`\npassed ${passed}   failed ${failed}\n`);
