@@ -76,7 +76,7 @@ check('structured execution is enforced at both runtime and board boundaries', (
   const actions = read('lib/frostActions.js');
   const consumer = read('integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
   assert.ok(adapters.includes('executionPrompt(task)'));
-  assert.ok(adapters.includes('parseExecutionResult(result.text, execution.operation)'));
+  assert.ok(adapters.includes('parseExecutionResult(result.text, execution)'));
   assert.ok(actions.includes('item.target && item.target.operation'));
   assert.ok(consumer.includes('requestedOperation'));
   assert.ok(consumer.includes('id === requestedOperation'));

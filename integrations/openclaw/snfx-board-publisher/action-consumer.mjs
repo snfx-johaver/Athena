@@ -5,6 +5,12 @@ import os from "node:os";
 
 const require = createRequire(import.meta.url);
 const contractCatalog = require("./agent-execution-contracts.json");
+const {
+  channelStatusSchema,
+  normalizeStatusChannels,
+  projectChannelStatus,
+  renderChannelStatus,
+} = require("../../../lib/hearthMessagingContract");
 const FINAL_STATUSES = new Set(["completed", "failed", "blocked", "needs_approval"]);
 const DEFAULT_CAPABILITIES = [
   "board.update_state",
@@ -90,22 +96,59 @@ function messageApprovalBinding(action) {
   if (action.capability !== "message.send") return null;
   const target = action.action_payload?.target || {};
   const payload = action.action_payload?.payload || {};
-  const allowedTargetKeys = new Set(["type", "operation", "recipient", "address", "id", "target"]);
-  const allowedPayloadKeys = new Set(["text", "content", "message"]);
+  const allowedTargetKeys = new Set([
+    "type", "operation", "recipient", "recipients", "address", "id", "target",
+    "label", "name", "account_label", "accountLabel",
+  ]);
+  const allowedPayloadKeys = new Set([
+    "text", "content", "message", "attachments", "reply_context", "replyContext",
+  ]);
   if (Object.keys(target).some((key) => !allowedTargetKeys.has(key))
       || Object.keys(payload).some((key) => !allowedPayloadKeys.has(key))) return null;
-  const destinations = [target.recipient, target.address, target.id, target.target]
-    .filter((value) => typeof value === "string" && value.trim());
+  const destinations = [
+    ...[target.recipient, target.address, target.id, target.target]
+      .filter((value) => typeof value === "string" && value.trim()),
+    ...(Array.isArray(target.recipients)
+      ? target.recipients.filter((value) => typeof value === "string" && value.trim())
+      : []),
+  ].map((value) => value.trim());
   const contents = [payload.text, payload.content, payload.message]
-    .filter((value) => typeof value === "string" && value.length);
-  if (destinations.length !== 1 || contents.length !== 1) return null;
-  const approvedTarget = destinations[0].trim();
+    .filter((value) => typeof value === "string" && value.trim());
+  const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+  const revision = action.action_payload?.message_revision;
+  if (!destinations.length || destinations.length > 20 || contents.length !== 1
+      || attachments.length > 10
+      || attachments.some((value) => typeof value !== "string" || !value.trim() || value.length > 1000)
+      || !Number.isInteger(revision) || revision < 1) return null;
   const content = contents[0];
-  if (approvedTarget.length > 500 || Buffer.byteLength(content, "utf8") > 20000) return null;
+  const channel = String(target.type || "").trim().toLowerCase();
+  const replyContext = String(payload.reply_context || payload.replyContext || "").trim();
+  if (!["signal", "whatsapp"].includes(channel)
+      || destinations.some((value) => value.length > 500)
+      || Buffer.byteLength(content, "utf8") > 20000
+      || replyContext.length > 2000) return null;
+  const preview = {
+    revision,
+    channel,
+    account_label: String(
+      target.account_label || target.accountLabel || target.label || target.name || channel,
+    ).trim().slice(0, 120),
+    recipients: destinations,
+    content,
+    attachments: attachments.map((value) => value.trim()),
+    reply_context: replyContext,
+  };
   return {
-    target: approvedTarget,
+    revision,
+    target: destinations.join(", "),
     content_sha256: createHash("sha256").update(content, "utf8").digest("hex"),
     content_bytes: Buffer.byteLength(content, "utf8"),
+    preview_sha256: createHash("sha256").update(JSON.stringify(preview), "utf8").digest("hex"),
+    channel: preview.channel,
+    account_label: preview.account_label,
+    recipients: preview.recipients,
+    attachments: preview.attachments,
+    reply_context: preview.reply_context,
   };
 }
 
@@ -113,9 +156,11 @@ function exactMessageApproval(action) {
   if (action.capability !== "message.send") return { ok: true };
   const expected = messageApprovalBinding(action);
   const stored = action.action_payload?.message_approval;
-  if (!expected || !stored || stored.target !== expected.target
+  if (!expected || !stored || stored.revision !== expected.revision
+      || stored.target !== expected.target
       || stored.content_sha256 !== expected.content_sha256
-      || stored.content_bytes !== expected.content_bytes) {
+      || stored.content_bytes !== expected.content_bytes
+      || stored.preview_sha256 !== expected.preview_sha256) {
     return {
       ok: false,
       summary: "Outbound message target or content does not match the exact approval binding.",
@@ -147,7 +192,7 @@ async function requestJson(url, { token, timeoutMs, body }) {
   }
 }
 
-function parseAgentResult(text, expectedOperation) {
+function parseAgentResult(text, expectedOperation, options = {}) {
   const source = String(text || "").trim();
   const match = source.match(/\{[\s\S]*\}/);
   if (!match) return { status: "failed", summary: "Agent returned no structured action receipt." };
@@ -163,6 +208,44 @@ function parseAgentResult(text, expectedOperation) {
         status: "failed",
         summary: "Agent returned an invalid action receipt.",
         errors: ["invalid_execution_receipt"],
+      };
+    }
+    if (expectedOperation === "channels.inspect") {
+      const allowedKeys = new Set([
+        "schemaVersion", "operation", "status", "summary", "projection",
+        "evidence", "changes", "validation", "handoffs", "errors",
+      ]);
+      const channels = normalizeStatusChannels(options.statusChannels);
+      const projection = channels && projectChannelStatus(parsed.projection, channels);
+      if (!projection
+          || !["completed", "failed", "blocked"].includes(status)
+          || Object.keys(parsed).some((key) => !allowedKeys.has(key))
+          || arrays.some((key) => parsed[key].length !== 0)) {
+        return {
+          status: "failed",
+          summary: "Agent returned an invalid channel status projection.",
+          errors: ["invalid_channel_status_projection"],
+        };
+      }
+      return {
+        status,
+        schemaVersion: parsed.schemaVersion,
+        operation,
+        summary: renderChannelStatus(projection),
+        projection,
+        evidence: [],
+        changes: [],
+        validation: [],
+        handoffs: [],
+        errors: [],
+      };
+    }
+    if (expectedOperation === "message.send" && status === "completed"
+        && (!parsed.evidence.length || !parsed.validation.length)) {
+      return {
+        status: "failed",
+        summary: "Agent returned no verified delivery receipt.",
+        errors: ["missing_delivery_receipt"],
       };
     }
     return {
@@ -188,6 +271,8 @@ function parseAgentResult(text, expectedOperation) {
 
 function actionPrompt(action, permission = executionPermission(action)) {
   const messageApproval = exactMessageApproval(action);
+  const isChannelStatus = permission.operation === "channels.inspect";
+  const statusChannels = isChannelStatus ? ["signal", "whatsapp"] : null;
   return [
     "You are processing an exact SNFX board action authorized by the owner.",
     "Do not broaden, reinterpret, or add targets. If any scope differs or a required tool is unavailable, return blocked.",
@@ -197,20 +282,40 @@ function actionPrompt(action, permission = executionPermission(action)) {
     `Authorization mode: ${action.authorization_mode}`,
     `Action type: ${action.action_type}`,
     `Capability: ${action.capability}`,
-    `Contract tools: ${JSON.stringify(permission.contract?.tools?.openclaw || [])}`,
+    `Contract tools: ${isChannelStatus
+      ? "status/readiness capability only"
+      : JSON.stringify(permission.contract?.tools?.openclaw || [])}`,
     `Contract skills: ${JSON.stringify(permission.contract?.skills?.openclaw || [])}`,
     `Board: ${action.board_slug}`,
     `Item: ${action.item_label}`,
-    `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
+    ...(isChannelStatus ? [
+      `Status channels: ${JSON.stringify(statusChannels)}`,
+      `Frozen status scope: ${JSON.stringify(action.action_payload?.payload?.scope || "")}`,
+      "This is status-only. Do not authenticate, pair, link, read or list accounts, contacts, chats, messages, content, counts, or activity timestamps.",
+      "Use only connector status/readiness data. Do not call send, reply, compose, authentication, message-read, chat-list, contact-list, or history actions.",
+      "Do not repeat raw tool output. Return only the closed status projection requested below.",
+    ] : [
+      `Frozen action JSON: ${JSON.stringify(action.action_payload)}`,
+    ]),
     ...(messageApproval.binding ? [
       `Approved message target: ${messageApproval.binding.target}`,
+      `Approved channel/account: ${messageApproval.binding.channel}/${messageApproval.binding.account_label}`,
+      `Approved recipients: ${JSON.stringify(messageApproval.binding.recipients)}`,
+      `Approved revision: ${messageApproval.binding.revision}`,
       `Approved message content SHA-256: ${messageApproval.binding.content_sha256}`,
       `Approved message content bytes: ${messageApproval.binding.content_bytes}`,
+      `Approved preview SHA-256: ${messageApproval.binding.preview_sha256}`,
+      `Approved attachments: ${JSON.stringify(messageApproval.binding.attachments)}`,
+      `Approved reply context: ${JSON.stringify(messageApproval.binding.reply_context)}`,
       "Send only that exact target and content. Any difference requires needs_approval without sending.",
     ] : []),
     "",
     "Perform the exact action only when authorized. Return JSON only:",
-    `{"schemaVersion":${contractCatalog.receiptSchemaVersion},"operation":"${permission.operation || ""}","status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":[],"changes":[],"validation":[],"handoffs":[],"errors":[]}`,
+    ...(isChannelStatus ? [
+      `{"schemaVersion":${contractCatalog.receiptSchemaVersion},"operation":"channels.inspect","status":"completed|failed|blocked","summary":"Channel status inspected.","projection":${channelStatusSchema(statusChannels)},"evidence":[],"changes":[],"validation":[],"handoffs":[],"errors":[]}`,
+    ] : [
+      `{"schemaVersion":${contractCatalog.receiptSchemaVersion},"operation":"${permission.operation || ""}","status":"completed|failed|blocked|needs_approval","summary":"what happened","evidence":[],"changes":[],"validation":[],"handoffs":[],"errors":[]}`,
+    ]),
   ].join("\n");
 }
 
@@ -349,7 +454,11 @@ export function createActionConsumer({
           message: actionPrompt(action, permission),
           timeoutMs: Math.max(timeoutMs, 120000),
         });
-        result = parseAgentResult(execution && execution.text, permission.operation);
+        result = parseAgentResult(execution && execution.text, permission.operation, {
+          statusChannels: permission.operation === "channels.inspect"
+            ? ["signal", "whatsapp"]
+            : undefined,
+        });
       }
     }
 
@@ -408,6 +517,7 @@ export const testing = {
   executionPermission,
   exactMessageApproval,
   loadSpool,
+  messageApprovalBinding,
   parseAgentResult,
   safeAction,
   safeWorkerId,

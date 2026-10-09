@@ -1371,9 +1371,23 @@
     const payload = item && item.payload && typeof item.payload === 'object' ? item.payload : {};
     const targetText = String(target.label || target.name || target.recipient || target.id || '').trim();
     const contentText = String(payload.message || payload.text || payload.content || '').trim();
+    const recipients = Array.isArray(target.recipients)
+      ? target.recipients.map(value => String(value || '').trim()).filter(Boolean)
+      : [target.recipient, target.address, target.id, target.target]
+        .map(value => String(value || '').trim()).filter(Boolean);
     return {
       target: targetText.slice(0, 500),
       content: contentText.slice(0, 2000),
+      channel: ['signal', 'whatsapp'].includes(String(target.type || '').toLowerCase())
+        ? String(target.type).toLowerCase() : '',
+      account: String(
+        target.account_label || target.accountLabel || target.label || target.name || target.type || ''
+      ).trim().slice(0, 120),
+      recipients: recipients.slice(0, 20),
+      attachments: Array.isArray(payload.attachments)
+        ? payload.attachments.map(value => String(value || '').trim()).filter(Boolean).slice(0, 10)
+        : [],
+      replyContext: String(payload.reply_context || payload.replyContext || '').trim().slice(0, 2000),
     };
   }
 
@@ -1412,6 +1426,8 @@
         const current = entry.action;
         const preview = String(item.suggested_action || item.label);
         const scope = frostBoardActionScope(item);
+        const isMessage = item.capability === 'message.send'
+          && ['signal', 'whatsapp'].includes(scope.channel);
         const url = frostSafeBoardUrl(item.url);
         const meta = [item.owner ? 'Owner: ' + item.owner : '',
           item.due_date ? 'Due: ' + frostFormatExecutiveDate(item.due_date) : '',
@@ -1425,11 +1441,26 @@
               ? '<div class="fcc-action-preview"><span>Target</span>' + escapeHtml(scope.target) + '</div>'
               : '') +
             (scope.content
-              ? '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
+              ? isMessage
+                ? '<label class="fcc-action-comment"><span>Exact message body</span>' +
+                    '<textarea rows="4" maxlength="20000" data-fcc-message-body="' +
+                      escapeHtml(item.id) + '" data-message-revision="1">' +
+                      escapeHtml(scope.content) + '</textarea></label>'
+                : '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
+              : '') +
+            (isMessage
+              ? '<div class="fcc-action-preview"><span>Channel / account</span>' +
+                  escapeHtml(scope.channel + ' / ' + scope.account) + '</div>' +
+                '<div class="fcc-action-preview"><span>Recipients</span>' +
+                  escapeHtml(scope.recipients.join(', ')) + '</div>' +
+                '<div class="fcc-action-preview"><span>Attachments</span>' +
+                  escapeHtml(scope.attachments.length ? scope.attachments.join(', ') : 'None') + '</div>' +
+                '<div class="fcc-action-preview"><span>Reply context</span>' +
+                  escapeHtml(scope.replyContext || 'None') + '</div>'
               : '') +
             (url ? '<a class="fcc-action-source" href="' + escapeHtml(url) +
               '" target="_blank" rel="noopener noreferrer">Open source</a>' : '') +
-            (!resolved ? '<label class="fcc-action-comment"><span>Instructions</span>' +
+            (!resolved && !isMessage ? '<label class="fcc-action-comment"><span>Instructions</span>' +
               '<textarea rows="2" maxlength="2000" data-fcc-action-comment="' +
                 escapeHtml(item.id) + '" name="frost-action-comment-' + escapeHtml(item.id) +
                 '" autocomplete="off" placeholder="Add constraints or wording preferences\u2026"></textarea>' +
@@ -1441,7 +1472,11 @@
             (resolved && entry.disposition.state !== 'pending'
               ? '<button type="button" data-fcc-action="reopen">Reopen</button>'
               : resolved ? ''
-                : '<button type="button" data-fcc-action="done">Complete</button>' +
+                : isMessage
+                  ? '<button type="button" data-fcc-message-edit="' + escapeHtml(item.id) + '">Edit</button>' +
+                    '<button type="button" class="is-primary" data-fcc-action="do_now">Approve &amp; Send</button>' +
+                    '<button type="button" data-fcc-action="dismiss">Cancel</button>'
+                  : '<button type="button" data-fcc-action="done">Complete</button>' +
                 '<button type="button" data-fcc-action="dismiss">Dismiss</button>' +
                 '<button type="button" data-fcc-action="snooze">Snooze 7 days</button>' +
                 '<button type="button" data-fcc-action="send">' +
@@ -1923,18 +1958,27 @@
 
   function frostCapturePanelState(panel) {
     const comments = new Map();
+    const messageBodies = new Map();
     panel.querySelectorAll('[data-fcc-action-comment]').forEach(input => {
       comments.set(input.dataset.fccActionComment, input.value);
     });
+    panel.querySelectorAll('[data-fcc-message-body]').forEach(input => {
+      messageBodies.set(input.dataset.fccMessageBody, {
+        value: input.value,
+        revision: input.dataset.messageRevision,
+      });
+    });
     const active = document.activeElement;
-    const activeComment = active && panel.contains(active) && active.matches('[data-fcc-action-comment]')
+    const activeComment = active && panel.contains(active)
+      && active.matches('[data-fcc-action-comment], [data-fcc-message-body]')
       ? {
-          id: active.dataset.fccActionComment,
+          id: active.dataset.fccActionComment || active.dataset.fccMessageBody,
+          kind: active.matches('[data-fcc-message-body]') ? 'message' : 'comment',
           start: active.selectionStart,
           end: active.selectionEnd,
         }
       : null;
-    return { scrollTop: panel.scrollTop, comments, activeComment };
+    return { scrollTop: panel.scrollTop, comments, messageBodies, activeComment };
   }
 
   function frostRestorePanelState(panel, snapshot) {
@@ -1947,9 +1991,19 @@
         input.value = snapshot.comments.get(input.dataset.fccActionComment);
       }
     });
+    panel.querySelectorAll('[data-fcc-message-body]').forEach(input => {
+      const saved = snapshot.messageBodies && snapshot.messageBodies.get(input.dataset.fccMessageBody);
+      if (saved) {
+        input.value = saved.value;
+        input.dataset.messageRevision = saved.revision;
+      }
+    });
     if (snapshot.activeComment) {
-      const active = Array.from(panel.querySelectorAll('[data-fcc-action-comment]'))
-        .find(input => input.dataset.fccActionComment === snapshot.activeComment.id);
+      const selector = snapshot.activeComment.kind === 'message'
+        ? '[data-fcc-message-body]' : '[data-fcc-action-comment]';
+      const active = Array.from(panel.querySelectorAll(selector))
+        .find(input => (input.dataset.fccActionComment || input.dataset.fccMessageBody)
+          === snapshot.activeComment.id);
       if (active) {
         active.focus({ preventScroll: true });
         active.setSelectionRange(snapshot.activeComment.start, snapshot.activeComment.end);
@@ -2068,6 +2122,17 @@
     });
 
     container.addEventListener('click', e => {
+      const messageEdit = e.target.closest('[data-fcc-message-edit]');
+      if (messageEdit) {
+        const itemNode = messageEdit.closest('[data-fcc-action-item]');
+        const body = itemNode && itemNode.querySelector('[data-fcc-message-body]');
+        if (body) {
+          body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
+          body.focus();
+          body.setSelectionRange(body.value.length, body.value.length);
+        }
+        return;
+      }
       const actionButton = e.target.closest('[data-fcc-action]');
       if (actionButton && frostState.activeBoard) {
         frostQueueBoardAction(actionButton);
@@ -2121,11 +2186,19 @@
       const scope = frostBoardActionScope(item);
       const comment = itemNode.querySelector('[data-fcc-action-comment]');
       const commentText = comment ? comment.value.trim() : '';
+      const messageBody = itemNode.querySelector('[data-fcc-message-body]');
+      const exactBody = messageBody ? messageBody.value : scope.content;
       const confirmed = window.confirm(
-        'Authorize ' + runtime + ' to execute this exact action without another approval?\n\n' +
-        preview +
-        (scope.target ? '\nTarget: ' + scope.target : '') +
-        (scope.content ? '\nContent: ' + scope.content : '') +
+        (item.capability === 'message.send'
+          ? 'Approve & Send this exact frozen revision once?'
+          : 'Authorize ' + runtime + ' to execute this exact action without another approval?') +
+        '\n\n' + preview +
+        (scope.channel ? '\nChannel / account: ' + scope.channel + ' / ' + scope.account : '') +
+        (scope.recipients.length ? '\nRecipients: ' + scope.recipients.join(', ') : '') +
+        (scope.target && !scope.recipients.length ? '\nTarget: ' + scope.target : '') +
+        (exactBody ? '\nExact body: ' + exactBody : '') +
+        (scope.attachments.length ? '\nAttachments: ' + scope.attachments.join(', ') : '\nAttachments: None') +
+        (scope.replyContext ? '\nReply context: ' + scope.replyContext : '\nReply context: None') +
         (commentText ? '\nYour comments: ' + commentText : '') +
         '\n\nIf the action or scope changes, the agent must stop.'
       );
@@ -2147,6 +2220,13 @@
       };
       const comment = itemNode.querySelector('[data-fcc-action-comment]');
       payload.user_comment = comment ? comment.value.trim() : '';
+      const messageBody = itemNode.querySelector('[data-fcc-message-body]');
+      if (item.capability === 'message.send' && messageBody) {
+        payload.message_revision = {
+          revision: Number(messageBody.dataset.messageRevision || 1),
+          content: messageBody.value,
+        };
+      }
       if (actionType === 'snooze') {
         payload.snooze_until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       }
@@ -4973,6 +5053,12 @@
         });
         observer.observe(section, { attributes: true, attributeFilter: ['class'] });
         host.dataset.kmtGalaxyObserved = '1';
+      }
+    });
+    container.addEventListener('input', e => {
+      const body = e.target.closest('[data-fcc-message-body]');
+      if (body) {
+        body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
       }
     });
 

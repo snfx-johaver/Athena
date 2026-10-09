@@ -430,9 +430,69 @@ check('Do it now freezes exact scope and preserves the user comment', () => {
     prepared.action.actionPayload.message_approval.target,
     'signal:recipient',
   );
+  assert.strictEqual(prepared.action.actionPayload.message_approval.revision, 1);
+  assert.strictEqual(prepared.action.actionPayload.message_approval.channel, 'signal');
+  assert.deepStrictEqual(
+    prepared.action.actionPayload.message_approval.recipients,
+    ['signal:recipient'],
+  );
   assert.match(
     prepared.action.actionPayload.message_approval.content_sha256,
     /^[a-f0-9]{64}$/,
+  );
+  assert.match(
+    prepared.action.actionPayload.message_approval.preview_sha256,
+    /^[a-f0-9]{64}$/,
+  );
+});
+
+check('editing a message creates a new frozen revision and invalidates prior approval', () => {
+  const base = {
+    board: board({
+      slug: 'openclaw-hearth-messages',
+      agent_key: 'hearth',
+      metadata: { action_runtime: 'openclaw' },
+    }),
+    item: item({
+      capability: 'message.send',
+      immediate: true,
+      target: {
+        type: 'whatsapp',
+        account_label: 'Household WhatsApp',
+        recipients: ['family-group'],
+      },
+      payload: {
+        text: 'Original draft',
+        attachments: ['photo.jpg'],
+        reply_context: 'Reply to the latest household update.',
+      },
+    }),
+    actionType: 'do_now',
+    owner: 'joris@example.com',
+    env: {},
+  };
+  const first = actions.prepareActionRequest({
+    ...base,
+    idempotencyKey: '12345678-1234-4234-9234-123456789ac1',
+  });
+  const edited = actions.prepareActionRequest({
+    ...base,
+    idempotencyKey: '12345678-1234-4234-9234-123456789ac2',
+    messageRevision: { revision: 2, content: 'Edited exact draft' },
+  });
+  assert.ifError(first.error);
+  assert.ifError(edited.error);
+  assert.strictEqual(edited.action.actionPayload.message_revision, 2);
+  assert.strictEqual(edited.action.actionPayload.payload.text, 'Edited exact draft');
+  assert.strictEqual(edited.action.actionPayload.message_approval.revision, 2);
+  assert.notStrictEqual(
+    edited.action.actionPayload.message_approval.preview_sha256,
+    first.action.actionPayload.message_approval.preview_sha256,
+  );
+  assert.deepStrictEqual(edited.action.actionPayload.message_approval.attachments, ['photo.jpg']);
+  assert.strictEqual(
+    edited.action.actionPayload.message_approval.reply_context,
+    'Reply to the latest household update.',
   );
 });
 
@@ -469,6 +529,45 @@ check('message.send rejects producer fields outside its exact schema', () => {
     owner: 'joris@example.com',
     idempotencyKey: '12345678-1234-4234-9234-123456789ab0',
     env: {},
+  });
+
+  check('message revision rejects scope changes and empty edited bodies', () => {
+    const base = {
+      board: board({
+        slug: 'openclaw-hearth-messages',
+        agent_key: 'hearth',
+        metadata: { action_runtime: 'openclaw' },
+      }),
+      item: item({
+        capability: 'message.send',
+        immediate: true,
+        target: { type: 'signal', recipient: 'signal:recipient' },
+        payload: { text: 'Reviewed message' },
+      }),
+      actionType: 'do_now',
+      owner: 'joris@example.com',
+      idempotencyKey: '12345678-1234-4234-9234-123456789ac3',
+      env: {},
+    };
+    assert.match(actions.prepareActionRequest({
+      ...base,
+      messageRevision: { revision: 2, content: '', recipient: 'other' },
+    }).error, /Message revision/);
+  });
+
+  check('message approval UI exposes revisioned Edit, Approve & Send, and Cancel controls', () => {
+    assert.match(clientSource, /data-fcc-message-body/);
+    assert.match(clientSource, /data-message-revision/);
+    assert.match(clientSource, /Approve &amp; Send/);
+    assert.match(clientSource, /data-fcc-message-edit/);
+    assert.match(clientSource, /messageBodies = new Map/);
+    assert.match(clientSource, /snapshot\.messageBodies/);
+    assert.match(clientSource, />Cancel</);
+    assert.match(clientSource, /Channel \/ account:/);
+    assert.match(clientSource, /Exact body:/);
+    assert.match(clientSource, /Attachments:/);
+    assert.match(clientSource, /Reply context:/);
+    assert.match(serverSource, /messageRevision: req\.body\.message_revision/);
   });
   assert.match(prepared.error, /exact target and message content|no strict board-action schema/);
 });

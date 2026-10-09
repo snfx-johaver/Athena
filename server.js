@@ -1912,6 +1912,7 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
       idempotencyKey: req.body.idempotency_key,
       snoozeUntil: req.body.snooze_until,
       userComment: req.body.user_comment,
+      messageRevision: req.body.message_revision,
       env: process.env,
     });
     if (prepared.error) return res.status(400).json({ error: prepared.error });
