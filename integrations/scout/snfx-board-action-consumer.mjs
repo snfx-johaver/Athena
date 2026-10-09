@@ -12,17 +12,30 @@ function linkedinDraftInput(action) {
   const target = action.action_payload?.target || {};
   const payload = action.action_payload?.payload || {};
   if (Object.keys(target).some(key => !["type", "mode", "operation"].includes(key))
-      || Object.keys(payload).some(key => !["source_path", "section_key"].includes(key))) return null;
+      || Object.keys(payload).some(key =>
+        !["source_path", "section_key", "brief", "request_id", "required_markers"].includes(key))) return null;
   if (target.type !== "snfx-linkedin-scheduler" || target.mode !== "draft"
       || (target.operation && target.operation !== "linkedin.draft")) return null;
   const sourcePath = String(payload.source_path || "");
   const sectionKey = String(payload.section_key || "");
+  const brief = payload.brief == null ? "" : String(payload.brief);
+  const requestId = payload.request_id == null ? "" : String(payload.request_id);
+  const requiredMarkers = payload.required_markers == null ? [] : payload.required_markers;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}\.md$/.test(sourcePath)
       || sourcePath.includes("..")
-      || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(sectionKey)) return null;
+      || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(sectionKey)
+      || brief.length > 3000
+      || (brief && !/^[a-f0-9]{64}$/.test(requestId))
+      || !Array.isArray(requiredMarkers)
+      || requiredMarkers.length > 10
+      || requiredMarkers.some(marker =>
+        !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,119}$/.test(String(marker)))) return null;
   return {
     sourcePath,
     sectionKey,
+    brief,
+    requestId,
+    requiredMarkers: requiredMarkers.map(String),
     comment: String(action.action_payload?.user_comment || "").slice(0, 2000),
   };
 }
@@ -133,6 +146,14 @@ export function createScoutBoardActionConsumer({
         status: "failed",
         summary: "Scout did not return the required 1-3000 character final preview.",
         errors: ["final_preview_required"],
+      };
+    }
+    if (result.status === "completed"
+        && input.requiredMarkers.some(marker => !String(result.finalPreview).includes(marker))) {
+      result = {
+        status: "failed",
+        summary: "Scout final preview omitted a required request marker.",
+        errors: ["required_marker_missing"],
       };
     }
     return acknowledge(action, result);

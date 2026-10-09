@@ -154,6 +154,7 @@
         "openclaw": ["healthcheck", "execution-contract"]
       },
       "handoffs": [
+        { "to": "atlas", "when": "the owner explicitly requests a reversible local LinkedIn draft or final preview; route through the strict ATLAS Scout action lifecycle and never publish or schedule" },
         { "to": "grid", "when": "a home-lab or service fault needs infrastructure diagnostics" },
         { "to": "keeper", "when": "a validated boundary rule should become durable policy" },
         { "to": "nexus", "when": "a work-side risk requires owner communication or scheduling" }

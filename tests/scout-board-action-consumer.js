@@ -32,6 +32,9 @@ async function main() {
   assert.deepStrictEqual(testing.linkedinDraftInput(action), {
     sourcePath: 'queue.md',
     sectionKey: 'candidate-1',
+    brief: '',
+    requestId: '',
+    requiredMarkers: [],
     comment: 'Keep it concise.',
   });
   assert.strictEqual(testing.linkedinDraftInput({
@@ -76,6 +79,9 @@ async function main() {
         assert.deepStrictEqual(input, {
           sourcePath: 'queue.md',
           sectionKey: 'candidate-1',
+          brief: '',
+          requestId: '',
+          requiredMarkers: [],
           comment: 'Keep it concise.',
         });
         return {
@@ -91,6 +97,47 @@ async function main() {
     });
     const result = await consumer.tick();
     assert.strictEqual(result.action.receipt.scheduler_post_id, 'post-1');
+    assert.strictEqual(calls.length, 2);
+
+    calls.length = 0;
+    const markerAction = {
+      ...action,
+      action_payload: {
+        ...action.action_payload,
+        payload: {
+          source_path: 'sentinel-linkedin-prompts.md',
+          section_key: 'sentinel-linkedin:1234',
+          brief: 'Keep A016-MARKER in the local preview.',
+          request_id: 'a'.repeat(64),
+          required_markers: ['A016-MARKER'],
+        },
+      },
+    };
+    global.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url: String(url), body });
+      if (String(url).endsWith('/claim')) {
+        return { status: 200, ok: true, text: async () => JSON.stringify({ action: markerAction }) };
+      }
+      assert.strictEqual(body.status, 'failed');
+      assert.deepStrictEqual(body.receipt.errors, ['required_marker_missing']);
+      assert.strictEqual(body.receipt.final_preview, '');
+      return { status: 200, ok: true, text: async () => JSON.stringify({ action: body }) };
+    };
+    const missingMarkerConsumer = createScoutBoardActionConsumer({
+      endpoint: 'https://example.test/api/frost/actions',
+      token: 'x'.repeat(32),
+      developLinkedinDraft: async input => {
+        assert.strictEqual(input.brief, 'Keep A016-MARKER in the local preview.');
+        assert.deepStrictEqual(input.requiredMarkers, ['A016-MARKER']);
+        return {
+          status: 'completed',
+          summary: 'Created a preview but lost the marker.',
+          finalPreview: 'Preview without the required token.',
+        };
+      },
+    });
+    await missingMarkerConsumer.tick();
     assert.strictEqual(calls.length, 2);
 
     calls.length = 0;
@@ -123,7 +170,7 @@ async function main() {
     global.fetch = originalFetch;
   }
 
-  console.log('Scout board action consumer: 10 checks passed');
+  console.log('Scout board action consumer: 14 checks passed');
 }
 
 main().catch(error => {

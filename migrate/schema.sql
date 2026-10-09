@@ -413,6 +413,13 @@ INSERT INTO frost_boards
   (slug, agent_key, title, summary, body_md, body_html, visibility,
    source_path, category, pinned, sort_order, synopsis, metadata)
 VALUES
+  ('atlas-linkedin-prompt-drafts', 'atlas', 'ATLAS LinkedIn prompt drafts',
+   'Authorized reversible LinkedIn draft requests routed from direct SENTINEL prompts.',
+   E'# ATLAS LinkedIn prompt drafts\n\nDirect SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.',
+   '<h1>ATLAS LinkedIn prompt drafts</h1><p>Direct SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.</p>',
+   'private', 'system:sentinel-linkedin-route', 'LinkedIn drafts', FALSE, 20,
+   '{"status":"blue","headline":"Local draft preparation only.","items":["ATLAS-owned Scout lifecycle","No publish or schedule authority"]}',
+   '{"producer":"snfx","action_runtime":"scout","trust_domain":"work","prompt_route":"sentinel-linkedin-draft"}'),
   ('aureus-mandate', 'aureus', 'Aureus mandate',
    'Wealth and capital strategy focused on protecting the base before compounding upside.',
    E'# Aureus\n\nAureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.\n\nDeclared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.',
