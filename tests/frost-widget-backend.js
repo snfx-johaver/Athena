@@ -690,6 +690,148 @@ check('browser routes are separate from chat and preserve request-scoped provide
     }
     assert.doesNotMatch(JSON.stringify(directResult), /fixture-token/);
   });
+  const liveCalls = [];
+  const liveSearchTool = {
+    name: 'ha_search',
+    inputSchema: {
+      properties: {
+        query: { type: 'str | None', default: null },
+        domain_filter: { type: 'str | None', default: null },
+        limit: { type: 'int', default: 10 },
+        result_fields: { type: 'str | list[str] | None', default: null },
+      },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  };
+  const liveStateTool = {
+    name: 'ha_get_state',
+    inputSchema: {
+      properties: {
+        entity_id: { type: 'str | list[str]' },
+        fields: { type: 'str | list[str] | None', default: null },
+        attribute_keys: { type: 'str | list[str] | None', default: null },
+      },
+      required: ['entity_id'],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  };
+  const liveResult = await homeAssistant({
+    ...homeOptions,
+    homeUrl: 'https://home.example.com/live-ha-schema',
+    mcpToken: 'live-fixture-token',
+    listTools: async servers => ({
+      ok: true,
+      tools: [liveSearchTool, liveStateTool],
+      routes: { ha_search: servers[0], ha_get_state: servers[0] },
+    }),
+    callTool: async (_route, name, args, callOptions) => {
+      liveCalls.push({ name, args, callOptions });
+      if (name === 'ha_get_state') {
+        const states = Object.fromEntries(args.entity_id.map(entityId => {
+          const state = {
+            sensor_hcn_nas_cpu_utilization_total: '17.2',
+            sensor_hcn_nas_memory_usage_real: '41',
+            sensor_hcn_nas_volume_2_volume_used: '63.4',
+            sensor_hcn_nas_last_boot: new Date(Date.now() - 7200_000).toISOString(),
+          }[entityId.replace(/\./g, '_')];
+          return [entityId, { entity_id: entityId, state }];
+        }));
+        return {
+          ok: true,
+          text: JSON.stringify({ data: { success: true, count: args.entity_id.length, states } }),
+        };
+      }
+      let entities = [];
+      if (args.query === 'living room temperature') {
+        entities = [{ entity_id: 'sensor.living_room_temperature', state: '20', attributes: { unit_of_measurement: '°C' } }];
+      } else if (args.query === 'sensor.p1_meter_5c2faf1124ce_active_power') {
+        entities = [{ entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '0.5', attributes: { unit_of_measurement: 'kW' } }];
+      } else if (args.query === 'sensor.speedtest_download') {
+        entities = [{ entity_id: 'sensor.speedtest_download', state: '100', attributes: { unit_of_measurement: 'Mbit/s' } }];
+      } else if (args.query === 'synology') {
+        entities = [
+          { entity_id: 'sensor.hcn_nas_cpu_utilization_total', friendly_name: 'HN-NAS CPU utilization (total)', state: '17.2' },
+          { entity_id: 'sensor.hcn_nas_memory_usage_real', friendly_name: 'HN-NAS Memory usage (real)', state: '41' },
+          { entity_id: 'sensor.hcn_nas_volume_2_volume_used', friendly_name: 'HN-NAS Volume 2 volume used', state: '63.4' },
+        ];
+      } else if (args.query === 'HN-NAS uptime') {
+        entities = [{
+          entity_id: 'sensor.hcn_nas_last_boot',
+          friendly_name: 'HN-NAS uptime',
+          state: new Date(Date.now() - 7200_000).toISOString(),
+        }];
+      } else if (args.domain_filter === 'weather') {
+        entities = [{ entity_id: 'weather.home', state: 'cloudy' }];
+      } else if (args.domain_filter === 'binary_sensor') {
+        entities = [{ entity_id: 'binary_sensor.kitchen_window', state: 'off' }];
+      }
+      return {
+        ok: true,
+        text: JSON.stringify({
+          data: {
+            success: true,
+            entities,
+            count: entities.length,
+            partial: false,
+          },
+        }),
+      };
+    },
+  });
+  check('live ha_search catalog schema drives direct read-only Synology telemetry', () => {
+    assert.strictEqual(liveResult.status, 'Connected');
+    assert.strictEqual(liveResult.infrastructure.synology.cpuPercent, 17.2);
+    assert.strictEqual(liveResult.infrastructure.synology.memoryPercent, 41);
+    assert.strictEqual(liveResult.infrastructure.synology.diskPercent, 63.4);
+    assert.ok(liveResult.infrastructure.synology.uptimeSeconds >= 7100);
+    assert.strictEqual(liveResult.livingRoomTemperature, 20);
+    assert.strictEqual(liveResult.energyWatts, 500);
+    assert.strictEqual(liveResult.downloadsMbps, 100);
+    assert.ok(liveCalls.length > 0);
+    assert.ok(liveCalls.every(call => ['ha_search', 'ha_get_state'].includes(call.name)));
+    assert.ok(liveCalls.filter(call => call.name === 'ha_search')
+      .every(call => !Object.prototype.hasOwnProperty.call(call.args, 'domain')));
+    assert.ok(liveCalls.some(call => call.args.domain_filter === 'weather'));
+    assert.deepStrictEqual(liveCalls.find(call => call.args.query === 'synology').args.result_fields,
+      ['entity_id', 'friendly_name', 'state']);
+    const stateCall = liveCalls.find(call => call.name === 'ha_get_state');
+    assert.deepStrictEqual(stateCall.args.fields,
+      ['entity_id', 'state', 'attributes', 'last_changed', 'last_updated']);
+    assert.deepStrictEqual(stateCall.args.entity_id.sort(), [
+      'sensor.hcn_nas_cpu_utilization_total',
+      'sensor.hcn_nas_last_boot',
+      'sensor.hcn_nas_memory_usage_real',
+      'sensor.hcn_nas_volume_2_volume_used',
+    ]);
+    assert.ok(liveCalls.every(call => call.callOptions.bearerToken === 'live-fixture-token'));
+    assert.doesNotMatch(JSON.stringify(liveResult), /live-fixture-token/);
+  });
+  const failureDiagnostics = [];
+  const failedLiveResult = await homeAssistant({
+    ...homeOptions,
+    homeUrl: 'https://home.example.com/live-ha-failure',
+    mcpToken: 'failure-fixture-token',
+    listTools: async servers => ({
+      ok: true,
+      tools: [liveSearchTool],
+      routes: { ha_search: servers[0] },
+    }),
+    callTool: async () => ({
+      ok: false,
+      reason: 'rpc_error',
+      text: 'upstream rejected failure-fixture-token',
+    }),
+    onError: (message, details) => failureDiagnostics.push({ message, details }),
+  });
+  check('configured live tools that fail are diagnosed without leaking bearer tokens', () => {
+    assert.strictEqual(failedLiveResult.status, 'Unavailable');
+    assert.ok(failureDiagnostics.length > 0);
+    assert.ok(failureDiagnostics.every(item => item.message === 'Home Assistant widget tool call failed'));
+    assert.ok(failureDiagnostics.every(item => item.details.tool === 'ha_search'));
+    assert.ok(failureDiagnostics.every(item => item.details.reason === 'rpc_error'));
+    assert.doesNotMatch(JSON.stringify(failureDiagnostics), /failure-fixture-token|upstream rejected/);
+    assert.doesNotMatch(JSON.stringify(failedLiveResult), /failure-fixture-token/);
+  });
   delete result.infrastructure;
   const cached = await homeAssistant(homeOptions);
   check('mutating one response cannot erase the cached NAS metrics', () => {

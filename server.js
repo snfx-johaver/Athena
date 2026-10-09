@@ -2440,6 +2440,7 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
         ...homeAssistant,
         listTools: listMcpToolsCached,
         callTool: callMcpTool,
+        onError: (message, details) => logger.warn('app', message, details, req.ip),
       },
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
