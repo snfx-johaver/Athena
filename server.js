@@ -67,6 +67,11 @@ const {
   stripReasoningEffort,
 } = require('./lib/aiChatOptions');
 const {
+  normalizeLocalModelCatalogue,
+  selectChatModel,
+  validateLocalChatModelUpdate,
+} = require('./lib/chatModelSelection');
+const {
   WRITING_MODEL,
   createWritingTransformer,
 } = require('./lib/writingAssistant');
@@ -5226,7 +5231,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
 });
 
 // PUT integrations (save config)
-app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
+app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => {
   const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
   const settings = normalizedResult.settings;
   const current = settings.integrations || {};
@@ -5427,6 +5432,35 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, (req, res) => {
   if ('gaId' in body) {
     const gaId = String(body.gaId || '').slice(0, 30).trim();
     updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/i.test(gaId) ? gaId : '';
+  }
+
+  // Validate every fallible model-catalogue condition before Redis or any
+  // other persistent/runtime side effect. A rejected combined save must not
+  // partially apply unrelated integration settings.
+  if ('localaiChatModel' in body) {
+    const admission = await validateLocalChatModelUpdate({
+      requestedModel: updated.localaiChatModel,
+      integrations: updated,
+      isChatCapable: isChatCapableModelId,
+      loadCatalogue: () => loadLocalChatModels(undefined, {
+        baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
+        apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
+      }),
+    });
+    if (!admission.ok) {
+      return res.status(admission.status).json({
+        error: admission.reason === 'model_catalog_timeout'
+          ? 'Cannot validate the local chat model because the model catalogue timed out'
+          : admission.reason === 'model_catalog_unavailable'
+            ? 'Cannot validate the local chat model because the model catalogue is unavailable'
+            : admission.reason === 'model_not_chat_capable'
+              ? 'The selected local model does not support chat completions'
+              : 'The selected local chat model is not available on the configured service',
+        provider: 'local',
+        reason: admission.reason,
+        ...(admission.model ? { model: admission.model } : {}),
+      });
+    }
   }
 
   if (body.redis && typeof body.redis === 'object') {
@@ -6174,6 +6208,90 @@ function isChatCapableModelId(modelId) {
   return !/(?:^|[-_.:/])(aipipeline|ai-pipeline|embed(?:ding)?|rerank|kokoro|whisper|silero(?:-vad)?|melspectrogram|tts|stt|vad|onnx)(?:$|[-_.:/])/i.test(id);
 }
 
+async function loadLocalChatModels(signal, options = {}) {
+  const timeoutSignal = AbortSignal.timeout(4000);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
+  try {
+    const baseUrl = options.baseUrl || getLocalAIBase();
+    const apiKey = Object.prototype.hasOwnProperty.call(options, 'apiKey')
+      ? options.apiKey
+      : getLocalAIKey();
+    const resp = await fetch(baseUrl + '/v1/models', {
+      headers: apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {},
+      signal: combinedSignal,
+    });
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, reason: 'model_catalog_unavailable' };
+    }
+    const data = await resp.json();
+    const catalogue = normalizeLocalModelCatalogue(data, isChatCapableModelId);
+    if (!catalogue.ok) {
+      return { ok: false, status: 0, reason: catalogue.reason };
+    }
+    return {
+      ok: true,
+      models: catalogue.models,
+      data,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      reason: combinedSignal.aborted ? 'model_catalog_timeout' : 'model_catalog_unavailable',
+    };
+  }
+}
+
+async function resolveRequestChatModel(provider, requestedModel, integrations, signal) {
+  let availableLocalModels;
+  if (provider === 'local') {
+    const catalogue = await loadLocalChatModels(signal);
+    if (!catalogue.ok) {
+      return {
+        ok: false,
+        status: catalogue.reason === 'model_catalog_timeout' ? 504 : 502,
+        provider,
+        reason: catalogue.reason,
+      };
+    }
+    availableLocalModels = catalogue.models;
+  }
+  return selectChatModel({
+    provider,
+    requestedModel,
+    integrations,
+    availableLocalModels,
+    isChatCapable: isChatCapableModelId,
+  });
+}
+
+function sendChatModelSelectionError(res, selection) {
+  const status = selection.status || 502;
+  const error = selection.reason === 'model_not_chat_capable'
+    ? 'The selected model does not support chat completions'
+    : selection.reason === 'model_unavailable'
+      ? 'The configured local chat model is not installed'
+      : selection.reason === 'model_catalog_timeout'
+        ? 'The local model catalogue timed out'
+        : 'The local model catalogue is unavailable';
+  return res.status(status).json({
+    error,
+    provider: selection.provider,
+    reason: selection.reason,
+    ...(selection.model ? { model: selection.model } : {}),
+  });
+}
+
+function setChatModelSelectionHeaders(res, selection) {
+  if (!selection.model) return;
+  res.setHeader('X-SNFX-AI-Model', selection.model);
+  if (selection.reconciled) {
+    res.setHeader('X-SNFX-AI-Model-Reconciled', selection.reason || 'provider-config');
+  }
+}
+
 app.get('/api/ai/models', requireAuth, async (req, res) => {
   try {
     const LOCALAI_BASE = getLocalAIBase();
@@ -6186,11 +6304,13 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
       return res.status(failure.status).json({ error: `${getAiProviderName()}: ${failure.error}` });
     }
     const data = await resp.json();
+    const catalogue = normalizeLocalModelCatalogue(data, isChatCapableModelId);
+    if (!catalogue.ok) {
+      return res.status(502).json({ error: `Cannot read ${getAiProviderName()} model catalogue` });
+    }
     res.json({
-      ...data,
-      data: Array.isArray(data && data.data)
-        ? data.data.filter(model => isChatCapableModelId(model && model.id))
-        : [],
+      ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
+      data: catalogue.entries.filter(model => isChatCapableModelId(model.id)),
     });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });
@@ -6288,6 +6408,10 @@ async function mcpUpstreamRequest(provider, options) {
       signal,
     });
     return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: `Hermes / ${hermesModel}` };
+  }
+
+  if (provider !== 'local') {
+    return { ok: false, status: 400, chunks: null, label: '' };
   }
 
   // Local: Ollama.
@@ -6459,12 +6583,9 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
 app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const text = String(req.body && req.body.text || '').trim().slice(0, 10000);
   const provider = String(req.body && req.body.provider || '').trim().toLowerCase();
-  const model = String(req.body && req.body.model || '').trim().slice(0, 200);
+  const requestedModel = String(req.body && req.body.model || '').trim().slice(0, 200);
   if (!text) return res.status(400).json({ error: 'Missing text' });
   if (!CHAT_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Invalid provider' });
-  if (model && !isChatCapableModelId(model)) {
-    return res.status(422).json({ error: 'The selected model does not support chat completions' });
-  }
   const settings = readJSON('settings.json');
   const int = settings.integrations || {};
   if (!isChatProviderUsable(provider, int)) {
@@ -6491,6 +6612,15 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
+    const selection = await resolveRequestChatModel(
+      provider,
+      requestedModel,
+      int,
+      abort.signal,
+    );
+    if (!selection.ok) return sendChatModelSelectionError(res, selection);
+    const model = selection.model;
+    setChatModelSelectionHeaders(res, selection);
     if (homeAssistantOpenclawCutoverEnabled) {
       const homeAssistantDecision = await classifyHomeAssistantTurn(
         provider,
@@ -6530,16 +6660,10 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const chatRequestStartedAt = Date.now();
   const messages = req.body.messages;
-  const model = String(req.body.model || '').slice(0, 200);
+  const requestedModel = String(req.body.model || '').slice(0, 200);
+  let model = '';
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'Missing messages' });
-  }
-  if (model && !isChatCapableModelId(model)) {
-    return res.status(422).json({
-      error: 'The selected model does not support chat completions',
-      reason: 'model_not_chat_capable',
-      model,
-    });
   }
   const boundedMessages = messages.slice(-30);
   const mcpBoundary = resolveMcpTrustBoundary({
@@ -6710,6 +6834,17 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     provider = getCloudProvider();
     routingReason = 'admin-default';
   }
+
+  const providerSettings = readJSON('settings.json');
+  const providerIntegrations = providerSettings.integrations || {};
+  const selection = await resolveRequestChatModel(
+    provider,
+    requestedModel,
+    providerIntegrations,
+  );
+  if (!selection.ok) return sendChatModelSelectionError(res, selection);
+  model = selection.model;
+  setChatModelSelectionHeaders(res, selection);
 
   setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)

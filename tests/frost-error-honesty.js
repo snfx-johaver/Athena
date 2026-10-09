@@ -29,6 +29,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { selectChatModel } = require('../lib/chatModelSelection');
 
 const ROOT = path.join(__dirname, '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
@@ -93,12 +94,28 @@ check('embedding-only LocalAI models are rejected before chat dispatch',
   isChatCapableModelId('nomic-embed-text:latest') === false
     && isChatCapableModelId('text-embedding-3-small') === false
     && isChatCapableModelId('qwen3:8b') === true);
+const modelsEndpointStart = serverSrc.indexOf("app.get('/api/ai/models'");
+const modelsEndpointEnd = serverSrc.indexOf('// Web search via SearXNG', modelsEndpointStart);
+const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
+  ? ''
+  : serverSrc.slice(modelsEndpointStart, modelsEndpointEnd);
 check('the models endpoint filters by the same server-side capability classifier',
-  /data\.filter\(model => isChatCapableModelId\(model && model\.id\)\)/.test(serverSrc));
+  /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)/.test(modelsEndpointSrc)
+    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/.test(modelsEndpointSrc));
+const nonChatSelection = selectChatModel({
+  provider: 'local',
+  requestedModel: 'nomic-embed-text:latest',
+  availableLocalModels: ['nomic-embed-text:latest', 'qwen3:8b'],
+  isChatCapable: isChatCapableModelId,
+});
 check('chat rejects a non-chat model with an honest client error before upstream',
-  /!isChatCapableModelId\(model\)[^]*?status\(422\)[^]*?model_not_chat_capable/.test(serverSrc));
+  nonChatSelection.ok === false
+    && nonChatSelection.status === 422
+    && nonChatSelection.reason === 'model_not_chat_capable'
+    && /sendChatModelSelectionError\(res, selection\)/.test(serverSrc));
 check('the picker resets invalid selections to a real available chat model',
-  /available\.indexOf\(currentModel\) === -1[^]*?configuredChatModel[^]*?available\[0\]/.test(appSrc));
+  /function resolveChatModelState\([^]*?available\.indexOf\(configured\)[^]*?available\[0\]/.test(appSrc)
+    && /reconcileChatModelState\(\)/.test(appSrc));
 
 // chatFailureMessage's two collaborators, lifted from the same shipped file.
 // Lifted rather than stubbed: a stub PROVIDER_LABELS would let the suite keep
@@ -221,15 +238,10 @@ check(
   `500 mapped to ${backend500.status} "${backend500.error}"`
 );
 
-const modelsRouteStart = serverSrc.indexOf("app.get('/api/ai/models'");
-const modelsRouteEnd = serverSrc.indexOf('// Web search via SearXNG', modelsRouteStart);
-const modelsRoute = modelsRouteStart === -1 || modelsRouteEnd === -1
-  ? ''
-  : serverSrc.slice(modelsRouteStart, modelsRouteEnd);
 check(
   'the model probe route uses the proxy failure classifier',
-  /describeAiProxyFailure\(resp\.status\)/.test(modelsRoute)
-    && !/LocalAI unreachable/.test(modelsRoute),
+  /describeAiProxyFailure\(resp\.status\)/.test(modelsEndpointSrc)
+    && !/LocalAI unreachable/.test(modelsEndpointSrc),
   'the route can regress by re-collapsing upstream 401/403/500 into a guessed outage'
 );
 

@@ -1151,6 +1151,7 @@ snfx-online/
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
+    chatModelSelection.js     Provider-owned model selection and stale local-model reconciliation
     aiProvider.js             Resolves the configured AI provider display name
     globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
@@ -1362,6 +1363,7 @@ snfx-online/
     agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
+    chat-model-selection.js   Stale models, provider mismatch and explicit availability failures
     browser-client-wiring.js  Explicit browser dispatch, floating controls and mobile layout
     browser-compose-isolation.js No host port, mounts or privileged integrations
     browser-policy.js         Private-network blocking and action approval classes

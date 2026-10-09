@@ -7829,8 +7829,13 @@
       if (!systemPrompt) throw new Error('Frost persona failed to load');
 
       var chatHistory = [{ role: 'system', content: systemPrompt }];
-      var currentModel = 'dolphin-2.6-mistral-7b';
-      var configuredChatModel = currentModel;
+      // Empty until /api/ai/config resolves. The server owns the provider
+      // default, so a fast startup turn cannot resurrect a retired client
+      // default from the old LocalAI deployment.
+      var currentModel = '';
+      var configuredChatModel = '';
+      var availableChatModels = [];
+      var modelSelectionTouched = false;
       var isSearchEnabled = false;
       var searchPreferenceTouched = false;
       // Per-turn tool grant. Admin chooses the default for providers without
@@ -7981,11 +7986,30 @@
         if (frostRenderMcpToggle) frostRenderMcpToggle();
       }
 
+      function resolveChatModelState(current, configured, available, touched) {
+        if (!available.length) return current;
+        if (touched && available.indexOf(current) !== -1) return current;
+        if (available.indexOf(configured) !== -1) return configured;
+        if (available.indexOf(current) !== -1) return current;
+        return available[0] || '';
+      }
+
+      function reconcileChatModelState() {
+        currentModel = resolveChatModelState(
+          currentModel,
+          configuredChatModel,
+          availableChatModels,
+          modelSelectionTouched
+        );
+        if (modelSelect) modelSelect.value = currentModel;
+      }
+
       // Load configured default chat model from integrations
       fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
         if (cfg && cfg.chatModel) {
           configuredChatModel = cfg.chatModel;
-          currentModel = cfg.chatModel;
+          if (!modelSelectionTouched) currentModel = cfg.chatModel;
+          reconcileChatModelState();
         }
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
@@ -8910,17 +8934,13 @@
             if (m.id === currentModel) opt.selected = true;
             modelSelect.appendChild(opt);
           });
-          var available = chatModels.map(function(m) { return m.id; });
-          if (available.indexOf(currentModel) === -1) {
-            currentModel = available.indexOf(configuredChatModel) !== -1
-              ? configuredChatModel
-              : (available[0] || '');
-          }
-          modelSelect.value = currentModel;
+          availableChatModels = chatModels.map(function(m) { return m.id; });
+          reconcileChatModelState();
         }
       }).catch(function() {});
 
       modelSelect.addEventListener('change', function() {
+        modelSelectionTouched = true;
         currentModel = modelSelect.value;
       });
       capabilitySelect.addEventListener('change', function() {
@@ -11128,6 +11148,11 @@
         .then(function(response) {
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
+          var resolvedModel = response.headers.get('X-SNFX-AI-Model');
+          if (resolvedModel && requestProvider === 'local' && resolvedModel !== currentModel) {
+            currentModel = resolvedModel;
+            modelSelect.value = resolvedModel;
+          }
           executionVisibility = readExecutionVisibility(response);
           var measuredTimings = {};
           try {
