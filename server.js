@@ -115,6 +115,7 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
+  homeAssistantClassificationFromToolCall,
   homeAssistantContext,
   homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
@@ -6523,63 +6524,60 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
   if (!classifierProvider) {
     return { ok: false, reason: 'homeassistant_classifier_unavailable' };
   }
-  let classifierModel = model;
-  if (classifierProvider !== provider) {
-    const selection = await resolveRequestChatModel(
-      classifierProvider,
-      '',
+  try {
+    let classifierModel = model;
+    if (classifierProvider !== provider) {
+      const selection = await resolveRequestChatModel(
+        classifierProvider,
+        '',
+        int,
+        signal,
+      );
+      if (!selection.ok) {
+        return { ok: false, reason: 'homeassistant_classifier_unavailable' };
+      }
+      classifierModel = selection.model;
+    }
+    const upstream = await mcpUpstreamRequest(classifierProvider, {
+      messages: [
+        {
+          role: 'system',
+          content: homeAssistantRoutingSystemPrompt({ context }),
+        },
+        { role: 'user', content: text },
+      ],
+      tools: [HOME_ASSISTANT_ROUTE_TOOL],
+      model: classifierModel,
       int,
       signal,
-    );
-    if (!selection.ok) {
+    });
+    if (!upstream.ok || !upstream.chunks) {
       return { ok: false, reason: 'homeassistant_classifier_unavailable' };
     }
-    classifierModel = selection.model;
-  }
-  const upstream = await mcpUpstreamRequest(classifierProvider, {
-    messages: [
-      {
-        role: 'system',
-        content: homeAssistantRoutingSystemPrompt({ context }),
-      },
-      { role: 'user', content: text },
-    ],
-    tools: [HOME_ASSISTANT_ROUTE_TOOL],
-    model: classifierModel,
-    int,
-    signal,
-  });
-  if (!upstream.ok || !upstream.chunks) {
+
+    const reader = createSseLineReader();
+    const calls = createToolCallAccumulator();
+    const ingest = (payload) => {
+      if (!payload || payload === '[DONE]') return;
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+      if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
+    };
+    for await (const chunk of upstream.chunks) {
+      for (const payload of reader.feed(chunk)) ingest(payload);
+    }
+    for (const payload of reader.flush()) ingest(payload);
+
+    const selected = calls.calls().find(call => call.name === 'route_home_assistant');
+    return homeAssistantClassificationFromToolCall(selected);
+  } catch {
     return { ok: false, reason: 'homeassistant_classifier_unavailable' };
   }
-
-  const reader = createSseLineReader();
-  const calls = createToolCallAccumulator();
-  const ingest = (payload) => {
-    if (!payload || payload === '[DONE]') return;
-    let parsed;
-    try {
-      parsed = JSON.parse(payload);
-    } catch {
-      return;
-    }
-    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
-    if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
-  };
-  for await (const chunk of upstream.chunks) {
-    for (const payload of reader.feed(chunk)) ingest(payload);
-  }
-  for (const payload of reader.flush()) ingest(payload);
-
-  const selected = calls.calls().find(call => call.name === 'route_home_assistant');
-  if (!selected) return { ok: true, decision: null };
-  let args = {};
-  try {
-    args = selected.arguments ? JSON.parse(selected.arguments) : {};
-  } catch {
-    return { ok: true, decision: null };
-  }
-  return { ok: true, decision: homeAssistantRouteDecision(args) };
 }
 
 app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {

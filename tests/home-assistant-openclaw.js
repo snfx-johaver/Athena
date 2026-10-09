@@ -11,6 +11,7 @@ const {
   HOME_ASSISTANT_ROUTE_TOOL,
   hasHomeAssistantProfile,
   homeAssistantContext,
+  homeAssistantClassificationFromToolCall,
   homeAssistantClassifierProvider,
   homeAssistantRouteDecision,
   homeAssistantRoutingSystemPrompt,
@@ -91,12 +92,14 @@ check('every accepted chat provider has a deterministic HA classifier provider',
     anthropic: homeAssistantClassifierProvider('anthropic'),
     hermes: homeAssistantClassifierProvider('hermes'),
     openclaw: homeAssistantClassifierProvider('openclaw'),
+    openclawTalk: homeAssistantClassifierProvider('openclaw-talk'),
   }, {
     local: 'local',
     openai: 'openai',
     anthropic: 'local',
     hermes: 'hermes',
     openclaw: 'local',
+    openclawTalk: 'local',
   });
   assert.strictEqual(homeAssistantClassifierProvider('unknown'), '');
 });
@@ -262,6 +265,37 @@ check('malformed, ambiguous, negated, and no-tool classifier results fail closed
   assert.match(prompt, /Never substitute another MCP server or tool namespace/);
   assert.match(prompt, /classification never authorizes execution/);
   assert.match(prompt, /routing-contract check that says not to execute still requires classification/);
+});
+
+check('classifier tool-call failures are unavailable rather than no-route successes', () => {
+  assert.deepStrictEqual(homeAssistantClassificationFromToolCall(null), {
+    ok: true,
+    decision: null,
+  });
+  for (const call of [
+    {},
+    { arguments: '' },
+    { arguments: '{' },
+    { arguments: '{}' },
+    { arguments: '{"operation":"delete"}' },
+  ]) {
+    assert.deepStrictEqual(homeAssistantClassificationFromToolCall(call), {
+      ok: false,
+      reason: 'homeassistant_classifier_unavailable',
+    });
+  }
+  assert.deepStrictEqual(
+    homeAssistantClassificationFromToolCall({ arguments: '{"operation":"read"}' }),
+    {
+      ok: true,
+      decision: {
+        route: 'homeassistant',
+        provider: 'openclaw',
+        capabilityProfiles: ['home-read'],
+        toolNames: [HOME_ASSISTANT_ROUTE_TOOL_NAME],
+      },
+    },
+  );
 });
 
 check('the authoritative route excludes HA from aggregate MCP while preserving another integration', () => {
@@ -502,6 +536,36 @@ check('missing and malformed receipts fail closed', () => {
     ok: false,
     reason: 'invalid_homeassistant_receipt_json',
   });
+  const malformedEntries = [
+    {
+      ...validReceipt(),
+      progress: [...validReceipt().progress, { stage: 'unknown', status: 'completed' }],
+    },
+    {
+      ...validReceipt(),
+      resolution: {
+        ...validReceipt().resolution,
+        entities: [...validReceipt().resolution.entities, { entityId: 'not-an-entity' }],
+      },
+    },
+    {
+      ...validReceipt(),
+      results: [...validReceipt().results, { entityId: 'not-an-entity', status: 'verified' }],
+    },
+    {
+      ...validReceipt(),
+      resolution: {
+        ...validReceipt().resolution,
+        candidates: [{ type: 'area', id: 'office', name: 'Office', entityIds: ['bad'] }],
+      },
+    },
+  ];
+  for (const receipt of malformedEntries) {
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
 });
 
 check('an explicit upstream resolution failure is preserved without invented entities', () => {
@@ -596,10 +660,14 @@ check('server routes HA before board and site context are loaded', () => {
   assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
   assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)/);
   assert.match(server, /Home Assistant routing classifier is unavailable/);
+  assert.match(
+    server,
+    /async function classifyHomeAssistantTurn[^]*?try \{[^]*?await mcpUpstreamRequest[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromToolCall\(selected\);[^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
+  );
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
   assert.doesNotMatch(server, /allowHomeAssistant/);
-  assert.match(server, /decision:\s*homeAssistantRouteDecision\(args\)/);
+  assert.match(server, /return homeAssistantClassificationFromToolCall\(selected\)/);
   assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);

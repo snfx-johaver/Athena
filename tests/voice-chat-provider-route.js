@@ -66,6 +66,10 @@ const {
   resolveVoiceChatProviderMode,
   VOICE_CHAT_PROVIDER_VALUES,
 } = require('../lib/ttsProvider');
+const {
+  homeAssistantClassificationFromToolCall,
+  homeAssistantClassifierProvider,
+} = require('../lib/homeAssistantOpenclaw');
 
 const chatFailure = require('../public/js/chat-failure.js');
 const selectedVoiceProvider = (() => {
@@ -146,6 +150,21 @@ eq(resolveEffectiveVoiceChatRoute('openclaw', 'local'), 'openclaw',
 eq(resolveEffectiveVoiceChatRoute('openclaw-talk', 'local'), 'openclaw-talk',
   'OpenClaw Talk is a separate explicit spoken backend',
   'it must not overwrite or alias the existing completed-turn OpenClaw route');
+
+eq(homeAssistantClassifierProvider('openclaw-talk'), 'local',
+  'OpenClaw Talk voice turns use the deterministic local HA classifier',
+  'classifying every voice turn must not make the shipped Talk provider return 503');
+
+eq(homeAssistantClassificationFromToolCall(null).decision, null,
+  'a non-HA OpenClaw Talk voice turn remains non-HA after successful classification');
+
+eq(
+  homeAssistantClassificationFromToolCall({
+    arguments: '{"operation":"read"}',
+  }).decision.route,
+  'homeassistant',
+  'an HA OpenClaw Talk voice turn remains owned by the authoritative HEARTH route',
+);
 
 eq(resolveEffectiveVoiceChatRoute('auto', 'openclaw'), 'openclaw',
   '"auto" mirrors the text provider',
