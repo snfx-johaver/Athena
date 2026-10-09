@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.6](https://github.com/snfx-johaver/snfx-online/compare/v5.32.5...v5.32.6) (2026-10-09)
+
+
+### Fixed
+
+* **deploy:** resolve sidecars by compose service ([#265](https://github.com/snfx-johaver/snfx-online/issues/265)) ([8ee79f0](https://github.com/snfx-johaver/snfx-online/commit/8ee79f09cf47e26b32cd6d889b4b46ba2eca2d93))
+
 ## [5.32.5](https://github.com/snfx-johaver/snfx-online/compare/v5.32.4...v5.32.5) (2026-10-09)
 
 
