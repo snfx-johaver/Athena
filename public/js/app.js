@@ -8675,6 +8675,15 @@
       var historyReady = Promise.resolve();
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
 
+      window.addEventListener('frost:approval-edit', function(event) {
+        var envelope = event && event.detail && event.detail.envelope;
+        var body = envelope && envelope.preview && envelope.preview.body;
+        if (typeof body !== 'string') return;
+        inputEl.value = body;
+        inputEl.dispatchEvent(new Event('input'));
+        inputEl.focus();
+      });
+
       function scrollConversationToLatestAfterLayout() {
         if (!panel.classList.contains('open')) return false;
         return window.SNFXChatHistoryState.scrollLatestAfterLayout(
@@ -10370,17 +10379,6 @@
           };
           var taskMessage = appendMessage('assistant',
             '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution);
-          function editApprovalDraft(event) {
-            if (!event || !event.detail || event.detail.taskId !== task.id) return;
-            var envelope = event && event.detail && event.detail.envelope;
-            var body = envelope && envelope.preview && envelope.preview.body;
-            if (typeof body !== 'string') return;
-            window.removeEventListener('frost:approval-edit', editApprovalDraft);
-            inputEl.value = body;
-            inputEl.dispatchEvent(new Event('input'));
-            inputEl.focus();
-          }
-          window.addEventListener('frost:approval-edit', editApprovalDraft);
           function decideVisibleApproval(envelope, decision) {
             return csrfReady().then(function() {
               var csrfFetch = window.snfxCsrfFetch || fetch;

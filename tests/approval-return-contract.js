@@ -97,6 +97,36 @@ check('message requests expose the complete safe preview and redact credentials'
   assert.match(JSON.stringify(destructive.metadata.preview), /redacted/);
 });
 
+check('message approval fails closed when the complete preview cannot be displayed', () => {
+  for (const parameters of [
+    { recipients: Array.from({ length: 51 }, (_, index) => `person-${index}`), body: 'Hello' },
+    { recipients: ['person'], body: 'x'.repeat(20001) },
+    {
+      recipients: ['person'],
+      body: 'Hello',
+      attachments: Array.from({ length: 21 }, (_, index) => ({
+        name: `file-${index}.txt`,
+        type: 'text/plain',
+        size: index,
+      })),
+    },
+  ]) {
+    const result = approvalRequestMetadata({
+      serverName: 'signal',
+      toolName: 'message.send',
+      parameters,
+    }, {
+      sourceKind: 'plugin',
+      sourceId: 'oversized-message',
+      actionType: 'openclaw.plugin',
+      safeSummary: 'Send a message',
+    });
+    assert.strictEqual(result.policy.required, false);
+    assert.strictEqual(result.policy.classification, 'unavailable');
+    assert.notDeepStrictEqual(result.metadata.actions, ['edit', 'approve_send', 'cancel']);
+  }
+});
+
 check('parameter changes produce a different immutable action fingerprint', () => {
   const first = actionFingerprint({
     server: 'signal',
@@ -194,6 +224,8 @@ check('visible UI posts the immutable binding and offers message edit, send, and
     assert.match(source, /Edit/);
     assert.match(source, /Cancel/);
   }
+  assert.match(app, /window\.addEventListener\('frost:approval-edit'[\s\S]+inputEl\.value = body/);
+  assert.doesNotMatch(app, /event\.detail\.taskId !== task\.id/);
 });
 
 console.log(`\n${passed} approval return checks passed`);
