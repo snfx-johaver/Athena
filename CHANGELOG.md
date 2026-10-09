@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.3](https://github.com/snfx-johaver/snfx-online/compare/v5.32.2...v5.32.3) (2026-10-09)
+
+
+### Performance
+
+* **browser:** reduce hidden task polling ([#262](https://github.com/snfx-johaver/snfx-online/issues/262)) ([624104c](https://github.com/snfx-johaver/snfx-online/commit/624104ca76cbed7d31a805708130b16a8d60625a))
+
 ## [5.32.2](https://github.com/snfx-johaver/snfx-online/compare/v5.32.1...v5.32.2) (2026-10-09)
 
 
