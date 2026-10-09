@@ -129,6 +129,7 @@ const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
 const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
+  isTimeoutError,
   relayAnthropicStream,
   relayOpenAiCompatibleStream,
 } = require('./lib/aiStreamRelay');
@@ -7262,6 +7263,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const hermesModel = model || 'hermes-agent';
       const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
       const requestAbort = createDirectChatAbort(res);
+      const hermesSignal = AbortSignal.any([
+        requestAbort.signal,
+        AbortSignal.timeout(cfg.timeoutMs),
+      ]);
       const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -7269,7 +7274,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Authorization': 'Bearer ' + cfg.apiKey,
         },
         body: JSON.stringify(hermesBody),
-        signal: AbortSignal.any([requestAbort.signal, AbortSignal.timeout(cfg.timeoutMs)]),
+        signal: hermesSignal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -7287,7 +7292,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         destination: res,
         provider: 'hermes',
         serviceName: 'Hermes',
-        signal: requestAbort.signal,
+        signal: hermesSignal,
         isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
       if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
@@ -7496,6 +7501,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     // when the failure is a thrown exception rather than a non-2xx response.
     // Never falls back to another provider — the caller decides what's next.
     console.error('[AI] chat proxy exception:', provider, e && e.message ? e.message : String(e));
+    if (isTimeoutError(e)) {
+      return res.status(504).json({ error: 'AI service timed out', provider, reason: 'timeout' });
+    }
     res.status(502).json({ error: 'Cannot reach AI service', provider, reason: 'exception' });
   }
 });

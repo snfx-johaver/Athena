@@ -204,6 +204,22 @@ async function check(name, fn) {
     );
   });
 
+  await check('a timeout signal interrupts a pending body read with timeout semantics', async () => {
+    const controller = new AbortController();
+    const outcomePromise = relay([], {
+      body: { pendingAt: 0 },
+      signal: controller.signal,
+    });
+    const error = new Error('deadline');
+    error.name = 'TimeoutError';
+    controller.abort(error);
+    const outcome = await outcomePromise;
+    assert.strictEqual(outcome.body.cancelled, true);
+    assert.strictEqual(outcome.result.error.reason, 'timeout');
+    assert.match(outcome.destination.output, /"reason":"timeout"/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+  });
+
   await check('client cancellation cancels upstream without manufacturing a failure', async () => {
     let cancelled = false;
     const outcome = await relay([
@@ -321,7 +337,9 @@ async function check(name, fn) {
     assert.strictEqual((route.match(/await relayAnthropicStream\(\{/g) || []).length, 1);
     assert.doesNotMatch(route, /pumpAnthropic|function pumpHermes/);
     assert.strictEqual((route.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length, 4);
-    assert.strictEqual((route.match(/signal: requestAbort\.signal/g) || []).length >= 7, true);
+    assert.strictEqual((route.match(/signal: requestAbort\.signal/g) || []).length, 6);
+    assert.match(route, /const hermesSignal = AbortSignal\.any\([^]*?signal: hermesSignal,[^]*?signal: hermesSignal,/);
+    assert.match(route, /if \(isTimeoutError\(e\)\)[^]*?status\(504\)[^]*?reason: 'timeout'/);
   });
 
   console.log(`\npassed ${passed}   failed ${failed}\n`);
