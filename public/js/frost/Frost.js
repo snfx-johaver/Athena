@@ -1181,7 +1181,66 @@ async function setupVoice() {
       return visible;
     }
 
-    async function decideAgentApproval(taskId, approvalId, decision, item) {
+    function approvalEnvelopeFromTask(task) {
+      if (!task.pending_approval_id) return null;
+      const metadata = task.pending_approval_metadata || {};
+      return {
+        approvalId: task.pending_approval_id,
+        actionId: task.pending_approval_id,
+        revision: Number(task.pending_approval_revision) || 1,
+        fingerprint: task.pending_approval_fingerprint || '',
+        summary: metadata.summary || task.pending_approval_summary
+          || 'This task is waiting for approval.',
+        preview: metadata.preview || {},
+        owner: metadata.owner || {},
+        effectClass: metadata.effectClass || 'external_effect',
+        riskClass: metadata.riskClass || 'medium',
+        scope: metadata.scope || task.pending_approval_summary || '',
+        expiresAt: task.pending_approval_expires_at || null,
+        actions: Array.isArray(metadata.actions) ? metadata.actions : ['approve', 'deny'],
+      };
+    }
+
+    function appendApprovalPreview(container, envelope) {
+      const preview = envelope.preview || {};
+      const fields = [
+        ['Owner', [envelope.owner.agent, envelope.owner.server, envelope.owner.tool].filter(Boolean).join(' · ')],
+        ['Effect', [envelope.effectClass, envelope.riskClass].filter(Boolean).join(' · ')],
+        ['Scope', envelope.scope],
+        ['Channel', [preview.channel, preview.accountLabel].filter(Boolean).join(' · ')],
+        ['Recipients', Array.isArray(preview.recipients) ? preview.recipients.join(', ') : ''],
+        ['Subject', preview.subject],
+        ['Body', preview.body],
+        ['Reply/thread', preview.thread ? JSON.stringify(preview.thread) : ''],
+        ['Scheduling', preview.scheduling ? JSON.stringify(preview.scheduling) : ''],
+        ['Expires', envelope.expiresAt ? new Date(envelope.expiresAt).toLocaleString() : ''],
+      ];
+      fields.forEach(([label, value]) => {
+        if (!value) return;
+        const row = document.createElement('div');
+        row.className = 'frost-cc-task-approval-field';
+        const term = document.createElement('strong');
+        term.textContent = label;
+        const detail = document.createElement('span');
+        detail.textContent = value;
+        row.append(term, detail);
+        container.appendChild(row);
+      });
+      if (Array.isArray(preview.attachments) && preview.attachments.length) {
+        const row = document.createElement('div');
+        row.className = 'frost-cc-task-approval-field';
+        const term = document.createElement('strong');
+        term.textContent = 'Attachments';
+        const detail = document.createElement('span');
+        detail.textContent = preview.attachments.map((attachment) =>
+          [attachment.name, attachment.type, Number.isFinite(attachment.size)
+            ? `${attachment.size} bytes` : ''].filter(Boolean).join(' · ')).join('; ');
+        row.append(term, detail);
+        container.appendChild(row);
+      }
+    }
+
+    async function decideAgentApproval(taskId, envelope, decision, item) {
       const buttons = item.querySelectorAll('button');
       buttons.forEach(button => { button.disabled = true; });
       try {
@@ -1192,14 +1251,22 @@ async function setupVoice() {
             'Content-Type': 'application/json',
             'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
           },
-          body: JSON.stringify({ approvalId }),
+          body: JSON.stringify({
+            approvalId: envelope.approvalId,
+            actionId: envelope.actionId,
+            revision: envelope.revision,
+            fingerprint: envelope.fingerprint,
+          }),
         });
-        if (!response.ok) throw new Error(`approval HTTP ${response.status}`);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || `approval HTTP ${response.status}`);
         await refreshAgentTasks();
+        return true;
       } catch (_) {
         buttons.forEach(button => { button.disabled = false; });
         const detail = item.querySelector('.frost-cc-act-detail');
         if (detail) detail.textContent = 'Approval decision failed. Try again.';
+        return false;
       }
     }
 
@@ -1259,22 +1326,43 @@ async function setupVoice() {
           detail.textContent = detailParts.filter(Boolean).join(' · ');
           item.append(head, detail);
           if (task.pending_approval_id) {
-            const approval = document.createElement('p');
+            const envelope = approvalEnvelopeFromTask(task);
+            const approval = document.createElement('div');
             approval.className = 'frost-cc-task-approval';
-            approval.textContent = task.pending_approval_summary || 'This task is waiting for approval.';
+            approval.textContent = envelope.summary;
+            appendApprovalPreview(approval, envelope);
             const actions = document.createElement('div');
             actions.className = 'frost-cc-task-actions';
+            if (envelope.actions.includes('edit')) {
+              const edit = document.createElement('button');
+              edit.type = 'button';
+              edit.textContent = 'Edit';
+              edit.addEventListener('click', async () => {
+                if (await decideAgentApproval(task.id, envelope, 'cancel', item)) {
+                  window.dispatchEvent(new CustomEvent('frost:approval-edit', {
+                    detail: { taskId: task.id, envelope },
+                  }));
+                }
+              });
+              actions.appendChild(edit);
+            }
             const approve = document.createElement('button');
             approve.type = 'button';
-            approve.textContent = 'Approve';
+            approve.textContent = envelope.actions.includes('approve_send')
+              ? 'Approve & Send' : 'Approve';
             approve.addEventListener('click', () => {
-              decideAgentApproval(task.id, task.pending_approval_id, 'approve', item);
+              decideAgentApproval(task.id, envelope, 'approve', item);
             });
             const reject = document.createElement('button');
             reject.type = 'button';
-            reject.textContent = 'Reject';
+            reject.textContent = envelope.actions.includes('cancel') ? 'Cancel' : 'Deny';
             reject.addEventListener('click', () => {
-              decideAgentApproval(task.id, task.pending_approval_id, 'reject', item);
+              decideAgentApproval(
+                task.id,
+                envelope,
+                envelope.actions.includes('cancel') ? 'cancel' : 'reject',
+                item,
+              );
             });
             actions.append(approve, reject);
             item.append(approval, actions);

@@ -579,11 +579,16 @@ CREATE TABLE IF NOT EXISTS frost_agent_approvals (
   action_type   VARCHAR(80) NOT NULL,
   safe_summary  VARCHAR(500) NOT NULL,
   status        VARCHAR(20) NOT NULL DEFAULT 'pending',
+  action_fingerprint CHAR(64),
+  metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  revision      INTEGER NOT NULL DEFAULT 1,
+  expires_at    TIMESTAMPTZ,
   requested_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   decided_at    TIMESTAMPTZ,
   decided_by    VARCHAR(255),
+  decision      VARCHAR(20),
   CONSTRAINT frost_agent_approvals_status_check
-    CHECK (status IN ('pending', 'approved', 'rejected', 'expired'))
+    CHECK (status IN ('pending', 'resolving', 'approved', 'rejected', 'cancelled', 'expired'))
 );
 
 ALTER TABLE frost_agent_approvals
@@ -592,6 +597,31 @@ ALTER TABLE frost_agent_approvals
   ADD COLUMN IF NOT EXISTS source_id TEXT;
 ALTER TABLE frost_agent_approvals
   ALTER COLUMN source_id TYPE TEXT;
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS action_fingerprint CHAR(64);
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+ALTER TABLE frost_agent_approvals
+  ADD COLUMN IF NOT EXISTS decision VARCHAR(20);
+ALTER TABLE frost_agent_approvals
+  DROP CONSTRAINT IF EXISTS frost_agent_approvals_status_check;
+ALTER TABLE frost_agent_approvals
+  ADD CONSTRAINT frost_agent_approvals_status_check
+    CHECK (status IN ('pending', 'resolving', 'approved', 'rejected', 'cancelled', 'expired'));
+
+UPDATE frost_agent_approvals
+SET status = 'expired',
+    decision = 'expired',
+    decided_at = COALESCE(decided_at, NOW())
+WHERE status = 'pending'
+  AND (
+    action_fingerprint IS NULL
+    OR metadata = '{}'::jsonb
+  );
 
 CREATE INDEX IF NOT EXISTS idx_frost_agent_approvals_task
   ON frost_agent_approvals(task_id, requested_at DESC);

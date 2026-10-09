@@ -223,7 +223,7 @@ function fakePackages(scenario = {}) {
 
   await check('approval events are accepted only for the active OpenClaw run', () => {
     const sessionKey = sessionKeyFor('task-correlation');
-    assert.deepStrictEqual(normalizeOpenclawApprovalEvent({
+    const requested = normalizeOpenclawApprovalEvent({
       event: 'exec.approval.requested',
       payload: {
         id: 'approval-1',
@@ -236,16 +236,18 @@ function fakePackages(scenario = {}) {
           allowedDecisions: ['allow-once', 'invalid', 'deny'],
         },
       },
-    }, sessionKey, 'run-1'), {
-      type: 'approval.requested',
-      sourceKind: 'exec',
-      sourceId: 'approval-1',
-      actionType: 'openclaw.exec',
-      safeSummary: 'echo safe',
-      createdAtMs: 100,
-      expiresAtMs: 200,
-      allowedDecisions: ['allow-once', 'deny'],
-    });
+    }, sessionKey, 'run-1');
+    assert.strictEqual(requested.type, 'approval.requested');
+    assert.strictEqual(requested.sourceKind, 'exec');
+    assert.strictEqual(requested.sourceId, 'approval-1');
+    assert.strictEqual(requested.actionType, 'openclaw.exec');
+    assert.strictEqual(requested.safeSummary, 'echo safe');
+    assert.strictEqual(requested.createdAtMs, 100);
+    assert.strictEqual(requested.expiresAtMs, 200);
+    assert.deepStrictEqual(requested.allowedDecisions, ['allow-once', 'deny']);
+    assert.strictEqual(requested.approvalPolicy.required, true);
+    assert.strictEqual(requested.metadata.effectClass, 'infrastructure_mutation');
+    assert.match(requested.actionFingerprint, /^[a-f0-9]{64}$/);
     assert.strictEqual(normalizeOpenclawApprovalEvent({
       event: 'exec.approval.requested',
       payload: {

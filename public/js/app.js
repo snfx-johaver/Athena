@@ -10370,16 +10370,135 @@
           };
           var taskMessage = appendMessage('assistant',
             '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution);
+          function editApprovalDraft(event) {
+            if (!event || !event.detail || event.detail.taskId !== task.id) return;
+            var envelope = event && event.detail && event.detail.envelope;
+            var body = envelope && envelope.preview && envelope.preview.body;
+            if (typeof body !== 'string') return;
+            window.removeEventListener('frost:approval-edit', editApprovalDraft);
+            inputEl.value = body;
+            inputEl.dispatchEvent(new Event('input'));
+            inputEl.focus();
+          }
+          window.addEventListener('frost:approval-edit', editApprovalDraft);
+          function decideVisibleApproval(envelope, decision) {
+            return csrfReady().then(function() {
+              var csrfFetch = window.snfxCsrfFetch || fetch;
+              return csrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/' + decision, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+                },
+                body: JSON.stringify({
+                  approvalId: envelope.approvalId,
+                  actionId: envelope.actionId,
+                  revision: envelope.revision,
+                  fingerprint: envelope.fingerprint,
+                }),
+              });
+            }).then(function(response) {
+              return response.json().catch(function() { return {}; }).then(function(payload) {
+                if (!response.ok) throw new Error(payload.error || 'Approval decision failed');
+                return payload;
+              });
+            });
+          }
+          function renderVisibleApproval(envelope) {
+            taskMessage.replaceChildren();
+            var heading = document.createElement('strong');
+            heading.textContent = envelope.summary || 'Approval required';
+            var details = document.createElement('dl');
+            details.className = 'frost-agent-approval-preview';
+            var preview = envelope.preview || {};
+            [
+              ['Owner', envelope.owner && [envelope.owner.agent, envelope.owner.server, envelope.owner.tool].filter(Boolean).join(' · ')],
+              ['Effect', [envelope.effectClass, envelope.riskClass].filter(Boolean).join(' · ')],
+              ['Scope', envelope.scope],
+              ['Channel', [preview.channel, preview.accountLabel].filter(Boolean).join(' · ')],
+              ['Recipients', Array.isArray(preview.recipients) ? preview.recipients.join(', ') : ''],
+              ['Subject', preview.subject],
+              ['Body', preview.body],
+              ['Reply/thread', preview.thread ? JSON.stringify(preview.thread) : ''],
+              ['Scheduling', preview.scheduling ? JSON.stringify(preview.scheduling) : ''],
+              ['Attachments', Array.isArray(preview.attachments)
+                ? preview.attachments.map(function(file) {
+                  return [file.name, file.type, Number.isFinite(file.size)
+                    ? file.size + ' bytes' : ''].filter(Boolean).join(' · ');
+                }).join('; ') : ''],
+              ['Expires', envelope.expiresAt ? new Date(envelope.expiresAt).toLocaleString() : ''],
+            ].forEach(function(entry) {
+              if (!entry[1]) return;
+              var term = document.createElement('dt');
+              term.textContent = entry[0];
+              var value = document.createElement('dd');
+              value.textContent = entry[1];
+              details.append(term, value);
+            });
+            var actions = document.createElement('div');
+            actions.className = 'frost-agent-approval-actions';
+            function actionButton(label, decision, edit) {
+              var button = document.createElement('button');
+              button.type = 'button';
+              button.textContent = label;
+              button.addEventListener('click', function() {
+                Array.from(actions.querySelectorAll('button')).forEach(function(item) {
+                  item.disabled = true;
+                });
+                decideVisibleApproval(envelope, decision).then(function() {
+                  if (edit && typeof preview.body === 'string') {
+                    inputEl.value = preview.body;
+                    inputEl.dispatchEvent(new Event('input'));
+                    inputEl.focus();
+                  }
+                  taskMessage.appendChild(document.createTextNode(
+                    decision === 'approve' ? ' Approval granted.'
+                      : edit ? ' Previous revision cancelled; edit and submit a new revision.'
+                        : ' Action cancelled with no effect.'
+                  ));
+                }).catch(function(error) {
+                  Array.from(actions.querySelectorAll('button')).forEach(function(item) {
+                    item.disabled = false;
+                  });
+                  var failure = document.createElement('p');
+                  failure.textContent = error.message;
+                  taskMessage.appendChild(failure);
+                });
+              });
+              actions.appendChild(button);
+            }
+            if (envelope.actions && envelope.actions.includes('edit')) {
+              actionButton('Edit', 'cancel', true);
+            }
+            actionButton(
+              envelope.actions && envelope.actions.includes('approve_send')
+                ? 'Approve & Send' : 'Approve',
+              'approve',
+              false,
+            );
+            actionButton(
+              envelope.actions && envelope.actions.includes('cancel') ? 'Cancel' : 'Deny',
+              envelope.actions && envelope.actions.includes('cancel') ? 'cancel' : 'reject',
+              false,
+            );
+            taskMessage.append(heading, details, actions);
+            appendExecutionVisibility(taskMessage, taskExecution);
+          }
           window.SNFXAgentTaskRecovery.create({
             task: task,
             fetch: fetch,
             EventSource: EventSource,
-            onEvent: function(_eventType, eventData) {
+            onEvent: function(eventType, eventData) {
               if (lifecycleProjector) {
                 lifecycleProjector.projectAgentFabric(eventData, {
                   requestId: requestPath.id,
                   taskId: task.id,
                 });
+              }
+              var envelope = eventData && eventData.metadata
+                && eventData.metadata.approvalRequired;
+              if (eventType === 'task.approval_requested' && envelope) {
+                renderVisibleApproval(envelope);
               }
             },
             onProgress: function(data) {
@@ -10407,6 +10526,7 @@
               appendExecutionVisibility(taskMessage, taskExecution);
             },
             onTerminal: function(latest) {
+              window.removeEventListener('frost:approval-edit', editApprovalDraft);
               updateRequestPath(
                 latest.status === 'completed' ? 'completed'
                   : latest.status === 'cancelled' ? 'interrupted' : 'failed',

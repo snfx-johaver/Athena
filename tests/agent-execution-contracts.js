@@ -51,34 +51,31 @@ check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('nexus', 'copilot').runtime, 'scout');
 });
 
-check('structured execution rejects foreign operations and missing approval', () => {
+check('structured execution rejects foreign operations without trusting client approval flags', () => {
   assert.match(normaliseExecutionRequest('aureus', 'openclaw', {
     operation: 'home.control', approvalMode: 'execute', approved: true,
   }).error, /not allowed/);
-  assert.match(normaliseExecutionRequest('envoy', 'openclaw', {
-    operation: 'message.send', approvalMode: 'execute',
-  }).error, /Explicit approval/);
-  assert.match(normaliseExecutionRequest('envoy', 'openclaw', {
+  const message = normaliseExecutionRequest('envoy', 'openclaw', {
     operation: 'message.send', approvalMode: 'execute', approved: true,
-  }).error, /exact approved target and content/);
+    approval: { target: 'signal:recipient', content: 'Do not trust this flag' },
+  });
+  assert.ifError(message.error);
+  assert.strictEqual(message.execution.approved, false);
+  assert.strictEqual(message.execution.messageApproval, undefined);
 });
 
-check('structured execution freezes bounded context and approval', () => {
+check('structured execution freezes bounded context but leaves approval to the tool boundary', () => {
   const result = normaliseExecutionRequest('envoy', 'openclaw', {
     operation: 'message.send',
     approvalMode: 'execute',
-    approved: true,
-    approval: { target: 'signal:recipient', content: 'Reviewed message' },
     contextRefs: ['contact:friend'],
     constraints: ['Send only the reviewed text'],
   });
   assert.ifError(result.error);
   assert.strictEqual(result.execution.capability, 'message.send');
   assert.strictEqual(result.execution.requireReceipt, true);
-  assert.strictEqual(result.execution.messageApproval.target, 'signal:recipient');
-  assert.strictEqual(result.execution.messageApproval.content, 'Reviewed message');
-  assert.strictEqual(result.execution.messageApproval.contentLength, 16);
-  assert.match(result.execution.messageApproval.contentSha256, /^[a-f0-9]{64}$/);
+  assert.strictEqual(result.execution.approved, false);
+  assert.strictEqual(result.execution.messageApproval, undefined);
   assert.deepStrictEqual(result.execution.contextRefs, ['contact:friend']);
 });
 

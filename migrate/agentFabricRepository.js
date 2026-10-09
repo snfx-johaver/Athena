@@ -8,6 +8,43 @@ const AGENT_ALIASES = Object.freeze({
 });
 
 function createAgentFabricRepository(pool) {
+  async function expireApprovals(owner, taskId = null) {
+    const params = [owner];
+    let taskFilter = 't.owner = $1';
+    if (taskId) {
+      params.push(taskId);
+      taskFilter += ' AND t.id = $2';
+    }
+    await pool.query(
+      `WITH expired AS (
+         UPDATE frost_agent_approvals a
+         SET status = 'expired', decision = 'expired', decided_at = NOW()
+         FROM frost_agent_tasks t
+         WHERE a.task_id = t.id
+           AND ${taskFilter}
+           AND a.status = 'pending'
+           AND a.expires_at IS NOT NULL
+           AND a.expires_at <= NOW()
+         RETURNING a.task_id
+       )
+       UPDATE frost_agent_tasks t
+       SET status = 'failed',
+           error_code = 'approval_expired',
+           current_activity = 'Approval expired',
+           completed_at = NOW(),
+           updated_at = NOW()
+       WHERE t.id IN (SELECT task_id FROM expired)
+         AND t.status = 'waiting_for_approval'
+         AND NOT EXISTS (
+           SELECT 1 FROM frost_agent_approvals a
+           WHERE a.task_id = t.id
+             AND a.status = 'pending'
+             AND (a.expires_at IS NULL OR a.expires_at > NOW())
+         )`,
+      params
+    );
+  }
+
   function taskProjection(alias = '', includeObjective = false) {
     const p = alias ? `${alias}.` : '';
     return `${p}id, ${p}owner, ${p}title,
@@ -65,6 +102,7 @@ function createAgentFabricRepository(pool) {
     },
 
     async getTask(taskId, owner, options = {}) {
+      if (owner) await expireApprovals(owner, taskId);
       const params = [taskId];
       let where = 't.id = $1';
       if (owner) {
@@ -100,6 +138,7 @@ function createAgentFabricRepository(pool) {
     },
 
     async listTasks(owner, filters = {}) {
+      await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
       if (filters.status) {
@@ -113,11 +152,13 @@ function createAgentFabricRepository(pool) {
                   SELECT COUNT(*)::int
                   FROM frost_agent_approvals a
                   WHERE a.task_id = t.id AND a.status = 'pending'
+                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
                 ), 0) AS pending_approval_count,
                 (
                   SELECT a.id
                   FROM frost_agent_approvals a
                   WHERE a.task_id = t.id AND a.status = 'pending'
+                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
                   ORDER BY a.requested_at ASC
                   LIMIT 1
                 ) AS pending_approval_id,
@@ -125,9 +166,41 @@ function createAgentFabricRepository(pool) {
                   SELECT a.safe_summary
                   FROM frost_agent_approvals a
                   WHERE a.task_id = t.id AND a.status = 'pending'
+                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
                   ORDER BY a.requested_at ASC
                   LIMIT 1
                 ) AS pending_approval_summary,
+                (
+                  SELECT a.metadata
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
+                  ORDER BY a.requested_at ASC
+                  LIMIT 1
+                ) AS pending_approval_metadata,
+                (
+                  SELECT a.action_fingerprint
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
+                  ORDER BY a.requested_at ASC
+                  LIMIT 1
+                ) AS pending_approval_fingerprint,
+                (
+                  SELECT a.revision
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
+                  ORDER BY a.requested_at ASC
+                  LIMIT 1
+                ) AS pending_approval_revision,
+                (
+                  SELECT a.expires_at
+                  FROM frost_agent_approvals a
+                  WHERE a.task_id = t.id AND a.status = 'pending'
+                  ORDER BY a.requested_at ASC
+                  LIMIT 1
+                ) AS pending_approval_expires_at,
                 COALESCE((
                   SELECT COUNT(*)::int
                   FROM frost_agent_artifacts ar
@@ -255,8 +328,9 @@ function createAgentFabricRepository(pool) {
     async upsertApproval(taskId, approval) {
       const { rows } = await pool.query(
         `INSERT INTO frost_agent_approvals
-          (task_id, source_kind, source_id, action_type, safe_summary, status)
-         VALUES ($1,$2,$3,$4,$5,$6)
+          (task_id, source_kind, source_id, action_type, safe_summary, status,
+           action_fingerprint, metadata, revision, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
          ON CONFLICT (task_id, source_kind, source_id)
            WHERE source_kind IS NOT NULL AND source_id IS NOT NULL
          DO NOTHING
@@ -264,6 +338,9 @@ function createAgentFabricRepository(pool) {
         [
           taskId, approval.sourceKind, approval.sourceId, approval.actionType,
           approval.safeSummary, approval.status || 'pending',
+          approval.actionFingerprint, JSON.stringify(approval.metadata || {}),
+          approval.revision || 1,
+          approval.expiresAtMs ? new Date(approval.expiresAtMs) : null,
         ]
       );
       if (rows[0]) return { ...rows[0], created: true };
@@ -288,6 +365,18 @@ function createAgentFabricRepository(pool) {
         `SELECT EXISTS (
            SELECT 1 FROM frost_agent_approvals
            WHERE task_id = $1 AND status = 'pending'
+             AND (expires_at IS NULL OR expires_at > NOW())
+         ) AS present`,
+        [taskId]
+      );
+      return rows[0] && rows[0].present === true;
+    },
+
+    async hasApprovedApproval(taskId) {
+      const { rows } = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM frost_agent_approvals
+           WHERE task_id = $1 AND status = 'approved'
          ) AS present`,
         [taskId]
       );
@@ -297,20 +386,66 @@ function createAgentFabricRepository(pool) {
     async resolveApprovalBySource(taskId, sourceKind, sourceId, decision, actor) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_approvals
-         SET status = $4, decided_at = NOW(), decided_by = $5
+         SET status = $4, decision = $4, decided_at = NOW(), decided_by = $5
          WHERE task_id = $1 AND source_kind = $2 AND source_id = $3
-           AND status = 'pending'
+           AND status IN ('pending', 'resolving')
          RETURNING *`,
         [taskId, sourceKind, sourceId, decision, actor]
       );
       return rows[0] || null;
     },
 
-    async decideApproval(taskId, approvalId, decision, actor) {
+    async expireApproval(taskId, approvalId) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_approvals
-         SET status = $3, decided_at = NOW(), decided_by = $4
+         SET status = 'expired', decision = 'expired', decided_at = NOW()
          WHERE id = $2 AND task_id = $1 AND status = 'pending'
+         RETURNING *`,
+        [taskId, approvalId]
+      );
+      return rows[0] || null;
+    },
+
+    async claimApproval(taskId, approvalId, revision, fingerprint) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_approvals
+         SET status = 'resolving'
+         WHERE id = $2 AND task_id = $1 AND status = 'pending'
+           AND revision = $3 AND action_fingerprint = $4
+           AND (expires_at IS NULL OR expires_at > NOW())
+         RETURNING *`,
+        [taskId, approvalId, revision, fingerprint]
+      );
+      return rows[0] || null;
+    },
+
+    async releaseApproval(taskId, approvalId) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_approvals
+         SET status = CASE
+           WHEN expires_at IS NOT NULL AND expires_at <= NOW() THEN 'expired'
+           ELSE 'pending'
+         END,
+         decision = CASE
+           WHEN expires_at IS NOT NULL AND expires_at <= NOW() THEN 'expired'
+           ELSE NULL
+         END
+         WHERE id = $2 AND task_id = $1 AND status = 'resolving'
+         RETURNING *`,
+        [taskId, approvalId]
+      );
+      return rows[0] || null;
+    },
+
+    async completeApproval(taskId, approvalId, decision, actor) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_approvals
+         SET status = $3, decision = $3, decided_at = NOW(), decided_by = $4
+         WHERE id = $2 AND task_id = $1
+           AND (
+             status = 'resolving'
+             OR (status = 'rejected' AND $3 = 'cancelled')
+           )
          RETURNING *`,
         [taskId, approvalId, decision, actor]
       );
