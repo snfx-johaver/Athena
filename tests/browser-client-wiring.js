@@ -16,6 +16,7 @@ const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architectur
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
 const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
   isBrowserWorkerCutoverEnabled,
@@ -51,7 +52,8 @@ check('the browser-worker strangler flag is default-off and reversible OFF ON OF
     'must-fail control: a stuck-on browser cutover must be detected',
   );
   assert.match(server, /browserWorkerCutoverEnabled:\s*isBrowserWorkerCutoverEnabled\(\)/);
-  assert.match(server, /if \(!isBrowserWorkerCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
+  assert.match(server, /isCutoverEnabled: isBrowserWorkerCutoverEnabled/);
+  assert.match(browserTaskClient, /if \(!isCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
   assert.match(
     fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'),
     /FROST_BROWSER_WORKER_CUTOVER_ENABLED=true/,
@@ -590,7 +592,8 @@ check('floating console provides manual navigation, expansion and standard windo
   assert.match(app, /type: 'navigate', url: url/);
   assert.match(app, /if \(!canContinueBrowserTask\(\)\) \{[\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
   assert.match(app, /body:\s*JSON\.stringify\(\{[\s\S]*?initialUrl: taskOptions\.initialUrl/);
-  assert.match(server, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);
+  assert.match(server, /createBrowserTaskRequestHandler\(\{/);
+  assert.match(browserTaskClient, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);
   assert.match(worker, /if \(initialUrl\) await assertSafeUrl\(initialUrl\)/);
   assert.match(worker, /if \(job\.initialUrl\) \{[\s\S]*?job\.page\.goto\(job\.initialUrl[\s\S]*?job\.takeover = true/);
   assert.match(app, /status:\s*'failed',[\s\S]*?error:\s*error\.message/);

@@ -1220,6 +1220,7 @@ snfx-online/
                               markers are untrusted; ordinary private turns keep the
                               existing provider, profile and approval behaviour
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
+    browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
