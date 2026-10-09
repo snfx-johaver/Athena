@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.11](https://github.com/snfx-johaver/snfx-online/compare/v5.32.10...v5.32.11) (2026-10-09)
+
+
+### Fixed
+
+* **frost:** restore browser task launches ([#269](https://github.com/snfx-johaver/snfx-online/issues/269)) ([3c06717](https://github.com/snfx-johaver/snfx-online/commit/3c0671737bdab91a1f27069b4a9c81ac44d9688d))
+
 ## [5.32.10](https://github.com/snfx-johaver/snfx-online/compare/v5.32.9...v5.32.10) (2026-10-09)
 
 
