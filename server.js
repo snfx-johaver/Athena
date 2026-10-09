@@ -259,6 +259,7 @@ const {
 const {
   catalogueSatisfiesRequirement,
   connectorTelemetryToolRequirement,
+  publicUnavailableReason,
   unavailableTelemetryFrames,
 } = require('./lib/mcpTelemetryContract');
 const {
@@ -6670,6 +6671,46 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
+    const toolRequirement = connectorTelemetryToolRequirement(text);
+    if (toolRequirement.mode === 'required') {
+      if (!isMcpEnabledFor(provider, int)) {
+        return res.status(503).json({
+          error: 'Required connector telemetry is unavailable',
+          reason: 'not_configured',
+          requiredTelemetryUnavailable: true,
+          connector: toolRequirement.connector,
+          label: toolRequirement.label,
+        });
+      }
+      const rawCatalogue = await listMcpToolsCached(resolveMcpServers(int), {
+        timeoutMs,
+        signal: abort.signal,
+      });
+      if (abort.signal.aborted || res.destroyed) return undefined;
+      const telemetryCatalogue = filterMcpCatalogue(rawCatalogue, ['communications-read'], {
+        allowHomeAssistant: false,
+      });
+      if (!telemetryCatalogue.ok
+          || !catalogueSatisfiesRequirement(telemetryCatalogue, toolRequirement)) {
+        return res.status(503).json({
+          error: 'Required connector telemetry is unavailable',
+          reason: publicUnavailableReason(rawCatalogue.ok ? telemetryCatalogue : rawCatalogue),
+          requiredTelemetryUnavailable: true,
+          connector: toolRequirement.connector,
+          label: toolRequirement.label,
+        });
+      }
+      return res.json({
+        route: 'mcp',
+        provider,
+        capabilityProfiles: ['communications-read'],
+        toolNames: telemetryCatalogue.tools
+          .map(tool => tool.name)
+          .filter(name => toolRequirement.namespaces.includes(
+            String(name || '').split('__')[0].toLowerCase(),
+          )),
+      });
+    }
     const selection = await resolveRequestChatModel(
       provider,
       requestedModel,

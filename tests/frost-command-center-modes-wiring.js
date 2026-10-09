@@ -146,7 +146,7 @@ check(
 
 check(
   'the standalone page loads the Frost application and hides launcher chrome',
-  /\/js\/app\.js\?v=157/.test(frostPage)
+  /\/js\/app\.js\?v=158/.test(frostPage)
     && /\/js\/frost\/Frost\.js\?v=175/.test(frostPage)
     && /\/frost\/page\.css\?v=3/.test(frostPage)
     && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
