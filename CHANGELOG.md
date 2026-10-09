@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.5](https://github.com/snfx-johaver/snfx-online/compare/v5.32.4...v5.32.5) (2026-10-09)
+
+
+### Fixed
+
+* **security:** isolate web-grounded MCP turns ([#264](https://github.com/snfx-johaver/snfx-online/issues/264)) ([9b4df95](https://github.com/snfx-johaver/snfx-online/commit/9b4df9595d7e472a2089428c89f12bb9cbf80c8d))
+
 ## [5.32.4](https://github.com/snfx-johaver/snfx-online/compare/v5.32.3...v5.32.4) (2026-10-09)
 
 
