@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.10](https://github.com/snfx-johaver/snfx-online/compare/v5.32.9...v5.32.10) (2026-10-09)
+
+
+### Fixed
+
+* **chat:** settle reopened history at bottom ([#270](https://github.com/snfx-johaver/snfx-online/issues/270)) ([e208a31](https://github.com/snfx-johaver/snfx-online/commit/e208a3172ad4cda57ca76d07f6ed87e20f16a9f4))
+
 ## [5.32.9](https://github.com/snfx-johaver/snfx-online/compare/v5.32.8...v5.32.9) (2026-10-09)
 
 
