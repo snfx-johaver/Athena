@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.8](https://github.com/snfx-johaver/snfx-online/compare/v5.32.7...v5.32.8) (2026-10-09)
+
+
+### Fixed
+
+* **widgets:** persist command presentations ([#268](https://github.com/snfx-johaver/snfx-online/issues/268)) ([a94b9f4](https://github.com/snfx-johaver/snfx-online/commit/a94b9f408d63c4b10a558bd8741f9c70b92544eb))
+
 ## [5.32.7](https://github.com/snfx-johaver/snfx-online/compare/v5.32.6...v5.32.7) (2026-10-09)
 
 
