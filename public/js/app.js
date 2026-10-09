@@ -32,6 +32,9 @@
     .then(r => r.json())
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
+      if (['dark', 'light', 'auto'].includes(featureDefaults.theme)) {
+        localStorage.setItem('snfx-theme-default', featureDefaults.theme);
+      }
       msClientId = settings.msClientId || '';
       window.SNFXFrostCommandCenterEnabled = !!(
         settings.frostCommandCenter && settings.frostCommandCenter.enabled
@@ -183,6 +186,7 @@
       renderSongList();
     }
 
+    let musicDefaultEnabled = false;
     let musicDefaultSong = null; // null = random, string = specific filename
     // The logged-in music setting. Off (false) is the default and means music is
     // suppressed once the visitor authenticates.
@@ -192,16 +196,37 @@
     // `music` setting describes, rather than permanently clearing it.
     let musicAuthSuppressed = false;
 
-    // Music is explicit opt-in. Page load, scrolling, keyboard navigation and
-    // unrelated clicks must never start audio.
+    let musicUnlockRegistered = false;
+    function registerMusicUnlock() {
+      if (musicUnlockRegistered) return;
+      musicUnlockRegistered = true;
+      const events = ['click', 'keydown', 'touchstart', 'scroll'];
+      function unlock() {
+        if (!musicDefaultEnabled || musicAuthSuppressed || !songSourceReady) return;
+        startMusic('default').then((started) => {
+          if (!started) return;
+          events.forEach((eventName) => document.removeEventListener(eventName, unlock));
+        });
+      }
+      events.forEach((eventName) => {
+        document.addEventListener(eventName, unlock, { passive: true });
+      });
+    }
+
     function startMusic(origin) {
-      if (!['toggle', 'selection', 'ended'].includes(origin) || !songSourceReady) {
+      if (!['default', 'toggle', 'selection', 'ended'].includes(origin) || !songSourceReady) {
+        return Promise.resolve(false);
+      }
+      if (origin === 'default' && (!musicDefaultEnabled || musicAuthSuppressed)) {
         return Promise.resolve(false);
       }
       return bgMusic.play().then(() => {
         musicToggle.classList.add('playing');
         return true;
-      }).catch(() => false);
+      }).catch(() => {
+        if (origin === 'default') registerMusicUnlock();
+        return false;
+      });
     }
 
     // Apply server music default
@@ -210,6 +235,8 @@
       let musicSetting = featureDefaults.music;
       if (musicSetting === true) musicSetting = 'random';
       else if (musicSetting === false) musicSetting = 'off';
+
+      musicDefaultEnabled = musicSetting !== 'off';
 
       // Separate setting, separate meaning: this one governs logged-in visitors
       // only. Anything other than an explicit true reads as off, so a missing
@@ -280,6 +307,7 @@
             bgMusic.src = '/audio/' + encodeURIComponent(currentSong);
             songSourceReady = true;
             renderSongList();
+            startMusic('default');
           });
         } else {
           renderSongList();
@@ -1696,7 +1724,44 @@
     });
   }
 
-  function frostSetTab(key, boardSlug, boardView) {
+  function frostCapturePanelState(panel) {
+    const comments = new Map();
+    panel.querySelectorAll('[data-fcc-action-comment]').forEach(input => {
+      comments.set(input.dataset.fccActionComment, input.value);
+    });
+    const active = document.activeElement;
+    const activeComment = active && panel.contains(active) && active.matches('[data-fcc-action-comment]')
+      ? {
+          id: active.dataset.fccActionComment,
+          start: active.selectionStart,
+          end: active.selectionEnd,
+        }
+      : null;
+    return { scrollTop: panel.scrollTop, comments, activeComment };
+  }
+
+  function frostRestorePanelState(panel, snapshot) {
+    if (!snapshot) {
+      panel.scrollTop = 0;
+      return;
+    }
+    panel.querySelectorAll('[data-fcc-action-comment]').forEach(input => {
+      if (snapshot.comments.has(input.dataset.fccActionComment)) {
+        input.value = snapshot.comments.get(input.dataset.fccActionComment);
+      }
+    });
+    if (snapshot.activeComment) {
+      const active = Array.from(panel.querySelectorAll('[data-fcc-action-comment]'))
+        .find(input => input.dataset.fccActionComment === snapshot.activeComment.id);
+      if (active) {
+        active.focus({ preventScroll: true });
+        active.setSelectionRange(snapshot.activeComment.start, snapshot.activeComment.end);
+      }
+    }
+    panel.scrollTop = snapshot.scrollTop;
+  }
+
+  function frostSetTab(key, boardSlug, boardView, options) {
     const root = document.querySelector('.fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
@@ -1721,11 +1786,14 @@
     });
     const panel = root.querySelector('.fcc-panel');
     if (panel) {
+      const panelState = options && options.preservePanelState
+        ? frostCapturePanelState(panel)
+        : null;
       const tab = tabs.find(t => t.key === key);
       panel.style.setProperty('--fcc-accent', (tab && tab.accent_color) || '#6c63ff');
       panel.innerHTML = frostRenderPanel(key, frostState.data);
-      panel.scrollTop = 0;
       frostWireFilter(panel);
+      frostRestorePanelState(panel, panelState);
     }
     if (window.ScrollTrigger) window.ScrollTrigger.refresh();
   }
@@ -1885,7 +1953,8 @@
           action.board_slug !== body.action.board_slug || action.item_id !== body.action.item_id
         ),
       ];
-      frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+      frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
+        { preservePanelState: true });
       frostScheduleActionRefresh();
     } catch (error) {
       itemNode.classList.remove('is-submitting');
@@ -1911,7 +1980,8 @@
         if (!Array.isArray(body.actions) || requestState !== frostState) return;
         frostState.actions = body.actions;
         if (frostState.activeBoard) {
-          frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView);
+          frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
+            { preservePanelState: true });
         }
       } catch (error) {
         console.warn('[Frost] Failed to refresh board actions:', error);
@@ -5393,7 +5463,7 @@
 
     // ---- Theme (light/dark/auto) toggle ----
     const themeBtn = document.getElementById('themeToggle');
-    if (themeBtn && window.SNFXTheme) {
+    if (window.SNFXTheme) {
       // Wait for server defaults to load, then initialize theme
       defaultsReady.then(() => {
         window.snfxTheme = SNFXTheme.init({

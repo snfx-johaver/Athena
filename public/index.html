@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <!-- Anti-flicker: apply saved theme before any rendering -->
   <script>
-    (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t)t=localStorage.getItem('snfx-theme-default')||'dark';if(t==='auto')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0a12" />
@@ -692,7 +692,7 @@
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollToPlugin.min.js"></script>
   <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
-  <script type="module" src="/js/scene.js?v=34"></script>
+  <script type="module" src="/js/scene.js?v=38"></script>
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
   <script src="/ui/audio.js?v=1"></script>
@@ -710,7 +710,7 @@
   <script src="/js/mcp-preference.js?v=1"></script>
   <script src="/js/frost/persona.js?v=1"></script>
   <script src="/js/frost/lifecycleEvents.js?v=1"></script>
-  <script src="/js/app.js?v=142"></script>
+  <script src="/js/app.js?v=143"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=2"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
   <script src="/apps/architecture/universe.js?v=4"></script>
@@ -727,6 +727,6 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=6"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=164"></script>
+  <script type="module" src="/js/frost/Frost.js?v=165"></script>
 </body>
 </html>

@@ -13,11 +13,22 @@ function check(name, fn) {
   console.log(`  ok  ${name}`);
 }
 
-check('one explicit session store is created for HTTP and WebSocket authentication', () => {
+check('one persistent session store is created for HTTP and WebSocket authentication', () => {
   assert.strictEqual(
-    (server.match(/const sessionStore = new session\.MemoryStore\(\);/g) || []).length,
+    (server.match(/const sessionStore = new PgSession\(\{/g) || []).length,
     1,
   );
+  assert.doesNotMatch(server, /new session\.MemoryStore\(/);
+  assert.match(server, /pool:\s*dal\.getPool\(\)/);
+  assert.match(server, /tableName:\s*'user_sessions'/);
+  assert.doesNotMatch(server, /createTableIfMissing:\s*true/);
+});
+
+check('the persistent store schema is required before the server listens', () => {
+  assert.match(server, /const SESSION_STORE_SCHEMA_SQL = `[\s\S]*?CREATE TABLE IF NOT EXISTS user_sessions/);
+  const schemaReady = server.indexOf('await dal.getPool().query(SESSION_STORE_SCHEMA_SQL)');
+  const listen = server.indexOf('server.listen(PORT');
+  assert.ok(schemaReady >= 0 && listen > schemaReady);
 });
 
 check('both session middleware instances use the shared store', () => {

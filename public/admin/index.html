@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <!-- Anti-flicker: apply saved theme before any rendering -->
   <script>
-    (function(){var t=localStorage.getItem('snfx-theme');if(!t||t==='auto'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
+    (function(){var t=localStorage.getItem('snfx-theme');if(!t)t=localStorage.getItem('snfx-theme-default')||'dark';if(t==='auto')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0a12" />
@@ -1749,7 +1749,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=34"></script>
+  <script type="module" src="/js/scene.js?v=38"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>

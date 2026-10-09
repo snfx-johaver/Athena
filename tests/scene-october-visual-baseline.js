@@ -65,15 +65,16 @@ check('hero composition matches the October responsive positions', () => {
   assert.match(scene, /if \(abstractBackground\) abstractBackground\.resize\(w, h\);\s*applyResponsiveHeroComposition\(\)/);
 });
 
-check('scene cache version advances beyond the deployed v33 reference', () => {
-  assert.match(index, /\/js\/scene\.js\?v=34/);
-  assert.match(admin, /\/js\/scene\.js\?v=34/);
+check('scene cache version advances beyond the merged v37 reference', () => {
+  assert.match(index, /\/js\/scene\.js\?v=38/);
+  assert.match(admin, /\/js\/scene\.js\?v=38/);
 });
 
 check('later nonvisual viewport and low-power safeguards remain intact', () => {
   assert.match(scene, /function renderViewportSize\(\)/);
   assert.match(scene, /renderer\.setSize\(initialRenderViewport\.width, initialRenderViewport\.height, false\)/);
-  assert.match(scene, /if \(SCENE_CONFIG\.lowPowerMode\) renderer\.render\(scene, camera\);\s*else composer\.render\(\)/);
+  assert.match(scene, /filmPass\.uniforms\.uTime\.value = time;\s*composer\.render\(\);/);
+  assert.doesNotMatch(scene, /if \(SCENE_CONFIG\.lowPowerMode\) renderer\.render\(scene, camera\)/);
   assert.match(scene, /whenCriticalAssetsReady\(criticalAssets\)/);
   assert.match(scene, /sceneThemeObserver\.observe/);
   assert.match(scene, /webglcontextlost/);

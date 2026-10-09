@@ -5,6 +5,7 @@ const express = require('express');
 const http = require('http');
 const { WebSocket } = require('ws');
 const session = require('express-session');
+const PgSession = require('connect-pg-simple')(session);
 const bcrypt = require('bcrypt');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
@@ -842,6 +843,15 @@ const SESSION_COOKIE_OPTIONS = {
   maxAge: 8 * 60 * 60 * 1000,
   sameSite: 'lax',
 };
+const SESSION_STORE_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS user_sessions (
+    sid VARCHAR NOT NULL COLLATE "default" PRIMARY KEY,
+    sess JSON NOT NULL,
+    expire TIMESTAMP(6) NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_user_sessions_expire
+    ON user_sessions (expire);
+`;
 
 app.use(helmet({
   contentSecurityPolicy: {
@@ -910,7 +920,10 @@ app.use((req, res, next) => {
   next();
 });
 
-const sessionStore = new session.MemoryStore();
+const sessionStore = new PgSession({
+  pool: dal.getPool(),
+  tableName: 'user_sessions',
+});
 
 app.use(session({
   store: sessionStore,
@@ -2175,6 +2188,17 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
       agentEnvoyEnabled: resolveAgentEnvoyCoordinatorEnabled(
         process.env.FROST_AGENT_ENVOY_COORDINATOR_ENABLED
+      ),
+    },
+    lifecycleProjection: {
+      agentFabricEnabled: resolveOpenclawLifecycleEnabled(
+        process.env.FROST_OPENCLAW_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      browserWorkerEnabled: resolveBrowserLifecycleEnabled(
+        process.env.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED
+      ),
+      homeAssistantEnabled: resolveHomeAssistantLifecycleEnabled(
+        process.env.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED
       ),
     },
     lifecycleProjection: {
@@ -7967,6 +7991,10 @@ initData().then(async () => {
   // Initialize Data Access Layer (PostgreSQL — single source of truth)
   const { pgAvailable } = await dal.init();
   console.log('[DAL] PostgreSQL connected');
+  // Session persistence is a startup requirement, not a best-effort feature:
+  // serving with a volatile fallback would log everyone out on the next deploy.
+  await dal.getPool().query(SESSION_STORE_SCHEMA_SQL);
+  console.log('[DAL] Persistent session store ready');
   // Apply migration for admin_users and audit_log tables
   try {
     const migrationSql = require('fs').readFileSync(require('path').join(__dirname, 'migrate', '002_auth_audit.sql'), 'utf8');

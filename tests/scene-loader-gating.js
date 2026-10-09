@@ -26,6 +26,7 @@ const scenePath = path.join(__dirname, '..', 'public', 'js', 'scene.js');
 const src = fs.readFileSync(scenePath, 'utf8');
 const index = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 const style = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+const settings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'settings.json'), 'utf8'));
 
 function test(name, fn) {
   try { fn(); console.log('  \u2713 ' + name); }
@@ -74,12 +75,16 @@ test('adaptive quality reacts by elapsed time instead of waiting for 60 slow fra
     'waiting for 60 frames can leave a 3 FPS page overloaded for 20 seconds');
 });
 
-test('low-power mode bypasses every full-screen post-processing pass', () => {
-  assert.match(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection && heavyEffectsEnabled;/);
-  assert.match(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette && heavyEffectsEnabled;/);
+test('low-power mode preserves the October color treatment', () => {
+  assert.match(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection;/);
+  assert.match(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette;/);
   assert.match(src, /renderer\.shadowMap\.enabled = heavyEffectsEnabled;/);
-  assert.match(src, /if \(SCENE_CONFIG\.lowPowerMode\) renderer\.render\(scene, camera\);\s*else composer\.render\(\);/,
-    'low-power mode still pays for the post-processing composer');
+  assert.doesNotMatch(src, /colorPass\.enabled = SCENE_CONFIG\.postProcessing\.colorCorrection && heavyEffectsEnabled;/,
+    'low-power mode must not remove the historical cool color correction');
+  assert.doesNotMatch(src, /vignettePass\.enabled = SCENE_CONFIG\.postProcessing\.vignette && heavyEffectsEnabled;/,
+    'low-power mode must not remove the historical dark vignette');
+  assert.match(src, /filmPass\.uniforms\.uTime\.value = time;\s*composer\.render\(\);/,
+    'low-power mode must keep the lightweight October post-processing path');
 });
 
 test('model loading reports real readiness', () => {
@@ -117,7 +122,7 @@ test('the loader waits on the real assets', () => {
     'there must be a single place that decides when the page is presentable');
   assert.match(src, /\[fox\.ready, fox\.textureReady\]/,
     'the gate must wait on the model and its texture');
-  assert.match(src, /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*\n\s*hideLoader\(\);/,
+  assert.match(src, /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{[\s\S]*?hideLoader\(\);/,
     'hideLoader must be called from the asset gate');
 });
 
@@ -134,9 +139,36 @@ test('the loader reveal keeps the fox opaque over the animated background', () =
   );
   assert.match(
     src,
-    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = true;\s*hideLoader\(\);/,
-    'the gated reveal must still enable the scene lighting and dismiss the loader',
+    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = true;\s*composer\.render\(\);\s*hideLoader\(\);/,
+    'the gated reveal must render the opaque scene before dismissing the loader',
   );
+});
+
+test('the October 1 atmosphere and background composition remain intact', () => {
+  assert.match(src,
+    /float vertical = smoothstep\(0\.0, 0\.3, vUv\.y\) \* smoothstep\(1\.0, 0\.25, vUv\.y \+ vertNoise\);/);
+  assert.match(src,
+    /float vertical = smoothstep\(0\.0, 0\.35, vUv\.y\) \* smoothstep\(1\.0, 0\.3, vUv\.y\);/);
+  assert.match(src, /float intensity = \(core \+ corona \+ flares\);/);
+  assert.doesNotMatch(src, /geometryEdgeFade/);
+  assert.match(src, /new THREE\.PlaneGeometry\(2\.4, 2\.4, 64, 64\)/);
+  assert.match(src, /vec2 displacement = vec2\(n1 - 0\.5, n2 - 0\.5\) \* 0\.025;/);
+  assert.match(src, /pos \+= displacement \+ uMouse \* 0\.012 \* centerFalloff;/);
+  assert.match(src, /renderer\.toneMappingExposure = 1\.4;/);
+  assert.match(src, /bloom\.strength = isMobile \? 0\.2 : 0\.35;/);
+  assert.match(src, /setRGB\(0\.35, 0\.32, 0\.9\)/);
+  assert.match(src, /m === modelGlow\.children\[0\] \? 0\.08 : 0\.04/);
+  assert.match(src, /fox\.group\.position\.x = width <= 480 \? 7 : width <= 768 \? 5 : 0;/);
+  assert.match(src, /fox\.group\.position\.y = width <= 480 \? -4 : width <= 768 \? 0 : 10;/);
+  assert.match(src, /fox = new ArcticFox\(\);\s*applyResponsiveHeroComposition\(\);/);
+  assert.match(src,
+    /if \(abstractBackground\) abstractBackground\.resize\(w, h\);\s*applyResponsiveHeroComposition\(\);/);
+});
+
+test('the fox keeps its native dark GLB material by default', () => {
+  assert.equal(settings.modelTexture, '');
+  assert.match(src, /if \(modelTexture\) \{\s*fox\.applyTexture\(modelTexture\);\s*\}/);
+  assert.match(src, /Keep the model's original materials/);
 });
 
 test('the wait is bounded so the loader can never trap the user', () => {
