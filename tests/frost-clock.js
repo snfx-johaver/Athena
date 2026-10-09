@@ -101,6 +101,27 @@ check('explicit time-widget commands open the Clock locally instead of reaching 
     action: 'close',
     ids: ['browser-tasks'],
   });
+  for (const text of ['close all widgets', 'Close every widget.', 'please hide all the widgets']) {
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), {
+      action: 'close',
+      ids: [],
+      all: true,
+    }, text);
+  }
+  for (const text of ['minimize all widgets', 'collapse every widget', 'Could you minimize all the widgets?']) {
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), {
+      action: 'minimize',
+      ids: [],
+      all: true,
+    }, text);
+  }
+  for (const text of [
+    "don't close all widgets",
+    'Do not minimize every widget.',
+    'Explain how to close all widgets.',
+    'The example says "collapse all widgets".',
+    'Close all browser tabs.',
+  ]) assert.equal(module.exports.parseWidgetCommand(text), null, text);
   assert.match(app, /window\.SNFXHandleWidgetCommand/);
   assert.match(app, /if \(widgetHandled\) \{[\s\S]*?widgetResult\.message/);
 });
@@ -485,32 +506,29 @@ check('agent card presentation recognizes Nexus status without intercepting life
   ]) assert.equal(module.exports.agentCardPresentationIntent(text, 'nexus'), false, text);
   assert.equal(module.exports.agentCardPresentationIntent('Show unknown agent', 'unknown'), false);
 });
-check('Clock coordinator stays local, transient and independently reversible', () => {
+check('Clock coordinator stays local, persistent and independently reversible', () => {
   assert.match(server, /process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /data\.presentation\?\.clockEnabled === true \? \['clock'\] : \[\]/);
   assert.match(frost, /clockPresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentClock\('current_time_requested'\)/);
-  assert.match(frost, /placeWidget\([^]*?true\s*\)/);
-  assert.match(frost, /panel\.dataset\.contextPeek/);
+  assert.match(frost, /savedWidgetLayout\[action\.widgetId\][^]*?removed:\s*false/);
   const presenter = frost.slice(
     frost.indexOf('function presentWidgetAction(action)'),
     frost.indexOf('function presentClock(reason)')
   );
   assert.ok(presenter.length > 500);
-  assert.doesNotMatch(presenter, /persistWidgetLayout\(/);
-  assert.doesNotMatch(presenter, /savedWidgetLayout\[[^\]]+\]\s*=/);
-  assert.match(presenter, /setWidgetMinimized\(panel, state\.wasMinimized\)/);
+  assert.match(presenter, /persistWidgetLayout\(\)/);
+  assert.doesNotMatch(presenter, /panel\.remove\(\)/);
+  assert.doesNotMatch(presenter, /setWidgetMinimized\(panel, state\.wasMinimized\)/);
   assert.match(presenter, /window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)/);
-  const persistence = frost.slice(
-    frost.indexOf('function persistWidgetLayout()'),
-    frost.indexOf('function placeWidget(')
+  const regressed = presenter.replace(
+    "panel.classList.remove('is-context-widget');",
+    "panel.classList.remove('is-context-widget'); panel.remove();"
   );
-  assert.match(persistence, /const presentation = activePresentations\.get\(id\)/);
-  assert.match(persistence, /presentation \? presentation\.wasMinimized/);
-  assert.match(persistence, /panel\.dataset\.contextPeek !== 'true'/);
+  assert.throws(() => assert.doesNotMatch(regressed, /panel\.remove\(\)/));
 });
-check('Weather coordinator reuses transient presentation and stays independently reversible', () => {
+check('Weather coordinator reuses persistent presentation and stays independently reversible', () => {
   assert.match(server, /process\.env\.FROST_WEATHER_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /data\.presentation\?\.weatherEnabled === true \? \['weather'\] : \[\]/);

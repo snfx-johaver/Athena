@@ -377,7 +377,18 @@ export function isExplicitWidgetRequest(text) {
 
 export function parseWidgetCommand(text) {
   if (typeof text !== 'string') return null;
-  const input = text.trim().slice(0, 10000);
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!input) return null;
+  const politePrefix = '(?:please\\s+)?(?:(?:can|could|would)\\s+you\\s+)?';
+  const allWidgets = '(?:(?:all|every)\\s+(?:the\\s+)?widgets?|(?:the\\s+)?widgets?\\s+(?:all|every))';
+  if (new RegExp(`^${politePrefix}(?:close|hide|remove|dismiss)\\s+${allWidgets}\\s*[.!?]*$`, 'i').test(input)) {
+    return { action: 'close', ids: [], all: true };
+  }
+  if (new RegExp(`^${politePrefix}(?:minimi[sz]e|collapse)\\s+${allWidgets}\\s*[.!?]*$`, 'i').test(input)) {
+    return { action: 'minimize', ids: [], all: true };
+  }
   const ids = (typeof contextualWidgetIds === 'function'
     ? contextualWidgetIds
     : exports.contextualWidgetIds)(input);
