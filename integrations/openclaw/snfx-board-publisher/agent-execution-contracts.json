@@ -256,7 +256,7 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "outlook_mail_read", "outlook_mail_write", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [

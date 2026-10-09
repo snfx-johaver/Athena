@@ -204,8 +204,11 @@ Current boundaries remain explicit:
 
 - Copilot/Scout task transport is `standby`; repository-driven Scout execution
   is not claimed until a transport is implemented and verified.
-- Microsoft Graph is installed in OpenClaw, but no inspected agent-callable
-  Graph tool surface has been verified.
+- Microsoft Graph mail is verified only for the private HEARTH agent through
+  `outlook_mail_read` and `outlook_mail_write`. The plugin remains default-deny,
+  operates on the configured `me` account, and retains warning approvals for
+  write/send/delete operations. No Graph tools are granted to `main` or other
+  agents.
 - ABN-AMRO, credit-card and Fidelity connectors are not installed.
 - Wearable and Google Health connectors are not verified.
 - KEEPER must use bounded memory reads/proposals. Broad SQL execution is not an
