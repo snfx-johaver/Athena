@@ -10,6 +10,7 @@ const {
   createActiveThreadStore,
   modeLabel,
   resume,
+  scrollLatestAfterLayout,
 } = require('../public/js/chat-history-state');
 
 class MemoryPool {
@@ -212,6 +213,20 @@ async function main() {
   assert.strictEqual(rebuiltAfterNewChat.resolve([direct, agent]), '',
     'an explicit New chat must survive panel reconstruction instead of reopening the latest old chat');
 
+  const viewport = { scrollTop: 0, scrollHeight: 900 };
+  const frames = [];
+  assert.strictEqual(scrollLatestAfterLayout(viewport, (callback) => frames.push(callback)), true);
+  assert.strictEqual(viewport.scrollTop, 0,
+    'opening chat must wait for layout instead of measuring the hidden viewport');
+  frames.shift()();
+  assert.strictEqual(viewport.scrollTop, 0,
+    'one animation frame is not enough for restored messages and panel layout');
+  frames.shift()();
+  assert.strictEqual(viewport.scrollTop, 900,
+    'the second settled frame must reveal the newest restored message');
+  assert.strictEqual(frames.length, 0,
+    'open-time scrolling must not install a loop that fights intentional upward scrolling');
+
   const bounded = await afterReload.create('alice', {
     title: 'x'.repeat(200),
     mode: 'unknown',
@@ -257,6 +272,10 @@ async function main() {
     'a first turn must wait for active-thread restoration instead of creating a command-sized row');
   assert(/if \(currentConversationId\) return openConversation\(currentConversationId\)/.test(app),
     'history readiness must include the restored conversation load');
+  assert(/if \(open && !frostPanelWasOpen\) scrollConversationToLatestOnOpen\(\)/.test(app),
+    'every closed-to-open panel transition must schedule one restored-history scroll');
+  assert(/Promise\.resolve\(historyReady\)[\s\S]*?then\(scrollConversationToLatestAfterLayout\)/.test(app),
+    'open-time scrolling must wait for persisted history before measuring layout');
   assert(/buildAgentTaskObjective\(chatHistory, objective\)/.test(app),
     'Agent tasks must carry the active conversation into pronoun-heavy follow-ups');
   assert(/correlationId:\s*conversationId/.test(app),

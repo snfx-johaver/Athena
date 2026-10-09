@@ -112,7 +112,10 @@ check('Clock coordinator intent handles direct requests but rejects negation quo
       'exports.$1 = function($2) {',
     ))(module, module.exports);
   for (const text of [
+    'What is the time?',
     'What time is it?',
+    'WHAT IS THE TIME!!!',
+    'what time is it...',
     "What's the current time?",
     'Show me the time.',
     'Open the clock',
@@ -130,6 +133,7 @@ check('Clock coordinator intent handles direct requests but rejects negation quo
     'What is the time in Tokyo?',
     'What is the time and weather?',
     'Lots of time.',
+    'Time flies when tests are focused.',
   ]) assert.equal(module.exports.clockPresentationIntent(text), false, text);
 });
 check('Weather coordinator intent handles local requests but rejects negation quotations and named locations', () => {

@@ -68,8 +68,16 @@ function fakePackages(scenario = {}) {
         return { messages: scenario.beforeMessages || [] };
       }
       if (method === 'agent') {
-        if (scenario.agentError) throw scenario.agentError;
         scenario.agentParams = params;
+        scenario.agentCalls = scenario.agentCalls || [];
+        scenario.agentCalls.push(params);
+        const configuredError = Array.isArray(scenario.agentErrors)
+          ? scenario.agentErrors.shift()
+          : scenario.agentError;
+        const agentError = typeof configuredError === 'function'
+          ? configuredError(params)
+          : configuredError;
+        if (agentError) throw agentError;
         if (scenario.approvalEvent) {
           this.options.onEvent({
             event: 'exec.approval.requested',
@@ -365,6 +373,98 @@ function fakePackages(scenario = {}) {
       );
       assert.match(scenario.agentParams.sessionKey, /^agent:media-curator:/);
     });
+    await check('an archived session rotates once and subsequent turns reuse the rotated key', async () => {
+      const scenario = {};
+      const packages = fakePackages(scenario);
+      const baseKey = sessionKeyFor('archived-session');
+      scenario.agentErrors = [
+        new packages.GatewayClientRequestError(
+          `Session "${baseKey}" is archived. Restore it before starting new work.`,
+          { code: 'INVALID_REQUEST' },
+        ),
+      ];
+      const options = {
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Continue safely.' }],
+        sessionId: 'archived-session',
+        clientPackages: packages,
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-archived-'))),
+      };
+      const recovered = await runOpenclawAgentTurn(options);
+      assert.strictEqual(recovered.ok, true);
+      assert.strictEqual(scenario.agentCalls.length, 2);
+      const rotatedKey = scenario.agentCalls[1].sessionKey;
+      assert.strictEqual(scenario.agentCalls[0].sessionKey, baseKey);
+      assert.notStrictEqual(rotatedKey, baseKey);
+      assert.match(rotatedKey, /^agent:main:snfx-web-[a-f0-9]{32}-r-[a-f0-9]{32}$/);
+
+      const later = await runOpenclawAgentTurn(options);
+      assert.strictEqual(later.ok, true);
+      assert.strictEqual(scenario.agentCalls.length, 3);
+      assert.strictEqual(scenario.agentCalls[2].sessionKey, rotatedKey);
+    });
+    await check('a repeatedly archived session stops after the single recovery retry', async () => {
+      const scenario = {};
+      const packages = fakePackages(scenario);
+      scenario.agentErrors = [
+        (params) => new packages.GatewayClientRequestError(
+          `Session "${params.sessionKey}" is archived. Restore it before starting new work.`,
+          { code: 'INVALID_REQUEST' },
+        ),
+        (params) => new packages.GatewayClientRequestError(
+          `Session "${params.sessionKey}" is archived. Restore it before starting new work.`,
+          { code: 'INVALID_REQUEST' },
+        ),
+      ];
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Do not loop.' }],
+        sessionId: 'repeated-archived-session',
+        clientPackages: packages,
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-repeat-'))),
+      });
+      assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
+      assert.strictEqual(scenario.agentCalls.length, 2);
+      assert.notStrictEqual(scenario.agentCalls[0].sessionKey, scenario.agentCalls[1].sessionKey);
+    });
+    await check('rotated session keys remain isolated by browser session and agent', async () => {
+      const scenario = {};
+      const packages = fakePackages(scenario);
+      const mainBase = sessionKeyFor('collision-session', 'main');
+      scenario.agentErrors = [
+        new packages.GatewayClientRequestError(
+          `Session "${mainBase}" is archived. Restore it before starting new work.`,
+          { code: 'INVALID_REQUEST' },
+        ),
+      ];
+      const common = {
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Keep sessions separate.' }],
+        clientPackages: packages,
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-collision-'))),
+      };
+      assert.strictEqual((await runOpenclawAgentTurn({
+        ...common, sessionId: 'collision-session', agentId: 'main',
+      })).ok, true);
+      assert.strictEqual((await runOpenclawAgentTurn({
+        ...common, sessionId: 'other-session', agentId: 'main',
+      })).ok, true);
+      assert.strictEqual((await runOpenclawAgentTurn({
+        ...common, sessionId: 'collision-session', agentId: 'media-curator',
+      })).ok, true);
+      const keys = scenario.agentCalls.map((call) => call.sessionKey);
+      assert.strictEqual(new Set(keys.slice(1)).size, 3);
+      assert.match(keys.at(-1), /^agent:media-curator:/);
+    });
     assert.strictEqual(result.ok, true);
     assert.strictEqual(result.text, 'OPENCLAW_CHAT_OK');
     assert.strictEqual(result.agentName, 'Frost');
@@ -412,6 +512,7 @@ function fakePackages(scenario = {}) {
         deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-scope-'))),
       });
       assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
+      assert.strictEqual(scenario.agentCalls.length, 1);
     });
 
     await check('a visible terminal receipt is used when history has not persisted the reply', async () => {

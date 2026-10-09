@@ -169,10 +169,10 @@ check('presentation shadow mode is independently server-controlled and defaults 
   assert.match(server, /shadowEnabled:\s*resolveWidgetPresentationShadowEnabled\(\s*process\.env\.FROST_WIDGET_PRESENTATION_SHADOW_ENABLED/);
 });
 
-check('Clock coordinator activation is an independent default-off server flag', () => {
+check('Clock coordinator is on by default and still supports an explicit server opt-out', () => {
   assert.strictEqual(CLOCK_FLAG_ENV, 'FROST_CLOCK_COORDINATOR_ENABLED');
-  assert.strictEqual(DEFAULT_CLOCK_ENABLED, false);
-  assert.strictEqual(resolveClockEnabled(undefined), false);
+  assert.strictEqual(DEFAULT_CLOCK_ENABLED, true);
+  assert.strictEqual(resolveClockEnabled(undefined), true);
   assert.strictEqual(resolveClockEnabled('true'), true);
   assert.strictEqual(resolveClockEnabled('false', 'true'), false);
   assert.match(server, /clockEnabled:\s*resolveClockCoordinatorEnabled\(\s*process\.env\.FROST_CLOCK_COORDINATOR_ENABLED/);
