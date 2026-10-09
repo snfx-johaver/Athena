@@ -42,7 +42,8 @@ direct-provider tool loop is built.
 - Observed and verified per-entity results must identify the exact observed
   property and value as `after.property` and `after.value`. Verified values
   must match the requested effect; empty, failed, or contradictory evidence is
-  rejected.
+  rejected. A top-level verified receipt must contain exactly one verified
+  result for every resolved entity.
 - Resolved entity IDs are stored in the authenticated SNFX session and supplied
   to HEARTH for follow-ups such as "turn those off" or "make them red".
 

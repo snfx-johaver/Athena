@@ -93,12 +93,16 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       const calls = [];
       vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
+        sendBtn: { disabled: false },
         currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
         browserWorkerCutoverEnabled: true,
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
         persistDurableMessage() {},
         publishRequestPath() {},
         shouldUseWebSearch: () => false,
+        resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
+        isMcpRoutingFailure: () => false,
+        surfaceMcpRoutingFailure() {},
         isExplicitHomeAssistantControlRequest: () => false,
         canContinueBrowserTask: () => false,
         isBrowserFollowUp: () => false,
@@ -218,6 +222,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
       resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
+      isMcpRoutingFailure: () => false,
       isExplicitHomeAssistantControlRequest: () => false,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
@@ -234,6 +239,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
   assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
+  assert.match(app, /else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
+  assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
 });
 
 check('rollback changes only future browser dispatch and never replays an active action', () => {
@@ -354,6 +361,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
         return Promise.resolve();
       },
     }),
+    isMcpRoutingFailure: () => false,
     doAgentTask: text => {
       agentCalls.push(text);
       return Promise.resolve();
@@ -645,6 +653,46 @@ async function checkVoiceDispatch() {
     });
     await controller._doChat('Turn off the office lights');
     assert.deepStrictEqual(calls, ['agent', 'listen']);
+  }
+  {
+    let fetchCalls = 0;
+    const errors = [];
+    const controller = {
+      tryBrowserTask: () => null,
+      tryAgentTask: () => null,
+      tryWidgetTask: () => null,
+      resolveTurnRoute: async () => ({
+        route: 'routing-error',
+        status: 503,
+        reason: 'homeassistant_classifier_unavailable',
+        error: 'Home Assistant routing classifier is unavailable',
+      }),
+      onRequestPath() {},
+      config: { CHAT_ENDPOINT: '/api/ai/chat', CHAT_MODEL: 'voice-model' },
+      chatHistory: [],
+      conversationActive: true,
+      _setState() {},
+      _setStates() {},
+      resumeListening() {},
+      async _fetchWithRetry() {
+        fetchCalls++;
+        throw new Error('must not fetch');
+      },
+      isMcpEnabled: () => false,
+      onError: message => errors.push(message),
+    };
+    vm.runInNewContext(`
+      controller._doChat = ({${method[0]}})._doChat;
+    `, {
+      controller, console, CHAT_TIMEOUT_MS: 1000,
+      window: {},
+      explicitVoiceChatProvider: () => '',
+      recordVoiceActivity() {},
+      voiceChatFailureMessage: error => error.message,
+    });
+    await controller._doChat('Are the office lights on?');
+    assert.strictEqual(fetchCalls, 0);
+    assert.deepStrictEqual(errors, ['Home Assistant routing classifier is unavailable']);
   }
   {
     let requestBody;

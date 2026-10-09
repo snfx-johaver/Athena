@@ -415,7 +415,7 @@ check('verified controls without a requested scalar still require concrete evide
   const receipt = validReceipt({
     intent: { operation: 'control', property: 'event' },
     results: [{
-      entityId: 'event.front_door',
+      entityId: 'light.office_desk',
       requested: { property: 'event' },
       after: { property: 'event', value: 'fired' },
       status: 'verified',
@@ -430,6 +430,45 @@ check('verified controls without a requested scalar still require concrete evide
     parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
     { ok: false, reason: 'invalid_homeassistant_receipt' },
   );
+});
+
+check('verified receipts cover every resolved entity exactly once', () => {
+  const secondEntity = {
+    entityId: 'light.office_ceiling',
+    name: 'Office ceiling',
+    areaId: 'office',
+    deviceId: 'device-2',
+    capabilities: ['color'],
+  };
+  const secondResult = {
+    entityId: 'light.office_ceiling',
+    requested: { property: 'color', value: 'red' },
+    after: { property: 'color', value: 'red' },
+    status: 'verified',
+  };
+  const receipt = validReceipt({
+    resolution: {
+      ...validReceipt().resolution,
+      entities: [...validReceipt().resolution.entities, secondEntity],
+    },
+    results: [...validReceipt().results, secondResult],
+  });
+  assert.strictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`).ok,
+    true,
+  );
+  for (const results of [
+    receipt.results.slice(0, 1),
+    [receipt.results[0], receipt.results[0]],
+    [receipt.results[0], { ...secondResult, entityId: 'light.unrelated' }],
+  ]) {
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(
+        `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify({ ...receipt, results })}`
+      ),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
 });
 
 check('missing and malformed receipts fail closed', () => {

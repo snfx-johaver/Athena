@@ -2599,6 +2599,14 @@ export class VoiceController {
       const routedTurn = typeof this.resolveTurnRoute === 'function'
         ? await this.resolveTurnRoute(userText)
         : null;
+      if (routedTurn && routedTurn.route === 'routing-error') {
+        const error = new Error(
+          routedTurn.error || 'Home Assistant routing is unavailable. Nothing was executed.'
+        );
+        error.status = routedTurn.status;
+        error.reason = routedTurn.reason;
+        throw error;
+      }
       const shouldSearch = route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'

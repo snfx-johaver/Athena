@@ -9533,6 +9533,25 @@
         return '';
       }
       var pendingMcpTurnRoute = null;
+      function isMcpRoutingFailure(route) {
+        return !!(route && route.route === 'routing-error');
+      }
+      function mcpRoutingFailureMessage(route) {
+        return route && route.error
+          ? String(route.error)
+          : 'Home Assistant routing is unavailable. Nothing was executed.';
+      }
+      function surfaceMcpRoutingFailure(route) {
+        var message = mcpRoutingFailureMessage(route);
+        isStreaming = false;
+        sendBtn.disabled = false;
+        appendMessage('assistant', message);
+        chatHistory.push({ role: 'assistant', content: message });
+        persistDurableMessage('assistant', message, {
+          mode: interactionMode,
+          provider: 'home-assistant-routing',
+        });
+      }
       function resolveMcpTurnRoute(text) {
         var provider = resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
@@ -9548,15 +9567,28 @@
             model: currentModel,
           }),
         }).then(function(response) {
-          if (!response.ok) return null;
-          return response.json();
+          return response.json().catch(function() { return {}; }).then(function(body) {
+            if (response.ok) return body;
+            return {
+              route: 'routing-error',
+              status: response.status,
+              reason: body && body.reason,
+              error: body && body.error,
+            };
+          });
         }).then(function(route) {
+          if (isMcpRoutingFailure(route)) return route;
           if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
               || !Array.isArray(route.capabilityProfiles)
               || !route.capabilityProfiles.length) return null;
           return route;
-        }).catch(function() {
-          return null;
+        }).catch(function(error) {
+          return {
+            route: 'routing-error',
+            status: 0,
+            reason: error && error.name === 'AbortError' ? 'routing_timeout' : 'routing_unavailable',
+            error: 'Home Assistant routing is unavailable. Nothing was executed.',
+          };
         }).finally(function() {
           clearTimeout(timeout);
         });
@@ -10064,6 +10096,12 @@
             || isExplicitHomeAssistantControlRequest(text)
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
+          if (isMcpRoutingFailure(route)) {
+            var error = new Error(mcpRoutingFailureMessage(route));
+            error.status = route.status;
+            error.reason = route.reason;
+            throw error;
+          }
           if (route) {
             var routedLast = chatHistory[chatHistory.length - 1];
             if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
@@ -10197,6 +10235,10 @@
           sendBtn.disabled = true;
           resolveMcpTurnRoute(text).then(function(route) {
             isStreaming = false;
+            if (isMcpRoutingFailure(route)) {
+              surfaceMcpRoutingFailure(route);
+              return;
+            }
             if (route) {
               userHistoryEntry.channel = 'direct';
               pendingMcpTurnRoute = route;
@@ -10217,8 +10259,26 @@
           doChat();
         } else if (isSearchEnabled || shouldUseWebSearch(text)) {
           userHistoryEntry.channel = 'direct';
-          publishRequestPath('search', text, 'text', { mcp: isMcpEnabled });
-          doSearchThenChat(text);
+          isStreaming = true;
+          sendBtn.disabled = true;
+          resolveMcpTurnRoute(text).then(function(route) {
+            isStreaming = false;
+            if (isMcpRoutingFailure(route)) {
+              surfaceMcpRoutingFailure(route);
+              return;
+            }
+            if (route && route.route === 'homeassistant') {
+              pendingMcpTurnRoute = route;
+              publishRequestPath('direct-chat', text, 'text', {
+                mcp: true,
+                runtimeId: route.provider,
+              });
+              doChat();
+              return;
+            }
+            publishRequestPath('search', text, 'text', { mcp: isMcpEnabled });
+            doSearchThenChat(text);
+          });
         } else {
           userHistoryEntry.channel = 'direct';
           publishRequestPath(interactionMode === 'agent' ? 'agent-status' : 'direct-chat', text, 'text', {
