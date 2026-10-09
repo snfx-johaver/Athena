@@ -27,6 +27,94 @@ function check(label, fn) {
   console.log(`  ok  ${label}`);
 }
 
+function extractNamedFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.notStrictEqual(start, -1, `${name} exists`);
+  const bodyStart = source.indexOf('{', start);
+  let depth = 0;
+  let quote = '';
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = bodyStart; index < source.length; index++) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (lineComment) {
+      if (char === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (char === '*' && next === '/') {
+        blockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === quote) quote = '';
+      continue;
+    }
+    if (char === '/' && next === '/') {
+      lineComment = true;
+      index += 1;
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      blockComment = true;
+      index += 1;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+      continue;
+    }
+    if (char === '{') depth += 1;
+    if (char === '}' && --depth === 0) return source.slice(start, index + 1);
+  }
+  throw new Error(`Unable to extract ${name}`);
+}
+
+function executiveRenderer() {
+  const bundle = [
+    'frostSafeBoardUrl',
+    'frostBoardViewUrl',
+    'frostFormatExecutiveDate',
+    'frostExecutiveData',
+    'frostExecutiveView',
+  ].map(name => extractNamedFunction(app, name)).join('\n');
+  return new Function(
+    'window',
+    'frostState',
+    'escapeHtml',
+    'frostBoardActionItems',
+    'frostBoardActionStatus',
+    'frostBoardActionDisposition',
+    'frostIsProcessNarration',
+    'frostExecutiveMetrics',
+    `${bundle}\nreturn frostExecutiveView;`,
+  );
+}
+
+function boardCardRenderer() {
+  const bundle = [
+    'frostBoardViewTabs',
+    'frostBoardCard',
+  ].map(name => extractNamedFunction(app, name)).join('\n');
+  return new Function(
+    'escapeHtml',
+    'frostTimeAgo',
+    'frostReportParts',
+    'frostExecutiveView',
+    'frostBoardActionControls',
+    'frostEmployeeReport',
+    'frostBadge',
+    'frostState',
+    `${bundle}\nreturn frostBoardCard;`,
+  );
+}
+
 console.log('\nfrost executive boards');
 
 function executive(overrides = {}) {
@@ -145,10 +233,70 @@ check('done, dismiss, snooze, reopen, execute, failure, and approval states are 
   assert.strictEqual(actionDisposition({ ...base, status: 'needs_approval' }).label, 'Approval needed');
 });
 
-check('Executive, Actions, Markdown, and History are semantic keyboard tabs with URL state', () => {
-  for (const label of ['Executive', 'Actions', 'Markdown', 'History (']) {
-    assert.ok(app.includes(label), `${label} tab missing`);
+check('action-bound executive items without source URLs render a deep action link', () => {
+  const render = executiveRenderer()(
+    {
+      location: {
+        origin: 'https://snfx.example',
+        href: 'https://snfx.example/frost?frostTab=nexus',
+      },
+    },
+    { activeTab: 'nexus', actions: [] },
+    value => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;'),
+    board => board.metadata.action_items || [],
+    () => null,
+    () => ({ state: 'open' }),
+    () => false,
+    () => [],
+  );
+  const html = render({
+    slug: 'nexus-commitments',
+    metadata: {
+      action_items: [{ id: 'decision-1', label: 'Approve renewal', capability: 'feedback' }],
+      executive: executive({
+        items: [{ ...executive().items[0], url: '' }],
+        kpis: [],
+        source_links: [],
+      }),
+    },
+  }, { current: '' });
+  assert.match(html, />Open action<\/a>/);
+  assert.match(html, /frostBoard=nexus-commitments/);
+  assert.match(html, /frostView=actions/);
+});
+
+check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {
+  const render = boardCardRenderer()(
+    value => String(value),
+    () => '',
+    () => ({ current: '<p>Complete source</p>', history: '', historyCount: 0 }),
+    () => '<p>Executive empty</p>',
+    () => '<p class="fcc-exec-empty">No open actions.</p>',
+    html => html,
+    () => '',
+    { employeeViews: {} },
+  );
+  const board = {
+    slug: 'legacy-board',
+    title: 'Legacy board',
+    body_html: '<p>Complete source</p>',
+    metadata: {},
+  };
+  for (const [view, emptyText] of [
+    ['actions', 'No open actions.'],
+    ['history', 'No previous reports.'],
+  ]) {
+    const html = render(board, view);
+    const labels = [...html.matchAll(/data-fcc-view="[^"]+">([^<]+)<\/button>/g)]
+      .map(match => match[1]);
+    assert.deepStrictEqual(labels, ['Executive', 'Actions', 'Markdown', 'History']);
+    assert.match(html, new RegExp(`aria-selected="true"[^>]*data-fcc-view="${view}"`));
+    assert.ok(html.includes(emptyText), `${view} renders its empty state`);
+    assert.match(html, new RegExp(`aria-labelledby="fcc-view-${view}"`));
   }
+});
+
+check('board tabs retain keyboard and URL state wiring', () => {
   assert.match(app, /role="tablist"/);
   assert.match(app, /ArrowLeft.*ArrowRight.*Home.*End/);
   assert.match(app, /searchParams\.set\('frostView'/);
@@ -175,7 +323,7 @@ check('ingestion validates structured executive metadata and action references',
 check('asset versions publish both changed client assets on every Frost entry point', () => {
   for (const html of [index, frostIndex]) {
     assert.match(html, /\/css\/style\.css\?v=75/);
-    assert.match(html, /\/js\/app\.js\?v=149/);
+    assert.match(html, /\/js\/app\.js\?v=150/);
   }
 });
 

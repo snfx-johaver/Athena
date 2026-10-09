@@ -1273,14 +1273,14 @@
     } catch (error) {
       return '';
     }
+  }
 
-    function frostBoardViewUrl(board, view) {
-      const url = new URL(window.location.href);
-      url.searchParams.set('frostTab', frostState.activeTab);
-      url.searchParams.set('frostBoard', board.slug);
-      url.searchParams.set('frostView', view);
-      return url.href;
-    }
+  function frostBoardViewUrl(board, view) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('frostTab', frostState.activeTab);
+    url.searchParams.set('frostBoard', board.slug);
+    url.searchParams.set('frostView', view);
+    return url.href;
   }
 
   function frostIsProcessNarration(value) {
@@ -1297,11 +1297,13 @@
     }).format(date);
   }
 
-  function frostBoardViewTabs(report, activeView, hasActions) {
-    const tabs = [['executive', 'Executive']];
-    if (hasActions) tabs.push(['actions', 'Actions']);
-    tabs.push(['markdown', 'Markdown']);
-    if (report.history) tabs.push(['history', 'History (' + report.historyCount + ')']);
+  function frostBoardViewTabs(activeView) {
+    const tabs = [
+      ['executive', 'Executive'],
+      ['actions', 'Actions'],
+      ['markdown', 'Markdown'],
+      ['history', 'History'],
+    ];
     return '<div class="fcc-board-views" role="tablist" aria-label="Board views">' +
       tabs.map(tab => '<button type="button" role="tab" class="fcc-board-view' +
         (activeView === tab[0] ? ' is-active' : '') + '" aria-selected="' +
@@ -1589,15 +1591,15 @@
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const report = frostReportParts(board.body_html || '');
-    const hasActions = frostBoardActionItems(board).length > 0;
-    const view = activeView === 'history' && report.history ? 'history'
-      : activeView === 'actions' && hasActions ? 'actions'
-        : activeView === 'markdown' ? 'markdown' : 'executive';
+    const view = ['executive', 'actions', 'markdown', 'history'].includes(activeView)
+      ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
       : view === 'actions' ? frostBoardActionControls(board)
-        : frostEmployeeReport(view === 'history' ? report.history : report.current,
-        board.body_html || '', frostState.employeeViews[view] || '', view === 'history',
-        board.metadata && board.metadata.report_people);
+        : view === 'history' && !report.history
+          ? '<p class="fcc-exec-empty">No previous reports.</p>'
+          : frostEmployeeReport(view === 'history' ? report.history : report.current,
+            board.body_html || '', frostState.employeeViews[view] || '', view === 'history',
+            board.metadata && board.metadata.report_people);
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
@@ -1608,7 +1610,7 @@
       '</header>' +
       (!board.synopsis && board.summary
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
-      frostBoardViewTabs(report, view, hasActions) +
+      frostBoardViewTabs(view) +
       '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
         view + '">' + content + '</div>' +
     '</article>';

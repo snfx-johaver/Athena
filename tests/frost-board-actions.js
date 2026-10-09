@@ -604,6 +604,52 @@ check('lost acknowledgement responses replay the terminal receipt without a live
     /if \(\['completed', 'failed', 'blocked', 'needs_approval'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
 });
 
+check('persistent listing keeps an old stable disposition beyond 200 newer audit rows', async () => {
+  const resolved = {
+    id: 1,
+    board_slug: 'nexus-commitments',
+    board_checksum: 'a'.repeat(64),
+    item_id: 'commitment-stable',
+    item_label: 'Stable commitment',
+    runtime: 'scout',
+    agent_key: 'nexus',
+    action_type: 'dismiss',
+    capability: 'feedback',
+    action_payload: { feedback: { reason: 'No longer relevant' } },
+    authorization_mode: 'feedback',
+    requested_by: 'owner@example.com',
+    status: 'completed',
+    requested_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:01.000Z',
+  };
+  const newer = Array.from({ length: 201 }, (_, index) => ({
+    ...resolved,
+    id: index + 2,
+    item_id: `newer-${index}`,
+    action_type: 'done',
+    requested_at: new Date(Date.parse('2026-02-01T00:00:00.000Z') + index * 1000).toISOString(),
+  })).reverse();
+  let queryCount = 0;
+  const store = createFrostActionStore(() => ({
+    query: async () => ({ rows: queryCount++ === 0 ? newer.slice(0, 200) : [resolved, ...newer] }),
+  }));
+
+  const rows = await store.listForOwner('owner@example.com', { limit: 200 });
+  const publicRows = rows.map(actions.publicAction);
+  const state = actions.latestItemStates(publicRows)
+    .get('nexus-commitments:commitment-stable');
+
+  assert.strictEqual(queryCount, 2);
+  assert.ok(rows.some(row => row.id === resolved.id), 'old canonical row remains in the API result');
+  assert.strictEqual(state.state, 'dismissed');
+  assert.strictEqual(
+    publicRows.find(row => row.item_id === resolved.item_id).item_state.state,
+    'dismissed',
+  );
+  assert.strictEqual(rows.filter(row => row.id !== resolved.id).length, 201,
+    'bounded audit rows and latest-per-item rows remain distinct');
+});
+
 check('UI exposes lifecycle decisions, safe reopening, and a per-item comment', () => {
   for (const type of ['done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now']) {
     assert.match(clientSource, new RegExp(`data-fcc-action="${type}"`));
