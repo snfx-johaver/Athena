@@ -96,9 +96,9 @@ ok(!/allowHomeAssistant/.test(chatRoute)
 ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
     && /Home Assistant result could not be verified/.test(chatRoute),
   'HEARTH results require a valid structured verification receipt');
-ok(/req\.body\.mcp === true/.test(chatRoute),
-  'the chat route requires an explicit per-turn mcp:true from the client',
-  'the toggle gate is missing — tools would attach to every turn');
+ok(/const mcpRequested = req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/.test(chatRoute),
+  'optional tools require the per-turn toggle while required read-only telemetry activates automatically',
+  'the optional toggle or required telemetry exception is missing');
 ok(/isMcpEnabledFor\(provider, int\)/.test(chatRoute),
   'the chat route requires the admin flag for the ACTIVE provider',
   'the admin gate is missing, or is not keyed to the resolved provider');
