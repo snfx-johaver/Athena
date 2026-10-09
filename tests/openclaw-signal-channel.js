@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const {
+  HEARTH_OUTLOOK_TOOLS,
   patchConfig,
   validateAccount,
   validateEndpoint,
@@ -45,10 +46,27 @@ check('validates only credential-free base URLs and E.164 accounts', () => {
 
 check('reuses the container endpoint and binds Signal ingress to Frost', () => {
   const source = {
-    agents: { entries: { main: {}, hearth: {}, sentinel: {} } },
+    agents: {
+      entries: {
+        main: { tools: { allow: ['tool_search'] } },
+        hearth: { tools: { allow: ['homeassistant.read', 'signal'] } },
+        sentinel: {},
+      },
+    },
     bindings: [{ agentId: 'main', match: { channel: 'web' } }],
     mcp: { servers: { signal: { url: 'http://mcp-signal:3000' } } },
+    plugins: {
+      entries: {
+        'microsoft-graph': {
+          policy: {
+            default: 'deny',
+            agents: { hearth: { approvals: 'warning' } },
+          },
+        },
+      },
+    },
   };
+  const pluginPolicy = structuredClone(source.plugins);
   const result = patchConfig(source, {
     account: '+31612345678',
     url: 'http://signal-cli:8080',
@@ -65,6 +83,49 @@ check('reuses the container endpoint and binds Signal ingress to Frost', () => {
   assert.ok(result.bindings.some((binding) =>
     binding.agentId === 'main' && binding.match.channel === 'signal'));
   assert.strictEqual(result.mcp.servers.signal.url, 'http://mcp-signal:3000');
+  assert.deepStrictEqual(result.agents.entries.main.tools.allow, ['tool_search']);
+  assert.deepStrictEqual(
+    result.agents.entries.hearth.tools.allow,
+    ['homeassistant.read', 'signal', ...HEARTH_OUTLOOK_TOOLS],
+  );
+  assert.deepStrictEqual(result.plugins, pluginPolicy);
+});
+
+check('grants only the exact verified HEARTH mail tools', () => {
+  const options = {
+    account: '+31612345678',
+    url: 'http://signal-cli:8080',
+    frostAgent: 'main',
+    hearthAgent: 'hearth',
+  };
+  const result = patchConfig({
+    agents: {
+      entries: [
+        { id: 'main', tools: { allow: ['tool_search'] } },
+        { id: 'hearth', tools: { allow: [] } },
+      ],
+    },
+  }, options);
+  assert.deepStrictEqual(result.agents.entries[0].tools.allow, ['tool_search']);
+  assert.deepStrictEqual(result.agents.entries[1].tools.allow, HEARTH_OUTLOOK_TOOLS);
+  assert.ok(!result.agents.entries[1].tools.allow.some((tool) => tool.includes('*')));
+  assert.ok(!result.agents.entries[1].tools.allow.includes('outlook_calendar_read'));
+  assert.throws(() => patchConfig({
+    agents: {
+      entries: {
+        main: {},
+        hearth: { tools: { allow: ['outlook_*'] } },
+      },
+    },
+  }, options), /unverified Graph tools: outlook_\*/);
+  assert.throws(() => patchConfig({
+    agents: {
+      entries: {
+        main: {},
+        hearth: { tools: { allow: ['outlook_calendar_read'] } },
+      },
+    },
+  }, options), /unverified Graph tools: outlook_calendar_read/);
 });
 
 check('refuses account, transport, binding, or agent takeover', () => {
@@ -102,6 +163,9 @@ check('installer proves health before and after without registration or linking'
   );
   assert.match(INSTALLER, /receipt rollback restored_config/);
   assert.match(INSTALLER, /"@openclaw\/signal"/);
+  assert.match(INSTALLER, /plugins inspect microsoft-graph --runtime --json/);
+  assert.match(INSTALLER, /outlook_mail_read/);
+  assert.match(INSTALLER, /outlook_mail_write/);
   assert.match(INSTALLER, /channels status --probe/);
   assert.match(INSTALLER, /registration_actions 0/);
   assert.match(INSTALLER, /linking_actions 0/);
@@ -114,6 +178,8 @@ check('contract routes household work to HEARTH and keeps exact send approval', 
   assert.match(CONTRACT, /exact approved target and exact[\s\S]*approved content/);
   assert.match(CONTRACT, /preserve the existing Signal MCP action path/);
   assert.match(README, /Home Assistant coexistence/);
+  assert.match(README, /only `outlook_mail_read` and\s+`outlook_mail_write`/);
+  assert.match(README, /warning approval/);
 });
 
 console.log(`\n${passed} Signal integration checks passed`);

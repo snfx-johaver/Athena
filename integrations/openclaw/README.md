@@ -52,6 +52,14 @@ entry. HEARTH retains the existing Signal MCP tool/action path. Every
 content approval binding; changed target or content is blocked before the
 OpenClaw agent runs.
 
+The same bounded config patch grants only `outlook_mail_read` and
+`outlook_mail_write` to HEARTH's explicit `tools.allow`. Production uses the
+loaded `microsoft-graph` plugin's default-deny policy: mail operations remain
+limited to the configured `me` account and write/send/delete operations retain
+their warning approval. The patch does not grant Graph tools to `main` or any
+other agent, does not add a wildcard, and refuses an existing unverified Graph
+tool in HEARTH's allowlist rather than silently broadening it.
+
 The installer takes its first config backup before plugin installation. Any
 later failed probe, validation, restart, or runtime inspection restores that
 backup and restarts OpenClaw. The installed package may remain on disk after a
@@ -184,9 +192,11 @@ only. They do not grant a new tool, connector or write permission.
 KEEPER must not receive unrestricted `postgres__execute_sql` as a substitute
 for a memory API. Until a schema-specific connector with proposal/approval
 controls exists, keep KEEPER on read-only PostgreSQL and workspace-memory
-surfaces. Microsoft Graph agent tools, financial account connectors,
-wearables/Google Health and repository-driven Scout execution remain
-unverified integrations rather than advertised capabilities.
+surfaces. Microsoft Graph mail is verified only for HEARTH through the exact
+`outlook_mail_read` and `outlook_mail_write` tools under the plugin's
+default-deny policy and warning approvals. Other Graph surfaces, financial
+account connectors, wearables/Google Health and repository-driven Scout
+execution remain unverified integrations rather than advertised capabilities.
 
 ## AUREUS stock tracker
 
