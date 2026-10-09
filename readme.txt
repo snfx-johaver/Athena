@@ -1204,11 +1204,14 @@ snfx-online/
                               back in stripped before parsing, a bounded body, and a
                               catalogue read that can never reject -- a hub that is down,
                               slow, garbled or angry resolves to "no tools" with a named
-                              reason so chat carries on without them
+                              reason so callers can degrade or fail closed explicitly
     mcpSettings.js            Per-provider MCP grants and the server list. The merge is
                               per key, so saving one provider's checkbox cannot clear
                               another's, and the providers that have no tools channel are
                               refused at the storage layer rather than only in the UI
+    mcpTelemetryContract.js   Identifies live Signal and WhatsApp status questions and
+                              frames a structured, visible, terminal unavailable result
+                              without a model-generated status claim or synthetic receipt
     mcpToolLoop.js            The tool loop, run INSIDE the open stream: content deltas
                               are forwarded live while tool-call deltas accumulate, tools
                               run against the hub, and upstream is re-issued into the same
@@ -1769,6 +1772,16 @@ snfx-online/
                              arguments across many. Both must accumulate to the same call.
                              Splits a recorded stream at every one of its byte offsets,
                              because a network chunk boundary falls wherever it likes
+    mcp-telemetry-fail-closed.js
+                             Live WhatsApp and Signal readiness requests never fall
+                             through to untooled model generation when the catalogue is
+                             unavailable, empty, timed out or cancelled; pins structured
+                             visible terminal errors, null receipts, the read-only status
+                             profile, available-tool control and optional augmentation
+    mcp-telemetry-fail-closed.mutations.js
+                             Must-fail controls that remove required classification,
+                             pre-evidence prose suppression and failed-tool evidence
+                             gating; every mutant must turn the regression suite red
     mcp-tool-loop.js          The loop terminates, and says so: the iteration cap is
                              reached visibly in-stream rather than silently, a hub that
                              dies mid-turn leaves the answer readable, a tool error is

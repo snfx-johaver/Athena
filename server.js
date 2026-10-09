@@ -257,6 +257,11 @@ const {
   filterMcpCatalogue,
 } = require('./lib/capabilityProfiles');
 const {
+  catalogueSatisfiesRequirement,
+  connectorTelemetryToolRequirement,
+  unavailableTelemetryFrames,
+} = require('./lib/mcpTelemetryContract');
+const {
   isBrowserWorkerCutoverEnabled,
 } = require('./lib/frostCutoverFlags');
 const { executionVisibility } = require('./lib/runtimeRegistry');
@@ -7118,17 +7123,22 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (isMcpEnabledFor(provider, int)) {
       const timeoutMs = resolveMcpTimeoutMs(int);
       const servers = resolveMcpServers(int);
+      const abort = new AbortController();
+      const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
-      // A hub that is down, slow or garbled must not take chat down with it.
-      // Failure here means the turn runs with NO tools and SAYS SO, rather
-      // than answering as though it had them — an answer that silently did
-      // not use the tool it implies is indistinguishable from a correct one.
-      const rawCatalogue = await listMcpToolsCached(servers, { timeoutMs });
+      // Optional augmentation can continue without a catalogue and say so.
+      // Live telemetry cannot: a model-only answer about current connector
+      // state is not degraded telemetry, it is an unsupported assertion.
+      const rawCatalogue = await listMcpToolsCached(servers, {
+        timeoutMs,
+        signal: abort.signal,
+      });
       const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
         ? req.body.capabilityProfiles
         : DIRECT_TOOL_DEFAULTS;
       const latestUserText = [...modelMessages].reverse()
         .find(message => message && message.role === 'user')?.content || '';
+      const toolRequirement = connectorTelemetryToolRequirement(latestUserText);
       const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
         ? homeAssistantControlRequirement(latestUserText)
         : null;
@@ -7140,9 +7150,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         console.warn('[MCP] no tools matched the granted capability profiles');
       }
       for (const warning of catalogue.warnings || []) console.warn('[MCP]', warning);
-
-      const abort = new AbortController();
-      const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
       // Headers are written on the FIRST byte, not up front. An upstream that
       // fails on iteration 1 must still be able to return an honest 502 with a
@@ -7159,6 +7166,20 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }
         res.write(text);
       };
+
+      if (abort.signal.aborted || res.destroyed) {
+        unbindClientAbandonment();
+        return;
+      }
+      if (toolRequirement.mode === 'required'
+          && (!catalogue.ok || !catalogueSatisfiesRequirement(catalogue, toolRequirement))) {
+        res.setHeader('X-SNFX-AI-Label', 'MCP connector telemetry unavailable');
+        for (const frame of unavailableTelemetryFrames(toolRequirement, rawCatalogue.ok ? catalogue : rawCatalogue)) {
+          write(frame);
+        }
+        unbindClientAbandonment();
+        return res.end();
+      }
 
       let prefaced = false;
       const requestUpstream = async ({ messages: turnMessages, tools: turnTools }) => {
@@ -7201,6 +7222,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           timeoutMs,
           maxIterations: MCP_MAX_TOOL_ITERATIONS,
           requiredHomeAssistantAction,
+          toolRequirement,
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };
@@ -7215,10 +7237,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         reason: result.reason || 'upstream_error',
         error: result.error || null,
       }).slice(0, 500));
-      // Nothing was streamed, so an honest status is still available. Same
-      // provider, without tools, is still available. This is not a silent
-      // provider fallback: the response says that tools failed, and the model
-      // request remains on the provider the user selected.
+      if (toolRequirement.mode === 'required' && !res.writableEnded) {
+        for (const frame of unavailableTelemetryFrames(toolRequirement, {
+          ok: false,
+          reason: result.reason || 'unavailable',
+        }, { toolAttempted: result.toolAttempted === true })) {
+          write(frame);
+        }
+        return res.end();
+      }
+      // Nothing was streamed, so an honest status is still available. Live
+      // telemetry terminates here; only optional augmentation may retry the
+      // same selected provider without tools.
       if (!started && !res.writableEnded) {
         try {
           const fallback = await mcpUpstreamRequest(provider, {
