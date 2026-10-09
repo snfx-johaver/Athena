@@ -25,6 +25,90 @@
     'task.handoff_received',
   ];
   const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
+  const BROWSER_TASK_POLL_MS = 1500;
+  const BROWSER_TASK_BACKGROUND_POLL_MS = 15000;
+
+  function createPoller(options) {
+    const schedule = options.schedule || setTimeout;
+    const cancelSchedule = options.cancelSchedule || clearTimeout;
+    const visibility = options.visibility || function() { return 'visible'; };
+    const activeDelayMs = options.activeDelayMs || BROWSER_TASK_POLL_MS;
+    const backgroundDelayMs = options.backgroundDelayMs || BROWSER_TASK_BACKGROUND_POLL_MS;
+    let timer = null;
+    let active = false;
+    let generation = 0;
+    let inFlightGeneration = null;
+
+    function delay() {
+      return visibility() === 'hidden' ? backgroundDelayMs : activeDelayMs;
+    }
+
+    function clearTimer() {
+      if (timer !== null) cancelSchedule(timer);
+      timer = null;
+    }
+
+    function stop() {
+      if (!active && timer === null && inFlightGeneration === null) return;
+      active = false;
+      generation += 1;
+      clearTimer();
+      inFlightGeneration = null;
+    }
+
+    function scheduleNext(runGeneration) {
+      if (!active || runGeneration !== generation || timer !== null) return;
+      timer = schedule(function() {
+        timer = null;
+        tick();
+      }, delay());
+    }
+
+    function settle(runGeneration, keepPolling, error) {
+      if (runGeneration !== generation) return;
+      inFlightGeneration = null;
+      if (!active) return;
+      if (error && typeof options.onError === 'function') options.onError(error);
+      if (keepPolling === false) {
+        stop();
+        return;
+      }
+      scheduleNext(runGeneration);
+    }
+
+    function tick() {
+      if (!active || inFlightGeneration === generation) return;
+      const runGeneration = generation;
+      inFlightGeneration = runGeneration;
+      Promise.resolve()
+        .then(options.poll)
+        .then(function(keepPolling) {
+          settle(runGeneration, keepPolling);
+        }, function(error) {
+          settle(runGeneration, true, error);
+        });
+    }
+
+    function start() {
+      if (active) return;
+      active = true;
+      generation += 1;
+      clearTimer();
+      tick();
+    }
+
+    function visibilityChanged() {
+      if (!active) return;
+      clearTimer();
+      if (visibility() === 'visible') {
+        tick();
+      } else if (inFlightGeneration !== generation) {
+        scheduleNext(generation);
+      }
+    }
+
+    return { start, stop, visibilityChanged };
+  }
 
   function create(options) {
     const task = options.task;
@@ -158,5 +242,14 @@
     return { start };
   }
 
-  return { create, TERMINAL_STATUSES, PROGRESS_EVENTS, PASSIVE_EVENTS, TERMINAL_EVENTS };
+  return {
+    create,
+    createPoller,
+    TERMINAL_STATUSES,
+    PROGRESS_EVENTS,
+    PASSIVE_EVENTS,
+    TERMINAL_EVENTS,
+    BROWSER_TASK_POLL_MS,
+    BROWSER_TASK_BACKGROUND_POLL_MS,
+  };
 }));

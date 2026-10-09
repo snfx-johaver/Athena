@@ -1351,6 +1351,7 @@ snfx-online/
     browser-compose-isolation.js No host port, mounts or privileged integrations
     browser-policy.js         Private-network blocking and action approval classes
     browser-task-client.js    Worker authentication and per-user task ownership
+    browser-task-polling.js   Visibility cadence, single-flight requests and idle shutdown
     chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
