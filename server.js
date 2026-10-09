@@ -7261,6 +7261,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(424).json({ error: 'Hermes chat is missing its API key', provider: 'hermes', reason: 'missing_api_key' });
       }
       const hermesModel = model || 'hermes-agent';
+      res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
       const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
       const requestAbort = createDirectChatAbort(res);
       const hermesSignal = AbortSignal.any([
@@ -7284,8 +7285,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           : { error: 'Hermes service error', provider: 'hermes', reason: 'upstream_error' };
         return res.status(502).json(failure);
       }
-      // Same rail-honesty fix as the OpenAI/Anthropic branches above.
-      res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
       startStreamingAiResponse(res);
       await relayOpenAiCompatibleStream({
         body: resp.body,
