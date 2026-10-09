@@ -142,6 +142,7 @@ const {
   listToolsCached: listMcpToolsCached,
   toOpenAiTool: toOpenAiMcpTool,
 } = require('./lib/mcpClient');
+const { resolveMcpTrustBoundary } = require('./lib/mcpTrustBoundary');
 const {
   contentChunk: mcpContentChunk,
   createSseLineReader,
@@ -6466,6 +6467,21 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   if (!isChatProviderUsable(provider, int)) {
     return res.status(424).json({ error: 'Routing provider is unavailable' });
   }
+  const mcpBoundary = resolveMcpTrustBoundary({
+    webSearch: req.body && req.body.webSearch === true,
+    messages: [{
+      grounding: req.body && Object.prototype.hasOwnProperty.call(req.body, 'grounding')
+        ? req.body.grounding
+        : undefined,
+    }],
+  });
+  if (!mcpBoundary.privateMcpAllowed) {
+    return res.json({
+      route: 'agent',
+      capabilityProfiles: [],
+      trustBoundary: mcpBoundary.trust,
+    });
+  }
   const timeoutMs = resolveMcpTimeoutMs(int);
   const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
 
@@ -6522,8 +6538,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       model,
     });
   }
-  // Sanitize messages — only allow role + content strings
-  const clean = messages.slice(-30).map(m => ({
+  const boundedMessages = messages.slice(-30);
+  const mcpBoundary = resolveMcpTrustBoundary({
+    webSearch: req.body.webSearch === true,
+    messages: boundedMessages,
+  });
+  res.setHeader('X-SNFX-MCP-Boundary', mcpBoundary.trust);
+  // Sanitize messages — only allow role + content strings. Grounding metadata
+  // is consumed by the trust boundary above and never forwarded to a model.
+  const clean = boundedMessages.map(m => ({
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
@@ -6690,7 +6713,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     ? req.body.capabilityProfiles
     : [];
   const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
-  if (homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile(requestedProfiles)) {
+  if (mcpBoundary.privateMcpAllowed
+      && homeAssistantOpenclawCutoverEnabled
+      && hasHomeAssistantProfile(requestedProfiles)) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable('openclaw', int)) {
@@ -6816,7 +6841,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   // that shipped before — the blind pump included. There is no shared path to
   // regress.
   const mcpRequested = req.body.mcp === true;
-  if (mcpRequested) {
+  if (mcpBoundary.privateMcpAllowed && mcpRequested) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (isMcpEnabledFor(provider, int)) {

@@ -2624,6 +2624,10 @@ export class VoiceController {
       const requestProvider = routedTurn && routedTurn.provider
         ? routedTurn.provider
         : explicitProvider;
+      const webSearchRequested = typeof window !== 'undefined'
+        && (window.SNFXFrostSearchEnabled === true
+          || (typeof window.SNFXShouldUseWebSearch === 'function'
+            && window.SNFXShouldUseWebSearch(userText)));
 
       const res = await this._fetchWithRetry(this.config.CHAT_ENDPOINT, {
         method: 'POST',
@@ -2638,10 +2642,8 @@ export class VoiceController {
           ...(requestProvider ? { provider: requestProvider } : {}),
           mcp: !!routedTurn || this.isMcpEnabled() === true,
           ...(routedProfiles ? { capabilityProfiles: routedProfiles } : {}),
-          webSearch: typeof window !== 'undefined'
-            && (window.SNFXFrostSearchEnabled === true
-              || (typeof window.SNFXShouldUseWebSearch === 'function'
-                && window.SNFXShouldUseWebSearch(userText))),
+          webSearch: webSearchRequested,
+          grounding: webSearchRequested ? 'web-search' : undefined,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });

@@ -1200,6 +1200,10 @@ snfx-online/
                               run against the hub, and upstream is re-issued into the same
                               response. Bounded to MCP_MAX_TOOL_ITERATIONS rounds, and
                               every refusal or failure is rendered rather than swallowed
+    mcpTrustBoundary.js       Fail-closed separation between untrusted web-grounded turns
+                              and private MCP discovery or execution. Unknown grounding
+                              markers are untrusted; ordinary private turns keep the
+                              existing provider, profile and approval behaviour
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
@@ -1750,6 +1754,14 @@ snfx-online/
                              configured machine. Plus: one dead hub never takes a working
                              one with it, and a duplicate tool name is dropped and
                              reported rather than silently routed to whichever came first
+    mcp-web-grounding-isolation.js
+                             Web-search context is tagged at the message boundary and
+                             denied private MCP catalogue discovery, HEARTH dispatch and
+                             tool-loop execution before untrusted snippets reach a model
+    mcp-web-grounding-isolation.mutations.js
+                             Must-fail control: disables the server-owned web-search deny
+                             branch in a temporary module and proves the regression suite
+                             kills that mutant
     shortlink-slug-safety.js  The short-link slug and destination-URL validators: the
                              reserved list is DERIVED from public/ plus the real root
                              route table (asserted non-vacuous before any membership

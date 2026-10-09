@@ -76,7 +76,7 @@ ok(/if \(homeAssistantOpenclawCutoverEnabled\)[^]*?if \(homeAssistantDecision\) 
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/if \(homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
+ok(/if \(mcpBoundary\.privateMcpAllowed[^]*?homeAssistantOpenclawCutoverEnabled[^]*?hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
   'Home Assistant profiles are executed only by OpenClaw HEARTH');
 ok(/allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/.test(chatRoute),
