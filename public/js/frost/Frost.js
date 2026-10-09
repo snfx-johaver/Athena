@@ -2482,6 +2482,10 @@ async function setupVoice() {
           unavailable.push(`${label} is unavailable`);
           continue;
         }
+        if (command.action === 'minimize' && savedWidgetLayout[id]?.removed === true) {
+          unavailable.push(`${label} is not open`);
+          continue;
+        }
         cancelWidgetPresentation(id);
         if (command.action === 'close') {
           affected.push(label);
@@ -4662,7 +4666,7 @@ async function setupVoice() {
       : Promise.resolve(null),
     tryWidgetTask: (text) => {
       const result = window.SNFXHandleWidgetCommand ? window.SNFXHandleWidgetCommand(text) : null;
-      if (!result) return null;
+      if (!result?.handled) return null;
       appendMessageToChat(panel, 'assistant', result.message);
       return Promise.resolve(result);
     },

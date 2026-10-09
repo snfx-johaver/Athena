@@ -10,6 +10,7 @@ const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
 const worker = fs.readFileSync(path.join(root, 'browser-worker/worker.js'), 'utf8');
 const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
+const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
 const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
 const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.css'), 'utf8');
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
@@ -677,6 +678,8 @@ check('logout tears down the private Frost surface and releases voice resources'
 async function checkVoiceDispatch() {
   const method = voice.match(/^ {2}async _doChat\([^]*?^ {2}\}$/m);
   assert.ok(method, 'actual voice dispatcher must be exercised');
+  const widgetBridge = frost.match(/tryWidgetTask: \(text\) => \{[\s\S]*?\n    \},/);
+  assert.ok(widgetBridge, 'actual voice widget bridge must be exercised');
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
   for (const text of ['Open a Google website and search for something cool.', 'What is the weather tomorrow?']) {
     const calls = [];
@@ -703,8 +706,18 @@ async function checkVoiceDispatch() {
       startBrowserTask: async () => { calls.push('browser'); },
     };
     vm.runInNewContext(`${detect}
+      this.tryWidgetTask = ({ ${widgetBridge[0]} }).tryWidgetTask;
       controller.tryBrowserTask = text => isExplicitBrowserTask(text) ? startBrowserTask(text) : null;
-      controller._doChat = ({${method[0]}})._doChat;`, context);
+      controller.tryWidgetTask = tryWidgetTask;
+      controller._doChat = ({${method[0]}})._doChat;`, {
+      ...context,
+      panel: {},
+      appendMessageToChat: () => calls.push('widget-message'),
+      window: {
+        ...context.window,
+        SNFXHandleWidgetCommand: () => ({ handled: false, status: 'not_applicable' }),
+      },
+    });
     await controller._doChat(text);
     assert.deepStrictEqual(calls, text.startsWith('Open') ? ['browser', 'listen'] : ['chat']);
   }

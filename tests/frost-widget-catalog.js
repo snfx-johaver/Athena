@@ -423,6 +423,46 @@ check('targeted widget commands reuse panels, expand and focus them, and leave p
   assert.equal(persisted, 2);
 });
 
+check('targeted minimize never reopens a removed widget', () => {
+  const start = frost.indexOf('    function applyTargetedWidgetCommand(command, text)');
+  const end = frost.indexOf('    const handleWidgetCommand = text =>', start);
+  const panel = {
+    dataset: { widgetReady: 'true', defaultRail: 'right' },
+    getAttribute: () => 'Grid',
+  };
+  const savedWidgetLayout = {
+    'agent-grid': { removed: true, minimized: false, rail: 'right' },
+  };
+  let placed = 0;
+  let minimized = 0;
+  let persisted = 0;
+  const apply = new Function(
+    'widgetRegistry', 'catalog', 'explicitWidgetCommandLabel', 'enabledWidgetIds',
+    'cancelWidgetPresentation', 'removeWidget', 'savedWidgetLayout',
+    'setWidgetMinimized', 'placeWidget', 'persistWidgetLayout', 'window',
+    `${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
+  )(
+    new Map([['agent-grid', panel]]), CATALOG, () => '',
+    new Set(['agent-grid']), () => {}, () => {}, savedWidgetLayout,
+    () => { minimized += 1; }, () => { placed += 1; },
+    () => { persisted += 1; }, { matchMedia: () => ({ matches: true }) },
+  );
+  assert.deepStrictEqual(apply(
+    { action: 'minimize', ids: ['agent-grid'] },
+    'Minimize the Grid widget.',
+  ), {
+    handled: true,
+    status: 'unavailable',
+    message: 'Grid is not open.',
+  });
+  assert.deepStrictEqual(savedWidgetLayout['agent-grid'], {
+    removed: true, minimized: false, rail: 'right',
+  });
+  assert.equal(placed, 0);
+  assert.equal(minimized, 0);
+  assert.equal(persisted, 0);
+});
+
 check('strict local widget decisions distinguish unavailable from not applicable', () => {
   assert.match(frost, /handled: false, status: 'not_applicable'/);
   assert.match(frost, /handled: true, status: 'unavailable'/);
