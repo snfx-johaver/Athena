@@ -80,6 +80,37 @@ assert.strictEqual(
   'settings admission must reject malformed successful catalogues as unknown, not absent'
 );
 
+const malformedEntryCatalogue = normalizeLocalModelCatalogue(
+  { data: [{}] },
+  isChatCapable
+);
+assert.strictEqual(
+  malformedEntryCatalogue.ok,
+  false,
+  'MUST-FAIL control: unidentifiable catalogue entries must not become confirmed empty inventory'
+);
+const malformedEntryRuntime = selectChatModel({
+  provider: 'local',
+  requestedModel: 'qwen3:8b',
+  integrations,
+  availableLocalModels: malformedEntryCatalogue.models,
+  isChatCapable,
+});
+assert.strictEqual(malformedEntryRuntime.reason, 'model_catalog_unavailable');
+assert.notStrictEqual(malformedEntryRuntime.reason, 'model_unavailable');
+
+const nonChatOnlyCatalogue = normalizeLocalModelCatalogue(
+  { data: [{ id: 'nomic-embed-text:latest' }] },
+  isChatCapable
+);
+assert.strictEqual(nonChatOnlyCatalogue.ok, true);
+assert.deepStrictEqual(nonChatOnlyCatalogue.models, []);
+assert.deepStrictEqual(
+  normalizeLocalModelCatalogue([], isChatCapable),
+  { ok: true, entries: [], models: [] },
+  'a genuinely empty supported catalogue is confirmed empty rather than malformed'
+);
+
 const stale = selectChatModel({
   provider: 'local',
   requestedModel: 'dolphin-2.6-mistral-7b',
