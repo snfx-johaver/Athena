@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.2](https://github.com/snfx-johaver/snfx-online/compare/v5.33.1...v5.33.2) (2026-10-09)
+
+
+### Fixed
+
+* **grid:** ground network and protect operations ([abc5a5b](https://github.com/snfx-johaver/snfx-online/commit/abc5a5b147f15a69712f4eaad6372ef4c46db295))
+
 ## [5.33.1](https://github.com/snfx-johaver/snfx-online/compare/v5.33.0...v5.33.1) (2026-10-09)
 
 
