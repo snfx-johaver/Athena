@@ -53,6 +53,7 @@ class Destination extends EventEmitter {
     super();
     this.output = '';
     this.blockAt = options.blockAt;
+    this.noDrain = options.noDrain;
     this.writes = 0;
   }
 
@@ -60,7 +61,7 @@ class Destination extends EventEmitter {
     this.output += String(chunk);
     this.writes += 1;
     if (this.writes === this.blockAt) {
-      queueMicrotask(() => this.emit('drain'));
+      if (!this.noDrain) queueMicrotask(() => this.emit('drain'));
       return false;
     }
     return true;
@@ -218,6 +219,22 @@ async function check(name, fn) {
     assert.strictEqual(outcome.result.error.reason, 'timeout');
     assert.match(outcome.destination.output, /"reason":"timeout"/);
     assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+  });
+
+  await check('a timeout signal interrupts client backpressure that never drains', async () => {
+    const controller = new AbortController();
+    const outcomePromise = relay([
+      'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+    ], {
+      destination: { blockAt: 1, noDrain: true },
+      signal: controller.signal,
+    });
+    const error = new Error('deadline');
+    error.name = 'TimeoutError';
+    controller.abort(error);
+    const outcome = await outcomePromise;
+    assert.strictEqual(outcome.result.error.reason, 'timeout');
+    assert.strictEqual(outcome.destination.writes, 1);
   });
 
   await check('client cancellation cancels upstream without manufacturing a failure', async () => {
