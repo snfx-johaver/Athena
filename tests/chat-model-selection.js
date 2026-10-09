@@ -7,6 +7,7 @@ const {
   configuredModel,
   normalizeLocalModelCatalogue,
   selectChatModel,
+  validateLocalChatModelUpdate,
 } = require('../lib/chatModelSelection');
 const { chatFailureMessage } = require('../public/js/chat-failure');
 
@@ -116,6 +117,19 @@ for (const malformed of [[null], [42], ['']]) {
     normalizeLocalModelCatalogue(malformed, isChatCapable).ok,
     false,
     `top-level malformed catalogue ${JSON.stringify(malformed)} must fail closed`
+  );
+}
+for (const malformed of [
+  [{ id: 42 }],
+  [{ name: { bad: true } }],
+  [{ id: true }],
+  [{ id: null }],
+  [{ id: 'qwen3:8b' }, { name: false }],
+]) {
+  assert.strictEqual(
+    normalizeLocalModelCatalogue(malformed, isChatCapable).ok,
+    false,
+    `non-string identifiers in ${JSON.stringify(malformed)} must fail closed`
   );
 }
 
@@ -256,12 +270,50 @@ const admin = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
 const integrationsRouteStart = server.indexOf("app.put('/api/admin/integrations'");
 const integrationsRouteEnd = server.indexOf("app.post('/api/admin/integrations/test-localai'", integrationsRouteStart);
 const integrationsRoute = server.slice(integrationsRouteStart, integrationsRouteEnd);
+function extractFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  if (start === -1) return '';
+  let depth = 0;
+  let sawBrace = false;
+  for (let index = start; index < source.length; index++) {
+    if (source[index] === '{') {
+      depth++;
+      sawBrace = true;
+    } else if (source[index] === '}') {
+      depth--;
+      if (sawBrace && depth === 0) return source.slice(start, index + 1);
+    }
+  }
+  return '';
+}
+const resolveChatModelStateSource = extractFunction(app, 'resolveChatModelState');
+assert.ok(resolveChatModelStateSource);
+const resolveChatModelState = new Function(
+  `${resolveChatModelStateSource}; return resolveChatModelState;`
+)();
+const modelsFirst = resolveChatModelState('', '', ['llama3.2:latest', 'qwen3:8b'], false);
+assert.strictEqual(modelsFirst, 'llama3.2:latest');
+assert.strictEqual(
+  resolveChatModelState(modelsFirst, 'qwen3:8b', ['llama3.2:latest', 'qwen3:8b'], false),
+  'qwen3:8b',
+  'models-first then config must leave the visible and requested model on the configured model'
+);
+assert.strictEqual(
+  resolveChatModelState('qwen3:8b', 'qwen3:8b', ['llama3.2:latest', 'qwen3:8b'], false),
+  'qwen3:8b',
+  'config-first then models must resolve to the same configured model'
+);
+assert.strictEqual(
+  resolveChatModelState('retired-model', 'retired-model', ['llama3.2:latest'], false),
+  'llama3.2:latest',
+  'an unavailable configured model must visibly fall back to the first available model'
+);
 assert.doesNotMatch(app, /dolphin-2\.6-mistral-7b/i);
 assert.match(server, /resolveRequestChatModel\(\s*provider,\s*requestedModel/);
 assert.match(server, /X-SNFX-AI-Model-Reconciled/);
 assert.match(
   server,
-  /if \('localaiChatModel' in body\) \{[\s\S]*?loadLocalChatModels[\s\S]*?selectChatModel/,
+  /if \('localaiChatModel' in body\) \{[\s\S]*?validateLocalChatModelUpdate[\s\S]*?loadLocalChatModels/,
   'settings admission must validate a saved local chat model against the live catalogue'
 );
 assert.match(
@@ -279,6 +331,11 @@ assert.match(
   /data\.data\.filter\(function\(m\)[\s\S]*?m && m\.id[\s\S]*?chatModels\.map\(function\(m\) \{ return m\.id; \}\)/,
   'the browser picker contract consumes canonical id-bearing entries'
 );
+assert.match(
+  app,
+  /availableChatModels = chatModels\.map[\s\S]*?reconcileChatModelState\(\)/,
+  'catalogue resolution must update model state and the visible picker atomically'
+);
 assert.doesNotMatch(
   server,
   /Array\.isArray\(data && data\.data\)[\s\S]{0,200}:\s*\[\]/,
@@ -289,7 +346,7 @@ assert.doesNotMatch(
   /if \('localaiChatModel' in body\) updated\.localaiChatModel[^;]*;\s*settings\.integrations = updated;/,
   'MUST-FAIL control: bounded-string persistence alone must not bypass catalogue admission'
 );
-const admissionIndex = integrationsRoute.indexOf('const catalogue = await loadLocalChatModels');
+const admissionIndex = integrationsRoute.indexOf('const admission = await validateLocalChatModelUpdate');
 const redisSaveIndex = integrationsRoute.indexOf('saveSocialSettings(socialSettings)');
 const redisEnvIndex = integrationsRoute.indexOf('process.env.REDIS_HOST');
 assert.ok(admissionIndex !== -1 && redisSaveIndex !== -1 && redisEnvIndex !== -1);
@@ -305,4 +362,47 @@ assert.match(
   'MCP classification must not fall through from an unsupported provider to local Ollama'
 );
 
-console.log('chat-model-selection: all assertions passed');
+async function runAtomicityControls() {
+  async function combinedSave(catalogue) {
+    let persistedSocialSettings = '{"redis":{"host":"sentinel","port":6379}}';
+    const runtimeEnv = {
+      REDIS_HOST: 'sentinel',
+      REDIS_PORT: '6379',
+    };
+    const result = await validateLocalChatModelUpdate({
+      requestedModel: 'qwen3:8b',
+      integrations,
+      loadCatalogue: async () => catalogue,
+      isChatCapable,
+    });
+    if (result.ok) {
+      persistedSocialSettings = '{"redis":{"host":"changed","port":6380}}';
+      runtimeEnv.REDIS_HOST = 'changed';
+      runtimeEnv.REDIS_PORT = '6380';
+    }
+    return { result, persistedSocialSettings, runtimeEnv };
+  }
+
+  const rejected = await combinedSave({ ok: true, models: [] });
+  assert.strictEqual(rejected.result.ok, false);
+  assert.strictEqual(rejected.persistedSocialSettings, '{"redis":{"host":"sentinel","port":6379}}');
+  assert.deepStrictEqual(rejected.runtimeEnv, {
+    REDIS_HOST: 'sentinel',
+    REDIS_PORT: '6379',
+  });
+
+  const accepted = await combinedSave({ ok: true, models: ['qwen3:8b'] });
+  assert.strictEqual(accepted.result.ok, true);
+  assert.strictEqual(accepted.persistedSocialSettings, '{"redis":{"host":"changed","port":6380}}');
+  assert.deepStrictEqual(accepted.runtimeEnv, {
+    REDIS_HOST: 'changed',
+    REDIS_PORT: '6380',
+  }, 'positive control: the harness must observe side effects after accepted admission');
+}
+
+runAtomicityControls()
+  .then(() => console.log('chat-model-selection: all assertions passed'))
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

@@ -114,7 +114,8 @@ check('chat rejects a non-chat model with an honest client error before upstream
     && nonChatSelection.reason === 'model_not_chat_capable'
     && /sendChatModelSelectionError\(res, selection\)/.test(serverSrc));
 check('the picker resets invalid selections to a real available chat model',
-  /available\.indexOf\(currentModel\) === -1[^]*?configuredChatModel[^]*?available\[0\]/.test(appSrc));
+  /function resolveChatModelState\([^]*?available\.indexOf\(configured\)[^]*?available\[0\]/.test(appSrc)
+    && /reconcileChatModelState\(\)/.test(appSrc));
 
 // chatFailureMessage's two collaborators, lifted from the same shipped file.
 // Lifted rather than stubbed: a stub PROVIDER_LABELS would let the suite keep

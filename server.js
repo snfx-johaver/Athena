@@ -69,6 +69,7 @@ const {
 const {
   normalizeLocalModelCatalogue,
   selectChatModel,
+  validateLocalChatModelUpdate,
 } = require('./lib/chatModelSelection');
 const {
   WRITING_MODEL,
@@ -5437,35 +5438,27 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   // other persistent/runtime side effect. A rejected combined save must not
   // partially apply unrelated integration settings.
   if ('localaiChatModel' in body) {
-    const catalogue = await loadLocalChatModels(undefined, {
-      baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
-      apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
-    });
-    if (!catalogue.ok) {
-      const status = catalogue.reason === 'model_catalog_timeout' ? 504 : 503;
-      return res.status(status).json({
-        error: catalogue.reason === 'model_catalog_timeout'
-          ? 'Cannot validate the local chat model because the model catalogue timed out'
-          : 'Cannot validate the local chat model because the model catalogue is unavailable',
-        provider: 'local',
-        reason: catalogue.reason,
-      });
-    }
-    const admission = selectChatModel({
-      provider: 'local',
+    const admission = await validateLocalChatModelUpdate({
       requestedModel: updated.localaiChatModel,
       integrations: updated,
-      availableLocalModels: catalogue.models,
       isChatCapable: isChatCapableModelId,
+      loadCatalogue: () => loadLocalChatModels(undefined, {
+        baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
+        apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
+      }),
     });
-    if (!admission.ok || admission.model !== (updated.localaiChatModel || 'qwen3:8b')) {
-      return res.status(400).json({
-        error: admission.reason === 'model_not_chat_capable'
-          ? 'The selected local model does not support chat completions'
-          : 'The selected local chat model is not available on the configured service',
+    if (!admission.ok) {
+      return res.status(admission.status).json({
+        error: admission.reason === 'model_catalog_timeout'
+          ? 'Cannot validate the local chat model because the model catalogue timed out'
+          : admission.reason === 'model_catalog_unavailable'
+            ? 'Cannot validate the local chat model because the model catalogue is unavailable'
+            : admission.reason === 'model_not_chat_capable'
+              ? 'The selected local model does not support chat completions'
+              : 'The selected local chat model is not available on the configured service',
         provider: 'local',
-        reason: admission.reason || 'model_unavailable',
-        model: updated.localaiChatModel || 'qwen3:8b',
+        reason: admission.reason,
+        ...(admission.model ? { model: admission.model } : {}),
       });
     }
   }
