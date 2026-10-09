@@ -598,15 +598,66 @@ async function main() {
   });
 
   check('the authenticated routing model has valid endpoints and scoped tool connections', () => {
-    const { nodes, edges } = topology.getTopology().routing;
+    const model = topology.getTopology();
+    const assertRetired = (graph, bindings) => {
+      const retired = new Set(['webui', 'mcpo']);
+      assert.ok(!graph.nodes.some(node => retired.has(node.id)
+        || ['openwebui', 'mcpo'].includes(node.container)), 'retired service remains in current catalogue');
+      assert.ok(!graph.edges.some(edge => retired.has(edge.from) || retired.has(edge.to)),
+        'retired route remains in current graph');
+      for (const id of ['open-webui', 'mcpo']) {
+        const binding = bindings[id];
+        assert.strictEqual(binding.kind, 'none');
+        assert.strictEqual(binding.reason, 'decommissioned');
+        assert.ok(binding.note);
+        assert.ok(!binding.container && !binding.containers && !binding.probe);
+        for (const containers of [[], ['openwebui', 'mcpo']]) {
+          assert.deepStrictEqual(status.resolveNodeStatus(binding, {
+            probes: {}, loki: { ok: true, containers, windowMs: 600000 },
+          }), { state: 'unknown', source: 'none', reason: 'decommissioned' });
+        }
+      }
+    };
+    for (const graph of [model.routing, model.system]) {
+      assertRetired(graph, topology.NODE_BINDINGS);
+      assert.throws(() => assertRetired({ ...graph,
+        nodes: [...graph.nodes, { id: 'webui', container: 'openwebui' }],
+      }, topology.NODE_BINDINGS), /retired service remains/);
+      assert.throws(() => assertRetired({ ...graph,
+        edges: [...graph.edges, { from: 'mcpo', to: 'media-tool' }],
+      }, topology.NODE_BINDINGS), /retired route remains/);
+    }
+    assert.throws(() => assertRetired(model.routing, { ...topology.NODE_BINDINGS,
+      mcpo: { kind: 'loki', container: 'mcpo' },
+    }), assert.AssertionError);
+    assert.throws(() => assertRetired(model.routing, { ...topology.NODE_BINDINGS,
+      mcpo: { kind: 'none' },
+    }), assert.AssertionError);
+    const lingeringLogs = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
+      loki: { ok: true, containers: ['openwebui', 'mcpo', 'new-service'], windowMs: 600000 },
+    }).system;
+    assertRetired(lingeringLogs, topology.NODE_BINDINGS);
+    assert.strictEqual(lingeringLogs.coverage.additionalLogSources, 1);
+    assert.ok(lingeringLogs.nodes.some(node => node.container === 'new-service'));
+    assert.throws(() => assertRetired({ ...lingeringLogs,
+      nodes: [...lingeringLogs.nodes, { id: 'observed-mcpo', container: 'mcpo' }],
+    }, topology.NODE_BINDINGS), /retired service remains/);
+    const history = model.tabs.find(tab => tab.id === 'evidence').html;
+    assert.match(history, /Retired services/);
+    assert.match(history, /Open WebUI was removed before\s+2026-10-09/);
+    assert.match(history, /MCPO was decommissioned on 2026-10-09/);
+    assert.match(history, /not through the hub/);
+    const linkwatchEdges = model.system.edges.filter(edge => edge.from === 'linkwatch');
+    assert.deepStrictEqual(linkwatchEdges.map(edge => edge.to).sort(),
+      ['homeassistant-tool', 'media-tool', 'ollama-tool', 'postgres-tool', 'signal-tool', 'whatsapp-tool']);
+    assert.ok(linkwatchEdges.every(edge => edge.kind === 'request' && edge.label.includes('not a tool grant')));
+    const { nodes, edges } = model.routing;
     const ids = new Set(nodes.map(node => node.id));
     assert.strictEqual(ids.size, nodes.length);
     assert.ok(edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
     const upstreams = ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect'];
     for (const upstream of upstreams) {
       assert.ok(edges.some(edge => edge.from === 'hub' && edge.to === upstream + '-tool'));
-      assert.strictEqual(edges.some(edge => edge.from === 'mcpo' && edge.to === upstream + '-tool'),
-        !['network', 'protect'].includes(upstream));
     }
     assert.ok(edges.some(edge => edge.label.includes('/api/ai/openclaw/realtime')));
     assert.ok(!edges.some(edge => edge.from === 'scout' && edge.to === 'agent'),
@@ -739,7 +790,7 @@ async function main() {
     const ids = new Set(graph.nodes.map(node => node.id));
     const containers = graph.nodes.map(node => node.container).filter(Boolean);
     assert.strictEqual(ids.size, graph.nodes.length);
-    assert.strictEqual(new Set(containers).size, 44);
+    assert.strictEqual(new Set(containers).size, 42);
     assert.strictEqual(graph.layers.length, 12);
     assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
     for (const node of graph.nodes) {
@@ -764,9 +815,9 @@ async function main() {
     const graph = topology.getTopology().system;
     const before = JSON.stringify(graph);
     const universe = universeHarness(mutate).layout(graph);
-    assert.strictEqual(universe.nodes.length, 70);
+    assert.strictEqual(universe.nodes.length, 68);
     assert.strictEqual(universe.domains.length, 12);
-    assert.strictEqual(new Set(universe.nodes.map(n => `${n.x},${n.y},${n.z}`)).size, 70);
+    assert.strictEqual(new Set(universe.nodes.map(n => `${n.x},${n.y},${n.z}`)).size, 68);
     assert.strictEqual(universe.edges, graph.edges, 'presentation must reuse actual relationships');
     for (const node of universe.nodes) {
       const original = graph.nodes.find(n => n.id === node.id);
@@ -787,8 +838,8 @@ async function main() {
         'new discoveries must not move the established constellations');
     }
     const routing = universeHarness().layout(topology.getTopology().routing);
-    assert.strictEqual(routing.nodes.length, 42);
-    assert.strictEqual(routing.edges.length, 59);
+    assert.strictEqual(routing.nodes.length, 40);
+    assert.strictEqual(routing.edges.length, 50);
   }
   check('constellations preserve all components, roles and edges and size hubs by real connectivity', () => assertConstellations());
   control('collapsing all nodes onto their domain hub is rejected', () =>
