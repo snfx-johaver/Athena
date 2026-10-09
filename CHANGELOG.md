@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.7](https://github.com/snfx-johaver/snfx-online/compare/v5.32.6...v5.32.7) (2026-10-09)
+
+
+### Fixed
+
+* **chat:** recover archived gateway sessions ([#266](https://github.com/snfx-johaver/snfx-online/issues/266)) ([35b3ef8](https://github.com/snfx-johaver/snfx-online/commit/35b3ef861da176f6dd424cdbd6278bf290f85967))
+* **widgets:** restore direct Synology metrics ([#267](https://github.com/snfx-johaver/snfx-online/issues/267)) ([d3d0d72](https://github.com/snfx-johaver/snfx-online/commit/d3d0d72ca842094d6d5aad012a564f5239a9f769))
+
 ## [5.32.6](https://github.com/snfx-johaver/snfx-online/compare/v5.32.5...v5.32.6) (2026-10-09)
 
 
