@@ -166,6 +166,18 @@ ENVOY private research preparation. Producer-supplied action metadata takes
 precedence. Each action freezes both capability and exact operation, so another
 operation sharing a capability cannot inherit its authorization.
 
+Agent tasks also preserve a stage-owned terminal contract. Queue admission,
+model startup, tool execution and result synthesis publish sanitized progress
+without tool arguments or results. Failures retain a precise stage/code (for
+example `model_unavailable`, `tool_timeout`, `synthesis_timeout` or
+`approval_required`) and a visible safe summary; cancellation is forwarded to
+the active OpenClaw run before SNFX records one terminal state. Exact KEEPER
+memory-hygiene requests are narrowed to aggregate, read-only checks whose
+receipt cannot contain memory values. Exact ENVOY public-protocol research is
+limited to public-web evidence and excludes private-memory and messaging tools;
+an observed out-of-policy tool start aborts the downstream run and fails with
+`tool_policy_violation` before synthesis.
+
 ## Authenticated API
 
 All routes require the existing session. Unsafe methods require the existing

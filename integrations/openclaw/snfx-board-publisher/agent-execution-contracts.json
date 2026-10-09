@@ -190,6 +190,12 @@
       "runtimes": ["scout", "openclaw"],
       "operations": {
         "memory.search": { "capability": "memory.read", "approval": "observe" },
+        "memory.hygiene_status": {
+          "capability": "memory.read",
+          "approval": "observe",
+          "allowedTools": ["postgres.read", "workspace.memory"],
+          "resultSchema": "memory-hygiene-status-v1"
+        },
         "memory.propose": { "capability": "memory.propose", "approval": "prepare" },
         "memory.write_approved": { "capability": "memory.write", "approval": "execute" },
         "knowledge.consolidate": { "capability": "artifact.create", "approval": "prepare" }
@@ -305,6 +311,13 @@
       "runtimes": ["scout", "openclaw"],
       "operations": {
         "relationship.research": { "capability": "investigation.run", "approval": "observe" },
+        "public.protocol_research": {
+          "capability": "investigation.run",
+          "approval": "observe",
+          "allowedTools": ["searxng__search", "public.web"],
+          "forbiddenTools": ["knowledge_search", "knowledge_get_document", "message.send"],
+          "resultSchema": "public-protocol-research-v1"
+        },
         "followup.prepare": { "capability": "draft.create", "approval": "prepare" },
         "introduction.prepare": { "capability": "draft.create", "approval": "prepare" },
         "message.send": { "capability": "message.send", "approval": "execute" }

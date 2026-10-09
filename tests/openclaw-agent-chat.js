@@ -65,8 +65,13 @@ function fakePackages(scenario = {}) {
       });
     }
 
-    async request(method, params) {
-      this.calls.push({ method, params });
+    async request(method, params, requestOptions) {
+      this.calls.push({ method, params, requestOptions });
+      const configuredDurations = scenario.requestDurations && scenario.requestDurations[method];
+      const duration = Array.isArray(configuredDurations)
+        ? configuredDurations.shift()
+        : configuredDurations;
+      if (Number.isFinite(duration)) scenario.clock = (scenario.clock || 0) + duration;
       if (method === 'chat.history' && this.calls.filter((call) => call.method === method).length === 1) {
         return { messages: scenario.beforeMessages || [] };
       }
@@ -96,6 +101,19 @@ function fakePackages(scenario = {}) {
             },
           });
         }
+        for (const event of scenario.agentEvents || []) {
+          this.options.onEvent({
+            event: 'agent',
+            payload: {
+              runId: params.idempotencyKey,
+              sessionKey: params.sessionKey,
+              seq: event.seq || 1,
+              ts: event.ts || 1,
+              stream: event.stream,
+              data: event.data || {},
+            },
+          });
+        }
         return scenario.accepted || {
           runId: params.idempotencyKey,
           sessionKey: params.sessionKey,
@@ -103,6 +121,7 @@ function fakePackages(scenario = {}) {
         };
       }
       if (method === 'agent.wait') {
+        if (scenario.waitPromise) return scenario.waitPromise;
         return scenario.terminal || { runId: params.runId, status: 'ok', stopReason: 'stop' };
       }
       if (method === 'audit.list') {
@@ -113,6 +132,10 @@ function fakePackages(scenario = {}) {
             runId: event.runId === 'active' ? params.runId : event.runId,
           })),
         };
+      }
+      if (method === 'sessions.abort') {
+        scenario.sessionAbortParams = params;
+        return { ok: true };
       }
       if (method === 'chat.send') {
         scenario.talkParams = params;
@@ -383,8 +406,9 @@ function fakePackages(scenario = {}) {
       assert.deepStrictEqual(scenario.clients[0].options.scopes, [
         'operator.read', 'operator.write', 'operator.approvals',
       ]);
-      assert.strictEqual(lifecycleEvents.length, 1);
-      assert.strictEqual(lifecycleEvents[0].sourceId, 'approval-live-1');
+      const approvals = lifecycleEvents.filter((event) => event.type === 'approval.requested');
+      assert.strictEqual(approvals.length, 1);
+      assert.strictEqual(approvals[0].sourceId, 'approval-live-1');
       await approvalResolver({
         source_kind: 'exec',
         source_id: 'approval-live-1',
@@ -392,6 +416,7 @@ function fakePackages(scenario = {}) {
       assert.deepStrictEqual(scenario.clients[0].calls.at(-1), {
         method: 'exec.approval.resolve',
         params: { id: 'approval-live-1', decision: 'allow-once' },
+        requestOptions: { timeoutMs: 15000 },
       });
     });
 
@@ -472,7 +497,10 @@ function fakePackages(scenario = {}) {
         clientPackages: packages,
         deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-repeat-'))),
       });
-      assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.reason, 'gateway_error');
+      assert.strictEqual(result.stage, 'model');
+      assert.match(result.summary, /active model session/i);
       assert.strictEqual(scenario.agentCalls.length, 2);
       assert.notStrictEqual(scenario.agentCalls[0].sessionKey, scenario.agentCalls[1].sessionKey);
     });
@@ -590,7 +618,10 @@ function fakePackages(scenario = {}) {
         clientPackages: packages,
         deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-scope-'))),
       });
-      assert.deepStrictEqual(result, { ok: false, reason: 'gateway_error' });
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.reason, 'gateway_error');
+      assert.strictEqual(result.stage, 'model');
+      assert.match(result.summary, /gateway failed during model/i);
       assert.strictEqual(scenario.agentCalls.length, 1);
     });
 
@@ -651,11 +682,11 @@ function fakePackages(scenario = {}) {
       clientPackages: fakePackages({ connectError: error }),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-pair-'))),
     });
-    assert.deepStrictEqual(result, {
-      ok: false,
-      reason: 'device_pairing_required',
-      pairingRequestId: 'pair-request-123',
-    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'device_pairing_required');
+    assert.strictEqual(result.stage, 'model');
+    assert.strictEqual(result.pairingRequestId, 'pair-request-123');
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(result, 'recommendedNextStep'), false);
   });
 
   await check('empty successful agent output is treated as failure', async () => {
@@ -669,7 +700,10 @@ function fakePackages(scenario = {}) {
       clientPackages: fakePackages({ afterMessages: [] }),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-empty-'))),
     });
-    assert.deepStrictEqual(result, { ok: false, reason: 'empty_response' });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'empty_response');
+    assert.strictEqual(result.stage, 'synthesis');
+    assert.match(result.summary, /without a visible result/i);
   });
 
   await check('failed terminal agent result is not shaped as success', async () => {
@@ -683,7 +717,251 @@ function fakePackages(scenario = {}) {
       clientPackages: fakePackages({ terminal: { status: 'error', stopReason: 'error' } }),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-error-'))),
     });
-    assert.deepStrictEqual(result, { ok: false, reason: 'agent_failed' });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'gateway_error');
+    assert.strictEqual(result.stage, 'model');
+    assert.match(result.summary, /before producing a result/i);
+  });
+
+  await check('model unavailability fails early with model attribution', async () => {
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Run a bounded check.' }],
+      sessionId: 'model-unavailable',
+      clientPackages: fakePackages({
+        terminal: {
+          status: 'error',
+          providerStarted: false,
+          error: 'configured model unavailable',
+        },
+      }),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-model-unavailable-'))),
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.code, 'model_unavailable');
+    assert.strictEqual(result.stage, 'model');
+  });
+
+  await check('approval boundaries return a visible structured result', async () => {
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Perform an action that needs approval.' }],
+      sessionId: 'approval-required',
+      clientPackages: fakePackages({
+        terminal: {
+          status: 'error',
+          stopReason: 'approval_required',
+          providerStarted: true,
+        },
+      }),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-approval-required-'))),
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.code, 'approval_required');
+    assert.strictEqual(result.stage, 'model');
+    assert.match(result.summary, /requires owner approval/i);
+  });
+
+  await check('stalled tool timeout preserves tool stage and sanitized progress', async () => {
+    const lifecycle = [];
+    const scenario = {
+      agentEvents: [{
+        stream: 'tool',
+        data: {
+          phase: 'start',
+          toolName: 'public.web',
+          args: { query: 'PRIVATE CONTENT MUST NOT LEAK' },
+        },
+      }],
+      terminal: {
+        status: 'timeout',
+        timeoutPhase: 'tool_execution',
+        providerStarted: true,
+      },
+    };
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        OPENCLAW_AGENT_TIMEOUT_MS: '120000',
+      },
+      timeoutMs: 45000,
+      messages: [{ role: 'user', content: 'Research a public protocol version.' }],
+      sessionId: 'tool-timeout',
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-tool-timeout-'))),
+      onLifecycleEvent(event) { lifecycle.push(event); },
+    });
+    assert.strictEqual(result.code, 'tool_timeout');
+    assert.strictEqual(result.stage, 'tool');
+    assert.strictEqual(scenario.agentParams.timeout, 45);
+    const wait = scenario.clients[0].calls.find((call) => call.method === 'agent.wait');
+    assert(wait.params.timeoutMs > 0 && wait.params.timeoutMs <= 45000);
+    assert.strictEqual(lifecycle.some((event) =>
+      event.stage === 'tool' && event.tool === 'public.web'), true);
+    assert.doesNotMatch(JSON.stringify(lifecycle), /PRIVATE CONTENT MUST NOT LEAK/);
+  });
+
+  await check('the configured budget is shared across model phases deterministically', async () => {
+    const scenario = {
+      clock: 0,
+      requestDurations: {
+        'chat.history': [10000],
+        agent: [5000],
+        'agent.wait': [30000],
+      },
+      terminal: {
+        status: 'timeout',
+        timeoutPhase: 'model_execution',
+        providerStarted: true,
+      },
+    };
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        OPENCLAW_AGENT_TIMEOUT_MS: '45000',
+      },
+      messages: [{ role: 'user', content: 'Explain without tools.' }],
+      sessionId: 'budget-test',
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-budget-test-'))),
+      now: () => scenario.clock,
+    });
+    const wait = scenario.clients[0].calls.find((call) => call.method === 'agent.wait');
+    assert.strictEqual(wait.params.timeoutMs, 30000);
+    assert.strictEqual(wait.requestOptions.timeoutMs, 30000);
+    assert.strictEqual(result.code, 'model_timeout');
+    assert.strictEqual(result.timings.totalMs, 45000);
+  });
+
+  await check('active cancellation reaches OpenClaw without waiting for the stalled run', async () => {
+    const scenario = {};
+    scenario.waitPromise = new Promise(() => {});
+    const controller = new AbortController();
+    const running = runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Wait until cancelled.' }],
+      sessionId: 'cancelled-run',
+      signal: controller.signal,
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-cancelled-run-'))),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+    const result = await running;
+    assert.strictEqual(result.reason, 'client_gone');
+    assert.strictEqual(result.code, 'cancelled');
+    assert.ok(scenario.sessionAbortParams.runId);
+    assert.strictEqual(scenario.sessionAbortParams.key, scenario.agentParams.sessionKey);
+  });
+
+  await check('zero-tool clarification returns a visible ATLAS-style result', async () => {
+    const scenario = {
+      terminal: {
+        status: 'ok',
+        terminalReply: {
+          disposition: 'visible',
+          text: 'Clarify the intended outcome, scope, and constraints before selecting any tool.',
+        },
+      },
+      afterMessages: [],
+    };
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{
+        role: 'user',
+        content: 'Explain how an ambiguous request should be clarified before choosing a tool. Do not execute tools.',
+      }],
+      sessionId: 'no-tool-clarification',
+      agentId: 'atlas',
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-no-tool-'))),
+    });
+    assert.strictEqual(result.ok, true);
+    assert.match(result.text, /Clarify the intended outcome/);
+    assert.strictEqual(scenario.clients[0].calls.some((call) =>
+      !['chat.history', 'agent', 'agent.wait'].includes(call.method)), false);
+  });
+
+  await check('public-web ENVOY-style research exposes only public tool progress', async () => {
+    const lifecycle = [];
+    const scenario = {
+      agentEvents: [
+        { stream: 'tool', data: { phase: 'start', toolName: 'public.web' } },
+        { stream: 'tool', data: { phase: 'result', toolName: 'public.web', status: 'completed' } },
+      ],
+      terminal: {
+        status: 'ok',
+        terminalReply: {
+          disposition: 'visible',
+          text: 'Public MCP protocol evidence collected.',
+        },
+      },
+      afterMessages: [],
+    };
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{
+        role: 'user',
+        content: 'Research the current MCP protocol version on the public web only.',
+      }],
+      sessionId: 'public-web-research',
+      agentId: 'envoy',
+      allowedTools: ['searxng__search', 'public.web'],
+      forbiddenTools: ['knowledge_search', 'knowledge_get_document', 'message.send'],
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-public-web-'))),
+      onLifecycleEvent(event) { lifecycle.push(event); },
+    });
+    assert.strictEqual(result.ok, true);
+    assert.deepStrictEqual(
+      lifecycle.filter((event) => event.tool).map((event) => event.tool),
+      ['public.web', 'public.web'],
+    );
+    assert.doesNotMatch(JSON.stringify(lifecycle), /knowledge_search|message\.send/);
+  });
+
+  await check('bounded operations abort an observed out-of-policy tool before synthesis', async () => {
+    const scenario = {
+      agentEvents: [
+        { stream: 'tool', data: { phase: 'start', toolName: 'knowledge_search' } },
+      ],
+      waitPromise: new Promise(() => {}),
+    };
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Use public evidence only.' }],
+      sessionId: 'public-web-policy-block',
+      agentId: 'envoy',
+      allowedTools: ['searxng__search', 'public.web'],
+      forbiddenTools: ['knowledge_search', 'knowledge_get_document', 'message.send'],
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-policy-block-'))),
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.code, 'tool_policy_violation');
+    assert.strictEqual(result.stage, 'tool');
+    assert.ok(scenario.sessionAbortParams.runId);
+    assert.strictEqual(scenario.sessionAbortParams.key, scenario.agentParams.sessionKey);
   });
 
   await check('Talk streams chat deltas without agent.wait or history polling', async () => {

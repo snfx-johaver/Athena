@@ -377,6 +377,143 @@ function memoryRepository() {
     assert.strictEqual(task.error_code, 'transport_not_verified');
   });
 
+  await check('runtime phase failures persist visible structured diagnostics', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          await context.onLifecycleEvent({
+            type: 'runtime.progress',
+            stage: 'model',
+            progress: 30,
+            safeSummary: 'Model run accepted',
+          });
+          return {
+            ok: false,
+            reason: 'gateway_error',
+            code: 'gateway_error',
+            stage: 'model',
+            summary: 'OpenClaw reported a gateway error before producing a result.',
+            timings: { connectMs: 10, historyMs: 5, dispatchMs: 2, agentRunMs: 1 },
+          };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Explain how to clarify an ambiguous request. Do not execute tools.',
+      runtimeId: 'openclaw',
+      agentId: 'atlas',
+    }, 'owner@example.com');
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'failed');
+    assert.strictEqual(task.error_code, 'gateway_error');
+    assert.match(task.result_summary, /gateway error before producing a result/i);
+    assert.deepStrictEqual(
+      repository.events.filter((event) => event.event_type === 'task.progress')
+        .map((event) => event.metadata.stage),
+      ['model'],
+    );
+    assert.strictEqual(
+      repository.events.filter((event) => event.event_type === 'task.failed').length,
+      1,
+    );
+  });
+
+  await check('exact KEEPER hygiene tasks infer the bounded no-mutation operation', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(task) {
+          assert.strictEqual(
+            task.repository_context.execution.operation,
+            'memory.hygiene_status',
+          );
+          assert.strictEqual(task.repository_context.execution.approvalMode, 'observe');
+          return {
+            ok: true,
+            text: 'Memory hygiene status: 4 ok, 0 warning, 0 unavailable. No mutations were performed.',
+            receipt: {
+              valid: true,
+              status: 'completed',
+              operation: 'memory.hygiene_status',
+              summary: 'Memory hygiene status: 4 ok, 0 warning, 0 unavailable. No mutations were performed.',
+              evidence: [
+                { check: 'schema', status: 'ok', count: 0 },
+                { check: 'duplicates', status: 'ok', count: 0 },
+                { check: 'provenance', status: 'ok', count: 0 },
+                { check: 'stale_proposals', status: 'ok', count: 0 },
+              ],
+              changes: [],
+              validation: ['aggregate-query-completed'],
+              handoffs: [],
+              errors: [],
+            },
+          };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Inspect memory hygiene status read-only and propose no mutations.',
+      runtimeId: 'openclaw',
+      agentId: 'keeper',
+    }, 'owner@example.com');
+    assert.strictEqual(
+      created.task.repository_context.execution.operation,
+      'memory.hygiene_status',
+    );
+    await service.executeTask(created.task.id);
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'completed');
+    assert.strictEqual(repository.artifacts[0].metadata.executionReceipt.changes.length, 0);
+  });
+
+  await check('active cancellation produces one terminal state after downstream abort', async () => {
+    const repository = memoryRepository();
+    let downstreamAborted = false;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          return new Promise((resolve) => {
+            context.signal.addEventListener('abort', () => {
+              downstreamAborted = true;
+              resolve({
+                ok: false,
+                reason: 'client_gone',
+                code: 'cancelled',
+                stage: 'model',
+                summary: 'Task cancellation reached OpenClaw.',
+              });
+            }, { once: true });
+          });
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Cancel this active task',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const executing = service.executeTask(created.task.id);
+    await new Promise((resolve) => setImmediate(resolve));
+    await service.cancelTask(created.task.id, 'owner@example.com');
+    await executing;
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(downstreamAborted, true);
+    assert.strictEqual(task.status, 'cancelled');
+    assert.strictEqual(task.cancellation_state, 'confirmed');
+    assert.strictEqual(repository.events.filter((event) =>
+      ['task.completed', 'task.failed', 'task.cancelled'].includes(event.event_type)).length, 1);
+  });
+
   await check('success-shaped empty runtime output is persisted as failure', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({
