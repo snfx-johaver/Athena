@@ -2224,6 +2224,7 @@
       if (!csrf) throw new Error('Your session could not authorize this action.');
       const payload = {
         board_slug: board.slug,
+        board_checksum: board.checksum,
         item_id: item.id,
         action_type: actionType,
         idempotency_key: (window.crypto && window.crypto.randomUUID)
