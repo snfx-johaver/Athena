@@ -1,0 +1,132 @@
+'use strict';
+
+const assert = require('assert');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+async function main() {
+  const moduleUrl = pathToFileURL(path.join(
+    __dirname, '..', 'integrations', 'scout', 'snfx-board-action-consumer.mjs'
+  ));
+  const { createScoutBoardActionConsumer, testing } = await import(moduleUrl.href);
+
+  const action = {
+    id: '12345678-1234-4234-9234-123456789abc',
+    board_slug: 'atlas-linkedin-draft-queue',
+    item_id: 'candidate-1',
+    item_label: 'Develop candidate 1',
+    agent_key: 'atlas',
+    action_type: 'send',
+    capability: 'linkedin.scheduler.draft',
+    authorization_mode: 'prepare',
+    action_payload: {
+      target: {
+        type: 'snfx-linkedin-scheduler',
+        mode: 'draft',
+        operation: 'linkedin.draft',
+      },
+      payload: { source_path: 'queue.md', section_key: 'candidate-1' },
+      user_comment: 'Keep it concise.',
+    },
+  };
+  assert.deepStrictEqual(testing.linkedinDraftInput(action), {
+    sourcePath: 'queue.md',
+    sectionKey: 'candidate-1',
+    comment: 'Keep it concise.',
+  });
+  assert.strictEqual(testing.linkedinDraftInput({
+    ...action, agent_key: 'sentinel',
+  }), null, 'SENTINEL must not inherit ATLAS publishing authority');
+  assert.strictEqual(testing.linkedinDraftInput({
+    ...action,
+    action_payload: {
+      ...action.action_payload,
+      payload: { source_path: '../queue.md', section_key: 'candidate-1' },
+    },
+  }), null);
+
+  const originalFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url: String(url), body });
+    if (String(url).endsWith('/claim')) {
+      return { status: 200, ok: true, text: async () => JSON.stringify({ action }) };
+    }
+    assert.strictEqual(body.status, 'completed');
+    assert.strictEqual(body.receipt.operation, 'linkedin.draft');
+    assert.strictEqual(body.receipt.final_preview, 'Final bounded preview');
+    return {
+      status: 200,
+      ok: true,
+      text: async () => JSON.stringify({
+        action: {
+          ...action,
+          status: 'completed',
+          receipt: { ...body.receipt, scheduler_post_id: 'post-1' },
+        },
+      }),
+    };
+  };
+  try {
+    const consumer = createScoutBoardActionConsumer({
+      endpoint: 'https://example.test/api/frost/actions',
+      token: 'x'.repeat(32),
+      developLinkedinDraft: async input => {
+        assert.deepStrictEqual(input, {
+          sourcePath: 'queue.md',
+          sectionKey: 'candidate-1',
+          comment: 'Keep it concise.',
+        });
+        return {
+          status: 'completed',
+          summary: 'Created one scheduler draft.',
+          finalPreview: 'Final bounded preview',
+          title: 'Candidate 1',
+          evidence: [{ source: 'queue.md#candidate-1' }],
+          changes: ['scheduler draft created'],
+          validation: ['final preview read back'],
+        };
+      },
+    });
+    const result = await consumer.tick();
+    assert.strictEqual(result.action.receipt.scheduler_post_id, 'post-1');
+    assert.strictEqual(calls.length, 2);
+
+    calls.length = 0;
+    global.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url: String(url), body });
+      if (String(url).endsWith('/claim')) {
+        return {
+          status: 200,
+          ok: true,
+          text: async () => JSON.stringify({
+            action: {
+              ...action,
+              action_type: 'dismiss',
+              authorization_mode: 'feedback',
+              action_payload: { feedback: {} },
+            },
+          }),
+        };
+      }
+      assert.strictEqual(body.status, 'completed');
+      assert.strictEqual(body.receipt.operation, 'board.dismiss');
+      assert.strictEqual(body.receipt.final_preview, '');
+      return { status: 200, ok: true, text: async () => JSON.stringify({ action: body }) };
+    };
+    const feedback = await consumer.tick();
+    assert.strictEqual(feedback.action.receipt.operation, 'board.dismiss');
+    assert.strictEqual(calls.length, 2);
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  console.log('Scout board action consumer: 10 checks passed');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

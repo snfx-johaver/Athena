@@ -321,7 +321,7 @@ CREATE TABLE IF NOT EXISTS frost_board_actions (
   runtime            VARCHAR(20) NOT NULL CHECK (runtime IN ('scout', 'openclaw')),
   agent_key          VARCHAR(40) NOT NULL DEFAULT '',
   action_type        VARCHAR(20) NOT NULL
-                     CHECK (action_type IN ('done', 'dismiss', 'snooze', 'send', 'do_now')),
+                     CHECK (action_type IN ('done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now')),
   capability         VARCHAR(80) NOT NULL,
   action_payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
   authorization_mode VARCHAR(20) NOT NULL
@@ -349,6 +349,10 @@ CREATE INDEX IF NOT EXISTS idx_frost_board_actions_owner
   ON frost_board_actions(requested_by, requested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
   ON frost_board_actions(runtime, status, not_before, requested_at);
+
+ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_action_type_check;
+ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_action_type_check
+  CHECK (action_type IN ('done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now'));
 
 -- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
 -- and tool availability are metadata; neither is encoded in the agent name.

@@ -1287,6 +1287,7 @@ const frostMarkdown = require('./lib/frostMarkdown');
 const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
 const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
+const frostExecutiveMetadata = require('./lib/frostExecutiveMetadata');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -1462,6 +1463,19 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     if (actionItems.error) return { error: actionItems.error };
     if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
       metadata = { ...metadata, action_items: actionItems.items };
+    }
+    const executive = frostExecutiveMetadata.normaliseExecutiveMetadata(metadata.executive);
+    if (executive.error) return { error: executive.error };
+    if (Object.prototype.hasOwnProperty.call(metadata, 'executive')) {
+      metadata = { ...metadata, executive: executive.executive };
+    }
+    if (executive.executive) {
+      const actionIds = new Set(actionItems.items.map(item => item.id));
+      const missingBinding = executive.executive.items.find(item =>
+        item.action_id && !actionIds.has(item.action_id));
+      if (missingBinding) {
+        return { error: `Executive item ${missingBinding.id} references an unknown action item` };
+      }
     }
     // Cap the stored form, including canonical producer metadata, so the
     // normaliser cannot expand an already-maximal payload beyond the limit.

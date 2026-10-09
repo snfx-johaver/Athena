@@ -1081,6 +1081,7 @@ snfx-online/
         FORGE.md              Bounded repository implementation contract
         GRID.md               Bounded infrastructure-as-code contract
       snfx-board-publisher/
+        BOARD-CONTRACT.md     Structured executive metadata, action bindings and legacy Markdown compatibility
         index.mjs             OpenClaw agent_end hook and authenticated board publisher
         action-consumer.mjs   Leased action claims, exact agent dispatch and durable receipt replay
         payload.mjs           Stable bounded *-life Command Centre payload builder
@@ -1090,6 +1091,7 @@ snfx-online/
         openclaw.plugin.json  Plugin identity, activation and configuration schema
         package.json          OpenClaw extension package entry
     scout/
+      snfx-board-action-consumer.mjs Strict LinkedIn draft and durable feedback action consumer
       snfx-knowledge-publisher.mjs One-shot Work/Shared selective knowledge publisher
       knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
@@ -1142,6 +1144,7 @@ snfx-online/
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
+    frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
@@ -1943,6 +1946,9 @@ snfx-online/
     frost-board-actions.js    Owner-scoped Scout/OpenClaw queue, exact Do it now
                              authorization, stale-board refusal, receipt attribution,
                              LinkedIn scheduler drafts and separate UI decisions
+    frost-executive-boards.js Structured executive schema, safe links, action lifecycle,
+                             narration isolation, responsive layout and planted controls
+    scout-board-action-consumer.js Scout LinkedIn draft and feedback claim/ack regression
     frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production
                              prompt regressions stay deterministic across 58 scenarios
     public-surface-guard.js   Every anonymous /api response is scrubbed of private

@@ -137,6 +137,13 @@ openclaw config set \
 The hook treats an HTTP error, malformed response, or an upsert count other
 than exactly one as a publish failure and writes an OpenClaw error log.
 
+New producers should follow
+`snfx-board-publisher/BOARD-CONTRACT.md`. The Executive and Actions tabs read
+validated `metadata.executive` and `metadata.action_items`; `body_md` is the
+complete audit source shown only in Markdown and History. Stable action IDs are
+required so completed, dismissed, snoozed, and reopened items reconcile across
+later board refreshes.
+
 The same plugin registers the read-only `knowledge_search` and
 `knowledge_get_document` tools. Its startup service publishes only documents
 named by the manifest. Markdown entries must name exact headings; complete
@@ -162,8 +169,11 @@ for failed runs.
 The same plugin registers a bounded startup service for OpenClaw-owned board
 actions. It claims one action at a time, accepts only configured agent IDs and
 capabilities, verifies the agent owns the requested exact operation in
-`agent-execution-contracts.json`, and calls the selected private OpenClaw agent
-with the exact frozen action.
+`agent-execution-contracts.json`, validates that operation's strict target and
+payload schema, and calls the selected private OpenClaw agent with the exact
+frozen action. Unsupported operations are acknowledged as blocked with an
+explicit receipt; the consumer never turns board text into an arbitrary agent
+prompt or tool request.
 `Do it now` is executed only when the server supplied `authorization_mode:
 execute`; changed scope is blocked rather than inferred. Done, Dismiss, and
 Snooze are separate feedback events.
@@ -174,6 +184,14 @@ Before acknowledging SNFX, every terminal result is appended to a private
 fails after execution and the lease is reclaimed, the plugin replays the saved
 receipt instead of executing the action twice. The action token is distinct
 from the board-ingest token and from Scout's action token.
+
+Scout's tracked `integrations/scout/snfx-board-action-consumer.mjs` closes the
+previous LinkedIn Draft Queue gap: the repository had a Scout action token and
+queue routes but no Scout consumer. The adapter accepts only ATLAS
+`linkedin.scheduler.draft` prepare actions with the exact source-path and
+section-key schema. A successful receipt must include a final preview; SNFX
+then creates one unscheduled LinkedIn scheduler draft atomically. It never
+publishes or schedules the post.
 
 Install `skills/execution-contract/SKILL.md` as a shared skill and add
 `execution-contract` to every private agent without removing its existing

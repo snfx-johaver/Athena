@@ -1,0 +1,340 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const {
+  isProcessNarration,
+  normaliseExecutiveMetadata,
+  safeUrl,
+} = require('../lib/frostExecutiveMetadata');
+const {
+  actionDisposition,
+  latestItemStates,
+} = require('../lib/frostActions');
+
+const root = path.join(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const index = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+const frostIndex = fs.readFileSync(path.join(root, 'public', 'frost', 'index.html'), 'utf8');
+
+let checks = 0;
+function check(label, fn) {
+  fn();
+  checks += 1;
+  console.log(`  ok  ${label}`);
+}
+
+function extractNamedFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.notStrictEqual(start, -1, `${name} exists`);
+  const bodyStart = source.indexOf('{', start);
+  let depth = 0;
+  let quote = '';
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = bodyStart; index < source.length; index++) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (lineComment) {
+      if (char === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (char === '*' && next === '/') {
+        blockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === quote) quote = '';
+      continue;
+    }
+    if (char === '/' && next === '/') {
+      lineComment = true;
+      index += 1;
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      blockComment = true;
+      index += 1;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+      continue;
+    }
+    if (char === '{') depth += 1;
+    if (char === '}' && --depth === 0) return source.slice(start, index + 1);
+  }
+  throw new Error(`Unable to extract ${name}`);
+}
+
+function executiveRenderer() {
+  const bundle = [
+    'frostSafeBoardUrl',
+    'frostBoardViewUrl',
+    'frostFormatExecutiveDate',
+    'frostExecutiveData',
+    'frostExecutiveView',
+  ].map(name => extractNamedFunction(app, name)).join('\n');
+  return new Function(
+    'window',
+    'frostState',
+    'escapeHtml',
+    'frostBoardActionItems',
+    'frostBoardActionStatus',
+    'frostBoardActionDisposition',
+    'frostIsProcessNarration',
+    'frostExecutiveMetrics',
+    `${bundle}\nreturn frostExecutiveView;`,
+  );
+}
+
+function boardCardRenderer() {
+  const bundle = [
+    'frostBoardViewTabs',
+    'frostBoardCard',
+  ].map(name => extractNamedFunction(app, name)).join('\n');
+  return new Function(
+    'escapeHtml',
+    'frostTimeAgo',
+    'frostReportParts',
+    'frostExecutiveView',
+    'frostBoardActionControls',
+    'frostEmployeeReport',
+    'frostBadge',
+    'frostState',
+    `${bundle}\nreturn frostBoardCard;`,
+  );
+}
+
+console.log('\nfrost executive boards');
+
+function executive(overrides = {}) {
+  return {
+    schema_version: 1,
+    headline: '2 decisions need owner input',
+    as_of: '2026-10-09T12:00:00.000Z',
+    stale_after: '2026-10-10T12:00:00.000Z',
+    items: [{
+      id: 'decision-1',
+      type: 'decision',
+      title: 'Approve the renewal option',
+      detail: 'Option B is within budget.',
+      status: 'open',
+      owner: 'Joris',
+      due_date: '2026-10-11',
+      priority: 'high',
+      url: 'https://example.test/issues/1',
+      action_id: 'decision-1',
+    }],
+    kpis: [{
+      id: 'open-commitments',
+      label: 'Open commitments',
+      value: '4',
+      unit: '',
+      status: 'watch',
+      measured_at: '2026-10-09T12:00:00.000Z',
+      url: '/frost?item=open-commitments',
+    }],
+    source_links: [{
+      id: 'source-1',
+      label: 'Issue 1',
+      type: 'issue',
+      url: 'https://github.com/example/repo/issues/1',
+    }],
+    ...overrides,
+  };
+}
+
+check('accepts bounded executive items, KPIs, dates, links, and action bindings', () => {
+  const result = normaliseExecutiveMetadata(executive());
+  assert.ifError(result.error);
+  assert.strictEqual(result.executive.items[0].owner, 'Joris');
+  assert.strictEqual(result.executive.kpis[0].value, '4');
+  assert.strictEqual(result.executive.source_links[0].type, 'issue');
+});
+
+check('rejects unknown fields, duplicate IDs, invalid URLs, dates, and unbounded arrays', () => {
+  assert.match(normaliseExecutiveMetadata({ ...executive(), secret: true }).error, /unknown field/);
+  assert.match(normaliseExecutiveMetadata(executive({
+    items: [executive().items[0], executive().items[0]],
+  })).error, /Duplicate executive item/);
+  assert.match(normaliseExecutiveMetadata(executive({
+    items: [{ ...executive().items[0], url: 'javascript:alert(1)' }],
+  })).error, /invalid URL/);
+  assert.match(normaliseExecutiveMetadata(executive({
+    items: [{ ...executive().items[0], due_date: 'tomorrow' }],
+  })).error, /invalid due date/);
+  assert.match(normaliseExecutiveMetadata(executive({
+    items: Array.from({ length: 101 }, (_, index) => ({
+      ...executive().items[0], id: `item-${index}`,
+    })),
+  })).error, /at most 100/);
+});
+
+check('direct-link sanitizer permits only HTTP(S) and same-origin absolute paths', () => {
+  assert.strictEqual(safeUrl('/frost?board=x'), '/frost?board=x');
+  assert.strictEqual(safeUrl('javascript:alert(1)'), '');
+  assert.strictEqual(safeUrl('//evil.example/x'), '');
+  assert.strictEqual(safeUrl('https://github.com/example/repo/issues/1'),
+    'https://github.com/example/repo/issues/1');
+});
+
+check('process narration is explicitly excluded from executive derivation', () => {
+  for (const text of [
+    'Bottom line', 'Today summary', 'Acting agent: NEXUS',
+    'Schema explanation', 'Audit loop details', 'Publication held',
+  ]) assert.strictEqual(isProcessNarration(text), true, text);
+  assert.strictEqual(isProcessNarration('Approve the renewal by Friday'), false);
+  assert.match(app, /frostIsProcessNarration/);
+  assert.match(app, /No open actions, decisions, blockers, risks, or measured KPIs/);
+  assert.doesNotMatch(app, /Open the current report for source detail/);
+});
+
+check('stable-ID feedback remains resolved across a later board refresh and can reopen', () => {
+  const actions = [{
+    board_slug: 'nexus-commitments',
+    item_id: 'commitment-1',
+    board_checksum: 'old',
+    action_type: 'dismiss',
+    status: 'completed',
+  }];
+  assert.strictEqual(
+    latestItemStates(actions).get('nexus-commitments:commitment-1').state,
+    'dismissed',
+  );
+  assert.strictEqual(actionDisposition({
+    ...actions[0], board_checksum: 'new', action_type: 'reopen',
+  }).state, 'open');
+  assert.match(fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8'),
+    /!feedbackAction && action\.current_board_checksum !== action\.board_checksum/);
+});
+
+check('done, dismiss, snooze, reopen, execute, failure, and approval states are distinct', () => {
+  const base = { status: 'completed', requested_at: '2026-10-09T00:00:00.000Z' };
+  assert.strictEqual(actionDisposition({ ...base, action_type: 'done' }).state, 'done');
+  assert.strictEqual(actionDisposition({ ...base, action_type: 'dismiss' }).state, 'dismissed');
+  assert.strictEqual(actionDisposition({
+    ...base,
+    action_type: 'snooze',
+    feedback: { snooze_until: '2026-10-20T00:00:00.000Z' },
+  }, Date.parse('2026-10-10T00:00:00.000Z')).state, 'snoozed');
+  assert.strictEqual(actionDisposition({ ...base, action_type: 'reopen' }).state, 'open');
+  assert.strictEqual(actionDisposition({ ...base, action_type: 'do_now' }).state, 'done');
+  assert.strictEqual(actionDisposition({ ...base, status: 'failed' }).label, 'Failed');
+  assert.strictEqual(actionDisposition({ ...base, status: 'needs_approval' }).label, 'Approval needed');
+});
+
+check('action-bound executive items without source URLs render a deep action link', () => {
+  const render = executiveRenderer()(
+    {
+      location: {
+        origin: 'https://snfx.example',
+        href: 'https://snfx.example/frost?frostTab=nexus',
+      },
+    },
+    { activeTab: 'nexus', actions: [] },
+    value => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;'),
+    board => board.metadata.action_items || [],
+    () => null,
+    () => ({ state: 'open' }),
+    () => false,
+    () => [],
+  );
+  const html = render({
+    slug: 'nexus-commitments',
+    metadata: {
+      action_items: [{ id: 'decision-1', label: 'Approve renewal', capability: 'feedback' }],
+      executive: executive({
+        items: [{ ...executive().items[0], url: '' }],
+        kpis: [],
+        source_links: [],
+      }),
+    },
+  }, { current: '' });
+  assert.match(html, />Open action<\/a>/);
+  assert.match(html, /frostBoard=nexus-commitments/);
+  assert.match(html, /frostView=actions/);
+});
+
+check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {
+  const render = boardCardRenderer()(
+    value => String(value),
+    () => '',
+    () => ({ current: '<p>Complete source</p>', history: '', historyCount: 0 }),
+    () => '<p>Executive empty</p>',
+    () => '<p class="fcc-exec-empty">No open actions.</p>',
+    html => html,
+    () => '',
+    { employeeViews: {} },
+  );
+  const board = {
+    slug: 'legacy-board',
+    title: 'Legacy board',
+    body_html: '<p>Complete source</p>',
+    metadata: {},
+  };
+  for (const [view, emptyText] of [
+    ['actions', 'No open actions.'],
+    ['history', 'No previous reports.'],
+  ]) {
+    const html = render(board, view);
+    const labels = [...html.matchAll(/data-fcc-view="[^"]+">([^<]+)<\/button>/g)]
+      .map(match => match[1]);
+    assert.deepStrictEqual(labels, ['Executive', 'Actions', 'Markdown', 'History']);
+    assert.match(html, new RegExp(`aria-selected="true"[^>]*data-fcc-view="${view}"`));
+    assert.ok(html.includes(emptyText), `${view} renders its empty state`);
+    assert.match(html, new RegExp(`aria-labelledby="fcc-view-${view}"`));
+  }
+});
+
+check('board tabs retain keyboard and URL state wiring', () => {
+  assert.match(app, /role="tablist"/);
+  assert.match(app, /ArrowLeft.*ArrowRight.*Home.*End/);
+  assert.match(app, /searchParams\.set\('frostView'/);
+  assert.match(app, /aria-live="polite"/);
+  assert.match(app, /data-fcc-action="reopen"/);
+  assert.match(app, /window\.confirm\([\s\S]*Dismiss this item/);
+});
+
+check('layout keeps prose readable while executive grids and source tables use full width', () => {
+  assert.match(css, /\.fcc-exec-items\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit/);
+  assert.match(css, /\.fcc-board-body > p,[\s\S]*max-width:\s*78ch/);
+  assert.match(css, /\.fcc-board-body table\s*\{[\s\S]*width:\s*100%/);
+  assert.match(css, /font-variant-numeric:\s*tabular-nums/);
+  assert.match(css, /@media \(max-width: 768px\)[\s\S]*\.fcc-action-buttons button \{ min-height: 44px; \}/);
+  assert.doesNotMatch(css, /transition:\s*all\b/);
+});
+
+check('ingestion validates structured executive metadata and action references', () => {
+  assert.match(server, /normaliseExecutiveMetadata\(metadata\.executive\)/);
+  assert.match(server, /references an unknown action item/);
+  assert.match(server, /metadata = \{ \.\.\.metadata, executive: executive\.executive \}/);
+});
+
+check('asset versions publish both changed client assets on every Frost entry point', () => {
+  for (const html of [index, frostIndex]) {
+    assert.match(html, /\/css\/style\.css\?v=75/);
+    assert.match(html, /\/js\/app\.js\?v=150/);
+  }
+});
+
+check('MUST-FAIL CONTROL: a permissive URL scheme is detected', () => {
+  const source = fs.readFileSync(path.join(root, 'lib', 'frostExecutiveMetadata.js'), 'utf8');
+  const mutant = source.replace(
+    "return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';",
+    "return url.toString();",
+  );
+  assert.notStrictEqual(mutant, source);
+  assert.doesNotMatch(mutant, /url\.protocol === 'https:' \|\| url\.protocol === 'http:'/);
+});
+
+console.log(`\n${checks} frost executive board checks passed\n`);

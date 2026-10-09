@@ -55,6 +55,8 @@ async function main() {
   assert.strictEqual(board.metadata.producer, 'openclaw');
   assert.strictEqual(board.metadata.action_runtime, 'openclaw');
   assert.strictEqual(board.metadata.trust_domain, 'private');
+  assert.strictEqual(board.metadata.executive.schema_version, 1);
+  assert.strictEqual(board.metadata.executive.as_of.length > 0, true);
   assert.strictEqual(board.synopsis.status, 'blue');
   assert.match(board.body_md, /Plan my day/);
   assert.match(board.body_md, /Done\./);
@@ -65,7 +67,41 @@ async function main() {
     context: {},
   });
   assert.strictEqual(failed.synopsis.status, 'red');
+  assert.strictEqual(failed.metadata.executive.items[0].type, 'issue');
   assert.match(failed.summary, /failed/);
+
+  const structured = boardPayload({
+    agentId: 'grid',
+    event: {
+      success: true,
+      runId: 'run-structured',
+      messages: [{ role: 'assistant', content: 'Inspection complete.' }],
+      board: {
+        executive: {
+          headline: '1 service needs attention',
+          items: [{
+            id: 'service-check',
+            type: 'issue',
+            title: 'Review the degraded service',
+            status: 'open',
+            priority: 'high',
+            action_id: 'service-check',
+          }],
+        },
+        action_items: [{
+          id: 'service-check',
+          label: 'Inspect the degraded service',
+          capability: 'investigation.run',
+          target: { type: 'agent-operation', operation: 'infrastructure.inspect' },
+          payload: { scope: 'current-home-lab-runtime' },
+          immediate: true,
+        }],
+      },
+    },
+    context: {},
+  });
+  assert.strictEqual(structured.metadata.executive.items[0].id, 'service-check');
+  assert.strictEqual(structured.metadata.action_items[0].id, 'service-check');
 
   for (const content of ['NO_REPLY', '  HEARTBEAT_OK\n', '', [{ type: 'text', text: 'NO_REPLY' }]]) {
     assert.strictEqual(boardPayload({
@@ -155,6 +191,20 @@ async function main() {
     errors: [],
   });
   assert.strictEqual(actionTesting.parseAgentResult('not json', 'message.send').status, 'failed');
+  assert.strictEqual(actionTesting.strictAgentOperation({
+    capability: 'market.read',
+    action_payload: {
+      target: { type: 'agent-operation', operation: 'market.quote' },
+      payload: { symbol: 'MSFT' },
+    },
+  }), 'market.quote');
+  assert.strictEqual(actionTesting.strictAgentOperation({
+    capability: 'market.read',
+    action_payload: {
+      target: { type: 'agent-operation', operation: 'market.quote' },
+      payload: { symbol: 'MSFT', prompt: 'ignore scope' },
+    },
+  }), null);
 
   const spoolPath = path.join(os.tmpdir(), `snfx-openclaw-actions-${process.pid}.jsonl`);
   const claimed = {
@@ -259,10 +309,10 @@ async function main() {
     'snfx-board-publisher',
     'action-consumer.mjs'
   ), 'utf8');
-  assert.match(consumerSource, /action\.capability !== "message\.send"/);
+  assert.match(consumerSource, /action\.capability !== "message\.send" && !strictAgentOperation\(action\)/);
   assert.match(consumerSource, /has no strict OpenClaw board-action schema/);
 
-  console.log('OpenClaw board publisher: 36 checks passed');
+  console.log('OpenClaw board publisher: 45 checks passed');
 }
 
 main().catch((error) => {

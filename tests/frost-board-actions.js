@@ -161,7 +161,7 @@ check('catalogue adds only bounded OpenClaw actions for measured board capabilit
   }), []);
 });
 
-check('catalogue actions fail closed until their operation has a strict schema', () => {
+check('catalogue read actions execute only through their strict operation schema', () => {
   const actionItem = catalogActionItems({
     slug: 'pulse-mandate',
     metadata: { action_runtime: 'openclaw' },
@@ -358,7 +358,9 @@ check('catalogue actions fail closed until their operation has a strict schema',
     assert.strictEqual(JSON.parse(onAfterRollback.text).replayed, true);
     assert.strictEqual(state.createCalls, 1);
   });
-  assert.match(prepared.error, /no strict board-action schema/);
+  assert.ifError(prepared.error);
+  assert.strictEqual(prepared.action.authorizationMode, 'execute');
+  assert.strictEqual(prepared.action.actionPayload.target.operation, 'wellbeing.inspect');
 });
 
 check('an action cannot substitute another operation that shares its broad capability', () => {
@@ -583,26 +585,73 @@ check('runtime acknowledgement requires an attributed receipt', () => {
 
 check('LinkedIn completion atomically creates only a scheduler draft', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /action\.capability === 'linkedin\.scheduler\.draft'/);
+  assert.match(storeSource,
+    /action\.action_type === 'send'[\s\S]*action\.capability === 'linkedin\.scheduler\.draft'/);
   assert.match(storeSource, /ARRAY\['linkedin'\]::text\[\],'draft',NULL/);
   assert.doesNotMatch(storeSource, /schedulePost|publish-now|ARRAY\['linkedin'\]::text\[\],'scheduled'/);
 });
 
 check('acknowledgement blocks when the published board checksum changed', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /current_board_checksum !== action\.board_checksum/);
+  assert.match(storeSource, /!feedbackAction && action\.current_board_checksum !== action\.board_checksum/);
   assert.match(storeSource, /Board changed after authorization; request a new action/);
 });
 
 check('lost acknowledgement responses replay the terminal receipt without a live lease', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked'\)/);
+  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked', 'needs_approval'\)/);
   assert.match(storeSource,
-    /if \(\['completed', 'failed', 'blocked'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
+    /if \(\['completed', 'failed', 'blocked', 'needs_approval'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
 });
 
-check('UI exposes five separate decisions and a per-item comment', () => {
-  for (const type of ['done', 'dismiss', 'snooze', 'send', 'do_now']) {
+check('persistent listing keeps an old stable disposition beyond 200 newer audit rows', async () => {
+  const resolved = {
+    id: 1,
+    board_slug: 'nexus-commitments',
+    board_checksum: 'a'.repeat(64),
+    item_id: 'commitment-stable',
+    item_label: 'Stable commitment',
+    runtime: 'scout',
+    agent_key: 'nexus',
+    action_type: 'dismiss',
+    capability: 'feedback',
+    action_payload: { feedback: { reason: 'No longer relevant' } },
+    authorization_mode: 'feedback',
+    requested_by: 'owner@example.com',
+    status: 'completed',
+    requested_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:01.000Z',
+  };
+  const newer = Array.from({ length: 201 }, (_, index) => ({
+    ...resolved,
+    id: index + 2,
+    item_id: `newer-${index}`,
+    action_type: 'done',
+    requested_at: new Date(Date.parse('2026-02-01T00:00:00.000Z') + index * 1000).toISOString(),
+  })).reverse();
+  let queryCount = 0;
+  const store = createFrostActionStore(() => ({
+    query: async () => ({ rows: queryCount++ === 0 ? newer.slice(0, 200) : [resolved, ...newer] }),
+  }));
+
+  const rows = await store.listForOwner('owner@example.com', { limit: 200 });
+  const publicRows = rows.map(actions.publicAction);
+  const state = actions.latestItemStates(publicRows)
+    .get('nexus-commitments:commitment-stable');
+
+  assert.strictEqual(queryCount, 2);
+  assert.ok(rows.some(row => row.id === resolved.id), 'old canonical row remains in the API result');
+  assert.strictEqual(state.state, 'dismissed');
+  assert.strictEqual(
+    publicRows.find(row => row.item_id === resolved.item_id).item_state.state,
+    'dismissed',
+  );
+  assert.strictEqual(rows.filter(row => row.id !== resolved.id).length, 201,
+    'bounded audit rows and latest-per-item rows remain distinct');
+});
+
+check('UI exposes lifecycle decisions, safe reopening, and a per-item comment', () => {
+  for (const type of ['done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now']) {
     assert.match(clientSource, new RegExp(`data-fcc-action="${type}"`));
   }
   assert.match(clientSource, /data-fcc-action-comment/);
