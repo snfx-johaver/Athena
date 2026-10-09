@@ -1204,7 +1204,7 @@ compose_container_id() {
     docker compose ps ${service}
     docker compose logs --tail 100 ${service}"
   fi
-  ids="$(printf '%s\n' "$ids" | sed '/^[[:space:]]*$/d')"
+  ids="$(printf '%s\n' "$ids" | tr -d '\r' | sed '/^[[:space:]]*$/d')"
   if [ -z "$ids" ]; then
     count=0
   else

@@ -235,7 +235,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 111;
+const BASH_BLOCK_CHECKS = 112;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -499,6 +499,11 @@ if (bash.status === 0) {
       generatedName.status === 0
         && generatedName.out.includes('ID=2edecb8f6279_snfx-unraid-metrics'),
       `status=${generatedName.status}, output=${JSON.stringify(generatedName.out)}`);
+
+    const crlfName = resolveSidecar('generated-unraid-metrics\r\n');
+    check('Compose discovery normalises a CRLF container ID',
+      crlfName.status === 0 && crlfName.out.includes('ID=generated-unraid-metrics\n'),
+      `status=${crlfName.status}, output=${JSON.stringify(crlfName.out)}`);
 
     const missing = resolveSidecar('');
     check('MUST-FAIL: a missing Compose worker aborts explicitly',
