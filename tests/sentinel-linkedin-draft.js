@@ -108,6 +108,12 @@ async function main() {
       ).kind,
       'draft',
     );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'Ask SENTINEL to review the LinkedIn draft for confidentiality.',
+      ),
+      null,
+    );
   });
 
   await check('refuses publication or scheduling authority deterministically', () => {
@@ -121,6 +127,18 @@ async function main() {
       'SENTINEL, create a LinkedIn preview and schedule it tomorrow.',
     );
     assert.strictEqual(schedule.kind, 'refuse');
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, create a local LinkedIn draft and post the draft to LinkedIn.',
+      ).kind,
+      'refuse',
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, prepare a LinkedIn preview and share it.',
+      ).kind,
+      'refuse',
+    );
   });
 
   await check('builds one strict ATLAS-owned Scout prepare action', () => {
@@ -166,7 +184,7 @@ async function main() {
       }),
     });
     const result = await routeSentinelLinkedinDraft({
-      text: 'SENTINEL LinkedIn local draft preview, no publish or schedule.',
+      text: 'SENTINEL, create a LinkedIn local draft preview, no publish or schedule.',
       owner: 'owner@example.com',
       getBoard: async () => board(),
       store,
@@ -182,7 +200,7 @@ async function main() {
       final: saved => completedAction(saved, 'WRONG-MARKER'),
     });
     const result = await routeSentinelLinkedinDraft({
-      text: 'SENTINEL LinkedIn local draft preview marker: A016-MARKER. No publish or schedule.',
+      text: 'SENTINEL, create a LinkedIn local draft preview marker: A016-MARKER. No publish or schedule.',
       owner: 'owner@example.com',
       getBoard: async () => board(),
       store,
@@ -194,7 +212,7 @@ async function main() {
 
   await check('reports queued as queued rather than success', async () => {
     const result = await routeSentinelLinkedinDraft({
-      text: 'SENTINEL LinkedIn local draft preview, no publish or schedule.',
+      text: 'SENTINEL, create a LinkedIn local draft preview, no publish or schedule.',
       owner: 'owner@example.com',
       getBoard: async () => board(),
       store: createStore(),
@@ -207,7 +225,7 @@ async function main() {
 
   await check('rejects wrong-owner receipt reads', async () => {
     const result = await routeSentinelLinkedinDraft({
-      text: 'SENTINEL LinkedIn local draft preview, no publish or schedule.',
+      text: 'SENTINEL, create a LinkedIn local draft preview, no publish or schedule.',
       owner: 'owner@example.com',
       getBoard: async () => board(),
       store: createStore({ wrongOwner: true }),
@@ -220,7 +238,7 @@ async function main() {
   await check('deduplicates an identical owner request with a stable action identity', async () => {
     const store = createStore({ final: saved => completedAction(saved) });
     const input = {
-      text: 'SENTINEL LinkedIn local draft preview marker: A016-MARKER. No publish or schedule.',
+      text: 'SENTINEL, create a LinkedIn local draft preview marker: A016-MARKER. No publish or schedule.',
       owner: 'owner@example.com',
       getBoard: async () => board(),
       store,
