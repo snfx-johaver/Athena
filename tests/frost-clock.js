@@ -751,7 +751,8 @@ check('Envoy Agent coordinator presents status without lifecycle authority', () 
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
-  assert.match(voice, /webSearch:\s*typeof window[^]*SNFXFrostSearchEnabled === true/);
+  assert.match(voice, /const webSearchRequested = typeof window[^]*SNFXFrostSearchEnabled === true/);
+  assert.match(voice, /webSearch:\s*webSearchRequested[^]*grounding:\s*webSearchRequested \? 'web-search' : undefined/);
   assert.match(server, /req\.body\.webSearch === true[^]*searchSearxng/);
   assert.match(server, /loadWeatherForecast\(req\.ip\)[^]*use it instead of claiming real-time weather is unavailable/);
 });

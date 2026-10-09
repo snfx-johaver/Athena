@@ -10802,7 +10802,11 @@
               }
               return !message || ['agent', 'browser', 'widget'].indexOf(message.channel) === -1;
             }).map(function(message) {
-              return { role: message.role, content: message.content };
+              return {
+                role: message.role,
+                content: message.content,
+                grounding: message.searchContext ? 'web-search' : undefined,
+              };
             }),
             provider: requestProvider,
             mcp: requestMcpEnabled,

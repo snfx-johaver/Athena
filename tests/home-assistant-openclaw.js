@@ -278,7 +278,7 @@ check('operational prompts isolate HEARTH and require exact verification', () =>
 check('server routes HA before board and site context are loaded', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const profileRoute = server.indexOf(
-    'if (homeAssistantOpenclawCutoverEnabled && hasHomeAssistantProfile(requestedProfiles))',
+    'if (mcpBoundary.privateMcpAllowed',
   );
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
