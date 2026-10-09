@@ -5,7 +5,7 @@ import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPres
 import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=7';
-import { VoiceController } from './VoiceController.js?v=69';
+import { VoiceController } from './VoiceController.js?v=70';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=12';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -1357,9 +1357,10 @@ async function setupVoice() {
       '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>' +
       '<path class="frost-cc-browser-launch-play" d="m10 12 5 3-5 3z" fill="currentColor" stroke="none"/></svg>';
     browserTaskLaunch.addEventListener('click', function() {
-      browserTasksBody.textContent = 'Launch requested';
-      browserTasksBody.dataset.state = 'requested';
-      window.dispatchEvent(new CustomEvent('frost:browser-task-launch'));
+      const detail = { error: 'Browser surface is unavailable' };
+      window.dispatchEvent(new CustomEvent('frost:browser-task-launch', { detail }));
+      browserTasksBody.textContent = detail.error || 'Browser ready — enter an address';
+      browserTasksBody.dataset.state = detail.error ? 'failed' : 'ready';
     });
     const browserTasksHeading = document.createElement('div');
     browserTasksHeading.className = 'frost-cc-browser-heading';
@@ -1675,7 +1676,7 @@ async function setupVoice() {
       const detail = event && event.detail || {};
       const status = detail.status || detail.state;
       const label = detail.label || detail.title || 'Browser task';
-      browserTasksBody.textContent = status ? `${label}: ${status}` : String(label);
+      browserTasksBody.textContent = detail.error || (status ? `${label}: ${status}` : String(label));
       browserTasksBody.dataset.state = status ? String(status) : 'reported';
     });
 

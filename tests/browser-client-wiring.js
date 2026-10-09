@@ -40,6 +40,11 @@ check('the browser-worker strangler flag is default-off and reversible OFF ON OF
   );
   assert.match(server, /browserWorkerCutoverEnabled:\s*isBrowserWorkerCutoverEnabled\(\)/);
   assert.match(server, /if \(!isBrowserWorkerCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
+  assert.match(
+    fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'),
+    /FROST_BROWSER_WORKER_CUTOVER_ENABLED=true/,
+    'the production Compose topology must explicitly enable its private browser worker',
+  );
 });
 
 check('browser intent is narrow and leaves ordinary questions and search alone', () => {
@@ -230,7 +235,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(browserWorkerCutoverEnabled && isExplicitBrowserTask\(text\)\) \{[\s\S]*?startBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(homeAssistantOpenclawCutoverEnabled[\s\S]*?isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(homeAssistantOpenclawCutoverEnabled[\s\S]*?isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
 });
 
@@ -243,23 +248,26 @@ check('rollback changes only future browser dispatch and never replays an active
     window: {},
     browserWorkerCutoverEnabled: false,
     startBrowserTask: (text) => { calls.push(['start', text]); return Promise.resolve(); },
+    unavailableBrowserTask: (text) => { calls.push(['unavailable', text]); return Promise.resolve(null); },
     continueBrowserTask: (text) => { calls.push(['follow-up', text]); return Promise.resolve(); },
     canContinueBrowserTask: () => false,
   };
   vm.runInNewContext(`${detect}\n${followUp}\n${bridge}`, context);
-  assert.strictEqual(context.window._frostTryBrowserTask('Open google.com'), null);
+  assert.ok(context.window._frostTryBrowserTask('Open google.com') instanceof Promise);
   context.browserWorkerCutoverEnabled = true;
   context.window._frostTryBrowserTask('Open google.com');
   context.browserWorkerCutoverEnabled = false;
   context.canContinueBrowserTask = () => true;
   context.window._frostTryBrowserTask('Click the first result');
   context.canContinueBrowserTask = () => false;
-  assert.strictEqual(context.window._frostTryBrowserTask('Open example.com'), null);
+  assert.ok(context.window._frostTryBrowserTask('Open example.com') instanceof Promise);
   context.browserWorkerCutoverEnabled = true;
   context.window._frostTryBrowserTask('Open example.com');
   assert.deepStrictEqual(calls, [
+    ['unavailable', 'Open google.com'],
     ['start', 'Open google.com'],
     ['follow-up', 'Click the first result'],
+    ['unavailable', 'Open example.com'],
     ['start', 'Open example.com'],
   ]);
   assert.throws(
@@ -273,7 +281,7 @@ check('rollback changes only future browser dispatch and never replays an active
   );
 });
 
-check('typed browser language stays on ordinary chat while the cutover is off', () => {
+check('typed browser language fails visibly instead of delegating while the cutover is off', () => {
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
@@ -298,12 +306,13 @@ check('typed browser language stays on ordinary chat while the cutover is off', 
     canContinueBrowserTask: () => false,
     isBrowserFollowUp: () => false,
     continueBrowserTask: () => calls.push('follow-up'),
+    unavailableBrowserTask: () => calls.push('unavailable'),
     doAgentTask: () => calls.push('agent'),
     startBrowserTask: () => calls.push('browser'),
     doSearchThenChat: () => calls.push('search'),
     doChat: () => calls.push('chat'),
   });
-  assert.deepStrictEqual(calls, ['chat']);
+  assert.deepStrictEqual(calls, ['unavailable']);
 });
 
 check('voice bridge shares browser and durable agent task routing with typed chat', () => {
@@ -482,11 +491,29 @@ check('live MCP tool metadata replaces the path suffix at the hub edge', () => {
 });
 
 check('floating console provides manual navigation, expansion and standard window controls', () => {
+  const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
+  const normalize = app.match(/function normalizeBrowserUrl\(value\) \{[\s\S]*?\n      \}/);
+  assert.ok(normalize, 'manual URL normalization must remain extractable');
+  const context = {};
+  vm.runInNewContext(`${normalize[0]}\nthis.normalize = normalizeBrowserUrl;`, context);
+  assert.strictEqual(context.normalize('microsoft.com'), 'https://microsoft.com');
+  assert.strictEqual(context.normalize('http://example.com'), 'http://example.com');
+  assert.throws(() => context.normalize('javascript:alert(1)'), /Only HTTP and HTTPS/);
   for (const action of ['pause', 'takeover', 'expand', 'minimize', 'stop', 'close']) {
     assert.match(app, new RegExp(`control\\('[^']+', '${action}'(?:,|\\))`), action);
   }
   assert.match(app, /name="browser-url"/);
   assert.match(app, /type: 'navigate', url: url/);
+  assert.match(app, /if \(!canContinueBrowserTask\(\)\) \{[\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
+  assert.match(app, /body:\s*JSON\.stringify\(\{[\s\S]*?initialUrl: taskOptions\.initialUrl/);
+  assert.match(server, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);
+  assert.match(worker, /if \(initialUrl\) await assertSafeUrl\(initialUrl\)/);
+  assert.match(worker, /if \(job\.initialUrl\) \{[\s\S]*?job\.page\.goto\(job\.initialUrl[\s\S]*?job\.takeover = true/);
+  assert.match(app, /status:\s*'failed',[\s\S]*?error:\s*error\.message/);
+  assert.match(app, /browser-task-launch', function\(event\)[\s\S]*?addressField\.focus\(\)/);
+  assert.match(frost, /Browser ready — enter an address/);
+  assert.match(frost, /detail\.error \|\|/);
+  assert.doesNotMatch(frost, /Launch requested/);
   assert.match(app, /browserTaskCommand\('takeover', \{ active: true \}\)\.then/);
   assert.match(app, /classList\.toggle\('is-expanded'\)/);
   assert.match(app, /dataset\.restorePosition = JSON\.stringify/);

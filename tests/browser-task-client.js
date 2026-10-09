@@ -30,11 +30,16 @@ function check(label, fn) {
   });
 
   await check('create sends the task only to the private worker with bearer authentication', async () => {
-    const result = await client.create('joris', 'Browse example.com');
+    const result = await client.create('joris', 'Browse example.com', {
+      initialUrl: 'https://example.com',
+    });
     assert.strictEqual(result.ok, true);
     assert.strictEqual(calls[0].url, 'http://browser-worker:3210/jobs');
     assert.strictEqual(calls[0].init.headers.Authorization, 'Bearer test-token');
-    assert.deepStrictEqual(JSON.parse(calls[0].init.body), { prompt: 'Browse example.com' });
+    assert.deepStrictEqual(JSON.parse(calls[0].init.body), {
+      prompt: 'Browse example.com',
+      initialUrl: 'https://example.com',
+    });
   });
 
   await check('task ownership is enforced before any worker request is made', async () => {

@@ -780,10 +780,11 @@ check('voice search and live weather use the same server-side evidence path', ()
 });
 check('explicit browser work wins over Agent routing instead of becoming an ordinary prompt', () => {
   const browser = app.indexOf(
-    '} else if (browserWorkerCutoverEnabled && isExplicitBrowserTask(text)) {',
+    '} else if (isExplicitBrowserTask(text)) {',
     app.indexOf('function sendMessage()'),
   );
   const agent = app.indexOf("doAgentTask(text, 'text');", browser);
   assert.ok(browser >= 0 && agent > browser);
+  assert.match(app.slice(browser, agent), /unavailableBrowserTask\(text, 'text'\)/);
 });
 console.log(`\n${checks} clock checks passed`);

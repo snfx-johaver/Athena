@@ -373,6 +373,13 @@ async function run(job) {
     job.page.on('download', (download) => download.cancel().catch(() => {}));
     job.status = 'running';
     addEvent(job, 'started', 'Isolated browser started');
+    if (job.initialUrl) {
+      await job.page.goto(job.initialUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      job.takeover = true;
+      job.status = 'paused';
+      await snapshot(job);
+      addEvent(job, 'manual-action', 'navigate');
+    }
 
     while (job.step < MAX_STEPS && Date.now() < deadline) {
       if (job.cancelled) throw new Error('Task stopped');
@@ -450,10 +457,13 @@ const server = http.createServer(async (req, res) => {
       const payload = await body(req);
       const prompt = String(payload.prompt || '').trim().slice(0, 8000);
       if (!prompt) return json(res, 400, { error: 'A browser task prompt is required' });
+      const initialUrl = String(payload.initialUrl || '').trim().slice(0, 2048);
+      if (initialUrl) await assertSafeUrl(initialUrl);
       const id = crypto.randomUUID();
       const job = {
         id,
         prompt,
+        initialUrl,
         title: String(payload.title || prompt).slice(0, 120),
         status: 'queued',
         step: 0,

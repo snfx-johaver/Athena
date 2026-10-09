@@ -9220,6 +9220,21 @@
         };
       }
 
+      function reportBrowserTaskState(detail) {
+        window.dispatchEvent(new CustomEvent('frost:browser-task', {
+          detail: detail || {},
+        }));
+      }
+
+      function normalizeBrowserUrl(value) {
+        var url = String(value || '').trim();
+        if (!url) throw new Error('Enter a web address');
+        if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:\/\//i.test(url)) {
+          throw new Error('Only HTTP and HTTPS addresses are allowed');
+        }
+        return /^https?:\/\//i.test(url) ? url : 'https://' + url;
+      }
+
       function canContinueBrowserTask() {
         return activeBrowserTask
           && ['queued', 'running', 'paused', 'awaiting_followup'].indexOf(activeBrowserTask.status) !== -1;
@@ -9537,9 +9552,18 @@
         address.addEventListener('submit', function(event) {
           event.preventDefault();
           var field = address.querySelector('input');
-          var url = String(field.value || '').trim();
-          if (!url || !activeBrowserTask) return;
-          if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+          var url;
+          try {
+            url = normalizeBrowserUrl(field.value);
+          } catch (error) {
+            browserTaskStatus.textContent = error.message;
+            reportBrowserTaskState({ label: 'Browser task', status: 'failed', error: error.message });
+            return;
+          }
+          if (!canContinueBrowserTask()) {
+            startBrowserTask('Browse to ' + url, 'manual', { initialUrl: url });
+            return;
+          }
           var navigate = function() {
             return browserTaskCommand('manual', { type: 'navigate', url: url });
           };
@@ -9619,13 +9643,11 @@
         var takeoverButton = browserTaskPanel.querySelector('[data-browser-action="takeover"]');
         if (takeoverButton) takeoverButton.textContent = task && task.takeover ? 'Return control' : 'Take over';
 
-        window.dispatchEvent(new CustomEvent('frost:browser-task', {
-          detail: {
-            id: task && task.id,
-            title: task && task.title,
-            status: task && task.status,
-          },
-        }));
+        reportBrowserTaskState({
+          id: task && task.id,
+          title: task && task.title,
+          status: task && task.status,
+        });
         if (lifecycleProjector) {
           lifecycleProjector.projectBrowserSnapshot(task, {
             requestId: activeBrowserRequestPathId,
@@ -9705,7 +9727,8 @@
           });
       }
 
-      function startBrowserTask(text, surface) {
+      function startBrowserTask(text, surface, options) {
+        var taskOptions = options || {};
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         activeBrowserRequestPathId = requestPath.id;
         ensureBrowserTaskPanel();
@@ -9722,7 +9745,10 @@
         return window.snfxCsrfFetch('/api/frost/browser/tasks', {
           method: 'POST',
           headers: browserTaskHeaders(),
-          body: JSON.stringify({ prompt: text }),
+          body: JSON.stringify({
+            prompt: text,
+            ...(taskOptions.initialUrl ? { initialUrl: taskOptions.initialUrl } : {}),
+          }),
         }).then(function(response) {
           return response.json().then(function(body) {
             if (!response.ok) throw new Error(body.error || 'Browser task could not start');
@@ -9738,12 +9764,32 @@
             chatHistory.push({ role: 'assistant', content: 'I have opened the isolated browser, Sir.' });
             browserTaskPoller.stop();
             browserTaskPoller.start();
+            return body;
           });
         }).catch(function(error) {
           updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser task could not start';
+          reportBrowserTaskState({
+            label: 'Browser task',
+            status: 'failed',
+            error: error.message || 'Browser task could not start',
+          });
           appendMessage('assistant', 'I could not start the browser task, Sir: ' + (error.message || 'unavailable'));
+          return null;
         });
+      }
+
+      function unavailableBrowserTask(text, surface) {
+        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        ensureBrowserTaskPanel();
+        browserTaskBody.hidden = false;
+        browserTaskPanel.classList.remove('is-minimized');
+        var error = 'Browser tasks are disabled';
+        browserTaskStatus.textContent = error;
+        updateRequestPath('failed', null, requestPath.id);
+        reportBrowserTaskState({ label: 'Browser task', status: 'failed', error: error });
+        appendMessage('assistant', 'I could not start the browser task, Sir: ' + error);
+        return Promise.resolve(null);
       }
 
       function continueBrowserTask(text, surface) {
@@ -9775,9 +9821,10 @@
 
       window._frostTryBrowserTask = function(text) {
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text, 'voice');
-        return browserWorkerCutoverEnabled && isExplicitBrowserTask(text)
+        if (!isExplicitBrowserTask(text)) return null;
+        return browserWorkerCutoverEnabled
           ? startBrowserTask(text, 'voice')
-          : null;
+          : unavailableBrowserTask(text, 'voice');
       };
 
       window._frostResolveTurnRoute = resolveFutureTurnRoute;
@@ -9809,7 +9856,7 @@
         });
       };
 
-      window.addEventListener('frost:browser-task-launch', function() {
+      window.addEventListener('frost:browser-task-launch', function(event) {
         ensureBrowserTaskPanel();
         browserTaskBody.hidden = false;
         browserTaskPanel.classList.remove('is-minimized');
@@ -9817,10 +9864,18 @@
         minimize.textContent = '−';
         minimize.setAttribute('aria-label', 'Minimize browser task');
         minimize.title = 'Minimize browser task';
-        inputEl.focus();
-        if (!inputEl.value) {
-          inputEl.value = 'Browser: ';
-          inputEl.dispatchEvent(new Event('input'));
+        var addressField = browserTaskPanel.querySelector('[name="browser-url"]');
+        if (browserWorkerCutoverEnabled) {
+          browserTaskStatus.textContent = activeBrowserTask ? browserTaskStatus.textContent : 'Ready';
+          if (addressField) addressField.focus();
+          if (event && event.detail) {
+            delete event.detail.error;
+            event.detail.opened = true;
+          }
+        } else {
+          var unavailable = 'Browser tasks are disabled';
+          browserTaskStatus.textContent = unavailable;
+          if (event && event.detail) event.detail.error = unavailable;
         }
       });
 
@@ -9884,9 +9939,10 @@
         if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
           userHistoryEntry.channel = 'browser';
           continueBrowserTask(text, 'text');
-        } else if (browserWorkerCutoverEnabled && isExplicitBrowserTask(text)) {
+        } else if (isExplicitBrowserTask(text)) {
           userHistoryEntry.channel = 'browser';
-          startBrowserTask(text, 'text');
+          if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
+          else unavailableBrowserTask(text, 'text');
         } else if (homeAssistantOpenclawCutoverEnabled
             && isExplicitHomeAssistantControlRequest(text)) {
           userHistoryEntry.channel = 'direct';

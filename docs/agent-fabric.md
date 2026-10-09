@@ -87,8 +87,12 @@ returning a success-shaped empty semantic result.
 Explicit browser instructions are routed before provider chat to the isolated
 browser-task API. The client recognizes direct navigation wording such as
 "open up a browser to example.com"; the main container reaches the worker only
-through `BROWSER_WORKER_URL` on the private Compose network. Browser tasks retain
-their separate approval, pause, takeover and audit boundaries.
+through `BROWSER_WORKER_URL` on the private Compose network. The production
+Compose topology explicitly enables `FROST_BROWSER_WORKER_CUTOVER_ENABLED`;
+other installations remain default-off. Browser tasks retain their separate
+URL policy, approval, pause, takeover and audit boundaries. Opening the Browser
+Tasks surface without an active task focuses its address field, and submitting
+an address creates a manual-control task through the same isolated worker.
 
 ## Durable task model
 

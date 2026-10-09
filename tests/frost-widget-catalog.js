@@ -259,7 +259,7 @@ check('widget data polling is visible-only and uses a reasonable cadence', () =>
 
 check('Browser Tasks reacts to status and launch events', () => {
   assert.match(frost, /addEventListener\('frost:browser-task'/);
-  assert.match(frost, /new CustomEvent\('frost:browser-task-launch'\)/);
+  assert.match(frost, /new CustomEvent\('frost:browser-task-launch', \{ detail \}\)/);
   assert.match(frost, /No browser task reported/);
 });
 
@@ -339,11 +339,11 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=168/);
+  assert.match(index, /Frost\.js\?v=169/);
   assert.match(frost, /widgetContext\.js\?v=25/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=74/);
-  assert.match(index, /app\.js\?v=147/);
+  assert.match(index, /app\.js\?v=148/);
   assert.match(index, /architecture\.js\?v=25/);
   assert.match(adminHtml, /admin\.js\?v=89/);
 });

@@ -2568,14 +2568,14 @@ export class VoiceController {
       const browserTask = this.tryBrowserTask(userText);
       if (browserTask) {
         this._setState('isProcessing', true);
-        await browserTask;
+        const browserResult = await browserTask;
         this._setState('isProcessing', false);
         recordVoiceActivity(
           'browser',
           'Browser task',
           userText,
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
-          true,
+          browserResult !== null,
         );
         this.resumeListening();
         return;
