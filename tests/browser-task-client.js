@@ -133,6 +133,8 @@ function check(label, fn) {
       '/relative',
       'https://user:secret@example.com/',
       'http://%31%32%37.0.0.1/',
+      'http://[::ffff:7f00:1]/',
+      'http://[::ffff:a00:1]/',
     ]) {
       const before = calls.length;
       const result = await client.create('joris', 'Do nothing', { initialUrl });

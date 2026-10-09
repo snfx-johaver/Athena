@@ -30,7 +30,11 @@ async function checkAsync(label, fn) {
   console.log('\nbrowser destination and action policy');
 
   check('private IPv4, IPv6 and IPv4-mapped IPv6 addresses are blocked', () => {
-    for (const address of ['127.0.0.1', '10.2.3.4', '100.64.0.1', '172.20.0.4', '192.168.1.5', '198.18.0.1', '169.254.1.1', '::1', 'fd00::1', '::ffff:127.0.0.1']) {
+    for (const address of [
+      '127.0.0.1', '10.2.3.4', '100.64.0.1', '172.20.0.4', '192.168.1.5',
+      '198.18.0.1', '169.254.1.1', '::1', 'fd00::1', '::ffff:127.0.0.1',
+      '::ffff:7f00:1', '::ffff:a00:1', '0:0:0:0:0:ffff:c0a8:105',
+    ]) {
       assert.strictEqual(isPrivateIp(address), true, address);
     }
     assert.strictEqual(isPrivateIp('8.8.8.8'), false);
@@ -121,6 +125,8 @@ async function checkAsync(label, fn) {
       'http://2130706433/',
       'http://localhost%2e/',
       'http://host.docker.internal/',
+      'http://[::ffff:7f00:1]/',
+      'http://[::ffff:a00:1]/',
     ]) {
       assert.strictEqual(validateBrowserTaskInitialUrl(value).ok, false, value);
     }
