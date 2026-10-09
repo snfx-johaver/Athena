@@ -2153,6 +2153,12 @@
       const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
       if (jump) frostSetTab(jump.dataset.fccTab, jump.dataset.fccOpen || null);
     });
+    container.addEventListener('input', e => {
+      const body = e.target.closest('[data-fcc-message-body]');
+      if (body) {
+        body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
+      }
+    });
     container.addEventListener('keydown', frostReportTabKeydown);
 
     frostSetTab(frostState.activeTab, frostState.activeBoard);
@@ -2180,7 +2186,9 @@
       'Dismiss this item as no longer relevant? You can reopen it from action history.'
     )) return;
 
-    if (actionType === 'do_now') {
+    const isStatusOnly = item.target && item.target.operation === 'channels.inspect';
+    let approvedMessageRevision = null;
+    if (actionType === 'do_now' && !isStatusOnly) {
       const runtime = frostBoardActionRuntime(board) === 'openclaw' ? 'OpenClaw' : 'Scout';
       const preview = String(item.suggested_action || item.label);
       const scope = frostBoardActionScope(item);
@@ -2188,6 +2196,10 @@
       const commentText = comment ? comment.value.trim() : '';
       const messageBody = itemNode.querySelector('[data-fcc-message-body]');
       const exactBody = messageBody ? messageBody.value : scope.content;
+      approvedMessageRevision = messageBody ? {
+        revision: Number(messageBody.dataset.messageRevision || 1),
+        content: exactBody,
+      } : null;
       const confirmed = window.confirm(
         (item.capability === 'message.send'
           ? 'Approve & Send this exact frozen revision once?'
@@ -2220,12 +2232,8 @@
       };
       const comment = itemNode.querySelector('[data-fcc-action-comment]');
       payload.user_comment = comment ? comment.value.trim() : '';
-      const messageBody = itemNode.querySelector('[data-fcc-message-body]');
-      if (item.capability === 'message.send' && messageBody) {
-        payload.message_revision = {
-          revision: Number(messageBody.dataset.messageRevision || 1),
-          content: messageBody.value,
-        };
+      if (item.capability === 'message.send' && approvedMessageRevision) {
+        payload.message_revision = approvedMessageRevision;
       }
       if (actionType === 'snooze') {
         payload.snooze_until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -5055,13 +5063,6 @@
         host.dataset.kmtGalaxyObserved = '1';
       }
     });
-    container.addEventListener('input', e => {
-      const body = e.target.closest('[data-fcc-message-body]');
-      if (body) {
-        body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
-      }
-    });
-
     await Promise.all([kometaLoadPeople(), kometaLoadOverview()]);
     kometaPaint();
     kometaLoadPeopleMetrics(false);

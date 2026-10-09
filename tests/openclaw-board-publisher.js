@@ -134,9 +134,15 @@ async function main() {
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
+  const catalogueDependency = [
+    'const require = createRequire(import.meta.url);',
+    'const { collectCatalogue } = require("../safe-mcp-catalogue.js");',
+  ].join('\n');
   assert.ok(source.includes(dependency), 'Plugin SDK test shim must replace a real import');
+  assert.ok(source.includes(catalogueDependency), 'Safe catalogue test shim must replace a real import');
   const loaded = await import('data:text/javascript,' + encodeURIComponent(source
     .replace(dependency, 'const definePluginEntry = (entry) => entry;')
+    .replace(catalogueDependency, 'const collectCatalogue = () => ({ servers: [] });')
     .replace('"./payload.mjs"', JSON.stringify(moduleUrl.href))
     .replace('"./action-consumer.mjs"', JSON.stringify(actionModuleUrl.href))
     .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))));
@@ -162,6 +168,25 @@ async function main() {
     'knowledge_get_document',
     'knowledge_search',
   ]);
+  assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
+    servers: [
+      { displayName: 'Signal', enabled: true, reachable: true, healthCode: 'ok' },
+      { displayName: 'WhatsApp', enabled: true, reachable: false, healthCode: 'probe_error' },
+    ],
+  }, ['signal', 'whatsapp']), {
+    signal: {
+      connected: true,
+      state: 'connected',
+      transportHealth: 'healthy',
+      errorCode: 'none',
+    },
+    whatsapp: {
+      connected: false,
+      state: 'degraded',
+      transportHealth: 'degraded',
+      errorCode: 'probe_failed',
+    },
+  });
   const originalFetch = global.fetch;
   let calls = 0;
   global.fetch = async () => { calls++; throw new Error('must not publish control text'); };
@@ -256,7 +281,7 @@ async function main() {
     agent_key: 'hearth',
     action_type: 'do_now',
     capability: 'investigation.run',
-    authorization_mode: 'execute',
+    authorization_mode: 'observe',
     action_payload: {
       target: { type: 'agent-operation', operation: 'channels.inspect' },
       payload: { scope: 'private-messaging-readiness' },
@@ -270,6 +295,7 @@ async function main() {
   assert.match(statusPrompt, /Contract tools: status\/readiness capability only/);
   assert.doesNotMatch(statusPrompt, /read every message/);
   assert.doesNotMatch(statusPrompt, /Contract tools: \[/);
+  assert.strictEqual(actionTesting.executionPermission(statusAction).ok, true);
   assert.strictEqual(actionTesting.strictAgentOperation({
     capability: 'market.read',
     action_payload: {
@@ -286,6 +312,77 @@ async function main() {
   }), null);
 
   const spoolPath = path.join(os.tmpdir(), `snfx-openclaw-actions-${process.pid}.jsonl`);
+  const statusSpoolPath = path.join(os.tmpdir(), `snfx-openclaw-status-${process.pid}.jsonl`);
+  let statusExecuteCalls = 0;
+  let statusInspectCalls = 0;
+  global.fetch = async (url, init) => {
+    if (String(url).endsWith('/claim')) {
+      return { status: 200, ok: true, text: async () => JSON.stringify({ action: {
+        id: '22345678-1234-4234-9234-123456789abc',
+        board_slug: 'openclaw-hearth-channels',
+        board_checksum: 'a'.repeat(64),
+        item_id: 'hearth-channels-inspect',
+        item_label: 'Check private messaging readiness',
+        agent_key: 'hearth',
+        action_type: 'do_now',
+        capability: 'investigation.run',
+        action_payload: {
+          fingerprint: 'b'.repeat(64),
+          preview: 'Check readiness.',
+          target: { type: 'agent-operation', operation: 'channels.inspect' },
+          payload: { scope: 'private-messaging-readiness' },
+          feedback: {},
+          user_comment: '',
+        },
+        authorization_mode: 'observe',
+      } }) };
+    }
+    const body = JSON.parse(init.body);
+    assert.strictEqual(body.status, 'completed');
+    assert.strictEqual(body.receipt.operation, 'channels.inspect');
+    assert.deepStrictEqual(body.receipt.evidence, []);
+    return { status: 200, ok: true, text: async () => '{}' };
+  };
+  const statusConsumer = createActionConsumer({
+    endpoint: 'https://example.test/api/frost/actions',
+    token: 'x'.repeat(32),
+    workerId: 'openclaw:test:status',
+    pollMs: 300000,
+    spoolPath: statusSpoolPath,
+    agentIds: ['hearth'],
+    execute: async () => {
+      statusExecuteCalls++;
+      throw new Error('status must not invoke the mutation-capable agent');
+    },
+    inspectChannels: async (channels) => {
+      statusInspectCalls++;
+      assert.deepStrictEqual(channels, ['signal', 'whatsapp']);
+      return {
+        signal: {
+          connected: true,
+          state: 'connected',
+          transportHealth: 'healthy',
+          errorCode: 'none',
+        },
+        whatsapp: {
+          connected: false,
+          state: 'disconnected',
+          transportHealth: 'unavailable',
+          errorCode: 'unavailable',
+        },
+      };
+    },
+  });
+  try {
+    await statusConsumer.start();
+    assert.strictEqual(statusInspectCalls, 1);
+    assert.strictEqual(statusExecuteCalls, 0);
+  } finally {
+    statusConsumer.stop();
+    global.fetch = originalFetch;
+    fs.rmSync(statusSpoolPath, { force: true });
+  }
+
   const claimed = {
     id: '12345678-1234-4234-9234-123456789abc',
     board_slug: 'openclaw-envoy-activity',
@@ -398,8 +495,10 @@ async function main() {
   ), 'utf8');
   assert.match(consumerSource, /action\.capability !== "message\.send" && !strictAgentOperation\(action\)/);
   assert.match(consumerSource, /has no strict OpenClaw board-action schema/);
+  assert.match(consumerSource, /await inspectChannels\(\["signal", "whatsapp"\]\)/);
+  assert.match(consumerSource, /delivery_outcome_unknown/);
 
-  console.log('OpenClaw board publisher: 45 checks passed');
+  console.log('OpenClaw board publisher: 53 checks passed');
 }
 
 main().catch((error) => {

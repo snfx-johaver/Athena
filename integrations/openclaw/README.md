@@ -112,11 +112,14 @@ content solicitation or connector dispatch. Channel-readiness operations accept
 only a closed projection of connection state, transport health, and a coarse
 error code; account identifiers, contacts, inventories, activity timestamps,
 message content, and authentication detail are rejected at the response
-boundary. Message drafts remain automatic. Actual sends expose an editable
+boundary. Board-triggered readiness checks bypass the mutation-capable HEARTH
+agent and derive that projection only from the source-controlled safe MCP
+catalogue policy. Message drafts remain automatic. Actual sends expose an editable
 preview with the safe channel/account label, recipients, exact body,
 attachments, and reply context; approval freezes one hashed revision for
-exactly-once execution, while an edit creates a new revision that requires a
-new approval.
+one non-retried execution attempt, while an edit creates a new revision that
+requires a new approval. A worker interruption after dispatch is reported as an
+unknown delivery outcome and is never retried automatically.
 
 The same bounded config patch grants only `outlook_mail_read` and
 `outlook_mail_write` to HEARTH's explicit `tools.allow`. Production uses the

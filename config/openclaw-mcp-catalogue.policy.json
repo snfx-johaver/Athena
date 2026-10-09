@@ -8,6 +8,14 @@
     "mcp-hub": {
       "displayName": "MCP Hub",
       "routeClass": "proxy"
+    },
+    "signal": {
+      "displayName": "Signal",
+      "routeClass": "direct"
+    },
+    "whatsapp": {
+      "displayName": "WhatsApp",
+      "routeClass": "direct"
     }
   },
   "routing": [
