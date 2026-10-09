@@ -102,8 +102,8 @@ ok(/req\.body\.mcp === true/.test(chatRoute),
 ok(/isMcpEnabledFor\(provider, int\)/.test(chatRoute),
   'the chat route requires the admin flag for the ACTIVE provider',
   'the admin gate is missing, or is not keyed to the resolved provider');
-ok(/mcpUpstreamRequest\(provider,\s*\{[^]*?tools:\s*null[^]*?Tools failed for this turn/.test(chatRoute),
-  'a tool-loop failure retries the selected provider without tools and says so',
+ok(/if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)[^]*?mcpUpstreamRequest\(provider,\s*\{[^]*?tools:\s*null[^]*?Tools failed for this turn/.test(chatRoute),
+  'only optional tool-loop failures retry the selected provider without tools',
   'an optional tool failure can still take the entire chat turn down');
 ok(/\[MCP\] chat tool loop failed:/.test(chatRoute),
   'tool-loop failures are logged with their actual reason');
