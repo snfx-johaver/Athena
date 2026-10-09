@@ -1141,6 +1141,7 @@ snfx-online/
     frostSynopsis.js          Conversation synopsis generation
     agentBoardContext.js      Deterministic current-board grounding for explicit agent status questions
     agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
+    agentResponsibilityProjection.js Closed source-controlled role, capability and approval summaries
     skillGovernance.js        Fail-closed metadata validation for tracked OpenClaw skills
     keeperKnowledgeWorkflow.js Fixed default-off KEEPER proposal schema, provenance and task handoff
     frostActions.js           Action-item validation, routing and exact authorization envelopes
@@ -1361,6 +1362,8 @@ snfx-online/
   tests/
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
+    agent-responsibility-projection.js Closed privacy projection, prompt denial and 50-run clean streak
+    agent-responsibility-projection.mutations.js Must-fail controls for detection, schema and denial guards
     shared-knowledge.js      Knowledge manifests, trust isolation and retrieval wiring
     agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery

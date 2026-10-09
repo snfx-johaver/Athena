@@ -118,6 +118,9 @@ const {
   routeSentinelLinkedinDraft,
 } = require('./lib/sentinelLinkedinDraft');
 const {
+  responsibilitySummary,
+} = require('./lib/agentResponsibilityProjection');
+const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
   createHomeAssistantClassifierCallAccumulator,
@@ -6757,6 +6760,26 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
+  const responsibilityQuery = [...clean].reverse()
+    .find(message => message.role === 'user')?.content || '';
+  const exactResponsibilityAnswer = responsibilitySummary(responsibilityQuery);
+  if (exactResponsibilityAnswer) {
+    res.setHeader('X-SNFX-AI-Label', 'Frost / Agent responsibility registry');
+    res.setHeader('X-SNFX-Board-Context', 'not_requested');
+    res.setHeader('X-SNFX-Agent-Task-Context', 'not_requested');
+    setSiteRagHeaders(res, 'agent_responsibility');
+    setExecutionVisibilityHeaders(res, {
+      runtimeId: 'snfx-agent-registry',
+      executionClass: 'site-service',
+      dataBoundary: 'source-controlled',
+      privacyLabel: 'Bounded registry',
+      routingReason: 'agent-responsibility',
+    });
+    startStreamingAiResponse(res);
+    res.write(mcpContentChunk(exactResponsibilityAnswer));
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  }
   let clock;
   try {
     clock = buildClockContext(
