@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const mdi = require('@mdi/js');
 const { BADGES, buildHomeSnapshot, loadHomeAssistantSnapshot } = require('../lib/homeAssistantWidget');
+const { resolveHomeAssistantTelemetryConfig } = require('../lib/homeAssistantTelemetryConfig');
 
 let checks = 0;
 async function check(label, fn) {
@@ -252,18 +253,83 @@ async function main() {
     await assert.rejects(loadHomeAssistantSnapshot({ ...config, listTools: async () => { throw Error('upstream failed'); } }), /upstream failed/);
     assert.equal((await loadHomeAssistantSnapshot(config)).connected, true);
   });
+  await check('shared telemetry config selects direct MCP once and does not attach secrets to the server row', () => {
+    const encryptedUrl = 'encrypted-url';
+    const encryptedToken = 'encrypted-token';
+    const decrypted = [];
+    const resolved = resolveHomeAssistantTelemetryConfig({
+      settings: {
+        frostWidgets: {
+          homeAssistantMcpUrlEncrypted: encryptedUrl,
+          homeAssistantMcpTokenEncrypted: encryptedToken,
+          homeAssistantUrl: 'https://home.example.test',
+        },
+        integrations: { mcpServers: [{ id: 'aggregate' }] },
+      },
+      env: {},
+      decrypt: value => {
+        decrypted.push(value);
+        return value === encryptedUrl ? 'https://direct.example.test/mcp' : 'fixture-token';
+      },
+      resolveMcpServers: () => {
+        throw new Error('aggregate fallback must not run when direct MCP is configured');
+      },
+    });
+    assert.deepEqual(resolved.servers, [{
+      id: 'home-assistant-widget',
+      name: 'Home Assistant widget',
+      url: 'https://direct.example.test/mcp',
+      enabled: true,
+    }]);
+    assert.equal(resolved.mcpToken, 'fixture-token');
+    assert.equal(resolved.homeUrl, 'https://home.example.test');
+    assert.deepEqual(decrypted, [encryptedUrl, encryptedToken]);
+    assert.doesNotMatch(JSON.stringify(resolved.servers), /fixture-token|encrypted-token/);
+  });
+  await check('shared telemetry config falls back to aggregate MCP only when direct MCP is absent or disabled', () => {
+    const aggregate = [{ id: 'aggregate', enabled: true, url: 'https://hub.example.test' }];
+    for (const frostWidgets of [
+      {},
+      {
+        homeAssistantMcpDisabled: true,
+        homeAssistantMcpUrlEncrypted: 'encrypted-url',
+        homeAssistantMcpTokenEncrypted: 'encrypted-token',
+      },
+    ]) {
+      const decrypted = [];
+      const resolved = resolveHomeAssistantTelemetryConfig({
+        settings: { frostWidgets, integrations: { homeAssistantUrl: 'https://fallback.example.test' } },
+        env: {},
+        decrypt: value => {
+          decrypted.push(value);
+          return value === 'encrypted-url'
+            ? 'https://direct.example.test/mcp'
+            : 'must-not-reach-aggregate';
+        },
+        resolveMcpServers: () => aggregate,
+      });
+      assert.equal(resolved.servers, aggregate);
+      assert.equal(resolved.mcpToken, '');
+      assert.equal(resolved.homeUrl, 'https://fallback.example.test');
+      assert.deepEqual(decrypted, []);
+    }
+  });
   await check('authenticated no-store aggregate uses encrypted direct MCP settings without exposing secrets', () => {
     const server = source('server.js');
     assert.match(server, /app\.get\('\/api\/frost\/widgets\/home-assistant', requireAuth, async/);
     const section = server.slice(server.indexOf('function homeAssistantWidgetSnapshot'), server.indexOf("app.get('/api/frost/widgets/data'"));
-    assert.match(section, /homeAssistantMcpUrlEncrypted/);
-    assert.match(section, /homeAssistantMcpTokenEncrypted/);
-    assert.match(section, /id: 'home-assistant-widget'/);
-    assert.match(section, /resolveMcpServers\(settings\.integrations/);
-    assert.match(section, /widgetSettings\.homeAssistantUrl/);
+    assert.match(section, /resolveHomeAssistantTelemetryConfig/);
+    assert.match(section, /\.\.\.homeAssistant/);
     assert.match(section, /no-store, no-cache, must-revalidate, private/);
     assert.match(section, /res\.status\(503\)/);
     assert.doesNotMatch(section, /access_token|WebSocket|text\/event-stream/);
+    const dataSection = server.slice(
+      server.indexOf("app.get('/api/frost/widgets/data'"),
+      server.indexOf("app.get('/api/frost/widgets/activity'")
+    );
+    assert.match(dataSection, /resolveHomeAssistantTelemetryConfig/);
+    assert.match(dataSection, /homeAssistant:\s*\{\s*\.\.\.homeAssistant,/);
+    assert.doesNotMatch(dataSection, /servers:\s*resolveMcpServers/);
     const adminSection = server.slice(server.indexOf("app.get('/api/frost/widgets'"),
       server.indexOf('function homeAssistantWidgetSnapshot'));
     assert.match(adminSection, /homeAssistantMcpUrlConfigured/);

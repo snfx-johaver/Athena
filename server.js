@@ -199,6 +199,7 @@ const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt } = require('./social/crypto');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
+const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
 const { createBrowserTaskClient } = require('./lib/browserTaskClient');
 const {
   DEFAULT_MS_CLIENT_ID,
@@ -2376,31 +2377,16 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
 
 function homeAssistantWidgetSnapshot() {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
-  const widgetSettings = settings.frostWidgets || {};
-  const directMcpUrl = widgetSettings.homeAssistantMcpDisabled === true
-    ? ''
-    : String(
-      decrypt(String(widgetSettings.homeAssistantMcpUrlEncrypted || ''))
-        || process.env.HOME_ASSISTANT_WIDGET_MCP_URL
-        || ''
-    ).trim();
-  const directMcpToken = widgetSettings.homeAssistantMcpTokenDisabled === true
-    ? ''
-    : String(
-      decrypt(String(widgetSettings.homeAssistantMcpTokenEncrypted || ''))
-        || process.env.HOME_ASSISTANT_WIDGET_MCP_TOKEN
-        || ''
-    ).trim();
+  const homeAssistant = resolveHomeAssistantTelemetryConfig({
+    settings,
+    env: process.env,
+    decrypt,
+    resolveMcpServers,
+  });
   return loadHomeAssistantSnapshot({
-    servers: directMcpUrl
-      ? [{ id: 'home-assistant-widget', name: 'Home Assistant widget', url: directMcpUrl, enabled: true }]
-      : resolveMcpServers(settings.integrations || {}),
+    ...homeAssistant,
     listTools: listMcpToolsCached,
     callTool: callMcpTool,
-    mcpToken: directMcpToken,
-    homeUrl: widgetSettings.homeAssistantUrl
-      || (settings.integrations || {}).homeAssistantUrl
-      || process.env.HOME_ASSISTANT_URL || '',
     onError: message => logger.warn('app', message),
   });
 }
@@ -2431,7 +2417,12 @@ app.get('/api/frost/widgets/market', requireAuth, async (req, res) => {
 app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
-    const integrations = settings.integrations || {};
+    const homeAssistant = resolveHomeAssistantTelemetryConfig({
+      settings,
+      env: process.env,
+      decrypt,
+      resolveMcpServers,
+    });
     const payload = await buildWidgetData({
       dataDir: DATA_DIR,
       env: process.env,
@@ -2446,13 +2437,9 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
       username: req.session.username,
       dal,
       homeAssistant: {
-        servers: resolveMcpServers(integrations),
+        ...homeAssistant,
         listTools: listMcpToolsCached,
         callTool: callMcpTool,
-        homeUrl: settings.frostWidgets && settings.frostWidgets.homeAssistantUrl
-          || integrations.homeAssistantUrl
-          || process.env.HOME_ASSISTANT_URL
-          || '',
       },
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
