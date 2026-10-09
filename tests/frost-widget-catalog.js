@@ -259,7 +259,7 @@ check('widget data polling is visible-only and uses a reasonable cadence', () =>
 
 check('Browser Tasks reacts to status and launch events', () => {
   assert.match(frost, /addEventListener\('frost:browser-task'/);
-  assert.match(frost, /new CustomEvent\('frost:browser-task-launch'\)/);
+  assert.match(frost, /new CustomEvent\('frost:browser-task-launch', \{ detail \}\)/);
   assert.match(frost, /No browser task reported/);
 });
 

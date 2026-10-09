@@ -159,6 +159,10 @@ services:
       # Private compose-network endpoint. The browser worker has no host port
       # and authenticates with a dedicated BROWSER_WORKER_TOKEN.
       - BROWSER_WORKER_URL=http://browser-worker:3210
+      # This deployment always includes the isolated worker below. Keep the
+      # application-level cutover explicit while leaving non-Compose installs
+      # default-off.
+      - FROST_BROWSER_WORKER_CUTOVER_ENABLED=true
       - UNRAID_METRICS_URL=http://unraid-metrics:3211/metrics
       - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
       # The mount TARGET from the volumes: block above, not a host path. .env

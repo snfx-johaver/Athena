@@ -2474,6 +2474,7 @@ app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf
   }
   const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
   if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
+  const initialUrl = String(req.body && req.body.initialUrl || '').trim().slice(0, 2048);
   const owner = browserTaskOwner(req);
   const active = activeBrowserTasks.get(owner);
   if (active) {
@@ -2485,7 +2486,7 @@ app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf
     }
     activeBrowserTasks.delete(owner);
   }
-  const result = await browserTasks.create(owner, prompt);
+  const result = await browserTasks.create(owner, prompt, { initialUrl });
   if (result.ok) {
     activeBrowserTasks.set(owner, { id: result.value.id, lastSeenAt: Date.now() });
     dal.audit.log(owner, 'frost.browser.created', { taskId: result.value.id }, req.ip);
