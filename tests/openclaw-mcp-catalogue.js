@@ -7,9 +7,12 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const SOURCE = process.env.OPENCLAW_MCP_CATALOGUE_SRC
   || path.join(ROOT, 'integrations', 'openclaw', 'safe-mcp-catalogue.js');
+const CANONICAL_POLICY = process.env.OPENCLAW_MCP_POLICY_SRC
+  || path.join(ROOT, 'config', 'openclaw-mcp-catalogue.policy.json');
 const {
   assertSafeCatalogue,
   collectCatalogue,
+  loadPolicy,
   projectCatalogue,
 } = require(SOURCE);
 
@@ -27,10 +30,14 @@ const policy = {
     homeassistant: { displayName: 'Home Assistant', routeClass: 'direct' },
     hub: { displayName: 'MCP Hub', routeClass: 'proxy' },
     readonly: { displayName: 'Read only', routeClass: 'direct' },
+    networkHub: { displayName: 'Network hub', routeClass: 'proxy' },
+    protectHub: { displayName: 'Protect hub', routeClass: 'proxy' },
   },
   routing: [
     { toolPrefix: 'homeassistant__', allowedRouteClasses: ['direct'] },
     { toolPrefix: 'readonly__', allowedRouteClasses: ['direct'], requireReadOnly: true },
+    { toolPrefix: 'network__', allowedRouteClasses: ['proxy'], requireReadOnly: true },
+    { toolPrefix: 'protect__', allowedRouteClasses: ['proxy'], requireReadOnly: true },
   ],
 };
 
@@ -229,6 +236,105 @@ test('accepts a read-only direct route and detects direct-vs-proxy drift', () =>
     code: 'route_class_mismatch',
   });
   assert.ok(drift.errors.some((row) => row.code === 'route_class_mismatch'));
+});
+
+test('canonical policy owns Network and Protect through separate read-only proxy namespaces', () => {
+  const canonical = loadPolicy(CANONICAL_POLICY);
+  assert.deepStrictEqual(canonical.routing.slice(-2), [
+    {
+      toolPrefix: 'network__',
+      allowedRouteClasses: ['proxy'],
+      requireReadOnly: true,
+    },
+    {
+      toolPrefix: 'protect__',
+      allowedRouteClasses: ['proxy'],
+      requireReadOnly: true,
+    },
+  ]);
+  const result = projectCatalogue({
+    statusRaw: { servers: [statusEntry('networkHub'), statusEntry('protectHub')] },
+    probes: {
+      networkHub: probe('networkHub', [{
+        name: 'network__readiness',
+        annotations: { readOnlyHint: true },
+      }]),
+      protectHub: probe('protectHub', [{
+        name: 'protect__readiness',
+        annotations: { readOnlyHint: true },
+      }]),
+    },
+    policy,
+    generatedAt: 0,
+  });
+  assert.deepStrictEqual(result.routing.slice(-2), [
+    { toolPrefix: 'network__', status: 'accepted' },
+    { toolPrefix: 'protect__', status: 'accepted' },
+  ]);
+});
+
+test('rejects wrong ownership, writable routes, namespace overlap, and overlapping policy prefixes', () => {
+  const wrongOwner = projectCatalogue({
+    statusRaw: { servers: [statusEntry('readonly')] },
+    probes: {
+      readonly: probe('readonly', [{
+        name: 'network__readiness',
+        annotations: { readOnlyHint: true },
+      }]),
+    },
+    policy,
+    generatedAt: 0,
+  });
+  assert.deepStrictEqual(
+    wrongOwner.routing.find((row) => row.toolPrefix === 'network__'),
+    { toolPrefix: 'network__', status: 'drift', code: 'route_class_mismatch' },
+  );
+
+  const writable = projectCatalogue({
+    statusRaw: { servers: [statusEntry('protectHub')] },
+    probes: { protectHub: probe('protectHub', [{ name: 'protect__restart' }]) },
+    policy,
+    generatedAt: 0,
+  });
+  assert.deepStrictEqual(
+    writable.routing.find((row) => row.toolPrefix === 'protect__'),
+    { toolPrefix: 'protect__', status: 'drift', code: 'route_not_read_only' },
+  );
+
+  const overlap = projectCatalogue({
+    statusRaw: { servers: [statusEntry('networkHub'), statusEntry('protectHub')] },
+    probes: {
+      networkHub: probe('networkHub', [{
+        name: 'network__readiness',
+        annotations: { readOnlyHint: true },
+      }]),
+      protectHub: probe('protectHub', [{
+        name: 'network__readiness',
+        annotations: { readOnlyHint: true },
+      }]),
+    },
+    policy,
+    generatedAt: 0,
+  });
+  assert.deepStrictEqual(
+    overlap.routing.find((row) => row.toolPrefix === 'network__'),
+    { toolPrefix: 'network__', status: 'drift', code: 'namespace_owner_overlap' },
+  );
+
+  const temp = path.join(__dirname, 'openclaw-mcp-overlap.policy.tmp.json');
+  try {
+    fs.writeFileSync(temp, JSON.stringify({
+      schemaVersion: 1,
+      servers: {},
+      routing: [
+        { toolPrefix: 'network_', allowedRouteClasses: ['proxy'] },
+        { toolPrefix: 'network__', allowedRouteClasses: ['proxy'] },
+      ],
+    }));
+    assert.throws(() => loadPolicy(temp), /overlapping tool prefixes/);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 });
 
 test('fails closed when route ownership cannot be proved', () => {

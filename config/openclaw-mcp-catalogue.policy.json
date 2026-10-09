@@ -16,6 +16,20 @@
       "allowedRouteClasses": [
         "direct"
       ]
+    },
+    {
+      "toolPrefix": "network__",
+      "allowedRouteClasses": [
+        "proxy"
+      ],
+      "requireReadOnly": true
+    },
+    {
+      "toolPrefix": "protect__",
+      "allowedRouteClasses": [
+        "proxy"
+      ],
+      "requireReadOnly": true
     }
   ]
 }

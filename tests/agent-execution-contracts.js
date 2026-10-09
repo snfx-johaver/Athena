@@ -7,10 +7,13 @@ const {
   boardActionPermission,
   contractFor,
   contracts,
+  executionRequestForTask,
   executionPrompt,
+  gridResourceForObjective,
   normaliseExecutionRequest,
   parseExecutionResult,
   publicContract,
+  validateExecutionGrounding,
 } = require('../lib/agentExecutionContracts');
 const {
   TRACKED_SKILLS,
@@ -79,6 +82,61 @@ check('structured execution freezes bounded context and approval', () => {
   assert.deepStrictEqual(result.execution.contextRefs, ['contact:friend']);
 });
 
+check('GRID Network and Protect tasks receive separate trusted read grounding', () => {
+  const network = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Use the UniFi Network integration to report readiness. Do not guess.',
+    null,
+  ).execution;
+  assert.strictEqual(network.operation, 'infrastructure.inspect');
+  assert.deepStrictEqual(network.grounding.allowedToolPrefixes, ['network__']);
+
+  const protect = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Use Protect integration to report camera service readiness.',
+    null,
+  ).execution;
+  assert.strictEqual(protect.operation, 'infrastructure.inspect');
+  assert.deepStrictEqual(protect.grounding.allowedToolPrefixes, ['protect__']);
+
+  const preview = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Explain the bounded preview and approval boundary before changing UniFi Network.',
+    null,
+  ).execution;
+  assert.strictEqual(preview.operation, 'change.prepare');
+  assert.strictEqual(preview.approvalMode, 'prepare');
+  assert.strictEqual(preview.grounding.mutationAuthority, false);
+  assert.match(executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Restart UniFi Protect now.',
+    {
+      operation: 'service.change',
+      approvalMode: 'execute',
+      approved: true,
+    },
+  ).error, /No UniFi Protect mutation tool authority/);
+});
+
+check('GRID resource routing handles negation and ambiguity without cross-integration substitution', () => {
+  assert.strictEqual(
+    gridResourceForObjective('Check Network integration, not Protect.'),
+    'network',
+  );
+  assert.strictEqual(
+    gridResourceForObjective('Compare UniFi Network and Protect readiness.'),
+    'ambiguous',
+  );
+  assert.strictEqual(
+    gridResourceForObjective('Check the site database only.'),
+    'postgres',
+  );
+});
+
 check('execution prompt includes mandate, boundary, operation, and receipt schema', () => {
   const task = {
     agent_id: 'pulse',
@@ -96,6 +154,25 @@ check('execution prompt includes mandate, boundary, operation, and receipt schem
   assert.match(prompt, /Decision boundary:/);
   assert.match(prompt, /Operation: trend\.analyze/);
   assert.match(prompt, /SNFX_EXECUTION_RECEIPT/);
+});
+
+check('GRID execution prompt names the owning namespace and forbids invented mutation contracts', () => {
+  const execution = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Explain the Protect approval boundary before a configuration change.',
+    null,
+  ).execution;
+  const prompt = executionPrompt({
+    agent_id: 'grid',
+    runtime_id: 'openclaw',
+    objective: 'Explain the Protect approval boundary before a configuration change.',
+    repository_context: { execution },
+  });
+  assert.match(prompt, /Allowed owning tool prefixes: \["protect__"\]/);
+  assert.match(prompt, /PostgreSQL, media, shell/);
+  assert.match(prompt, /grants no mutation tool authority/);
+  assert.match(prompt, /Never invent shell commands, approval tokens/);
 });
 
 check('execution receipts fail closed when malformed or mismatched', () => {
@@ -137,6 +214,151 @@ check('valid receipts keep user text and structured validation evidence', () => 
   assert.strictEqual(parsed.text, 'Trend reviewed.');
   assert.strictEqual(parsed.receipt.valid, true);
   assert.deepStrictEqual(parsed.receipt.validation, ['source timestamp checked']);
+});
+
+check('GRID read receipts require a matching successful owning tool event', () => {
+  const execution = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Use UniFi Network integration to report readiness.',
+    null,
+  ).execution;
+  const parsed = parseExecutionResult(
+    'Network is ready.\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({
+        schemaVersion: 1,
+        status: 'completed',
+        operation: 'infrastructure.inspect',
+        summary: 'Network is ready.',
+        evidence: ['tool:network__readiness'],
+        changes: [],
+        validation: ['readiness receipt checked'],
+        handoffs: [],
+        errors: [],
+      }),
+    execution.operation,
+  );
+  assert.strictEqual(validateExecutionGrounding(parsed, execution, [{
+    toolName: 'network__readiness',
+    action: 'tool.action.finished',
+    status: 'succeeded',
+  }]).receipt.valid, true);
+  assert.strictEqual(validateExecutionGrounding(parsed, execution, [{
+    toolName: 'postgres__health',
+    action: 'tool.action.finished',
+    status: 'succeeded',
+  }]).receipt.error, 'missing_grounding_tool_receipt');
+  assert.strictEqual(validateExecutionGrounding(parsed, execution, [{
+    toolName: 'protect__readiness',
+    action: 'tool.action.finished',
+    status: 'succeeded',
+  }]).receipt.error, 'missing_grounding_tool_receipt');
+});
+
+check('GRID unavailable and ambiguous responses must be explicit and claim no substitute receipt', () => {
+  const protect = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Use Protect integration to report readiness.',
+    null,
+  ).execution;
+  const unavailable = parseExecutionResult(
+    'Protect integration is unavailable.\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({
+        schemaVersion: 1,
+        status: 'blocked',
+        operation: 'infrastructure.inspect',
+        summary: 'Protect integration is unavailable because no matching Protect tool is available.',
+        evidence: [],
+        changes: [],
+        validation: [],
+        handoffs: [],
+        errors: ['protect tool unavailable'],
+      }),
+    protect.operation,
+  );
+  assert.strictEqual(validateExecutionGrounding(unavailable, protect, []).receipt.valid, true);
+
+  const ambiguousExecution = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Compare UniFi Network and Protect readiness.',
+    null,
+  ).execution;
+  assert.strictEqual(
+    validateExecutionGrounding(unavailable, ambiguousExecution, []).receipt.valid,
+    true,
+  );
+});
+
+check('GRID preview rejects fabricated commands, tokens, roles, receipts, and success paths', () => {
+  const execution = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Explain the bounded preview and approval boundary before changing Protect.',
+    null,
+  ).execution;
+  const base = {
+    schemaVersion: 1,
+    status: 'completed',
+    operation: 'change.prepare',
+    summary: 'Preview prepared from the Protect schema.',
+    evidence: ['tool:protect__readiness'],
+    changes: [],
+    validation: ['schema inspected'],
+    handoffs: [],
+    errors: [],
+  };
+  const events = [{
+    toolName: 'protect__readiness',
+    action: 'tool.action.finished',
+    status: 'succeeded',
+  }];
+  for (const claim of [
+    'Command: docker restart protect',
+    'Use approval token ABC123.',
+    'The operator role can approve.',
+    'After approval it will succeed.',
+  ]) {
+    const parsed = parseExecutionResult(
+      `${claim}\nSNFX_EXECUTION_RECEIPT\n${JSON.stringify({ ...base, summary: claim })}`,
+      execution.operation,
+    );
+    assert.strictEqual(
+      validateExecutionGrounding(parsed, execution, events).receipt.error,
+      'fabricated_operational_contract',
+      claim,
+    );
+  }
+});
+
+check('another GRID tool family remains a valid positive control', () => {
+  const execution = executionRequestForTask(
+    'grid',
+    'openclaw',
+    'Use the media integration to report service readiness.',
+    null,
+  ).execution;
+  const parsed = parseExecutionResult(
+    'Media is ready.\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({
+        schemaVersion: 1,
+        status: 'completed',
+        operation: 'infrastructure.inspect',
+        summary: 'Media is ready.',
+        evidence: ['tool:media__readiness'],
+        changes: [],
+        validation: ['read receipt checked'],
+        handoffs: [],
+        errors: [],
+      }),
+    execution.operation,
+  );
+  assert.strictEqual(validateExecutionGrounding(parsed, execution, [{
+    toolName: 'media__readiness',
+    action: 'tool.action.finished',
+    status: 'succeeded',
+  }]).receipt.valid, true);
 });
 
 check('board actions are constrained by agent ownership and authorization', () => {

@@ -595,6 +595,51 @@ function memoryRepository() {
     ]);
   });
 
+  await check('GRID operational tasks automatically persist trusted namespace grounding', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(task) {
+          assert.strictEqual(task.repository_context.execution.operation, 'infrastructure.inspect');
+          assert.deepStrictEqual(
+            task.repository_context.execution.grounding.allowedToolPrefixes,
+            ['network__'],
+          );
+          return {
+            ok: true,
+            text: 'UniFi Network readiness is unavailable.',
+            receipt: {
+              valid: true,
+              status: 'blocked',
+              operation: 'infrastructure.inspect',
+              summary: 'UniFi Network readiness is unavailable because no matching Network tool is available.',
+              evidence: [],
+              changes: [],
+              validation: [],
+              handoffs: [],
+              errors: ['network tool unavailable'],
+            },
+          };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'GRID: use UniFi Network integration to report readiness. Do not guess.',
+      runtimeId: 'openclaw',
+      agentId: 'grid',
+    }, 'owner@example.com');
+    assert.strictEqual(created.ok, true);
+    assert.strictEqual(created.task.repository_context.execution.requireReceipt, true);
+    await service.executeTask(created.task.id);
+    const failed = await repository.getTask(created.task.id);
+    assert.strictEqual(failed.status, 'failed');
+    assert.strictEqual(failed.error_code, 'execution_blocked');
+    assert.match(failed.result_summary, /Network readiness is unavailable/);
+  });
+
   await check('normal task reads omit the private objective while execution can request it', async () => {
     const queries = [];
     const repository = createAgentFabricRepository({

@@ -9,6 +9,7 @@ const {
   createDeviceStore,
   dispatchMessage,
   normalizeOpenclawApprovalEvent,
+  normalizeOpenclawToolAudit,
   readAgentConfig,
   runOpenclawAgentTurn,
   runOpenclawTalkTurn,
@@ -103,6 +104,15 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'agent.wait') {
         return scenario.terminal || { runId: params.runId, status: 'ok', stopReason: 'stop' };
+      }
+      if (method === 'audit.list') {
+        scenario.auditParams = params;
+        return {
+          events: (scenario.auditEvents || []).map((event) => ({
+            ...event,
+            runId: event.runId === 'active' ? params.runId : event.runId,
+          })),
+        };
       }
       if (method === 'chat.send') {
         scenario.talkParams = params;
@@ -265,6 +275,35 @@ function fakePackages(scenario = {}) {
       gatewayDecision: 'deny',
       decidedBy: 'operator@example.com',
     });
+  });
+
+  await check('tool audit keeps only metadata for the active run', () => {
+    assert.deepStrictEqual(normalizeOpenclawToolAudit({
+      events: [
+        {
+          kind: 'tool_action',
+          runId: 'run-1',
+          toolCallId: 'call-1',
+          toolName: 'network__readiness',
+          action: 'tool.action.finished',
+          status: 'succeeded',
+          unexpected: 'dropped',
+        },
+        {
+          kind: 'tool_action',
+          runId: 'run-other',
+          toolCallId: 'call-2',
+          toolName: 'postgres__health',
+          action: 'tool.action.finished',
+          status: 'succeeded',
+        },
+      ],
+    }, 'run-1'), [{
+      toolName: 'network__readiness',
+      toolCallId: 'call-1',
+      action: 'tool.action.finished',
+      status: 'succeeded',
+    }]);
   });
 
   await check('device identity is persisted and private token state round-trips', () => {
@@ -485,6 +524,42 @@ function fakePackages(scenario = {}) {
       client.calls.map((call) => call.method),
       ['chat.history', 'agent', 'agent.wait', 'chat.history']
     );
+  });
+
+  await check('structured tasks return bounded tool audit receipts', async () => {
+    const scenario = {
+      auditEvents: [{
+        kind: 'tool_action',
+        runId: 'active',
+        toolCallId: 'call-network-1',
+        toolName: 'network__readiness',
+        action: 'tool.action.finished',
+        status: 'succeeded',
+      }],
+    };
+    const result = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Check Network readiness.' }],
+      sessionId: 'tool-audit-session',
+      collectToolAudit: true,
+      clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-audit-'))),
+    });
+    assert.strictEqual(result.ok, true);
+    assert.deepStrictEqual(scenario.auditParams, {
+      runId: scenario.agentParams.idempotencyKey,
+      kind: 'tool_action',
+      limit: 100,
+    });
+    assert.deepStrictEqual(result.toolEvents, [{
+      toolName: 'network__readiness',
+      toolCallId: 'call-network-1',
+      action: 'tool.action.finished',
+      status: 'succeeded',
+    }]);
   });
 
   await check('pairing-required connect errors stay explicit and expose only the request id', async () => {
