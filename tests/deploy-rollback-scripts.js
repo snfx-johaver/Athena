@@ -160,22 +160,19 @@ check('deploy reports the version from inside the container',
 
 check('deploy resolves sidecar containers from Compose service IDs',
   /compose_container_id\(\)[\s\S]*docker compose ps -q "\$service"/.test(deploy)
-    && /BROWSER_CONTAINER="\$\(compose_container_id "\$BROWSER_SERVICE"\)"/.test(deploy)
-    && /UNRAID_METRICS_CONTAINER="\$\(compose_container_id "\$UNRAID_METRICS_SERVICE"\)"/.test(deploy)
-    && /KOMETA_RUNNER_CONTAINER="\$\(compose_container_id "\$KOMETA_RUNNER_SERVICE"\)"/.test(deploy),
+    && /compose_container_id "\$BROWSER_SERVICE"\s+BROWSER_CONTAINER="\$COMPOSE_CONTAINER_ID"/.test(deploy)
+    && /compose_container_id "\$UNRAID_METRICS_SERVICE"\s+UNRAID_METRICS_CONTAINER="\$COMPOSE_CONTAINER_ID"/.test(deploy)
+    && /compose_container_id "\$KOMETA_RUNNER_SERVICE"\s+KOMETA_RUNNER_CONTAINER="\$COMPOSE_CONTAINER_ID"/.test(deploy),
   'container_name is not the runtime identity after every Compose replacement');
 
 check('sidecar IDs are resolved after Compose starts the services',
   deploy.indexOf('docker compose up -d --build')
-    < deploy.indexOf('BROWSER_CONTAINER="$(compose_container_id'),
+    < deploy.indexOf('compose_container_id "$BROWSER_SERVICE"'),
   'resolving before up can observe a stale container from the previous release');
 
-check('sidecar ID resolution rejects missing or ambiguous containers',
-  /id_count=.*wc -l/.test(deploy)
-    && /0\) die "Compose did not report a container/.test(deploy)
-    && /\*\) die "Compose reported \$\{id_count\} containers/.test(deploy)
-    && !/docker compose ps -q "\$service"[\s\S]{0,80}head -n 1/.test(deploy),
-  'silently choosing the first of multiple IDs can verify a stale container');
+check('sidecar discovery requires exactly one Compose container',
+  /case "\$count" in[\s\S]*1\) COMPOSE_CONTAINER_ID="\$ids"[\s\S]*0\) die[\s\S]*\*\) die/.test(deploy),
+  'selecting the first ID turns an ambiguous Compose result into false success');
 
 // ---------------------------------------------------------------------------
 // the rollback guards
@@ -238,7 +235,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 102;
+const BASH_BLOCK_CHECKS = 112;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -456,6 +453,120 @@ if (bash.status === 0) {
     }
 
     fs.unlinkSync(bodyFixture);
+  }
+
+  // ---- Compose sidecar identity and health ------------------------------
+  //
+  // Runtime names are not identities. The Unraid host has produced names such
+  // as `2edecb8f6279_snfx-unraid-metrics`, so drive the shipped Compose lookup
+  // with fixtures and assert cardinality rather than looking for a preferred
+  // spelling. The zero and multiple cases are must-fail controls: either one
+  // returning success would make a missing or ambiguous worker look deployed.
+  const composeFnStart = deploy.indexOf('compose_container_id() {');
+  const composeFnEnd = composeFnStart >= 0 ? deploy.indexOf('\n}\n', composeFnStart) : -1;
+  const composeFn = composeFnEnd > 0 ? deploy.slice(composeFnStart, composeFnEnd + 3) : '';
+
+  check('the Compose sidecar resolver is present and extractable',
+    composeFn.includes('docker compose ps -q') && composeFn.includes('COMPOSE_CONTAINER_ID'),
+    'an empty extraction would make every fixture below test only its stub');
+
+  if (composeFn) {
+    const resolveSidecar = (ids, dockerStatus = 0) => {
+      const r = spawnSync('bash', ['-c',
+        'die() { printf "STOPPED: %s\\n" "$*" >&2; exit 1; }\n'
+        + 'docker() { '
+        + '[ "$1 $2 $3" = "compose ps -q" ] || return 97; '
+        + 'printf "%s" "$MOCK_IDS"; return "$MOCK_DOCKER_STATUS"; }\n'
+        + `${composeFn}\n`
+        + 'compose_container_id unraid-metrics\n'
+        + 'printf "ID=%s\\n" "$COMPOSE_CONTAINER_ID"',
+      ], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          MOCK_IDS: ids,
+          MOCK_DOCKER_STATUS: String(dockerStatus),
+        },
+      });
+      return {
+        status: r.status,
+        out: `${r.stdout || ''}${r.stderr || ''}`,
+      };
+    };
+
+    const generatedName = resolveSidecar('2edecb8f6279_snfx-unraid-metrics');
+    check('Compose discovery accepts one generated runtime identity',
+      generatedName.status === 0
+        && generatedName.out.includes('ID=2edecb8f6279_snfx-unraid-metrics'),
+      `status=${generatedName.status}, output=${JSON.stringify(generatedName.out)}`);
+
+    const crlfName = resolveSidecar('generated-unraid-metrics\r\n');
+    check('Compose discovery normalises a CRLF container ID',
+      crlfName.status === 0 && crlfName.out.includes('ID=generated-unraid-metrics\n'),
+      `status=${crlfName.status}, output=${JSON.stringify(crlfName.out)}`);
+
+    const missing = resolveSidecar('');
+    check('MUST-FAIL: a missing Compose worker aborts explicitly',
+      missing.status !== 0 && /did not report a container/.test(missing.out),
+      `status=${missing.status}, output=${JSON.stringify(missing.out)}`);
+
+    const ambiguous = resolveSidecar('first-id\nsecond-id');
+    check('MUST-FAIL: ambiguous Compose workers abort instead of selecting one',
+      ambiguous.status !== 0
+        && /reported 2 containers/.test(ambiguous.out)
+        && /first-id/.test(ambiguous.out)
+        && /second-id/.test(ambiguous.out),
+      `status=${ambiguous.status}, output=${JSON.stringify(ambiguous.out)}`);
+
+    const queryFailed = resolveSidecar('', 42);
+    check('a failed Compose query is not collapsed into a missing worker',
+      queryFailed.status !== 0 && /could not query Compose/.test(queryFailed.out),
+      `status=${queryFailed.status}, output=${JSON.stringify(queryFailed.out)}`);
+  }
+
+  const healthFnStart = deploy.indexOf('worker_is_healthy() {');
+  const healthFnEnd = healthFnStart >= 0 ? deploy.indexOf('\n}\n', healthFnStart) : -1;
+  const healthFn = healthFnEnd > 0 ? deploy.slice(healthFnStart, healthFnEnd + 3) : '';
+
+  check('the worker health verifier is present and extractable',
+    healthFn.includes('.State.Health.Status') && healthFn.includes('did not become healthy'),
+    'an empty extraction would let the health fixtures pass without a guard');
+
+  if (healthFn) {
+    const verifyWorker = (status) => {
+      const r = spawnSync('bash', ['-c',
+        'die() { printf "STOPPED: %s\\n" "$*" >&2; exit 1; }\n'
+        + 'ok() { printf "OK: %s\\n" "$*"; }\n'
+        + 'sleep() { :; }\n'
+        + 'seq() { printf "1\\n2\\n"; }\n'
+        + 'docker() { [ "$1" = inspect ] || return 97; '
+        + 'printf "%s\\n" "$MOCK_HEALTH"; }\n'
+        + `${healthFn}\n`
+        + 'worker_is_healthy generated-id "Unraid metrics worker" "metrics unavailable"',
+      ], {
+        encoding: 'utf8',
+        env: { ...process.env, MOCK_HEALTH: status },
+      });
+      return {
+        status: r.status,
+        out: `${r.stdout || ''}${r.stderr || ''}`,
+      };
+    };
+
+    const healthyWorker = verifyWorker('healthy');
+    check('a healthy worker passes the shipped verifier',
+      healthyWorker.status === 0 && /is healthy and private/.test(healthyWorker.out),
+      `status=${healthyWorker.status}, output=${JSON.stringify(healthyWorker.out)}`);
+
+    const unhealthyWorker = verifyWorker('unhealthy');
+    check('MUST-FAIL: an unhealthy worker aborts explicitly',
+      unhealthyWorker.status !== 0 && /did not become healthy/.test(unhealthyWorker.out),
+      `status=${unhealthyWorker.status}, output=${JSON.stringify(unhealthyWorker.out)}`);
+
+    const unknownWorker = verifyWorker('unknown');
+    check('MUST-FAIL: an uninspectable worker cannot pass as healthy',
+      unknownWorker.status !== 0 && /did not become healthy/.test(unknownWorker.out),
+      `status=${unknownWorker.status}, output=${JSON.stringify(unknownWorker.out)}`);
   }
 
   // -------------------------------------------------------------------------

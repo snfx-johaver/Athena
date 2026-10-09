@@ -252,6 +252,22 @@ const MUTATIONS = [
     'case "$(front_door_verdict "$FRONT_CODE" "$FRONT_BODY")" in',
     'case "$(front_door_verdict "$FRONT_CODE" /dev/null)" in'],
 
+  // --- Compose sidecar discovery and health -------------------------------
+  //
+  // `head -n 1` was the original tempting fix for generated container names.
+  // It converts an ambiguous result into a plausible ID and is therefore the
+  // exact success-shaped null this resolver must reject.
+  ['M-fa sidecar discovery accepts any non-zero number of containers',
+    '    1) COMPOSE_CONTAINER_ID="$ids" ;;',
+    '    [1-9]*) COMPOSE_CONTAINER_ID="$(printf \'%s\\n\' "$ids" | head -n 1)" ;;'],
+
+  // A health response has to be interpreted, not merely present. `unhealthy`
+  // is a non-empty, successful docker-inspect result and was the missing
+  // negative control in the old string-presence checks.
+  ['M-fb every reported worker health state is accepted',
+    '    if [ "$status" = "healthy" ]; then',
+    '    if [ -n "$status" ]; then'],
+
   // --- retention: the only code here whose success case is `rm` -------------
   //
   // Every mutation above makes the script report something wrong. These make it

@@ -1198,22 +1198,27 @@ docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SER
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
 compose_container_id() {
-  local service="$1" ids id_count
+  local service="$1" ids count
   if ! ids="$(docker compose ps -q "$service" 2>/dev/null)"; then
-    die "Compose could not resolve the container for service ${service}.
+    die "could not query Compose for service ${service}.
     docker compose ps ${service}
     docker compose logs --tail 100 ${service}"
   fi
   ids="$(printf '%s\n' "$ids" | tr -d '\r' | sed '/^[[:space:]]*$/d')"
-  id_count="$(printf '%s\n' "$ids" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
-  case "$id_count" in
-    1) printf '%s' "$ids" ;;
+  if [ -z "$ids" ]; then
+    count=0
+  else
+    count="$(printf '%s\n' "$ids" | wc -l | tr -d ' ')"
+  fi
+  case "$count" in
+    1) COMPOSE_CONTAINER_ID="$ids" ;;
     0) die "Compose did not report a container for service ${service}.
-      docker compose ps ${service}
-      docker compose logs --tail 100 ${service}" ;;
-    *) die "Compose reported ${id_count} containers for service ${service}; expected exactly one.
-      docker compose ps ${service}
-      Resolve the duplicate containers before deploying." ;;
+         docker compose ps ${service}
+         docker compose logs --tail 100 ${service}" ;;
+    *) die "Compose reported ${count} containers for service ${service}; expected exactly one.
+         container IDs:
+$(printf '%s\n' "$ids" | sed 's/^/           /')
+         docker compose ps ${service}" ;;
   esac
 }
 
@@ -1221,9 +1226,12 @@ compose_container_id() {
 # Compose can leave a healthy replacement under a generated name after a prior
 # recreate. Resolve the actual container IDs from the service model that `up`
 # just used, so verification observes the containers it started.
-BROWSER_CONTAINER="$(compose_container_id "$BROWSER_SERVICE")"
-UNRAID_METRICS_CONTAINER="$(compose_container_id "$UNRAID_METRICS_SERVICE")"
-KOMETA_RUNNER_CONTAINER="$(compose_container_id "$KOMETA_RUNNER_SERVICE")"
+compose_container_id "$BROWSER_SERVICE"
+BROWSER_CONTAINER="$COMPOSE_CONTAINER_ID"
+compose_container_id "$UNRAID_METRICS_SERVICE"
+UNRAID_METRICS_CONTAINER="$COMPOSE_CONTAINER_ID"
+compose_container_id "$KOMETA_RUNNER_SERVICE"
+KOMETA_RUNNER_CONTAINER="$COMPOSE_CONTAINER_ID"
 
 # ---------------------------------------------------------------------------
 say "Verifying"
@@ -1244,33 +1252,26 @@ done
     rollback: bash ${DEPLOY_DIR}/scripts/rollback-snfx-5.0.sh"
 ok "container is healthy"
 
-BROWSER_HEALTHY=""
-for _ in $(seq 1 45); do
-  sleep 2
-  BROWSER_STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$BROWSER_CONTAINER" 2>/dev/null || echo unknown)"
-  if [ "$BROWSER_STATUS" = "healthy" ]; then
-    BROWSER_HEALTHY="yes"; break
-  fi
-  if [ "$BROWSER_STATUS" = "unhealthy" ]; then break; fi
-done
-[ -n "$BROWSER_HEALTHY" ] || die "browser worker did not become healthy.
-    docker logs --tail 100 ${BROWSER_CONTAINER}
-    the main site may still be healthy, but browser tasks are unavailable"
-ok "browser worker is healthy and private"
+worker_is_healthy() {
+  local container="$1" worker="$2" unavailable="$3" status healthy=""
+  for _ in $(seq 1 45); do
+    sleep 2
+    status="$(docker inspect -f '{{.State.Health.Status}}' "$container" 2>/dev/null || echo unknown)"
+    if [ "$status" = "healthy" ]; then
+      healthy="yes"; break
+    fi
+    if [ "$status" = "unhealthy" ]; then break; fi
+  done
+  [ -n "$healthy" ] || die "${worker} did not become healthy.
+    docker logs --tail 100 ${container}
+    ${unavailable}"
+  ok "${worker} is healthy and private"
+}
 
-UNRAID_METRICS_HEALTHY=""
-for _ in $(seq 1 45); do
-  sleep 2
-  UNRAID_METRICS_STATUS="$(docker inspect -f '{{.State.Health.Status}}' "$UNRAID_METRICS_CONTAINER" 2>/dev/null || echo unknown)"
-  if [ "$UNRAID_METRICS_STATUS" = "healthy" ]; then
-    UNRAID_METRICS_HEALTHY="yes"; break
-  fi
-  if [ "$UNRAID_METRICS_STATUS" = "unhealthy" ]; then break; fi
-done
-[ -n "$UNRAID_METRICS_HEALTHY" ] || die "Unraid metrics worker did not become healthy.
-    docker logs --tail 100 ${UNRAID_METRICS_CONTAINER}
-    the main site may still be healthy, but GPU and disk metrics are unavailable"
-ok "Unraid metrics worker is healthy and private"
+worker_is_healthy "$BROWSER_CONTAINER" "browser worker" \
+  "the main site may still be healthy, but browser tasks are unavailable"
+worker_is_healthy "$UNRAID_METRICS_CONTAINER" "Unraid metrics worker" \
+  "the main site may still be healthy, but GPU and disk metrics are unavailable"
 
 KOMETA_RUNNER_RUNNING=""
 for _ in $(seq 1 45); do

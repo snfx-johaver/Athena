@@ -72,7 +72,8 @@ check('metrics helper is private, read-only, authenticated, and deployment-verif
   assert.match(service, /UNRAID_METRICS_TOKEN=\$\{BROWSER_WORKER_TOKEN:/);
   assert.match(compose, /UNRAID_METRICS_URL=http:\/\/unraid-metrics:3211\/metrics/);
   assert.match(deploy, /UNRAID_METRICS_SERVICE="unraid-metrics"/);
-  assert.match(deploy, /Unraid metrics worker is healthy and private/);
+  assert.match(deploy,
+    /worker_is_healthy "\$UNRAID_METRICS_CONTAINER" "Unraid metrics worker"/);
 });
 
 console.log(`\n${passed} Unraid metric checks passed.`);
