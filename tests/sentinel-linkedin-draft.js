@@ -132,30 +132,69 @@ async function main() {
       ).kind,
       'draft',
     );
+    for (const verb of ['post', 'share', 'send', 'submit']) {
+      assert.strictEqual(
+        classifySentinelLinkedinRequest(
+          `SENTINEL, create a local LinkedIn draft preview; do not ${verb} to LinkedIn.`,
+        ).kind,
+        'draft',
+        `direct ${verb} prohibition must preserve the local draft route`,
+      );
+    }
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL please create a local LinkedIn preview; do not post or share to LinkedIn.',
+      ).kind,
+      'draft',
+    );
   });
 
-  await check('refuses publication or scheduling authority deterministically', () => {
+  await check('classifies publication or scheduling requests without claiming approval', () => {
     const publish = classifySentinelLinkedinRequest(
       'SENTINEL, draft and publish this LinkedIn post.',
     );
-    assert.strictEqual(publish.kind, 'refuse');
-    assert.match(publish.text, /approval_required/);
-    assert.match(publish.text, /separate immutable scheduler action/);
+    assert.strictEqual(publish.kind, 'draft');
+    assert.strictEqual(publish.externalRequested, true);
     const schedule = classifySentinelLinkedinRequest(
       'SENTINEL, create a LinkedIn preview and schedule it tomorrow.',
     );
-    assert.strictEqual(schedule.kind, 'refuse');
+    assert.strictEqual(schedule.externalRequested, true);
     assert.strictEqual(
       classifySentinelLinkedinRequest(
         'SENTINEL, create a local LinkedIn draft and post the draft to LinkedIn.',
-      ).kind,
-      'refuse',
+      ).externalRequested,
+      true,
     );
     assert.strictEqual(
       classifySentinelLinkedinRequest(
         'SENTINEL, prepare a LinkedIn preview and share it.',
-      ).kind,
-      'refuse',
+      ).externalRequested,
+      true,
+    );
+    const padded = `SENTINEL, create a local LinkedIn draft preview. ${'context '.repeat(450)}`
+      + 'Then publish it to LinkedIn.';
+    assert.ok(padded.length > 3000);
+    assert.strictEqual(classifySentinelLinkedinRequest(padded).externalRequested, true);
+  });
+
+  await check('does not create drafts for advisory or explanatory prompts', () => {
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, advise me whether I should create a local LinkedIn draft preview.',
+      ),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'SENTINEL, explain how to create a local LinkedIn draft preview.',
+      ),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'Ask SENTINEL whether creating a local LinkedIn draft preview is appropriate.',
+      ),
+      null,
     );
   });
 
@@ -191,6 +230,32 @@ async function main() {
     assert.match(result.text, /A016-MARKER/);
     assert.match(result.text, /nothing was published or scheduled/i);
     assert.deepStrictEqual([...new Set(store.calls.map(call => call.type))], ['create', 'get']);
+  });
+
+  await check('creates only the local draft when external submission is requested', async () => {
+    const store = createStore({
+      final: saved => completedAction(saved),
+    });
+    const result = await routeSentinelLinkedinDraft({
+      text: 'SENTINEL, create a local LinkedIn draft preview with marker: A016-MARKER, '
+        + 'then publish it to LinkedIn.',
+      owner: 'owner@example.com',
+      getBoard: async () => board(),
+      store,
+      env: { SENTINEL_LINKEDIN_DRAFT_WAIT_MS: '0' },
+    });
+    assert.strictEqual(result.ok, true);
+    assert.deepStrictEqual(result.externalAction, {
+      status: 'unavailable',
+      reason: 'no_authorized_linkedin_publish_or_schedule_action',
+    });
+    assert.match(result.text, /External action: unavailable/);
+    assert.match(result.text, /No approval was requested/);
+    assert.doesNotMatch(result.text, /approval_required/);
+    const creates = store.calls.filter(call => call.type === 'create');
+    assert.strictEqual(creates.length, 1);
+    assert.strictEqual(creates[0].action.capability, 'linkedin.scheduler.draft');
+    assert.strictEqual(creates[0].action.authorizationMode, 'prepare');
   });
 
   await check('fails closed when the completed receipt has no final preview', async () => {

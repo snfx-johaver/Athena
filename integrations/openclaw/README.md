@@ -255,9 +255,10 @@ The authenticated browser Agent surface may route an explicit SENTINEL request
 for a local LinkedIn draft or final preview into that same ATLAS-owned queue.
 This is a deterministic server-side handoff, not a Sentinel tool grant and not
 an arbitrary OpenClaw prompt. The response reports success only after the
-Scout receipt and local draft exist. Publish or schedule requests are refused.
-They return `approval_required` for a separate immutable scheduler action
-rather than claiming the draft capability is absent.
+Scout receipt and local draft exist. A combined publish or schedule request
+still produces only that safe local draft. The response reports the external
+action as `unavailable` with `no_authorized_linkedin_publish_or_schedule_action`;
+it does not claim that approval exists when no durable executable action exists.
 
 Install `skills/execution-contract/SKILL.md` as a shared skill and add
 `execution-contract` to every private agent without removing its existing

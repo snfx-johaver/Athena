@@ -109,7 +109,8 @@ executed as an arbitrary prompt or tool request.
 
 Success is returned only after the action receipt contains a 1-3000 character
 `final_preview`; declared markers must remain present. A queued action is
-reported as queued, not completed. Any request to publish or schedule is
-returned as `approval_required`: an external submission needs a separate
-immutable scheduler action and explicit approval. SENTINEL gains no LinkedIn
-publication authority.
+reported as queued, not completed. A combined publish or schedule request still
+creates only the reversible local draft and reports the external action as
+`unavailable` because no authorized LinkedIn publish or schedule action exists.
+It never fabricates an approval claim. SENTINEL gains no LinkedIn publication
+authority.
