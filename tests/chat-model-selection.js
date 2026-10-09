@@ -19,10 +19,15 @@ const available = ['qwen3:8b', 'llama3.2:latest'];
 const isChatCapable = model => !model.includes('embed');
 
 const topLevelCatalogue = normalizeLocalModelCatalogue(
-  [{ id: 'qwen3:8b' }, { name: 'llama3.2:latest' }],
+  ['qwen3:8b', { name: 'llama3.2:latest' }, { id: 'mistral:latest', owned_by: 'local' }],
   isChatCapable
 );
-assert.deepStrictEqual(topLevelCatalogue.models, available);
+assert.deepStrictEqual(topLevelCatalogue.models, [...available, 'mistral:latest']);
+assert.deepStrictEqual(topLevelCatalogue.entries, [
+  { id: 'qwen3:8b' },
+  { name: 'llama3.2:latest', id: 'llama3.2:latest' },
+  { id: 'mistral:latest', owned_by: 'local' },
+]);
 const topLevelRuntime = selectChatModel({
   provider: 'local',
   requestedModel: 'qwen3:8b',
@@ -98,6 +103,21 @@ const malformedEntryRuntime = selectChatModel({
 });
 assert.strictEqual(malformedEntryRuntime.reason, 'model_catalog_unavailable');
 assert.notStrictEqual(malformedEntryRuntime.reason, 'model_unavailable');
+assert.strictEqual(
+  normalizeLocalModelCatalogue(
+    { data: [{ id: 'qwen3:8b' }, null] },
+    isChatCapable
+  ).ok,
+  false,
+  'mixed valid and malformed entries fail the entire catalogue closed'
+);
+for (const malformed of [[null], [42], ['']]) {
+  assert.strictEqual(
+    normalizeLocalModelCatalogue(malformed, isChatCapable).ok,
+    false,
+    `top-level malformed catalogue ${JSON.stringify(malformed)} must fail closed`
+  );
+}
 
 const nonChatOnlyCatalogue = normalizeLocalModelCatalogue(
   { data: [{ id: 'nomic-embed-text:latest' }] },
@@ -233,6 +253,9 @@ const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const admin = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
+const integrationsRouteStart = server.indexOf("app.put('/api/admin/integrations'");
+const integrationsRouteEnd = server.indexOf("app.post('/api/admin/integrations/test-localai'", integrationsRouteStart);
+const integrationsRoute = server.slice(integrationsRouteStart, integrationsRouteEnd);
 assert.doesNotMatch(app, /dolphin-2\.6-mistral-7b/i);
 assert.match(server, /resolveRequestChatModel\(\s*provider,\s*requestedModel/);
 assert.match(server, /X-SNFX-AI-Model-Reconciled/);
@@ -246,6 +269,16 @@ assert.match(
   /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)[\s\S]*?if \(!catalogue\.ok\)/,
   'runtime and settings admission must classify malformed successful catalogues as unknown'
 );
+assert.match(
+  server,
+  /data:\s*catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/,
+  'the browser model endpoint must return canonical id-bearing catalogue entries'
+);
+assert.match(
+  app,
+  /data\.data\.filter\(function\(m\)[\s\S]*?m && m\.id[\s\S]*?chatModels\.map\(function\(m\) \{ return m\.id; \}\)/,
+  'the browser picker contract consumes canonical id-bearing entries'
+);
 assert.doesNotMatch(
   server,
   /Array\.isArray\(data && data\.data\)[\s\S]{0,200}:\s*\[\]/,
@@ -255,6 +288,14 @@ assert.doesNotMatch(
   server,
   /if \('localaiChatModel' in body\) updated\.localaiChatModel[^;]*;\s*settings\.integrations = updated;/,
   'MUST-FAIL control: bounded-string persistence alone must not bypass catalogue admission'
+);
+const admissionIndex = integrationsRoute.indexOf('const catalogue = await loadLocalChatModels');
+const redisSaveIndex = integrationsRoute.indexOf('saveSocialSettings(socialSettings)');
+const redisEnvIndex = integrationsRoute.indexOf('process.env.REDIS_HOST');
+assert.ok(admissionIndex !== -1 && redisSaveIndex !== -1 && redisEnvIndex !== -1);
+assert.ok(
+  admissionIndex < redisSaveIndex && admissionIndex < redisEnvIndex,
+  'MUST-FAIL control: rejected model admission must return before Redis persistence or runtime mutation'
 );
 assert.match(admin, /data-model-state="unavailable"/);
 assert.match(admin, /data-model-state="unknown"/);

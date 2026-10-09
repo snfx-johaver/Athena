@@ -5433,19 +5433,9 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     updated.gaId = /^(G-[A-Z0-9]+|UA-\d+-\d+)?$/i.test(gaId) ? gaId : '';
   }
 
-  if (body.redis && typeof body.redis === 'object') {
-    const socialSettings = loadSocialSettings();
-    const redisHost = resolveRedisHost(String(body.redis.host || '').slice(0, 200));
-    const redisPort = resolveRedisPort(body.redis.port);
-    socialSettings.redis = {
-      host: redisHost,
-      port: redisPort,
-    };
-    saveSocialSettings(socialSettings);
-    process.env.REDIS_HOST = socialSettings.redis.host;
-    process.env.REDIS_PORT = String(socialSettings.redis.port);
-  }
-
+  // Validate every fallible model-catalogue condition before Redis or any
+  // other persistent/runtime side effect. A rejected combined save must not
+  // partially apply unrelated integration settings.
   if ('localaiChatModel' in body) {
     const catalogue = await loadLocalChatModels(undefined, {
       baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
@@ -5478,6 +5468,19 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
         model: updated.localaiChatModel || 'qwen3:8b',
       });
     }
+  }
+
+  if (body.redis && typeof body.redis === 'object') {
+    const socialSettings = loadSocialSettings();
+    const redisHost = resolveRedisHost(String(body.redis.host || '').slice(0, 200));
+    const redisPort = resolveRedisPort(body.redis.port);
+    socialSettings.redis = {
+      host: redisHost,
+      port: redisPort,
+    };
+    saveSocialSettings(socialSettings);
+    process.env.REDIS_HOST = socialSettings.redis.host;
+    process.env.REDIS_PORT = String(socialSettings.redis.port);
   }
 
   settings.integrations = updated;
@@ -6314,10 +6317,7 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     }
     res.json({
       ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
-      data: catalogue.entries.filter((model) => {
-        const id = typeof model === 'string' ? model : model && (model.id || model.name);
-        return isChatCapableModelId(id);
-      }),
+      data: catalogue.entries.filter(model => isChatCapableModelId(model.id)),
     });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });

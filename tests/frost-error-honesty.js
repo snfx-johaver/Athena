@@ -101,7 +101,7 @@ const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
   : serverSrc.slice(modelsEndpointStart, modelsEndpointEnd);
 check('the models endpoint filters by the same server-side capability classifier',
   /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)/.test(modelsEndpointSrc)
-    && /return isChatCapableModelId\(id\)/.test(modelsEndpointSrc));
+    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/.test(modelsEndpointSrc));
 const nonChatSelection = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
