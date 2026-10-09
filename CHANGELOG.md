@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.9](https://github.com/snfx-johaver/snfx-online/compare/v5.32.8...v5.32.9) (2026-10-09)
+
+
+### Fixed
+
+* **widgets:** restore live Synology telemetry ([#271](https://github.com/snfx-johaver/snfx-online/issues/271)) ([0687d20](https://github.com/snfx-johaver/snfx-online/commit/0687d20f7f4b571d7cabd560a3cbc7a0a0950b0b))
+
 ## [5.32.8](https://github.com/snfx-johaver/snfx-online/compare/v5.32.7...v5.32.8) (2026-10-09)
 
 
