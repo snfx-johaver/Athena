@@ -20,6 +20,10 @@ direct-provider tool loop is built.
 
 - SNFX classifies Home Assistant turns with a non-executing synthetic route
   tool. The classifier has no fixed device-domain list.
+- The authoritative HEARTH route has no runtime cutover selector. Route
+  classification and execution have one server-owned path, so a stale browser
+  config or environment flag cannot silently restore the removed aggregate-hub
+  owner.
 - `home-read` and `home-control` profiles are intercepted before Frost board
   context, site RAG, or web-search context is loaded.
 - Operational turns are pinned to the OpenClaw `hearth` agent.
@@ -66,10 +70,10 @@ suite exited `0` after the routing, receipt, frontend, and documentation changes
 
 ## Rollback
 
-Rollback is configuration-only:
+Rollback requires restoring both halves of the former topology:
 
 1. Re-enable the `homeassistant` upstream in the aggregate hub backup.
-2. Revert the SNFX authoritative routing commit.
+2. Revert the SNFX authoritative routing commit and deploy that build.
 3. Remove `homeassistant-authoritative` from HEARTH's skill list if the old
    OpenClaw behavior is also required.
 

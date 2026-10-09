@@ -183,7 +183,6 @@ function converse(turns, searchEveryNth) {
     chatInFlight: false,
     isSearchEnabled: false,
     browserWorkerCutoverEnabled: false,
-    homeAssistantOpenclawCutoverEnabled: false,
     interactionMode: 'direct',
     currentProvider: 'local',
     isMcpEnabled: false,

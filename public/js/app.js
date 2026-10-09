@@ -7880,7 +7880,6 @@
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
       var openclawConfigured = false;
-      var homeAssistantOpenclawCutoverEnabled = false;
       var browserWorkerCutoverEnabled = false;
       var configuredAgentRuntimes = [];
       var agentRuntimesReady = false;
@@ -8014,7 +8013,6 @@
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
         openclawConfigured = configured.indexOf('openclaw') !== -1;
-        homeAssistantOpenclawCutoverEnabled = cfg && cfg.homeAssistantOpenclawCutoverEnabled === true;
         browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
@@ -9517,7 +9515,7 @@
       }
 
       function resolveHomeAssistantControlProvider() {
-        if (homeAssistantOpenclawCutoverEnabled && openclawConfigured) return 'openclaw';
+        if (openclawConfigured) return 'openclaw';
         return '';
       }
 
@@ -9563,17 +9561,12 @@
       }
       function resolveFutureTurnRoute(text) {
         var explicitHomeAssistantControl = isExplicitHomeAssistantControlRequest(text);
-        if (!homeAssistantOpenclawCutoverEnabled && !explicitHomeAssistantControl) {
-          return Promise.resolve(null);
-        }
         return resolveMcpTurnRoute(text).then(function(route) {
           if (route || !explicitHomeAssistantControl) return route;
-          var provider = homeAssistantOpenclawCutoverEnabled
-            ? resolveHomeAssistantControlProvider()
-            : resolveMcpRoutingProvider();
+          var provider = resolveHomeAssistantControlProvider();
           if (!provider) return null;
           return {
-            route: homeAssistantOpenclawCutoverEnabled ? 'homeassistant' : 'mcp',
+            route: 'homeassistant',
             provider: provider,
             capabilityProfiles: ['home-read', 'home-control'],
           };
@@ -10188,8 +10181,7 @@
           userHistoryEntry.channel = 'browser';
           if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
           else unavailableBrowserTask(text, 'text');
-        } else if (homeAssistantOpenclawCutoverEnabled
-            && isExplicitHomeAssistantControlRequest(text)) {
+        } else if (isExplicitHomeAssistantControlRequest(text)) {
           userHistoryEntry.channel = 'direct';
           var homeControlProvider = resolveHomeAssistantControlProvider();
           if (!homeControlProvider) {

@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=12';
+import { VOICE_CONFIG } from './config.js?v=13';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=8';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=9';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
 

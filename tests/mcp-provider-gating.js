@@ -69,18 +69,18 @@ ok(/choose the mutation tool rather than a prerequisite search tool/.test(source
 ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
   'area requests are classified for one bulk MCP mutation');
 ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source)
-    && /if \(homeAssistantOpenclawCutoverEnabled\)[^]*?classifyHomeAssistantTurn\(/.test(routeSource),
+    && /const homeAssistantDecision = await classifyHomeAssistantTurn\(/.test(routeSource),
   'Home Assistant classification uses a non-executing synthetic route tool');
-ok(/if \(homeAssistantOpenclawCutoverEnabled\)[^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
+ok(/classifyHomeAssistantTurn\([^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
   'Home Assistant routing is decided before the aggregate MCP catalogue is required');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/if \(mcpBoundary\.privateMcpAllowed[^]*?homeAssistantOpenclawCutoverEnabled[^]*?hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
+ok(/if \(mcpBoundary\.privateMcpAllowed[^]*?hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
   'Home Assistant profiles are executed only by OpenClaw HEARTH');
-ok(/allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/.test(chatRoute),
-  'the legacy direct MCP catalogue is restored when the HEARTH cutover is off');
+ok(/allowHomeAssistant:\s*false/.test(chatRoute),
+  'the aggregate MCP catalogue can never restore a second Home Assistant owner');
 ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
     && /Home Assistant result could not be verified/.test(chatRoute),
   'HEARTH results require a valid structured verification receipt');

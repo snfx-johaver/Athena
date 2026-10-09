@@ -7,19 +7,17 @@ const path = require('path');
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_RECEIPT_MARKER,
+  HOME_ASSISTANT_ROUTE_TOOL_NAME,
   HOME_ASSISTANT_ROUTE_TOOL,
   hasHomeAssistantProfile,
   homeAssistantContext,
+  homeAssistantRouteDecision,
+  homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
   parseHomeAssistantReceipt,
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
 const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
-const {
-  HOME_ASSISTANT_OPENCLAW_CUTOVER_ENV,
-  isHomeAssistantOpenclawCutoverEnabled,
-} = require('../lib/frostCutoverFlags');
-
 let passed = 0;
 let failed = 0;
 
@@ -85,17 +83,187 @@ check('the dedicated HEARTH route is selected only by HA profiles', () => {
   assert.strictEqual(hasHomeAssistantProfile(['home-control']), true);
 });
 
-check('the Home Assistant strangler flag is default-off and reversible OFF ON OFF ON', () => {
-  const sequence = [undefined, 'true', 'false', 'true'].map((value) =>
-    isHomeAssistantOpenclawCutoverEnabled(
-      value === undefined ? {} : { [HOME_ASSISTANT_OPENCLAW_CUTOVER_ENV]: value },
-    ));
-  assert.deepStrictEqual(sequence, [false, true, false, true]);
-  assert.throws(
-    () => assert.deepStrictEqual(sequence, [true, true, true, true]),
-    assert.AssertionError,
-    'must-fail control: a stuck-on flag must be detected',
-  );
+check('route decisions grant reads narrowly and require the control profile for every write', () => {
+  const evaluatorCases = [
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_bulk_control: a user asks to bulk control. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_call_event: a user asks to call event. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_call_service: a user asks to call service. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_delete_dashboard: a user asks to config delete dashboard. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_delete_dashboard_resource: a user asks to config delete dashboard resource. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_automation: a user asks to config get automation using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_calendar_events: a user asks to config get calendar events using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_category: a user asks to config get category using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_dashboard: a user asks to config get dashboard using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_label: a user asks to config get label using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_scene: a user asks to config get scene using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_script: a user asks to config get script using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_list_dashboard_resources: a user asks to config list dashboard resources using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_list_groups: a user asks to config list groups using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_list_helpers: a user asks to config list helpers using read-only access. Do not change state.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_automation: a user asks to config remove automation. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_calendar_event: a user asks to config remove calendar event. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_category: a user asks to config remove category. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_group: a user asks to config remove group. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_label: a user asks to config remove label. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_scene: a user asks to config remove scene. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_script: a user asks to config remove script. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_automation: a user asks to config set automation. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_calendar_event: a user asks to config set calendar event. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_category: a user asks to config set category. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_dashboard: a user asks to config set dashboard. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_dashboard_resource: a user asks to config set dashboard resource. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_group: a user asks to config set group. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_helper: a user asks to config set helper. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_label: a user asks to config set label. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+  ];
+  for (const { operation, text } of evaluatorCases) {
+    assert.deepStrictEqual(homeAssistantRouteDecision({ operation, text }), {
+      route: 'homeassistant',
+      provider: 'openclaw',
+      capabilityProfiles: operation === 'control'
+        ? ['home-read', 'home-control']
+        : ['home-read'],
+      toolNames: [HOME_ASSISTANT_ROUTE_TOOL_NAME],
+    }, text);
+  }
+  for (const text of [
+    'Turn off the office lights.',
+    'Delete the Home Assistant automation.',
+    'Call the lock service on the front door.',
+  ]) {
+    const decision = homeAssistantRouteDecision({ operation: 'control', text });
+    assert.deepStrictEqual(decision.capabilityProfiles, ['home-read', 'home-control'], text);
+    assert.ok(decision.capabilityProfiles.includes('home-control'), text);
+  }
+});
+
+check('malformed, ambiguous, negated, and no-tool classifier results fail closed', () => {
+  for (const args of [
+    null,
+    {},
+    { operation: '' },
+    { operation: 'delete' },
+    { operation: 'home-read' },
+  ]) {
+    assert.strictEqual(homeAssistantRouteDecision(args), null);
+  }
+  const prompt = homeAssistantRoutingSystemPrompt();
+  assert.match(prompt, /negated requests that ask for no Home Assistant operation/);
+  assert.match(prompt, /Ambiguous Home Assistant targets still route/);
+  assert.match(prompt, /general conversation/);
+  assert.match(prompt, /Never substitute another MCP server or tool namespace/);
+  assert.match(prompt, /classification never authorizes execution/);
+  assert.match(prompt, /routing-contract check that says not to execute still requires classification/);
+});
+
+check('the authoritative route excludes HA from aggregate MCP while preserving another integration', () => {
+  const catalogue = {
+    ok: true,
+    tools: [
+      { name: 'homeassistant__ha_config_get_scene' },
+      { name: 'searxng__search' },
+    ],
+    routes: {
+      homeassistant__ha_config_get_scene: { id: 'homeassistant-direct' },
+      searxng__search: { id: 'aggregate-hub' },
+    },
+  };
+  const home = filterMcpCatalogue(catalogue, ['home-read'], { allowHomeAssistant: false });
+  assert.deepStrictEqual(home.tools, []);
+  assert.strictEqual(home.ok, false);
+  const search = filterMcpCatalogue(catalogue, ['web-research'], { allowHomeAssistant: false });
+  assert.deepStrictEqual(search.tools.map(tool => tool.name), ['searxng__search']);
+  assert.deepStrictEqual(search.routes.searxng__search, { id: 'aggregate-hub' });
 });
 
 check('the legacy MCP catalogue and HEARTH catalogue switch without duplication', () => {
@@ -282,9 +450,10 @@ check('server routes HA before board and site context are loaded', () => {
   );
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
-  assert.match(server, /if \(homeAssistantOpenclawCutoverEnabled\) \{[\s\S]*?classifyHomeAssistantTurn\(/);
-  assert.match(server, /allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/);
-  assert.match(server, /homeAssistantOpenclawCutoverEnabled:\s*isHomeAssistantOpenclawCutoverEnabled\(\)/);
+  assert.match(server, /const homeAssistantDecision = await classifyHomeAssistantTurn\(/);
+  assert.match(server, /allowHomeAssistant:\s*false/);
+  assert.match(server, /return homeAssistantRouteDecision\(args\)/);
+  assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);
   assert.match(server, /reason:\s*parsed\.reason/);

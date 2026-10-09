@@ -117,6 +117,8 @@ const {
   HOME_ASSISTANT_ROUTE_TOOL,
   hasHomeAssistantProfile,
   homeAssistantContext,
+  homeAssistantRouteDecision,
+  homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
   parseHomeAssistantReceipt,
   storeHomeAssistantContext,
@@ -240,7 +242,6 @@ const {
   filterMcpCatalogue,
 } = require('./lib/capabilityProfiles');
 const {
-  isHomeAssistantOpenclawCutoverEnabled,
   isBrowserWorkerCutoverEnabled,
 } = require('./lib/frostCutoverFlags');
 const { executionVisibility } = require('./lib/runtimeRegistry');
@@ -6178,7 +6179,6 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     ),
     webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
-    homeAssistantOpenclawCutoverEnabled: isHomeAssistantOpenclawCutoverEnabled(),
     browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
   });
 });
@@ -6519,20 +6519,11 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
 }
 
 async function classifyHomeAssistantTurn(provider, model, text, int, context, signal) {
-  const contextHint = context && context.entities && context.entities.length
-    ? ` A prior Home Assistant turn resolved these entity IDs: ${
-      context.entities.map(entity => entity.entityId).join(', ')
-    }. Treat pronouns or contextual property changes as Home Assistant only when they refer to that set.`
-    : '';
   const upstream = await mcpUpstreamRequest(provider, {
     messages: [
       {
         role: 'system',
-        content: 'Classify one Frost request. Call route_home_assistant exactly once if answering or '
-          + 'executing it requires current Home Assistant data or a Home Assistant state change. '
-          + 'Do not call it for general conversation, public web questions, widgets, media, infrastructure, '
-          + 'or hypothetical smart-home discussion. Classification only: never claim that an action ran.'
-          + contextHint,
+        content: homeAssistantRoutingSystemPrompt({ context }),
       },
       { role: 'user', content: text },
     ],
@@ -6567,17 +6558,9 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
   try {
     args = selected.arguments ? JSON.parse(selected.arguments) : {};
   } catch {
-    args = {};
+    return null;
   }
-  const operation = args.operation === 'control' ? 'control' : 'read';
-  return {
-    route: 'homeassistant',
-    provider: 'openclaw',
-    capabilityProfiles: operation === 'control'
-      ? ['home-read', 'home-control']
-      : ['home-read'],
-    toolNames: ['openclaw:hearth:homeassistant'],
-  };
+  return homeAssistantRouteDecision(args);
 }
 
 app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
@@ -6607,8 +6590,6 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     });
   }
   const timeoutMs = resolveMcpTimeoutMs(int);
-  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
-
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
@@ -6621,17 +6602,15 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     if (!selection.ok) return sendChatModelSelectionError(res, selection);
     const model = selection.model;
     setChatModelSelectionHeaders(res, selection);
-    if (homeAssistantOpenclawCutoverEnabled) {
-      const homeAssistantDecision = await classifyHomeAssistantTurn(
-        provider,
-        model,
-        text,
-        int,
-        homeAssistantContext(req.session),
-        abort.signal,
-      );
-      if (homeAssistantDecision) return res.json(homeAssistantDecision);
-    }
+    const homeAssistantDecision = await classifyHomeAssistantTurn(
+      provider,
+      model,
+      text,
+      int,
+      homeAssistantContext(req.session),
+      abort.signal,
+    );
+    if (homeAssistantDecision) return res.json(homeAssistantDecision);
     if (!isMcpEnabledFor(provider, int)) {
       return res.json({ route: 'agent', capabilityProfiles: [] });
     }
@@ -6644,7 +6623,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       int,
       catalogue,
       abort.signal,
-      { allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled },
+      { allowHomeAssistant: false },
     );
     return res.json({ ...decision, provider });
   } catch (error) {
@@ -6850,9 +6829,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
   if (mcpBoundary.privateMcpAllowed
-      && homeAssistantOpenclawCutoverEnabled
       && hasHomeAssistantProfile(requestedProfiles)) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
@@ -7000,7 +6977,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         ? homeAssistantControlRequirement(latestUserText)
         : null;
       const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles, {
-        allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled,
+        allowHomeAssistant: false,
       });
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {

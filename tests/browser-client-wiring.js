@@ -95,7 +95,6 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
         browserWorkerCutoverEnabled: true,
-        homeAssistantOpenclawCutoverEnabled: false,
         appendMessage() {}, chatHistory: [], boundSearchContext() {},
         persistDurableMessage() {},
         publishRequestPath() {},
@@ -121,7 +120,6 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
       currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
       browserWorkerCutoverEnabled: true,
-      homeAssistantOpenclawCutoverEnabled: true,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {},
       publishRequestPath() {},
@@ -217,7 +215,6 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
       currentProvider: 'copilot', interactionMode: 'agent',
       browserWorkerCutoverEnabled: true,
-      homeAssistantOpenclawCutoverEnabled: false,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
       resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
@@ -235,7 +232,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(homeAssistantOpenclawCutoverEnabled[\s\S]*?isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
 });
 
@@ -295,7 +292,6 @@ check('typed browser language fails visibly instead of delegating while the cuto
     interactionMode: 'direct',
     isMcpEnabled: false,
     browserWorkerCutoverEnabled: false,
-    homeAssistantOpenclawCutoverEnabled: false,
     appendMessage() {},
     chatHistory: [],
     boundSearchContext() {},

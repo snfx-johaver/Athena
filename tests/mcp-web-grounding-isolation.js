@@ -87,7 +87,7 @@ check('chat resolves the boundary before web search and private tool routing', (
 
 check('private execution paths require the server boundary', () => {
   assert.match(server,
-    /if \(mcpBoundary\.privateMcpAllowed\s*&& homeAssistantOpenclawCutoverEnabled\s*&& hasHomeAssistantProfile\(requestedProfiles\)\)/);
+    /if \(mcpBoundary\.privateMcpAllowed\s*&& hasHomeAssistantProfile\(requestedProfiles\)\)/);
   assert.match(server, /if \(mcpBoundary\.privateMcpAllowed && mcpRequested\)/);
   assert.match(server, /X-SNFX-MCP-Boundary/);
 });
