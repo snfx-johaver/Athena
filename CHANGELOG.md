@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.15](https://github.com/snfx-johaver/snfx-online/compare/v5.32.14...v5.32.15) (2026-10-09)
+
+
+### Fixed
+
+* **voice:** tune OpenClaw Talk responses ([041aa21](https://github.com/snfx-johaver/snfx-online/commit/041aa21fe55083898f6fbcf23e0c8a355e17acbb))
+
 ## [5.32.14](https://github.com/snfx-johaver/snfx-online/compare/v5.32.13...v5.32.14) (2026-10-09)
 
 
