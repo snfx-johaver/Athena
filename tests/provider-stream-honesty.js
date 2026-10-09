@@ -234,7 +234,9 @@ async function check(name, fn) {
     controller.abort(error);
     const outcome = await outcomePromise;
     assert.strictEqual(outcome.result.error.reason, 'timeout');
-    assert.strictEqual(outcome.destination.writes, 1);
+    assert.strictEqual(outcome.destination.writes, 3);
+    assert.match(outcome.destination.output, /"reason":"timeout"/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
   });
 
   await check('client cancellation cancels upstream without manufacturing a failure', async () => {
