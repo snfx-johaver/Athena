@@ -213,19 +213,96 @@ async function main() {
   assert.strictEqual(rebuiltAfterNewChat.resolve([direct, agent]), '',
     'an explicit New chat must survive panel reconstruction instead of reopening the latest old chat');
 
-  const viewport = { scrollTop: 0, scrollHeight: 900 };
+  const viewportListeners = new Map();
+  const viewport = {
+    _scrollTop: 0,
+    scrollHeight: 900,
+    clientHeight: 300,
+    children: [{ id: 'first' }, { id: 'latest' }],
+    style: { scrollBehavior: '' },
+    get scrollTop() { return this._scrollTop; },
+    set scrollTop(value) {
+      this._scrollTop = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight));
+    },
+    addEventListener(type, callback) { viewportListeners.set(type, callback); },
+    removeEventListener(type, callback) {
+      if (viewportListeners.get(type) === callback) viewportListeners.delete(type);
+    },
+  };
+  const bottomDelta = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
   const frames = [];
-  assert.strictEqual(scrollLatestAfterLayout(viewport, (callback) => frames.push(callback)), true);
+  const timers = [];
+  let resizeCallback = null;
+  const observed = [];
+  class TestResizeObserver {
+    constructor(callback) { resizeCallback = callback; }
+    observe(target) { observed.push(target); }
+    disconnect() {}
+  }
+  assert.strictEqual(scrollLatestAfterLayout(viewport, {
+    requestFrame(callback) { frames.push(callback); },
+    setTimeout(callback, delay) { timers.push({ callback, delay }); return timers.length; },
+    clearTimeout() {},
+    ResizeObserver: TestResizeObserver,
+  }), true);
   assert.strictEqual(viewport.scrollTop, 0,
     'opening chat must wait for layout instead of measuring the hidden viewport');
   frames.shift()();
   assert.strictEqual(viewport.scrollTop, 0,
     'one animation frame is not enough for restored messages and panel layout');
   frames.shift()();
-  assert.strictEqual(viewport.scrollTop, 900,
-    'the second settled frame must reveal the newest restored message');
+  assert.strictEqual(bottomDelta(), 0,
+    'the second settled frame must initially reveal the newest restored message');
+  assert.deepStrictEqual(observed, [viewport].concat(viewport.children),
+    'the settling window must observe the viewport and restored message boxes');
+
+  viewport.scrollHeight = 984;
+  resizeCallback();
+  frames.shift()();
+  assert.strictEqual(bottomDelta(), 0,
+    'late restored-message layout growth must finish at the actual bottom');
+
+  viewport.scrollHeight = 1030;
+  timers.find((timer) => timer.delay === 600).callback();
+  assert.strictEqual(bottomDelta(), 0,
+    'the bounded settling samples must catch late panel layout changes');
+
+  viewportListeners.get('wheel')();
+  viewport.scrollTop = 0;
+  viewport.scrollHeight = 1100;
+  timers.filter((timer) => timer.delay >= 600).forEach((timer) => timer.callback());
+  resizeCallback();
+  while (frames.length) frames.shift()();
+  assert.strictEqual(viewport.scrollTop, 0,
+    'intentional upward user scrolling must cancel all remaining open-time pinning');
   assert.strictEqual(frames.length, 0,
-    'open-time scrolling must not install a loop that fights intentional upward scrolling');
+    'open-time settling must not leave a frame loop that fights intentional upward scrolling');
+
+  viewport.scrollTop = 0;
+  viewport.scrollHeight = 1200;
+  const reopenFrames = [];
+  const reopenTimers = [];
+  let reopenResizeCallback = null;
+  class ReopenResizeObserver {
+    constructor(callback) { reopenResizeCallback = callback; }
+    observe() {}
+    disconnect() {}
+  }
+  assert.strictEqual(scrollLatestAfterLayout(viewport, {
+    requestFrame(callback) { reopenFrames.push(callback); },
+    setTimeout(callback, delay) { reopenTimers.push({ callback, delay }); return reopenTimers.length; },
+    clearTimeout() {},
+    ResizeObserver: ReopenResizeObserver,
+  }), true);
+  reopenFrames.shift()();
+  reopenFrames.shift()();
+  assert.strictEqual(bottomDelta(), 0,
+    'an actual close and reopen must initially restore the newest persisted message');
+  viewport.scrollHeight = 1284;
+  reopenResizeCallback();
+  reopenFrames.shift()();
+  assert.strictEqual(bottomDelta(), 0,
+    'reopened chat must also absorb the delayed 84px production layout growth');
 
   const bounded = await afterReload.create('alice', {
     title: 'x'.repeat(200),
@@ -276,6 +353,14 @@ async function main() {
     'every closed-to-open panel transition must schedule one restored-history scroll');
   assert(/Promise\.resolve\(historyReady\)[\s\S]*?then\(scrollConversationToLatestAfterLayout\)/.test(app),
     'open-time scrolling must wait for persisted history before measuring layout');
+  assert(/shouldContinue:\s*function\(\)\s*\{\s*return panel\.classList\.contains\('open'\)/.test(app),
+    'closing Frost must stop any remaining open-time layout settling');
+  assert(app.includes('/js/chat-history-state.js?v=6') === false,
+    'the app bundle must not hard-code the history helper asset URL');
+  const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const frostHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'frost', 'index.html'), 'utf8');
+  assert(homeHtml.includes('/js/chat-history-state.js?v=6'));
+  assert(frostHtml.includes('/js/chat-history-state.js?v=6'));
   assert(/buildAgentTaskObjective\(chatHistory, objective\)/.test(app),
     'Agent tasks must carry the active conversation into pronoun-heavy follow-ups');
   assert(/correlationId:\s*conversationId/.test(app),
