@@ -542,7 +542,10 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, 404, { error: 'Not found' });
   } catch (error) {
-    return json(res, error.status || 500, { error: String(error.message || error).slice(0, 500) });
+    return json(res, error.status || 500, {
+      error: String(error.message || error).slice(0, 500),
+      ...(error.code ? { code: error.code } : {}),
+    });
   }
 });
 

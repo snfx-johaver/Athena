@@ -222,7 +222,7 @@ const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt } = require('./social/crypto');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
-const { createBrowserTaskClient } = require('./lib/browserTaskClient');
+const { createBrowserTaskClient, createBrowserTaskRequestHandler } = require('./lib/browserTaskClient');
 const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
@@ -2517,34 +2517,15 @@ function browserTaskOwner(req) {
 // does not read or mutate the selected chat provider, model or MCP toggle; the
 // worker uses its own bounded local planner and can therefore never make a
 // LOCAL/OpenClaw switch appear to succeed while silently routing elsewhere.
-app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf, async (req, res) => {
-  if (!isBrowserWorkerCutoverEnabled()) {
-    return res.status(409).json({
-      error: 'Browser worker cutover is disabled',
-      reason: 'cutover_disabled',
-    });
-  }
-  const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
-  if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
-  const initialUrl = String(req.body && req.body.initialUrl || '').trim().slice(0, 2048);
-  const owner = browserTaskOwner(req);
-  const active = activeBrowserTasks.get(owner);
-  if (active) {
-    const existing = await browserTasks.get(owner, active.id);
-    const status = existing.ok && existing.value && existing.value.status;
-    if (status && !['completed', 'failed', 'stopped'].includes(status)) {
-      active.lastSeenAt = Date.now();
-      return res.status(409).json({ error: 'A browser task is already active', task: existing.value });
-    }
-    activeBrowserTasks.delete(owner);
-  }
-  const result = await browserTasks.create(owner, prompt, { initialUrl });
-  if (result.ok) {
-    activeBrowserTasks.set(owner, { id: result.value.id, lastSeenAt: Date.now() });
-    dal.audit.log(owner, 'frost.browser.created', { taskId: result.value.id }, req.ip);
-  }
-  return sendBrowserTaskResult(res, result);
-});
+app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf,
+  createBrowserTaskRequestHandler({
+    activeBrowserTasks,
+    auditCreated: (owner, taskId, ip) =>
+      dal.audit.log(owner, 'frost.browser.created', { taskId }, ip),
+    browserTasks,
+    isCutoverEnabled: isBrowserWorkerCutoverEnabled,
+    ownerFromRequest: browserTaskOwner,
+  }));
 
 app.get('/api/frost/browser/tasks/:id', requireAuth, async (req, res) => {
   const owner = browserTaskOwner(req);

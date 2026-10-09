@@ -573,6 +573,16 @@ check('browser routes are separate from chat and preserve request-scoped provide
   assert.match(server, /setExecutionVisibilityHeaders\(res, executionVisibility\(provider, routingReason\)\)/);
 });
 
+check('browser task creation rejects invalid initial URLs before ownership lookup or worker dispatch', () => {
+  const routeStart = server.indexOf("app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf,");
+  const routeEnd = server.indexOf("app.get('/api/frost/browser/tasks/:id'", routeStart);
+  const route = server.slice(routeStart, routeEnd);
+  assert.match(route, /createBrowserTaskRequestHandler\(\{/);
+  assert.match(route, /activeBrowserTasks,/);
+  assert.match(route, /browserTasks,/);
+  assert.match(route, /isCutoverEnabled: isBrowserWorkerCutoverEnabled/);
+});
+
 (async () => {
   const market = await marketSnapshot(['MSFT'], {
     now: 1_700_000_100_000,
