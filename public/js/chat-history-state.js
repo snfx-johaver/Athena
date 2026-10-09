@@ -117,19 +117,106 @@
     return { clear, read, resolve, write };
   }
 
-  function scrollLatestAfterLayout(viewport, requestFrame) {
+  const activeScrollSettles = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+  function scrollLatestAfterLayout(viewport, scheduling) {
     if (!viewport) return false;
-    const schedule = typeof requestFrame === 'function'
-      ? requestFrame
+    const options = typeof scheduling === 'function'
+      ? { requestFrame: scheduling }
+      : scheduling || {};
+    const schedule = typeof options.requestFrame === 'function'
+      ? options.requestFrame
       : typeof requestAnimationFrame === 'function'
         ? requestAnimationFrame
         : null;
     if (!schedule) return false;
-    schedule(function() {
-      schedule(function() {
-        viewport.scrollTop = viewport.scrollHeight;
+    const setTimer = typeof options.setTimeout === 'function'
+      ? options.setTimeout
+      : typeof setTimeout === 'function'
+        ? setTimeout
+        : null;
+    const clearTimer = typeof options.clearTimeout === 'function'
+      ? options.clearTimeout
+      : typeof clearTimeout === 'function'
+        ? clearTimeout
+        : null;
+    const ResizeObserverType = options.ResizeObserver
+      || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+    const shouldContinue = typeof options.shouldContinue === 'function'
+      ? options.shouldContinue
+      : function() { return true; };
+    const previous = activeScrollSettles && activeScrollSettles.get(viewport);
+    if (previous) previous();
+
+    let cancelled = false;
+    let observer = null;
+    let expiryTimer = null;
+    const intentEvents = ['wheel', 'touchstart', 'pointerdown'];
+    const cancelKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+    function removeListeners() {
+      if (typeof viewport.removeEventListener !== 'function') return;
+      intentEvents.forEach(function(type) {
+        viewport.removeEventListener(type, cancel);
       });
+      viewport.removeEventListener('keydown', cancelOnKey);
+    }
+
+    function cancel() {
+      if (cancelled) return;
+      cancelled = true;
+      removeListeners();
+      if (observer) observer.disconnect();
+      if (expiryTimer !== null && clearTimer) clearTimer(expiryTimer);
+      if (activeScrollSettles && activeScrollSettles.get(viewport) === cancel) {
+        activeScrollSettles.delete(viewport);
+      }
+    }
+
+    function cancelOnKey(event) {
+      if (event && cancelKeys.has(event.key)) cancel();
+    }
+
+    function moveLatest() {
+      if (cancelled) return;
+      if (!shouldContinue()) {
+        cancel();
+        return;
+      }
+      const style = viewport.style;
+      const previousBehavior = style && style.scrollBehavior;
+      if (style) style.scrollBehavior = 'auto';
+      viewport.scrollTop = viewport.scrollHeight;
+      if (style) style.scrollBehavior = previousBehavior;
+    }
+
+    if (activeScrollSettles) activeScrollSettles.set(viewport, cancel);
+    if (typeof viewport.addEventListener === 'function') {
+      intentEvents.forEach(function(type) {
+        viewport.addEventListener(type, cancel, { passive: true });
+      });
+      viewport.addEventListener('keydown', cancelOnKey);
+    }
+    if (ResizeObserverType) {
+      observer = new ResizeObserverType(function() {
+        schedule(moveLatest);
+      });
+      observer.observe(viewport);
+      if (viewport.children) {
+        Array.prototype.forEach.call(viewport.children, function(child) {
+          observer.observe(child);
+        });
+      }
+    }
+    schedule(function() {
+      schedule(moveLatest);
     });
+    if (setTimer) {
+      [120, 300, 600, 1000].forEach(function(delay) {
+        setTimer(moveLatest, delay);
+      });
+      expiryTimer = setTimer(cancel, 1200);
+    }
     return true;
   }
 

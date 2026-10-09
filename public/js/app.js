@@ -8432,7 +8432,12 @@
         if (!panel.classList.contains('open')) return false;
         return window.SNFXChatHistoryState.scrollLatestAfterLayout(
           messagesEl,
-          window.requestAnimationFrame.bind(window)
+          {
+            requestFrame: window.requestAnimationFrame.bind(window),
+            shouldContinue: function() {
+              return panel.classList.contains('open');
+            },
+          }
         );
       }
 
