@@ -1,0 +1,295 @@
+'use strict';
+
+const assert = require('assert');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
+const {
+  relayAnthropicStream,
+  relayOpenAiCompatibleStream,
+} = require('../lib/aiStreamRelay');
+const {
+  createChatStreamParser,
+} = require('../public/js/frost/chatStream');
+const {
+  chatFailureMessage,
+} = require('../public/js/chat-failure');
+
+const encoder = new TextEncoder();
+
+function bodyFrom(chunks, options = {}) {
+  let index = 0;
+  let cancelled = false;
+  return {
+    get cancelled() { return cancelled; },
+    getReader() {
+      return {
+        async read() {
+          if (typeof options.beforeRead === 'function') options.beforeRead(index);
+          if (options.errorAt === index) throw options.error || new Error('upstream failed');
+          if (index >= chunks.length) return { done: true, value: undefined };
+          return { done: false, value: encoder.encode(chunks[index++]) };
+        },
+        async cancel() {
+          cancelled = true;
+        },
+      };
+    },
+  };
+}
+
+class Destination extends EventEmitter {
+  constructor(options = {}) {
+    super();
+    this.output = '';
+    this.blockAt = options.blockAt;
+    this.writes = 0;
+  }
+
+  write(chunk) {
+    this.output += String(chunk);
+    this.writes += 1;
+    if (this.writes === this.blockAt) {
+      queueMicrotask(() => this.emit('drain'));
+      return false;
+    }
+    return true;
+  }
+}
+
+function rendered(output) {
+  let text = '';
+  let error = null;
+  const parser = createChatStreamParser({
+    provider: 'hermes',
+    onDelta: (content) => { text += content; },
+  });
+  try {
+    parser.push(output);
+    parser.finish();
+  } catch (err) {
+    error = err;
+  }
+  return { text, error };
+}
+
+async function relay(chunks, options = {}) {
+  const body = bodyFrom(chunks, options.body);
+  const destination = new Destination(options.destination);
+  const relayStream = options.protocol === 'anthropic'
+    ? relayAnthropicStream
+    : relayOpenAiCompatibleStream;
+  const result = await relayStream({
+    body,
+    destination,
+    provider: options.provider || 'hermes',
+    serviceName: options.serviceName || 'Hermes',
+    isCancelled: options.isCancelled || (() => false),
+  });
+  return { body, destination, result, rendered: rendered(destination.output) };
+}
+
+let passed = 0;
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`  \u2713 ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  \u2717 ${name}\n      ${error.stack || error}`);
+  }
+}
+
+(async () => {
+  console.log('\nDirect provider stream honesty\n');
+
+  await check('Hermes role-only EOF becomes an explicit incomplete stream failure', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+    ]);
+    assert.strictEqual(outcome.result.contentSeen, false);
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+    assert.match(outcome.destination.output, /"reason":"incomplete_stream"/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+    assert.strictEqual(outcome.rendered.text, '');
+    assert.strictEqual(outcome.rendered.error.reason, 'incomplete_stream');
+    assert.match(
+      chatFailureMessage(undefined, outcome.rendered.error.reason, 'hermes'),
+      /Hermes ended the response before it completed/,
+    );
+  });
+
+  await check('local content without a terminal marker is not accepted as success', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+    ], { provider: 'local', serviceName: 'Ollama' });
+    assert.strictEqual(outcome.result.contentSeen, true);
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+    assert.strictEqual(outcome.rendered.text, 'partial');
+    assert.strictEqual(outcome.rendered.error.reason, 'incomplete_stream');
+  });
+
+  await check('normal delta stream preserves content and done semantics', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"SNFX-E2E "},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"conversational control OK"},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    ], { destination: { blockAt: 2 } });
+    assert.deepStrictEqual(outcome.result, {
+      contentSeen: true,
+      terminalSeen: true,
+      error: null,
+    });
+    assert.strictEqual(outcome.rendered.text, 'SNFX-E2E conversational control OK');
+    assert.strictEqual(outcome.rendered.error, null);
+  });
+
+  await check('a final chat-completion message is adapted when no deltas carried content', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"message":{"role":"assistant","content":"final shape"},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    assert.deepStrictEqual(outcome.result, {
+      contentSeen: true,
+      terminalSeen: true,
+      error: null,
+    });
+    assert.strictEqual(outcome.rendered.text, 'final shape');
+    assert.strictEqual(outcome.rendered.error, null);
+  });
+
+  await check('an upstream error is sanitized and terminated in-stream', async () => {
+    const outcome = await relay([
+      'data: {"error":{"message":"secret internal path /srv/hermes"}}\n\n',
+    ]);
+    assert.strictEqual(outcome.result.contentSeen, false);
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'upstream_error');
+    assert.doesNotMatch(outcome.destination.output, /secret|\/srv\//);
+    assert.match(outcome.destination.output, /"provider":"hermes"/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+    assert.strictEqual(outcome.rendered.error.reason, 'upstream_error');
+    assert.match(
+      chatFailureMessage(undefined, outcome.rendered.error.reason, 'hermes'),
+      /Hermes returned a response that could not be completed/,
+    );
+  });
+
+  await check('a timed-out body read is explicit rather than clean EOF', async () => {
+    const error = new Error('deadline');
+    error.name = 'TimeoutError';
+    const outcome = await relay([], { body: { errorAt: 0, error } });
+    assert.strictEqual(outcome.result.error.reason, 'timeout');
+    assert.match(outcome.destination.output, /"reason":"timeout"/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+    assert.match(
+      chatFailureMessage(undefined, outcome.rendered.error.reason, 'hermes'),
+      /Hermes timed out before the response completed/,
+    );
+  });
+
+  await check('client cancellation cancels upstream without manufacturing a failure', async () => {
+    let cancelled = false;
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"ignored"},"finish_reason":null}]}\n\n',
+    ], {
+      isCancelled: () => cancelled,
+      body: { beforeRead: () => { cancelled = true; } },
+    });
+    assert.strictEqual(outcome.result.error.reason, 'cancelled');
+    assert.strictEqual(outcome.destination.output, '');
+    assert.strictEqual(outcome.body.cancelled, true);
+  });
+
+  await check('DONE with no visible content produces a user-visible empty-response failure', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"   "},"finish_reason":null}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    assert.strictEqual(outcome.result.contentSeen, false);
+    assert.strictEqual(outcome.result.terminalSeen, true);
+    assert.strictEqual(outcome.result.error.reason, 'empty_response');
+    assert.strictEqual(outcome.rendered.error.reason, 'empty_response');
+    assert.match(outcome.destination.output, /"reason":"empty_response"/);
+  });
+
+  await check('Anthropic content and message_stop convert to a valid OpenAI stream', async () => {
+    const outcome = await relay([
+      'event: message_start\ndata: {"type":"message_start","message":{"role":"assistant"}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Anthropic OK"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.deepStrictEqual(outcome.result, {
+      contentSeen: true,
+      terminalSeen: true,
+      error: null,
+    });
+    assert.strictEqual(outcome.rendered.text, 'Anthropic OK');
+    assert.strictEqual(outcome.rendered.error, null);
+  });
+
+  await check('Anthropic EOF cannot invent message_stop or DONE', async () => {
+    const outcome = await relay([
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.contentSeen, true);
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+    assert.strictEqual(outcome.rendered.text, 'partial');
+    assert.strictEqual(outcome.rendered.error.reason, 'incomplete_stream');
+  });
+
+  await check('Anthropic message_stop without text is an empty response failure', async () => {
+    const outcome = await relay([
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.contentSeen, false);
+    assert.strictEqual(outcome.result.terminalSeen, true);
+    assert.strictEqual(outcome.result.error.reason, 'empty_response');
+    assert.strictEqual(outcome.rendered.error.reason, 'empty_response');
+  });
+
+  await check('Anthropic explicit errors are sanitized and terminally framed', async () => {
+    const outcome = await relay([
+      'event: error\ndata: {"type":"error","error":{"message":"secret anthropic detail"}}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.error.reason, 'upstream_error');
+    assert.doesNotMatch(outcome.destination.output, /secret anthropic detail/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+  });
+
+  await check('all four direct provider branches use the semantic relay contract', async () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const routeStart = server.indexOf("app.post('/api/ai/chat'");
+    const routeEnd = server.indexOf("app.post('/api/ai/tts'", routeStart);
+    assert.ok(routeStart >= 0 && routeEnd > routeStart, 'chat route must be extractable');
+    const route = server.slice(routeStart, routeEnd);
+    assert.strictEqual((route.match(/await relayOpenAiCompatibleStream\(\{/g) || []).length, 3);
+    assert.strictEqual((route.match(/await relayAnthropicStream\(\{/g) || []).length, 1);
+    assert.doesNotMatch(route, /pumpAnthropic|function pumpHermes/);
+  });
+
+  console.log(`\npassed ${passed}   failed ${failed}\n`);
+  process.exit(failed === 0 ? 0 : 1);
+})();

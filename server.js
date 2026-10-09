@@ -129,6 +129,10 @@ const { createOpenclawRealtimeSession } = require('./lib/openclawRealtime');
 const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
+  relayAnthropicStream,
+  relayOpenAiCompatibleStream,
+} = require('./lib/aiStreamRelay');
+const {
   applyGatewayRuntimeEnv,
   applyGatewaySettings,
   gatewayRuntimeEnv,
@@ -7181,18 +7185,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // fix was meant to close everywhere, not just for OpenClaw.
       res.setHeader('X-SNFX-AI-Label', `OpenAI / ${openaiModel}`);
       startStreamingAiResponse(res);
-      const reader = resp.body.getReader();
-      function pump() {
-        reader.read().then(function({ done, value }) {
-          if (done) { res.end(); return; }
-          res.write(value);
-          pump();
-        }).catch(function() { res.end(); });
-      }
-      pump();
+      let clientClosed = false;
       res.on('close', function() {
-        if (!res.writableEnded) reader.cancel().catch(function() {});
+        if (!res.writableEnded) clientClosed = true;
       });
+      await relayOpenAiCompatibleStream({
+        body: resp.body,
+        destination: res,
+        provider: 'openai',
+        serviceName: 'OpenAI',
+        isCancelled: () => clientClosed || res.destroyed,
+      });
+      if (!clientClosed && !res.writableEnded) res.end();
 
     } else if (provider === 'anthropic') {
       const apiKey = getAnthropicKey();
@@ -7228,43 +7232,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
       startStreamingAiResponse(res);
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      function pumpAnthropic() {
-        reader.read().then(function({ done, value }) {
-          if (done) {
-            res.write('data: [DONE]\n\n');
-            res.end();
-            return;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop(); // Keep incomplete line
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            const json = line.slice(6);
-            if (json === '[DONE]') { res.write('data: [DONE]\n\n'); continue; }
-            try {
-              const evt = JSON.parse(json);
-              if (evt.type === 'content_block_delta' && evt.delta && evt.delta.text) {
-                // Convert to OpenAI-compatible chunk
-                const chunk = { choices: [{ delta: { content: evt.delta.text }, index: 0, finish_reason: null }] };
-                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-              } else if (evt.type === 'message_stop') {
-                const chunk = { choices: [{ delta: {}, index: 0, finish_reason: 'stop' }] };
-                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-                res.write('data: [DONE]\n\n');
-              }
-            } catch (e) { /* skip malformed */ }
-          }
-          pumpAnthropic();
-        }).catch(function() { res.end(); });
-      }
-      pumpAnthropic();
+      let clientClosed = false;
       res.on('close', function() {
-        if (!res.writableEnded) reader.cancel().catch(function() {});
+        if (!res.writableEnded) clientClosed = true;
       });
+      await relayAnthropicStream({
+        body: resp.body,
+        destination: res,
+        provider: 'anthropic',
+        serviceName: 'Anthropic',
+        isCancelled: () => clientClosed || res.destroyed,
+      });
+      if (!clientClosed && !res.writableEnded) res.end();
 
     } else if (provider === 'hermes') {
       const cfg = getHermesChatConfig();
@@ -7296,18 +7275,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Same rail-honesty fix as the OpenAI/Anthropic branches above.
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
       startStreamingAiResponse(res);
-      const reader = resp.body.getReader();
-      function pumpHermes() {
-        reader.read().then(function({ done, value }) {
-          if (done) { res.end(); return; }
-          res.write(value);
-          pumpHermes();
-        }).catch(function() { res.end(); });
-      }
-      pumpHermes();
+      let clientClosed = false;
       res.on('close', function() {
-        if (!res.writableEnded) reader.cancel().catch(function() {});
+        if (!res.writableEnded) clientClosed = true;
       });
+      await relayOpenAiCompatibleStream({
+        body: resp.body,
+        destination: res,
+        provider: 'hermes',
+        serviceName: 'Hermes',
+        isCancelled: () => clientClosed || res.destroyed,
+      });
+      if (!clientClosed && !res.writableEnded) res.end();
 
     } else if (provider === 'openclaw-talk') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw Talk / Frost');
@@ -7494,18 +7473,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider: 'local', reason: 'upstream_error' });
       }
       startStreamingAiResponse(res);
-      const reader = resp.body.getReader();
-      function pump() {
-        reader.read().then(function({ done, value }) {
-          if (done) { res.end(); return; }
-          res.write(value);
-          pump();
-        }).catch(function() { res.end(); });
-      }
-      pump();
+      let clientClosed = false;
       res.on('close', function() {
-        if (!res.writableEnded) reader.cancel().catch(function() {});
+        if (!res.writableEnded) clientClosed = true;
       });
+      await relayOpenAiCompatibleStream({
+        body: resp.body,
+        destination: res,
+        provider: 'local',
+        serviceName: getAiProviderName(),
+        isCancelled: () => clientClosed || res.destroyed,
+      });
+      if (!clientClosed && !res.writableEnded) res.end();
     }
   } catch (e) {
     // `provider` is always assigned before this point (validated above), so

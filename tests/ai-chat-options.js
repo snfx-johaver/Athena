@@ -120,7 +120,7 @@ const localBranch = server.slice(
 );
 assert.match(
   localBranch,
-  /startStreamingAiResponse\(res\);\s*const reader = resp\.body\.getReader\(\);/,
+  /startStreamingAiResponse\(res\);[^]*?await relayOpenAiCompatibleStream\(\{/,
   'the proxy must receive SSE headers before a slow first local-model token'
 );
 
