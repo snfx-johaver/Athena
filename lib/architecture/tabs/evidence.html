@@ -45,6 +45,26 @@
     of every physical device, VM or quiet service.</p>
 </div>
 
+<div class="zone blue">
+  <h2>Retired services</h2>
+  <p>Removal history, not a live reading: Open WebUI was removed before
+    2026-10-09; its exact removal date is not recorded here. It was a separate
+    model frontend using Ollama and MCPO's MCP-to-OpenAPI bridge, not Frost's
+    tool policy or the MCP hub.</p>
+  <p>MCPO was decommissioned on 2026-10-09. It connected directly to per-service
+    MCP proxies, not through the hub. Its last external consumer, the standalone
+    curl-based frost-linkwatch container, now probes the WhatsApp, Signal,
+    Home Assistant, PostgreSQL, Ollama and media proxies directly. Only MCPO's
+    own healthcheck remained, so its container, compose directory, image and
+    network were removed.</p>
+  <p>Neither service belongs in the current component or routing catalogue.
+    Their retained status bindings deliberately have no probe and carry the
+    reason <span class="mono">decommissioned</span>; absent logs are not a
+    new fault, and lingering log labels do not reinstate them as discovered
+    services. These dated removal facts do not refresh or certify unrelated
+    service measurements.</p>
+</div>
+
 <div class="call">
   <div class="cap">Interpretation rule</div>
   Missing evidence never becomes a favorable state. A static implemented path
