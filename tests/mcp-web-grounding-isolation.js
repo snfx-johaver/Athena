@@ -73,23 +73,32 @@ const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const voice = fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
 
-check('chat resolves the boundary before web search and private tool routing', () => {
+check('chat classifies HA before web search while aggregate private tools still honor the boundary', () => {
   const chatStart = server.indexOf("app.post('/api/ai/chat'");
   const searchStart = server.indexOf('if (req.body.webSearch === true', chatStart);
   const boundaryStart = server.indexOf('resolveMcpTrustBoundary({', chatStart);
-  const homeAssistantStart = server.indexOf('if (mcpBoundary.privateMcpAllowed', chatStart);
+  const homeAssistantStart = server.indexOf('if (homeAssistantDecision)', chatStart);
   const catalogueStart = server.indexOf('listMcpToolsCached(servers', chatStart);
   assert.ok(chatStart > 0 && boundaryStart > chatStart);
-  assert.ok(searchStart > boundaryStart);
-  assert.ok(homeAssistantStart > searchStart);
+  assert.ok(homeAssistantStart > boundaryStart);
+  assert.ok(searchStart > homeAssistantStart);
   assert.ok(catalogueStart > homeAssistantStart);
 });
 
 check('private execution paths require the server boundary', () => {
   assert.match(server,
-    /if \(mcpBoundary\.privateMcpAllowed\s*&& hasHomeAssistantProfile\(requestedProfiles\)\)/);
+    /const homeAssistantDecision = hasHomeAssistantProfile\(requestedProfiles\)/);
+  assert.match(server, /if \(homeAssistantDecision\)/);
+  assert.match(server, /res\.setHeader\('X-SNFX-MCP-Boundary', 'private'\)/);
   assert.match(server, /if \(mcpBoundary\.privateMcpAllowed && mcpRequested\)/);
   assert.match(server, /X-SNFX-MCP-Boundary/);
+});
+
+check('HA classification precedes the public-boundary fallback on the route endpoint', () => {
+  const routeStart = server.indexOf("app.post('/api/ai/route'");
+  const classifier = server.indexOf('const homeAssistantDecision = await classifyHomeAssistantTurn(', routeStart);
+  const publicFallback = server.indexOf('if (!mcpBoundary.privateMcpAllowed)', classifier);
+  assert.ok(routeStart > 0 && classifier > routeStart && publicFallback > classifier);
 });
 
 check('text search context carries its trust marker with the actual message', () => {

@@ -9506,6 +9506,8 @@
       function isExplicitHomeAssistantControlRequest(text) {
         var value = String(text || '').trim();
         if (!value) return false;
+        if (/^(?:(?:please|kindly)\s+)?(?:do not|don't|dont|never)\b/i.test(value)
+            || /\b(?:do not|don't|dont|never)\s+(?:turn|switch)\b/i.test(value)) return false;
         var onOffAction = /\b(?:turn|switch)\s+(?:on|off)\b|\b(?:turn|switch)\b[\s\S]{0,80}\b(?:on|off)\b/i.test(value)
           || /\b(?:zet|schakel|doe)\b[\s\S]{0,80}\b(?:aan|uit)\b/i.test(value);
         var target = /\b(?:home assistant|lights?|lamps?|switch(?:es)?|fans?)\b/i.test(value)
@@ -9560,17 +9562,7 @@
         });
       }
       function resolveFutureTurnRoute(text) {
-        var explicitHomeAssistantControl = isExplicitHomeAssistantControlRequest(text);
-        return resolveMcpTurnRoute(text).then(function(route) {
-          if (route || !explicitHomeAssistantControl) return route;
-          var provider = resolveHomeAssistantControlProvider();
-          if (!provider) return null;
-          return {
-            route: 'homeassistant',
-            provider: provider,
-            capabilityProfiles: ['home-read', 'home-control'],
-          };
-        });
+        return resolveMcpTurnRoute(text);
       }
       window.SNFXShouldUseWebSearch = shouldUseWebSearch;
 

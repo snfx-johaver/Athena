@@ -6582,13 +6582,6 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
         : undefined,
     }],
   });
-  if (!mcpBoundary.privateMcpAllowed) {
-    return res.json({
-      route: 'agent',
-      capabilityProfiles: [],
-      trustBoundary: mcpBoundary.trust,
-    });
-  }
   const timeoutMs = resolveMcpTimeoutMs(int);
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
@@ -6611,6 +6604,13 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       abort.signal,
     );
     if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    if (!mcpBoundary.privateMcpAllowed) {
+      return res.json({
+        route: 'agent',
+        capabilityProfiles: [],
+        trustBoundary: mcpBoundary.trust,
+      });
+    }
     if (!isMcpEnabledFor(provider, int)) {
       return res.json({ route: 'agent', capabilityProfiles: [] });
     }
@@ -6623,7 +6623,6 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       int,
       catalogue,
       abort.signal,
-      { allowHomeAssistant: false },
     );
     return res.json({ ...decision, provider });
   } catch (error) {
@@ -6723,22 +6722,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
   }
 
-  if (req.body.webSearch === true && latestUserText) {
-    const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
-    if (outcome.ok && outcome.results.length) {
-      const results = outcome.results.slice(0, 8);
-      clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
-        role: 'system',
-        content: `Fresh web search results for "${latestUserText}":\n`
-          + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
-          + '\nUse these results to answer the current question and cite sources when relevant.',
-      });
-      res.setHeader('X-SNFX-Search', 'ok');
-    } else {
-      res.setHeader('X-SNFX-Search', outcome.reason || 'empty');
-    }
-  }
-
   // Runtime provider switching: an optional, request-scoped override of the
   // admin default. `req.body.provider` may originate from the chat picker's
   // localStorage-persisted choice — untrusted client input regardless of
@@ -6829,8 +6812,17 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  if (mcpBoundary.privateMcpAllowed
-      && hasHomeAssistantProfile(requestedProfiles)) {
+  const homeAssistantDecision = hasHomeAssistantProfile(requestedProfiles)
+      && latestUserText.trim()
+    ? await classifyHomeAssistantTurn(
+      provider,
+      model,
+      latestUserText,
+      providerIntegrations,
+      homeAssistantContext(req.session),
+    )
+    : null;
+  if (homeAssistantDecision) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable('openclaw', int)) {
@@ -6840,12 +6832,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         reason: 'not_configured',
       });
     }
-    const latestUserText = [...clean].reverse()
-      .find(message => message && message.role === 'user')?.content || '';
-    if (!latestUserText.trim()) {
-      return res.status(400).json({ error: 'Missing Home Assistant request' });
-    }
-    const allowControl = requestedProfiles.includes('home-control');
+    const allowControl = homeAssistantDecision.capabilityProfiles.includes('home-control');
     const openclawStartedAt = Date.now();
     const openclawAbort = new AbortController();
     const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
@@ -6914,6 +6901,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       console.error('[Home Assistant] Failed to persist resolved entity context:', error && error.message);
     }
 
+    res.setHeader('X-SNFX-MCP-Boundary', 'private');
     setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'homeassistant-authoritative'));
     res.setHeader('X-SNFX-AI-Label', `OpenClaw / ${result.agentName || 'HEARTH'}`);
     res.setHeader('X-SNFX-AI-Mode', 'homeassistant');
@@ -6938,6 +6926,22 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     res.write(mcpContentChunk(parsed.text));
     res.write('data: [DONE]\n\n');
     return res.end();
+  }
+
+  if (req.body.webSearch === true && latestUserText) {
+    const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
+    if (outcome.ok && outcome.results.length) {
+      const results = outcome.results.slice(0, 8);
+      clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
+        role: 'system',
+        content: `Fresh web search results for "${latestUserText}":\n`
+          + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
+          + '\nUse these results to answer the current question and cite sources when relevant.',
+      });
+      res.setHeader('X-SNFX-Search', 'ok');
+    } else {
+      res.setHeader('X-SNFX-Search', outcome.reason || 'empty');
+    }
   }
 
   const boardMessages = await withAgentBoardContext(clean, req, res);
@@ -6976,9 +6980,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
         ? homeAssistantControlRequirement(latestUserText)
         : null;
-      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles, {
-        allowHomeAssistant: false,
-      });
+      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {
         console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));

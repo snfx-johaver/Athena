@@ -34,8 +34,10 @@ direct-provider tool loop is built.
 - SNFX accepts a result only when it contains a valid
   `SNFX_HOME_ASSISTANT_RESULT` receipt. Missing, malformed, incomplete, or
   success-shaped receipts fail closed.
-- Observed and verified per-entity results must contain the exact observed
-  property value. Empty evidence objects are rejected.
+- Observed and verified per-entity results must identify the exact observed
+  property and value as `after.property` and `after.value`. Verified values
+  must match the requested effect; empty, failed, or contradictory evidence is
+  rejected.
 - Resolved entity IDs are stored in the authenticated SNFX session and supplied
   to HEARTH for follow-ups such as "turn those off" or "make them red".
 

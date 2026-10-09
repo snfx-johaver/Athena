@@ -17,7 +17,7 @@ const {
   parseHomeAssistantReceipt,
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
-const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
+const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('../lib/capabilityProfiles');
 let passed = 0;
 let failed = 0;
 
@@ -65,7 +65,7 @@ function validReceipt(overrides = {}) {
         entityId: 'light.office_desk',
         requested: { property: 'color', value: 'red' },
         before: { rgb_color: [255, 255, 255] },
-        after: { rgb_color: [255, 0, 0] },
+        after: { property: 'color', value: 'red', rgb_color: [255, 0, 0] },
         status: 'verified',
       },
     ],
@@ -258,15 +258,42 @@ check('the authoritative route excludes HA from aggregate MCP while preserving a
       searxng__search: { id: 'aggregate-hub' },
     },
   };
-  const home = filterMcpCatalogue(catalogue, ['home-read'], { allowHomeAssistant: false });
+  const home = filterMcpCatalogue(catalogue, ['home-read']);
   assert.deepStrictEqual(home.tools, []);
   assert.strictEqual(home.ok, false);
-  const search = filterMcpCatalogue(catalogue, ['web-research'], { allowHomeAssistant: false });
+  const search = filterMcpCatalogue(catalogue, ['web-research']);
   assert.deepStrictEqual(search.tools.map(tool => tool.name), ['searxng__search']);
   assert.deepStrictEqual(search.routes.searxng__search, { id: 'aggregate-hub' });
 });
 
-check('the legacy MCP catalogue and HEARTH catalogue switch without duplication', () => {
+check('broad direct defaults do not make an ordinary MCP turn a HEARTH turn', () => {
+  assert.strictEqual(hasHomeAssistantProfile(DIRECT_TOOL_DEFAULTS), true,
+    'control: the broad grant set contains home-read and cannot identify intent');
+  const catalogue = {
+    ok: true,
+    tools: [
+      { name: 'homeassistant__get_entity' },
+      { name: 'media__recent_movies' },
+      { name: 'network__list_clients' },
+    ],
+    routes: {
+      homeassistant__get_entity: { id: 'homeassistant-direct' },
+      media__recent_movies: { id: 'aggregate-hub' },
+      network__list_clients: { id: 'aggregate-hub' },
+    },
+  };
+  const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_DEFAULTS);
+  assert.deepStrictEqual(
+    filtered.tools.map((tool) => tool.name),
+    ['media__recent_movies', 'network__list_clients'],
+  );
+  assert.deepStrictEqual(Object.keys(filtered.routes), [
+    'media__recent_movies',
+    'network__list_clients',
+  ]);
+});
+
+check('the aggregate catalogue cannot restore a competing HA owner', () => {
   const server = { id: 'hub' };
   const catalogue = {
     ok: true,
@@ -281,22 +308,11 @@ check('the legacy MCP catalogue and HEARTH catalogue switch without duplication'
       searxng__search: server,
     },
   };
-  const legacy = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
+  const filtered = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
     allowHomeAssistant: true,
   });
-  const hearth = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
-    allowHomeAssistant: false,
-  });
-  assert.deepStrictEqual(
-    legacy.tools.map((tool) => tool.name),
-    ['homeassistant__get_entity', 'homeassistant__call_service_tool'],
-  );
-  assert.deepStrictEqual(hearth.tools, []);
-  assert.throws(
-    () => assert.deepStrictEqual(legacy.tools, hearth.tools),
-    assert.AssertionError,
-    'must-fail control: the route switch must change the executable catalogue',
-  );
+  assert.deepStrictEqual(filtered.tools, []);
+  assert.deepStrictEqual(filtered.routes, {});
 });
 
 check('the classification tool is domain-agnostic and cannot execute', () => {
@@ -318,6 +334,8 @@ check('verified receipts preserve exact per-entity evidence', () => {
   assert.strictEqual(result.receipt.status, 'verified');
   assert.strictEqual(result.receipt.resolution.entities[0].entityId, 'light.office_desk');
   assert.strictEqual(result.receipt.results[0].requested.property, 'color');
+  assert.strictEqual(result.receipt.results[0].after.property, 'color');
+  assert.strictEqual(result.receipt.results[0].after.value, 'red');
   assert.deepStrictEqual(result.receipt.results[0].after.rgb_color, [255, 0, 0]);
 });
 
@@ -340,6 +358,56 @@ check('observed or verified results without an actual value are rejected', () =>
       status: 'verified',
     }],
   });
+  assert.deepStrictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+    { ok: false, reason: 'invalid_homeassistant_receipt' },
+  );
+});
+
+check('verified receipts reject failed or contradictory per-entity evidence', () => {
+  for (const results of [
+    [{
+      entityId: 'light.office_desk',
+      requested: { property: 'color', value: 'red' },
+      after: { property: 'color', value: 'red' },
+      status: 'failed',
+    }],
+    [{
+      entityId: 'light.office_desk',
+      requested: { property: 'color', value: 'red' },
+      after: { property: 'color', value: 'blue' },
+      status: 'verified',
+    }],
+    [{
+      entityId: 'light.office_desk',
+      requested: { property: 'state', value: 'on' },
+      after: { property: 'state', value: 'on' },
+      status: 'verified',
+    }],
+  ]) {
+    const receipt = validReceipt({ results });
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
+});
+
+check('verified controls without a requested scalar still require concrete evidence', () => {
+  const receipt = validReceipt({
+    intent: { operation: 'control', property: 'event' },
+    results: [{
+      entityId: 'event.front_door',
+      requested: { property: 'event' },
+      after: { property: 'event', value: 'fired' },
+      status: 'verified',
+    }],
+  });
+  assert.strictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`).ok,
+    true,
+  );
+  receipt.results[0].after.value = '';
   assert.deepStrictEqual(
     parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
     { ok: false, reason: 'invalid_homeassistant_receipt' },
@@ -445,13 +513,13 @@ check('operational prompts isolate HEARTH and require exact verification', () =>
 
 check('server routes HA before board and site context are loaded', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const profileRoute = server.indexOf(
-    'if (mcpBoundary.privateMcpAllowed',
-  );
+  const profileRoute = server.indexOf('if (homeAssistantDecision)');
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
   assert.match(server, /const homeAssistantDecision = await classifyHomeAssistantTurn\(/);
-  assert.match(server, /allowHomeAssistant:\s*false/);
+  assert.match(server, /if \(homeAssistantDecision\)/);
+  assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
+  assert.doesNotMatch(server, /allowHomeAssistant/);
   assert.match(server, /return homeAssistantRouteDecision\(args\)/);
   assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);

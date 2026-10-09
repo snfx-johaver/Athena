@@ -48,6 +48,10 @@ console.log('\nMCP provider gating\n');
 // The gate, read out of server.js
 // ---------------------------------------------------------------------------
 const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const capabilityProfiles = fs.readFileSync(
+  path.join(__dirname, '..', 'lib', 'capabilityProfiles.js'),
+  'utf8',
+);
 
 // Non-emptiness before anything is judged: a read that returned nothing would
 // make every "contains" assertion below vacuously false and every "does not
@@ -76,10 +80,11 @@ ok(/classifyHomeAssistantTurn\([^]*?if \(homeAssistantDecision\) return res\.jso
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/if \(mcpBoundary\.privateMcpAllowed[^]*?hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
+ok(/const homeAssistantDecision = hasHomeAssistantProfile\(requestedProfiles\)[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
-  'Home Assistant profiles are executed only by OpenClaw HEARTH');
-ok(/allowHomeAssistant:\s*false/.test(chatRoute),
+  'only server-classified Home Assistant turns are executed by OpenClaw HEARTH');
+ok(!/allowHomeAssistant/.test(chatRoute)
+    && /if \(capability === 'homeassistant'\) continue;/.test(capabilityProfiles),
   'the aggregate MCP catalogue can never restore a second Home Assistant owner');
 ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
     && /Home Assistant result could not be verified/.test(chatRoute),

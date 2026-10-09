@@ -28,6 +28,8 @@ Use this skill for every Home Assistant read or action.
 7. Execute only the requested effect. Re-read every target afterward and verify
    the exact requested property. A successful transport response or accepted
    service call is not verification.
+   Record that comparison as `after.property` and `after.value`; a verified
+   result must match the requested property and value exactly.
 8. Report partial failures per entity. Never turn a mixed result into one
    success-shaped sentence.
 9. Every `observed` or `verified` per-entity result must include the exact
