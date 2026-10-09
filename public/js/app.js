@@ -9564,6 +9564,26 @@
         }
         return '';
       }
+      function requiredConnectorTelemetryLabel(text) {
+        var value = String(text || '');
+        var label = /\bwhats\s*app\b|\bwhatsapp\b/i.test(value)
+          ? 'WhatsApp'
+          : /\bsignal\b/i.test(value)
+            ? 'Signal'
+            : '';
+        if (!label || /\b(?:how|where|when|why)\s+(?:can|could|do|does|should|would)\b/i.test(value)) {
+          return '';
+        }
+        var hasLiveStatus = /\b(?:accessible|available|connected|connection|configured|down|enabled|health|healthy|online|operational|ready|readiness|reachable|running|status|up|working)\b/i.test(value);
+        var asksForCheck = /\b(?:check|confirm|verify)\b/i.test(value);
+        var asksCurrentState = /\b(?:is|are)\b/i.test(value) && hasLiveStatus;
+        var asksForStatus = /\bwhat(?:'s| is)\b/i.test(value) && hasLiveStatus;
+        var asksWhetherUsableNow = /\bcan\s+(?:i|we)\s+use\b/i.test(value)
+          && /\b(?:at the moment|currently|now|right now)\b/i.test(value);
+        return asksForCheck || asksCurrentState || asksForStatus || asksWhetherUsableNow
+          ? label
+          : '';
+      }
       var pendingMcpTurnRoute = null;
       function isMcpRoutingFailure(route) {
         return !!(route && route.route === 'routing-error');
@@ -9587,8 +9607,9 @@
       function resolveMcpTurnRoute(text) {
         var provider = resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
+        var requiredTelemetryLabel = requiredConnectorTelemetryLabel(text);
         var controller = new AbortController();
-        var timeout = setTimeout(function() { controller.abort(); }, 12000);
+        var timeout = setTimeout(function() { controller.abort(); }, 65000);
         return fetch('/api/ai/route', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -9626,6 +9647,15 @@
               || !route.capabilityProfiles.length) return null;
           return route;
         }).catch(function(error) {
+          if (requiredTelemetryLabel) {
+            return {
+              route: 'required-telemetry-unavailable',
+              provider: provider,
+              label: requiredTelemetryLabel,
+              reason: 'route_unavailable',
+              requiredTelemetryUnavailable: true,
+            };
+          }
           return {
             route: 'routing-error',
             status: 0,

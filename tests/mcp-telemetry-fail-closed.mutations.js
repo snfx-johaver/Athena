@@ -46,10 +46,28 @@ const mutations = [
     replacement: "const toolRequirement = { mode: 'optional', namespaces: [], evidence: null };",
   },
   {
+    name: 'direct chat ignores required telemetry unless the MCP toggle is enabled',
+    target: 'server',
+    anchor: "const mcpRequested = req.body.mcp === true || directToolRequirement.mode === 'required';",
+    replacement: 'const mcpRequested = req.body.mcp === true;',
+  },
+  {
+    name: 'direct chat performs model selection before required telemetry preflight',
+    target: 'server',
+    anchor: 'const directToolRequirement = connectorTelemetryToolRequirement(latestUserText);',
+    replacement: "const directToolRequirement = { mode: 'optional', namespaces: [], evidence: null };",
+  },
+  {
     name: 'client routing discards required telemetry failure and delegates to an agent',
     target: 'app',
     anchor: 'if (body && body.requiredTelemetryUnavailable === true) {',
     replacement: 'if (false) {',
+  },
+  {
+    name: 'client routing treats telemetry preflight transport failure as permission to delegate',
+    target: 'app',
+    anchor: 'return requiredTelemetryLabel\n            ? {',
+    replacement: 'return false\n            ? {',
   },
 ];
 

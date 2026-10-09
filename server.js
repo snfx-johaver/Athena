@@ -6668,9 +6668,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
         signal: abort.signal,
       });
       if (abort.signal.aborted || res.destroyed) return undefined;
-      const telemetryCatalogue = filterMcpCatalogue(rawCatalogue, ['communications-read'], {
-        allowHomeAssistant: false,
-      });
+      const telemetryCatalogue = filterMcpCatalogue(rawCatalogue, ['communications-read']);
       if (!telemetryCatalogue.ok
           || !catalogueSatisfiesRequirement(telemetryCatalogue, toolRequirement)) {
         return res.status(503).json({
@@ -6950,6 +6948,52 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     routingReason = 'admin-default';
   }
 
+  const directToolRequirement = connectorTelemetryToolRequirement(latestUserText);
+  let requiredTelemetryPreflight = null;
+  if (directToolRequirement.mode === 'required') {
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    const unavailable = (catalogue) => {
+      res.setHeader('X-SNFX-AI-Label', 'MCP connector telemetry unavailable');
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      for (const frame of unavailableTelemetryFrames(directToolRequirement, catalogue)) {
+        res.write(frame);
+      }
+      return res.end();
+    };
+    if (!mcpBoundary.privateMcpAllowed || !isMcpEnabledFor(provider, int)) {
+      return unavailable({ ok: false, reason: 'not_configured', errors: [] });
+    }
+    const timeoutMs = resolveMcpTimeoutMs(int);
+    const servers = resolveMcpServers(int);
+    const abort = new AbortController();
+    const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
+    let rawCatalogue;
+    try {
+      rawCatalogue = await listMcpToolsCached(servers, {
+        timeoutMs,
+        signal: abort.signal,
+      });
+    } finally {
+      unbindClientAbandonment();
+    }
+    if (abort.signal.aborted || res.destroyed) return undefined;
+    const catalogue = filterMcpCatalogue(rawCatalogue, ['communications-read']);
+    if (!catalogue.ok
+        || !catalogueSatisfiesRequirement(catalogue, directToolRequirement)) {
+      return unavailable(rawCatalogue.ok ? catalogue : rawCatalogue);
+    }
+    requiredTelemetryPreflight = {
+      int,
+      timeoutMs,
+      servers,
+      rawCatalogue,
+      catalogue,
+    };
+  }
+
   const providerSettings = readJSON('settings.json');
   const providerIntegrations = providerSettings.integrations || {};
   const selection = await resolveRequestChatModel(
@@ -7104,7 +7148,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     return res.end();
   }
 
-  if (req.body.webSearch === true && latestUserText) {
+  if (directToolRequirement.mode !== 'required'
+      && req.body.webSearch === true
+      && latestUserText) {
     const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
     if (stopIfChatRequestEnded()) return undefined;
     if (outcome.ok && outcome.results.length) {
@@ -7121,9 +7167,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
   }
 
-  const boardMessages = await withAgentBoardContext(clean, req, res);
+  const boardMessages = directToolRequirement.mode === 'required'
+    ? clean
+    : await withAgentBoardContext(clean, req, res);
   if (stopIfChatRequestEnded()) return undefined;
-  const modelMessages = await withSiteRag(boardMessages, req, res);
+  const modelMessages = directToolRequirement.mode === 'required'
+    ? boardMessages
+    : await withSiteRag(boardMessages, req, res);
   if (stopIfChatRequestEnded()) return undefined;
 
   // ---- MCP TOOL PATH ----
@@ -7138,33 +7188,41 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   // When this branch is not taken, every line below it is exactly the code
   // that shipped before — the blind pump included. There is no shared path to
   // regress.
-  const mcpRequested = req.body.mcp === true;
+  const mcpRequested = req.body.mcp === true || directToolRequirement.mode === 'required';
   if (mcpBoundary.privateMcpAllowed && mcpRequested) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (isMcpEnabledFor(provider, int)) {
-      const timeoutMs = resolveMcpTimeoutMs(int);
-      const servers = resolveMcpServers(int);
+      const timeoutMs = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.timeoutMs
+        : resolveMcpTimeoutMs(int);
+      const servers = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.servers
+        : resolveMcpServers(int);
       const abort = new AbortController();
       const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
       // Optional augmentation can continue without a catalogue and say so.
       // Live telemetry cannot: a model-only answer about current connector
       // state is not degraded telemetry, it is an unsupported assertion.
-      const rawCatalogue = await listMcpToolsCached(servers, {
-        timeoutMs,
-        signal: abort.signal,
-      });
-      const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
-        ? req.body.capabilityProfiles
-        : DIRECT_TOOL_DEFAULTS;
-      const latestUserText = [...modelMessages].reverse()
-        .find(message => message && message.role === 'user')?.content || '';
-      const toolRequirement = connectorTelemetryToolRequirement(latestUserText);
+      const rawCatalogue = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.rawCatalogue
+        : await listMcpToolsCached(servers, {
+          timeoutMs,
+          signal: abort.signal,
+        });
+      const requestedProfiles = directToolRequirement.mode === 'required'
+        ? ['communications-read']
+        : Array.isArray(req.body.capabilityProfiles)
+          ? req.body.capabilityProfiles
+          : DIRECT_TOOL_DEFAULTS;
+      const toolRequirement = directToolRequirement;
       const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
         ? homeAssistantControlRequirement(latestUserText)
         : null;
-      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
+      const catalogue = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.catalogue
+        : filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {
         console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));

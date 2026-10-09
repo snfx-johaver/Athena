@@ -78,11 +78,19 @@ check('chat classifies HA before web search while aggregate private tools still 
   const searchStart = server.indexOf('if (req.body.webSearch === true', chatStart);
   const boundaryStart = server.indexOf('resolveMcpTrustBoundary({', chatStart);
   const homeAssistantStart = server.indexOf('if (homeAssistantDecision)', chatStart);
-  const catalogueStart = server.indexOf('listMcpToolsCached(servers', chatStart);
+  const requiredTelemetryStart = server.indexOf(
+    "if (directToolRequirement.mode === 'required')",
+    chatStart,
+  );
+  const catalogueStart = server.indexOf(
+    'const rawCatalogue = requiredTelemetryPreflight',
+    searchStart,
+  );
   assert.ok(chatStart > 0 && boundaryStart > chatStart);
-  assert.ok(homeAssistantStart > boundaryStart);
+  assert.ok(requiredTelemetryStart > boundaryStart);
+  assert.ok(homeAssistantStart > requiredTelemetryStart);
   assert.ok(searchStart > homeAssistantStart);
-  assert.ok(catalogueStart > homeAssistantStart);
+  assert.ok(catalogueStart > searchStart);
 });
 
 check('private execution paths require the server boundary', () => {

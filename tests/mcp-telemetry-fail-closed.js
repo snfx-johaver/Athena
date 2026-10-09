@@ -102,6 +102,14 @@ async function main() {
       connectorTelemetryToolRequirement('Draft a WhatsApp announcement'),
       { mode: 'optional', namespaces: [], evidence: null },
     );
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('Can I use Signal on two phones?'),
+      { mode: 'optional', namespaces: [], evidence: null },
+    );
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('How can I check WhatsApp connection status?'),
+      { mode: 'optional', namespaces: [], evidence: null },
+    );
   });
 
   await check('the read-only communications profile exposes status but not send tools', () => {
@@ -320,9 +328,16 @@ async function main() {
     assert.ok(routeRequirement > 0 && routeModelSelection > routeRequirement);
     assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?communications-read[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
     const requirement = route.indexOf('connectorTelemetryToolRequirement(latestUserText)');
+    const modelSelection = route.indexOf('resolveRequestChatModel');
+    const siteRag = route.indexOf('withSiteRag');
     const unavailable = route.indexOf("toolRequirement.mode === 'required'");
     const loop = route.indexOf('runOpenAiToolLoop');
-    assert.ok(requirement > 0 && unavailable > requirement && loop > unavailable);
+    assert.ok(requirement > 0 && modelSelection > requirement && siteRag > modelSelection);
+    assert.match(route, /directToolRequirement\.mode === 'required'[^]*?communications-read[^]*?requiredTelemetryPreflight/);
+    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext/);
+    assert.match(route, /req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/);
+    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*\['communications-read'\]/);
+    assert.ok(unavailable > requirement && loop > unavailable);
     assert.match(route, /catalogueSatisfiesRequirement\(catalogue, toolRequirement\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)/);
     assert.match(route, /if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)/);
     assert.match(route, /Tools failed for this turn[^]*?answering with the selected model without tools/);
@@ -334,7 +349,18 @@ async function main() {
       'utf8',
     );
     assert.match(app, /body\.requiredTelemetryUnavailable === true[^]*?route: 'required-telemetry-unavailable'/);
+    const classifierMatch = app.match(
+      /function requiredConnectorTelemetryLabel\(text\) \{([^]*?)\n      \}\n      var pendingMcpTurnRoute/,
+    );
+    assert.ok(classifierMatch, 'browser telemetry classifier must be extractable');
+    const browserRequirement = new Function('text', classifierMatch[1]);
+    assert.strictEqual(browserRequirement('Is WhatsApp connected right now?'), 'WhatsApp');
+    assert.strictEqual(browserRequirement('Can you check whether Signal is accessible?'), 'Signal');
+    assert.strictEqual(browserRequirement('Can I use Signal on two phones?'), '');
+    assert.strictEqual(browserRequirement('How can I check WhatsApp connection status?'), '');
     assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
+    assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
+    assert.match(app, /\.catch\(function\(\) \{\s*return requiredTelemetryLabel\s*\?[^]*?requiredTelemetryUnavailable: true/);
     assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
   });
 
