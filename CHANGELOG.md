@@ -3,6 +3,17 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.3](https://github.com/snfx-johaver/snfx-online/compare/v5.33.2...v5.33.3) (2026-10-09)
+
+
+### Fixed
+
+* **ai:** make model admission deterministic ([ac3d1f7](https://github.com/snfx-johaver/snfx-online/commit/ac3d1f757145fb16604f1706d421bcf623ca5518))
+* **ai:** normalize model catalogue shapes ([e81ae06](https://github.com/snfx-johaver/snfx-online/commit/e81ae0624905dc945a163e4be8f7d8afac3955ca))
+* **ai:** preserve model admission atomicity ([a3ffdab](https://github.com/snfx-johaver/snfx-online/commit/a3ffdab87d212794ca4cb9f1e08b6c149d5da5da))
+* **ai:** reconcile unavailable chat models ([b8fd099](https://github.com/snfx-johaver/snfx-online/commit/b8fd0993c1ec3c087d52a1b9a617eec6f7de307e))
+* **ai:** reject malformed model entries ([37b8082](https://github.com/snfx-johaver/snfx-online/commit/37b8082fbd5d8752b7b99bf701633179712238f4))
+
 ## [5.33.2](https://github.com/snfx-johaver/snfx-online/compare/v5.33.1...v5.33.2) (2026-10-09)
 
 
