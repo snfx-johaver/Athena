@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.32.4](https://github.com/snfx-johaver/snfx-online/compare/v5.32.3...v5.32.4) (2026-10-09)
+
+
+### Fixed
+
+* **openclaw:** grant hearth mail tools ([#263](https://github.com/snfx-johaver/snfx-online/issues/263)) ([ed8ab3e](https://github.com/snfx-johaver/snfx-online/commit/ed8ab3eeb2d2612ab65b94f99708c8946809d4c1))
+
 ## [5.32.3](https://github.com/snfx-johaver/snfx-online/compare/v5.32.2...v5.32.3) (2026-10-09)
 
 
