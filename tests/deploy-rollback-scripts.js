@@ -170,6 +170,13 @@ check('sidecar IDs are resolved after Compose starts the services',
     < deploy.indexOf('BROWSER_CONTAINER="$(compose_container_id'),
   'resolving before up can observe a stale container from the previous release');
 
+check('sidecar ID resolution rejects missing or ambiguous containers',
+  /id_count=.*wc -l/.test(deploy)
+    && /0\) die "Compose did not report a container/.test(deploy)
+    && /\*\) die "Compose reported \$\{id_count\} containers/.test(deploy)
+    && !/docker compose ps -q "\$service"[\s\S]{0,80}head -n 1/.test(deploy),
+  'silently choosing the first of multiple IDs can verify a stale container');
+
 // ---------------------------------------------------------------------------
 // the rollback guards
 // ---------------------------------------------------------------------------

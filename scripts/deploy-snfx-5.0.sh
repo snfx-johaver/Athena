@@ -1198,12 +1198,23 @@ docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SER
     snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
 compose_container_id() {
-  local service="$1" id
-  id="$(docker compose ps -q "$service" 2>/dev/null | head -n 1 | tr -d '\r\n')"
-  [ -n "$id" ] || die "Compose did not report a container for service ${service}.
+  local service="$1" ids id_count
+  if ! ids="$(docker compose ps -q "$service" 2>/dev/null)"; then
+    die "Compose could not resolve the container for service ${service}.
     docker compose ps ${service}
     docker compose logs --tail 100 ${service}"
-  printf '%s' "$id"
+  fi
+  ids="$(printf '%s\n' "$ids" | tr -d '\r' | sed '/^[[:space:]]*$/d')"
+  id_count="$(printf '%s\n' "$ids" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
+  case "$id_count" in
+    1) printf '%s' "$ids" ;;
+    0) die "Compose did not report a container for service ${service}.
+      docker compose ps ${service}
+      docker compose logs --tail 100 ${service}" ;;
+    *) die "Compose reported ${id_count} containers for service ${service}; expected exactly one.
+      docker compose ps ${service}
+      Resolve the duplicate containers before deploying." ;;
+  esac
 }
 
 # `container_name` is the requested final name, not a reliable runtime handle.
