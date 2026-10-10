@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.6](https://github.com/snfx-johaver/snfx-online/compare/v5.33.5...v5.33.6) (2026-10-10)
+
+
+### Fixed
+
+* **ai:** bound HA classifier requests ([28c0b9b](https://github.com/snfx-johaver/snfx-online/commit/28c0b9bc2feb559972992b97496dc784e17833b7))
+
 ## [5.33.5](https://github.com/snfx-johaver/snfx-online/compare/v5.33.4...v5.33.5) (2026-10-10)
 
 
