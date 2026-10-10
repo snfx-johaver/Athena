@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.34.0](https://github.com/snfx-johaver/snfx-online/compare/v5.33.9...v5.34.0) (2026-10-10)
+
+
+### Added
+
+* **agent:** return actionable approvals ([#286](https://github.com/snfx-johaver/snfx-online/issues/286)) ([01c147e](https://github.com/snfx-johaver/snfx-online/commit/01c147e0c2ed5781e7325587887657b205e738b6))
+
 ## [5.33.9](https://github.com/snfx-johaver/snfx-online/compare/v5.33.8...v5.33.9) (2026-10-10)
 
 
