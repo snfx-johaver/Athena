@@ -3,6 +3,22 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.5](https://github.com/snfx-johaver/snfx-online/compare/v5.33.4...v5.33.5) (2026-10-10)
+
+
+### Fixed
+
+* **ai:** abort blocked stream writes ([2435dfb](https://github.com/snfx-johaver/snfx-online/commit/2435dfb493b6a863db2d66db3b77e83e7f33b7af))
+* **ai:** abort stalled provider streams ([b5d0b1e](https://github.com/snfx-johaver/snfx-online/commit/b5d0b1ef8f6fec62de426c1133e59155486ee82a))
+* **ai:** keep Hermes provider label bounded ([9eca003](https://github.com/snfx-johaver/snfx-online/commit/9eca003a392ab1955d3c44163e255d016f079da3))
+* **ai:** preserve Hermes timeout semantics ([01496e0](https://github.com/snfx-johaver/snfx-online/commit/01496e0abbd4b26106080bf5cda7ea6d17aef78f))
+* **ai:** preserve timeout error headroom ([33af292](https://github.com/snfx-johaver/snfx-online/commit/33af2925c4a096959014e6e4cec66e093cfe20d0))
+* **ai:** queue timeout terminal frames ([84badb0](https://github.com/snfx-johaver/snfx-online/commit/84badb09b564034078ea37dec5646be0183f08f7))
+* **ai:** reject incomplete provider streams ([63f9cef](https://github.com/snfx-johaver/snfx-online/commit/63f9cefaa05960842d14e8f1ecde681ed907e2c7))
+* **ai:** reject malformed stream bytes ([f2f04b8](https://github.com/snfx-johaver/snfx-online/commit/f2f04b896fdafa99cc098f2f7021e38804ba75ad))
+* **ai:** require proven stream completion ([1c362a9](https://github.com/snfx-johaver/snfx-online/commit/1c362a9f3d96f73eec67f71a20d8abeba9db33f5))
+* **ai:** start direct chat deadline early ([d1636ca](https://github.com/snfx-johaver/snfx-online/commit/d1636ca771747ae5ef928338236999d2ae9a870f))
+
 ## [5.33.4](https://github.com/snfx-johaver/snfx-online/compare/v5.33.3...v5.33.4) (2026-10-10)
 
 
