@@ -1619,7 +1619,9 @@
               '">[' + escapeHtml(id) + ']</a>').join(' ')).join(' · ') + '</p>' : '') + '</section>' +
         '<section><h5>Recent calls and one-on-ones</h5><p>' +
         (available ? cited(member.recent_summary) : 'Recent safe calls and one-on-one transcripts are unavailable or unverified; no combined summary can be established.') +
-        '</p></section><table class="fcc-hub-prep"><thead><tr><th>Field</th><th>Prep</th></tr></thead><tbody>' +
+        '</p>' + (member.transcript_availability === 'unavailable'
+          ? '<p class="fcc-empty">' + escapeHtml(member.transcript_unavailable_reason) + '</p>' : '') +
+        '</section><table class="fcc-hub-prep"><thead><tr><th>Field</th><th>Prep</th></tr></thead><tbody>' +
         fields.map(field => '<tr><th scope="row">' + escapeHtml(field) + '</th><td>' +
           (available ? cited(member.prep[field]) : 'Unavailable: verify employee-specific safe evidence before preparing this field.') +
           '</td></tr>').join('') + '</tbody></table>' +

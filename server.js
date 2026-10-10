@@ -1799,6 +1799,24 @@ app.post(
 );
 
 // Read — private cockpit, so session-authenticated only.
+app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, async (req, res) => {
+  try {
+    const boards = await dal.frost.listBoards({ agentKey: 'hub' });
+    const board = boards.find(row => row.slug === 'hub-one-on-one-prep' && row.visibility === 'private');
+    const team = frostHubTeam.normaliseHubTeam(board?.metadata?.hub_team);
+    const member = team.team?.members.find(row => row.id === req.params.employeeId);
+    const source = member?.sources.find(row => row.id === req.params.sourceId);
+    res.set('Cache-Control', 'no-store, private');
+    res.set('Vary', 'Cookie');
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (!source?.content) return res.status(404).json({ error: 'Safe employee source projection unavailable' });
+    return res.type('text/plain').send(`${source.label}\nObserved: ${source.observed_at}\nSource: ${source.source_path}#${source.section_key}\nSHA-256: ${source.source_hash}\n\n${source.content}`);
+  } catch (error) {
+    logger.error('app', 'HUB safe source read failed', { message: error.message }, req.ip);
+    return res.status(500).json({ error: 'HUB safe source read failed' });
+  }
+});
+
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
   try {
     const [agents, boards] = await Promise.all([

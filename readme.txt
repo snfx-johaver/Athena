@@ -1094,6 +1094,9 @@ snfx-online/
         package.json          OpenClaw extension package entry
     scout/
       snfx-board-action-consumer.mjs Strict LinkedIn/HUB preparation and durable feedback consumer
+      hub-board-projection.cjs Safe canonical HUB sources and persistent employee identity projection
+      hub-action-worker.cjs   Existing on-demand Scout HUB preparation and feedback adapter
+      hub-vault-contract.patch Exact canonical publisher/worker/guidance integration patch
       snfx-knowledge-publisher.mjs One-shot Work/Shared selective knowledge publisher
       knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
@@ -1988,6 +1991,7 @@ snfx-online/
                              narration isolation, responsive layout and planted controls
     scout-board-action-consumer.js Scout LinkedIn draft and feedback claim/ack regression
     hub-action-team.js        Employee-safe evidence, tabs, prompt edits and durable Scout feedback
+    hub-scout-vault.js        Safe source projection and actual on-demand worker offline regressions
     sentinel-linkedin-draft.js SENTINEL-to-ATLAS reversible draft routing, receipts,
                              marker preservation and 50-prompt clean streak
     frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production

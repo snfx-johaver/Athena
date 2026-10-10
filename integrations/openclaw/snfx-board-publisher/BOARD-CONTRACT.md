@@ -125,7 +125,20 @@ An `available` member requires:
   `employee_id`, `type` (`one_on_one`, `call`, or `safe_summary`), exact
   `source_key`, descriptive `label`, a real navigable `url`, ISO `observed_at`
   (not later than the report), and `manager_safe: true`. At least one must be
-  an actual one-on-one source. Every cited ID must exist for that employee.
+  an actual one-on-one source. Alternatively, if approved business profiles
+  explicitly lack completed notes/transcripts, publish
+  `transcript_availability: "unavailable"` with
+  `transcript_unavailable_reason` and real `safe_summary` sources. Grounded
+  operational prep remains available, but must never be described as a
+  transcript or evidence of attendance. Every cited ID must exist for that employee.
+
+Projected work sources additionally carry allowlisted FrostVault-relative
+`source_path`, exact `section_key`, SHA-256 `source_hash`, and bounded safe
+`content` (maximum 6000 characters). Their real authenticated private links are
+`/api/frost/hub/sources/:employeeId/:sourceId`; that route serves only the stored
+safe projection, never reads an arbitrary filesystem path, and cannot read
+another employee's source. Raw profiles, personal/HR/Connect sections, tokens
+and private source-link payloads are never projected.
 
 The producer, not the URL sanitizer, is responsible for verifying actual
 source identity, access, provenance and link destination. Do not use personal
@@ -147,7 +160,7 @@ initial editable prompt in `suggested_action`; the browser freezes edits as
 `user_comment`. This is prepare-only: no messaging, scheduling, publication,
 personnel decision or external execution authority is granted.
 
-Do not enable `FROST_SCOUT_HUB_ACTIONS_ENABLED=true` until the existing
+For the injectable adapter, do not enable `FROST_SCOUT_HUB_ACTIONS_ENABLED=true` until the existing
 authorized Scout host installs the tracked consumer with both
 `prepareHubAction` and `synchronizeHubFeedback`, plus durable
 `receiptDirectory`. Preparation must return a bounded `finalPreview` and
@@ -168,6 +181,53 @@ failed requests retain their visible status; network retries reuse the same
 request identity and edited prompt. Unsupported capabilities and an absent
 host adapter must be explicitly unavailable, never silently queued as a
 working execution path.
+
+### Canonical Scout vault integration
+
+The actual authorized Scout host is `CPC-johav-JYZHD`, not the NAS private
+OpenClaw runtime. The canonical vault is
+`C:\Users\johave\OneDrive\- FrostVault`; existing publisher and on-demand
+consumer live under `_meta\frost\dashboards`. This worker uses its existing
+`--once` / `--result=ABSOLUTE_JSON_FILE` transport rather than the injectable
+callback adapter. It prepares an attributed frozen safe work envelope; the
+acting Scout agent must review the private proposal and submit exact
+source-hash evidence before a completed receipt can be acknowledged.
+
+Tracked `integrations/scout/hub-vault-contract.patch` records the exact
+publisher/worker/canonical-guidance changes. Install the adjacent
+`hub-board-projection.cjs` and `hub-action-worker.cjs` helpers beside the
+existing canonical files. Preserve and inspect named backups before applying
+the patch; verify the original hashes first, then use
+`git apply --check --unidiff-zero` followed by `git apply --unidiff-zero`
+on copies of the three exact baseline files. Do not apply the zero-context
+patch to a different/newer worker. The measured original SHA-256 values are:
+publisher `7bc1bdd05e0683aca0c0cbd916145ea5824b84393c33264b985dfcc11a41c91f`,
+worker `43edcfb5b3ee390a466ac62cc8a906b30cdacc6a8242e47faed4e21500004cf6`.
+
+Canonical `hub-board-config.json` is
+`{"schema_version":1,"site_contract_enabled":false}` until compatible SNFX
+code is deployed. Local `.scout\frost-action-consumer.json` retains its exact
+existing `enabled`, `runtime`, `expected_host` and `worker_id`, and adds
+`"hub_actions_enabled":false`. Neither flag enables a scheduler. Keep
+`FROST_SCOUT_HUB_ACTIONS_ENABLED` off at the site until producer and worker
+readiness are verified; activate together only after the compatible deployment.
+Do not publish new metadata beforehand or claim live action success from a fixture.
+
+Initialize the persistent private `hub-person-registry.json` once using
+`initializeIdentityRegistry(vaultRoot, canonicalRoster)` from the projection
+helper. It pins opaque IDs from actual directory aliases to exact existing
+business profile paths. Never replace it on a name/alias change; new roster
+entries require explicit identity registration. The registry has only
+`schema_version:1` and `people:[{person_id,source_path}]`, with no employee
+content or credentials. Preserve it with the scoped config backups.
+
+Run `node tests/hub-scout-vault.js --worker=ABSOLUTE_CANONICAL_WORKER_PATH`
+for executable actual-worker offline controls, plus canonical
+`board-readiness.test.cjs` and publisher `--dry-run`. No real claim, external
+message, unattended polling or publication is part of these checks. Existing
+`board-actions.test.cjs` currently has an unrelated live ATLAS assertion of
+33 candidates while the source contains 35; report that failure separately,
+not as a HUB pass or justification to bypass worker controls.
 
 ## Direct SENTINEL LinkedIn prompt route
 
