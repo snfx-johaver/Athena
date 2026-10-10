@@ -1143,6 +1143,7 @@ snfx-online/
     agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
     agentResponsibilityProjection.js Closed source-controlled role, capability and approval summaries
     approvalContracts.js      Frozen approval classification, redacted previews, fingerprints and envelopes
+    agentTaskPolicy.js        Bounded low-risk Agent operation inference
     skillGovernance.js        Fail-closed metadata validation for tracked OpenClaw skills
     keeperKnowledgeWorkflow.js Fixed default-off KEEPER proposal schema, provenance and task handoff
     frostActions.js           Action-item validation, routing and exact authorization envelopes

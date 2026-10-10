@@ -15,6 +15,7 @@ const {
   publicContract,
   validateExecutionGrounding,
 } = require('../lib/agentExecutionContracts');
+const { boundedExecutionForTask } = require('../lib/agentTaskPolicy');
 const {
   TRACKED_SKILLS,
   validateSkillGovernance,
@@ -170,6 +171,109 @@ check('GRID execution prompt names the owning namespace and forbids invented mut
   assert.match(prompt, /PostgreSQL, media, shell/);
   assert.match(prompt, /grants no mutation tool authority/);
   assert.match(prompt, /Never invent shell commands, approval tokens/);
+});
+
+check('exact KEEPER hygiene requests become bounded read-only aggregate operations', () => {
+  const execution = boundedExecutionForTask(
+    'keeper',
+    'openclaw',
+    'Inspect memory hygiene status read-only and propose no mutations.',
+  );
+  assert.strictEqual(execution.operation, 'memory.hygiene_status');
+  const normalized = normaliseExecutionRequest('keeper', 'openclaw', execution).execution;
+  assert.strictEqual(normalized.timeoutMs, null);
+  assert.deepStrictEqual(normalized.allowedTools, ['postgres.read', 'workspace.memory']);
+  assert.strictEqual(normalized.resultSchema, 'memory-hygiene-status-v1');
+  const prompt = executionPrompt({
+    agent_id: 'keeper',
+    runtime_id: 'openclaw',
+    objective: 'Inspect memory hygiene status read-only and propose no mutations.',
+    repository_context: { execution: normalized },
+  });
+  assert.match(prompt, /aggregate status and counts only/i);
+  assert.match(prompt, /Do not include memory keys, values, excerpts/i);
+});
+
+check('KEEPER hygiene receipts discard private prose and preserve only aggregate status', () => {
+  const parsed = parseExecutionResult(
+    'private-memory-value=DO_NOT_PERSIST\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({
+        schemaVersion: 1,
+        status: 'completed',
+        operation: 'memory.hygiene_status',
+        summary: 'private-memory-value=DO_NOT_PERSIST',
+        evidence: [
+          { check: 'schema', status: 'ok', count: 0 },
+          { check: 'duplicates', status: 'warning', count: 2 },
+          { check: 'provenance', status: 'ok', count: 0 },
+          { check: 'stale_proposals', status: 'unavailable', count: 0 },
+        ],
+        changes: [],
+        validation: ['private-memory-value=VALIDATION_MUST_NOT_PERSIST'],
+        handoffs: [],
+        errors: ['private-memory-value=ERROR_MUST_NOT_PERSIST'],
+      }),
+    'memory.hygiene_status',
+  );
+  assert.strictEqual(parsed.receipt.valid, true);
+  assert.match(parsed.text, /^Memory hygiene status:/);
+  assert.doesNotMatch(JSON.stringify(parsed), /DO_NOT_PERSIST/);
+  assert.doesNotMatch(JSON.stringify(parsed), /MUST_NOT_PERSIST/);
+  assert.deepStrictEqual(parsed.receipt.changes, []);
+  assert.deepStrictEqual(parsed.receipt.validation, []);
+  assert.deepStrictEqual(parsed.receipt.errors, []);
+});
+
+check('ENVOY public protocol research freezes public-only tools and forbids private dispatch', () => {
+  const execution = boundedExecutionForTask(
+    'envoy',
+    'openclaw',
+    'Research the current MCP protocol version on the public web; do not use private MCP or send externally.',
+  );
+  assert.strictEqual(execution.operation, 'public.protocol_research');
+  const normalized = normaliseExecutionRequest('envoy', 'openclaw', execution).execution;
+  assert.deepStrictEqual(normalized.allowedTools, ['searxng__search', 'public.web']);
+  assert.deepStrictEqual(
+    normalized.forbiddenTools,
+    ['knowledge_search', 'knowledge_get_document', 'message.send'],
+  );
+  const prompt = executionPrompt({
+    agent_id: 'envoy',
+    runtime_id: 'openclaw',
+    objective: 'Research the current MCP protocol version on the public web.',
+    repository_context: { execution: normalized },
+  });
+  assert.match(prompt, /Use public web research only/);
+  assert.match(prompt, /Do not use private MCP, memory, messaging, or external-send tools/);
+});
+
+check('ENVOY public research receipts persist public evidence without private prose', () => {
+  const parsed = parseExecutionResult(
+    'private MCP result: DO_NOT_PERSIST\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({
+        schemaVersion: 1,
+        status: 'completed',
+        operation: 'public.protocol_research',
+        summary: 'DO_NOT_PERSIST',
+        evidence: [{
+          url: 'https://modelcontextprotocol.io/specification/2025-06-18',
+          version: '2025-06-18',
+          sourceDate: '2025-06-18',
+        }],
+        changes: [],
+        validation: ['private MCP result: VALIDATION_MUST_NOT_PERSIST'],
+        handoffs: [],
+        errors: ['private MCP result: ERROR_MUST_NOT_PERSIST'],
+      }),
+    'public.protocol_research',
+  );
+  assert.strictEqual(parsed.receipt.valid, true);
+  assert.match(parsed.text, /Current MCP protocol version: 2025-06-18/);
+  assert.doesNotMatch(JSON.stringify(parsed), /DO_NOT_PERSIST/);
+  assert.doesNotMatch(JSON.stringify(parsed), /MUST_NOT_PERSIST/);
+  assert.match(JSON.stringify(parsed.receipt.evidence), /modelcontextprotocol\.io/);
+  assert.deepStrictEqual(parsed.receipt.validation, []);
+  assert.deepStrictEqual(parsed.receipt.errors, []);
 });
 
 check('execution receipts fail closed when malformed or mismatched', () => {
