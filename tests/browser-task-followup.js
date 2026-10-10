@@ -1,11 +1,15 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const {
   resumeBrowserTask,
   runBrowserTaskSteps,
   setBrowserTakeover,
 } = require('../browser-worker/taskFlow');
+const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
 
 let checks = 0;
 async function check(label, fn) {
@@ -132,6 +136,67 @@ async function check(label, fn) {
         assert.strictEqual(job.prompt, 'first instruction');
       }
     });
+  });
+
+  await check('stale follow-up responses cannot restore a closed or replaced task', async () => {
+    const invalidate = app.match(/^      function invalidateBrowserTaskSnapshots\(\) \{[^]*?^      \}/m)[0];
+    const isCurrent = app.match(/^      function isCurrentBrowserTaskSnapshot\(taskId, snapshotGeneration\) \{[^]*?^      \}/m)[0];
+    const continueTask = app.match(/^      function continueBrowserTask\(text, surface\) \{[^]*?^      \}/m)[0];
+
+    async function runRace(replacementTask) {
+      let resolveFetch;
+      const updates = [];
+      const renders = [];
+      const polls = [];
+      const messages = [];
+      const context = {
+        Promise,
+        Error,
+        JSON,
+        encodeURIComponent,
+        activeBrowserTask: { id: 'task-1', status: 'awaiting_followup' },
+        activeBrowserRequestPathId: '',
+        browserFollowupSubmitting: false,
+        browserTaskSnapshotGeneration: 0,
+        browserTaskResultReported: false,
+        browserFollowupReceipt: '',
+        browserTaskPoller: { stop() {} },
+        browserTaskStatus: { textContent: '' },
+        chatHistory: [],
+        canContinueBrowserTask: () => true,
+        publishRequestPath: () => ({ id: 'path-1' }),
+        browserTaskHeaders: () => ({}),
+        updateRequestPath: (status, _detail, id) => updates.push([status, id]),
+        renderBrowserTask: body => renders.push(body),
+        ensureBrowserTaskPolling: body => polls.push(body),
+        appendMessage: (role, text) => messages.push([role, text]),
+        window: {
+          snfxCsrfFetch: () => new Promise(resolve => { resolveFetch = resolve; }),
+        },
+      };
+      vm.runInNewContext(
+        `${invalidate}\n${isCurrent}\n${continueTask}\nthis.run = continueBrowserTask;`,
+        context
+      );
+      const pending = context.run('search for Naarden', 'text');
+      context.activeBrowserTask = replacementTask;
+      context.browserFollowupSubmitting = false;
+      vm.runInNewContext('invalidateBrowserTaskSnapshots();', context);
+      resolveFetch({
+        ok: true,
+        json: () => Promise.resolve({ id: 'task-1', status: 'running' }),
+      });
+      assert.strictEqual(await pending, null);
+      assert.deepStrictEqual(updates, []);
+      assert.deepStrictEqual(renders, []);
+      assert.deepStrictEqual(polls, []);
+      assert.deepStrictEqual(messages, []);
+      assert.strictEqual(context.activeBrowserTask, replacementTask);
+      assert.strictEqual(context.browserFollowupSubmitting, false);
+    }
+
+    await runRace(null);
+    await runRace({ id: 'task-2', status: 'queued' });
   });
 
   await check('returning control restores awaiting-followup instead of claiming active execution', async () => {

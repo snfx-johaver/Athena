@@ -9319,6 +9319,7 @@
       function invalidateBrowserTaskSnapshots() {
         browserTaskSnapshotGeneration += 1;
         browserTaskPoller.stop();
+        return browserTaskSnapshotGeneration;
       }
 
       function isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration) {
@@ -9441,7 +9442,13 @@
             return { id: item[0], label: item[1] };
           }),
         };
-        window.SNFXLastRequestPath = requestPath;
+        if (detail.status) {
+          requestPath.status = detail.status;
+          if (['completed', 'failed', 'interrupted'].indexOf(detail.status) !== -1) {
+            requestPath.totalMs = 0;
+          }
+        }
+        if (!detail.preserveActive) window.SNFXLastRequestPath = requestPath;
         window.dispatchEvent(new CustomEvent('frost:request-path', { detail: requestPath }));
         return requestPath;
       }
@@ -9803,9 +9810,10 @@
             if (closingActiveTask
                 && !window.confirm('Stop this browser task and close the browser window?')) return;
             activeBrowserTask = null;
+            browserFollowupSubmitting = false;
+            invalidateBrowserTaskSnapshots();
             if (closingActiveTask) updateRequestPath('interrupted', null, activeBrowserRequestPathId);
             activeBrowserRequestPathId = '';
-            browserTaskPoller.stop();
             browserTaskPanel.hidden = true;
             if (closingActiveTask) {
               window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
@@ -10038,6 +10046,7 @@
         browserTaskPanel.querySelector('.frost-browser-console-header').focus();
         browserTaskResultReported = false;
         browserFollowupReceipt = '';
+        browserFollowupSubmitting = false;
         browserTaskStatus.textContent = 'Starting';
         invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks', {
@@ -10093,10 +10102,11 @@
       function continueBrowserTask(text, surface) {
         if (!canContinueBrowserTask()) return Promise.resolve(null);
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        var taskId = activeBrowserTask.id;
         activeBrowserRequestPathId = requestPath.id;
         browserFollowupSubmitting = true;
-        invalidateBrowserTaskSnapshots();
-        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
+        var snapshotGeneration = invalidateBrowserTaskSnapshots();
+        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(taskId) + '/follow-up', {
           method: 'POST',
           headers: browserTaskHeaders(),
           body: JSON.stringify({ prompt: text }),
@@ -10107,6 +10117,7 @@
               error.status = response.status;
               throw error;
             }
+            if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return null;
             updateRequestPath('responding', null, requestPath.id);
             browserTaskResultReported = false;
             browserFollowupReceipt = '';
@@ -10119,6 +10130,7 @@
             return body;
           });
         }).catch(function(error) {
+          if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return null;
           browserFollowupSubmitting = false;
           updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
@@ -10130,9 +10142,11 @@
       }
 
       function rejectBusyBrowserFollowUp(text, surface) {
-        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         var message = 'The active browser task is still working. Wait for its measured result before sending another browser instruction.';
-        updateRequestPath('interrupted', null, requestPath.id);
+        publishRequestPath('browser-task', text, surface || 'text', {
+          preserveActive: true,
+          status: 'interrupted',
+        });
         appendMessage('assistant', message);
         chatHistory.push({ role: 'assistant', content: message, channel: 'browser' });
         return Promise.resolve(null);

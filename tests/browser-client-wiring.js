@@ -690,21 +690,31 @@ check('multi-action consent follow-up stays on the existing browser task and rep
   assert.doesNotMatch(app, /I have accepted the terms|I am searching|Please wait/);
   assert.match(app, /body\.status === 'awaiting_followup' && body\.result[\s\S]*?Browser result:/);
   assert.match(app, /updateRequestPath\('completed', null, activeBrowserRequestPathId\)/);
-  assert.match(app, /activeBrowserRequestPathId = requestPath\.id;\s*browserFollowupSubmitting = true;\s*invalidateBrowserTaskSnapshots\(\);[\s\S]*?\/follow-up/);
+  assert.match(app, /var taskId = activeBrowserTask\.id;\s*activeBrowserRequestPathId = requestPath\.id;\s*browserFollowupSubmitting = true;\s*var snapshotGeneration = invalidateBrowserTaskSnapshots\(\);[\s\S]*?encodeURIComponent\(taskId\)[\s\S]*?\/follow-up/);
   assert.match(app, /Browser follow-up failed[\s\S]*?ensureBrowserTaskPolling\(activeBrowserTask\)/);
 });
 
 check('overlapping follow-ups are serialized without replacing the accepted turn', () => {
+  const publish = app.match(/^      function publishRequestPath\(route, text, surface, options\) \{[^]*?^      \}/m)[0];
+  const update = app.match(/^      function updateRequestPath\(status, detail, requestId\) \{[^]*?^      \}/m)[0];
   const canContinue = app.match(/function canContinueBrowserTask\(\) \{[\s\S]*?\n      \}/)[0];
   const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
   const rejectBusy = app.match(/function rejectBusyBrowserFollowUp\(text, surface\) \{[\s\S]*?\n      \}/)[0];
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
   const calls = [];
-  const pathUpdates = [];
+  const pathEvents = [];
   const messages = [];
   const accepted = Promise.resolve({ id: 'task-1' });
   const context = {
-    window: {},
+    currentProvider: 'local',
+    PROVIDER_LABELS: { local: 'Local' },
+    window: {
+      SNFXLastRequestPath: { id: 'path-1', route: 'browser-task', startedAtMs: Date.now() },
+      dispatchEvent(event) { pathEvents.push(event.detail); },
+    },
+    CustomEvent: class {
+      constructor(_name, init) { this.detail = init.detail; }
+    },
     activeBrowserTask: { id: 'task-1', status: 'awaiting_followup' },
     activeBrowserRequestPathId: 'path-1',
     browserFollowupSubmitting: false,
@@ -715,14 +725,12 @@ check('overlapping follow-ups are serialized without replacing the accepted turn
       context.browserFollowupSubmitting = true;
       return accepted;
     },
-    publishRequestPath: (_route, text) => ({ id: text === 'search for Naarden' ? 'path-2' : 'unexpected' }),
-    updateRequestPath: (status, _detail, id) => pathUpdates.push([status, id]),
     appendMessage: (role, message) => messages.push([role, message]),
     isExplicitBrowserTask: () => false,
     startBrowserTask: () => calls.push(['start']),
     unavailableBrowserTask: () => calls.push(['unavailable']),
   };
-  vm.runInNewContext(`${canContinue}\n${followUp}\n${rejectBusy}\n${bridge}`, context);
+  vm.runInNewContext(`${publish}\n${update}\n${canContinue}\n${followUp}\n${rejectBusy}\n${bridge}`, context);
   assert.strictEqual(context.window._frostTryBrowserTask('click accept'), accepted);
   const rejected = context.window._frostTryBrowserTask('search for Naarden');
   assert.strictEqual(typeof rejected.then, 'function');
@@ -730,15 +738,22 @@ check('overlapping follow-ups are serialized without replacing the accepted turn
     ['accepted', 'click accept', 'path-1'],
   ]);
   assert.strictEqual(context.activeBrowserTask.id, 'task-1');
-  assert.strictEqual(context.activeBrowserRequestPathId, 'path-1');
-  assert.deepStrictEqual(pathUpdates, [['interrupted', 'path-2']]);
+  assert.strictEqual(context.window.SNFXLastRequestPath.id, 'path-1');
+  assert.strictEqual(pathEvents.length, 1);
+  assert.notStrictEqual(pathEvents[0].id, 'path-1');
+  assert.strictEqual(pathEvents[0].status, 'interrupted');
+  vm.runInNewContext("updateRequestPath('completed', null, 'path-1');", context);
+  assert.strictEqual(context.window.SNFXLastRequestPath.id, 'path-1');
+  assert.strictEqual(context.window.SNFXLastRequestPath.status, 'completed');
+  assert.strictEqual(pathEvents.length, 2);
+  assert.strictEqual(pathEvents[1].id, 'path-1');
+  assert.strictEqual(pathEvents[1].status, 'completed');
   assert.deepStrictEqual(messages, [[
     'assistant',
     'The active browser task is still working. Wait for its measured result before sending another browser instruction.',
   ]]);
   assert.strictEqual(context.chatHistory.length, 1);
   assert.strictEqual(context.chatHistory[0].channel, 'browser');
-  assert.ok(!pathUpdates.some(([status]) => status === 'completed'));
 });
 
 check('a follow-up invalidates an in-flight snapshot from the previous browser turn', () => {
