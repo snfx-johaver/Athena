@@ -631,6 +631,8 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(app, /event\.type === 'awaiting-followup'/);
   assert.match(app, /browserFollowupReceipt = receipt;\s*browserTaskResultReported = true;/);
   assert.match(app, /updateRequestPath\('responding', null, requestPath\.id\);\s*browserTaskResultReported = false;\s*browserFollowupReceipt = '';/);
+  assert.match(app, /function invalidateBrowserTaskSnapshots\(\) \{\s*browserTaskSnapshotGeneration \+= 1;\s*browserTaskPoller\.stop\(\);/);
+  assert.match(app, /var snapshotGeneration = browserTaskSnapshotGeneration;[\s\S]*?!isCurrentBrowserTaskSnapshot\(taskId, snapshotGeneration\)/);
   assert.match(app, /ensureBrowserTaskPolling\(body\)/);
   assert.match(app, /activeBrowserTask && activeBrowserTask\.status === 'awaiting_followup'[\s\S]*?'hidden'/);
   assert.doesNotMatch(app, /status === 'awaiting_followup' \|\| \['completed'/);
@@ -667,7 +669,37 @@ check('multi-action consent follow-up stays on the existing browser task and rep
   assert.doesNotMatch(app, /I have accepted the terms|I am searching|Please wait/);
   assert.match(app, /body\.status === 'awaiting_followup' && body\.result[\s\S]*?Browser result:/);
   assert.match(app, /updateRequestPath\('completed', null, activeBrowserRequestPathId\)/);
-  assert.match(app, /error\.status === 409\) pollBrowserTask\(\)/);
+  assert.match(app, /activeBrowserRequestPathId = requestPath\.id;\s*invalidateBrowserTaskSnapshots\(\);[\s\S]*?\/follow-up/);
+  assert.match(app, /Browser follow-up failed[\s\S]*?ensureBrowserTaskPolling\(activeBrowserTask\)/);
+});
+
+check('a follow-up invalidates an in-flight snapshot from the previous browser turn', () => {
+  const invalidate = app.match(/function invalidateBrowserTaskSnapshots\(\) \{[\s\S]*?\n      \}/)[0];
+  const isCurrent = app.match(/function isCurrentBrowserTaskSnapshot\(taskId, snapshotGeneration\) \{[\s\S]*?\n      \}/)[0];
+  const context = {
+    activeBrowserTask: { id: 'task-1' },
+    browserTaskSnapshotGeneration: 4,
+    browserTaskPoller: {
+      stopCalls: 0,
+      stop() {
+        this.stopCalls += 1;
+      },
+    },
+  };
+  vm.runInNewContext(`${invalidate}\n${isCurrent}`, context);
+  const staleGeneration = context.browserTaskSnapshotGeneration;
+  context.invalidateBrowserTaskSnapshots();
+  assert.strictEqual(context.browserTaskPoller.stopCalls, 1);
+  assert.strictEqual(context.isCurrentBrowserTaskSnapshot('task-1', staleGeneration), false);
+  assert.strictEqual(
+    context.isCurrentBrowserTaskSnapshot('task-1', context.browserTaskSnapshotGeneration),
+    true
+  );
+  context.activeBrowserTask = { id: 'task-2' };
+  assert.strictEqual(
+    context.isCurrentBrowserTaskSnapshot('task-1', context.browserTaskSnapshotGeneration),
+    false
+  );
 });
 
 check('all browser header controls share the live action handler', () => {

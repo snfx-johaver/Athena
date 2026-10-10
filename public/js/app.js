@@ -9300,6 +9300,7 @@
       var browserTaskStatus = null;
       var browserTaskResultReported = false;
       var browserFollowupReceipt = '';
+      var browserTaskSnapshotGeneration = 0;
       var browserTaskPoller = window.SNFXAgentTaskRecovery.createPoller({
         poll: pollBrowserTask,
         visibility: function() {
@@ -9313,6 +9314,16 @@
         },
       });
       document.addEventListener('visibilitychange', browserTaskPoller.visibilityChanged);
+
+      function invalidateBrowserTaskSnapshots() {
+        browserTaskSnapshotGeneration += 1;
+        browserTaskPoller.stop();
+      }
+
+      function isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration) {
+        return snapshotGeneration === browserTaskSnapshotGeneration
+          && activeBrowserTask && activeBrowserTask.id === taskId;
+      }
 
       function isExplicitBrowserTask(text) {
         var value = String(text || '').trim();
@@ -9931,6 +9942,7 @@
 
       function browserTaskCommand(operation, payload) {
         if (!activeBrowserTask) return Promise.resolve();
+        invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -9944,6 +9956,7 @@
           });
         }).catch(function(error) {
           browserTaskStatus.textContent = error.message || 'Browser command failed';
+          ensureBrowserTaskPolling(activeBrowserTask);
         });
       }
 
@@ -9959,11 +9972,12 @@
       function pollBrowserTask() {
         if (!activeBrowserTask) return Promise.resolve(false);
         var taskId = activeBrowserTask.id;
+        var snapshotGeneration = browserTaskSnapshotGeneration;
         return fetch('/api/frost/browser/tasks/' + encodeURIComponent(taskId), { cache: 'no-store' })
           .then(function(response) {
             return response.json().then(function(body) {
               if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
-              if (!activeBrowserTask || activeBrowserTask.id !== taskId) return false;
+              if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return false;
               renderBrowserTask(body);
               if (body.status === 'awaiting_followup' && body.result) {
                 var resultEvent = Array.isArray(body.events)
@@ -10023,6 +10037,7 @@
         browserTaskResultReported = false;
         browserFollowupReceipt = '';
         browserTaskStatus.textContent = 'Starting';
+        invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks', {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -10077,6 +10092,7 @@
         if (!canContinueBrowserTask()) return Promise.resolve(null);
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         activeBrowserRequestPathId = requestPath.id;
+        invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -10103,7 +10119,7 @@
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
           appendMessage('assistant', 'I could not continue the browser task, Sir: '
             + (error.message || 'unavailable'));
-          if (error.status === 409) pollBrowserTask();
+          ensureBrowserTaskPolling(activeBrowserTask);
           return null;
         });
       }
