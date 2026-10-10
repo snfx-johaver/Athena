@@ -385,7 +385,9 @@ services:
   # worker only receives one bounded browser job at a time over the private
   # compose network.
   browser-worker:
-    build: ./browser-worker
+    build:
+      context: .
+      dockerfile: browser-worker/Dockerfile
     container_name: snfx-browser-worker
     restart: unless-stopped
     environment:
