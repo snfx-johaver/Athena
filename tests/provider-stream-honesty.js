@@ -556,8 +556,8 @@ async function check(name, fn) {
     );
     assert.match(
       route,
-      /classifyHomeAssistantTurn\([^]*?chatRequestSignal,\s*\)/,
-      'Home Assistant classification must be interruptible by the request deadline',
+      /classifyHomeAssistantTurn\([^]*?AbortSignal\.any\(\[\s*chatRequestSignal,\s*AbortSignal\.timeout\(resolveMcpTimeoutMs\(providerIntegrations\)\)/,
+      'Home Assistant classification must preserve the request deadline and add its narrower server deadline',
     );
     for (const marker of [
       "if (provider === 'openai')",
