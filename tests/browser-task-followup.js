@@ -64,6 +64,7 @@ async function check(label, fn) {
       { type: 'finish', summary: 'Search results for post offices in Naarden are visible.' },
     ];
     const job = {
+      id: 'task-1',
       cancelled: false,
       controlVersion: 1,
       prompt: 'accept the terms, and then search for the postoffice in naarden',
@@ -72,11 +73,12 @@ async function check(label, fn) {
       step: 0,
     };
     await runBrowserTaskSteps(job, {
-      addEvent(_job, type, message) {
-        events.push({ type, message });
+      addEvent(eventJob, type, message) {
+        events.push({ jobId: eventJob.id, type, message });
       },
       deadline: 10_000,
-      execute(_job, action) {
+      execute(actionJob, action) {
+        assert.strictEqual(actionJob, job);
         executed.push(action.type);
       },
       maxSteps: 10,
@@ -92,6 +94,9 @@ async function check(label, fn) {
     assert.strictEqual(job.result, 'Search results for post offices in Naarden are visible.');
     assert.deepStrictEqual(events.map((event) => event.type), [
       'action', 'action', 'action', 'awaiting-followup',
+    ]);
+    assert.deepStrictEqual(events.map((event) => event.jobId), [
+      'task-1', 'task-1', 'task-1', 'task-1',
     ]);
     assert.ok(!events.some((event) => /accepted|searching|please wait/i.test(event.message)
       && event.type !== 'awaiting-followup'));
