@@ -182,6 +182,10 @@ async function main() {
       'SENTINEL, create a LinkedIn draft preview and put it on LinkedIn.',
       'SENTINEL, create a LinkedIn draft preview and make it public.',
       'SENTINEL, create a LinkedIn draft preview and release it.',
+      'SENTINEL, create a LinkedIn draft preview and go publish it.',
+      'SENTINEL, create a LinkedIn draft preview and I want you to publish it.',
+      'SENTINEL, create a LinkedIn draft preview; immediately publish it.',
+      'SENTINEL, create a LinkedIn draft preview and could you publish it.',
     ]) {
       assert.strictEqual(classifySentinelLinkedinRequest(prompt).externalRequested, true, prompt);
     }
@@ -231,6 +235,12 @@ async function main() {
     );
     assert.strictEqual(
       classifySentinelLinkedinRequest('Can SENTINEL draft a LinkedIn preview?'),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest(
+        'Please explain: SENTINEL, create a LinkedIn draft preview.',
+      ),
       null,
     );
   });
