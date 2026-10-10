@@ -544,9 +544,36 @@ async function check(name, fn) {
     assert.strictEqual((route.match(/await relayOpenAiCompatibleStream\(\{/g) || []).length, 3);
     assert.strictEqual((route.match(/await relayAnthropicStream\(\{/g) || []).length, 1);
     assert.doesNotMatch(route, /pumpAnthropic|function pumpHermes/);
-    assert.strictEqual((route.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length, 4);
-    assert.strictEqual((route.match(/const providerSignal = AbortSignal\.any\(/g) || []).length, 3);
-    assert.strictEqual((route.match(/signal: providerSignal/g) || []).length, 6);
+    assert.match(route, /const chatRequestAbort = new AbortController\(\);/);
+    assert.match(route, /bindClientAbandonment\(req, res, chatRequestAbort\)/);
+    assert.match(route, /const chatRequestSignal = AbortSignal\.any\(/);
+    assert.strictEqual((route.match(/signal: chatRequestSignal/g) || []).length, 6);
+    assert.strictEqual((route.match(/hasReadableAiResponseBody\(resp\)/g) || []).length, 4);
+    assert.ok(
+      route.indexOf('const chatRequestSignal = AbortSignal.any(')
+        < route.indexOf('await resolveRequestChatModel('),
+      'the request deadline must start before model resolution and other preprocessing',
+    );
+    assert.match(
+      route,
+      /classifyHomeAssistantTurn\([^]*?chatRequestSignal,\s*\)/,
+      'Home Assistant classification must be interruptible by the request deadline',
+    );
+    for (const marker of [
+      "if (provider === 'openai')",
+      "} else if (provider === 'anthropic')",
+      "} else if (provider === 'hermes')",
+      '// Local: Ollama',
+    ]) {
+      const start = route.indexOf(marker);
+      const next = route.indexOf('} else if (provider ===', start + marker.length);
+      const branch = route.slice(start, next < 0 ? route.length : next);
+      assert.ok(
+        branch.indexOf('hasReadableAiResponseBody(resp)')
+          < branch.indexOf('startStreamingAiResponse(res)'),
+        `${marker} must reject a bodyless 2xx before committing SSE headers`,
+      );
+    }
     assert.match(server, /const DIRECT_CHAT_TIMEOUT_MS = 140_000;/);
     const voiceController = fs.readFileSync(
       path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'),
@@ -556,7 +583,7 @@ async function check(name, fn) {
       voiceController.match(/const CHAT_TIMEOUT_MS = ([\d_]+);/)[1].replace(/_/g, ''),
     );
     assert.ok(voiceTimeout > 140_000, 'client deadline must leave room for server timeout framing');
-    assert.match(route, /const hermesSignal = AbortSignal\.any\([^]*?signal: hermesSignal,[^]*?signal: hermesSignal,/);
+    assert.match(route, /const hermesSignal = AbortSignal\.any\([^]*?chatRequestSignal[^]*?signal: hermesSignal,/);
     assert.match(route, /if \(isTimeoutError\(e\)\)[^]*?status\(504\)[^]*?reason: 'timeout'/);
   });
 

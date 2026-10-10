@@ -5722,12 +5722,8 @@ function startStreamingAiResponse(res) {
 // earlier so it can return the structured timeout reason before they abort.
 const DIRECT_CHAT_TIMEOUT_MS = 140_000;
 
-function createDirectChatAbort(res) {
-  const controller = new AbortController();
-  res.on('close', function() {
-    if (!res.writableEnded) controller.abort();
-  });
-  return controller;
+function hasReadableAiResponseBody(response) {
+  return Boolean(response && response.body && typeof response.body.getReader === 'function');
 }
 
 function shouldUseSiteRag(query) {
@@ -6697,6 +6693,21 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
 // Chat completions — streaming proxy (multi-provider)
 app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const chatRequestStartedAt = Date.now();
+  const chatRequestAbort = new AbortController();
+  const unbindChatRequestAbandonment = bindClientAbandonment(req, res, chatRequestAbort);
+  const chatRequestSignal = AbortSignal.any([
+    chatRequestAbort.signal,
+    AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
+  ]);
+  res.once('finish', unbindChatRequestAbandonment);
+  const stopIfChatRequestEnded = () => {
+    if (chatRequestAbort.signal.aborted || res.destroyed) return true;
+    if (!chatRequestSignal.aborted) return false;
+    if (!res.headersSent) {
+      res.status(504).json({ error: 'AI service timed out', reason: 'timeout' });
+    }
+    return true;
+  };
   const messages = req.body.messages;
   const requestedModel = String(req.body.model || '').slice(0, 200);
   let model = '';
@@ -6746,6 +6757,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   if (/\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i.test(latestUserText)) {
     try {
       const weather = await loadWeatherForecast(req.ip);
+      if (stopIfChatRequestEnded()) return undefined;
       if (weather.enabled !== false && weather.current) {
         const exactWeatherAnswer = currentWeatherAnswer(latestUserText, weather);
         if (exactWeatherAnswer) {
@@ -6863,7 +6875,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     provider,
     requestedModel,
     providerIntegrations,
+    chatRequestSignal,
   );
+  if (stopIfChatRequestEnded()) return undefined;
   if (!selection.ok) return sendChatModelSelectionError(res, selection);
   model = selection.model;
   setChatModelSelectionHeaders(res, selection);
@@ -6879,8 +6893,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       latestUserText,
       providerIntegrations,
       homeAssistantContext(req.session),
+      chatRequestSignal,
     )
     : null;
+  if (stopIfChatRequestEnded()) return undefined;
   if (homeAssistantClassification && !homeAssistantClassification.ok) {
     return res.status(503).json({
       error: 'Home Assistant routing classifier is unavailable',
@@ -7006,6 +7022,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
   if (req.body.webSearch === true && latestUserText) {
     const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
+    if (stopIfChatRequestEnded()) return undefined;
     if (outcome.ok && outcome.results.length) {
       const results = outcome.results.slice(0, 8);
       clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
@@ -7021,7 +7038,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   const boardMessages = await withAgentBoardContext(clean, req, res);
+  if (stopIfChatRequestEnded()) return undefined;
   const modelMessages = await withSiteRag(boardMessages, req, res);
+  if (stopIfChatRequestEnded()) return undefined;
 
   // ---- MCP TOOL PATH ----
   //
@@ -7179,11 +7198,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const settings = readJSON('settings.json');
       const int = settings.integrations || {};
       const openaiModel = model || int.openaiModel || 'gpt-4o';
-      const requestAbort = createDirectChatAbort(res);
-      const providerSignal = AbortSignal.any([
-        requestAbort.signal,
-        AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
-      ]);
       const resp = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -7191,12 +7205,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Authorization': `Bearer ${apiKey}`,
         },
         body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
-        signal: providerSignal,
+        signal: chatRequestSignal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] OpenAI error:', resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'OpenAI service error', provider: 'openai', reason: 'upstream_error' });
+      }
+      if (!hasReadableAiResponseBody(resp)) {
+        return res.status(502).json({ error: 'OpenAI returned no response stream', provider: 'openai', reason: 'upstream_error' });
       }
       // The rail must say which provider actually served the turn, not the
       // request body's model name -- this branch used to set no label at
@@ -7209,10 +7226,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         destination: res,
         provider: 'openai',
         serviceName: 'OpenAI',
-        signal: providerSignal,
-        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
+        signal: chatRequestSignal,
+        isCancelled: () => chatRequestAbort.signal.aborted || res.destroyed,
       });
-      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
+      if (!chatRequestAbort.signal.aborted && !res.writableEnded) res.end();
 
     } else if (provider === 'anthropic') {
       const apiKey = getAnthropicKey();
@@ -7231,11 +7248,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       };
       if (systemMsg) anthropicBody.system = systemMsg.content;
 
-      const requestAbort = createDirectChatAbort(res);
-      const providerSignal = AbortSignal.any([
-        requestAbort.signal,
-        AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
-      ]);
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
@@ -7244,12 +7256,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify(anthropicBody),
-        signal: providerSignal,
+        signal: chatRequestSignal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] Anthropic error:', resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'Anthropic service error', provider: 'anthropic', reason: 'upstream_error' });
+      }
+      if (!hasReadableAiResponseBody(resp)) {
+        return res.status(502).json({ error: 'Anthropic returned no response stream', provider: 'anthropic', reason: 'upstream_error' });
       }
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
       startStreamingAiResponse(res);
@@ -7258,10 +7273,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         destination: res,
         provider: 'anthropic',
         serviceName: 'Anthropic',
-        signal: providerSignal,
-        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
+        signal: chatRequestSignal,
+        isCancelled: () => chatRequestAbort.signal.aborted || res.destroyed,
       });
-      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
+      if (!chatRequestAbort.signal.aborted && !res.writableEnded) res.end();
 
     } else if (provider === 'hermes') {
       const cfg = getHermesChatConfig();
@@ -7274,9 +7289,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const hermesModel = model || 'hermes-agent';
       res.setHeader('X-SNFX-AI-Label', `Hermes / ${hermesModel}`);
       const hermesBody = { model: hermesModel, messages: modelMessages, stream: true };
-      const requestAbort = createDirectChatAbort(res);
       const hermesSignal = AbortSignal.any([
-        requestAbort.signal,
+        chatRequestSignal,
         AbortSignal.timeout(cfg.timeoutMs),
       ]);
       const resp = await fetch(cfg.baseUrl + '/v1/chat/completions', {
@@ -7296,6 +7310,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           : { error: 'Hermes service error', provider: 'hermes', reason: 'upstream_error' };
         return res.status(502).json(failure);
       }
+      if (!hasReadableAiResponseBody(resp)) {
+        return res.status(502).json({ error: 'Hermes returned no response stream', provider: 'hermes', reason: 'upstream_error' });
+      }
       startStreamingAiResponse(res);
       await relayOpenAiCompatibleStream({
         body: resp.body,
@@ -7303,9 +7320,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         provider: 'hermes',
         serviceName: 'Hermes',
         signal: hermesSignal,
-        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
+        isCancelled: () => chatRequestAbort.signal.aborted || res.destroyed,
       });
-      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
+      if (!chatRequestAbort.signal.aborted && !res.writableEnded) res.end();
 
     } else if (provider === 'openclaw-talk') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw Talk / Frost');
@@ -7467,11 +7484,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         stream: true,
         reasoningEffort: getReasoningEffort(),
       });
-      const requestAbort = createDirectChatAbort(res);
-      const providerSignal = AbortSignal.any([
-        requestAbort.signal,
-        AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
-      ]);
       const localInit = {
         method: 'POST',
         headers: {
@@ -7479,7 +7491,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
         },
         body: JSON.stringify(chatBody),
-        signal: providerSignal,
+        signal: chatRequestSignal,
       };
       let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', localInit);
       // Ollama builds older than 0.33 do not know `reasoning_effort`. They
@@ -7497,19 +7509,22 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         console.error(`[AI] ${getAiProviderName()} error:`, resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider: 'local', reason: 'upstream_error' });
       }
+      if (!hasReadableAiResponseBody(resp)) {
+        return res.status(502).json({ error: 'Local AI returned no response stream', provider: 'local', reason: 'upstream_error' });
+      }
       startStreamingAiResponse(res);
       await relayOpenAiCompatibleStream({
         body: resp.body,
         destination: res,
         provider: 'local',
         serviceName: getAiProviderName(),
-        signal: providerSignal,
-        isCancelled: () => requestAbort.signal.aborted || res.destroyed,
+        signal: chatRequestSignal,
+        isCancelled: () => chatRequestAbort.signal.aborted || res.destroyed,
       });
-      if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
+      if (!chatRequestAbort.signal.aborted && !res.writableEnded) res.end();
     }
   } catch (e) {
-    if (res.destroyed) return;
+    if (chatRequestAbort.signal.aborted || res.destroyed) return;
     // `provider` is always assigned before this point (validated above), so
     // an honest client-visible error still says which provider it was even
     // when the failure is a thrown exception rather than a non-2xx response.

@@ -95,11 +95,13 @@ async function main() {
   assert.match(chatRoute, /if \(abort\.signal\.aborted \|\| res\.destroyed\) return/);
   assert.doesNotMatch(chatRoute, /req\.on\('close'/,
     'normal request-body completion must never cancel a chat provider or MCP turn');
-  assert.match(serverSource, /function createDirectChatAbort\(res\)[^]*?controller\.abort\(\)/);
+  assert.match(chatRoute, /const chatRequestAbort = new AbortController\(\)/);
+  assert.match(chatRoute, /bindClientAbandonment\(req, res, chatRequestAbort\)/);
+  assert.match(chatRoute, /const chatRequestSignal = AbortSignal\.any\(/);
   assert.strictEqual(
-    (chatRoute.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length,
-    4,
-    'each direct provider must actively abort fetch and relay work on response abandonment',
+    (chatRoute.match(/signal: chatRequestSignal/g) || []).length,
+    6,
+    'direct provider fetches and relays must share the request-scoped abort deadline',
   );
   assert.match(relaySource, /while \(!isCancelled\(\)/);
   assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);
