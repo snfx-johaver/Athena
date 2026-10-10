@@ -107,7 +107,19 @@ This channel configuration does not remove or replace any `mcp.servers.signal`
 entry. HEARTH retains the existing Signal MCP tool/action path. Every
 `message.send` execution additionally requires an exact target and exact
 content approval binding; changed target or content is blocked before the
-OpenClaw agent runs.
+OpenClaw agent runs. Unapproved send and reply requests are refused before
+content solicitation or connector dispatch. Channel-readiness operations accept
+only a closed projection of connection state, transport health, and a coarse
+error code; account identifiers, contacts, inventories, activity timestamps,
+message content, and authentication detail are rejected at the response
+boundary. Board-triggered readiness checks bypass the mutation-capable HEARTH
+agent and derive that projection only from the source-controlled safe MCP
+catalogue policy. Message drafts remain automatic. Actual sends expose an editable
+preview with the safe channel/account label, recipients, exact body,
+attachments, and reply context; approval freezes one hashed revision for
+one non-retried execution attempt, while an edit creates a new revision that
+requires a new approval. A worker interruption after dispatch is reported as an
+unknown delivery outcome and is never retried automatically.
 
 The same bounded config patch grants only `outlook_mail_read` and
 `outlook_mail_write` to HEARTH's explicit `tools.allow`. Production uses the
@@ -173,6 +185,24 @@ Scout remains the independent producer for work-side content under the same
 canonical keys. Install the plugin under OpenClaw's persistent extensions
 directory, enable it, explicitly grant its typed hook conversation access, and
 provide these deployment-only values:
+
+Build the standalone extension from the exact released checkout first:
+
+```bash
+node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-release
+```
+
+The output directory must not exist. The command prints a JSON manifest of
+relative file paths, byte lengths, and SHA-256 hashes. Install only that staged
+directory, not the source plugin directory: packaging includes the exact safe
+MCP policy and shared HEARTH contract as plugin-local CommonJS dependencies and
+rebases their import paths without changing their behavior or authority.
+The host supplies the OpenClaw plugin SDK; the application checkout is not a
+runtime dependency. Preserve deployment-owned configuration, tokens, the
+private 0600 receipt spool, and `node:node` ownership during installation.
+`tests/openclaw-board-publisher.js` imports the complete standalone entry and
+consumer with only a host-SDK fixture, proves each missing local dependency
+fails, and checks byte-identical policy and messaging-contract copies.
 
 ```bash
 openclaw config set \

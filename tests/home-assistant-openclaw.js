@@ -810,7 +810,7 @@ check('operational prompts isolate HEARTH and require exact verification', () =>
 check('server routes HA before board and site context are loaded', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const profileRoute = server.indexOf('if (homeAssistantDecision)');
-  const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
+  const boardContext = server.indexOf('const boardMessages = directToolRequirement');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
   assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
   assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)[^]*?classifyHomeAssistantTurn\(/);

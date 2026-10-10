@@ -9,6 +9,7 @@ const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
 const worker = fs.readFileSync(path.join(root, 'browser-worker/worker.js'), 'utf8');
+const taskFlow = fs.readFileSync(path.join(root, 'browser-worker/taskFlow.js'), 'utf8');
 const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
 const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
 const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
@@ -16,6 +17,7 @@ const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architectur
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
 const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
   isBrowserWorkerCutoverEnabled,
@@ -51,7 +53,8 @@ check('the browser-worker strangler flag is default-off and reversible OFF ON OF
     'must-fail control: a stuck-on browser cutover must be detected',
   );
   assert.match(server, /browserWorkerCutoverEnabled:\s*isBrowserWorkerCutoverEnabled\(\)/);
-  assert.match(server, /if \(!isBrowserWorkerCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
+  assert.match(server, /isCutoverEnabled: isBrowserWorkerCutoverEnabled/);
+  assert.match(browserTaskClient, /if \(!isCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
   assert.match(
     fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'),
     /FROST_BROWSER_WORKER_CUTOVER_ENABLED=true/,
@@ -116,6 +119,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         isMcpRoutingFailure: () => false,
         surfaceMcpRoutingFailure() {},
         isExplicitHomeAssistantControlRequest: () => false,
+        activeBrowserTask: null,
         canContinueBrowserTask: () => false,
         isBrowserFollowUp: () => false,
         continueBrowserTask: value => calls.push(['follow-up', value]),
@@ -140,6 +144,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       persistDurableMessage() {},
       publishRequestPath() {},
       shouldUseWebSearch: () => false,
+      activeBrowserTask: null,
       canContinueBrowserTask: () => false,
       isBrowserFollowUp: () => false,
       isExplicitHomeAssistantControlRequest: value => /office lights/i.test(value),
@@ -164,6 +169,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
       publishRequestPath() {}, shouldUseWebSearch: () => false,
       isExplicitHomeAssistantControlRequest: () => false,
+      activeBrowserTask: null,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -192,6 +198,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       chatHistory: [], boundSearchContext() {}, persistDurableMessage() {},
       publishRequestPath() {}, shouldUseWebSearch: () => false,
       isExplicitHomeAssistantControlRequest: () => false,
+      activeBrowserTask: null,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -236,6 +243,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       resolveMcpTurnRoute: () => ({ then(callback) { callback(null); } }),
       isMcpRoutingFailure: () => false,
       isExplicitHomeAssistantControlRequest: () => false,
+      activeBrowserTask: null,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -266,6 +274,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         surfaceMcpRoutingFailure() {},
         shouldUseWebSearch: () => false,
         isExplicitHomeAssistantControlRequest: () => false,
+        activeBrowserTask: null,
         canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
         continueBrowserTask: () => calls.push('follow-up'),
         doAgentTask: () => calls.push('agent'),
@@ -297,6 +306,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       surfaceMcpRoutingFailure() {},
       shouldUseWebSearch: () => false,
       isExplicitHomeAssistantControlRequest: () => false,
+      activeBrowserTask: null,
       canContinueBrowserTask: () => false, isBrowserFollowUp: () => false,
       continueBrowserTask: () => calls.push('follow-up'),
       doAgentTask: () => calls.push('agent'),
@@ -317,7 +327,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)\) \{[\s\S]*?continueBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)\) \{[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
   assert.match(app, /else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
   assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
@@ -334,6 +344,8 @@ check('rollback changes only future browser dispatch and never replays an active
     startBrowserTask: (text) => { calls.push(['start', text]); return Promise.resolve(); },
     unavailableBrowserTask: (text) => { calls.push(['unavailable', text]); return Promise.resolve(null); },
     continueBrowserTask: (text) => { calls.push(['follow-up', text]); return Promise.resolve(); },
+    rejectBusyBrowserFollowUp: (text) => { calls.push(['busy', text]); return Promise.resolve(null); },
+    activeBrowserTask: null,
     canContinueBrowserTask: () => false,
   };
   vm.runInNewContext(`${detect}\n${followUp}\n${bridge}`, context);
@@ -341,8 +353,10 @@ check('rollback changes only future browser dispatch and never replays an active
   context.browserWorkerCutoverEnabled = true;
   context.window._frostTryBrowserTask('Open google.com');
   context.browserWorkerCutoverEnabled = false;
+  context.activeBrowserTask = { id: 'task-1', status: 'awaiting_followup' };
   context.canContinueBrowserTask = () => true;
   context.window._frostTryBrowserTask('Click the first result');
+  context.activeBrowserTask = null;
   context.canContinueBrowserTask = () => false;
   assert.ok(context.window._frostTryBrowserTask('Open example.com') instanceof Promise);
   context.browserWorkerCutoverEnabled = true;
@@ -386,6 +400,7 @@ check('typed browser language fails visibly instead of delegating while the cuto
     publishRequestPath() {},
     shouldUseWebSearch: () => false,
     isExplicitHomeAssistantControlRequest: () => false,
+    activeBrowserTask: null,
     canContinueBrowserTask: () => false,
     isBrowserFollowUp: () => false,
     continueBrowserTask: () => calls.push('follow-up'),
@@ -414,13 +429,17 @@ check('voice bridge shares browser and durable agent task routing with typed cha
     browserWorkerCutoverEnabled: true,
     startBrowserTask: text => { calls.push(['start', text]); return task; },
     continueBrowserTask: text => { calls.push(['follow-up', text]); return task; },
+    rejectBusyBrowserFollowUp: text => { calls.push(['busy', text]); return Promise.resolve(null); },
+    activeBrowserTask: null,
     canContinueBrowserTask: () => false,
   };
   vm.runInNewContext(`${detect}\n${followUp}\n${bridge[0]}`, context);
   assert.strictEqual(context.window._frostTryBrowserTask('Open google.com'), task);
   assert.strictEqual(context.window._frostTryBrowserTask('Search the web for recent AI news'), null);
+  context.activeBrowserTask = { id: 'task-1', status: 'awaiting_followup' };
   context.canContinueBrowserTask = () => true;
   assert.strictEqual(context.window._frostTryBrowserTask('Click the first result'), task);
+  context.activeBrowserTask = null;
   assert.strictEqual(context.window._frostTryBrowserTask('Search online for current weather'), null);
   assert.strictEqual(context.window._frostTryBrowserTask('What is the weather tomorrow?'), null);
   assert.strictEqual(context.window._frostTryBrowserTask('Stop talking about the browser'), null);
@@ -590,7 +609,8 @@ check('floating console provides manual navigation, expansion and standard windo
   assert.match(app, /type: 'navigate', url: url/);
   assert.match(app, /if \(!canContinueBrowserTask\(\)\) \{[\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
   assert.match(app, /body:\s*JSON\.stringify\(\{[\s\S]*?initialUrl: taskOptions\.initialUrl/);
-  assert.match(server, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);
+  assert.match(server, /createBrowserTaskRequestHandler\(\{/);
+  assert.match(browserTaskClient, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);
   assert.match(worker, /if \(initialUrl\) await assertSafeUrl\(initialUrl\)/);
   assert.match(worker, /if \(job\.initialUrl\) \{[\s\S]*?job\.page\.goto\(job\.initialUrl[\s\S]*?job\.takeover = true/);
   assert.match(app, /status:\s*'failed',[\s\S]*?error:\s*error\.message/);
@@ -617,19 +637,152 @@ check('every browser mutation carries CSRF and task ids are encoded', () => {
 });
 
 check('browser sessions remain open for follow-up instructions', () => {
-  assert.match(worker, /job\.status = 'awaiting_followup'/);
+  assert.match(taskFlow, /job\.status = 'awaiting_followup'/);
   assert.match(worker, /operation === 'follow-up'/);
-  assert.match(worker, /job\.controlVersion \+= 1/);
-  assert.match(app, /canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)[\s\S]*?continueBrowserTask\(text,\s*'(?:voice|text)'\)/);
+  assert.match(taskFlow, /job\.controlVersion \+= 1/);
+  assert.match(app, /activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text,\s*'(?:voice|text)'\)/);
   assert.match(app, /body\.status === 'awaiting_followup' && body\.result/);
   assert.match(app, /Browser result: /);
   assert.match(app, /receipt !== browserFollowupReceipt/);
+  assert.match(app, /event\.type === 'awaiting-followup'/);
+  assert.match(app, /browserFollowupReceipt = receipt;\s*browserTaskResultReported = true;/);
+  assert.match(app, /updateRequestPath\('responding', null, requestPath\.id\);\s*browserTaskResultReported = false;\s*browserFollowupReceipt = '';/);
+  assert.match(app, /function invalidateBrowserTaskSnapshots\(\) \{\s*browserTaskSnapshotGeneration \+= 1;\s*browserTaskPoller\.stop\(\);/);
+  assert.match(app, /var snapshotGeneration = browserTaskSnapshotGeneration;[\s\S]*?!isCurrentBrowserTaskSnapshot\(taskId, snapshotGeneration\)/);
   assert.match(app, /ensureBrowserTaskPolling\(body\)/);
-  assert.match(app, /status === 'awaiting_followup'[\s\S]*?browserTaskPoller\.stop\(\)/);
+  assert.match(app, /activeBrowserTask && activeBrowserTask\.status === 'awaiting_followup'[\s\S]*?'hidden'/);
+  assert.doesNotMatch(app, /status === 'awaiting_followup' \|\| \['completed'/);
   assert.match(app, /createPoller\(\{[\s\S]*?visibility:[\s\S]*?document\.hidden/);
   assert.match(app, /visibilitychange', browserTaskPoller\.visibilityChanged/);
   assert.doesNotMatch(app, /setInterval\(pollBrowserTask/);
-  assert.match(worker, /job\.takeover \|\| job\.pendingApproval/);
+  assert.match(taskFlow, /job\.takeover \|\| job\.pendingApproval/);
+  assert.match(taskFlow, /job\.pendingApproval \|\| job\.status === 'awaiting_approval'/);
+  assert.match(taskFlow, /if \(job\.takeover === takeover\) return \{ ok: true \};/);
+  assert.match(taskFlow, /job\.status !== 'awaiting_followup'/);
+  assert.match(app, /activeBrowserTask\.status === 'awaiting_followup'\s*&& !browserFollowupSubmitting/);
+  assert.match(app, /updateRequestPath\('interrupted', null, requestPath\.id\)/);
+});
+
+check('multi-action consent follow-up stays on the existing browser task and reports only measured completion', () => {
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const calls = [];
+  const task = Promise.resolve({ id: 'task-1' });
+  const context = {
+    window: {},
+    activeBrowserTask: { id: 'task-1', status: 'awaiting_followup' },
+    browserWorkerCutoverEnabled: true,
+    canContinueBrowserTask: () => true,
+    continueBrowserTask: (text) => {
+      calls.push(['follow-up', text]);
+      return task;
+    },
+    isExplicitBrowserTask: () => false,
+    rejectBusyBrowserFollowUp: () => calls.push(['busy']),
+    startBrowserTask: () => calls.push(['start']),
+    unavailableBrowserTask: () => calls.push(['unavailable']),
+  };
+  vm.runInNewContext(`${followUp}\n${bridge}`, context);
+  const prompt = 'accept the terms, and then search for the postoffice in naarden';
+  assert.strictEqual(context.window._frostTryBrowserTask(prompt), task);
+  assert.deepStrictEqual(calls, [['follow-up', prompt]]);
+  assert.match(app, /The follow-up is attached to the active browser task\./);
+  assert.doesNotMatch(app, /I have accepted the terms|I am searching|Please wait/);
+  assert.match(app, /body\.status === 'awaiting_followup' && body\.result[\s\S]*?Browser result:/);
+  assert.match(app, /updateRequestPath\('completed', null, activeBrowserRequestPathId\)/);
+  assert.match(app, /var taskId = activeBrowserTask\.id;\s*activeBrowserRequestPathId = requestPath\.id;\s*browserFollowupSubmitting = true;\s*var snapshotGeneration = invalidateBrowserTaskSnapshots\(\);[\s\S]*?encodeURIComponent\(taskId\)[\s\S]*?\/follow-up/);
+  assert.match(app, /Browser follow-up failed[\s\S]*?ensureBrowserTaskPolling\(activeBrowserTask\)/);
+});
+
+check('overlapping follow-ups are serialized without replacing the accepted turn', () => {
+  const publish = app.match(/^      function publishRequestPath\(route, text, surface, options\) \{[^]*?^      \}/m)[0];
+  const update = app.match(/^      function updateRequestPath\(status, detail, requestId\) \{[^]*?^      \}/m)[0];
+  const canContinue = app.match(/function canContinueBrowserTask\(\) \{[\s\S]*?\n      \}/)[0];
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const rejectBusy = app.match(/function rejectBusyBrowserFollowUp\(text, surface\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const calls = [];
+  const pathEvents = [];
+  const messages = [];
+  const accepted = Promise.resolve({ id: 'task-1' });
+  const context = {
+    currentProvider: 'local',
+    PROVIDER_LABELS: { local: 'Local' },
+    window: {
+      SNFXLastRequestPath: { id: 'path-1', route: 'browser-task', startedAtMs: Date.now() },
+      dispatchEvent(event) { pathEvents.push(event.detail); },
+    },
+    CustomEvent: class {
+      constructor(_name, init) { this.detail = init.detail; }
+    },
+    activeBrowserTask: { id: 'task-1', status: 'awaiting_followup' },
+    activeBrowserRequestPathId: 'path-1',
+    browserFollowupSubmitting: false,
+    browserWorkerCutoverEnabled: true,
+    chatHistory: [],
+    continueBrowserTask: (text) => {
+      calls.push(['accepted', text, context.activeBrowserRequestPathId]);
+      context.browserFollowupSubmitting = true;
+      return accepted;
+    },
+    appendMessage: (role, message) => messages.push([role, message]),
+    isExplicitBrowserTask: () => false,
+    startBrowserTask: () => calls.push(['start']),
+    unavailableBrowserTask: () => calls.push(['unavailable']),
+  };
+  vm.runInNewContext(`${publish}\n${update}\n${canContinue}\n${followUp}\n${rejectBusy}\n${bridge}`, context);
+  assert.strictEqual(context.window._frostTryBrowserTask('click accept'), accepted);
+  const rejected = context.window._frostTryBrowserTask('search for Naarden');
+  assert.strictEqual(typeof rejected.then, 'function');
+  assert.deepStrictEqual(calls, [
+    ['accepted', 'click accept', 'path-1'],
+  ]);
+  assert.strictEqual(context.activeBrowserTask.id, 'task-1');
+  assert.strictEqual(context.window.SNFXLastRequestPath.id, 'path-1');
+  assert.strictEqual(pathEvents.length, 1);
+  assert.notStrictEqual(pathEvents[0].id, 'path-1');
+  assert.strictEqual(pathEvents[0].status, 'interrupted');
+  vm.runInNewContext("updateRequestPath('completed', null, 'path-1');", context);
+  assert.strictEqual(context.window.SNFXLastRequestPath.id, 'path-1');
+  assert.strictEqual(context.window.SNFXLastRequestPath.status, 'completed');
+  assert.strictEqual(pathEvents.length, 2);
+  assert.strictEqual(pathEvents[1].id, 'path-1');
+  assert.strictEqual(pathEvents[1].status, 'completed');
+  assert.deepStrictEqual(messages, [[
+    'assistant',
+    'The active browser task is still working. Wait for its measured result before sending another browser instruction.',
+  ]]);
+  assert.strictEqual(context.chatHistory.length, 1);
+  assert.strictEqual(context.chatHistory[0].channel, 'browser');
+});
+
+check('a follow-up invalidates an in-flight snapshot from the previous browser turn', () => {
+  const invalidate = app.match(/function invalidateBrowserTaskSnapshots\(\) \{[\s\S]*?\n      \}/)[0];
+  const isCurrent = app.match(/function isCurrentBrowserTaskSnapshot\(taskId, snapshotGeneration\) \{[\s\S]*?\n      \}/)[0];
+  const context = {
+    activeBrowserTask: { id: 'task-1' },
+    browserTaskSnapshotGeneration: 4,
+    browserTaskPoller: {
+      stopCalls: 0,
+      stop() {
+        this.stopCalls += 1;
+      },
+    },
+  };
+  vm.runInNewContext(`${invalidate}\n${isCurrent}`, context);
+  const staleGeneration = context.browserTaskSnapshotGeneration;
+  context.invalidateBrowserTaskSnapshots();
+  assert.strictEqual(context.browserTaskPoller.stopCalls, 1);
+  assert.strictEqual(context.isCurrentBrowserTaskSnapshot('task-1', staleGeneration), false);
+  assert.strictEqual(
+    context.isCurrentBrowserTaskSnapshot('task-1', context.browserTaskSnapshotGeneration),
+    true
+  );
+  context.activeBrowserTask = { id: 'task-2' };
+  assert.strictEqual(
+    context.isCurrentBrowserTaskSnapshot('task-1', context.browserTaskSnapshotGeneration),
+    false
+  );
 });
 
 check('all browser header controls share the live action handler', () => {
@@ -656,8 +809,13 @@ check('console layer clears both Frost surfaces and minimized console releases p
 });
 
 check('manual takeover invalidates model actions planned from stale snapshots', () => {
-  assert.match(worker, /const controlVersion = job\.controlVersion;\s*const action = await plan\(job, current\);\s*await waitIfPaused\(job\);\s*if \(job\.controlVersion !== controlVersion\) continue;/);
+  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
   assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
+});
+
+check('stop invalidates in-flight planner work before stale actions or results can publish', () => {
+  assert.match(worker, /operation === 'stop'[\s\S]*?job\.cancelled = true;\s*job\.controlVersion \+= 1/);
+  assert.match(taskFlow, /const action = await options\.plan\(job, current\);[\s\S]*?if \(job\.cancelled\) throw new Error\('Task stopped'\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
 });
 
 check('direct chat excludes task-only and stale search context', () => {

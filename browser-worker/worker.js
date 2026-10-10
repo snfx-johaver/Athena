@@ -4,6 +4,11 @@ const http = require('http');
 const crypto = require('crypto');
 const { chromium } = require('playwright');
 const { assertSafeUrl, classifyAction } = require('./policy');
+const {
+  resumeBrowserTask,
+  runBrowserTaskSteps,
+  setBrowserTakeover,
+} = require('./taskFlow');
 
 const PORT = Number(process.env.PORT || 3210);
 const WORKER_TOKEN = String(process.env.BROWSER_WORKER_TOKEN || '');
@@ -381,29 +386,17 @@ async function run(job) {
       addEvent(job, 'manual-action', 'navigate');
     }
 
-    while (job.step < MAX_STEPS && Date.now() < deadline) {
-      if (job.cancelled) throw new Error('Task stopped');
-      await waitIfPaused(job);
-      const current = await snapshot(job);
-      const controlVersion = job.controlVersion;
-      const action = await plan(job, current);
-      await waitIfPaused(job);
-      if (job.controlVersion !== controlVersion) continue;
-      if (action.type === 'finish') {
-        job.result = String(action.summary || '').slice(0, 2000);
-        job.status = 'awaiting_followup';
-        addEvent(job, 'awaiting-followup', job.result);
-        if (!await waitForFollowup(job, deadline)) return;
-        continue;
-      }
-      job.step += 1;
-      addEvent(job, 'action', action.type, {
-        ref: action.ref || null,
-        url: action.url || null,
-      });
-      await execute(job, action);
-    }
-    throw new Error(job.step >= MAX_STEPS ? 'Browser task reached its step limit' : 'Browser task reached its time limit');
+    await runBrowserTaskSteps(job, {
+      addEvent,
+      deadline,
+      execute,
+      maxSteps: MAX_STEPS,
+      now: Date.now,
+      plan,
+      snapshot,
+      waitForFollowup,
+      waitIfPaused,
+    });
   } catch (error) {
     job.error = String(error && error.message || error).slice(0, 1000);
     job.status = job.cancelled ? 'stopped' : 'failed';
@@ -502,13 +495,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, publicJob(job));
     }
     if (req.method === 'POST' && operation === 'takeover') {
-      if (!job.page) return json(res, 409, { error: 'Browser is not active' });
-      const takeover = payload.active !== false;
-      if (job.takeover !== takeover) job.controlVersion += 1;
-      job.takeover = takeover;
-      job.status = job.takeover ? 'paused' : 'running';
-      if (job.takeover) await snapshot(job);
-      addEvent(job, 'takeover', job.takeover ? 'Manual control enabled' : 'Agent control resumed');
+      const changed = await setBrowserTakeover(job, payload.active, snapshot, addEvent);
+      if (!changed.ok) return json(res, changed.status, { error: changed.error });
       return json(res, 200, publicJob(job));
     }
     if (req.method === 'POST' && operation === 'manual') {
@@ -518,21 +506,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && operation === 'follow-up') {
       const prompt = String(payload.prompt || '').trim().slice(0, 8000);
       if (!prompt) return json(res, 400, { error: 'A browser follow-up is required' });
-      if (job.takeover || job.pendingApproval || !job.page
-          || !['running', 'paused', 'awaiting_followup'].includes(job.status)) {
-        return json(res, 409, { error: 'Browser task is not ready for a follow-up' });
-      }
-      job.prompt = prompt;
-      job.result = null;
-      job.error = null;
-      job.status = 'running';
-      job.controlVersion += 1;
-      addEvent(job, 'follow-up', prompt);
-      if (job.resolveFollowup) job.resolveFollowup();
+      const resumed = resumeBrowserTask(job, prompt, addEvent);
+      if (!resumed.ok) return json(res, resumed.status, { error: resumed.error });
       return json(res, 200, publicJob(job));
     }
     if (req.method === 'POST' && operation === 'stop') {
       job.cancelled = true;
+      job.controlVersion += 1;
       if (job.resolveApproval) job.resolveApproval(false);
       if (job.resolveFollowup) job.resolveFollowup();
       job.status = 'stopped';
@@ -542,7 +522,10 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, 404, { error: 'Not found' });
   } catch (error) {
-    return json(res, error.status || 500, { error: String(error.message || error).slice(0, 500) });
+    return json(res, error.status || 500, {
+      error: String(error.message || error).slice(0, 500),
+      ...(error.code ? { code: error.code } : {}),
+    });
   }
 });
 

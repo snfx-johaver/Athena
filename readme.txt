@@ -1077,6 +1077,7 @@ snfx-online/
       configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
       install-copilot-runtime.sh    Host installer, validation, restart and receipts
       safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
+      package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       contracts/
         FORGE.md              Bounded repository implementation contract
@@ -1092,7 +1093,10 @@ snfx-online/
         openclaw.plugin.json  Plugin identity, activation and configuration schema
         package.json          OpenClaw extension package entry
     scout/
-      snfx-board-action-consumer.mjs Strict LinkedIn draft and durable feedback action consumer
+      snfx-board-action-consumer.mjs Strict LinkedIn/HUB preparation and durable feedback consumer
+      hub-board-projection.cjs Safe canonical HUB sources and persistent employee identity projection
+      hub-action-worker.cjs   Existing on-demand Scout HUB preparation and feedback adapter
+      hub-vault-contract.patch Exact canonical publisher/worker/guidance integration patch
       snfx-knowledge-publisher.mjs One-shot Work/Shared selective knowledge publisher
       knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
@@ -1106,6 +1110,7 @@ snfx-online/
     package.json              Browser-only dependencies
     package-lock.json         Pinned browser worker dependency versions
     policy.js                 Public-destination and consequential-action policy
+    taskFlow.js               Follow-up resume and ordered browser action lifecycle
     worker.js                 Bounded browser jobs, approvals and manual takeover
 
   unraid-metrics/
@@ -1144,12 +1149,14 @@ snfx-online/
     agentResponsibilityProjection.js Closed source-controlled role, capability and approval summaries
     approvalContracts.js      Frozen approval classification, redacted previews, fingerprints and envelopes
     agentTaskPolicy.js        Bounded low-risk Agent operation inference
+    hearthMessagingContract.js Closed Signal/WhatsApp approval and minimized status projection policy
     skillGovernance.js        Fail-closed metadata validation for tracked OpenClaw skills
     keeperKnowledgeWorkflow.js Fixed default-off KEEPER proposal schema, provenance and task handoff
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
+    frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
@@ -1205,11 +1212,14 @@ snfx-online/
                               back in stripped before parsing, a bounded body, and a
                               catalogue read that can never reject -- a hub that is down,
                               slow, garbled or angry resolves to "no tools" with a named
-                              reason so chat carries on without them
+                              reason so callers can degrade or fail closed explicitly
     mcpSettings.js            Per-provider MCP grants and the server list. The merge is
                               per key, so saving one provider's checkbox cannot clear
                               another's, and the providers that have no tools channel are
                               refused at the storage layer rather than only in the UI
+    mcpTelemetryContract.js   Identifies live Signal and WhatsApp status questions and
+                              frames a structured, visible, terminal unavailable result
+                              without a model-generated status claim or synthetic receipt
     mcpToolLoop.js            The tool loop, run INSIDE the open stream: content deltas
                               are forwarded live while tool-call deltas accumulate, tools
                               run against the hub, and upstream is re-issued into the same
@@ -1220,6 +1230,7 @@ snfx-online/
                               markers are untrusted; ordinary private turns keep the
                               existing provider, profile and approval behaviour
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
+    browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
@@ -1370,6 +1381,7 @@ snfx-online/
     agent-execution-contracts.js Mandates, operation ownership, approvals and receipt validation
     approval-return-contract.js Action classes, immutable bindings, redaction and visible approval UI
     approval-return-contract.mutations.js Approval bypass, drift, leakage and generic-denial controls
+    hearth-messaging-contract.js Signal refusal, preview and closed status projection regressions
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
     chat-model-selection.js   Stale models, provider mismatch and explicit availability failures
@@ -1377,6 +1389,7 @@ snfx-online/
     browser-compose-isolation.js No host port, mounts or privileged integrations
     browser-policy.js         Private-network blocking and action approval classes
     browser-task-client.js    Worker authentication and per-user task ownership
+    browser-task-followup.js  Existing-task correlation, ordered actions and truthful results
     browser-task-polling.js   Visibility cadence, single-flight requests and idle shutdown
     chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
@@ -1770,6 +1783,16 @@ snfx-online/
                              arguments across many. Both must accumulate to the same call.
                              Splits a recorded stream at every one of its byte offsets,
                              because a network chunk boundary falls wherever it likes
+    mcp-telemetry-fail-closed.js
+                             Live WhatsApp and Signal readiness requests never fall
+                             through to untooled model generation when the catalogue is
+                             unavailable, empty, timed out or cancelled; pins structured
+                             visible terminal errors, null receipts, the read-only status
+                             profile, available-tool control and optional augmentation
+    mcp-telemetry-fail-closed.mutations.js
+                             Must-fail controls that remove required classification,
+                             pre-evidence prose suppression and failed-tool evidence
+                             gating; every mutant must turn the regression suite red
     mcp-tool-loop.js          The loop terminates, and says so: the iteration cap is
                              reached visibly in-stream rather than silently, a hub that
                              dies mid-turn leaves the answer readable, a tool error is
@@ -1967,6 +1990,8 @@ snfx-online/
     frost-executive-boards.js Structured executive schema, safe links, action lifecycle,
                              narration isolation, responsive layout and planted controls
     scout-board-action-consumer.js Scout LinkedIn draft and feedback claim/ack regression
+    hub-action-team.js        Employee-safe evidence, tabs, prompt edits and durable Scout feedback
+    hub-scout-vault.js        Safe source projection and actual on-demand worker offline regressions
     sentinel-linkedin-draft.js SENTINEL-to-ATLAS reversible draft routing, receipts,
                              marker preservation and 50-prompt clean streak
     frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production

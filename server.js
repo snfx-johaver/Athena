@@ -222,7 +222,7 @@ const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt } = require('./social/crypto');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
-const { createBrowserTaskClient } = require('./lib/browserTaskClient');
+const { createBrowserTaskClient, createBrowserTaskRequestHandler } = require('./lib/browserTaskClient');
 const {
   DEFAULT_MS_CLIENT_ID,
   DEFAULT_MS_ALLOWED_EMAIL,
@@ -256,6 +256,12 @@ const {
   DIRECT_TOOL_SELECTABLE,
   filterMcpCatalogue,
 } = require('./lib/capabilityProfiles');
+const {
+  catalogueSatisfiesRequirement,
+  connectorTelemetryToolRequirement,
+  publicUnavailableReason,
+  unavailableTelemetryFrames,
+} = require('./lib/mcpTelemetryContract');
 const {
   isBrowserWorkerCutoverEnabled,
 } = require('./lib/frostCutoverFlags');
@@ -1309,6 +1315,7 @@ const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
 const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
 const frostExecutiveMetadata = require('./lib/frostExecutiveMetadata');
+const frostHubTeam = require('./lib/frostHubTeam');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -1489,6 +1496,14 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     if (executive.error) return { error: executive.error };
     if (Object.prototype.hasOwnProperty.call(metadata, 'executive')) {
       metadata = { ...metadata, executive: executive.executive };
+    }
+    if (Object.prototype.hasOwnProperty.call(metadata, 'hub_team')) {
+      if (slug !== 'hub-one-on-one-prep' || agentKey !== 'hub' || raw.public === true) {
+        return { error: 'hub_team is restricted to the private HUB one-on-one prep board' };
+      }
+      const team = frostHubTeam.normaliseHubTeam(metadata.hub_team);
+      if (team.error) return { error: team.error };
+      metadata = { ...metadata, hub_team: team.team };
     }
     if (executive.executive) {
       const actionIds = new Set(actionItems.items.map(item => item.id));
@@ -1784,6 +1799,24 @@ app.post(
 );
 
 // Read — private cockpit, so session-authenticated only.
+app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, async (req, res) => {
+  try {
+    const boards = await dal.frost.listBoards({ agentKey: 'hub' });
+    const board = boards.find(row => row.slug === 'hub-one-on-one-prep' && row.visibility === 'private');
+    const team = frostHubTeam.normaliseHubTeam(board?.metadata?.hub_team);
+    const member = team.team?.members.find(row => row.id === req.params.employeeId);
+    const source = member?.sources.find(row => row.id === req.params.sourceId);
+    res.set('Cache-Control', 'no-store, private');
+    res.set('Vary', 'Cookie');
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (!source?.content) return res.status(404).json({ error: 'Safe employee source projection unavailable' });
+    return res.type('text/plain').send(`${source.label}\nObserved: ${source.observed_at}\nSource: ${source.source_path}#${source.section_key}\nSHA-256: ${source.source_hash}\n\n${source.content}`);
+  } catch (error) {
+    logger.error('app', 'HUB safe source read failed', { message: error.message }, req.ip);
+    return res.status(500).json({ error: 'HUB safe source read failed' });
+  }
+});
+
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
   try {
     const [agents, boards] = await Promise.all([
@@ -1826,6 +1859,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       ],
       boards: cataloguedBoards,
       ingestConfigured: !!frostIngestToken(),
+      hubActionsConfigured: process.env.FROST_SCOUT_HUB_ACTIONS_ENABLED === 'true',
     });
   } catch (err) {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
@@ -1892,6 +1926,11 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     if (!board || board.visibility !== 'private') {
       return res.status(404).json({ error: 'Private board not found' });
     }
+    const requestedChecksum = String(req.body && req.body.board_checksum || '').trim();
+    if (!/^[a-f0-9]{64}$/.test(requestedChecksum)
+        || requestedChecksum !== String(board.checksum || '')) {
+      return res.status(409).json({ error: 'Board changed after review; reopen the action preview' });
+    }
     const normalized = frostActions.normaliseActionItems(
       board.metadata && board.metadata.action_items
     );
@@ -1903,6 +1942,12 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     }
     const item = normalized.items.find(candidate => candidate.id === itemId);
     if (!item) return res.status(409).json({ error: 'Board item is stale or no longer exists' });
+    if (item.target && item.target.type === 'hub-preparation' && req.body.action_type === 'send') {
+      const teamBoard = board.slug === 'hub-one-on-one-prep'
+        ? board : await dal.frost.getBoard('hub-one-on-one-prep');
+      const sourceError = frostHubTeam.validateHubPreparationSources(item, teamBoard);
+      if (sourceError) return res.status(409).json({ error: sourceError });
+    }
 
     const prepared = frostActions.prepareActionRequest({
       board,
@@ -1912,6 +1957,7 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
       idempotencyKey: req.body.idempotency_key,
       snoozeUntil: req.body.snooze_until,
       userComment: req.body.user_comment,
+      messageRevision: req.body.message_revision,
       env: process.env,
     });
     if (prepared.error) return res.status(400).json({ error: prepared.error });
@@ -1919,7 +1965,9 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     const sameRequest = saved.board_slug === prepared.action.boardSlug
       && saved.item_id === prepared.action.itemId
       && saved.action_type === prepared.action.actionType
-      && saved.action_payload.fingerprint === prepared.action.actionPayload.fingerprint;
+      && saved.action_payload.fingerprint === prepared.action.actionPayload.fingerprint
+      && saved.action_payload.user_comment === prepared.action.actionPayload.user_comment
+      && JSON.stringify(saved.action_payload.feedback) === JSON.stringify(prepared.action.actionPayload.feedback);
     if (!sameRequest) {
       return res.status(409).json({ error: 'Idempotency key was already used for another action' });
     }
@@ -2517,34 +2565,15 @@ function browserTaskOwner(req) {
 // does not read or mutate the selected chat provider, model or MCP toggle; the
 // worker uses its own bounded local planner and can therefore never make a
 // LOCAL/OpenClaw switch appear to succeed while silently routing elsewhere.
-app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf, async (req, res) => {
-  if (!isBrowserWorkerCutoverEnabled()) {
-    return res.status(409).json({
-      error: 'Browser worker cutover is disabled',
-      reason: 'cutover_disabled',
-    });
-  }
-  const prompt = String(req.body && req.body.prompt || '').trim().slice(0, 8000);
-  if (!prompt) return res.status(400).json({ error: 'A browser task is required' });
-  const initialUrl = String(req.body && req.body.initialUrl || '').trim().slice(0, 2048);
-  const owner = browserTaskOwner(req);
-  const active = activeBrowserTasks.get(owner);
-  if (active) {
-    const existing = await browserTasks.get(owner, active.id);
-    const status = existing.ok && existing.value && existing.value.status;
-    if (status && !['completed', 'failed', 'stopped'].includes(status)) {
-      active.lastSeenAt = Date.now();
-      return res.status(409).json({ error: 'A browser task is already active', task: existing.value });
-    }
-    activeBrowserTasks.delete(owner);
-  }
-  const result = await browserTasks.create(owner, prompt, { initialUrl });
-  if (result.ok) {
-    activeBrowserTasks.set(owner, { id: result.value.id, lastSeenAt: Date.now() });
-    dal.audit.log(owner, 'frost.browser.created', { taskId: result.value.id }, req.ip);
-  }
-  return sendBrowserTaskResult(res, result);
-});
+app.post('/api/frost/browser/tasks', browserTaskLimiter, requireAuth, verifyCsrf,
+  createBrowserTaskRequestHandler({
+    activeBrowserTasks,
+    auditCreated: (owner, taskId, ip) =>
+      dal.audit.log(owner, 'frost.browser.created', { taskId }, ip),
+    browserTasks,
+    isCutoverEnabled: isBrowserWorkerCutoverEnabled,
+    ownerFromRequest: browserTaskOwner,
+  }));
 
 app.get('/api/frost/browser/tasks/:id', requireAuth, async (req, res) => {
   const owner = browserTaskOwner(req);
@@ -6665,6 +6694,44 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
+    const toolRequirement = connectorTelemetryToolRequirement(text);
+    if (toolRequirement.mode === 'required') {
+      if (!isMcpEnabledFor(provider, int)) {
+        return res.status(503).json({
+          error: 'Required connector telemetry is unavailable',
+          reason: 'not_configured',
+          requiredTelemetryUnavailable: true,
+          connector: toolRequirement.connector,
+          label: toolRequirement.label,
+        });
+      }
+      const rawCatalogue = await listMcpToolsCached(resolveMcpServers(int), {
+        timeoutMs,
+        signal: abort.signal,
+      });
+      if (abort.signal.aborted || res.destroyed) return undefined;
+      const telemetryCatalogue = filterMcpCatalogue(rawCatalogue, ['communications-read']);
+      if (!telemetryCatalogue.ok
+          || !catalogueSatisfiesRequirement(telemetryCatalogue, toolRequirement)) {
+        return res.status(503).json({
+          error: 'Required connector telemetry is unavailable',
+          reason: publicUnavailableReason(rawCatalogue.ok ? telemetryCatalogue : rawCatalogue),
+          requiredTelemetryUnavailable: true,
+          connector: toolRequirement.connector,
+          label: toolRequirement.label,
+        });
+      }
+      return res.json({
+        route: 'mcp',
+        provider,
+        capabilityProfiles: ['communications-read'],
+        toolNames: telemetryCatalogue.tools
+          .map(tool => tool.name)
+          .filter(name => toolRequirement.namespaces.includes(
+            String(name || '').split('__')[0].toLowerCase(),
+          )),
+      });
+    }
     const selection = await resolveRequestChatModel(
       provider,
       requestedModel,
@@ -6923,6 +6990,52 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     routingReason = 'admin-default';
   }
 
+  const directToolRequirement = connectorTelemetryToolRequirement(latestUserText);
+  let requiredTelemetryPreflight = null;
+  if (directToolRequirement.mode === 'required') {
+    const settings = readJSON('settings.json');
+    const int = settings.integrations || {};
+    const unavailable = (catalogue) => {
+      res.setHeader('X-SNFX-AI-Label', 'MCP connector telemetry unavailable');
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      for (const frame of unavailableTelemetryFrames(directToolRequirement, catalogue)) {
+        res.write(frame);
+      }
+      return res.end();
+    };
+    if (!mcpBoundary.privateMcpAllowed || !isMcpEnabledFor(provider, int)) {
+      return unavailable({ ok: false, reason: 'not_configured', errors: [] });
+    }
+    const timeoutMs = resolveMcpTimeoutMs(int);
+    const servers = resolveMcpServers(int);
+    const abort = new AbortController();
+    const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
+    let rawCatalogue;
+    try {
+      rawCatalogue = await listMcpToolsCached(servers, {
+        timeoutMs,
+        signal: abort.signal,
+      });
+    } finally {
+      unbindClientAbandonment();
+    }
+    if (abort.signal.aborted || res.destroyed) return undefined;
+    const catalogue = filterMcpCatalogue(rawCatalogue, ['communications-read']);
+    if (!catalogue.ok
+        || !catalogueSatisfiesRequirement(catalogue, directToolRequirement)) {
+      return unavailable(rawCatalogue.ok ? catalogue : rawCatalogue);
+    }
+    requiredTelemetryPreflight = {
+      int,
+      timeoutMs,
+      servers,
+      rawCatalogue,
+      catalogue,
+    };
+  }
+
   const providerSettings = readJSON('settings.json');
   const providerIntegrations = providerSettings.integrations || {};
   const selection = await resolveRequestChatModel(
@@ -7077,7 +7190,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     return res.end();
   }
 
-  if (req.body.webSearch === true && latestUserText) {
+  if (directToolRequirement.mode !== 'required'
+      && req.body.webSearch === true
+      && latestUserText) {
     const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
     if (stopIfChatRequestEnded()) return undefined;
     if (outcome.ok && outcome.results.length) {
@@ -7094,9 +7209,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
   }
 
-  const boardMessages = await withAgentBoardContext(clean, req, res);
+  const boardMessages = directToolRequirement.mode === 'required'
+    ? clean
+    : await withAgentBoardContext(clean, req, res);
   if (stopIfChatRequestEnded()) return undefined;
-  const modelMessages = await withSiteRag(boardMessages, req, res);
+  const modelMessages = directToolRequirement.mode === 'required'
+    ? boardMessages
+    : await withSiteRag(boardMessages, req, res);
   if (stopIfChatRequestEnded()) return undefined;
 
   // ---- MCP TOOL PATH ----
@@ -7111,28 +7230,41 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   // When this branch is not taken, every line below it is exactly the code
   // that shipped before — the blind pump included. There is no shared path to
   // regress.
-  const mcpRequested = req.body.mcp === true;
+  const mcpRequested = req.body.mcp === true || directToolRequirement.mode === 'required';
   if (mcpBoundary.privateMcpAllowed && mcpRequested) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (isMcpEnabledFor(provider, int)) {
-      const timeoutMs = resolveMcpTimeoutMs(int);
-      const servers = resolveMcpServers(int);
+      const timeoutMs = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.timeoutMs
+        : resolveMcpTimeoutMs(int);
+      const servers = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.servers
+        : resolveMcpServers(int);
+      const abort = new AbortController();
+      const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
-      // A hub that is down, slow or garbled must not take chat down with it.
-      // Failure here means the turn runs with NO tools and SAYS SO, rather
-      // than answering as though it had them — an answer that silently did
-      // not use the tool it implies is indistinguishable from a correct one.
-      const rawCatalogue = await listMcpToolsCached(servers, { timeoutMs });
-      const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
-        ? req.body.capabilityProfiles
-        : DIRECT_TOOL_DEFAULTS;
-      const latestUserText = [...modelMessages].reverse()
-        .find(message => message && message.role === 'user')?.content || '';
+      // Optional augmentation can continue without a catalogue and say so.
+      // Live telemetry cannot: a model-only answer about current connector
+      // state is not degraded telemetry, it is an unsupported assertion.
+      const rawCatalogue = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.rawCatalogue
+        : await listMcpToolsCached(servers, {
+          timeoutMs,
+          signal: abort.signal,
+        });
+      const requestedProfiles = directToolRequirement.mode === 'required'
+        ? ['communications-read']
+        : Array.isArray(req.body.capabilityProfiles)
+          ? req.body.capabilityProfiles
+          : DIRECT_TOOL_DEFAULTS;
+      const toolRequirement = directToolRequirement;
       const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
         ? homeAssistantControlRequirement(latestUserText)
         : null;
-      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
+      const catalogue = requiredTelemetryPreflight
+        ? requiredTelemetryPreflight.catalogue
+        : filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {
         console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));
@@ -7140,9 +7272,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         console.warn('[MCP] no tools matched the granted capability profiles');
       }
       for (const warning of catalogue.warnings || []) console.warn('[MCP]', warning);
-
-      const abort = new AbortController();
-      const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
 
       // Headers are written on the FIRST byte, not up front. An upstream that
       // fails on iteration 1 must still be able to return an honest 502 with a
@@ -7159,6 +7288,20 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         }
         res.write(text);
       };
+
+      if (abort.signal.aborted || res.destroyed) {
+        unbindClientAbandonment();
+        return;
+      }
+      if (toolRequirement.mode === 'required'
+          && (!catalogue.ok || !catalogueSatisfiesRequirement(catalogue, toolRequirement))) {
+        res.setHeader('X-SNFX-AI-Label', 'MCP connector telemetry unavailable');
+        for (const frame of unavailableTelemetryFrames(toolRequirement, rawCatalogue.ok ? catalogue : rawCatalogue)) {
+          write(frame);
+        }
+        unbindClientAbandonment();
+        return res.end();
+      }
 
       let prefaced = false;
       const requestUpstream = async ({ messages: turnMessages, tools: turnTools }) => {
@@ -7201,6 +7344,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           timeoutMs,
           maxIterations: MCP_MAX_TOOL_ITERATIONS,
           requiredHomeAssistantAction,
+          toolRequirement,
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };
@@ -7215,10 +7359,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         reason: result.reason || 'upstream_error',
         error: result.error || null,
       }).slice(0, 500));
-      // Nothing was streamed, so an honest status is still available. Same
-      // provider, without tools, is still available. This is not a silent
-      // provider fallback: the response says that tools failed, and the model
-      // request remains on the provider the user selected.
+      if (toolRequirement.mode === 'required' && !res.writableEnded) {
+        for (const frame of unavailableTelemetryFrames(toolRequirement, {
+          ok: false,
+          reason: result.reason || 'unavailable',
+        }, { toolAttempted: result.toolAttempted === true })) {
+          write(frame);
+        }
+        return res.end();
+      }
+      // Nothing was streamed, so an honest status is still available. Live
+      // telemetry terminates here; only optional augmentation may retry the
+      // same selected provider without tools.
       if (!started && !res.writableEnded) {
         try {
           const fallback = await mcpUpstreamRequest(provider, {

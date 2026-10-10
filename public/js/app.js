@@ -913,8 +913,8 @@
 
   function frostBadge(board) {
     return board.visibility === 'public'
-      ? '<span class="fcc-badge fcc-badge--public">Public</span>'
-      : '<span class="fcc-badge fcc-badge--private">Private</span>';
+      ? '<span class="fcc-badge fcc-badge--public" title="Public publication access; independent of the Work or Private domain.">Access: Public</span>'
+      : '<span class="fcc-badge fcc-badge--private" title="Restricted publication access; independent of the Work or Private domain.">Access: Restricted</span>';
   }
 
   // The synopsis is the point of the index: a card should answer "what do I need
@@ -1297,10 +1297,11 @@
     }).format(date);
   }
 
-  function frostBoardViewTabs(activeView) {
+  function frostBoardViewTabs(activeView, board) {
+    const hub = board && board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub';
     const tabs = [
       ['executive', 'Executive'],
-      ['actions', 'Actions'],
+      ['actions', hub ? 'Action & Team' : 'Actions'],
       ['markdown', 'Markdown'],
       ['history', 'History'],
     ];
@@ -1347,6 +1348,9 @@
     }
     if (action.status === 'completed') {
       if (action.action_type === 'dismiss') return { state: 'dismissed', label: 'Dismissed' };
+      if (action.agent_key === 'hub' && action.action_type === 'send') {
+        return { state: 'open', label: 'Preparation ready; owner completion still required' };
+      }
       if (action.action_type === 'done' || ['send', 'do_now'].includes(action.action_type)) {
         return { state: 'done', label: 'Completed' };
       }
@@ -1371,9 +1375,23 @@
     const payload = item && item.payload && typeof item.payload === 'object' ? item.payload : {};
     const targetText = String(target.label || target.name || target.recipient || target.id || '').trim();
     const contentText = String(payload.message || payload.text || payload.content || '').trim();
+    const recipients = Array.isArray(target.recipients)
+      ? target.recipients.map(value => String(value || '').trim()).filter(Boolean)
+      : [target.recipient, target.address, target.id, target.target]
+        .map(value => String(value || '').trim()).filter(Boolean);
     return {
       target: targetText.slice(0, 500),
       content: contentText.slice(0, 2000),
+      channel: ['signal', 'whatsapp'].includes(String(target.type || '').toLowerCase())
+        ? String(target.type).toLowerCase() : '',
+      account: String(
+        target.account_label || target.accountLabel || target.label || target.name || target.type || ''
+      ).trim().slice(0, 120),
+      recipients: recipients.slice(0, 20),
+      attachments: Array.isArray(payload.attachments)
+        ? payload.attachments.map(value => String(value || '').trim()).filter(Boolean).slice(0, 10)
+        : [],
+      replyContext: String(payload.reply_context || payload.replyContext || '').trim().slice(0, 2000),
     };
   }
 
@@ -1394,68 +1412,139 @@
       '<span class="fcc-action-status is-' + escapeHtml(action.status) + '">' +
         frostStatusDot(tone, '', true) + escapeHtml(disposition.label) + '</span>' +
       (detail ? '<p>' + escapeHtml(detail) + '</p>' : '') +
+      (action.agent_key === 'hub' && action.receipt && action.receipt.final_preview
+        ? '<div class="fcc-action-preview"><span>Scout preparation</span>' +
+          escapeHtml(action.receipt.final_preview) + '</div>' : '') +
     '</div>';
   }
 
-  function frostBoardActionControls(board) {
-    const items = frostBoardActionItems(board);
-    if (!items.length) return '<p class="fcc-exec-empty">No open actions.</p>';
+  function frostHubActionUnavailable(board, item) {
+    if (!frostState.data || frostState.data.hubActionsConfigured !== true) {
+      return 'Scout HUB consumer is unavailable; no execution or feedback will be claimed.';
+    }
+    if (frostBoardActionRuntime(board) !== 'scout' || item.capability !== 'draft.create'
+        || !item.target || item.target.type !== 'hub-preparation'
+        || !['one_on_one.prepare', 'engagement.closeout', 'team.followup.prepare'].includes(item.target.operation)
+        || !item.payload || !item.payload.employee_id || !Array.isArray(item.payload.source_refs)
+        || !item.payload.source_refs.length) {
+      return 'Scout cannot complete this action on your behalf under an authorized HUB preparation capability.';
+    }
+    const prepBoard = (frostState.data.boards || []).find(source => source.slug === 'hub-one-on-one-prep');
+    const team = prepBoard && prepBoard.metadata && prepBoard.metadata.hub_team;
+    const member = team && Array.isArray(team.members) &&
+      team.members.find(person => person.id === item.payload.employee_id);
+    if (!member || member.availability !== 'available') {
+      return 'Verified employee-specific safe source preparation is unavailable.';
+    }
+    if (Date.parse(team.stale_after) <= Date.now()) {
+      return 'HUB preparation is stale; refresh the safe source evidence before delegating.';
+    }
+    return '';
+  }
+
+  function frostBoardActionControls(board, teamBoards) {
+    const hub = Array.isArray(teamBoards);
+    const sources = hub ? teamBoards : [board];
+    const classified = sources.flatMap(source => frostBoardActionItems(source).map(item => {
+      const action = frostBoardActionStatus(source.slug, item.id);
+      return { board: source, item, action, disposition: frostBoardActionDisposition(action) };
+    }));
+    if (!classified.length) return '<p class="fcc-exec-empty">No open actions.</p>';
     const runtime = frostBoardActionRuntime(board);
-    const classified = items.map(item => {
-      const action = frostBoardActionStatus(board.slug, item.id);
-      return { item, action, disposition: frostBoardActionDisposition(action) };
-    });
-    const open = classified.filter(entry => entry.disposition.state === 'open');
-    const history = classified.filter(entry => entry.disposition.state !== 'open');
+    const open = classified.filter(entry => entry.disposition.state === 'open' ||
+      hub && entry.disposition.state === 'pending');
+    const history = classified.filter(entry => !open.includes(entry));
     const renderItems = (entries, resolved) => entries.map(entry => {
+        const source = entry.board;
         const item = entry.item;
         const current = entry.action;
         const preview = String(item.suggested_action || item.label);
+        const draftKey = source.slug + ':' + item.id;
+        const draft = frostState.actionDrafts && frostState.actionDrafts[draftKey];
+        const unavailable = hub ? frostHubActionUnavailable(source, item) : '';
+        const pending = hub && current && ['queued', 'running'].includes(current.status);
+        const feedbackUnavailable = hub && (!frostState.data || frostState.data.hubActionsConfigured !== true);
+        const disabled = pending || feedbackUnavailable ? ' disabled' : '';
         const scope = frostBoardActionScope(item);
+        const isMessage = item.capability === 'message.send'
+          && ['signal', 'whatsapp'].includes(scope.channel);
         const url = frostSafeBoardUrl(item.url);
         const meta = [item.owner ? 'Owner: ' + item.owner : '',
           item.due_date ? 'Due: ' + frostFormatExecutiveDate(item.due_date) : '',
           item.priority ? item.priority + ' priority' : ''].filter(Boolean);
-        return '<article class="fcc-action-item" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
+        return '<article class="fcc-action-item" data-fcc-action-board="' + escapeHtml(source.slug) +
+          '" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
           '<div class="fcc-action-copy"><h5>' + escapeHtml(item.label) + '</h5>' +
             (meta.length ? '<p class="fcc-action-meta">' + escapeHtml(meta.join(' \u00b7 ')) + '</p>' : '') +
             (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
+            (hub ? '<p class="fcc-action-meta">Board: ' + escapeHtml(source.title || source.slug) + '</p>' : '') +
             '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
             (scope.target
               ? '<div class="fcc-action-preview"><span>Target</span>' + escapeHtml(scope.target) + '</div>'
               : '') +
             (scope.content
-              ? '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
+              ? isMessage
+                ? '<label class="fcc-action-comment"><span>Exact message body</span>' +
+                    '<textarea rows="4" maxlength="20000" data-fcc-message-body="' +
+                      escapeHtml(item.id) + '" data-message-revision="1">' +
+                      escapeHtml(scope.content) + '</textarea></label>'
+                : '<div class="fcc-action-preview"><span>Content</span>' + escapeHtml(scope.content) + '</div>'
+              : '') +
+            (isMessage
+              ? '<div class="fcc-action-preview"><span>Channel / account</span>' +
+                  escapeHtml(scope.channel + ' / ' + scope.account) + '</div>' +
+                '<div class="fcc-action-preview"><span>Recipients</span>' +
+                  escapeHtml(scope.recipients.join(', ')) + '</div>' +
+                '<div class="fcc-action-preview"><span>Attachments</span>' +
+                  escapeHtml(scope.attachments.length ? scope.attachments.join(', ') : 'None') + '</div>' +
+                '<div class="fcc-action-preview"><span>Reply context</span>' +
+                  escapeHtml(scope.replyContext || 'None') + '</div>'
               : '') +
             (url ? '<a class="fcc-action-source" href="' + escapeHtml(url) +
               '" target="_blank" rel="noopener noreferrer">Open source</a>' : '') +
-            (!resolved ? '<label class="fcc-action-comment"><span>Instructions</span>' +
+            (!resolved && !isMessage ? '<label class="fcc-action-comment"><span>' +
+              (hub ? 'Editable Scout preparation prompt / closure reason' : 'Instructions') + '</span>' +
               '<textarea rows="2" maxlength="2000" data-fcc-action-comment="' +
-                escapeHtml(item.id) + '" name="frost-action-comment-' + escapeHtml(item.id) +
-                '" autocomplete="off" placeholder="Add constraints or wording preferences\u2026"></textarea>' +
+                escapeHtml(draftKey) + '" name="frost-action-comment-' + escapeHtml(item.id) +
+                '" autocomplete="off"' + (pending ? ' disabled' : '') +
+                ' placeholder="Add constraints or wording preferences\u2026">' +
+                escapeHtml(draft !== undefined ? draft : hub ? preview : '') + '</textarea>' +
             '</label>' : '') +
+            (unavailable && !resolved ? '<p class="fcc-action-unavailable" role="note">' +
+              escapeHtml(unavailable) + '</p>' : '') +
+            (frostState.actionErrors && frostState.actionErrors[draftKey]
+              ? '<p class="fcc-action-error" role="alert">' +
+                escapeHtml(frostState.actionErrors[draftKey]) + ' Retry the same action.</p>' : '') +
             frostActionStatusHtml(current) +
           '</div>' +
           '<div class="fcc-action-buttons" role="group" aria-label="Actions for ' +
             escapeHtml(item.label) + '">' +
             (resolved && entry.disposition.state !== 'pending'
-              ? '<button type="button" data-fcc-action="reopen">Reopen</button>'
+              ? '<button type="button" data-fcc-action="reopen"' + disabled + '>Reopen</button>'
               : resolved ? ''
-                : '<button type="button" data-fcc-action="done">Complete</button>' +
-                '<button type="button" data-fcc-action="dismiss">Dismiss</button>' +
-                '<button type="button" data-fcc-action="snooze">Snooze 7 days</button>' +
-                '<button type="button" data-fcc-action="send">' +
-              escapeHtml(item.action_label || ('Send to ' +
+                : isMessage
+                  ? '<button type="button" data-fcc-message-edit="' + escapeHtml(item.id) + '">Edit</button>' +
+                    '<button type="button" class="is-primary" data-fcc-action="do_now">Approve &amp; Send</button>' +
+                    '<button type="button" data-fcc-action="dismiss">Cancel</button>'
+                  : '<button type="button" data-fcc-action="done"' + disabled + '>Complete</button>' +
+                '<button type="button" data-fcc-action="dismiss"' + disabled + '>Dismiss</button>' +
+                '<button type="button" data-fcc-action="snooze"' + disabled + '>Snooze 7 days</button>' +
+                '<button type="button" data-fcc-action="send"' +
+                  (pending || unavailable ? ' disabled' : '') + '>' +
+              escapeHtml(hub ? 'Ask Scout to prepare' : item.action_label || ('Send to ' +
                 (runtime === 'openclaw' ? 'OpenClaw' : 'Scout'))) + '</button>' +
-                (item.immediate
+                (!hub && item.immediate
                   ? '<button type="button" class="is-primary" data-fcc-action="do_now">Execute now</button>'
                   : '')) +
           '</div>' +
         '</article>';
       }).join('');
     return '<section class="fcc-actions" aria-label="Action items">' +
-      '<div class="fcc-actions-head"><div><h4>Open Actions</h4><p>Exact requests and feedback route to ' +
-        escapeHtml(runtime === 'openclaw' ? 'OpenClaw' : 'Scout') + '.</p></div>' +
+      '<div class="fcc-actions-head"><div><h4>' + (hub ? 'All team actions' : 'Open Actions') +
+        '</h4><p>Exact requests and feedback route to ' +
+        escapeHtml(runtime === 'openclaw' ? 'OpenClaw' : 'Scout') +
+        (hub ? '. Preparation is not completion of the underlying obligation; closed items leave this list only after Scout confirms durable feedback.' : '.') +
+        '</p></div>' +
         '<span aria-label="' + open.length + ' open actions">' + open.length + '</span></div>' +
       (open.length ? '<div class="fcc-action-list">' + renderItems(open, false) + '</div>'
         : '<p class="fcc-exec-empty">No open actions.</p>') +
@@ -1464,6 +1553,84 @@
           ')</summary><div class="fcc-action-list">' + renderItems(history, true) + '</div></details>'
         : '') +
     '</section>';
+  }
+
+  function frostHubTeamView(board, report) {
+    const team = board.metadata && board.metadata.hub_team;
+    const roster = team && Array.isArray(team.members) ? team.members
+      : Array.isArray(board.metadata && board.metadata.report_people)
+        ? board.metadata.report_people.filter(member => member && member.name &&
+          ['employee', 'vendor'].includes(member.role)) : [];
+    const options = [{ key: '', label: 'Actions' }, ...roster.map((member, index) => ({
+      key: member.id ? 'employee:' + member.id : 'unverified:' + index,
+      label: member.name + (member.role === 'vendor' ? ' (vendor)' : ''),
+      member,
+    }))];
+    const selected = frostState.employeeViews.actions || '';
+    const active = options.find(option => option.key === selected) || options[0];
+    const activeIndex = options.indexOf(active);
+    const tabs = '<div class="fcc-employee-tabs" role="tablist" aria-label="Action and team members">' +
+      options.map((option, index) => '<button type="button" class="fcc-employee-tab' +
+        (option === active ? ' is-active' : '') + '" role="tab" id="fcc-team-' + index +
+        '" aria-controls="fcc-team-panel" aria-selected="' + (option === active) +
+        '" tabindex="' + (option === active ? '0' : '-1') + '" data-fcc-person="' +
+        escapeHtml(option.key) + '">' + escapeHtml(option.label) + '</button>').join('') + '</div>';
+    let content;
+    if (!active.member) {
+      const boards = (frostState.data && frostState.data.boards || [board])
+        .filter(source => source.agent_key === 'hub' && source.visibility !== 'public');
+      content = frostBoardActionControls(board, boards);
+      if (!roster.length) content += '<p class="fcc-empty">Employee roster and verified one-on-one sources are unavailable. No employee identity has been inferred from Markdown.</p>';
+    } else {
+      const member = active.member;
+      const available = !!team && member.availability === 'available';
+      const fields = ['Headline', 'Wins', 'Priorities', 'Open loops', 'Coaching angle',
+        'Safe business/training context', 'Business-audit prompts', 'Questions to ask'];
+      const sources = Array.isArray(member.sources) ? member.sources : [];
+      const links = sources.map(source => {
+        const url = frostSafeBoardUrl(source.url);
+        return url ? '<a id="fcc-team-source-' + escapeHtml(source.id) + '" href="' +
+          escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' +
+          escapeHtml(source.label) + ' (' + escapeHtml(source.type) + ', ' +
+          escapeHtml(frostFormatExecutiveDate(source.observed_at)) + ')</a>' : '';
+      }).join('');
+      const cited = entry => escapeHtml(entry.text) + ' ' + entry.source_ids.map(id =>
+        '<a href="#fcc-team-source-' + escapeHtml(id) + '">[' + escapeHtml(id) + ']</a>').join(' ');
+      const unavailable = member.unavailable_reason ||
+        'The publisher has not provided verified employee-specific safe source references and structured preparation.';
+      const sentences = available ? member.status_sentences.map(entry => entry.text) : [
+        'Verified employee status is unavailable.',
+        'No shipped outcome is established by the supplied structured evidence.',
+        'Current priorities and ownership remain unverified.',
+        'Training and business exceptions cannot be inferred from historical or inaccessible material.',
+        'Personal Connect material is excluded from this preparation.',
+      ];
+      const stale = team && Date.parse(team.stale_after) <= Date.now();
+      content = '<div class="fcc-board-body fcc-hub-member"><h4>' + escapeHtml(member.name) + '</h4>' +
+        '<p class="fcc-hub-freshness">' + (available ? 'Published safe evidence' : 'Unavailable') +
+        (team ? ' · As of ' + escapeHtml(frostFormatExecutiveDate(team.as_of)) : '') +
+        (stale ? ' · Stale: refresh required before relying on this preparation.' : '') + '</p>' +
+        (!available ? '<p class="fcc-empty">' + escapeHtml(unavailable) + '</p>' : '') +
+        '<section aria-label="Five sentence employee status"><h5>Status summary</h5><p>' +
+        sentences.map(escapeHtml).join(' ') + '</p>' +
+        (available ? '<p class="fcc-hub-citations">' +
+          member.status_sentences.map((entry, index) => 'Sentence ' + (index + 1) + ': ' +
+            entry.source_ids.map(id => '<a href="#fcc-team-source-' + escapeHtml(id) +
+              '">[' + escapeHtml(id) + ']</a>').join(' ')).join(' · ') + '</p>' : '') + '</section>' +
+        '<section><h5>Recent calls and one-on-ones</h5><p>' +
+        (available ? cited(member.recent_summary) : 'Recent safe calls and one-on-one transcripts are unavailable or unverified; no combined summary can be established.') +
+        '</p>' + (member.transcript_availability === 'unavailable'
+          ? '<p class="fcc-empty">' + escapeHtml(member.transcript_unavailable_reason) + '</p>' : '') +
+        '</section><table class="fcc-hub-prep"><thead><tr><th>Field</th><th>Prep</th></tr></thead><tbody>' +
+        fields.map(field => '<tr><th scope="row">' + escapeHtml(field) + '</th><td>' +
+          (available ? cited(member.prep[field]) : 'Unavailable: verify employee-specific safe evidence before preparing this field.') +
+          '</td></tr>').join('') + '</tbody></table>' +
+        '<nav class="fcc-hub-sources" aria-label="Employee safe one-on-one and call sources">' +
+        (links || '<p class="fcc-empty">No verified navigable employee one-on-one source has been supplied.</p>') +
+        '</nav></div>';
+    }
+    return tabs + '<div id="fcc-team-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-team-' +
+      activeIndex + '">' + content + '</div>';
   }
 
   function frostExecutiveData(board, report) {
@@ -1594,7 +1761,8 @@
     const view = ['executive', 'actions', 'markdown', 'history'].includes(activeView)
       ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
-      : view === 'actions' ? frostBoardActionControls(board)
+      : view === 'actions' ? board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub'
+        ? frostHubTeamView(board, report) : frostBoardActionControls(board)
         : view === 'history' && !report.history
           ? '<p class="fcc-exec-empty">No previous reports.</p>'
           : frostEmployeeReport(view === 'history' ? report.history : report.current,
@@ -1610,7 +1778,7 @@
       '</header>' +
       (!board.synopsis && board.summary
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
-      frostBoardViewTabs(view) +
+      frostBoardViewTabs(view, board) +
       '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
         view + '">' + content + '</div>' +
     '</article>';
@@ -1856,7 +2024,7 @@
             '</span><span class="fcc-stat-label">Attention</span></div>'
           : '<div class="fcc-stat"><span class="fcc-stat-num">' +
             boards.filter(b => b.visibility === 'private').length +
-            '</span><span class="fcc-stat-label">Private</span></div>') +
+            '</span><span class="fcc-stat-label">Restricted access</span></div>') +
         '<div class="fcc-stat"><span class="fcc-stat-num">' +
           escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
           '</span><span class="fcc-stat-label">Last push</span></div>' +
@@ -1923,18 +2091,27 @@
 
   function frostCapturePanelState(panel) {
     const comments = new Map();
+    const messageBodies = new Map();
     panel.querySelectorAll('[data-fcc-action-comment]').forEach(input => {
       comments.set(input.dataset.fccActionComment, input.value);
     });
+    panel.querySelectorAll('[data-fcc-message-body]').forEach(input => {
+      messageBodies.set(input.dataset.fccMessageBody, {
+        value: input.value,
+        revision: input.dataset.messageRevision,
+      });
+    });
     const active = document.activeElement;
-    const activeComment = active && panel.contains(active) && active.matches('[data-fcc-action-comment]')
+    const activeComment = active && panel.contains(active)
+      && active.matches('[data-fcc-action-comment], [data-fcc-message-body]')
       ? {
-          id: active.dataset.fccActionComment,
+          id: active.dataset.fccActionComment || active.dataset.fccMessageBody,
+          kind: active.matches('[data-fcc-message-body]') ? 'message' : 'comment',
           start: active.selectionStart,
           end: active.selectionEnd,
         }
       : null;
-    return { scrollTop: panel.scrollTop, comments, activeComment };
+    return { scrollTop: panel.scrollTop, comments, messageBodies, activeComment };
   }
 
   function frostRestorePanelState(panel, snapshot) {
@@ -1947,9 +2124,19 @@
         input.value = snapshot.comments.get(input.dataset.fccActionComment);
       }
     });
+    panel.querySelectorAll('[data-fcc-message-body]').forEach(input => {
+      const saved = snapshot.messageBodies && snapshot.messageBodies.get(input.dataset.fccMessageBody);
+      if (saved) {
+        input.value = saved.value;
+        input.dataset.messageRevision = saved.revision;
+      }
+    });
     if (snapshot.activeComment) {
-      const active = Array.from(panel.querySelectorAll('[data-fcc-action-comment]'))
-        .find(input => input.dataset.fccActionComment === snapshot.activeComment.id);
+      const selector = snapshot.activeComment.kind === 'message'
+        ? '[data-fcc-message-body]' : '[data-fcc-action-comment]';
+      const active = Array.from(panel.querySelectorAll(selector))
+        .find(input => (input.dataset.fccActionComment || input.dataset.fccMessageBody)
+          === snapshot.activeComment.id);
       if (active) {
         active.focus({ preventScroll: true });
         active.setSelectionRange(snapshot.activeComment.start, snapshot.activeComment.end);
@@ -1972,8 +2159,11 @@
     if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
+    const selectedBoard = (frostState.data.boards || []).find(board => board.slug === boardSlug);
+    const defaultView = selectedBoard && selectedBoard.slug === 'hub-one-on-one-prep' &&
+      selectedBoard.agent_key === 'hub' ? 'actions' : 'executive';
     frostState.activeView = frostState.activeBoard
-      ? (boardView || (boardChanged ? 'executive' : frostState.activeView) || 'executive')
+      ? (boardView || (boardChanged ? defaultView : frostState.activeView) || defaultView)
       : 'executive';
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
@@ -1998,9 +2188,13 @@
       if (frostState.activeBoard) {
         url.searchParams.set('frostBoard', frostState.activeBoard);
         url.searchParams.set('frostView', frostState.activeView);
+        const person = frostState.employeeViews[frostState.activeView];
+        if (person && person.startsWith('employee:')) url.searchParams.set('frostPerson', person.slice(9));
+        else url.searchParams.delete('frostPerson');
       } else {
         url.searchParams.delete('frostBoard');
         url.searchParams.delete('frostView');
+        url.searchParams.delete('frostPerson');
       }
       window.history.replaceState(window.history.state, '', url);
     }
@@ -2068,6 +2262,17 @@
     });
 
     container.addEventListener('click', e => {
+      const messageEdit = e.target.closest('[data-fcc-message-edit]');
+      if (messageEdit) {
+        const itemNode = messageEdit.closest('[data-fcc-action-item]');
+        const body = itemNode && itemNode.querySelector('[data-fcc-message-body]');
+        if (body) {
+          body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
+          body.focus();
+          body.setSelectionRange(body.value.length, body.value.length);
+        }
+        return;
+      }
       const actionButton = e.target.closest('[data-fcc-action]');
       if (actionButton && frostState.activeBoard) {
         frostQueueBoardAction(actionButton);
@@ -2088,7 +2293,19 @@
       const jump = e.target.closest('[data-fcc-tab]:not(.fcc-tab)');
       if (jump) frostSetTab(jump.dataset.fccTab, jump.dataset.fccOpen || null);
     });
+    container.addEventListener('input', e => {
+      const body = e.target.closest('[data-fcc-message-body]');
+      if (body) {
+        body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
+      }
+    });
     container.addEventListener('keydown', frostReportTabKeydown);
+    container.addEventListener('input', event => {
+      const input = event.target.closest('[data-fcc-action-comment]');
+      if (!input) return;
+      if (!frostState.actionDrafts) frostState.actionDrafts = {};
+      frostState.actionDrafts[input.dataset.fccActionComment] = input.value;
+    });
 
     frostSetTab(frostState.activeTab, frostState.activeBoard);
   }
@@ -2103,29 +2320,43 @@
   }
 
   async function frostQueueBoardAction(button) {
-    const board = (frostState.data && frostState.data.boards || [])
-      .find(candidate => candidate.slug === frostState.activeBoard);
     const itemNode = button.closest('[data-fcc-action-item]');
+    const board = (frostState.data && frostState.data.boards || [])
+      .find(candidate => candidate.slug === (itemNode && itemNode.dataset.fccActionBoard || frostState.activeBoard));
     const item = frostBoardActionItems(board)
       .find(candidate => candidate.id === (itemNode && itemNode.dataset.fccActionItem));
     const actionType = button.dataset.fccAction;
-    if (!board || !item || !actionType || button.disabled) return;
+    if (!board || !item || !actionType || button.disabled || itemNode.classList.contains('is-submitting')) return;
 
     if (actionType === 'dismiss' && !window.confirm(
       'Dismiss this item as no longer relevant? You can reopen it from action history.'
     )) return;
 
-    if (actionType === 'do_now') {
+    const isStatusOnly = item.target && item.target.operation === 'channels.inspect';
+    let approvedMessageRevision = null;
+    if (actionType === 'do_now' && !isStatusOnly) {
       const runtime = frostBoardActionRuntime(board) === 'openclaw' ? 'OpenClaw' : 'Scout';
       const preview = String(item.suggested_action || item.label);
       const scope = frostBoardActionScope(item);
       const comment = itemNode.querySelector('[data-fcc-action-comment]');
       const commentText = comment ? comment.value.trim() : '';
+      const messageBody = itemNode.querySelector('[data-fcc-message-body]');
+      const exactBody = messageBody ? messageBody.value : scope.content;
+      approvedMessageRevision = messageBody ? {
+        revision: Number(messageBody.dataset.messageRevision || 1),
+        content: exactBody,
+      } : null;
       const confirmed = window.confirm(
-        'Authorize ' + runtime + ' to execute this exact action without another approval?\n\n' +
-        preview +
-        (scope.target ? '\nTarget: ' + scope.target : '') +
-        (scope.content ? '\nContent: ' + scope.content : '') +
+        (item.capability === 'message.send'
+          ? 'Approve & Send this exact frozen revision once?'
+          : 'Authorize ' + runtime + ' to execute this exact action without another approval?') +
+        '\n\n' + preview +
+        (scope.channel ? '\nChannel / account: ' + scope.channel + ' / ' + scope.account : '') +
+        (scope.recipients.length ? '\nRecipients: ' + scope.recipients.join(', ') : '') +
+        (scope.target && !scope.recipients.length ? '\nTarget: ' + scope.target : '') +
+        (exactBody ? '\nExact body: ' + exactBody : '') +
+        (scope.attachments.length ? '\nAttachments: ' + scope.attachments.join(', ') : '\nAttachments: None') +
+        (scope.replyContext ? '\nReply context: ' + scope.replyContext : '\nReply context: None') +
         (commentText ? '\nYour comments: ' + commentText : '') +
         '\n\nIf the action or scope changes, the agent must stop.'
       );
@@ -2134,21 +2365,39 @@
 
     button.disabled = true;
     itemNode.classList.add('is-submitting');
+    const requestState = frostState;
+    const draftKey = board.slug + ':' + item.id;
+    if (!frostState.actionErrors) frostState.actionErrors = {};
     try {
       const csrf = await frostCsrfToken();
       if (!csrf) throw new Error('Your session could not authorize this action.');
       const payload = {
         board_slug: board.slug,
+        board_checksum: board.checksum,
         item_id: item.id,
         action_type: actionType,
-        idempotency_key: (window.crypto && window.crypto.randomUUID)
-          ? window.crypto.randomUUID()
-          : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-action',
       };
       const comment = itemNode.querySelector('[data-fcc-action-comment]');
       payload.user_comment = comment ? comment.value.trim() : '';
+      if (item.capability === 'message.send' && approvedMessageRevision) {
+        payload.message_revision = approvedMessageRevision;
+      }
       if (actionType === 'snooze') {
         payload.snooze_until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      }
+      if (!frostState.actionRequests) frostState.actionRequests = {};
+      const requestKey = JSON.stringify([
+        board.slug, board.checksum, item.id, actionType, payload.user_comment, payload.message_revision,
+      ]);
+      const savedRequest = frostState.actionRequests[requestKey];
+      if (savedRequest) {
+        payload.idempotency_key = savedRequest.idempotency_key;
+        if (savedRequest.snooze_until) payload.snooze_until = savedRequest.snooze_until;
+      } else {
+        payload.idempotency_key = (window.crypto && window.crypto.randomUUID)
+          ? window.crypto.randomUUID()
+          : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-action';
+        frostState.actionRequests[requestKey] = { ...payload };
       }
       const response = await fetch('/api/frost/actions', {
         method: 'POST',
@@ -2160,6 +2409,9 @@
       if (!response.ok || !body.action) {
         throw new Error(body.error || 'The action could not be queued.');
       }
+      if (requestState !== frostState) return;
+      delete frostState.actionRequests[requestKey];
+      delete frostState.actionErrors[draftKey];
       frostState.actions = [
         body.action,
         ...(frostState.actions || []).filter(action =>
@@ -2170,9 +2422,12 @@
         { preservePanelState: true });
       frostScheduleActionRefresh();
     } catch (error) {
+      if (requestState !== frostState) return;
       itemNode.classList.remove('is-submitting');
       button.disabled = false;
-      window.alert(error.message || 'The action could not be queued.');
+      frostState.actionErrors[draftKey] = error.message || 'The action could not be queued.';
+      frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
+        { preservePanelState: true });
     }
   }
 
@@ -2233,7 +2488,11 @@
       if (requestedBoard && (data.boards || []).some(board => board.slug === requestedBoard)) {
         frostState.activeBoard = requestedBoard;
         frostState.activeView = ['executive', 'actions', 'markdown', 'history'].includes(requestedView)
-          ? requestedView : 'executive';
+          ? requestedView : requestedBoard === 'hub-one-on-one-prep' ? 'actions' : 'executive';
+        const requestedPerson = params.get('frostPerson');
+        if (requestedPerson && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(requestedPerson)) {
+          frostState.employeeViews.actions = 'employee:' + requestedPerson;
+        }
       }
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
@@ -4975,7 +5234,6 @@
         host.dataset.kmtGalaxyObserved = '1';
       }
     });
-
     await Promise.all([kometaLoadPeople(), kometaLoadOverview()]);
     kometaPaint();
     kometaLoadPeopleMetrics(false);
@@ -9300,10 +9558,14 @@
       var browserTaskStatus = null;
       var browserTaskResultReported = false;
       var browserFollowupReceipt = '';
+      var browserFollowupSubmitting = false;
+      var browserTaskSnapshotGeneration = 0;
       var browserTaskPoller = window.SNFXAgentTaskRecovery.createPoller({
         poll: pollBrowserTask,
         visibility: function() {
-          return document.hidden ? 'hidden' : 'visible';
+          return document.hidden || (activeBrowserTask && activeBrowserTask.status === 'awaiting_followup')
+            ? 'hidden'
+            : 'visible';
         },
         onError: function(error) {
           updateRequestPath('interrupted', null, activeBrowserRequestPathId);
@@ -9311,6 +9573,17 @@
         },
       });
       document.addEventListener('visibilitychange', browserTaskPoller.visibilityChanged);
+
+      function invalidateBrowserTaskSnapshots() {
+        browserTaskSnapshotGeneration += 1;
+        browserTaskPoller.stop();
+        return browserTaskSnapshotGeneration;
+      }
+
+      function isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration) {
+        return snapshotGeneration === browserTaskSnapshotGeneration
+          && activeBrowserTask && activeBrowserTask.id === taskId;
+      }
 
       function isExplicitBrowserTask(text) {
         var value = String(text || '').trim();
@@ -9427,7 +9700,13 @@
             return { id: item[0], label: item[1] };
           }),
         };
-        window.SNFXLastRequestPath = requestPath;
+        if (detail.status) {
+          requestPath.status = detail.status;
+          if (['completed', 'failed', 'interrupted'].indexOf(detail.status) !== -1) {
+            requestPath.totalMs = 0;
+          }
+        }
+        if (!detail.preserveActive) window.SNFXLastRequestPath = requestPath;
         window.dispatchEvent(new CustomEvent('frost:request-path', { detail: requestPath }));
         return requestPath;
       }
@@ -9489,15 +9768,17 @@
 
       function canContinueBrowserTask() {
         return activeBrowserTask
-          && ['queued', 'running', 'paused', 'awaiting_followup'].indexOf(activeBrowserTask.status) !== -1;
+          && activeBrowserTask.status === 'awaiting_followup'
+          && !browserFollowupSubmitting;
       }
 
       function isBrowserFollowUp(text) {
         var value = String(text || '').trim().toLowerCase();
         if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
         if (/\b(?:search the web|search online|find online|browse the web|on the web)\b/.test(value)) return false;
-        return /^(?:(?:please|now|next|then)\s+)*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)\b/.test(value)
-          || /^(?:(?:please|now|next|then)\s+)*(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go\s+(?:back|forward|to)|navigate|visit|search|find|refresh|reload|continue)\b/.test(value);
+        var action = '(?:accept|agree|dismiss|click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)';
+        return new RegExp('^(?:(?:please|now|next|then)\\s+)*(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?' + action + '\\b').test(value)
+          || new RegExp('^(?:(?:please|now|next|then)\\s+)*' + action + '\\b').test(value);
       }
 
       function shouldUseWebSearch(text) {
@@ -9541,6 +9822,26 @@
         }
         return '';
       }
+      function requiredConnectorTelemetryLabel(text) {
+        var value = String(text || '');
+        var label = /\bwhats\s*app\b|\bwhatsapp\b/i.test(value)
+          ? 'WhatsApp'
+          : /\bsignal\b/i.test(value)
+            ? 'Signal'
+            : '';
+        if (!label || /\b(?:how|where|when|why)\s+(?:can|could|do|does|should|would)\b/i.test(value)) {
+          return '';
+        }
+        var hasLiveStatus = /\b(?:accessible|available|connected|connection|configured|down|enabled|health|healthy|online|operational|ready|readiness|reachable|running|status|up|working)\b/i.test(value);
+        var asksForCheck = /\b(?:check|confirm|verify)\b/i.test(value);
+        var asksCurrentState = /\b(?:is|are)\b/i.test(value) && hasLiveStatus;
+        var asksForStatus = /\bwhat(?:'s| is)\b/i.test(value) && hasLiveStatus;
+        var asksWhetherUsableNow = /\bcan\s+(?:i|we)\s+use\b/i.test(value)
+          && /\b(?:at the moment|currently|now|right now)\b/i.test(value);
+        return asksForCheck || asksCurrentState || asksForStatus || asksWhetherUsableNow
+          ? label
+          : '';
+      }
       var pendingMcpTurnRoute = null;
       function isMcpRoutingFailure(route) {
         return !!(route && route.route === 'routing-error');
@@ -9564,8 +9865,9 @@
       function resolveMcpTurnRoute(text) {
         var provider = resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
+        var requiredTelemetryLabel = requiredConnectorTelemetryLabel(text);
         var controller = new AbortController();
-        var timeout = setTimeout(function() { controller.abort(); }, 12000);
+        var timeout = setTimeout(function() { controller.abort(); }, 65000);
         return fetch('/api/ai/route', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -9577,6 +9879,16 @@
           }),
         }).then(function(response) {
           return response.json().catch(function() { return {}; }).then(function(body) {
+            if (!response.ok && body && body.requiredTelemetryUnavailable === true) {
+              return {
+                route: 'required-telemetry-unavailable',
+                provider: provider,
+                connector: body.connector,
+                label: body.label,
+                reason: body.reason,
+                requiredTelemetryUnavailable: true,
+              };
+            }
             if (response.ok) return body;
             return {
               route: 'routing-error',
@@ -9586,12 +9898,22 @@
             };
           });
         }).then(function(route) {
+          if (route && route.requiredTelemetryUnavailable === true) return route;
           if (isMcpRoutingFailure(route)) return route;
           if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
               || !Array.isArray(route.capabilityProfiles)
               || !route.capabilityProfiles.length) return null;
           return route;
         }).catch(function(error) {
+          if (requiredTelemetryLabel) {
+            return {
+              route: 'required-telemetry-unavailable',
+              provider: provider,
+              label: requiredTelemetryLabel,
+              reason: 'route_unavailable',
+              requiredTelemetryUnavailable: true,
+            };
+          }
           return {
             route: 'routing-error',
             status: 0,
@@ -9601,6 +9923,18 @@
         }).finally(function() {
           clearTimeout(timeout);
         });
+      }
+      function renderRequiredTelemetryUnavailable(route) {
+        var label = route && route.label === 'Signal' ? 'Signal' : 'WhatsApp';
+        var message = 'Live ' + label + ' status is unavailable because the authorized connector '
+          + 'telemetry tool could not be reached. No connection status is being asserted.';
+        appendMessage('assistant', message);
+        chatHistory.push({ role: 'assistant', content: message, channel: 'direct' });
+        persistDurableMessage('assistant', message, {
+          mode: 'direct',
+          provider: 'mcp-connector-telemetry',
+        });
+        return message;
       }
       function resolveFutureTurnRoute(text) {
         return resolveMcpTurnRoute(text);
@@ -9787,9 +10121,10 @@
             if (closingActiveTask
                 && !window.confirm('Stop this browser task and close the browser window?')) return;
             activeBrowserTask = null;
+            browserFollowupSubmitting = false;
+            invalidateBrowserTaskSnapshots();
             if (closingActiveTask) updateRequestPath('interrupted', null, activeBrowserRequestPathId);
             activeBrowserRequestPathId = '';
-            browserTaskPoller.stop();
             browserTaskPanel.hidden = true;
             if (closingActiveTask) {
               window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(closingTask.id) + '/stop', {
@@ -9928,6 +10263,7 @@
 
       function browserTaskCommand(operation, payload) {
         if (!activeBrowserTask) return Promise.resolve();
+        invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -9941,12 +10277,13 @@
           });
         }).catch(function(error) {
           browserTaskStatus.textContent = error.message || 'Browser command failed';
+          ensureBrowserTaskPolling(activeBrowserTask);
         });
       }
 
       function ensureBrowserTaskPolling(task) {
         var status = task && task.status;
-        if (status === 'awaiting_followup' || ['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
+        if (['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
           browserTaskPoller.stop();
           return;
         }
@@ -9956,27 +10293,35 @@
       function pollBrowserTask() {
         if (!activeBrowserTask) return Promise.resolve(false);
         var taskId = activeBrowserTask.id;
+        var snapshotGeneration = browserTaskSnapshotGeneration;
         return fetch('/api/frost/browser/tasks/' + encodeURIComponent(taskId), { cache: 'no-store' })
           .then(function(response) {
             return response.json().then(function(body) {
               if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
-              if (!activeBrowserTask || activeBrowserTask.id !== taskId) return false;
+              if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return false;
               renderBrowserTask(body);
               if (body.status === 'awaiting_followup' && body.result) {
-                var lastEvent = Array.isArray(body.events) && body.events.length
-                  ? body.events[body.events.length - 1]
+                var resultEvent = Array.isArray(body.events)
+                  ? body.events.slice().reverse().find(function(event) {
+                    return event && event.type === 'awaiting-followup';
+                  })
                   : null;
-                var receipt = String(lastEvent && (lastEvent.id || lastEvent.created_at || lastEvent.message)
-                  || body.controlVersion || '') + ':' + String(body.result);
+                var receipt = String(resultEvent && (resultEvent.id || resultEvent.created_at)
+                  || body.result);
                 if (receipt !== browserFollowupReceipt) {
                   browserFollowupReceipt = receipt;
+                  browserTaskResultReported = true;
                   var resultMessage = 'Browser result: ' + body.result
                     + '\n\nYou can give me another browser instruction.';
                   appendMessage('assistant', resultMessage);
                   chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
+                  persistDurableMessage('assistant', resultMessage, {
+                    mode: interactionMode,
+                    provider: 'browser-worker',
+                  });
                 }
-                updateRequestPath('responding', null, activeBrowserRequestPathId);
-                return false;
+                updateRequestPath('completed', null, activeBrowserRequestPathId);
+                return true;
               }
               if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
                 updateRequestPath(
@@ -10012,7 +10357,9 @@
         browserTaskPanel.querySelector('.frost-browser-console-header').focus();
         browserTaskResultReported = false;
         browserFollowupReceipt = '';
+        browserFollowupSubmitting = false;
         browserTaskStatus.textContent = 'Starting';
+        invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks', {
           method: 'POST',
           headers: browserTaskHeaders(),
@@ -10066,32 +10413,62 @@
       function continueBrowserTask(text, surface) {
         if (!canContinueBrowserTask()) return Promise.resolve(null);
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        var taskId = activeBrowserTask.id;
         activeBrowserRequestPathId = requestPath.id;
-        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
+        browserFollowupSubmitting = true;
+        var snapshotGeneration = invalidateBrowserTaskSnapshots();
+        return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(taskId) + '/follow-up', {
           method: 'POST',
           headers: browserTaskHeaders(),
           body: JSON.stringify({ prompt: text }),
         }).then(function(response) {
           return response.json().then(function(body) {
-            if (!response.ok) throw new Error(body.error || 'Browser follow-up failed');
+            if (!response.ok) {
+              var error = new Error(body.error || 'Browser follow-up failed');
+              error.status = response.status;
+              throw error;
+            }
+            if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return null;
             updateRequestPath('responding', null, requestPath.id);
+            browserTaskResultReported = false;
+            browserFollowupReceipt = '';
             renderBrowserTask(body);
+            browserFollowupSubmitting = false;
             ensureBrowserTaskPolling(body);
-            appendMessage('assistant', 'I’ll continue in the browser, Sir.');
-            chatHistory.push({ role: 'assistant', content: 'I’ll continue in the browser, Sir.', channel: 'browser' });
+            var acknowledgement = 'The follow-up is attached to the active browser task. I’ll report its result when the browser finishes.';
+            appendMessage('assistant', acknowledgement);
+            chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
             return body;
           });
         }).catch(function(error) {
+          if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return null;
+          browserFollowupSubmitting = false;
           updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
           appendMessage('assistant', 'I could not continue the browser task, Sir: '
             + (error.message || 'unavailable'));
+          ensureBrowserTaskPolling(activeBrowserTask);
           return null;
         });
       }
 
+      function rejectBusyBrowserFollowUp(text, surface) {
+        var message = 'The active browser task is still working. Wait for its measured result before sending another browser instruction.';
+        publishRequestPath('browser-task', text, surface || 'text', {
+          preserveActive: true,
+          status: 'interrupted',
+        });
+        appendMessage('assistant', message);
+        chatHistory.push({ role: 'assistant', content: message, channel: 'browser' });
+        return Promise.resolve(null);
+      }
+
       window._frostTryBrowserTask = function(text) {
-        if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text, 'voice');
+        if (activeBrowserTask && isBrowserFollowUp(text)) {
+          return canContinueBrowserTask()
+            ? continueBrowserTask(text, 'voice')
+            : rejectBusyBrowserFollowUp(text, 'voice');
+        }
         if (!isExplicitBrowserTask(text)) return null;
         return browserWorkerCutoverEnabled
           ? startBrowserTask(text, 'voice')
@@ -10105,6 +10482,10 @@
             || isExplicitHomeAssistantControlRequest(text)
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
+          if (route && route.requiredTelemetryUnavailable === true) {
+            renderRequiredTelemetryUnavailable(route);
+            return;
+          }
           if (isMcpRoutingFailure(route)) {
             var error = new Error(mcpRoutingFailureMessage(route));
             error.status = route.status;
@@ -10213,9 +10594,10 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
+        if (activeBrowserTask && isBrowserFollowUp(text)) {
           userHistoryEntry.channel = 'browser';
-          continueBrowserTask(text, 'text');
+          if (canContinueBrowserTask()) continueBrowserTask(text, 'text');
+          else rejectBusyBrowserFollowUp(text, 'text');
         } else if (isExplicitBrowserTask(text)) {
           userHistoryEntry.channel = 'browser';
           if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
@@ -10244,6 +10626,16 @@
           sendBtn.disabled = true;
           resolveMcpTurnRoute(text).then(function(route) {
             isStreaming = false;
+            if (route && route.requiredTelemetryUnavailable === true) {
+              sendBtn.disabled = false;
+              userHistoryEntry.channel = 'direct';
+              publishRequestPath('direct-chat', text, 'text', {
+                mcp: true,
+                runtimeId: route.provider,
+              });
+              renderRequiredTelemetryUnavailable(route);
+              return;
+            }
             if (isMcpRoutingFailure(route)) {
               surfaceMcpRoutingFailure(route);
               return;

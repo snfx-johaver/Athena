@@ -1,0 +1,108 @@
+diff --git a/publish-frost-boards.js b/publish-frost-boards.js
+index 40467be..129926c 100644
+--- a/publish-frost-boards.js
++++ b/publish-frost-boards.js
+@@ -5,0 +6 @@ const { atlasActionItems } = require("./board-action-items");
++const { projectHub } = require("./hub-board-projection.cjs");
+@@ -238,0 +240 @@ function boardChecksum(board) {
++    ...(board.metadata?.hub_team ? { hub_team: board.metadata.hub_team } : {}),
+@@ -287,0 +290,5 @@ function buildBoard(source) {
++    const hubConfig = JSON.parse(readUtf8(path.join(__dirname, "hub-board-config.json")));
++    if (hubConfig.schema_version !== 1) throw new Error("Unsupported HUB publisher configuration");
++    if (hubConfig.site_contract_enabled === true) {
++      Object.assign(board.metadata, projectHub(vault, board.metadata.report_people));
++    }
+diff --git a/consume-board-actions.js b/consume-board-actions.js
+index b593666..c9889b3 100644
+--- a/consume-board-actions.js
++++ b/consume-board-actions.js
+@@ -7,0 +8 @@ const { atlasCandidates } = require("./board-action-items");
++const { hubScope, hubWork, hubResult, hubFeedback } = require("./hub-action-worker.cjs");
+@@ -39 +40 @@ function currentBoard(action) {
+-function validateAction(action, board, now = Date.now()) {
++function validateAction(action, board, now = Date.now(), config = {}) {
+@@ -63,0 +65 @@ function validateAction(action, board, now = Date.now()) {
++    if (action.agent_key === "hub") hubScope(action, board, config);
+@@ -65,0 +68,7 @@ function validateAction(action, board, now = Date.now()) {
++  if (action.agent_key === "hub") {
++    hubScope(action, board, config);
++    if (action.action_type !== "send" || action.authorization_mode !== "prepare") {
++      throw new Error("HUB only accepts private unapplied preparation");
++    }
++    return { kind: "hub", item };
++  }
+@@ -152,0 +162,17 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
++  async function replayPending(action, result) {
++    const pending = path.join(spool, action.id + ".ack-pending.json");
++    if (!fs.existsSync(pending)) return false;
++    const body = readJson(pending);
++    if (body.worker_id !== config.worker_id || body.receipt?.fingerprint !== action.action_payload?.fingerprint ||
++        body.receipt?.board_checksum !== action.board_checksum) throw new Error("Pending receipt identity mismatch");
++    if (result && body.status === "completed" &&
++        (body.receipt.final_preview !== result.final_preview ||
++          !isDeepStrictEqual(body.receipt.evidence, result.evidence))) {
++      throw new Error("Result differs from the pending reviewed HUB preparation");
++    }
++    const response = await post(`/${encodeURIComponent(action.id)}/ack`, body);
++    validateAcknowledgement(response, action, body.status, config.worker_id);
++    writeOnce(path.join(spool, action.id + ".ack-confirmed.json"), response);
++    console.log(JSON.stringify({ action_id: action.id, status: body.status, receipt_replayed: true }));
++    return true;
++  }
+@@ -167 +193,2 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
+-          confirmed.action.receipt.fingerprint !== result.fingerprint) {
++          confirmed.action.receipt.fingerprint !== result.fingerprint ||
++          action.agent_key === "hub" && !isDeepStrictEqual(confirmed.action.receipt.evidence, result.evidence)) {
+@@ -173,0 +201 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
++    if (action.agent_key === "hub" && await replayPending(action, result)) return;
+@@ -175 +203 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
+-    try { resolved = validateAction(action, resolveBoard(action)); }
++    try { resolved = validateAction(action, resolveBoard(action), Date.now(), config); }
+@@ -177 +205,8 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
+-    if (resolved.kind !== "draft") throw new Error("Only draft claims accept a final preview");
++    if (resolved.kind === "hub") {
++      let extra;
++      try { extra = hubResult(result, action, resolveBoard(action), vaultRoot, config); }
++      catch (error) { await ack(action, "blocked", {}, error.message); return; }
++      await ack(action, "completed", extra);
++      return;
++    }
++    if (resolved.kind !== "draft") throw new Error("Only preparation claims accept a final preview");
+@@ -204,0 +240 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
++  if (action.agent_key === "hub" && await replayPending(action)) return;
+@@ -206 +242 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
+-  try { resolved = validateAction(action, resolveBoard(action)); }
++  try { resolved = validateAction(action, resolveBoard(action), Date.now(), config); }
+@@ -208,0 +245,5 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
++    let hubReceipt = {};
++    if (action.agent_key === "hub") {
++      try { hubReceipt = hubFeedback(action, resolveBoard(action), config); }
++      catch (error) { await ack(action, "blocked", {}, error.message); return; }
++    }
+@@ -214,2 +255,18 @@ async function run(argv = process.argv.slice(2), dependencies = {}) {
+-    writeOnce(path.join(vaultRoot, "_meta", "frost", "actions", "feedback", action.id + ".json"), record);
+-    await ack(action, "completed", { feedback_persisted: true });
++    const feedbackFile = path.join(vaultRoot, "_meta", "frost", "actions", "feedback", action.id + ".json");
++    writeOnce(feedbackFile, record);
++    if (!isDeepStrictEqual(readJson(feedbackFile), record)) throw new Error("Scout feedback ledger independent validation failed");
++    await ack(action, "completed", { feedback_persisted: true, ...hubReceipt });
++    return;
++  }
++  if (resolved.kind === "hub") {
++    let prepared;
++    try {
++      prepared = hubWork(action, resolveBoard(action), vaultRoot, config);
++      validateAction(action, resolveBoard(action), Date.now(), config);
++    } catch (error) { await ack(action, "blocked", {}, error.message); return; }
++    const workPath = path.join(spool, action.id + ".work.json");
++    const work = { ...envelope, ...prepared };
++    fs.writeFileSync(workPath + ".tmp", JSON.stringify(work, null, 2) + "\n", { mode: 0o600 });
++    fs.renameSync(workPath + ".tmp", workPath);
++    console.log(JSON.stringify({ action_id: action.id, status: "awaiting_scout_hub_preparation",
++      work_file: workPath, lease_expires_at: action.lease_expires_at }));
+diff --git a/AGENTS.md b/AGENTS.md
+index 3ed9177..9e9ea08 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -388,0 +389 @@ Rules:
++20. HUB Action & Team uses the canonical `hub-board-projection.cjs` and `hub-action-worker.cjs` beside this publisher/consumer. `_meta\frost\dashboards\hub-board-config.json` keeps `site_contract_enabled: false` until the matching SNFX schema/source route is integrated; local consumer `hub_actions_enabled: false` separately holds HUB actions. Preserve existing on-demand host assignment and ATLAS behavior. No scheduler or OpenClaw fallback is authorized. Projection resolves canonical roster aliases to stable opaque IDs, allows only leadership/team business Markdown under the real vault root, and publishes bounded safe operational sections with hashes, not raw profiles or personal Connect. Missing completed one-on-one/call transcripts remain explicitly unavailable; operational prep is not a transcript. HUB `send` means private unapplied preparation only: read its frozen safe `work_file`, apply the edited prompt, independently review and submit the exact source-hash evidence using existing `--result`. Done and dismiss independently re-read the idempotent authoritative feedback ledger before ACK; dismissal records `work_performed: false`, never a completed deliverable. Consult the ledger before refreshing actions and preserve IDs; no historical closure question becomes a verified open obligation.

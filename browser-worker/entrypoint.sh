@@ -23,14 +23,28 @@ if [[ ${#llm_addresses[@]} -eq 0 ]]; then
   exit 1
 fi
 
+mapfile -t dns_addresses < <(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf | sort -u)
+
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-iptables -A OUTPUT -o lo -j ACCEPT
+iptables -A OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT
 ipv6_enabled=false
 if ip6tables -L OUTPUT >/dev/null 2>&1; then
   ipv6_enabled=true
   ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  ip6tables -A OUTPUT -o lo -j ACCEPT
+  ip6tables -A OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT
 fi
+
+for address in "${dns_addresses[@]}"; do
+  if [[ "$address" == *:* ]]; then
+    if [[ "$ipv6_enabled" == true ]]; then
+      ip6tables -A OUTPUT -p udp -d "$address" --dport 53 -j ACCEPT
+      ip6tables -A OUTPUT -p tcp -d "$address" --dport 53 -j ACCEPT
+    fi
+  else
+    iptables -A OUTPUT -p udp -d "$address" --dport 53 -j ACCEPT
+    iptables -A OUTPUT -p tcp -d "$address" --dport 53 -j ACCEPT
+  fi
+done
 
 for address in "${llm_addresses[@]}"; do
   if [[ "$address" == *:* ]]; then
@@ -56,7 +70,7 @@ for range in \
 done
 
 if [[ "$ipv6_enabled" == true ]]; then
-  for range in ::/128 ::1/128 fc00::/7 fe80::/10 ff00::/8; do
+  for range in ::/128 ::1/128 fc00::/7 fec0::/10 fe80::/10 ff00::/8; do
     ip6tables -A OUTPUT -d "$range" -j REJECT
   done
 fi

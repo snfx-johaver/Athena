@@ -1,9 +1,13 @@
 'use strict';
 
 const dns = require('dns/promises');
-const net = require('net');
+const {
+  BrowserTaskUrlError,
+  hasBlockedHostName,
+  isPrivateIp,
+  normalizeBrowserTaskUrl,
+} = require('../lib/browserTaskUrl');
 
-const BLOCKED_HOST_SUFFIXES = ['.local', '.internal', '.localhost', '.lan', '.home'];
 const BLOCKED_URL_WORDS = [
   'bank', 'banking', 'broker', 'trading', 'crypto', 'wallet', 'checkout',
   'payment', 'billing', 'password', 'security-settings', 'two-factor', '2fa',
@@ -19,62 +23,18 @@ const APPROVAL_WORDS = [
   'book', 'reserve', 'accept', 'agree', 'apply', 'invite', 'message',
 ];
 
-function isPrivateIp(address) {
-  const normalizedAddress = String(address || '').replace(/^\[|\]$/g, '');
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(normalizedAddress);
-  if (mapped) return isPrivateIp(mapped[1]);
-  const version = net.isIP(normalizedAddress);
-  if (!version) return false;
-  if (version === 4) {
-    const parts = normalizedAddress.split('.').map(Number);
-    return parts[0] === 10
-      || parts[0] === 127
-      || (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127)
-      || (parts[0] === 169 && parts[1] === 254)
-      || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31)
-      || (parts[0] === 192 && parts[1] === 168)
-      || (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19))
-      || parts[0] === 0
-      || parts[0] >= 224;
-  }
-  const normalized = normalizedAddress.toLowerCase();
-  return normalized === '::1'
-    || normalized === '::'
-    || normalized.startsWith('fc')
-    || normalized.startsWith('fd')
-    || normalized.startsWith('fe8')
-    || normalized.startsWith('fe9')
-    || normalized.startsWith('fea')
-    || normalized.startsWith('feb')
-    || normalized.startsWith('ff');
-}
-
-function hasBlockedHostName(hostname) {
-  const lower = String(hostname || '').toLowerCase().replace(/\.$/, '');
-  return lower === 'localhost'
-    || lower === 'host.docker.internal'
-    || BLOCKED_HOST_SUFFIXES.some((suffix) => lower.endsWith(suffix));
-}
-
 async function assertSafeUrl(rawUrl, lookup = dns.lookup) {
-  let url;
+  const normalizedUrl = normalizeBrowserTaskUrl(rawUrl);
+  if (!normalizedUrl) throw new BrowserTaskUrlError('A valid absolute URL is required');
+  const url = new URL(normalizedUrl);
+  let records;
   try {
-    url = new URL(String(rawUrl || ''));
+    records = await lookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true, verbatim: true });
   } catch {
-    throw new Error('A valid absolute URL is required');
+    throw new BrowserTaskUrlError('Destination resolves to a private or unavailable address');
   }
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('Only HTTP and HTTPS destinations are allowed');
-  }
-  if (url.username || url.password) {
-    throw new Error('Credentials in URLs are not allowed');
-  }
-  if (hasBlockedHostName(url.hostname) || isPrivateIp(url.hostname)) {
-    throw new Error('Private and local network destinations are blocked');
-  }
-  const records = await lookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true, verbatim: true });
   if (!records.length || records.some((record) => isPrivateIp(record.address))) {
-    throw new Error('Destination resolves to a private or unavailable address');
+    throw new BrowserTaskUrlError('Destination resolves to a private or unavailable address');
   }
   return url;
 }

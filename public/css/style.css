@@ -6209,6 +6209,42 @@ body.blog-reader-open .blog-card {
   outline: 2px solid var(--fcc-accent, var(--accent));
   outline-offset: 3px;
 }
+.fcc-hub-member {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fcc-hub-member section { margin-bottom: 18px; }
+.fcc-hub-member h5 { margin-bottom: 8px; }
+.fcc-hub-member .fcc-hub-prep {
+  table-layout: fixed;
+  width: 100%;
+}
+.fcc-hub-prep th:first-child { width: 28%; }
+.fcc-hub-member .fcc-hub-prep tbody th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fcc-hub-sources {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.fcc-hub-sources a,
+.fcc-hub-citations a,
+.fcc-hub-prep a {
+  color: var(--accent2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fcc-hub-sources a { min-height: 44px; }
+.fcc-hub-freshness,
+.fcc-hub-citations { color: var(--muted); }
+.fcc-action-item .fcc-action-error { color: var(--frost-status-critical); }
+.fcc-action-item .fcc-action-unavailable { color: var(--frost-status-issue); }
+#fcc-team-panel:focus-visible {
+  outline: 2px solid var(--fcc-accent, var(--accent));
+  outline-offset: 3px;
+}
 .fcc-report-status {
   display: inline-flex;
   align-items: center;
@@ -6551,7 +6587,7 @@ a.fcc-exec-metric:focus-visible {
   border-radius: var(--radius);
 }
 
-/* Board bodies are server-rendered Markdown, so scope typography tightly. */
+/* Scope server-rendered Markdown typography; prose uses the full report card. */
 .fcc-board-body {
   font-family: var(--font-body);
   font-size: 0.8rem;
@@ -6599,7 +6635,7 @@ a.fcc-exec-metric:focus-visible {
 .fcc-board-body > ul,
 .fcc-board-body > ol,
 .fcc-board-body > blockquote {
-  max-width: 78ch;
+  max-width: none;
 }
 .fcc-board-body ul,
 .fcc-board-body ol { margin: 0 0 8px; padding-left: 18px; }
@@ -6815,7 +6851,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-role-section[hidden] { display: none; }
 .fcc-role-section .fcc-cards {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
 }
 .fcc-role-head {
   display: flex;
@@ -6872,12 +6908,14 @@ a.fcc-exec-metric:focus-visible {
 
 .fcc-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .fcc-card {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: 6px;
   text-align: left;

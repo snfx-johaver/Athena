@@ -1,0 +1,371 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const {
+  filterMcpCatalogue,
+  isConnectorTelemetryTool,
+} = require('../lib/capabilityProfiles');
+const {
+  catalogueSatisfiesRequirement,
+  connectorTelemetryToolRequirement,
+  publicUnavailableReason,
+  unavailableTelemetryFrames,
+} = require(process.env.MCP_TELEMETRY_CONTRACT_SRC || '../lib/mcpTelemetryContract');
+const {
+  runOpenAiToolLoop,
+} = require(process.env.MCP_TOOL_LOOP_SRC || '../lib/mcpToolLoop');
+const {
+  clearCatalogueCache,
+  listTools,
+  listToolsCached,
+  REASONS,
+} = require('../lib/mcpClient');
+
+let pass = 0;
+let fail = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    pass += 1;
+    console.log(`  \u2713 ${name}`);
+  } catch (error) {
+    fail += 1;
+    console.log(`  \u2717 ${name}\n      ${error.stack || error.message}`);
+  }
+}
+
+function parseFrame(frame) {
+  return JSON.parse(frame.replace(/^data: /, '').trim());
+}
+
+function catalogue(tools) {
+  const route = { id: 'hub', url: 'http://hub.invalid/mcp' };
+  return {
+    ok: tools.length > 0,
+    tools: tools.map(name => ({ name, description: name, inputSchema: { type: 'object' } })),
+    routes: Object.fromEntries(tools.map(name => [name, route])),
+    errors: [],
+    warnings: [],
+  };
+}
+
+console.log('\nMCP telemetry fail-closed contract\n');
+
+async function main() {
+  await check('WhatsApp connection questions require live connector telemetry', () => {
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('Is WhatsApp connected right now?'),
+      {
+        mode: 'required',
+        capability: 'connector-telemetry',
+        connector: 'whatsapp',
+        label: 'WhatsApp',
+        namespaces: ['whatsapp'],
+        evidence: 'successful_tool_result',
+      },
+    );
+  });
+
+  await check('Signal accessibility questions require live connector telemetry', () => {
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('Can you check whether Signal is accessible?'),
+      {
+        mode: 'required',
+        capability: 'connector-telemetry',
+        connector: 'signal',
+        label: 'Signal',
+        namespaces: ['signal'],
+        evidence: 'successful_tool_result',
+      },
+    );
+  });
+
+  await check('common current availability wording also requires live evidence', () => {
+    for (const prompt of [
+      'Is WhatsApp down right now?',
+      'Is WhatsApp up?',
+      'Can I use Signal right now?',
+      'Is Signal operational?',
+    ]) {
+      assert.strictEqual(connectorTelemetryToolRequirement(prompt).mode, 'required', prompt);
+    }
+  });
+
+  await check('optional non-telemetry MCP augmentation remains best effort', () => {
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('Explain how Signal safety numbers work'),
+      { mode: 'optional', namespaces: [], evidence: null },
+    );
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('Draft a WhatsApp announcement'),
+      { mode: 'optional', namespaces: [], evidence: null },
+    );
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('Can I use Signal on two phones?'),
+      { mode: 'optional', namespaces: [], evidence: null },
+    );
+    assert.deepStrictEqual(
+      connectorTelemetryToolRequirement('How can I check WhatsApp connection status?'),
+      { mode: 'optional', namespaces: [], evidence: null },
+    );
+  });
+
+  await check('the read-only communications profile exposes status but not send tools', () => {
+    const filtered = filterMcpCatalogue(catalogue([
+      'whatsapp__connection_status',
+      'whatsapp__send_message',
+      'signal__health',
+      'signal__send',
+    ]), ['communications-read']);
+    assert.strictEqual(filtered.ok, true);
+    assert.deepStrictEqual(
+      filtered.tools.map(tool => tool.name),
+      ['whatsapp__connection_status', 'signal__health'],
+    );
+    assert.ok(isConnectorTelemetryTool('whatsapp__status'));
+    assert.ok(!isConnectorTelemetryTool('whatsapp__send_message'));
+    assert.ok(catalogueSatisfiesRequirement(
+      filtered,
+      connectorTelemetryToolRequirement('Is WhatsApp connected?'),
+    ));
+    assert.ok(!catalogueSatisfiesRequirement(
+      filterMcpCatalogue(catalogue(['whatsapp__connection_status']), ['communications-read']),
+      connectorTelemetryToolRequirement('Is Signal connected?'),
+    ));
+  });
+
+  await check('catalogue-unavailable preflight makes exactly zero model requests', () => {
+    let modelRequests = 0;
+    const requirement = connectorTelemetryToolRequirement('Is WhatsApp connected?');
+    const filtered = filterMcpCatalogue(catalogue([]), ['communications-read']);
+    if (catalogueSatisfiesRequirement(filtered, requirement)) modelRequests += 1;
+    assert.strictEqual(modelRequests, 0);
+  });
+
+  for (const fixture of [
+    { name: 'catalogue error', value: { ok: false, reason: 'unreachable', errors: [] }, reason: 'unavailable' },
+    { name: 'empty catalogue', value: { ok: true, tools: [] }, reason: 'no_matching_tools' },
+    { name: 'catalogue timeout', value: { ok: false, reason: 'timeout', errors: [] }, reason: 'timeout' },
+  ]) {
+    await check(`${fixture.name} returns a structured visible terminal error`, () => {
+      const requirement = connectorTelemetryToolRequirement('Is WhatsApp connected?');
+      const frames = unavailableTelemetryFrames(requirement, fixture.value);
+      assert.strictEqual(frames.length, 4);
+      const metadata = parseFrame(frames[0]).snfx.mcp;
+      assert.strictEqual(metadata.type, 'unavailable');
+      assert.strictEqual(metadata.reason, fixture.reason);
+      assert.deepStrictEqual(metadata.requiredNamespaces, ['whatsapp']);
+      assert.strictEqual(metadata.evidence, 'successful_tool_result');
+      assert.strictEqual(metadata.toolAttempted, false);
+      assert.strictEqual(metadata.receipt, null);
+      const content = parseFrame(frames[1]).choices[0].delta.content;
+      assert.match(content, /unavailable/i);
+      assert.match(content, /No connection status is being asserted/);
+      assert.doesNotMatch(content, /not connected|not accessible/i);
+      assert.strictEqual(parseFrame(frames[2]).choices[0].finish_reason, 'stop');
+      assert.strictEqual(frames[3], 'data: [DONE]\n\n');
+    });
+  }
+
+  await check('client cancellation emits no fallback and is not cached', async () => {
+    assert.deepStrictEqual(
+      unavailableTelemetryFrames(connectorTelemetryToolRequirement('Is Signal online?'), { reason: 'cancelled' }),
+      [],
+    );
+    clearCatalogueCache();
+    let calls = 0;
+    const servers = [{ id: 'hub', name: 'hub', url: 'http://hub.invalid/mcp', enabled: true }];
+    const controller = new AbortController();
+    controller.abort();
+    const cancelled = await listToolsCached(servers, {
+      signal: controller.signal,
+      fetchImpl: async (_url, init) => {
+        calls += 1;
+        const error = new Error('aborted');
+        error.name = init.signal.aborted ? 'AbortError' : 'Error';
+        throw error;
+      },
+    });
+    assert.strictEqual(cancelled.reason, REASONS.CANCELLED);
+    await listToolsCached(servers, {
+      fetchImpl: async () => {
+        calls += 1;
+        throw new Error('offline');
+      },
+    });
+    assert.strictEqual(calls, 2);
+  });
+
+  await check('cancellation while reading the catalogue body is not cached', async () => {
+    clearCatalogueCache();
+    let calls = 0;
+    const servers = [{ id: 'hub', name: 'hub', url: 'http://hub.invalid/mcp', enabled: true }];
+    const controller = new AbortController();
+    const cancelled = await listToolsCached(servers, {
+      signal: controller.signal,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+          calls += 1;
+          controller.abort();
+          const error = new Error('aborted while reading');
+          error.name = 'AbortError';
+          throw error;
+        },
+      }),
+    });
+    assert.strictEqual(cancelled.reason, REASONS.CANCELLED);
+    await listToolsCached(servers, {
+      fetchImpl: async () => {
+        calls += 1;
+        throw new Error('offline');
+      },
+    });
+    assert.strictEqual(calls, 2);
+  });
+
+  await check('catalogue timeout remains distinct from cancellation', async () => {
+    const result = await listTools(
+      [{ id: 'hub', name: 'hub', url: 'http://hub.invalid/mcp', enabled: true }],
+      {
+        fetchImpl: async () => {
+          const error = new Error('timed out');
+          error.name = 'TimeoutError';
+          throw error;
+        },
+      },
+    );
+    assert.strictEqual(result.reason, REASONS.TIMEOUT);
+    assert.strictEqual(publicUnavailableReason(result), 'timeout');
+  });
+
+  await check('a required tool failure makes no downstream model request or claim', async () => {
+    let upstreamRequests = 0;
+    const written = [];
+    const result = await runOpenAiToolLoop({
+      messages: [{ role: 'user', content: 'Is WhatsApp connected?' }],
+      tools: [{ type: 'function', function: { name: 'whatsapp__connection_status', parameters: {} } }],
+      routes: { whatsapp__connection_status: { id: 'hub', url: 'http://hub.invalid/mcp' } },
+      toolRequirement: connectorTelemetryToolRequirement('Is WhatsApp connected?'),
+      requestUpstream: async () => {
+        upstreamRequests += 1;
+        return {
+          ok: true,
+          chunks: (async function* chunks() {
+            yield 'data: {"choices":[{"delta":{"content":"WhatsApp is not connected.","tool_calls":[{"index":0,"id":"status","function":{"name":"whatsapp__connection_status","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n';
+            yield 'data: [DONE]\n\n';
+          }()),
+        };
+      },
+      callTool: async () => ({ ok: false, isError: true, text: 'connector unavailable' }),
+      write: chunk => written.push(chunk),
+      logger: { log() {}, warn() {} },
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'required_tool_failed');
+    assert.strictEqual(result.toolAttempted, true);
+    assert.strictEqual(upstreamRequests, 1);
+    assert.deepStrictEqual(written, []);
+  });
+
+  await check('successful required telemetry permits one evidence-grounded answer', async () => {
+    let upstreamRequests = 0;
+    let toolCalls = 0;
+    const written = [];
+    const result = await runOpenAiToolLoop({
+      messages: [{ role: 'user', content: 'Is Signal ready?' }],
+      tools: [{ type: 'function', function: { name: 'signal__status', parameters: {} } }],
+      routes: { signal__status: { id: 'hub', url: 'http://hub.invalid/mcp' } },
+      toolRequirement: connectorTelemetryToolRequirement('Is Signal ready?'),
+      requestUpstream: async () => {
+        upstreamRequests += 1;
+        if (upstreamRequests === 1) {
+          return {
+            ok: true,
+            chunks: (async function* chunks() {
+              yield 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"status","function":{"name":"signal__status","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n';
+              yield 'data: [DONE]\n\n';
+            }()),
+          };
+        }
+        return {
+          ok: true,
+          chunks: (async function* chunks() {
+            yield 'data: {"choices":[{"delta":{"content":"Signal reports ready."},"finish_reason":"stop"}]}\n\n';
+            yield 'data: [DONE]\n\n';
+          }()),
+        };
+      },
+      callTool: async () => {
+        toolCalls += 1;
+        return { ok: true, isError: false, text: '{"ready":true}' };
+      },
+      write: chunk => written.push(chunk),
+      logger: { log() {}, warn() {} },
+    });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(upstreamRequests, 2);
+    assert.strictEqual(toolCalls, 1);
+    assert.match(written.join(''), /Signal reports ready/);
+    assert.strictEqual(written[written.length - 1], 'data: [DONE]\n\n');
+  });
+
+  await check('the direct chat route fails closed before model generation', () => {
+    const source = fs.readFileSync(
+      process.env.MCP_SERVER_SRC || path.join(__dirname, '..', 'server.js'),
+      'utf8',
+    );
+    assert.ok(source.length > 10000);
+    const classifierStart = source.indexOf("app.post('/api/ai/route'");
+    const routeStart = source.indexOf("app.post('/api/ai/chat'", classifierStart);
+    const classifier = source.slice(classifierStart, routeStart);
+    const route = source.slice(routeStart, source.indexOf('\n// Audio transcription', routeStart));
+    const routeRequirement = classifier.indexOf('connectorTelemetryToolRequirement(text)');
+    const routeModelSelection = classifier.indexOf('resolveRequestChatModel');
+    assert.ok(routeRequirement > 0 && routeModelSelection > routeRequirement);
+    assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?communications-read[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
+    const requirement = route.indexOf('connectorTelemetryToolRequirement(latestUserText)');
+    const modelSelection = route.indexOf('resolveRequestChatModel');
+    const siteRag = route.indexOf('withSiteRag');
+    const unavailable = route.indexOf("toolRequirement.mode === 'required'");
+    const loop = route.indexOf('runOpenAiToolLoop');
+    assert.ok(requirement > 0 && modelSelection > requirement && siteRag > modelSelection);
+    assert.match(route, /directToolRequirement\.mode === 'required'[^]*?communications-read[^]*?requiredTelemetryPreflight/);
+    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext/);
+    assert.match(route, /req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/);
+    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*\['communications-read'\]/);
+    assert.ok(unavailable > requirement && loop > unavailable);
+    assert.match(route, /catalogueSatisfiesRequirement\(catalogue, toolRequirement\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)/);
+    assert.match(route, /if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)/);
+    assert.match(route, /Tools failed for this turn[^]*?answering with the selected model without tools/);
+  });
+
+  await check('client routing renders required telemetry failure instead of delegating to an agent', () => {
+    const app = fs.readFileSync(
+      process.env.MCP_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'),
+      'utf8',
+    );
+    assert.match(app, /body\.requiredTelemetryUnavailable === true[^]*?route: 'required-telemetry-unavailable'/);
+    const classifierMatch = app.match(
+      /function requiredConnectorTelemetryLabel\(text\) \{([^]*?)\n      \}\n      var pendingMcpTurnRoute/,
+    );
+    assert.ok(classifierMatch, 'browser telemetry classifier must be extractable');
+    const browserRequirement = new Function('text', classifierMatch[1]);
+    assert.strictEqual(browserRequirement('Is WhatsApp connected right now?'), 'WhatsApp');
+    assert.strictEqual(browserRequirement('Can you check whether Signal is accessible?'), 'Signal');
+    assert.strictEqual(browserRequirement('Can I use Signal on two phones?'), '');
+    assert.strictEqual(browserRequirement('How can I check WhatsApp connection status?'), '');
+    assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
+    assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
+    assert.match(app, /\.catch\(function\(error\) \{\s*if \(requiredTelemetryLabel\) \{[^]*?requiredTelemetryUnavailable: true/);
+    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
+  });
+
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail === 0 ? 0 : 1);
+}
+
+main();
