@@ -693,6 +693,22 @@ check('missing and malformed receipts fail closed', () => {
       },
       results: [],
     },
+    {
+      ...validReceipt(),
+      status: 'needs_clarification',
+      intent: { operation: 'read', property: 'state' },
+      progress: [{ stage: 'resolve', status: 'completed' }],
+      resolution: {
+        query: 'office light',
+        reason: 'ambiguous',
+        entities: [],
+        candidates: [
+          { type: 'area', id: 'office', name: '' },
+          { type: 'device', id: '', name: 'Lamp' },
+        ],
+      },
+      results: [],
+    },
   ];
   for (const receipt of malformedEntries) {
     assert.deepStrictEqual(
@@ -797,12 +813,15 @@ check('server routes HA before board and site context are loaded', () => {
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
   assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
-  assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)/);
+  assert.match(server, /let homeAssistantClassification = null;[^]*?if \(latestUserText\.trim\(\)\)/);
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(
     server,
     /async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCallAccumulator\(\)[^]*?let sawDone = false;[^]*?let finishReason = '';[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
   );
+  assert.match(server, /if \(payload === '\[DONE\]'\) \{[^]*?if \(sawDone\) malformed = true;[^]*?if \(sawDone\) \{[^]*?malformed = true/);
+  assert.match(server, /AbortSignal\.any\(\[\s*abort\.signal,\s*AbortSignal\.timeout\(timeoutMs\)/);
+  assert.match(server, /bindClientAbandonment\(req, res, classifierAbort\)[^]*?AbortSignal\.timeout\(resolveMcpTimeoutMs\(providerIntegrations\)\)/);
   assert.match(server, /if \(homeAssistantDecision\)[^]*?status\(503\)[^]*?Authoritative Home Assistant control is unavailable[^]*?status\(503\)[^]*?Authoritative Home Assistant execution failed[^]*?status\(503\)[^]*?Home Assistant result could not be verified/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);

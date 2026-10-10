@@ -6577,7 +6577,12 @@ async function classifyHomeAssistantTurn(provider, model, text, int, context, si
     const ingest = (payload) => {
       if (!payload) return;
       if (payload === '[DONE]') {
+        if (sawDone) malformed = true;
         sawDone = true;
+        return;
+      }
+      if (sawDone) {
+        malformed = true;
         return;
       }
       let parsed;
@@ -6644,13 +6649,17 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     if (!selection.ok) return sendChatModelSelectionError(res, selection);
     const model = selection.model;
     setChatModelSelectionHeaders(res, selection);
+    const classifierSignal = AbortSignal.any([
+      abort.signal,
+      AbortSignal.timeout(timeoutMs),
+    ]);
     const homeAssistantClassification = await classifyHomeAssistantTurn(
       provider,
       model,
       text,
       int,
       homeAssistantContext(req.session),
-      abort.signal,
+      classifierSignal,
     );
     if (!homeAssistantClassification.ok) {
       return res.status(503).json({
@@ -6893,7 +6902,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       latestUserText,
       providerIntegrations,
       homeAssistantContext(req.session),
-      chatRequestSignal,
+      AbortSignal.any([
+        chatRequestSignal,
+        AbortSignal.timeout(resolveMcpTimeoutMs(providerIntegrations)),
+      ]),
     )
     : null;
   if (stopIfChatRequestEnded()) return undefined;
