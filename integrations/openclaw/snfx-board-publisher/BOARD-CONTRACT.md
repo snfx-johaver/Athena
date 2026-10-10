@@ -105,6 +105,17 @@ tab per employee ID. The Actions tab consolidates all private HUB board action
 items without conflating matching item IDs from different boards. Each row
 retains its source board, owner and optional `employee_id`.
 
+The private board response also derives `hub_progress_overview` from the
+existing Markdown section `SE progress overview - <source date>`. It exposes
+sanitized `headers_html`, employee-ID-bound `rows[].cells_html`, the source
+heading and `context_html` containing source links, target definitions and
+caveats. This read-only projection does not change stored board metadata,
+checksums or action payloads. A row must match exactly one canonical member
+name and one source row; ambiguous or absent evidence is shown as Unknown.
+Each employee view displays the compact FY27 KPI & training table above its
+existing status/preparation sections. Vendors and other boards are unchanged.
+No data acquisition, refresh or new publication is performed by this view.
+
 Publish `hub_team` with `schema_version: 1`, ISO `as_of` and `stale_after`
 timestamps, and `members` (at most 50). Every member requires the real stable
 `id`, `name`, `role` (`employee` or `vendor`), `availability` and `sources`.

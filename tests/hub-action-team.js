@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  PREP_FIELDS, normaliseHubTeam, hubPreparationInput, validateHubPreparationSources,
+  PREP_FIELDS, normaliseHubTeam, hubPreparationInput, validateHubPreparationSources, projectHubProgressOverview,
 } = require('../lib/frostHubTeam');
 const actions = require('../lib/frostActions');
 
@@ -103,7 +103,7 @@ function renderers(state) {
     'frostSafeBoardUrl', 'frostFormatExecutiveDate', 'frostBoardViewTabs', 'frostBoardActionItems',
     'frostBoardActionRuntime', 'frostBoardActionStatus', 'frostBoardActionDisposition',
     'frostBoardActionScope', 'frostActionStatusHtml', 'frostHubActionUnavailable',
-    'frostBoardActionControls', 'frostHubTeamView',
+    'frostBoardActionControls', 'frostHubProgressOverview', 'frostHubTeamView',
   ];
   return new Function('frostState', 'escapeHtml', 'window', 'frostStatusDot',
     names.map(name => extract(name)).join('\n') +
@@ -112,6 +112,76 @@ function renderers(state) {
 }
 
 async function main() {
+  check('progress overview binds unique canonical identities and preserves evidence without invented values', () => {
+    const markdown = '## SE progress overview - 2026-10-10\n\n' +
+      '[Separate training source](https://example.test/training)\n\n' +
+      '| SE | Engagements FY27 / >=50 | Training | Evidence as-of |\n' +
+      '| --- | --- | --- | --- |\n' +
+      '| Other Employee | 9 | 2/3 | Yesterday |\n' +
+      '| Fixture Employee | Unknown | 14/15 (93.3%) | Training checked today; KPI unknown |\n\n' +
+      "Commercial influence contributes to the team's 20% goal, not an individual target.\n" +
+      'Submission, review credit and publication remain distinct.\n\n' +
+      '### Individual training summaries\n\nDo not copy other employee rows.\n';
+    const team = teamFixture();
+    const overview = projectHubProgressOverview(markdown, team.members);
+    assert.equal(overview.rows[0].employee_id, 'employee-001');
+    assert.match(overview.rows[0].cells_html[0], /Unknown/);
+    assert.match(overview.rows[0].cells_html[1], /14\/15 \(93.3%\)/);
+    assert.match(overview.headers_html[0], /&gt;=50/);
+    assert.match(overview.context_html, /https:\/\/example.test\/training/);
+    assert.match(overview.context_html, /20% goal/);
+    assert.doesNotMatch(overview.context_html, /Do not copy other/);
+    const duplicate = projectHubProgressOverview(markdown.replace('| Other Employee |', '| Fixture Employee |'), team.members);
+    assert.ok(duplicate.rows[0].cells_html.every(cell => cell.includes('Unknown')));
+    const missing = projectHubProgressOverview(markdown.replaceAll('Fixture Employee', 'Unmatched'), team.members);
+    assert.ok(missing.rows[0].unavailable_reason);
+    assert.equal(projectHubProgressOverview('# No progress evidence', team.members), null);
+    const board = boardFixture();
+    board.hub_progress_overview = overview;
+    const state = { employeeViews: { actions: 'employee:employee-001' }, actions: [], data: { boards: [board] } };
+    const html = renderers(state).team(board, {});
+    assert.match(html, /FY27 KPI &amp; training overview/);
+    assert.match(html, /role="region" tabindex="0"/);
+    assert.match(html, /<th scope="col">/);
+    assert.match(html, /14\/15 \(93.3%\)/);
+    assert.ok(html.indexOf('FY27 KPI &amp;') < html.indexOf('Status summary'));
+    assert.match(html, /Recent calls and one-on-ones/);
+    assert.match(html, /Employee safe one-on-one and call sources/);
+    const unsafe = projectHubProgressOverview(markdown.replace('14/15 (93.3%)',
+      '<script>alert(1)</script> [bad](javascript:alert(1))'), team.members);
+    assert.doesNotMatch(unsafe.rows[0].cells_html.join(''), /<script|href="javascript:/);
+    assert.match(unsafe.rows[0].cells_html.join(''), /&lt;script&gt;/);
+    const ambiguous = projectHubProgressOverview(markdown, [
+      ...team.members, { ...team.members[0], id: 'employee-002' },
+    ]);
+    assert.ok(ambiguous.rows.every(row => row.unavailable_reason));
+    const partial = projectHubProgressOverview(markdown.replace('14/15 (93.3%)', ''), team.members);
+    assert.match(partial.rows[0].cells_html[1], /Unknown/);
+  });
+  check('existing board response adds progress only to private HUB without altering stored fields or actions', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const augment = new Function('frostHubTeam', 'catalogActionItems',
+      extract('withCatalogActionItems', server) + '\nreturn withCatalogActionItems;')(
+      require('../lib/frostHubTeam'), () => []);
+    const board = boardFixture();
+    board.body_md = '## SE progress overview - 2026-10-10\n\n' +
+      '| SE | Training |\n| --- | --- |\n| Fixture Employee | 14/15 |\n';
+    const snapshot = structuredClone(board);
+    const result = augment(board);
+    assert.deepEqual(board, snapshot);
+    assert.equal(result.metadata, board.metadata);
+    assert.equal(result.body_md, board.body_md);
+    assert.equal(result.checksum, board.checksum);
+    assert.match(result.hub_progress_overview.rows[0].cells_html[0], /14\/15/);
+    for (const other of [
+      { ...board, visibility: 'public' },
+      { ...board, agent_key: 'atlas' },
+      { ...board, slug: 'hub-team-pulse' },
+    ]) {
+      assert.equal(augment(other), other);
+      assert.equal(augment(other).hub_progress_overview, undefined);
+    }
+  });
   check('accepts the five-sentence, eight-row, employee-bound safe evidence contract', () => {
     const result = normaliseHubTeam(teamFixture());
     assert.equal(result.error, undefined);

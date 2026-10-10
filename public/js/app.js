@@ -1555,6 +1555,30 @@
     '</section>';
   }
 
+  function frostHubProgressOverview(board, member) {
+    if (member.role !== 'employee') return '';
+    const overview = board.hub_progress_overview;
+    const row = overview && overview.rows.find(entry => entry.employee_id === member.id);
+    const title = '<h5>FY27 KPI &amp; training overview</h5>';
+    if (!overview || !row) {
+      return '<section class="fcc-hub-progress">' + title +
+        '<p class="fcc-empty">Unknown: no uniquely identified SE progress overview is available.</p></section>';
+    }
+    return '<section class="fcc-hub-progress">' + title +
+      '<p class="fcc-hub-freshness">' + escapeHtml(overview.heading) + '</p>' +
+      (row.unavailable_reason ? '<p class="fcc-empty">' + escapeHtml(row.unavailable_reason) + '</p>' : '') +
+      '<div class="fcc-hub-progress-scroll" role="region" tabindex="0" ' +
+      'aria-label="FY27 KPI and training overview; scroll horizontally for all measures">' +
+      '<table><caption>FY27 KPI and training overview for ' +
+      escapeHtml(member.name) + '</caption><thead><tr>' +
+      overview.headers_html.map(header => '<th scope="col">' + header + '</th>').join('') +
+      '</tr></thead><tbody><tr>' +
+      row.cells_html.map(cell => '<td>' + cell + '</td>').join('') +
+      '</tr></tbody></table></div>' +
+      '<details class="fcc-hub-progress-context"><summary>Source dates, target definitions and caveats</summary>' +
+      overview.context_html + '</details></section>';
+  }
+
   function frostHubTeamView(board, report) {
     const team = board.metadata && board.metadata.hub_team;
     const roster = team && Array.isArray(team.members) ? team.members
@@ -1610,6 +1634,7 @@
         '<p class="fcc-hub-freshness">' + (available ? 'Published safe evidence' : 'Unavailable') +
         (team ? ' · As of ' + escapeHtml(frostFormatExecutiveDate(team.as_of)) : '') +
         (stale ? ' · Stale: refresh required before relying on this preparation.' : '') + '</p>' +
+        frostHubProgressOverview(board, member) +
         (!available ? '<p class="fcc-empty">' + escapeHtml(unavailable) + '</p>' : '') +
         '<section aria-label="Five sentence employee status"><h5>Status summary</h5><p>' +
         sentences.map(escapeHtml).join(' ') + '</p>' +

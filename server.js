@@ -1565,6 +1565,12 @@ function normaliseFrostBoard(raw, knownTabKeys) {
 
 function withCatalogActionItems(board) {
   if (!board || typeof board !== 'object') return board;
+  if (board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub'
+      && board.visibility === 'private') {
+    board = { ...board, hub_progress_overview: frostHubTeam.projectHubProgressOverview(
+      board.body_md, board.metadata && board.metadata.hub_team && board.metadata.hub_team.members,
+    ) };
+  }
   const metadata = board.metadata && typeof board.metadata === 'object' && !Array.isArray(board.metadata)
     ? board.metadata
     : {};
