@@ -111,6 +111,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(app, /window\.SNFXHandleWidgetCommand[\s\S]*?widgetHandled = !!\(widgetResult && widgetResult\.handled\)/);
   assert.match(app, /if \(widgetHandled\)[\s\S]*?appendMessage\('assistant', widgetResult\.message\)/);
   assert.match(frost, /const handleWidgetCommand = text =>/);
+  assert.match(frost, /if \(isExplicitWidgetCommand\(text\)\) \{[\s\S]*?applyTargetedWidgetCommand\(command, text\)/);
   assert.match(frost, /window\.SNFXHandleWidgetCommand = handleWidgetCommand/);
   assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(frost, /removeWidget\(panel\)/);
@@ -300,6 +301,203 @@ check('every catalogue widget has an executable natural-language context', () =>
   }
 });
 
+check('catalogue widget syntax resolves locally without broadening task requests', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports',
+    widgetContext.replace(/export function /g, 'exports.').replace(
+      /exports\.(\w+)\(([^)]*)\)\s*\{/g,
+      'exports.$1 = function($2) {',
+    ))(module, module.exports);
+  for (const item of CATALOG) {
+    const text = `Show the ${item.title} widget and keep it open.`;
+    assert.deepStrictEqual(
+      module.exports.parseWidgetCommand(text),
+      { action: 'open', ids: [item.id] },
+      text,
+    );
+    assert.equal(module.exports.isExplicitWidgetCommand(text, item.id), true, text);
+  }
+  for (const [text, id] of [
+    ['Show the Grid widget and keep it open.', 'agent-grid'],
+    ['show grid widget!', 'agent-grid'],
+    ['OPEN THE AGENT GRID WIDGET.', 'agent-grid'],
+    ['Could you display the Grid agent widget and leave it open?', 'agent-grid'],
+    ['Show the Browser widget and keep it open.', 'browser-tasks'],
+    ['OPEN BROWSER WIDGET!', 'browser-tasks'],
+  ]) {
+    assert.deepStrictEqual(
+      module.exports.parseWidgetCommand(text),
+      { action: 'open', ids: [id] },
+      text,
+    );
+    assert.equal(module.exports.isExplicitWidgetCommand(text, id), true, text);
+  }
+  for (const [text, action] of [
+    ['Minimize the Grid widget.', 'minimize'],
+    ['Close Agent Grid widget!', 'close'],
+    ['Restore the Grid widget.', 'expand'],
+  ]) {
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), {
+      action,
+      ids: ['agent-grid'],
+    }, text);
+  }
+  for (const text of [
+    'Ask the Grid agent to inspect the NAS.',
+    'Run the Grid agent.',
+    'Build a grid widget for this dashboard.',
+    'Explain how the Grid widget works.',
+    'Do not show the Grid widget.',
+    'The example says "Show the Grid widget".',
+    'Ask the browser agent to visit example.com.',
+    'Open a browser to example.com.',
+    'Build a browser widget for this dashboard.',
+    'Explain how the Browser widget works.',
+  ]) {
+    assert.equal(module.exports.parseWidgetCommand(text), null, text);
+    assert.equal(module.exports.isExplicitWidgetCommand(text), false, text);
+  }
+  assert.equal(
+    module.exports.explicitWidgetCommandLabel('Show the Browser widget.', 'browser-tasks'),
+    'Browser',
+  );
+});
+
+check('targeted widget commands reuse panels, expand and focus them, and leave peers alone', () => {
+  const start = frost.indexOf('    function applyTargetedWidgetCommand(command, text)');
+  const end = frost.indexOf('    const handleWidgetCommand = text =>', start);
+  assert.ok(start > 0 && end > start, 'targeted widget command extraction failed');
+  const heading = { focusCalls: 0, focus() { this.focusCalls += 1; } };
+  const grid = {
+    dataset: { widgetReady: 'true', defaultRail: 'right' },
+    getAttribute: name => name === 'aria-label' ? 'Grid' : null,
+    querySelector: selector => selector === '.frost-cc-widget-heading' ? heading : null,
+    isConnected: true,
+    scrollIntoView() {},
+  };
+  const clock = {
+    dataset: { widgetReady: 'true', defaultRail: 'left' },
+  };
+  const widgetRegistry = new Map([['agent-grid', grid], ['clock', clock]]);
+  const savedWidgetLayout = {
+    'agent-grid': { removed: true, minimized: true, rail: 'right' },
+    clock: { removed: false, minimized: true, rail: 'left' },
+  };
+  const placements = [];
+  const minimized = [];
+  let persisted = 0;
+  const apply = new Function(
+    'widgetRegistry', 'catalog', 'explicitWidgetCommandLabel', 'enabledWidgetIds',
+    'cancelWidgetPresentation', 'removeWidget', 'savedWidgetLayout',
+    'setWidgetMinimized', 'placeWidget', 'persistWidgetLayout', 'window',
+    `${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
+  )(
+    widgetRegistry, CATALOG, () => '', new Set(['agent-grid', 'clock']),
+    () => {}, () => {}, savedWidgetLayout,
+    (panel, value) => {
+      minimized.push([panel, value]);
+      savedWidgetLayout[panel === grid ? 'agent-grid' : 'clock'].minimized = value;
+    },
+    panel => placements.push(panel),
+    () => { persisted += 1; },
+    { matchMedia: () => ({ matches: true }) },
+  );
+  const command = { action: 'open', ids: ['agent-grid'] };
+  assert.deepStrictEqual(apply(command, 'Show the Grid widget.'), {
+    handled: true,
+    status: 'handled',
+    message: 'Opened Grid.',
+  });
+  apply(command, 'Show the Grid widget.');
+  assert.equal(widgetRegistry.size, 2);
+  assert.strictEqual(widgetRegistry.get('agent-grid'), grid);
+  assert.deepStrictEqual(savedWidgetLayout['agent-grid'], {
+    removed: false, minimized: false, rail: 'right',
+  });
+  assert.deepStrictEqual(savedWidgetLayout.clock, {
+    removed: false, minimized: true, rail: 'left',
+  });
+  assert.deepStrictEqual(placements, [grid, grid]);
+  assert.deepStrictEqual(minimized, [[grid, false], [grid, false]]);
+  assert.equal(heading.focusCalls, 2);
+  assert.equal(persisted, 2);
+});
+
+check('targeted minimize never reopens a removed widget', () => {
+  const start = frost.indexOf('    function applyTargetedWidgetCommand(command, text)');
+  const end = frost.indexOf('    const handleWidgetCommand = text =>', start);
+  const panel = {
+    dataset: { widgetReady: 'true', defaultRail: 'right' },
+    getAttribute: () => 'Grid',
+  };
+  const savedWidgetLayout = {
+    'agent-grid': { removed: true, minimized: false, rail: 'right' },
+  };
+  let placed = 0;
+  let minimized = 0;
+  let persisted = 0;
+  const apply = new Function(
+    'widgetRegistry', 'catalog', 'explicitWidgetCommandLabel', 'enabledWidgetIds',
+    'cancelWidgetPresentation', 'removeWidget', 'savedWidgetLayout',
+    'setWidgetMinimized', 'placeWidget', 'persistWidgetLayout', 'window',
+    `${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
+  )(
+    new Map([['agent-grid', panel]]), CATALOG, () => '',
+    new Set(['agent-grid']), () => {}, () => {}, savedWidgetLayout,
+    () => { minimized += 1; }, () => { placed += 1; },
+    () => { persisted += 1; }, { matchMedia: () => ({ matches: true }) },
+  );
+  assert.deepStrictEqual(apply(
+    { action: 'minimize', ids: ['agent-grid'] },
+    'Minimize the Grid widget.',
+  ), {
+    handled: true,
+    status: 'unavailable',
+    message: 'Grid is not open.',
+  });
+  assert.deepStrictEqual(savedWidgetLayout['agent-grid'], {
+    removed: true, minimized: false, rail: 'right',
+  });
+  assert.equal(placed, 0);
+  assert.equal(minimized, 0);
+  assert.equal(persisted, 0);
+});
+
+check('strict local widget decisions distinguish unavailable from not applicable', () => {
+  assert.match(frost, /handled: false, status: 'not_applicable'/);
+  assert.match(frost, /handled: true, status: 'unavailable'/);
+  assert.match(frost, /handled: true,\s*status: 'handled'/);
+  assert.match(frost, /if \(commandResult\?\.handled\)/);
+  assert.doesNotMatch(frost, /if \(commandResult\) \{/);
+
+  const start = frost.indexOf('    const handleWidgetCommand = text =>');
+  const end = frost.indexOf('    window.SNFXHandleWidgetCommand = handleWidgetCommand;', start);
+  assert.ok(start > 0 && end > start, 'widget command handler extraction failed');
+  const parseWidgetCommand = text => text === 'Show the Grid widget and keep it open.'
+    ? { action: 'open', ids: ['agent-grid'] }
+    : null;
+  const createHandler = (widgetPreferencesReady, mode = 'command-center') => new Function(
+    'parseWidgetCommand', 'modes', 'widgetPreferencesReady',
+    `${frost.slice(start, end)}; return handleWidgetCommand;`,
+  )(parseWidgetCommand, { mode }, widgetPreferencesReady);
+  assert.deepStrictEqual(
+    createHandler(false)('Show the Grid widget and keep it open.'),
+    {
+      handled: true,
+      status: 'unavailable',
+      message: 'Widget settings are unavailable.',
+    },
+  );
+  assert.deepStrictEqual(
+    createHandler(false)('Ask the Grid agent to inspect the NAS.'),
+    { handled: false, status: 'not_applicable' },
+  );
+  assert.deepStrictEqual(
+    createHandler(false, 'chat')('Show the Grid widget and keep it open.'),
+    { handled: false, status: 'not_applicable' },
+  );
+});
+
 check('widgets use one pointer drag path plus compact keyboard movement without visible ordering buttons', () => {
   assert.match(frost, /heading\.draggable = false/);
   assert.doesNotMatch(frost, /surface\.addEventListener\('dragstart'/);
@@ -430,8 +628,8 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=172/);
-  assert.match(frost, /widgetContext\.js\?v=25/);
+  assert.match(index, /Frost\.js\?v=174/);
+  assert.match(frost, /widgetContext\.js\?v=26/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=75/);
   assert.match(index, /app\.js\?v=155/);

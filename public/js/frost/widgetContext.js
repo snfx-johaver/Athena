@@ -29,6 +29,47 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['agent-envoy', /\b(envoy agent|agent envoy)\b/i],
 ];
 
+const WIDGET_COMMAND_TARGETS = [
+  ['routing-flow', 'System routing map', ['routing map', 'system routing']],
+  ['request-flow', 'AI request flow', ['request flow']],
+  ['curator-galaxy', 'Curator Galaxy', ['movie galaxy', 'plex galaxy']],
+  ['clock', 'Clock', ['time']],
+  ['weather', 'Weather', ['forecast']],
+  ['site', 'Site status', ['website status']],
+  ['service', 'Agent services', ['services']],
+  ['pulse', 'Stack pulse', []],
+  ['activity', 'Activity', ['frost activity']],
+  ['section-metrics', 'Website sections', ['section metrics']],
+  ['infrastructure', 'Infrastructure', []],
+  ['github', 'GitHub', []],
+  ['home-assistant', 'Home Assistant', []],
+  ['browser-tasks', 'Browser Tasks', ['browser']],
+  ['agent-tasks', 'Agent tasks', ['delegated tasks']],
+  ['system-security', 'System security', ['security']],
+  ['agent-nexus', 'Nexus', ['nexus agent', 'agent nexus']],
+  ['agent-hub', 'Hub', ['hub agent', 'agent hub']],
+  ['agent-atlas', 'Atlas', ['atlas agent', 'agent atlas']],
+  ['agent-sentinel', 'Sentinel', ['sentinel agent', 'agent sentinel']],
+  ['agent-forge', 'Forge', ['forge agent', 'agent forge']],
+  ['agent-keeper', 'Keeper', ['keeper agent', 'agent keeper']],
+  ['agent-curator', 'Curator', ['curator agent', 'agent curator']],
+  ['agent-grid', 'Grid', ['grid agent', 'agent grid']],
+  ['agent-hearth', 'Hearth', ['hearth agent', 'agent hearth', 'heart']],
+  ['agent-aureus', 'Aureus', ['aureus agent', 'agent aureus']],
+  ['agent-pulse', 'Pulse', ['pulse agent', 'agent pulse']],
+  ['agent-envoy', 'Envoy', ['envoy agent', 'agent envoy']],
+];
+
+const WIDGET_COMMAND_ALIASES = new Map();
+for (const [id, title, aliases] of WIDGET_COMMAND_TARGETS) {
+  for (const alias of [title, ...aliases]) {
+    const normalized = alias.toLowerCase().replace(/\s+/g, ' ').trim();
+    const ids = WIDGET_COMMAND_ALIASES.get(normalized) || [];
+    if (!ids.includes(id)) ids.push(id);
+    WIDGET_COMMAND_ALIASES.set(normalized, ids);
+  }
+}
+
 export function contextualWidgetIds(text) {
   if (typeof text !== 'string') return [];
   const input = text.slice(0, 10000);
@@ -365,6 +406,49 @@ export function agentCardPresentationIntent(text, agentKey) {
     && /\b(?:show|open|display|reveal|status|state|metrics|activity|tasks?|check|inspect|what|which|how)\b/i.test(input);
 }
 
+function parseExplicitWidgetSyntax(input) {
+  const politePrefix = '(?:please\\s+)?(?:(?:can|could|would)\\s+you\\s+)?';
+  const keepOpen = '(?:\\s+and\\s+(?:keep|leave)\\s+it\\s+open)?';
+  const actions = [
+    ['close', '(?:close|hide|remove|dismiss)'],
+    ['minimize', '(?:minimi[sz]e|collapse)'],
+    ['expand', '(?:expand|maximi[sz]e|restore)'],
+    ['open', '(?:show|open|display|reveal|bring\\s+up|pull\\s+up)'],
+  ];
+  for (const [action, verbs] of actions) {
+    const suffix = ['open', 'expand'].includes(action) ? keepOpen : '';
+    const match = new RegExp(
+      `^${politePrefix}${verbs}\\s+(?:the\\s+)?(.+?)\\s+widget${suffix}\\s*[.!?]*$`,
+      'i'
+    ).exec(input);
+    if (!match) continue;
+    const target = match[1].toLowerCase().replace(/\s+/g, ' ').trim();
+    const ids = WIDGET_COMMAND_ALIASES.get(target) || [];
+    if (ids.length === 1) return { action, ids, target };
+  }
+  return null;
+}
+
+export function isExplicitWidgetCommand(text, widgetId = '') {
+  if (typeof text !== 'string') return false;
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  const command = parseExplicitWidgetSyntax(input);
+  return !!command && (!widgetId || command.ids.includes(widgetId));
+}
+
+export function explicitWidgetCommandLabel(text, widgetId) {
+  if (typeof text !== 'string') return '';
+  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+    .replace(/\s+/g, ' ')
+    .trim();
+  const command = parseExplicitWidgetSyntax(input);
+  if (!command?.ids.includes(widgetId)) return '';
+  if (widgetId === 'browser-tasks' && command?.target === 'browser') return 'Browser';
+  return '';
+}
+
 export function isExplicitWidgetRequest(text) {
   if (typeof text !== 'string') return false;
   const input = text.trim().slice(0, 10000);
@@ -388,6 +472,10 @@ export function parseWidgetCommand(text) {
   }
   if (new RegExp(`^${politePrefix}(?:minimi[sz]e|collapse)\\s+${allWidgets}\\s*[.!?]*$`, 'i').test(input)) {
     return { action: 'minimize', ids: [], all: true };
+  }
+  const explicitWidgetCommand = parseExplicitWidgetSyntax(input);
+  if (explicitWidgetCommand) {
+    return { action: explicitWidgetCommand.action, ids: explicitWidgetCommand.ids };
   }
   const ids = (typeof contextualWidgetIds === 'function'
     ? contextualWidgetIds
