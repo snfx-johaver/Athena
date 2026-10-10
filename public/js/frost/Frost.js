@@ -2528,11 +2528,17 @@ async function setupVoice() {
       };
     }
     const handleWidgetCommand = text => {
-      if (!widgetPreferencesReady || modes.mode !== 'command-center') {
+      const command = parseWidgetCommand(text);
+      if (modes.mode !== 'command-center' || !command) {
         return { handled: false, status: 'not_applicable' };
       }
-      const command = parseWidgetCommand(text);
-      if (!command) return { handled: false, status: 'not_applicable' };
+      if (!widgetPreferencesReady) {
+        return {
+          handled: true,
+          status: 'unavailable',
+          message: 'Widget settings are unavailable.',
+        };
+      }
       shadowPresentation(text, command);
       if (command.all) {
         const affected = applyWidgetCommandToAll(command.action);
@@ -3025,7 +3031,7 @@ async function setupVoice() {
     };
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
-      if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
+      if (modes.mode !== 'command-center') return;
       const commandResult = handleWidgetCommand(event.detail?.text);
       if (commandResult?.handled) {
         if (event.detail && typeof event.detail === 'object') event.detail.result = commandResult;

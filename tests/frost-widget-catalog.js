@@ -469,6 +469,33 @@ check('strict local widget decisions distinguish unavailable from not applicable
   assert.match(frost, /handled: true,\s*status: 'handled'/);
   assert.match(frost, /if \(commandResult\?\.handled\)/);
   assert.doesNotMatch(frost, /if \(commandResult\) \{/);
+
+  const start = frost.indexOf('    const handleWidgetCommand = text =>');
+  const end = frost.indexOf('    window.SNFXHandleWidgetCommand = handleWidgetCommand;', start);
+  assert.ok(start > 0 && end > start, 'widget command handler extraction failed');
+  const parseWidgetCommand = text => text === 'Show the Grid widget and keep it open.'
+    ? { action: 'open', ids: ['agent-grid'] }
+    : null;
+  const createHandler = (widgetPreferencesReady, mode = 'command-center') => new Function(
+    'parseWidgetCommand', 'modes', 'widgetPreferencesReady',
+    `${frost.slice(start, end)}; return handleWidgetCommand;`,
+  )(parseWidgetCommand, { mode }, widgetPreferencesReady);
+  assert.deepStrictEqual(
+    createHandler(false)('Show the Grid widget and keep it open.'),
+    {
+      handled: true,
+      status: 'unavailable',
+      message: 'Widget settings are unavailable.',
+    },
+  );
+  assert.deepStrictEqual(
+    createHandler(false)('Ask the Grid agent to inspect the NAS.'),
+    { handled: false, status: 'not_applicable' },
+  );
+  assert.deepStrictEqual(
+    createHandler(false, 'chat')('Show the Grid widget and keep it open.'),
+    { handled: false, status: 'not_applicable' },
+  );
 });
 
 check('widgets use one pointer drag path plus compact keyboard movement without visible ordering buttons', () => {
@@ -601,7 +628,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=53/);
-  assert.match(index, /Frost\.js\?v=173/);
+  assert.match(index, /Frost\.js\?v=174/);
   assert.match(frost, /widgetContext\.js\?v=26/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=75/);
