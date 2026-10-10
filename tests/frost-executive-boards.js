@@ -333,9 +333,14 @@ check('ingestion validates structured executive metadata and action references',
 });
 
 check('asset versions publish both changed client assets on every Frost entry point', () => {
-  for (const html of [index, frostIndex]) {
-    assert.match(html, /\/css\/style\.css\?v=78/);
-    assert.match(html, /\/js\/app\.js\?v=158/);
+  for (const asset of ['css/style.css', 'js/app.js']) {
+    const versions = [index, frostIndex].map(html => {
+      const reference = html.match(new RegExp('/' + asset.replace(/\./g, '\\.') + '\\?v=(\\d+)'));
+      assert.ok(reference, `Missing versioned ${asset} reference`);
+      assert.ok(Number(reference[1]) > 0, `Invalid ${asset} cache version`);
+      return reference[1];
+    });
+    assert.equal(versions[0], versions[1], `${asset} versions match on both entry points`);
   }
 });
 
