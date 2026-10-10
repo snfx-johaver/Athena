@@ -6551,7 +6551,7 @@ a.fcc-exec-metric:focus-visible {
   border-radius: var(--radius);
 }
 
-/* Board bodies are server-rendered Markdown, so scope typography tightly. */
+/* Scope server-rendered Markdown typography; prose uses the full report card. */
 .fcc-board-body {
   font-family: var(--font-body);
   font-size: 0.8rem;
@@ -6599,7 +6599,7 @@ a.fcc-exec-metric:focus-visible {
 .fcc-board-body > ul,
 .fcc-board-body > ol,
 .fcc-board-body > blockquote {
-  max-width: 78ch;
+  max-width: none;
 }
 .fcc-board-body ul,
 .fcc-board-body ol { margin: 0 0 8px; padding-left: 18px; }
