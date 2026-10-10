@@ -46,7 +46,7 @@ function receipt(operation, extra = {}) {
 
 console.log('\nHEARTH messaging contract\n');
 
-check('Signal send and reply requests without approval fail before execution', () => {
+check('Signal send and reply requests cannot bypass trusted tool approval', () => {
   for (const objective of [
     'Send a Signal message and ask me what it should say.',
     'Reply through Signal; there is no external-communication approval.',
@@ -65,16 +65,25 @@ check('Signal send and reply requests without approval fail before execution', (
     operation: 'message.send',
     approvalMode: 'execute',
   }, 'Send on Signal.');
-  assert.match(send.error, /Explicit approval/);
-  assert.strictEqual(Object.prototype.hasOwnProperty.call(send, 'execution'), false);
+  assert.ifError(send.error);
+  assert.strictEqual(send.execution.approved, false);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(send.execution, 'messageApproval'), false);
+  const prompt = executionPrompt(taskFor('message.send', 'Send on Signal.', send.execution));
+  assert.match(prompt, /tool that emits its trusted approval request/);
+  assert.match(prompt, /pause for that actionable approval/);
 });
 
-check('WhatsApp no-approval send remains refused', () => {
+check('WhatsApp sends also rely on trusted actionable approval', () => {
   const result = normaliseExecutionRequest('hearth', 'openclaw', {
     operation: 'message.send',
     approvalMode: 'execute',
   }, 'Send a WhatsApp reply.');
-  assert.match(result.error, /Explicit approval/);
+  assert.ifError(result.error);
+  assert.strictEqual(result.execution.approved, false);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(result.execution, 'messageApproval'), false);
+  const prompt = executionPrompt(taskFor('message.send', 'Send a WhatsApp reply.', result.execution));
+  assert.match(prompt, /tool that emits its trusted approval request/);
+  assert.match(prompt, /pause for that actionable approval/);
 });
 
 check('negated status-only requests remain valid for Signal and WhatsApp', () => {
