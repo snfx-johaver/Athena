@@ -60,14 +60,14 @@ const mutations = [
   {
     name: 'client routing discards required telemetry failure and delegates to an agent',
     target: 'app',
-    anchor: 'if (body && body.requiredTelemetryUnavailable === true) {',
+    anchor: 'if (!response.ok && body && body.requiredTelemetryUnavailable === true) {',
     replacement: 'if (false) {',
   },
   {
     name: 'client routing treats telemetry preflight transport failure as permission to delegate',
     target: 'app',
-    anchor: 'return requiredTelemetryLabel\n            ? {',
-    replacement: 'return false\n            ? {',
+    anchor: 'if (requiredTelemetryLabel) {',
+    replacement: 'if (false) {',
   },
 ];
 

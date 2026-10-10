@@ -360,7 +360,7 @@ async function main() {
     assert.strictEqual(browserRequirement('How can I check WhatsApp connection status?'), '');
     assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
     assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
-    assert.match(app, /\.catch\(function\(\) \{\s*return requiredTelemetryLabel\s*\?[^]*?requiredTelemetryUnavailable: true/);
+    assert.match(app, /\.catch\(function\(error\) \{\s*if \(requiredTelemetryLabel\) \{[^]*?requiredTelemetryUnavailable: true/);
     assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
   });
 
