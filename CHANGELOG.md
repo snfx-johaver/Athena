@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.4](https://github.com/snfx-johaver/snfx-online/compare/v5.33.3...v5.33.4) (2026-10-10)
+
+
+### Fixed
+
+* **ai:** classify home assistant chat server-side ([9c55718](https://github.com/snfx-johaver/snfx-online/commit/9c557185f5d9322c81b7a8924fa4cddbb21a9064))
+* **ai:** cover all home assistant classifier providers ([79b3916](https://github.com/snfx-johaver/snfx-online/commit/79b3916ac400eb5b58702b4986a121117efbb9be))
+* **ai:** fail closed before home assistant fallback ([bc72dd4](https://github.com/snfx-johaver/snfx-online/commit/bc72dd4e2c44b01d92ecb8f27b064e76118df2e9))
+* **ai:** fail closed on HA classifier errors ([e2c8790](https://github.com/snfx-johaver/snfx-online/commit/e2c87906d93d9cd0f9417317ec3e62e6deea1e7c))
+* **ai:** harden authoritative home assistant dispatch ([af62995](https://github.com/snfx-johaver/snfx-online/commit/af62995626ae4a5b0ff1cc03b64527a372bec950))
+* **ai:** harden HA classifier stream state ([b181f7b](https://github.com/snfx-johaver/snfx-online/commit/b181f7bc6767e889a10cb4134838193fa976d447))
+* **ai:** preserve provider configuration statuses ([1e50f11](https://github.com/snfx-johaver/snfx-online/commit/1e50f1188af42295c9a4c7d54223fba53d046d64))
+* **ai:** reject incomplete HA classifier streams ([7199213](https://github.com/snfx-johaver/snfx-online/commit/7199213f02fe4e1375ce2079478660a668165257))
+* **ai:** require exact HA evidence ([1468190](https://github.com/snfx-johaver/snfx-online/commit/146819083e4d0ec2c6ad6fd8de5df023e0945ec9))
+* **ai:** restore authoritative home assistant routing ([fc410a2](https://github.com/snfx-johaver/snfx-online/commit/fc410a2897a8d7e528a6ab095b0567cae445ae77))
+* **ai:** track HA classifier completion ([e29988c](https://github.com/snfx-johaver/snfx-online/commit/e29988cb5fec46264940a9a0d3438a00cdaa427f))
+
 ## [5.33.3](https://github.com/snfx-johaver/snfx-online/compare/v5.33.2...v5.33.3) (2026-10-09)
 
 
