@@ -195,6 +195,7 @@ function converse(turns, searchEveryNth) {
     hideTyping() {},
     appendMessage() {},
     persistDurableMessage() {},
+    activeBrowserTask: null,
     canContinueBrowserTask() { return false; },
     isBrowserFollowUp() { return false; },
     continueBrowserTask() {},
