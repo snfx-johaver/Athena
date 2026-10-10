@@ -59,9 +59,10 @@
         ? ' returned an empty response.'
         : ' ended the response before it completed.') + ' Try again shortly.';
     }
-    if (reason === 'timeout' || reason === 'upstream_error' || reason === 'malformed_stream') {
+    var timedOut = ['timeout', 'model_timeout', 'tool_timeout', 'synthesis_timeout'].indexOf(reason) !== -1;
+    if (timedOut || reason === 'upstream_error' || reason === 'malformed_stream') {
       const service = provider ? providerProse(provider) : 'The selected model service';
-      return 'Sorry, ' + service + (reason === 'timeout'
+      return 'Sorry, ' + service + (timedOut
         ? ' timed out before the response completed.'
         : ' returned a response that could not be completed.') + ' Try again shortly.';
     }

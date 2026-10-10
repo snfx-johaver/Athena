@@ -2697,6 +2697,7 @@ export class VoiceController {
       const parser = streamApi.createChatStreamParser({
         provider: explicitProvider || (route && route.provider) || '',
         onMetadata: (metadata) => {
+          if (metadata && typeof metadata.aiLabel === 'string') activityLabel = metadata.aiLabel;
           if (typeof window !== 'undefined' && window.SNFXApplyRequestPathSignal) {
             window.SNFXApplyRequestPathSignal(metadata);
           }

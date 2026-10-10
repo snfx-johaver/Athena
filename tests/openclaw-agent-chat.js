@@ -2,8 +2,14 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
+const express = require('express');
+const compression = require('compression');
+const { bindClientAbandonment } = require('../lib/clientAbandonment');
+const { createChatStreamParser } = require('../public/js/frost/chatStream');
+const { chatFailureMessage } = require('../public/js/chat-failure');
 
 const {
   createDeviceStore,
@@ -208,6 +214,107 @@ function fakePackages(scenario = {}) {
   }
 
   return { GatewayClient, GatewayClientRequestError, PROTOCOL_VERSION: 4 };
+}
+
+async function httpTurnFixture(options = {}) {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const marker = "} else if (provider === 'openclaw') {";
+  const start = source.indexOf(marker);
+  const end = source.indexOf('} else {\n      // Local: Ollama', start);
+  assert(start !== -1 && end > start, 'must execute the actual OpenClaw HTTP branch');
+  const body = source.slice(start + marker.length, end);
+  const timers = new Set();
+  const calls = [];
+  let cancelled = false;
+  let unbound = false;
+  let settled;
+  const finished = new Promise(resolve => { settled = resolve; });
+  const dependencies = {
+    routeSentinelLinkedinDraftSafely: async () => null,
+    latestUserText: 'what ios the time',
+    setExecutionVisibilityHeaders: () => {},
+    sentinelLinkedinResponseMetadata: () => null,
+    mcpContentChunk: () => { throw new Error('Unexpected board route'); },
+    chatRequestStartedAt: Date.now(),
+    bindClientAbandonment(req, res, controller) {
+      const unbind = bindClientAbandonment(req, res, controller);
+      return () => { unbound = true; unbind(); };
+    },
+    getGatewayEnv: () => ({}),
+    modelMessages: [{ role: 'user', content: 'what ios the time' }],
+    pkg: { version: 'fixture' },
+    setInterval(fn, ms) {
+      assert.strictEqual(ms, 4000);
+      const timer = setInterval(fn, 25);
+      timers.add(timer);
+      if (options.silentControl) clearInterval(timer);
+      return timer;
+    },
+    clearInterval(timer) { clearInterval(timer); timers.delete(timer); },
+    console: { error: () => {} },
+    runOpenclawAgentTurn(turn) {
+      calls.push(turn);
+      return new Promise((resolve, reject) => {
+        const complete = () => {
+          turn.signal.removeEventListener('abort', abort);
+          if (options.throwError) reject(new Error('fixture upstream error'));
+          else resolve(options.result || {
+            ok: true, text: 'measured reply', agentName: 'Frost', agentId: 'main',
+            timings: { connectMs: 2, historyMs: 3, dispatchMs: 4, agentRunMs: 450, resultReadMs: 5 },
+          });
+        };
+        const timer = setTimeout(complete, 450);
+        function abort() {
+          cancelled = true;
+          clearTimeout(timer);
+          resolve({ ok: false, reason: 'client_gone' });
+        }
+        turn.signal.addEventListener('abort', abort, { once: true });
+      });
+    },
+  };
+  const handler = new Function(...Object.keys(dependencies),
+    `return async function(req, res) { ${body} };`)(...Object.values(dependencies));
+  const app = express();
+  app.use(compression());
+  app.post('/', (req, res) => {
+    req.sessionID = options.sessionId || 'new-conversation-cookie';
+    handler(req, res).then(settled, settled);
+  });
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let output = '';
+  let headers;
+  let status;
+  let transportError;
+  try {
+    await new Promise(resolve => {
+      const request = http.request({
+        host: '127.0.0.1', port: server.address().port, method: 'POST',
+        headers: { 'Accept-Encoding': 'gzip' },
+      }, response => {
+        headers = response.headers;
+        status = response.statusCode;
+        response.on('data', chunk => {
+          output += chunk.toString();
+          if (options.disconnect) request.destroy(new Error('fixture client left'));
+        });
+        response.on('end', resolve);
+      });
+      // Accelerated proxy clock: the turn lasts three idle windows.
+      request.setTimeout(150, () => request.destroy(new Error('fixture proxy idle timeout')));
+      request.on('error', error => { transportError = error; resolve(); });
+      request.end();
+    });
+    const failure = await finished;
+    if (failure instanceof Error) throw failure;
+    assert.strictEqual(unbound, true);
+    assert.strictEqual(timers.size, 0, 'heartbeat timer must be cleaned on every outcome');
+    return { output, headers, status, transportError, calls, cancelled };
+  } finally {
+    for (const timer of timers) clearInterval(timer);
+    await new Promise(resolve => server.close(resolve));
+  }
 }
 
 (async () => {
@@ -1175,6 +1282,82 @@ function fakePackages(scenario = {}) {
     assert.match(appJs, /response\.headers\.get\('X-SNFX-Request-Timings'\)/);
     assert.match(appJs, /appendExecutionVisibility\(msgDiv, executionVisibility\)/);
     assert.match(appJs, /privacyLabel:\s*executionVisibility && executionVisibility\.privacyLabel/);
+  });
+
+  await check('silent-response control reproduces idle-proxy failure and cancels the run', async () => {
+    const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
+    const clock = buildClockContext('Europe/Amsterdam');
+    assert(currentTimeAnswer([{ role: 'user', content: 'what is the time' }], clock));
+    assert.strictEqual(currentTimeAnswer([{ role: 'user', content: 'what ios the time' }], clock), null);
+    const outcome = await httpTurnFixture({ silentControl: true });
+    assert.match(outcome.transportError.message, /proxy idle timeout/);
+    assert.strictEqual(outcome.cancelled, true);
+    assert.doesNotMatch(outcome.output, /measured reply|\[DONE\]/);
+  });
+
+  for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {
+    await check(`${sessionId} survives idle windows without changing Gateway session or input`, async () => {
+      const outcome = await httpTurnFixture({ sessionId });
+      assert.strictEqual(outcome.transportError, undefined);
+      assert.strictEqual(outcome.status, 200);
+      assert.strictEqual(outcome.headers['content-encoding'], undefined);
+      assert.match(outcome.headers['cache-control'], /no-transform/);
+      assert.strictEqual(outcome.headers['x-accel-buffering'], 'no');
+      assert((outcome.output.match(/: keepalive/g) || []).length >= 3);
+      assert.strictEqual(outcome.calls.length, 1);
+      assert.strictEqual(outcome.calls[0].sessionId, sessionId);
+      assert.deepStrictEqual(outcome.calls[0].messages, [{ role: 'user', content: 'what ios the time' }]);
+      let text = '';
+      const metadata = [];
+      const parser = createChatStreamParser({
+        onDelta: delta => { text += delta; }, onMetadata: value => metadata.push(value),
+      });
+      parser.push(outcome.output);
+      parser.finish();
+      assert.strictEqual(text, 'measured reply');
+      assert.strictEqual(outcome.cancelled, false);
+      assert.deepStrictEqual(metadata[0].requestPath.timings.gateway, 14);
+      assert.strictEqual(metadata[1].aiLabel, 'OpenClaw / Frost');
+      assert.match(appJs, /updateRequestPath\('responding', \{ timings: timings \}\)/);
+      assert.match(appJs, /activityLabel = metadata\.aiLabel/);
+      const voice = fs.readFileSync(path.join(__dirname, '..', 'public/js/frost/VoiceController.js'), 'utf8');
+      assert.match(voice, /activityLabel = metadata\.aiLabel/);
+    });
+  }
+
+  for (const reason of ['model_timeout', 'tool_timeout', 'synthesis_timeout', 'device_pairing_required']) {
+    await check(`${reason} remains a failed stream after heartbeats, never a successful 200 answer`, async () => {
+      const outcome = await httpTurnFixture({ result: {
+        ok: false, reason, pairingRequestId: reason === 'device_pairing_required' ? 'fixture-pair' : undefined,
+      } });
+      const parser = createChatStreamParser({ onDelta: () => assert.fail('failure must not emit model text') });
+      assert.throws(() => parser.push(outcome.output), error => {
+        assert.strictEqual(error.reason, reason);
+        assert.strictEqual(error.provider, 'openclaw');
+        assert.strictEqual(error.status, 424);
+        if (reason.endsWith('_timeout')) {
+          assert.match(chatFailureMessage(error.status, error.reason, error.provider), /OpenClaw timed out/);
+        }
+        return true;
+      });
+      assert.match(outcome.output, /data: \[DONE\]/);
+      if (reason === 'device_pairing_required') assert.match(outcome.output, /fixture-pair/);
+    });
+  }
+
+  await check('unexpected Gateway rejection is an explicit failed stream with no raw error leak', async () => {
+    const outcome = await httpTurnFixture({ throwError: true });
+    assert.match(outcome.output, /"reason":"upstream_error"/);
+    assert.doesNotMatch(outcome.output, /fixture upstream error/);
+    const parser = createChatStreamParser({ onDelta: () => assert.fail('unexpected reply') });
+    assert.throws(() => parser.push(outcome.output), error => error.reason === 'upstream_error');
+  });
+
+  await check('leaving a heartbeating chat still cancels the Gateway run and cleans up', async () => {
+    const outcome = await httpTurnFixture({ disconnect: true });
+    assert.strictEqual(outcome.cancelled, true);
+    assert.match(outcome.transportError.message, /client left/);
+    assert.doesNotMatch(outcome.output, /\[DONE\]|measured reply/);
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

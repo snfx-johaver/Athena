@@ -167,6 +167,15 @@ A 200 alone is still not trusted: the body must have the OpenAI list shape
 | `tests/openclaw-agent-chat.js` | paired-agent, terminal-result, and activity-label regression suite |
 | `docs/openclaw-searxng-plugin.md` | official SearXNG provider install/config contract and runtime verification |
 
+Direct OpenClaw chat opens an unbuffered SSE response before dispatch and sends
+comment heartbeats every four seconds while awaiting the bounded Gateway turn.
+These comments are transport liveness, not model output or completion. Once
+headers are committed, failures are explicit SSE error events with the original
+reason/provider and a `status: 424` diagnostic; clients must consume the stream
+rather than treating HTTP 200 as a successful answer. Result timings and the
+selected agent label arrive as SSE metadata instead of late response headers.
+Disconnects still cancel the Gateway run, and heartbeats do not extend its budget.
+
 Agent Fabric runs persist completed OpenClaw text as result artifacts. When
 `OPENCLAW_AGENT_APPROVAL_EVENTS=true`, the task connection also requests
 `operator.approvals`, accepts only documented approval events tied to its
