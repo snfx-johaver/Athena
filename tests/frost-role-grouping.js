@@ -89,6 +89,7 @@ const poll = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 const exportedFunctions = [
   'frostTabOf', 'frostBoardsFor', 'frostRoleTabs', 'frostBoardsForRole',
   'frostResolveTab', 'frostRenderIndex', 'frostRenderOverview',
+  'frostBadge',
 ];
 // eslint-disable-next-line no-new-func
 const F = new Function('document', 'window',
@@ -248,6 +249,52 @@ check('Envoy is one identity with two trust-domain sections', () => {
   assert.match(html, /One agent, two trust domains/);
   assert.match(html, /envoy scout report/);
   assert.match(html, /envoy openclaw report/);
+});
+
+check('publication access is distinct from the runtime domain for every agent', () => {
+  const assertAccess = (html, label) => {
+    assert.match(html, new RegExp(`>Access: ${label}</span>`));
+    assert.match(html, /title="[^"]*independent of the Work or Private domain/);
+    assert.doesNotMatch(html, /fcc-badge[^>]*>(Private|Public)<\/span>/);
+  };
+  for (const visibility of ['private', 'public', undefined]) {
+    const work = { ...board('envoy', 'scout', 'access'), visibility };
+    const personal = { ...board('envoy', 'openclaw', 'access'), visibility };
+    const html = F.frostRenderIndex('envoy', { ...data, boards: [work, personal] });
+    const sections = [...html.matchAll(/<section class="fcc-role-section"[\s\S]*?<\/section>/g)]
+      .map(match => match[0]);
+    assert.strictEqual(sections.length, 2);
+    assert.match(sections[0], /WORK \(Scout\)[\s\S]*envoy scout report/);
+    assert.match(sections[1], /PRIVATE \(OpenClaw\)[\s\S]*envoy openclaw report/);
+    sections.forEach(section => assertAccess(section, visibility === 'public' ? 'Public' : 'Restricted'));
+    assertAccess(F.frostBadge(work), visibility === 'public' ? 'Public' : 'Restricted');
+  }
+  assert.throws(() => assertAccess(
+    '<span class="fcc-badge fcc-badge--private">Private</span>', 'Restricted',
+  ), assert.AssertionError);
+  const overview = F.frostRenderOverview({
+    ...data, boards: [board('envoy', 'scout', 'restricted'), {
+      ...board('envoy', 'openclaw', 'public'), visibility: 'public',
+    }],
+  });
+  assert.match(overview, />1<\/span><span class="fcc-stat-label">Restricted access<\/span>/);
+});
+
+check('shared board grids fill their available domain or single-runtime column', () => {
+  const assertFullWidth = source => {
+    for (const selector of ['.fcc-cards', '.fcc-role-section .fcc-cards']) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rule = source.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]+)\\}`));
+      assert.ok(rule, `${selector} exists`);
+      assert.match(rule[1], /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
+    }
+    assert.match(source, /\.fcc-card\s*\{[^}]*min-width:\s*0\s*;[^}]*overflow-wrap:\s*anywhere\s*;/);
+  };
+  assertFullWidth(styleCss);
+  const mutant = styleCss.replaceAll('grid-template-columns: minmax(0, 1fr);',
+    'grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));');
+  assert.notStrictEqual(mutant, styleCss);
+  assert.throws(() => assertFullWidth(mutant), assert.AssertionError);
 });
 
 check('single-runtime agents do not grow an invented empty section', () => {

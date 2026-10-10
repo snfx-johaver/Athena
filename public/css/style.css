@@ -6815,7 +6815,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-role-section[hidden] { display: none; }
 .fcc-role-section .fcc-cards {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
 }
 .fcc-role-head {
   display: flex;
@@ -6872,12 +6872,14 @@ a.fcc-exec-metric:focus-visible {
 
 .fcc-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .fcc-card {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: 6px;
   text-align: left;

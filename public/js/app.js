@@ -913,8 +913,8 @@
 
   function frostBadge(board) {
     return board.visibility === 'public'
-      ? '<span class="fcc-badge fcc-badge--public">Public</span>'
-      : '<span class="fcc-badge fcc-badge--private">Private</span>';
+      ? '<span class="fcc-badge fcc-badge--public" title="Public publication access; independent of the Work or Private domain.">Access: Public</span>'
+      : '<span class="fcc-badge fcc-badge--private" title="Restricted publication access; independent of the Work or Private domain.">Access: Restricted</span>';
   }
 
   // The synopsis is the point of the index: a card should answer "what do I need
@@ -1891,7 +1891,7 @@
             '</span><span class="fcc-stat-label">Attention</span></div>'
           : '<div class="fcc-stat"><span class="fcc-stat-num">' +
             boards.filter(b => b.visibility === 'private').length +
-            '</span><span class="fcc-stat-label">Private</span></div>') +
+            '</span><span class="fcc-stat-label">Restricted access</span></div>') +
         '<div class="fcc-stat"><span class="fcc-stat-num">' +
           escapeHtml(latest.length ? frostTimeAgo(latest[0].published_at || latest[0].updated_at) : '—') +
           '</span><span class="fcc-stat-label">Last push</span></div>' +
