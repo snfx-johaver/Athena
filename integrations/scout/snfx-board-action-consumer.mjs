@@ -1,3 +1,10 @@
+import { createRequire } from "node:module";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+const require = createRequire(import.meta.url);
+const { hubPreparationInput } = require("../../lib/frostHubTeam");
 const FINAL_STATUSES = new Set(["completed", "failed", "blocked", "needs_approval"]);
 
 function safeWorkerId(value) {
@@ -68,10 +75,46 @@ export function createScoutBoardActionConsumer({
   workerId = "scout:snfx-board-actions",
   timeoutMs = 10000,
   developLinkedinDraft,
+  prepareHubAction,
+  synchronizeHubFeedback,
+  receiptDirectory,
 }) {
   const base = String(endpoint || "").replace(/\/+$/, "");
   const credential = String(token || "").trim();
   const worker = safeWorkerId(workerId);
+  let busy = false;
+
+  function receiptPath(action) {
+    const key = createHash("sha256").update(`${base}:${worker}:${action.id}`).digest("hex");
+    return path.join(receiptDirectory, `${key}.json`);
+  }
+
+  async function hubResult(action, execute) {
+    if (typeof receiptDirectory !== "string" || !path.isAbsolute(receiptDirectory)) return {
+      status: "blocked", operation: action.action_payload?.target?.operation || `board.${action.action_type}`,
+      summary: "Scout HUB durable receipt storage is unavailable.", errors: ["hub_receipt_storage_unavailable"],
+    };
+    let cached;
+    try {
+      cached = JSON.parse(await readFile(receiptPath(action), "utf8"));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (cached) {
+      if (cached.actionId !== action.id || cached.fingerprint !== action.action_payload?.fingerprint
+          || !FINAL_STATUSES.has(cached.result?.status)) throw new Error("Scout HUB receipt identity mismatch");
+      return cached.result;
+    }
+    const result = await execute();
+    await mkdir(receiptDirectory, { recursive: true, mode: 0o700 });
+    const destination = receiptPath(action);
+    const temporary = `${destination}.${process.pid}.tmp`;
+    await writeFile(temporary, JSON.stringify({
+      actionId: action.id, fingerprint: action.action_payload?.fingerprint, result,
+    }), { mode: 0o600 });
+    await rename(temporary, destination);
+    return result;
+  }
 
   async function acknowledge(action, result) {
     const receipt = {
@@ -101,8 +144,8 @@ export function createScoutBoardActionConsumer({
     return ack.body;
   }
 
-  async function tick() {
-    if (!base || credential.length < 32 || !worker || typeof developLinkedinDraft !== "function") {
+  async function consume() {
+    if (!base || credential.length < 32 || !worker) {
       throw new Error("Scout board action consumer is not configured");
     }
     const claim = await postJson(`${base}/claim`, credential, {
@@ -112,6 +155,67 @@ export function createScoutBoardActionConsumer({
     if (claim.response.status === 204) return null;
     if (!claim.response.ok) throw new Error(`SNFX action claim returned HTTP ${claim.response.status}`);
     const action = claim.body?.action;
+    if (!action || typeof action.id !== "string") throw new Error("Scout received a malformed action claim");
+    if (action.agent_key === "hub") {
+      const result = await hubResult(action, async () => {
+        if (["done", "dismiss", "snooze", "reopen"].includes(action.action_type)) {
+          if (action.authorization_mode !== "feedback" || typeof synchronizeHubFeedback !== "function") {
+            return { status: "blocked", operation: `board.${action.action_type}`,
+              summary: "Scout HUB feedback synchronization is unavailable.",
+              errors: ["hub_feedback_adapter_unavailable"] };
+          }
+          const result = await synchronizeHubFeedback({
+            actionId: action.id, idempotencyKey: action.id, boardSlug: action.board_slug,
+            itemId: action.item_id, actionType: action.action_type,
+            feedback: action.action_payload?.feedback || {},
+          });
+          if (result && ["blocked", "failed", "needs_approval"].includes(result.status)) {
+            return { ...result, operation: `board.${action.action_type}` };
+          }
+          if (result?.status !== "completed" || !Array.isArray(result.evidence) || !result.evidence.length) {
+            return { status: "failed", operation: `board.${action.action_type}`,
+              summary: "Scout did not confirm durable HUB feedback synchronization.",
+              errors: ["hub_feedback_receipt_required"] };
+          }
+          return { ...result, operation: `board.${action.action_type}`,
+            summary: action.action_type === "dismiss"
+              ? "Scout recorded dismissal; no work completion was claimed." : result.summary,
+            evidence: [...result.evidence, { feedback: action.action_payload?.feedback || {} }] };
+        }
+        const input = hubPreparationInput({
+          capability: action.capability, target: action.action_payload?.target,
+          payload: action.action_payload?.payload,
+        });
+        const prompt = String(action.action_payload?.user_comment || "").trim();
+        if (!input || action.action_type !== "send" || action.authorization_mode !== "prepare"
+            || !prompt || prompt.length > 2000 || typeof prepareHubAction !== "function") {
+          return { status: "blocked", operation: input?.operation || "hub.preparation",
+            summary: "No authorized Scout HUB preparation adapter or valid bounded request is available.",
+            errors: ["hub_preparation_unavailable"] };
+        }
+        let prepared;
+        try {
+          prepared = await prepareHubAction({
+            ...input, prompt, actionId: action.id, idempotencyKey: action.id,
+            boardSlug: action.board_slug, itemId: action.item_id,
+            authorizationMode: "prepare", externalExecution: false,
+          });
+        } catch (error) {
+          return { status: "failed", operation: input.operation, summary: error.message };
+        }
+        if (!prepared || !FINAL_STATUSES.has(prepared.status)
+            || prepared.status === "completed" && (!String(prepared.finalPreview || "").trim()
+              || String(prepared.finalPreview).length > 3000
+              || !Array.isArray(prepared.evidence) || !prepared.evidence.some(evidence =>
+                input.sourceRefs.some(ref => evidence?.source_key === ref.source_key)))) {
+          return { status: "failed", operation: input.operation,
+            summary: "Scout HUB preparation omitted its bounded preview or source evidence.",
+            errors: ["hub_preparation_receipt_required"] };
+        }
+        return { ...prepared, operation: input.operation };
+      });
+      return acknowledge(action, result);
+    }
     if (action && ["done", "dismiss", "snooze", "reopen"].includes(action.action_type)) {
       return acknowledge(action, {
         status: "completed",
@@ -124,7 +228,7 @@ export function createScoutBoardActionConsumer({
       });
     }
     const input = linkedinDraftInput(action);
-    if (!input) {
+    if (!input || typeof developLinkedinDraft !== "function") {
       return acknowledge(action, {
         status: "blocked",
         summary: "Scout received an action without the strict LinkedIn draft schema.",
@@ -157,6 +261,12 @@ export function createScoutBoardActionConsumer({
       };
     }
     return acknowledge(action, result);
+  }
+
+  async function tick() {
+    if (busy) throw new Error("Scout board action consumer tick is already running");
+    busy = true;
+    try { return await consume(); } finally { busy = false; }
   }
 
   return { tick };

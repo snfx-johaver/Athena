@@ -97,6 +97,78 @@ Legacy Markdown-only boards remain accepted. Their Executive tab derives only
 conservative numeric or actionable signals and never treats process narration
 as an executive update.
 
+## HUB Action & Team
+
+Only the private `hub` / `hub-one-on-one-prep` board accepts `metadata.hub_team`.
+Its Actions view is labelled **Action & Team** and contains Actions plus one
+tab per employee ID. The Actions tab consolidates all private HUB board action
+items without conflating matching item IDs from different boards. Each row
+retains its source board, owner and optional `employee_id`.
+
+Publish `hub_team` with `schema_version: 1`, ISO `as_of` and `stale_after`
+timestamps, and `members` (at most 50). Every member requires the real stable
+`id`, `name`, `role` (`employee` or `vendor`), `availability` and `sources`.
+Do not generate employee identities from Markdown headings or display names.
+
+An `available` member requires:
+
+- `status_sentences`: exactly five objects, each containing one complete
+  written sentence in `text` and its `source_ids`.
+- `recent_summary`: a short combined recent-call / safe one-on-one summary
+  object with `text` and `source_ids`. Explicitly state missing calls, old
+  transcripts and unverified refreshes; never imply full coverage.
+- `prep`: an object with exactly the eight keys `Headline`, `Wins`,
+  `Priorities`, `Open loops`, `Coaching angle`, `Safe business/training context`,
+  `Business-audit prompts`, and `Questions to ask`. Each value contains
+  employee-specific `text` and `source_ids`.
+- `sources`: manager-safe source objects with stable `id`, the matching
+  `employee_id`, `type` (`one_on_one`, `call`, or `safe_summary`), exact
+  `source_key`, descriptive `label`, a real navigable `url`, ISO `observed_at`
+  (not later than the report), and `manager_safe: true`. At least one must be
+  an actual one-on-one source. Every cited ID must exist for that employee.
+
+The producer, not the URL sanitizer, is responsible for verifying actual
+source identity, access, provenance and link destination. Do not use personal
+Connect content, infer wins from plans, or copy historical training/account
+anchors into current obligations. Missing/unverified data must publish
+`availability: "unavailable"` and a nonempty `unavailable_reason`, with no
+status sentences, recent summary or prep claims. The UI supplies five explicit
+unavailable-status sentences and eight unavailable prep rows; it does not
+invent employee facts. Legacy `report_people` remains a navigation-only
+fallback with an explicit missing-evidence state.
+
+Eligible Scout delegation is limited to `draft.create` with target
+`{ "type": "hub-preparation", "operation": "team.followup.prepare" }`
+(also `one_on_one.prepare` or `engagement.closeout`). Payloads require a real
+`employee_id` and `source_refs`, each containing only matching `employee_id`,
+`source_key`, navigable `url`, `observed_at`, and `manager_safe: true`.
+Refs must match that employee's current non-stale `hub_team` record. Put the
+initial editable prompt in `suggested_action`; the browser freezes edits as
+`user_comment`. This is prepare-only: no messaging, scheduling, publication,
+personnel decision or external execution authority is granted.
+
+Do not enable `FROST_SCOUT_HUB_ACTIONS_ENABLED=true` until the existing
+authorized Scout host installs the tracked consumer with both
+`prepareHubAction` and `synchronizeHubFeedback`, plus durable
+`receiptDirectory`. Preparation must return a bounded `finalPreview` and
+evidence identifying a requested safe `source_key`; the host must reread and
+validate that source, not treat the prompt as a tool grant. Feedback must
+durably synchronize the stable board/item/action identity with Scout and
+return attributed evidence. Both callbacks must deduplicate by the supplied
+`idempotencyKey` (the action ID), including a crash between the host mutation
+and local receipt persistence. Saved terminal receipts replay after a lost
+SNFX acknowledgement rather than executing again.
+
+Complete and Dismiss remain distinct feedback operations. Both remove a row
+only after successful Scout synchronization and durable SNFX acknowledgement.
+Dismiss stores `disposition: "dismissed"` and `work_performed: false`;
+Complete records the owner's completion assertion. A successful preparation
+does **not** mark the underlying obligation complete. Pending, blocked and
+failed requests retain their visible status; network retries reuse the same
+request identity and edited prompt. Unsupported capabilities and an absent
+host adapter must be explicitly unavailable, never silently queued as a
+working execution path.
+
 ## Direct SENTINEL LinkedIn prompt route
 
 The browser Agent surface supports one deterministic cross-agent route: an
