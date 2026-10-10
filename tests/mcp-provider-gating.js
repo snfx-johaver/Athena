@@ -87,7 +87,7 @@ ok(/async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCa
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/const homeAssistantClassification = latestUserText\.trim\(\)[^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
+ok(/const homeAssistantClassification = latestUserText\.trim\(\)[^]*?await classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
   'every chat turn is server-classified and only HA decisions execute through OpenClaw HEARTH');
 ok(!/allowHomeAssistant/.test(chatRoute)
