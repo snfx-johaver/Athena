@@ -813,7 +813,7 @@ check('server routes HA before board and site context are loaded', () => {
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
   assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
-  assert.match(server, /let homeAssistantClassification = null;[^]*?if \(latestUserText\.trim\(\)\)/);
+  assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)[^]*?classifyHomeAssistantTurn\(/);
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(
     server,
@@ -821,7 +821,7 @@ check('server routes HA before board and site context are loaded', () => {
   );
   assert.match(server, /if \(payload === '\[DONE\]'\) \{[^]*?if \(sawDone\) malformed = true;[^]*?if \(sawDone\) \{[^]*?malformed = true/);
   assert.match(server, /AbortSignal\.any\(\[\s*abort\.signal,\s*AbortSignal\.timeout\(timeoutMs\)/);
-  assert.match(server, /bindClientAbandonment\(req, res, classifierAbort\)[^]*?AbortSignal\.timeout\(resolveMcpTimeoutMs\(providerIntegrations\)\)/);
+  assert.match(server, /AbortSignal\.any\(\[\s*chatRequestSignal,\s*AbortSignal\.timeout\(resolveMcpTimeoutMs\(providerIntegrations\)\)/);
   assert.match(server, /if \(homeAssistantDecision\)[^]*?status\(503\)[^]*?Authoritative Home Assistant control is unavailable[^]*?status\(503\)[^]*?Authoritative Home Assistant execution failed[^]*?status\(503\)[^]*?Home Assistant result could not be verified/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
