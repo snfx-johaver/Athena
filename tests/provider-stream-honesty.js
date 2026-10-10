@@ -547,7 +547,15 @@ async function check(name, fn) {
     assert.strictEqual((route.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length, 4);
     assert.strictEqual((route.match(/const providerSignal = AbortSignal\.any\(/g) || []).length, 3);
     assert.strictEqual((route.match(/signal: providerSignal/g) || []).length, 6);
-    assert.match(server, /const DIRECT_CHAT_TIMEOUT_MS = 150_000;/);
+    assert.match(server, /const DIRECT_CHAT_TIMEOUT_MS = 140_000;/);
+    const voiceController = fs.readFileSync(
+      path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'),
+      'utf8',
+    );
+    const voiceTimeout = Number(
+      voiceController.match(/const CHAT_TIMEOUT_MS = ([\d_]+);/)[1].replace(/_/g, ''),
+    );
+    assert.ok(voiceTimeout > 140_000, 'client deadline must leave room for server timeout framing');
     assert.match(route, /const hermesSignal = AbortSignal\.any\([^]*?signal: hermesSignal,[^]*?signal: hermesSignal,/);
     assert.match(route, /if \(isTimeoutError\(e\)\)[^]*?status\(504\)[^]*?reason: 'timeout'/);
   });

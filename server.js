@@ -5718,7 +5718,9 @@ function startStreamingAiResponse(res) {
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 }
 
-const DIRECT_CHAT_TIMEOUT_MS = 150_000;
+// Voice clients stop waiting after 150 seconds. Keep the server deadline
+// earlier so it can return the structured timeout reason before they abort.
+const DIRECT_CHAT_TIMEOUT_MS = 140_000;
 
 function createDirectChatAbort(res) {
   const controller = new AbortController();
