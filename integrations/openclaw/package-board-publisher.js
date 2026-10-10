@@ -1,0 +1,81 @@
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const PLUGIN_FILES = [
+  'package.json',
+  'openclaw.plugin.json',
+  'index.mjs',
+  'action-consumer.mjs',
+  'payload.mjs',
+  'knowledge-sync.mjs',
+  'knowledge-manifest.json',
+  'agent-execution-contracts.json',
+  'BOARD-CONTRACT.md',
+];
+
+function replaceOnce(source, before, after) {
+  if (source.split(before).length !== 2) {
+    throw new Error(`Packaging dependency anchor must occur exactly once: ${before}`);
+  }
+  return source.replace(before, after);
+}
+
+function packageBoardPublisher(destination) {
+  if (typeof destination !== 'string' || !destination.trim()) {
+    throw new Error('A new output directory is required');
+  }
+  const output = path.resolve(destination);
+  if (fs.existsSync(output)) throw new Error('Output directory already exists; refusing to overwrite it');
+  const plugin = path.join(__dirname, 'snfx-board-publisher');
+  const files = new Map(PLUGIN_FILES.map(name => [
+    name, fs.readFileSync(path.join(plugin, name)),
+  ]));
+  files.set('index.mjs', Buffer.from(replaceOnce(
+    files.get('index.mjs').toString('utf8'),
+    'require("../safe-mcp-catalogue.js")',
+    'require("./safe-mcp-catalogue.cjs")',
+  )));
+  files.set('action-consumer.mjs', Buffer.from(replaceOnce(
+    files.get('action-consumer.mjs').toString('utf8'),
+    'require("../../../lib/hearthMessagingContract")',
+    'require("./hearth-messaging-contract.cjs")',
+  )));
+  files.set('safe-mcp-catalogue.cjs', Buffer.from(replaceOnce(
+    fs.readFileSync(path.join(__dirname, 'safe-mcp-catalogue.js'), 'utf8'),
+    "path.join(__dirname, '..', '..', 'config', 'openclaw-mcp-catalogue.policy.json')",
+    "path.join(__dirname, 'openclaw-mcp-catalogue.policy.json')",
+  )));
+  files.set('hearth-messaging-contract.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'hearthMessagingContract.js'),
+  ));
+  files.set('openclaw-mcp-catalogue.policy.json', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'config', 'openclaw-mcp-catalogue.policy.json'),
+  ));
+
+  fs.mkdirSync(output);
+  const manifest = [];
+  for (const [name, content] of files) {
+    fs.writeFileSync(path.join(output, name), content, { flag: 'wx', mode: 0o644 });
+    manifest.push({
+      path: name,
+      bytes: content.length,
+      sha256: crypto.createHash('sha256').update(content).digest('hex'),
+    });
+  }
+  return { output, files: manifest };
+}
+
+if (require.main === module) {
+  try {
+    if (process.argv.length !== 3) throw new Error('Usage: node package-board-publisher.js NEW_OUTPUT_DIRECTORY');
+    console.log(JSON.stringify(packageBoardPublisher(process.argv[2]), null, 2));
+  } catch (error) {
+    console.error(`OpenClaw board publisher packaging failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { packageBoardPublisher };

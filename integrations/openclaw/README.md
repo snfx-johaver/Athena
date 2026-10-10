@@ -186,6 +186,24 @@ canonical keys. Install the plugin under OpenClaw's persistent extensions
 directory, enable it, explicitly grant its typed hook conversation access, and
 provide these deployment-only values:
 
+Build the standalone extension from the exact released checkout first:
+
+```bash
+node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-release
+```
+
+The output directory must not exist. The command prints a JSON manifest of
+relative file paths, byte lengths, and SHA-256 hashes. Install only that staged
+directory, not the source plugin directory: packaging includes the exact safe
+MCP policy and shared HEARTH contract as plugin-local CommonJS dependencies and
+rebases their import paths without changing their behavior or authority.
+The host supplies the OpenClaw plugin SDK; the application checkout is not a
+runtime dependency. Preserve deployment-owned configuration, tokens, the
+private 0600 receipt spool, and `node:node` ownership during installation.
+`tests/openclaw-board-publisher.js` imports the complete standalone entry and
+consumer with only a host-SDK fixture, proves each missing local dependency
+fails, and checks byte-identical policy and messaging-contract copies.
+
 ```bash
 openclaw config set \
   plugins.entries.snfx-board-publisher.hooks.allowConversationAccess \

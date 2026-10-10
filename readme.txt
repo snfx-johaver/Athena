@@ -1077,6 +1077,7 @@ snfx-online/
       configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
       install-copilot-runtime.sh    Host installer, validation, restart and receipts
       safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
+      package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       contracts/
         FORGE.md              Bounded repository implementation contract

@@ -5,8 +5,87 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { pathToFileURL } = require('url');
+const { spawnSync } = require('child_process');
+const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
 
 async function main() {
+  const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-package-'));
+  try {
+    const extension = path.join(packageRoot, 'snfx-board-publisher');
+    const staged = packageBoardPublisher(extension);
+    assert.strictEqual(staged.files.length, 12);
+    for (const file of staged.files) {
+      const bytes = fs.readFileSync(path.join(extension, file.path));
+      assert.strictEqual(bytes.length, file.bytes);
+      assert.strictEqual(require('crypto').createHash('sha256').update(bytes).digest('hex'), file.sha256);
+    }
+    assert.throws(() => packageBoardPublisher(extension), /refusing to overwrite/);
+    const collector = require(path.join(extension, 'safe-mcp-catalogue.cjs'));
+    assert.strictEqual(collector.DEFAULT_POLICY, path.join(extension, 'openclaw-mcp-catalogue.policy.json'));
+    const policyPath = path.join(__dirname, '..', 'config', 'openclaw-mcp-catalogue.policy.json');
+    assert.deepStrictEqual(
+      fs.readFileSync(path.join(extension, 'openclaw-mcp-catalogue.policy.json')),
+      fs.readFileSync(policyPath),
+    );
+    assert.deepStrictEqual(collector.loadPolicy(), require('../integrations/openclaw/safe-mcp-catalogue').loadPolicy());
+    assert.deepStrictEqual(
+      fs.readFileSync(path.join(extension, 'hearth-messaging-contract.cjs')),
+      fs.readFileSync(path.join(__dirname, '..', 'lib', 'hearthMessagingContract.js')),
+    );
+    const sdk = path.join(packageRoot, 'node_modules', 'openclaw');
+    fs.mkdirSync(sdk, { recursive: true });
+    fs.writeFileSync(path.join(sdk, 'package.json'), JSON.stringify({
+      type: 'module',
+      exports: { './plugin-sdk/plugin-entry': './plugin-entry.mjs' },
+    }));
+    fs.writeFileSync(path.join(sdk, 'plugin-entry.mjs'),
+      'export const definePluginEntry = entry => entry;\n');
+    const entryUrl = pathToFileURL(path.join(extension, 'index.mjs')).href;
+    const consumerUrl = pathToFileURL(path.join(extension, 'action-consumer.mjs')).href;
+    const importProbe = `
+      const assert = require('node:assert/strict');
+      (async () => {
+        const entry = await import(${JSON.stringify(entryUrl)});
+        const consumer = await import(${JSON.stringify(consumerUrl)});
+        assert.equal(entry.default.id, 'snfx-board-publisher');
+        assert.equal(typeof consumer.createActionConsumer, 'function');
+        require(${JSON.stringify(path.join(extension, 'safe-mcp-catalogue.cjs'))}).loadPolicy();
+        console.log('STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok');
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `;
+    const probe = () => spawnSync(process.execPath, ['-e', importProbe], {
+      cwd: packageRoot,
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+    const complete = probe();
+    assert.strictEqual(complete.status, 0, complete.stderr);
+    assert.match(complete.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
+    for (const dependency of [
+      'safe-mcp-catalogue.cjs',
+      'hearth-messaging-contract.cjs',
+      'openclaw-mcp-catalogue.policy.json',
+    ]) {
+      const missing = path.join(extension, dependency);
+      const saved = fs.readFileSync(missing);
+      fs.unlinkSync(missing);
+      try {
+        const incomplete = probe();
+        assert.strictEqual(incomplete.status, 1, `${dependency}: ${incomplete.stderr}`);
+        assert.match(incomplete.stderr, /MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|ENOENT/);
+        assert.ok(incomplete.stderr.includes(dependency), incomplete.stderr);
+        assert.doesNotMatch(incomplete.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
+      } finally {
+        fs.writeFileSync(missing, saved);
+      }
+    }
+    const restored = probe();
+    assert.strictEqual(restored.status, 0, restored.stderr);
+    assert.match(restored.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
+    console.log('OpenClaw standalone package: entry/consumer import, exact policy, three missing-dependency controls, restoration passed (host SDK fixture only).');
+  } finally {
+    fs.rmSync(packageRoot, { recursive: true, force: true });
+  }
   const moduleUrl = pathToFileURL(path.join(
     __dirname,
     '..',
@@ -498,7 +577,7 @@ async function main() {
   assert.match(consumerSource, /await inspectChannels\(\["signal", "whatsapp"\]\)/);
   assert.match(consumerSource, /delivery_outcome_unknown/);
 
-  console.log('OpenClaw board publisher: 53 checks passed');
+  console.log('OpenClaw board publisher: 54 checks passed');
 }
 
 main().catch((error) => {
