@@ -179,18 +179,34 @@ async function main() {
         await assert.rejects(worker.run(['--result=' + resultFile], { ...deps,
           fetchFn: () => assert.fail('No edited terminal request') }), /already-confirmed/);
       });
-      await check('actual worker persists and re-reads dismissed feedback before ACK', async () => {
-        const feedback = makeAction('fixture-feedback', 'dismiss');
-        await worker.run(['--once'], { ...deps, fetchFn: async (url, options) => {
-          if (!url.endsWith('/claim')) {
-            const ledger = JSON.parse(fs.readFileSync(path.join(root, '_meta', 'frost', 'actions', 'feedback', feedback.id + '.json')));
-            assert.equal(ledger.feedback.disposition, 'dismissed');
-            assert.equal(ledger.feedback.work_performed, false);
-          }
-          return fetchFor(feedback)(url, options);
-        } });
-        assert.equal(requests.at(-1).body.receipt.feedback_persisted, true);
-        assert(requests.at(-1).body.receipt.evidence.length);
+      await check('actual worker durably records completion/dismissal and replays lost feedback ACK without changing the ledger', async () => {
+        for (const type of ['done', 'dismiss']) {
+          const feedback = makeAction('fixture-feedback-' + type, type);
+          const ledgerFile = path.join(root, '_meta', 'frost', 'actions', 'feedback', feedback.id + '.json');
+          await assert.rejects(worker.run(['--once'], { ...deps, fetchFn: async (url, options) => {
+            if (!url.endsWith('/claim')) {
+              const ledger = JSON.parse(fs.readFileSync(ledgerFile));
+              assert.equal(ledger.feedback.disposition, type === 'done' ? 'completed' : 'dismissed');
+              assert.equal(ledger.feedback.work_performed, type === 'done');
+            }
+            return fetchFor(feedback, true)(url, options);
+          } }), /HTTP 503/);
+          const originalLedger = fs.readFileSync(ledgerFile, 'utf8');
+          const spool = path.join(root, 'frost-actions', config.worker_id);
+          const pendingFile = path.join(spool, feedback.id + '.ack-pending.json');
+          const pending = fs.readFileSync(pendingFile, 'utf8');
+          assert(!fs.existsSync(path.join(spool, feedback.id + '.ack-confirmed.json')));
+          await worker.run(['--once'], { ...deps,
+            resolveBoard: () => assert.fail('Durably reviewed feedback must replay without re-performing source work'),
+            fetchFn: fetchFor({ ...feedback, lease_expires_at: new Date(Date.now() + 901000).toISOString() }) });
+          assert.equal(fs.readFileSync(ledgerFile, 'utf8'), originalLedger);
+          assert.equal(fs.readFileSync(pendingFile, 'utf8'), pending);
+          assert(fs.existsSync(path.join(spool, feedback.id + '.ack-confirmed.json')));
+          assert.equal(requests.at(-1).body.receipt.feedback_persisted, true);
+          assert(requests.at(-1).body.receipt.evidence.length);
+          assert.equal(actions.actionDisposition({ ...feedback, status: 'completed' }).state,
+            type === 'done' ? 'done' : 'dismissed');
+        }
       });
       await check('actual worker blocks disabled HUB, foreign host, changed checksum and missing result evidence', async () => {
         await assert.rejects(worker.run(['--once'], { ...deps, host: 'other-host',
