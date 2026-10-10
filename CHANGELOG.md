@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.35.0](https://github.com/snfx-johaver/snfx-online/compare/v5.34.2...v5.35.0) (2026-10-10)
+
+
+### Added
+
+* **hub:** show person KPI and training overview ([#292](https://github.com/snfx-johaver/snfx-online/issues/292)) ([7204837](https://github.com/snfx-johaver/snfx-online/commit/72048379f6f8c4a60d16a284ba430f57ce9bf7f9))
+
 ## [5.34.2](https://github.com/snfx-johaver/snfx-online/compare/v5.34.1...v5.34.2) (2026-10-10)
 
 
