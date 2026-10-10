@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.9](https://github.com/snfx-johaver/snfx-online/compare/v5.33.8...v5.33.9) (2026-10-10)
+
+
+### Fixed
+
+* **agent:** bound responsibility summaries ([80f3e9f](https://github.com/snfx-johaver/snfx-online/commit/80f3e9fbd718410820c49bd9caeb62f6d03b6db5))
+* **agent:** deny raw responsibility details ([fd7249b](https://github.com/snfx-johaver/snfx-online/commit/fd7249b85d768ebc61443667de8c552cb0fe2ec3))
+
 ## [5.33.8](https://github.com/snfx-johaver/snfx-online/compare/v5.33.7...v5.33.8) (2026-10-10)
 
 
