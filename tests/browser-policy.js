@@ -34,6 +34,7 @@ async function checkAsync(label, fn) {
       '127.0.0.1', '10.2.3.4', '100.64.0.1', '172.20.0.4', '192.168.1.5',
       '198.18.0.1', '169.254.1.1', '::1', 'fd00::1', '::ffff:127.0.0.1',
       '::ffff:7f00:1', '::ffff:a00:1', '0:0:0:0:0:ffff:c0a8:105',
+      'fec0::1', 'fed0::1', 'feff:ffff::1',
     ]) {
       assert.strictEqual(isPrivateIp(address), true, address);
     }
@@ -95,6 +96,11 @@ async function checkAsync(label, fn) {
   await checkAsync('URL policy accepts a public HTTPS destination with a public DNS control', async () => {
     const url = await assertSafeUrl('https://example.com/path', async () => [{ address: '93.184.216.34' }]);
     assert.strictEqual(url.hostname, 'example.com');
+    const ipv6Url = await assertSafeUrl(
+      'https://example.com/ipv6',
+      async () => [{ address: '2606:4700:4700::1111' }]
+    );
+    assert.strictEqual(ipv6Url.hostname, 'example.com');
   });
 
   check('browser task URL boundary rejects non-web, relative, credential and malformed inputs', () => {
@@ -127,6 +133,9 @@ async function checkAsync(label, fn) {
       'http://host.docker.internal/',
       'http://[::ffff:7f00:1]/',
       'http://[::ffff:a00:1]/',
+      'http://[fec0::1]/',
+      'http://[fed0::1]/',
+      'http://[feff:ffff::1]/',
     ]) {
       assert.strictEqual(validateBrowserTaskInitialUrl(value).ok, false, value);
     }
@@ -135,8 +144,22 @@ async function checkAsync(label, fn) {
   check('browser task URL boundary normalizes valid HTTP(S) controls and preserves absence', () => {
     assert.strictEqual(normalizeBrowserTaskUrl(' HTTP://Example.COM:80/a?b=c#d '), 'http://example.com/a?b=c#d');
     assert.strictEqual(normalizeBrowserTaskUrl('https://example.com'), 'https://example.com/');
+    assert.strictEqual(
+      normalizeBrowserTaskUrl('https://[2606:4700:4700::1111]/'),
+      'https://[2606:4700:4700::1111]/'
+    );
     assert.deepStrictEqual(validateBrowserTaskInitialUrl(undefined), { ok: true, value: '' });
     assert.deepStrictEqual(validateBrowserTaskInitialUrl('  '), { ok: true, value: '' });
+  });
+
+  check('browser task URL boundary rejects supplied non-string values', () => {
+    for (const value of [null, false, 0, [], ['https://example.com'], {}]) {
+      assert.deepStrictEqual(validateBrowserTaskInitialUrl(value), {
+        ok: false,
+        status: 400,
+        body: { ...INVALID_INITIAL_URL },
+      });
+    }
   });
 
   check('financial and account-security actions are blocked', () => {

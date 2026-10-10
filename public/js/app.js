@@ -9300,6 +9300,7 @@
       var browserTaskStatus = null;
       var browserTaskResultReported = false;
       var browserFollowupReceipt = '';
+      var browserFollowupSubmitting = false;
       var browserTaskSnapshotGeneration = 0;
       var browserTaskPoller = window.SNFXAgentTaskRecovery.createPoller({
         poll: pollBrowserTask,
@@ -9502,7 +9503,8 @@
 
       function canContinueBrowserTask() {
         return activeBrowserTask
-          && ['queued', 'running', 'paused', 'awaiting_followup'].indexOf(activeBrowserTask.status) !== -1;
+          && activeBrowserTask.status === 'awaiting_followup'
+          && !browserFollowupSubmitting;
       }
 
       function isBrowserFollowUp(text) {
@@ -10092,6 +10094,7 @@
         if (!canContinueBrowserTask()) return Promise.resolve(null);
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         activeBrowserRequestPathId = requestPath.id;
+        browserFollowupSubmitting = true;
         invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/follow-up', {
           method: 'POST',
@@ -10108,6 +10111,7 @@
             browserTaskResultReported = false;
             browserFollowupReceipt = '';
             renderBrowserTask(body);
+            browserFollowupSubmitting = false;
             ensureBrowserTaskPolling(body);
             var acknowledgement = 'The follow-up is attached to the active browser task. I’ll report its result when the browser finishes.';
             appendMessage('assistant', acknowledgement);
@@ -10115,6 +10119,7 @@
             return body;
           });
         }).catch(function(error) {
+          browserFollowupSubmitting = false;
           updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
           appendMessage('assistant', 'I could not continue the browser task, Sir: '
@@ -10124,8 +10129,21 @@
         });
       }
 
+      function rejectBusyBrowserFollowUp(text, surface) {
+        var requestPath = publishRequestPath('browser-task', text, surface || 'text');
+        var message = 'The active browser task is still working. Wait for its measured result before sending another browser instruction.';
+        updateRequestPath('interrupted', null, requestPath.id);
+        appendMessage('assistant', message);
+        chatHistory.push({ role: 'assistant', content: message, channel: 'browser' });
+        return Promise.resolve(null);
+      }
+
       window._frostTryBrowserTask = function(text) {
-        if (canContinueBrowserTask() && isBrowserFollowUp(text)) return continueBrowserTask(text, 'voice');
+        if (activeBrowserTask && isBrowserFollowUp(text)) {
+          return canContinueBrowserTask()
+            ? continueBrowserTask(text, 'voice')
+            : rejectBusyBrowserFollowUp(text, 'voice');
+        }
         if (!isExplicitBrowserTask(text)) return null;
         return browserWorkerCutoverEnabled
           ? startBrowserTask(text, 'voice')
@@ -10247,9 +10265,10 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (canContinueBrowserTask() && isBrowserFollowUp(text)) {
+        if (activeBrowserTask && isBrowserFollowUp(text)) {
           userHistoryEntry.channel = 'browser';
-          continueBrowserTask(text, 'text');
+          if (canContinueBrowserTask()) continueBrowserTask(text, 'text');
+          else rejectBusyBrowserFollowUp(text, 'text');
         } else if (isExplicitBrowserTask(text)) {
           userHistoryEntry.channel = 'browser';
           if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
