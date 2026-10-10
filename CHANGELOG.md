@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.34.1](https://github.com/snfx-johaver/snfx-online/compare/v5.34.0...v5.34.1) (2026-10-10)
+
+
+### Fixed
+
+* **agent:** preserve attributed terminal results ([#287](https://github.com/snfx-johaver/snfx-online/issues/287)) ([4000c06](https://github.com/snfx-johaver/snfx-online/commit/4000c06a7bfe5b22f093b54621c9ae8783ba475e))
+
 ## [5.34.0](https://github.com/snfx-johaver/snfx-online/compare/v5.33.9...v5.34.0) (2026-10-10)
 
 
