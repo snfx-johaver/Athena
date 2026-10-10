@@ -135,6 +135,47 @@ async function check(label, fn) {
     assert.deepStrictEqual(events, ['takeover', 'takeover']);
   });
 
+  await check('duplicate takeover release is idempotent and preserves the restored lifecycle', async () => {
+    const events = [];
+    const job = {
+      controlVersion: 7,
+      page: {},
+      status: 'awaiting_followup',
+      takeover: false,
+      statusBeforeTakeover: null,
+    };
+    assert.deepStrictEqual(
+      await setBrowserTakeover(job, false, async () => {}, (_job, type) => events.push(type)),
+      { ok: true }
+    );
+    assert.strictEqual(job.status, 'awaiting_followup');
+    assert.strictEqual(job.controlVersion, 7);
+    assert.deepStrictEqual(events, []);
+  });
+
+  await check('manual takeover cannot preserve a stale consequential approval', async () => {
+    const job = {
+      controlVersion: 2,
+      page: {},
+      status: 'awaiting_approval',
+      takeover: false,
+      pendingApproval: { id: 'approval-1' },
+    };
+    assert.deepStrictEqual(
+      await setBrowserTakeover(job, true, async () => {
+        throw new Error('snapshot must not run');
+      }, () => {}),
+      {
+        ok: false,
+        status: 409,
+        error: 'Resolve the pending approval before taking control',
+      }
+    );
+    assert.strictEqual(job.status, 'awaiting_approval');
+    assert.strictEqual(job.takeover, false);
+    assert.strictEqual(job.controlVersion, 2);
+  });
+
   await check('stop during planning cannot publish a stale successful result', async () => {
     let releasePlan;
     const job = {
