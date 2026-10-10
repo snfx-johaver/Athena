@@ -3,6 +3,20 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.8](https://github.com/snfx-johaver/snfx-online/compare/v5.33.7...v5.33.8) (2026-10-10)
+
+
+### Fixed
+
+* **frost:** cover linkedin intent wrappers ([c4c7be7](https://github.com/snfx-johaver/snfx-online/commit/c4c7be78308e9fde3651551e435843ba8225399f))
+* **frost:** distinguish linkedin action intent ([08946be](https://github.com/snfx-johaver/snfx-online/commit/08946be91075cf24102fb8b98ed6ef537e777167))
+* **frost:** expose linkedin authority boundary ([606aa77](https://github.com/snfx-johaver/snfx-online/commit/606aa77f87ac5b40d7b8aee26f500e47cae71e31))
+* **frost:** preserve linkedin boundary metadata ([d1846be](https://github.com/snfx-johaver/snfx-online/commit/d1846bebf0131aa8785cbe870dfbaaf1f654de0d))
+* **frost:** preserve linkedin draft prohibitions ([65f7bb6](https://github.com/snfx-johaver/snfx-online/commit/65f7bb662375300e7c5cbd08656e3099df98d2d9))
+* **frost:** require explicit linkedin draft intent ([4919189](https://github.com/snfx-johaver/snfx-online/commit/4919189ea4d7ec18950bce0276e794f1d7afd590))
+* **frost:** route sentinel linkedin drafts ([854b248](https://github.com/snfx-johaver/snfx-online/commit/854b2483093287419afa933624ddb2c751155364))
+* **frost:** tighten linkedin prompt routing ([803bea1](https://github.com/snfx-johaver/snfx-online/commit/803bea19d9bc34990fd969fe591dc65a4ce64b00))
+
 ## [5.33.7](https://github.com/snfx-johaver/snfx-online/compare/v5.33.6...v5.33.7) (2026-10-10)
 
 
