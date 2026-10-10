@@ -3,6 +3,15 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.33.7](https://github.com/snfx-johaver/snfx-online/compare/v5.33.6...v5.33.7) (2026-10-10)
+
+
+### Fixed
+
+* **frost:** block widget fallback while loading ([db9b9d4](https://github.com/snfx-johaver/snfx-online/commit/db9b9d43d590c7813c69a691097d1039d043b141))
+* **frost:** handle explicit widget commands locally ([b3e9514](https://github.com/snfx-johaver/snfx-online/commit/b3e95146d8e93085dbbb92eee04b932546fe7e9f))
+* **frost:** preserve non-widget voice routing ([fd3da6b](https://github.com/snfx-johaver/snfx-online/commit/fd3da6bda87f4852a632aa9e17a018ace6772b03))
+
 ## [5.33.6](https://github.com/snfx-johaver/snfx-online/compare/v5.33.5...v5.33.6) (2026-10-10)
 
 
