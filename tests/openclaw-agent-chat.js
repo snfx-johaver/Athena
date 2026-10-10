@@ -1285,6 +1285,10 @@ async function httpTurnFixture(options = {}) {
   });
 
   await check('silent-response control reproduces idle-proxy failure and cancels the run', async () => {
+    const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
+    const clock = buildClockContext('Europe/Amsterdam');
+    assert(currentTimeAnswer([{ role: 'user', content: 'what is the time' }], clock));
+    assert.strictEqual(currentTimeAnswer([{ role: 'user', content: 'what ios the time' }], clock), null);
     const outcome = await httpTurnFixture({ silentControl: true });
     assert.match(outcome.transportError.message, /proxy idle timeout/);
     assert.strictEqual(outcome.cancelled, true);

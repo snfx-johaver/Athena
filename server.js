@@ -7661,7 +7661,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      res.write(': openclaw connected\n\n');
+      res.write(': openclaw pending\n\n');
       const keepalive = setInterval(() => {
         if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
       }, 4000);
