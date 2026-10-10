@@ -7654,6 +7654,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // an explicitly aborted request or a response socket that closes before
       // the response finishes.
       const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
+      // Gateway turns can outlast the front proxy's idle deadline. Comments
+      // keep the transport alive without claiming any model output or success.
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      res.write(': openclaw connected\n\n');
+      const keepalive = setInterval(() => {
+        if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
+      }, 4000);
+      keepalive.unref?.();
       let result;
       try {
         result = await runOpenclawAgentTurn({
@@ -7663,9 +7675,14 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           clientVersion: pkg.version,
           signal: openclawAbort.signal,
         });
+      } catch (error) {
+        console.error('[OpenClaw] Gateway chat execution failed:', error && error.message);
+        result = { ok: false, reason: 'upstream_error' };
       } finally {
+        clearInterval(keepalive);
         unbindClientAbandonment();
       }
+      if (result.reason === 'client_gone' || res.writableEnded || res.destroyed) return;
       if (result && result.timings) {
         const gatewayMs = [
           result.timings.connectMs,
@@ -7673,32 +7690,34 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           result.timings.dispatchMs,
           result.timings.resultReadMs,
         ].reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
-        res.setHeader('X-SNFX-Request-Timings', JSON.stringify({
-          routerMs: Math.max(0, openclawStartedAt - chatRequestStartedAt),
-          gatewayMs,
-          agentMs: Number.isFinite(result.timings.agentRunMs) ? result.timings.agentRunMs : null,
-          totalMs: Math.max(0, Date.now() - chatRequestStartedAt),
-        }));
+        res.write(`data: ${JSON.stringify({
+          snfx: {
+            requestPath: {
+              timings: {
+                direct: Math.max(0, openclawStartedAt - chatRequestStartedAt),
+                gateway: gatewayMs,
+                openclaw: Number.isFinite(result.timings.agentRunMs) ? result.timings.agentRunMs : null,
+              },
+            },
+          },
+        })}\n\n`);
       }
-      // The caller is gone. Writing a response to a closed socket would throw,
-      // and there is nobody to tell about it either way.
-      if (result.reason === 'client_gone' || res.writableEnded) return;
       if (!result.ok) {
         const pairing = result.pairingRequestId
           ? { pairingRequestId: result.pairingRequestId }
           : {};
-        return res.status(424).json({
+        res.write(`data: ${JSON.stringify({
           error: 'OpenClaw gateway chat is unavailable',
+          status: 424,
           provider: 'openclaw',
           reason: result.reason,
           ...pairing,
-        });
+        })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        return res.end();
       }
       const label = `OpenClaw / ${result.agentName || result.agentId}`;
-      res.setHeader('X-SNFX-AI-Label', label);
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      res.write(`data: ${JSON.stringify({ snfx: { aiLabel: label } })}\n\n`);
       res.write(`data: ${JSON.stringify({
         choices: [{ delta: { content: result.text }, index: 0, finish_reason: null }],
       })}\n\n`);

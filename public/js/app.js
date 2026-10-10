@@ -9754,6 +9754,10 @@
       window.SNFXUpdateRequestPath = updateRequestPath;
 
       function applyRequestPathSignal(signal) {
+        var timings = signal && signal.requestPath && signal.requestPath.timings;
+        if (timings && typeof timings === 'object') {
+          updateRequestPath('responding', { timings: timings });
+        }
         var ids = signal && signal.requestPath && signal.requestPath.toolNodeIds;
         if (!Array.isArray(ids) || !window.SNFXLastRequestPath) return;
         var path = window.SNFXLastRequestPath.path.slice();
@@ -11797,6 +11801,7 @@
           var streamParser = window.FrostChatStream.createChatStreamParser({
             provider: currentProvider,
             onMetadata: function(metadata) {
+              if (metadata && typeof metadata.aiLabel === 'string') activityLabel = metadata.aiLabel;
               applyRequestPathSignal(metadata);
               if (!lifecycleProjector || !metadata || !metadata.homeAssistant) return;
               var lifecycleRequestId = window.SNFXLastRequestPath && window.SNFXLastRequestPath.id;

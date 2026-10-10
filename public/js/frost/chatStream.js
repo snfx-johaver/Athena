@@ -5,6 +5,7 @@ function streamError(message, details) {
   const error = new Error(message);
   if (details && details.reason) error.reason = details.reason;
   if (details && details.provider) error.provider = details.provider;
+  if (details && Number.isInteger(details.status)) error.status = details.status;
   return error;
 }
 
@@ -45,6 +46,7 @@ function createChatStreamParser(options) {
       throw streamError(message, {
         reason: event.reason || event.error.reason,
         provider: event.provider || event.error.provider,
+        status: event.status || event.error.status,
       });
     }
     if (event && event.snfx && typeof opts.onMetadata === 'function') {
