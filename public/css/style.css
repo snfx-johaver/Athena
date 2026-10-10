@@ -6215,6 +6215,33 @@ body.blog-reader-open .blog-card {
 }
 .fcc-hub-member section { margin-bottom: 18px; }
 .fcc-hub-member h5 { margin-bottom: 8px; }
+.fcc-hub-member .fcc-hub-progress-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.fcc-hub-progress-scroll:focus-visible {
+  outline: 2px solid var(--fcc-accent, var(--accent));
+  outline-offset: 3px;
+}
+.fcc-hub-member .fcc-hub-progress-scroll table {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+}
+.fcc-hub-member .fcc-hub-progress-scroll th,
+.fcc-hub-member .fcc-hub-progress-scroll td {
+  min-width: 145px;
+  max-width: 230px;
+  vertical-align: top;
+  white-space: normal;
+}
+.fcc-hub-member .fcc-hub-progress-scroll p { margin: 0; }
+.fcc-hub-progress-scroll caption {
+  text-align: left;
+  margin-bottom: 8px;
+}
+.fcc-hub-progress-context { margin-top: 10px; }
 .fcc-hub-member .fcc-hub-prep {
   table-layout: fixed;
   width: 100%;
