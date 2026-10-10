@@ -266,7 +266,8 @@ async function main() {
   const itemNode = {
     dataset: { fccActionItem: 'followup-001', fccActionBoard: browserBoard.slug },
     classList: { contains: c => classes.has(c), add: c => classes.add(c), remove: c => classes.delete(c) },
-    querySelector: () => ({ value: 'User edited prompt' }),
+    querySelector: selector => selector === '[data-fcc-action-comment]'
+      ? { value: 'User edited prompt' } : null,
   };
   const button = { dataset: { fccAction: 'send' }, disabled: false, closest: () => itemNode };
   const queue = new Function('frostState', 'window', 'frostCsrfToken', 'frostSetTab',
@@ -290,7 +291,38 @@ async function main() {
     assert.equal(submitted[0].idempotency_key, submitted[1].idempotency_key);
     assert.equal(submitted[1].user_comment, 'User edited prompt');
     assert.equal(browserState.actions[0].status, 'queued');
-    checks++; console.log('  ok  actual browser queue retains failures and retries the edited request with the same identity');
+    const message = { value: 'Frozen first message', dataset: { messageRevision: '1' } };
+    const messageItem = browserBoard.metadata.action_items[0];
+    messageItem.capability = 'message.send';
+    messageItem.target = { type: 'signal', recipient: 'fixture-recipient' };
+    messageItem.payload = { text: message.value };
+    itemNode.querySelector = selector => selector === '[data-fcc-message-body]' ? message : null;
+    button.dataset.fccAction = 'do_now';
+    button.disabled = false;
+    classes.clear();
+    let requestId = 0;
+    const messageQueue = new Function('frostState', 'window', 'frostCsrfToken', 'frostSetTab',
+      'frostScheduleActionRefresh', [
+        extract('frostBoardActionItems'), extract('frostBoardActionRuntime'),
+        extract('frostBoardActionScope'), extract('frostQueueBoardAction'),
+        'return frostQueueBoardAction;',
+      ].join('\n'))(browserState, {
+      confirm: () => true,
+      crypto: { randomUUID: () => `fixture-message-request-${++requestId}` },
+    }, async () => 'fixture-csrf', () => {}, () => {});
+    global.fetch = async (_url, init) => {
+      submitted.push(JSON.parse(init.body));
+      throw new Error('Message request outcome unknown');
+    };
+    await messageQueue(button);
+    await messageQueue(button);
+    assert.equal(submitted[2].idempotency_key, submitted[3].idempotency_key);
+    message.value = 'Frozen edited message';
+    message.dataset.messageRevision = '2';
+    await messageQueue(button);
+    assert.notEqual(submitted[3].idempotency_key, submitted[4].idempotency_key);
+    assert.deepEqual(submitted[4].message_revision, { revision: 2, content: message.value });
+    checks++; console.log('  ok  actual browser queue retries identical requests but separates edited frozen message revisions');
   } finally { global.fetch = originalFetch; }
 
   const { createScoutBoardActionConsumer } = await import(pathToFileURL(path.join(
