@@ -9966,13 +9966,16 @@
               if (!activeBrowserTask || activeBrowserTask.id !== taskId) return false;
               renderBrowserTask(body);
               if (body.status === 'awaiting_followup' && body.result) {
-                var lastEvent = Array.isArray(body.events) && body.events.length
-                  ? body.events[body.events.length - 1]
+                var resultEvent = Array.isArray(body.events)
+                  ? body.events.slice().reverse().find(function(event) {
+                    return event && event.type === 'awaiting-followup';
+                  })
                   : null;
-                var receipt = String(lastEvent && (lastEvent.id || lastEvent.created_at || lastEvent.message)
-                  || body.controlVersion || '') + ':' + String(body.result);
+                var receipt = String(resultEvent && (resultEvent.id || resultEvent.created_at)
+                  || body.result);
                 if (receipt !== browserFollowupReceipt) {
                   browserFollowupReceipt = receipt;
+                  browserTaskResultReported = true;
                   var resultMessage = 'Browser result: ' + body.result
                     + '\n\nYou can give me another browser instruction.';
                   appendMessage('assistant', resultMessage);
@@ -10086,6 +10089,8 @@
               throw error;
             }
             updateRequestPath('responding', null, requestPath.id);
+            browserTaskResultReported = false;
+            browserFollowupReceipt = '';
             renderBrowserTask(body);
             ensureBrowserTaskPolling(body);
             var acknowledgement = 'The follow-up is attached to the active browser task. I’ll report its result when the browser finishes.';

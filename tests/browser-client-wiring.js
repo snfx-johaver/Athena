@@ -628,6 +628,9 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(app, /body\.status === 'awaiting_followup' && body\.result/);
   assert.match(app, /Browser result: /);
   assert.match(app, /receipt !== browserFollowupReceipt/);
+  assert.match(app, /event\.type === 'awaiting-followup'/);
+  assert.match(app, /browserFollowupReceipt = receipt;\s*browserTaskResultReported = true;/);
+  assert.match(app, /updateRequestPath\('responding', null, requestPath\.id\);\s*browserTaskResultReported = false;\s*browserFollowupReceipt = '';/);
   assert.match(app, /ensureBrowserTaskPolling\(body\)/);
   assert.match(app, /activeBrowserTask && activeBrowserTask\.status === 'awaiting_followup'[\s\S]*?'hidden'/);
   assert.doesNotMatch(app, /status === 'awaiting_followup' \|\| \['completed'/);
@@ -635,6 +638,8 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(app, /visibilitychange', browserTaskPoller\.visibilityChanged/);
   assert.doesNotMatch(app, /setInterval\(pollBrowserTask/);
   assert.match(taskFlow, /job\.takeover \|\| job\.pendingApproval/);
+  assert.match(taskFlow, /job\.pendingApproval \|\| job\.status === 'awaiting_approval'/);
+  assert.match(taskFlow, /if \(job\.takeover === takeover\) return \{ ok: true \};/);
 });
 
 check('multi-action consent follow-up stays on the existing browser task and reports only measured completion', () => {

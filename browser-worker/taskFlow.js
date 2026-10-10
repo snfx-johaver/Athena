@@ -24,8 +24,12 @@ async function setBrowserTakeover(job, active, snapshot, addEvent) {
     return { ok: false, status: 409, error: 'Browser is not active' };
   }
   const takeover = active !== false;
-  if (job.takeover !== takeover) job.controlVersion += 1;
-  if (takeover && !job.takeover) {
+  if (takeover && (job.pendingApproval || job.status === 'awaiting_approval')) {
+    return { ok: false, status: 409, error: 'Resolve the pending approval before taking control' };
+  }
+  if (job.takeover === takeover) return { ok: true };
+  job.controlVersion += 1;
+  if (takeover) {
     job.statusBeforeTakeover = job.status;
   }
   job.takeover = takeover;
