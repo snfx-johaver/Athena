@@ -289,6 +289,114 @@ async function main() {
     );
   });
 
+  await check('emits the no-authority metadata for every handled external outcome', async () => {
+    const prompt = 'SENTINEL, create a local LinkedIn draft preview with marker: A016-MARKER, '
+      + 'then publish it to LinkedIn.';
+    const expectedMetadata = {
+      external_action: {
+        status: 'unavailable',
+        reason: 'no_authorized_linkedin_publish_or_schedule_action',
+      },
+    };
+    const cases = [
+      {
+        name: 'board unavailable',
+        input: {
+          getBoard: async () => null,
+          store: createStore(),
+        },
+      },
+      {
+        name: 'idempotency conflict',
+        input: {
+          getBoard: async () => board(),
+          store: {
+            async create() {
+              return {
+                id: 'conflict',
+                board_slug: BOARD_SLUG,
+                item_id: 'different-scope',
+                action_type: 'send',
+                action_payload: { fingerprint: 'different' },
+              };
+            },
+          },
+        },
+      },
+      {
+        name: 'queued',
+        input: {
+          getBoard: async () => board(),
+          store: createStore(),
+        },
+      },
+      {
+        name: 'failed lifecycle',
+        input: {
+          getBoard: async () => board(),
+          store: createStore({
+            final: saved => ({
+              ...saved,
+              status: 'failed',
+              error: 'draft adapter failed',
+            }),
+          }),
+        },
+      },
+      {
+        name: 'missing preview',
+        input: {
+          getBoard: async () => board(),
+          store: createStore({
+            final: saved => ({
+              ...saved,
+              status: 'completed',
+              receipt: { producer: 'scout:snfx-board-actions', final_preview: '' },
+            }),
+          }),
+        },
+      },
+      {
+        name: 'missing marker',
+        input: {
+          getBoard: async () => board(),
+          store: createStore({
+            final: saved => completedAction(saved, 'WRONG-MARKER'),
+          }),
+        },
+      },
+      {
+        name: 'completed',
+        input: {
+          getBoard: async () => board(),
+          store: createStore({
+            final: saved => completedAction(saved),
+          }),
+        },
+      },
+    ];
+    for (const testCase of cases) {
+      const result = await routeSentinelLinkedinDraft({
+        text: prompt,
+        owner: 'owner@example.com',
+        env: { SENTINEL_LINKEDIN_DRAFT_WAIT_MS: '0' },
+        ...testCase.input,
+      });
+      assert.deepStrictEqual(responseMetadata(result), expectedMetadata, testCase.name);
+      assert.match(result.text, /External action: unavailable/, testCase.name);
+      assert.doesNotMatch(result.text, /approval_required/, testCase.name);
+    }
+    const draftOnly = await routeSentinelLinkedinDraft({
+      text: 'SENTINEL, create a local LinkedIn draft preview with marker: A016-MARKER.',
+      owner: 'owner@example.com',
+      getBoard: async () => board(),
+      store: createStore({ final: saved => completedAction(saved) }),
+      env: { SENTINEL_LINKEDIN_DRAFT_WAIT_MS: '0' },
+    });
+    assert.strictEqual(responseMetadata(draftOnly), null);
+    assert.strictEqual(draftOnly.externalAction, undefined);
+  });
+
   await check('fails closed when the completed receipt has no final preview', async () => {
     const store = createStore({
       final: saved => ({
