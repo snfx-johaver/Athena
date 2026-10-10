@@ -220,6 +220,10 @@ business profile paths. Never replace it on a name/alias change; new roster
 entries require explicit identity registration. The registry has only
 `schema_version:1` and `people:[{person_id,source_path}]`, with no employee
 content or credentials. Preserve it with the scoped config backups.
+Closure-check action IDs include the authoritative weekly pulse date. Edits
+within that dated check preserve identity; a new dated check cannot inherit
+an earlier week's dismissal/completion. Historical prompts remain unverified
+closure questions, not newly established obligations.
 
 Run `node tests/hub-scout-vault.js --worker=ABSOLUTE_CANONICAL_WORKER_PATH`
 for executable actual-worker offline controls, plus canonical

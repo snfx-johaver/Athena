@@ -132,7 +132,7 @@ function projectHub(root, roster) {
   const actions = members.filter(member => member.availability === "available"
     && !/^(?:Evidence follow-up|Coverage gap):/.test(member.sources.find(source => source.id === "pulse").content.replace(/^Status: /, "")))
     .map(member => ({
-      id: `${member.id}:closure-check`, employee_id: member.id, owner: member.name,
+      id: `${member.id}:closure-check:${weekly.date}`, employee_id: member.id, owner: member.name,
       label: "Confirm dated follow-up closure", detail: member.prep["Open loops"].text,
       capability: "draft.create", immediate: false, priority: "medium",
       action_label: "Prepare safe follow-up",

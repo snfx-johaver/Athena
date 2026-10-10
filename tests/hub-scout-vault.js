@@ -76,6 +76,18 @@ async function main() {
       assert.throws(() => initializeIdentityRegistry(root, [{ name: 'Fixture Person', role: 'employee' }]), /already exists/);
       fs.writeFileSync(file, original);
     });
+    await check('a later dated closure check never inherits an earlier action completion', () => {
+      const file = path.join(root, '40-Resources/leadership/team-pulse-board.md');
+      const original = fs.readFileSync(file, 'utf8');
+      const next = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+      fs.writeFileSync(file, original.replace('Weekly Pulse - ' + today, 'Weekly Pulse - ' + next));
+      const later = projectHub(root, [{ name: 'Fixture Person', role: 'employee' }]);
+      assert.equal(later.hub_team.members[0].id, member.id);
+      assert.notEqual(later.action_items[0].id, item.id);
+      fs.writeFileSync(file, original.replace('a follow-up was proposed', 'a dated follow-up was proposed'));
+      assert.equal(projectHub(root, [{ name: 'Fixture Person', role: 'employee' }]).action_items[0].id, item.id);
+      fs.writeFileSync(file, original);
+    });
     await check('actual private source route denies anonymous/cross-person reads and serves only safe projection', async () => {
       const express = require('express');
       const app = express();
