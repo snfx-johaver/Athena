@@ -1106,6 +1106,7 @@ snfx-online/
     package.json              Browser-only dependencies
     package-lock.json         Pinned browser worker dependency versions
     policy.js                 Public-destination and consequential-action policy
+    taskFlow.js               Follow-up resume and ordered browser action lifecycle
     worker.js                 Bounded browser jobs, approvals and manual takeover
 
   unraid-metrics/
@@ -1378,6 +1379,7 @@ snfx-online/
     browser-compose-isolation.js No host port, mounts or privileged integrations
     browser-policy.js         Private-network blocking and action approval classes
     browser-task-client.js    Worker authentication and per-user task ownership
+    browser-task-followup.js  Existing-task correlation, ordered actions and truthful results
     browser-task-polling.js   Visibility cadence, single-flight requests and idle shutdown
     chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment

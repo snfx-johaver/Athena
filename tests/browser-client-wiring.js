@@ -9,6 +9,7 @@ const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
 const worker = fs.readFileSync(path.join(root, 'browser-worker/worker.js'), 'utf8');
+const taskFlow = fs.readFileSync(path.join(root, 'browser-worker/taskFlow.js'), 'utf8');
 const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
 const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
 const architecture = fs.readFileSync(path.join(root, 'public/apps/architecture/architecture.js'), 'utf8');
@@ -620,9 +621,9 @@ check('every browser mutation carries CSRF and task ids are encoded', () => {
 });
 
 check('browser sessions remain open for follow-up instructions', () => {
-  assert.match(worker, /job\.status = 'awaiting_followup'/);
+  assert.match(taskFlow, /job\.status = 'awaiting_followup'/);
   assert.match(worker, /operation === 'follow-up'/);
-  assert.match(worker, /job\.controlVersion \+= 1/);
+  assert.match(taskFlow, /job\.controlVersion \+= 1/);
   assert.match(app, /canContinueBrowserTask\(\) && isBrowserFollowUp\(text\)[\s\S]*?continueBrowserTask\(text,\s*'(?:voice|text)'\)/);
   assert.match(app, /body\.status === 'awaiting_followup' && body\.result/);
   assert.match(app, /Browser result: /);
@@ -632,7 +633,34 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(app, /createPoller\(\{[\s\S]*?visibility:[\s\S]*?document\.hidden/);
   assert.match(app, /visibilitychange', browserTaskPoller\.visibilityChanged/);
   assert.doesNotMatch(app, /setInterval\(pollBrowserTask/);
-  assert.match(worker, /job\.takeover \|\| job\.pendingApproval/);
+  assert.match(taskFlow, /job\.takeover \|\| job\.pendingApproval/);
+});
+
+check('multi-action consent follow-up stays on the existing browser task and reports only measured completion', () => {
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const calls = [];
+  const task = Promise.resolve({ id: 'task-1' });
+  const context = {
+    window: {},
+    browserWorkerCutoverEnabled: true,
+    canContinueBrowserTask: () => true,
+    continueBrowserTask: (text) => {
+      calls.push(['follow-up', text]);
+      return task;
+    },
+    isExplicitBrowserTask: () => false,
+    startBrowserTask: () => calls.push(['start']),
+    unavailableBrowserTask: () => calls.push(['unavailable']),
+  };
+  vm.runInNewContext(`${followUp}\n${bridge}`, context);
+  const prompt = 'accept the terms, and then search for the postoffice in naarden';
+  assert.strictEqual(context.window._frostTryBrowserTask(prompt), task);
+  assert.deepStrictEqual(calls, [['follow-up', prompt]]);
+  assert.match(app, /The follow-up is attached to the active browser task\./);
+  assert.doesNotMatch(app, /I have accepted the terms|I am searching|Please wait/);
+  assert.match(app, /body\.status === 'awaiting_followup' && body\.result[\s\S]*?Browser result:/);
+  assert.match(app, /updateRequestPath\('completed', null, activeBrowserRequestPathId\)/);
 });
 
 check('all browser header controls share the live action handler', () => {
@@ -659,7 +687,7 @@ check('console layer clears both Frost surfaces and minimized console releases p
 });
 
 check('manual takeover invalidates model actions planned from stale snapshots', () => {
-  assert.match(worker, /const controlVersion = job\.controlVersion;\s*const action = await plan\(job, current\);\s*await waitIfPaused\(job\);\s*if \(job\.controlVersion !== controlVersion\) continue;/);
+  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);\s*if \(job\.controlVersion !== controlVersion\) continue;/);
   assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
 });
 

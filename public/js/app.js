@@ -9496,8 +9496,9 @@
         var value = String(text || '').trim().toLowerCase();
         if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
         if (/\b(?:search the web|search online|find online|browse the web|on the web)\b/.test(value)) return false;
-        return /^(?:(?:please|now|next|then)\s+)*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)\b/.test(value)
-          || /^(?:(?:please|now|next|then)\s+)*(?:click|scroll|open|select|choose|fill|type|enter|submit|press|go\s+(?:back|forward|to)|navigate|visit|search|find|refresh|reload|continue)\b/.test(value);
+        var action = '(?:accept|agree|dismiss|click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)';
+        return new RegExp('^(?:(?:please|now|next|then)\\s+)*(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?' + action + '\\b').test(value)
+          || new RegExp('^(?:(?:please|now|next|then)\\s+)*' + action + '\\b').test(value);
       }
 
       function shouldUseWebSearch(text) {
@@ -9974,8 +9975,12 @@
                     + '\n\nYou can give me another browser instruction.';
                   appendMessage('assistant', resultMessage);
                   chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
+                  persistDurableMessage('assistant', resultMessage, {
+                    mode: interactionMode,
+                    provider: 'browser-worker',
+                  });
                 }
-                updateRequestPath('responding', null, activeBrowserRequestPathId);
+                updateRequestPath('completed', null, activeBrowserRequestPathId);
                 return false;
               }
               if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
@@ -10077,8 +10082,9 @@
             updateRequestPath('responding', null, requestPath.id);
             renderBrowserTask(body);
             ensureBrowserTaskPolling(body);
-            appendMessage('assistant', 'I’ll continue in the browser, Sir.');
-            chatHistory.push({ role: 'assistant', content: 'I’ll continue in the browser, Sir.', channel: 'browser' });
+            var acknowledgement = 'The follow-up is attached to the active browser task. I’ll report its result when the browser finishes.';
+            appendMessage('assistant', acknowledgement);
+            chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
             return body;
           });
         }).catch(function(error) {
