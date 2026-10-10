@@ -305,9 +305,21 @@ check('board tabs retain keyboard and URL state wiring', () => {
   assert.match(app, /window\.confirm\([\s\S]*Dismiss this item/);
 });
 
-check('layout keeps prose readable while executive grids and source tables use full width', () => {
+check('report prose uses the card width while retaining wrapping and code overflow safety', () => {
   assert.match(css, /\.fcc-exec-items\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit/);
-  assert.match(css, /\.fcc-board-body > p,[\s\S]*max-width:\s*78ch/);
+  const proseRule = /\.fcc-board-body > p,\s*\.fcc-board-body > ul,\s*\.fcc-board-body > ol,\s*\.fcc-board-body > blockquote\s*\{([^}]+)\}/;
+  const fullWidth = source => {
+    const rule = source.match(proseRule);
+    assert.ok(rule, 'shared Markdown/history prose rule exists');
+    assert.match(rule[1], /max-width:\s*none\s*;/);
+  };
+  fullWidth(css);
+  const capped = css.replace(proseRule, match => match.replace('max-width: none;', 'max-width: 78ch;'));
+  assert.notStrictEqual(capped, css, 'the old width-cap mutation applied');
+  assert.throws(() => fullWidth(capped), assert.AssertionError);
+  assert.match(css, /\.fcc-board-body\s*\{[^}]*overflow-wrap:\s*anywhere\s*;/);
+  assert.match(css, /\.fcc-board-body pre\s*\{[^}]*overflow-x:\s*auto\s*;/);
+  assert.match(css, /\.fcc-board-body img\s*\{[^}]*max-width:\s*100%\s*;/);
   assert.match(css, /\.fcc-board-body table\s*\{[\s\S]*width:\s*100%/);
   assert.match(css, /font-variant-numeric:\s*tabular-nums/);
   assert.match(css, /@media \(max-width: 768px\)[\s\S]*\.fcc-action-buttons button \{ min-height: 44px; \}/);
@@ -322,7 +334,7 @@ check('ingestion validates structured executive metadata and action references',
 
 check('asset versions publish both changed client assets on every Frost entry point', () => {
   for (const html of [index, frostIndex]) {
-    assert.match(html, /\/css\/style\.css\?v=76/);
+    assert.match(html, /\/css\/style\.css\?v=77/);
     assert.match(html, /\/js\/app\.js\?v=157/);
   }
 });
