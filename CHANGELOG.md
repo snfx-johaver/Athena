@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.34.2](https://github.com/snfx-johaver/snfx-online/compare/v5.34.1...v5.34.2) (2026-10-10)
+
+
+### Fixed
+
+* **frost:** integrate remaining remediation streams and Scout readiness ([#291](https://github.com/snfx-johaver/snfx-online/issues/291)) ([ee0e160](https://github.com/snfx-johaver/snfx-online/commit/ee0e160221c7231207f941e129fc96a4dfbc1c2c))
+
 ## [5.34.1](https://github.com/snfx-johaver/snfx-online/compare/v5.34.0...v5.34.1) (2026-10-10)
 
 
