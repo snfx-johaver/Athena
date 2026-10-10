@@ -134,6 +134,10 @@ function memoryRepository() {
         action_type: input.actionType,
         safe_summary: input.safeSummary,
         status: input.status,
+        action_fingerprint: input.actionFingerprint,
+        metadata: input.metadata || {},
+        revision: input.revision || 1,
+        expires_at: input.expiresAtMs ? new Date(input.expiresAtMs).toISOString() : null,
       };
       approvals.set(approval.id, approval);
       return { ...approval, created: true };
@@ -146,6 +150,10 @@ function memoryRepository() {
       return [...approvals.values()].some((approval) =>
         approval.task_id === taskId && approval.status === 'pending');
     },
+    async hasApprovedApproval(taskId) {
+      return [...approvals.values()].some((approval) =>
+        approval.task_id === taskId && approval.status === 'approved');
+    },
     async resolveApprovalBySource(taskId, sourceKind, sourceId, decision, actor) {
       const approval = [...approvals.values()].find((candidate) =>
         candidate.task_id === taskId &&
@@ -156,10 +164,30 @@ function memoryRepository() {
       Object.assign(approval, { status: decision, decided_by: actor });
       return { ...approval };
     },
-    async decideApproval(taskId, approvalId, decision, actor) {
+    async expireApproval(taskId, approvalId) {
       const approval = approvals.get(approvalId);
       if (!approval || approval.task_id !== taskId || approval.status !== 'pending') return null;
-      Object.assign(approval, { status: decision, decided_by: actor });
+      Object.assign(approval, { status: 'expired', decision: 'expired' });
+      return { ...approval };
+    },
+    async claimApproval(taskId, approvalId, revision, fingerprint) {
+      const approval = approvals.get(approvalId);
+      if (!approval || approval.task_id !== taskId || approval.status !== 'pending'
+          || approval.revision !== revision || approval.action_fingerprint !== fingerprint
+          || approval.expires_at && new Date(approval.expires_at).getTime() <= Date.now()) return null;
+      approval.status = 'resolving';
+      return { ...approval };
+    },
+    async releaseApproval(taskId, approvalId) {
+      const approval = approvals.get(approvalId);
+      if (!approval || approval.task_id !== taskId || approval.status !== 'resolving') return null;
+      approval.status = 'pending';
+      return { ...approval };
+    },
+    async completeApproval(taskId, approvalId, decision, actor) {
+      const approval = approvals.get(approvalId);
+      if (!approval || approval.task_id !== taskId || approval.status !== 'resolving') return null;
+      Object.assign(approval, { status: decision, decision, decided_by: actor });
       return { ...approval };
     },
   };
@@ -173,7 +201,7 @@ function memoryRepository() {
     const service = createAgentFabric({
       repository,
       adapters: new Map([['openclaw', {
-        capabilities: { supportsConversation: false },
+        capabilities: { supportsConversation: false, supportsApprovals: true },
         async startTask(task) {
           assert.strictEqual(task.objective, 'Inspect the deployment');
           return { ok: true, text: 'Deployment is healthy.' };
@@ -181,12 +209,12 @@ function memoryRepository() {
       }]]),
     });
 
-    await check('structured execution persists policy and requires validated receipts', async () => {
+    await check('execute-class results fail closed without a durable approval', async () => {
       const repository = memoryRepository();
       const service = createAgentFabric({
         repository,
         adapters: new Map([['openclaw', {
-          capabilities: { supportsConversation: false },
+          capabilities: { supportsConversation: false, supportsApprovals: true },
           async startTask(task) {
             assert.strictEqual(task.repository_context.execution.operation, 'home.control');
             return {
@@ -223,9 +251,9 @@ function memoryRepository() {
       assert.strictEqual(created.task.repository_context.execution.capability, 'home.control');
       await service.executeTask(created.task.id);
       const task = await repository.getTask(created.task.id);
-      assert.strictEqual(task.status, 'completed');
-      assert.strictEqual(repository.artifacts[0].metadata.executionReceipt.validation.length, 1);
-      assert.strictEqual(repository.events.at(-1).metadata.validationCount, 1);
+      assert.strictEqual(task.status, 'failed');
+      assert.strictEqual(task.error_code, 'execution_missing_approval');
+      assert.strictEqual(repository.artifacts.length, 0);
     });
 
     await check('structured execution fails closed without a receipt', async () => {
@@ -540,11 +568,13 @@ function memoryRepository() {
     const repository = memoryRepository();
     let finishRuntime;
     let runtimeResolution;
+    let runtimeStarts = 0;
     const service = createAgentFabric({
       repository,
       adapters: new Map([['openclaw', {
-        capabilities: { supportsConversation: false },
+        capabilities: { supportsConversation: false, supportsApprovals: true },
         async startTask(_task, context) {
+          runtimeStarts += 1;
           context.registerApprovalResolver(async (approval, decision) => {
             runtimeResolution = {
               sourceId: approval.source_id,
@@ -559,6 +589,28 @@ function memoryRepository() {
             safeSummary: 'echo safe',
             expiresAtMs: Date.now() + 60000,
             allowedDecisions: ['allow-once', 'deny'],
+            approvalPolicy: {
+              required: true,
+              classification: 'approval_required',
+              effectClass: 'infrastructure_mutation',
+              riskClass: 'medium',
+            },
+            actionFingerprint: 'a'.repeat(64),
+            metadata: {
+              schemaVersion: 1,
+              owner: {
+                agent: 'main',
+                runtime: 'openclaw',
+                server: 'openclaw',
+                tool: 'exec',
+              },
+              summary: 'echo safe',
+              preview: { command: 'echo safe' },
+              effectClass: 'infrastructure_mutation',
+              riskClass: 'medium',
+              scope: 'echo safe',
+              actions: ['approve', 'deny'],
+            },
           };
           await context.onLifecycleEvent(requested);
           await context.onLifecycleEvent(requested);
@@ -570,29 +622,280 @@ function memoryRepository() {
     const created = await service.createTask({
       objective: 'Run approved command',
       runtimeId: 'openclaw',
+      agentId: 'hearth',
+      execution: {
+        operation: 'home.control',
+        approvalMode: 'execute',
+      },
     }, 'owner@example.com');
     const execution = service.executeTask(created.task.id);
     while (!finishRuntime) await new Promise((resolve) => setImmediate(resolve));
     const approval = [...repository.approvals.values()][0];
     assert.strictEqual((await repository.getTask(created.task.id)).status, 'waiting_for_approval');
+    assert.strictEqual(repository.events.at(-1).metadata.approvalRequired.type, 'approval_required');
+    assert.strictEqual(repository.events.at(-1).metadata.approvalRequired.actionId, approval.id);
+    const wrongOwner = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'approved',
+      'other@example.com',
+      {
+        actionId: approval.id,
+        revision: approval.revision,
+        fingerprint: approval.action_fingerprint,
+      },
+    );
+    assert.deepStrictEqual(wrongOwner, {
+      ok: false,
+      status: 404,
+      error: 'Task not found',
+    });
+    const tampered = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'approved',
+      'owner@example.com',
+      {
+        actionId: approval.id,
+        revision: approval.revision,
+        fingerprint: 'b'.repeat(64),
+      },
+    );
+    assert.strictEqual(tampered.status, 409);
+    assert.match(tampered.error, /binding does not match/);
+    assert.strictEqual(runtimeResolution, undefined);
     const result = await service.decideApproval(
       created.task.id,
       approval.id,
       'approved',
       'owner@example.com',
+      {
+        actionId: approval.id,
+        revision: approval.revision,
+        fingerprint: approval.action_fingerprint,
+      },
     );
     assert.strictEqual(result.ok, true);
     assert.deepStrictEqual(runtimeResolution, {
       sourceId: 'gateway-approval-1',
       decision: 'approved',
     });
-    finishRuntime({ ok: true, text: 'Approved command completed.' });
+    const duplicate = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'approved',
+      'owner@example.com',
+      {
+        actionId: approval.id,
+        revision: approval.revision,
+        fingerprint: approval.action_fingerprint,
+      },
+    );
+    assert.strictEqual(duplicate.status, 409);
+    assert.match(duplicate.error, /already approved/);
+    assert.strictEqual(runtimeStarts, 1);
+    finishRuntime({
+      ok: true,
+      text: 'Approved command completed.',
+      receipt: {
+        valid: true,
+        status: 'completed',
+        operation: 'home.control',
+        summary: 'Approved command completed.',
+        evidence: ['gateway action receipt'],
+        changes: ['bounded action applied'],
+        validation: ['target state re-read'],
+        handoffs: [],
+        errors: [],
+      },
+    });
     await execution;
     assert.strictEqual((await repository.getTask(created.task.id)).status, 'completed');
+    assert.strictEqual(repository.artifacts.at(-1).metadata.executionReceipt.status, 'completed');
     assert.deepStrictEqual(repository.events.map((event) => event.event_type), [
       'task.created', 'task.queued', 'task.started', 'task.approval_requested',
       'task.approved', 'task.artifact_created', 'task.completed',
     ]);
+  });
+
+  await check('denial cancels the exact paused action with no effect', async () => {
+    const repository = memoryRepository();
+    let runtimeDecision;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          context.registerApprovalResolver(async (_approval, decision) => {
+            runtimeDecision = decision;
+          });
+          await context.onLifecycleEvent({
+            type: 'approval.requested',
+            sourceKind: 'plugin',
+            sourceId: 'message-send-1',
+            actionType: 'openclaw.plugin',
+            safeSummary: 'Send reviewed Signal message',
+            expiresAtMs: Date.now() + 60000,
+            allowedDecisions: ['allow-once', 'deny'],
+            approvalPolicy: {
+              required: true,
+              classification: 'approval_required',
+              effectClass: 'external_message',
+              riskClass: 'medium',
+            },
+            actionFingerprint: 'c'.repeat(64),
+            metadata: {
+              summary: 'Send reviewed Signal message',
+              preview: {
+                kind: 'external_message',
+                channel: 'Signal',
+                recipients: ['person'],
+                body: 'Reviewed body',
+                attachments: [],
+              },
+              effectClass: 'external_message',
+              riskClass: 'medium',
+              scope: 'person',
+              actions: ['edit', 'approve_send', 'cancel'],
+            },
+          });
+          return new Promise((resolve) => {
+            context.signal.addEventListener('abort', () =>
+              resolve({ ok: false, reason: 'client_gone' }), { once: true });
+          });
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Send a Signal message',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const execution = service.executeTask(created.task.id);
+    while (!repository.approvals.size) await new Promise((resolve) => setImmediate(resolve));
+    const approval = [...repository.approvals.values()][0];
+    const denied = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'cancelled',
+      'owner@example.com',
+      {
+        actionId: approval.id,
+        revision: approval.revision,
+        fingerprint: approval.action_fingerprint,
+      },
+    );
+    assert.strictEqual(denied.ok, true);
+    assert.strictEqual(runtimeDecision, 'cancelled');
+    await execution;
+    const task = await repository.getTask(created.task.id);
+    assert.strictEqual(task.status, 'cancelled');
+    assert.strictEqual(repository.artifacts.length, 0);
+    assert.strictEqual(repository.approvals.get(approval.id).status, 'cancelled');
+  });
+
+  await check('stale approvals fail explicitly and never reach the runtime resolver', async () => {
+    const repository = memoryRepository();
+    let runtimeDecisions = 0;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          context.registerApprovalResolver(async () => { runtimeDecisions += 1; });
+          await context.onLifecycleEvent({
+            type: 'approval.requested',
+            sourceKind: 'plugin',
+            sourceId: 'stale-action-1',
+            actionType: 'openclaw.plugin',
+            safeSummary: 'Publish update',
+            expiresAtMs: Date.now() - 1,
+            allowedDecisions: ['allow-once', 'deny'],
+            approvalPolicy: {
+              required: true,
+              classification: 'approval_required',
+              effectClass: 'publish',
+              riskClass: 'medium',
+            },
+            actionFingerprint: 'd'.repeat(64),
+            metadata: {
+              summary: 'Publish update',
+              preview: { title: 'Update' },
+              effectClass: 'publish',
+              riskClass: 'medium',
+              scope: 'public channel',
+              actions: ['approve', 'deny'],
+            },
+          });
+          return new Promise((resolve) => {
+            context.signal.addEventListener('abort', () =>
+              resolve({ ok: false, reason: 'client_gone' }), { once: true });
+          });
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Publish update',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    const execution = service.executeTask(created.task.id);
+    while (!repository.approvals.size) await new Promise((resolve) => setImmediate(resolve));
+    const approval = [...repository.approvals.values()][0];
+    const stale = await service.decideApproval(
+      created.task.id,
+      approval.id,
+      'approved',
+      'owner@example.com',
+      {
+        actionId: approval.id,
+        revision: approval.revision,
+        fingerprint: approval.action_fingerprint,
+      },
+    );
+    assert.strictEqual(stale.status, 409);
+    assert.strictEqual(stale.error, 'Approval request has expired');
+    assert.strictEqual(runtimeDecisions, 0);
+    assert.strictEqual(repository.approvals.get(approval.id).status, 'expired');
+    await service.cancelTask(created.task.id, 'owner@example.com');
+    await execution;
+  });
+
+  await check('read-only unavailable actions are denied without creating approval UI', async () => {
+    const repository = memoryRepository();
+    let runtimeDecision;
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsConversation: false },
+        async startTask(_task, context) {
+          context.registerApprovalResolver(async (_approval, decision) => {
+            runtimeDecision = decision;
+          });
+          await context.onLifecycleEvent({
+            type: 'approval.requested',
+            sourceKind: 'plugin',
+            sourceId: 'status-action-1',
+            actionType: 'openclaw.plugin',
+            safeSummary: 'Read service status',
+            expiresAtMs: Date.now() + 60000,
+            allowedDecisions: ['allow-once', 'deny'],
+            approvalPolicy: { required: false, classification: 'read_only' },
+          });
+          return { ok: false, reason: 'unavailable' };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Read service status',
+      runtimeId: 'openclaw',
+    }, 'owner@example.com');
+    await service.executeTask(created.task.id);
+    assert.strictEqual(runtimeDecision, 'rejected');
+    assert.strictEqual(repository.approvals.size, 0);
+    assert.ok(repository.events.some((event) => event.event_type === 'task.action_unavailable'));
+    assert.ok(!repository.events.some((event) => event.event_type === 'task.approval_requested'));
   });
 
   await check('GRID operational tasks automatically persist trusted namespace grounding', async () => {
@@ -658,13 +961,17 @@ function memoryRepository() {
       null,
       { includeObjective: true },
     );
-    assert.ok(!/\bt\.objective\b/.test(queries[0]));
-    assert.ok(!/\bt\.objective\b/.test(queries[1]));
-    assert.ok(/\bt\.objective\b/.test(queries[2]));
-    assert.match(queries[1], /pending_approval_count/);
-    assert.match(queries[1], /pending_approval_id/);
-    assert.match(queries[1], /pending_approval_summary/);
-    assert.match(queries[1], /artifact_count/);
+    const taskQueries = queries.filter((sql) => /SELECT t\.id, t\.owner, t\.title/.test(sql));
+    assert.strictEqual(taskQueries.length, 3);
+    assert.ok(!/\bt\.objective\b/.test(taskQueries[0]));
+    assert.ok(!/\bt\.objective\b/.test(taskQueries[1]));
+    assert.ok(/\bt\.objective\b/.test(taskQueries[2]));
+    assert.match(taskQueries[1], /pending_approval_count/);
+    assert.match(taskQueries[1], /pending_approval_id/);
+    assert.match(taskQueries[1], /pending_approval_summary/);
+    assert.match(taskQueries[1], /pending_approval_expires_at/);
+    assert.match(taskQueries[1], /artifact_count/);
+    assert.ok(queries.some((sql) => /SET status = 'expired'/.test(sql)));
   });
 
   if (failed) {

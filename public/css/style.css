@@ -3178,6 +3178,39 @@ body.cursor-hover .cursor-ring {
   margin: 6px 0;
   font-size: 12px;
 }
+.frost-agent-approval-preview {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) 1fr;
+  gap: 6px 10px;
+  margin: 10px 0;
+}
+.frost-agent-approval-preview dt {
+  color: var(--text-secondary, #a8a6a3);
+  font-weight: 700;
+}
+.frost-agent-approval-preview dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.frost-agent-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.frost-agent-approval-actions button {
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid rgba(108, 140, 255, 0.3);
+  border-radius: 8px;
+  background: rgba(108, 99, 255, 0.12);
+  color: inherit;
+  cursor: pointer;
+}
+.frost-agent-approval-actions button:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
 .frost-msg-citations {
   margin-top: 8px;
   padding-top: 6px;

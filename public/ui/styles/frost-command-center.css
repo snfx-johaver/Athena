@@ -859,6 +859,19 @@
   line-height: 1.4;
 }
 
+.frost-cc-task-approval-field {
+  display: grid;
+  grid-template-columns: minmax(72px, auto) 1fr;
+  gap: 8px;
+  margin-top: 0.4rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.frost-cc-task-approval-field strong {
+  color: var(--muted);
+}
+
 .frost-cc-task-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
