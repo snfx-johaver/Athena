@@ -241,7 +241,7 @@ check('server injects board and live task context before RAG for both OpenClaw m
   assert.match(server, /X-SNFX-Agent-Task-Source-Count/);
   assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
   assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
-  assert.match(server, /const boardMessages = await withAgentBoardContext\(clean, req, res\);\s*const modelMessages = await withSiteRag\(boardMessages, req, res\);/);
+  assert.match(server, /const boardMessages = await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = await withSiteRag\(boardMessages, req, res\);/);
   assert.match(server, /runOpenclawTalkTurn\(\{[\s\S]*?messages: modelMessages,/);
   assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
 });

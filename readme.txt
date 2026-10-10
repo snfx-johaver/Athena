@@ -1222,6 +1222,7 @@ snfx-online/
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     hermesAgent.js            Authenticated Hermes health and model probe
+    aiStreamRelay.js         Shared semantic completion contract for direct AI SSE relays
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
     publicPayloadGuard.js     Strips private-network addresses from public responses
@@ -1401,6 +1402,7 @@ snfx-online/
                              does not poison the queue and an idle one costs nothing
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
+    provider-stream-honesty.js Shared content, terminal, error, cancellation and backpressure contracts
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     home-assistant-openclaw.js HEARTH-only HA routing, receipts, ambiguity and verification contracts
     openclaw-copilot-runtime.js

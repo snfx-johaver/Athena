@@ -59,6 +59,12 @@
         ? ' returned an empty response.'
         : ' ended the response before it completed.') + ' Try again shortly.';
     }
+    if (reason === 'timeout' || reason === 'upstream_error' || reason === 'malformed_stream') {
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      return 'Sorry, ' + service + (reason === 'timeout'
+        ? ' timed out before the response completed.'
+        : ' returned a response that could not be completed.') + ' Try again shortly.';
+    }
     if (status === 401 || status === 403) {
       return spoken
         ? 'Your session expired. Sign in again to keep talking.'

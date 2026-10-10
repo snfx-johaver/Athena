@@ -90,11 +90,23 @@ async function main() {
     serverSource.indexOf("app.post('/api/ai/chat'"),
     serverSource.indexOf("app.post('/api/ai/transcribe'"),
   );
+  const relaySource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'aiStreamRelay.js'), 'utf8');
   assert.match(chatRoute, /const unbindClientAbandonment = bindClientAbandonment\(req, res, abort\)/);
   assert.match(chatRoute, /if \(abort\.signal\.aborted \|\| res\.destroyed\) return/);
   assert.doesNotMatch(chatRoute, /req\.on\('close'/,
     'normal request-body completion must never cancel a chat provider or MCP turn');
-  assert.match(chatRoute, /res\.on\('close'[^]*!res\.writableEnded[^]*reader\.cancel/);
+  assert.match(chatRoute, /const chatRequestAbort = new AbortController\(\)/);
+  assert.match(chatRoute, /bindClientAbandonment\(req, res, chatRequestAbort\)/);
+  assert.match(chatRoute, /const chatRequestSignal = AbortSignal\.any\(/);
+  assert.strictEqual(
+    (chatRoute.match(/signal: chatRequestSignal/g) || []).length,
+    6,
+    'direct provider fetches and relays must share the request-scoped abort deadline',
+  );
+  assert.match(relaySource, /while \(!isCancelled\(\)/);
+  assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);
+  assert.match(relaySource, /await reader\.cancel\(\)/,
+    'the shared relay must cancel the upstream reader after abandonment');
   console.log('Client abandonment lifecycle: 2 real HTTP checks and chat route wiring passed');
 }
 
