@@ -1,4 +1,4 @@
-# Run on PRs to main — ensures code is healthy before merging
+# PR = obviously safe to merge. Main/manual = whole-system regression.
 name: CI
 
 on:
@@ -7,25 +7,10 @@ on:
   push:
     branches: [dev]
 
-# CANCELLABLE, and deliberately the OPPOSITE of release.yml. The two blocks look
-# alike and mean opposite things, so the difference is stated here rather than
-# left for someone to "harmonise" later.
-#
-# This workflow is a pure READ of a tree: it runs tests and reports a verdict. It
-# writes nothing, pushes nothing and tags nothing, so a run killed halfway leaves
-# no state behind -- only a verdict nobody needed, because a newer commit on the
-# same ref has already superseded the tree it was judging. Measured: 38 of the
-# last 300 CI runs (12.7%) were still executing when a newer push landed on their
-# own branch, at ~8.5 minutes each.
-#
-# release.yml must NEVER carry cancel-in-progress: true. It bumps package.json,
-# writes CHANGELOG.md, tags and pushes; cancelling it mid-push can interrupt
-# between the tag update and the branch update, which is the exact corruption
-# that caused the 2026-09-14 outage. Read the comment in that file before
-# touching its concurrency block.
-#
-# Keyed on github.ref, which is distinct per pull request (refs/pull/N/merge) and
-# per branch (refs/heads/dev), so one PR's runs never cancel another's.
+permissions:
+  contents: read
+
+# Read-only checks are cancellable; release.yml is a writer and must never be.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -33,331 +18,28 @@ concurrency:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
-    # A normal run is ~8.5 minutes. This is not a performance target, it is a
-    # ceiling on a HUNG run: without it a wedged job inherits the GitHub default
-    # of 360 minutes, which is 12% of the monthly quota burned by one incident.
-    timeout-minutes: 20
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: testuser
-          POSTGRES_PASSWORD: testpass
-          POSTGRES_DB: snfx_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
+    timeout-minutes: 5
     steps:
-      # v6, not v5 and not v7. v4 declares `runs.using: node20` and only still
-      # works because the runner force-upgrades it; v5 is the LOWEST major that
-      # declares node24, but it is not the lowest that preserves BEHAVIOUR. The
-      # v5 line still carries actions/checkout#290, where annotated tags are
-      # fetched by commit hash and arrive LIGHTWEIGHT. tests/deploy-drift-rule.js
-      # asserts the opposite by name ("every release tag is annotated, so the
-      # rev-parse hazard is uniform") and would go red. v6.0.2 (#2356, "preserve
-      # annotations and explicit fetch-tags") is the fix, so v6 is the floor
-      # here. v7 is an ESM rewrite whose one behavioural change -- blocking fork
-      # checkouts for pull_request_target/workflow_run -- is already backported
-      # to v6.1.0, so it buys new code paths and no input we use behaves
-      # differently. `fetch-depth` is unchanged across v4..v7: same description,
-      # same default of 1, same full-history branch, and `fetch-tags` still
-      # defaults to false.
+      # v6 preserves annotated tags. Full history also supports commitlint and
+      # the existing pre-merge asset collision guard.
       - uses: actions/checkout@v6
         with:
-          # tests/static-asset-versioning.js diffs the PR against its merge
-          # base to check that changed files under public/ bumped their ?v=
-          # cache key. The default fetch-depth of 1 leaves no history for
-          # git merge-base, so the guard cannot resolve a base -- it fails
-          # loudly rather than reporting a vacuous green, which would be the
-          # very failure it exists to catch.
           fetch-depth: 0
-
-      # v6 for the same reason as the checkout above: v5 clears node20 but does
-      # not preserve behaviour. v5's release notes carry a "Breaking Changes"
-      # section that auto-enables caching whenever package.json declares a
-      # `packageManager` field; v6 (#1374) narrows that back to npm only. This
-      # job sets `cache: npm` explicitly, so v6 is the tighter, more predictable
-      # of the two rather than merely the newer.
-      #
-      # The cache key is the thing that would fail QUIETLY here -- a changed
-      # derivation shows up as slower runs, not as a red run -- so it was read
-      # from src/cache-restore.ts at each tag rather than from release notes. It
-      # is character-identical in v4, v5, v6 and v7:
-      #   node-cache-${platform}-${arch}-${packageManager}-${fileHash}
-      # restoring against the same `node-cache-...` prefix. v7 only ADDS an
-      # output exporting the value it already computed. Existing caches stay
-      # addressable across this bump.
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: '24.20.0'
           cache: npm
-
-      - run: npm ci
-
-      # Conventional Commits, formerly the separate `Commit Lint` workflow.
-      #
-      # WHY IT MOVED. It was a one-step workflow averaging 64 seconds, but a job
-      # is the unit of billing and runner minutes round UP to the whole minute,
-      # so a 64-second job billed two minutes and paid twice for checkout,
-      # setup-node and `npm ci` -- work this job has already done by this line.
-      # Folding it in as a STEP is the whole saving (~490 min/month); a separate
-      # `job:` here would have saved nothing, because it would be a separately
-      # billed runner again.
-      #
-      # WHY THE `if:` IS LOAD-BEARING. It is NOT tidiness. This workflow also
-      # triggers on `push: [dev]`, where there is no pull_request context at all,
-      # so both expressions below expand to the empty string and the command
-      # degrades to `npx commitlint --from --to --verbose`. The guard is what
-      # keeps every push to dev from failing on a lint that has no range to walk.
-      #
-      # WHAT THIS DOES NOT COVER, STATED PLAINLY. The old workflow ran on
-      # `pull_request: [main, dev]`; this one runs on `pull_request: [main]`, and
-      # no `if:` can widen that -- a step cannot run for an event that never
-      # reaches the workflow. So a PR targeting `dev` is no longer linted AT THAT
-      # PR. Those commits are not unlinted: the later dev -> main pull request
-      # walks `main..dev`, which contains every commit that entered dev, and it
-      # is gated by this same step. The lint is DEFERRED, not lost, and
-      # .husky/commit-msg still runs commitlint on every local commit. What is
-      # genuinely given up is latency -- a bad message now surfaces at the
-      # dev -> main PR rather than at the feature PR that introduced it.
-      #
-      # RANGE RESOLUTION. commitlint walks base..head, so it needs both commits
-      # present. The checkout above is `fetch-depth: 0` (required independently
-      # by the collision guard and the tag-ancestry tests), which is what makes
-      # the range resolvable -- verified against that step, not assumed.
+      # Fast checks do not need native install hooks or binary downloads.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate commit messages (Conventional Commits)
         if: ${{ github.event_name == 'pull_request' }}
-        run: npx commitlint --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }} --verbose
-
-      # ---------------------------------------------------------------------
-      # PRE-MERGE: the ?v= cache-key collision guard.
-      #
-      # This is deliberately NOT a member of test:unit, and the reason is the
-      # whole point of the check. tests/static-asset-versioning.js judges the
-      # cascade WITHIN a commit against its MERGE BASE: if a versioned file
-      # changed, its reference must have changed too. That is correct and must
-      # not be weakened. But it cannot see this defect, and that is not a flaw
-      # in it -- it is a scoping fact:
-      #
-      #   When two branches independently pick the SAME ?v= number for the same
-      #   asset, git merges the reference line with NO CONFLICT, because the
-      #   incoming hunk is already satisfied. The bump evaporates. Against the
-      #   merge base -- which is BEFORE the other branch landed -- this branch
-      #   still looks like a complete, correct cascade. A reference that was
-      #   never bumped and a reference whose bump evaporated are byte-identical
-      #   at that scope.
-      #
-      # The information that convicts the branch lives OUTSIDE the commit, in
-      # what the tip currently publishes. So this reads the CURRENT tip of
-      # origin/main, which a unit test must not depend on, and it is shaped
-      # like scripts/release-workflow-guard.js rather than like a unit test.
-      #
-      # The catching clause is "no claimed value equals a published value", NOT
-      # "my reference changed" -- the second is TRUE of a dropped bump, which is
-      # precisely when it needs to be false.
-      #
-      # The fetch is explicit. `fetch-depth: 0` gives full history, but the
-      # remote-tracking ref this guard names must exist by name, and the guard
-      # THROWS rather than passing if either side parses zero references: a
-      # wrong pattern and a real absence are indistinguishable, and this check
-      # is worthless the moment it silently matches nothing.
-      #
-      # pull_request only. On a push to dev there is no merge being proposed to
-      # main, so comparing the two would report a difference that is not a
-      # defect.
-      - name: Cache-key collision guard (vs current origin/main)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npx --no-install commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
+      - name: Fast offline checks (syntax, lint, units, schema, secrets)
+        run: npm run ci:fast
+      - name: Cache-key collision guard (vs checked-out origin/main)
         if: ${{ github.event_name == 'pull_request' }}
-        run: |
-          git fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main
-          node scripts/asset-version-collision-guard.js
-
-      # Runs the whole unit suite (npm test -> test:unit), not a hand-picked
-      # subset. Listing individual scripts here meant tests added later were
-      # never enforced: ws-origin, social-auth-boundary, social-reconcile,
-      # redis-defaults and docker-build-context all existed but never ran in
-      # CI, so the boundaries they guard were only checked if someone happened
-      # to run npm test locally. Adding a test to test:unit is now enough.
-      #
-      # test:security and test:site ARE now run, in the "Integration suites"
-      # step below, against the server this job boots. They need three things
-      # the old single-curl step did not provide, which is why enrolling them
-      # took more than moving a line:
-      #   - ADMIN_USER/ADMIN_PASS, or test:site skips 7 of its 10 sections and
-      #     test:security skips its authenticated half;
-      #   - FROST_INGEST_TOKEN of at least 32 characters, or the ingest route is
-      #     disabled and answers 503 rather than 401 (server.js);
-      #   - test:site BEFORE test:security, because test:security asserts that
-      #     repeated failed logins are rate limited, which leaves the limiter
-      #     tripped for anything that tries to log in afterwards.
-      - name: Unit tests
-        run: npm test
-
-      # A registry 503 and a real advisory both exited 1 here, so an npm
-      # infrastructure outage was INDISTINGUISHABLE from a vulnerability -- and
-      # because this step gated the two below, an outage also silently SKIPPED
-      # the security integration suite. It has now happened twice in one night.
-      #
-      # This is the same defect as the one just fixed in scripts/deploy-drift.js:
-      # a failure of the MEASUREMENT must not wear the same colour as a failure
-      # of the thing measured. There, "the instrument did not run" was scored as
-      # agreement; here it is scored as a vulnerability. Both are wrong in the
-      # same way and for the same reason -- the outcome was read off a single
-      # exit code that could mean either.
-      #
-      # A real report always carries "metadata"; the endpoint-error response
-      # never does. That is the discriminator, and it is applied BEFORE the
-      # exit-code branch so that no outcome can route around it.
-      #
-      # It used to sit only on the failure arm, which is the wrong half. The
-      # arm that needed it most is the one that lets a release through: `exit 0`
-      # was read off the exit code alone, so an npm that answered 0 while
-      # emitting nothing -- a stub on PATH, a wrapper, a future change in exit
-      # semantics -- printed "audit clean" and passed. The same zero means "no
-      # advisories" and "the instrument did not run", and only one of those is
-      # a reason to ship.
-      #
-      # Both shapes measured before relying on either (2025-09-03): a clean
-      # report is exit 0 / 380 B / auditReportVersion 2 with "metadata" and
-      # total 0; the proxy's 500 is exit 1 / 2385 B with no "metadata" at all.
-      - name: Audit production dependencies
-        run: |
-          set +e
-          for attempt in 1 2 3; do
-            OUT=$(npm audit --omit=dev --audit-level=high --json 2>audit.err)
-            CODE=$?
-            if ! printf '%s' "$OUT" | grep -q '"metadata"'; then
-              echo "audit endpoint did not answer (attempt $attempt of 3, exit $CODE):"
-              cat audit.err
-              printf '%s' "$OUT" | head -c 2000
-              [ "$attempt" -lt 3 ] && sleep $((attempt * 20))
-              continue
-            fi
-            # COVERAGE. The guard above proves npm ANSWERED. It cannot prove npm
-            # LOOKED. A registry answering 200 with an empty-but-perfect report
-            # -- correct auditReportVersion, correct metadata, total 0 -- is
-            # structurally indistinguishable from a real clean audit, so no
-            # amount of shape checking separates them. Validating structure
-            # proves the instrument replied, never that it measured.
-            #
-            # The permanently reachable version needs no hostile registry at
-            # all: `--omit=dev` audits the production closure, so if a refactor
-            # moves packages into devDependencies or the closure otherwise
-            # collapses, this step passes vacuously and keeps passing.
-            #
-            # So the floor is an INVARIANT rather than a threshold: the prod
-            # closure necessarily CONTAINS every dependency package.json
-            # declares, so `prod < declared` means the report is not describing
-            # this project. Measured 2026-09-04: 14 declared, 97 in the closure.
-            # Deriving the floor from package.json at runtime is deliberate --
-            # a literal here would be a number people bump until it means
-            # nothing, and this one never needs raising.
-            printf '%s' "$OUT" > audit.json
-            COV=$(node -e 'const r=require("./audit.json"),p=require("./package.json");const ver=r&&typeof r.auditReportVersion==="number"&&r.auditReportVersion>=1;const vuln=r&&typeof r.vulnerabilities==="object"&&r.vulnerabilities!==null&&!Array.isArray(r.vulnerabilities);const meta=r&&typeof r.metadata==="object"&&r.metadata!==null;const mv=meta&&typeof r.metadata.vulnerabilities==="object"?r.metadata.vulnerabilities:null;const mvCounts=mv&&typeof mv.high==="number"&&typeof mv.critical==="number";const noErr=r&&!r.error&&!r.message;const structValid=ver&&vuln&&meta&&mv&&mvCounts&&noErr?1:0;const isClean=structValid&&mv.high===0&&mv.critical===0?1:0;const m=meta&&r.metadata.dependencies;const prod=m&&typeof m.prod==="number"&&Number.isFinite(m.prod)?m.prod:-1;const declared=Object.keys(p.dependencies||{}).length;console.log(prod+" "+declared+" "+structValid+" "+isClean);')
-            rm -f audit.json
-            set -- $COV
-            if [ "$2" -lt 1 ]; then
-              echo "::error::audit coverage floor is vacuous -- package.json declares no production dependencies, so the floor would admit any report at all. Refusing to certify."
-              rm -f audit.err
-              exit 1
-            fi
-            if [ "$1" -lt "$2" ]; then
-              echo "::error::npm audit reported $1 production dependencies but package.json declares $2. A report cannot cover fewer packages than are declared, so this is a well-formed report of the wrong thing -- an INSTRUMENT failure, NOT a clean audit."
-              rm -f audit.err
-              exit 1
-            fi
-            if [ "$3" -ne 1 ]; then
-              echo "::error::npm audit report is malformed, suppressed, or invalid -- an INSTRUMENT failure, NOT a clean audit."
-              rm -f audit.err
-              exit 1
-            fi
-            echo "audit coverage: $1 production dependencies audited (floor $2 declared)"
-            if [ "$CODE" -eq 0 ]; then
-              if [ "$4" -eq 1 ]; then
-                echo "audit clean (attempt $attempt)"
-                rm -f audit.err
-                exit 0
-              fi
-              echo "::error::npm audit exited 0 but report contains advisories or is not clean -- an INSTRUMENT failure, NOT a clean audit."
-              rm -f audit.err
-              exit 1
-            fi
-            echo "::error::npm audit found advisories at high or above"
-            printf '%s' "$OUT" | head -c 20000
-            rm -f audit.err
-            exit 1
-          done
-          rm -f audit.err
-          echo "::error::npm audit could not run -- the registry was unreachable after 3 attempts. This is an INSTRUMENT failure and NOT a clean audit; re-run when the registry recovers."
-          exit 1
-
-      # !cancelled() rather than the default success(): a failure above must not
-      # decide whether the security suite runs. Actions has no per-step
-      # dependency, so this is the available way to stop an npm outage from
-      # costing us the integration coverage as well.
-      - name: Run migrations
-        if: ${{ !cancelled() }}
-        env:
-          PG_HOST: localhost
-          PG_PORT: 5432
-          PG_DATABASE: snfx_test
-          PG_USER: testuser
-          PG_PASSWORD: testpass
-        run: |
-          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -v ON_ERROR_STOP=1 -f migrate/schema.sql
-          psql "postgresql://testuser:testpass@localhost:5432/snfx_test" -v ON_ERROR_STOP=1 -f migrate/002_auth_audit.sql
-
-      - name: Integration suites (site + security)
-        if: ${{ !cancelled() }}
-        env:
-          PG_HOST: localhost
-          PG_PORT: 5432
-          PG_DATABASE: snfx_test
-          PG_USER: testuser
-          PG_PASSWORD: testpass
-          SESSION_SECRET: ci-test-secret-not-real
-          INITIAL_ADMIN_PASSWORD: CiTest!2024
-          NODE_ENV: test
-          ADMIN_USER: homeadmin
-          ADMIN_PASS: CiTest!2024
-          BASE_URL: http://localhost:3000
-          # Must be >= 32 characters. Below that server.js disables ingest
-          # altogether and the Frost assertions get 503 where they expect 401.
-          FROST_INGEST_TOKEN: ci-ingest-token-not-real-000000000000
-          # There is no bind mount here, and there should not be: this runner is
-          # exactly the disposable filesystem the uploads gate exists to refuse.
-          # But the gate refuses BEFORE the extension whitelist and the magic-byte
-          # check, so with it armed no upload ever reaches them and three
-          # pre-existing security contracts stop being observed while looking
-          # green in principle -- they only went red because they assert the exact
-          # status (400), not merely "not 200". A looser assertion would have
-          # switched off SVG and magic-byte coverage silently.
-          #
-          # So the hatch is opened HERE and only here, for the one step that needs
-          # uploads to reach their validators. It is deliberately NOT set on the
-          # unit-test step above, and tests/uploads-durability.js asserts both
-          # halves of that placement, plus a must-fail control proving the gate
-          # still refuses this very directory when the hatch is unset. Relaxing
-          # those three assertions to accept 503 would have been the dangerous
-          # repair: green, and permanently blind.
-          UPLOADS_REQUIRE_MOUNT: '0'
-        run: |
-          node server.js &
-          SERVER_PID=$!
-          for _ in $(seq 1 30); do
-            curl -fsS http://localhost:3000 >/dev/null 2>&1 && break
-            sleep 1
-          done
-          curl -f http://localhost:3000 >/dev/null || { kill $SERVER_PID 2>/dev/null || true; exit 1; }
-          set +e
-          npm run test:site;     SITE=$?
-          npm run test:security; SEC=$?
-          set -e
-          kill $SERVER_PID 2>/dev/null || true
-          echo "test:site exit=$SITE  test:security exit=$SEC"
-          [ "$SITE" -eq 0 ] && [ "$SEC" -eq 0 ]
+        run: node scripts/asset-version-collision-guard.js

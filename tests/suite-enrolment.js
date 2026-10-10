@@ -12,7 +12,7 @@
 //     to run npm test locally. Adding a test to test:unit is now enough.
 //
 // Five test files existed, passed locally, and guarded nothing. The fix --
-// point CI at `npm test` -> `test:unit` -- is correct, and the closing claim
+// point main/manual regression at `npm test` -> `test:unit` -- is correct, and the closing claim
 // "Adding a test to test:unit is now enough" is true. But NOTHING VERIFIES
 // THAT ANYONE DID IT. A test file that is never wired in never runs, and a
 // test that never runs can never fail. It is invisible in exactly the way a
@@ -51,7 +51,7 @@ const YAML = require('yaml');
 const ROOT = path.join(__dirname, '..');
 const TESTS_DIR = __dirname;
 const PKG_PATH = path.join(ROOT, 'package.json');
-const CI_PATH = path.join(ROOT, '.github', 'workflows', 'ci.yml');
+const CI_PATH = path.join(ROOT, '.github', 'workflows', 'regression.yml');
 
 let pass = 0, fail = 0;
 function ok(cond, name, detail) {
@@ -225,7 +225,7 @@ function evaluate({ present, chained, excluded }) {
 // ---------------------------------------------------------------------------
 ok(fs.existsSync(PKG_PATH), 'package.json exists to be read', `expected a file at ${PKG_PATH}`);
 ok(fs.existsSync(TESTS_DIR), 'tests/ exists to be enumerated', `expected a directory at ${TESTS_DIR}`);
-ok(fs.existsSync(CI_PATH), 'ci.yml exists to be checked', `expected a file at ${CI_PATH}`);
+ok(fs.existsSync(CI_PATH), 'regression.yml exists to be checked', `expected a file at ${CI_PATH}`);
 
 // The two server-dependent suites deliberately remain outside test:unit, so
 // package enrolment alone cannot prove CI runs them. Parse the live workflow
@@ -236,16 +236,16 @@ ok(fs.existsSync(CI_PATH), 'ci.yml exists to be checked', `expected a file at ${
 let ci;
 try {
   ci = YAML.parse(fs.readFileSync(CI_PATH, 'utf8'));
-  ok(ci && typeof ci === 'object', 'ci.yml parses as a workflow object');
+  ok(ci && typeof ci === 'object', 'regression.yml parses as a workflow object');
 } catch (err) {
-  ok(false, 'ci.yml parses as a workflow object', err.message);
+  ok(false, 'regression.yml parses as a workflow object', err.message);
   ci = {};
 }
 
-const ciSteps = ci?.jobs?.['lint-and-test']?.steps;
+const ciSteps = ci?.jobs?.['full-regression']?.steps;
 ok(Array.isArray(ciSteps) && ciSteps.length > 0,
-  'the lint-and-test job has executable steps',
-  'jobs.lint-and-test.steps is missing or empty');
+  'the full-regression job has executable steps',
+  'jobs.full-regression.steps is missing or empty');
 
 const integrationStep = Array.isArray(ciSteps)
   ? ciSteps.find(step => step?.name === 'Integration suites (site + security)')

@@ -110,7 +110,7 @@ ok(uploadsMount.check(conjured, { env: {} }).ok === false,
 // ---------------------------------------------------------------------------
 console.log('\n  the CI hatch');
 
-const CI = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+const CI = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'regression.yml'), 'utf8');
 
 // MUST-FAIL CONTROL. The real repository directory, which is what CI checks out
 // and boots the server against, with the hatch UNSET. If this ever passes, the

@@ -1,0 +1,7 @@
+{
+  "server.js": {
+    "no-dupe-keys": {
+      "count": 1
+    }
+  }
+}

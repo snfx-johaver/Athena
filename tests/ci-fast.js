@@ -1,0 +1,129 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const YAML = require('yaml');
+
+const root = path.join(__dirname, '..');
+const readWorkflow = name => YAML.parse(fs.readFileSync(path.join(root, '.github', 'workflows', name), 'utf8'));
+const pkg = require('../package.json');
+
+function checkWorkflow(ci, regression, release) {
+  assert.deepEqual(ci.on.pull_request.branches, ['main']);
+  assert.equal(ci.permissions.contents, 'read');
+  assert.equal(ci.concurrency['cancel-in-progress'], true);
+  assert.equal(regression.on.pull_request, undefined);
+  assert.deepEqual(regression.on.push.branches, ['main']);
+  assert(Object.hasOwn(regression.on, 'workflow_dispatch'));
+  const fast = ci.jobs['lint-and-test'];
+  assert.equal(fast.services, undefined, 'PR must not boot services');
+  assert(fast['timeout-minutes'] <= 5);
+  const runs = fast.steps.filter(step => step.run).map(step => step.run);
+  assert(runs.includes('npm run ci:fast'));
+  assert(!runs.some(run => /\bnpm test\b|test:(?:unit|site|security)|npm audit|node server\.js|curl|git push/.test(run)));
+  assert(!fast.steps.some(step => step['continue-on-error'] || step.if === 'false'));
+  const regressionSteps = regression.jobs['full-regression'].steps;
+  assert(regressionSteps.some(step => step.run === 'npm test'));
+  assert(regressionSteps.some(step => step.name === 'Audit production dependencies'));
+  assert(regressionSteps.some(step => step.name === 'Integration suites (site + security)'));
+  assert.equal(regressionSteps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
+    '${{ github.ref }}');
+  assert.equal(release.concurrency['cancel-in-progress'], false);
+  assert.equal(release.jobs.release.needs, undefined);
+  assert.equal(Object.hasOwn(release.on, 'workflow_run'), false);
+  assert(release.jobs.release.steps.some(step => step.run?.includes('git push --atomic --follow-tags origin main')));
+  assert(release.jobs.release.steps.some(step => step.name === 'Refuse to publish if main moved under this run'));
+  for (const script of ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-controls']) {
+    assert(pkg.scripts['ci:fast'].includes(`npm run ${script}`), `Missing fast check ${script}`);
+  }
+}
+
+async function main() {
+  const ci = readWorkflow('ci.yml');
+  const regression = readWorkflow('regression.yml');
+  const release = readWorkflow('release.yml');
+  checkWorkflow(ci, regression, release);
+  for (const mutate of [
+    value => { value.jobs['lint-and-test'].steps.push({ run: 'npm test' }); },
+    value => { value.jobs['lint-and-test'].services = { postgres: {} }; },
+    value => { value.jobs['lint-and-test'].steps = []; },
+  ]) {
+    const broken = structuredClone(ci);
+    mutate(broken);
+    assert.throws(() => checkWorkflow(broken, regression, release));
+  }
+  const manualMissing = structuredClone(regression);
+  delete manualMissing.on.workflow_dispatch;
+  assert.throws(() => checkWorkflow(ci, manualMissing, release));
+
+  const { ESLint } = require('eslint');
+  const eslint = new ESLint({ cwd: root });
+  const valid = await eslint.lintText('const value = { key: 1 };', { filePath: 'scripts/ci-lint-probe.js' });
+  const invalid = await eslint.lintText('const value = { key: 1, key: 2 };', { filePath: 'scripts/ci-lint-probe.js' });
+  assert.equal(valid[0].errorCount, 0);
+  assert(invalid[0].messages.some(message => message.ruleId === 'no-dupe-keys'));
+  const eslintCli = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
+  const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const lintDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-lint-baseline-'));
+  try {
+    const lintServer = source => {
+      fs.writeFileSync(path.join(lintDir, 'server.js'), source);
+      return spawnSync(process.execPath, [
+        eslintCli, '--config', path.join(root, 'eslint.config.js'),
+        '--suppressions-location', path.join(root, 'eslint-suppressions.json'), 'server.js',
+      ], { cwd: lintDir, encoding: 'utf8' });
+    };
+    const baseline = lintServer(serverSource);
+    assert.equal(baseline.status, 0, `Existing lint baseline must remain usable: ${baseline.stdout}${baseline.stderr}`);
+    const extraDuplicate = lintServer(serverSource + '\nconst ciBaselineProbe = { key: 1, key: 2 };');
+    assert.equal(extraDuplicate.status, 1, 'A new server duplicate must exceed the existing baseline');
+    assert(extraDuplicate.stdout.includes('no-dupe-keys'));
+  } finally {
+    fs.unlinkSync(path.join(lintDir, 'server.js'));
+    fs.rmdirSync(lintDir);
+  }
+
+  const guard = path.join(root, 'scripts', 'offline-unit-guard.js');
+  const runGuard = source => spawnSync(process.execPath, ['--require', guard, '--eval', source],
+    { encoding: 'utf8' });
+  assert.equal(runGuard('require("node:assert").equal(2 + 2, 4)').status, 0);
+  for (const source of [
+    'fetch("https://example.invalid")',
+    'require("node:http").get("http://example.invalid")',
+    'require("node:net").createServer().listen(0)',
+    'require("node:child_process").spawnSync(process.execPath, ["--version"])',
+  ]) {
+    const result = runGuard(`try { ${source}; } catch {} process.exit(0);`);
+    assert.equal(result.status, 1, 'Caught network/process denial must still fail the suite');
+  }
+
+  const syntaxProbe = path.join(root, 'scripts', 'ci-syntax-probe.cjs');
+  const secretProbe = path.join(root, 'ci-secret-probe.txt');
+  assert(!fs.existsSync(syntaxProbe) && !fs.existsSync(secretProbe), 'Control paths must not overwrite existing files');
+  try {
+    fs.writeFileSync(syntaxProbe, 'const duplicate = 1; const duplicate = 2;');
+    const syntax = spawnSync(process.execPath, [path.join(root, 'scripts', 'check-server-js.js')],
+      { cwd: root, encoding: 'utf8' });
+    assert.equal(syntax.status, 1);
+    assert((syntax.stderr || '').includes('ci-syntax-probe.cjs'), 'Syntax runner must identify the planted file');
+    fs.unlinkSync(syntaxProbe);
+    fs.writeFileSync(secretProbe, 'GITHUB_TOKEN=' + 'ghp_' + 'A'.repeat(36));
+    const secrets = spawnSync(process.execPath, [path.join(root, 'scripts', 'scan-secrets.js')],
+      { cwd: root, encoding: 'utf8', timeout: 30000 });
+    assert.equal(secrets.status, 1);
+    assert((secrets.stdout || '').includes('ci-secret-probe.txt'), 'Scanner must find the untracked planted token');
+    assert(!(secrets.stdout || '').includes('ghp_' + 'A'.repeat(36)), 'Secret output must be masked');
+  } finally {
+    for (const file of [syntaxProbe, secretProbe]) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+  }
+  console.log('CI controls: workflow split, lint, syntax, offline enforcement and masked secrets rejected planted failures');
+}
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -70,7 +70,19 @@ v24.20.0 does not reproduce it (measured 0/300).
   sounds too obvious to write down, and it is the step that keeps failing —
   including a ceiling designed across several messages that the file had
   already defined (row 23).
-- `npm run test:unit` must exit 0 with the suite counts unchanged (see trap 22).
+- Run `npm run ci:fast` before a PR: existing build/browser syntax and Docker
+  context checks, server/tool syntax compilation without execution, scoped
+  correctness lint, curated pure units, real disposable PostgreSQL schema
+  validation, and offline secrets scan. Node v24.20.0 or later is required.
+  This untyped JavaScript repo has no TypeScript check or bundler build; do not
+  invent those successes. Browser syntax remains covered by `test:client-js`.
+- PR CI is fast/offline; full `npm test` and local-server site/security
+  integration run on main or via the Regression workflow's manual trigger.
+  New regression tests must still be enrolled in `test:unit`. Add to the fast
+  allowlist only after confirming the test is pure, bounded and offline.
+  For CI-only changes, run targeted positive/failing controls, not the complete
+  local regression suite. Run relevant extra suites for architecture changes.
+  Never point CI at live Scout/SNFX, publish content, or execute real actions.
 - Rebase onto `origin/main` before trusting a green: the release suite compares
   `package.json` against the newest **tag**, so a release landing upstream turns
   an unchanged tree red.
