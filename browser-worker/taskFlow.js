@@ -2,7 +2,7 @@
 
 function resumeBrowserTask(job, prompt, addEvent) {
   if (job.takeover || job.pendingApproval || !job.page
-      || !['running', 'paused', 'awaiting_followup'].includes(job.status)) {
+      || job.status !== 'awaiting_followup') {
     return {
       ok: false,
       status: 409,

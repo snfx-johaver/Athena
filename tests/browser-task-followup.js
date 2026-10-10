@@ -114,6 +114,24 @@ async function check(label, fn) {
       status: 409,
       error: 'Browser task is not ready for a follow-up',
     });
+
+    await check('follow-up cannot overwrite an active or paused browser turn', async () => {
+      for (const status of ['running', 'paused']) {
+        const job = {
+          status,
+          prompt: 'first instruction',
+          page: {},
+          takeover: false,
+          pendingApproval: null,
+        };
+        assert.deepStrictEqual(resumeBrowserTask(job, 'second instruction', () => {}), {
+          ok: false,
+          status: 409,
+          error: 'Browser task is not ready for a follow-up',
+        });
+        assert.strictEqual(job.prompt, 'first instruction');
+      }
+    });
   });
 
   await check('returning control restores awaiting-followup instead of claiming active execution', async () => {

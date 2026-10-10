@@ -84,6 +84,42 @@ function check(label, fn) {
     assert.strictEqual(dispatches, 0);
   });
 
+  await check('app boundary rejects supplied non-string URLs before lookup or dispatch', async () => {
+    let activeLookups = 0;
+    let dispatches = 0;
+    const handler = createBrowserTaskRequestHandler({
+      activeBrowserTasks: {
+        get() {
+          activeLookups += 1;
+          return null;
+        },
+        set() {
+          throw new Error('invalid input must not create active task state');
+        },
+        delete() {},
+      },
+      auditCreated() {
+        throw new Error('invalid input must not create an audit event');
+      },
+      browserTasks: {
+        async create() {
+          dispatches += 1;
+          return { ok: true, status: 202, value: { id: 'unexpected' } };
+        },
+      },
+      isCutoverEnabled: () => true,
+      ownerFromRequest: () => 'joris',
+    });
+    for (const initialUrl of [null, false, 0, [], ['https://example.com'], {}]) {
+      const res = response();
+      await handler({ body: { prompt: 'Do nothing', initialUrl }, ip: '127.0.0.1' }, res);
+      assert.strictEqual(res.statusCode, 400);
+      assert.strictEqual(res.body.code, 'invalid_initial_url');
+    }
+    assert.strictEqual(activeLookups, 0);
+    assert.strictEqual(dispatches, 0);
+  });
+
   await check('app boundary dispatches normalized public HTTP and HTTPS controls', async () => {
     const dispatched = [];
     const active = new Map();
