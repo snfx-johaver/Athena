@@ -113,6 +113,7 @@ const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const {
+  failedRouteResponse: sentinelLinkedinFailedRouteResponse,
   responseMetadata: sentinelLinkedinResponseMetadata,
   routeSentinelLinkedinDraft,
 } = require('./lib/sentinelLinkedinDraft');
@@ -1861,10 +1862,7 @@ async function routeSentinelLinkedinDraftSafely(text, req) {
     logger.error('app', 'SENTINEL LinkedIn draft route failed', {
       message: error.message,
     }, req.ip);
-    return {
-      text: 'The authorized ATLAS LinkedIn draft route failed before a receipt was created. '
-        + 'Nothing was published or scheduled.',
-    };
+    return sentinelLinkedinFailedRouteResponse(text);
   }
 }
 

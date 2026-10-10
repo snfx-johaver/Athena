@@ -7,6 +7,7 @@ const {
   BOARD_SLUG,
   buildAction,
   classifySentinelLinkedinRequest,
+  failedRouteResponse,
   responseMetadata,
   routeSentinelLinkedinDraft,
 } = require('../lib/sentinelLinkedinDraft');
@@ -184,6 +185,13 @@ async function main() {
     ]) {
       assert.strictEqual(classifySentinelLinkedinRequest(prompt).externalRequested, true, prompt);
     }
+    for (const prompt of [
+      'SENTINEL, draft a LinkedIn preview and explain how I could publish it later.',
+      'SENTINEL, create a LinkedIn draft; tell me what publishing would involve.',
+      'SENTINEL, create a LinkedIn preview and explain how I could post it.',
+    ]) {
+      assert.strictEqual(classifySentinelLinkedinRequest(prompt).externalRequested, false, prompt);
+    }
   });
 
   await check('does not create drafts for advisory or explanatory prompts', () => {
@@ -215,6 +223,14 @@ async function main() {
       classifySentinelLinkedinRequest(
         'SENTINEL, create a guide explaining how to prepare a LinkedIn draft preview.',
       ),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest('How do I ask SENTINEL to draft a LinkedIn post?'),
+      null,
+    );
+    assert.strictEqual(
+      classifySentinelLinkedinRequest('Can SENTINEL draft a LinkedIn preview?'),
       null,
     );
   });
@@ -374,14 +390,18 @@ async function main() {
           }),
         },
       },
+      {
+        name: 'runtime exception fallback',
+        directResult: failedRouteResponse(prompt),
+      },
     ];
     for (const testCase of cases) {
-      const result = await routeSentinelLinkedinDraft({
-        text: prompt,
-        owner: 'owner@example.com',
-        env: { SENTINEL_LINKEDIN_DRAFT_WAIT_MS: '0' },
-        ...testCase.input,
-      });
+      const result = testCase.directResult || await routeSentinelLinkedinDraft({
+          text: prompt,
+          owner: 'owner@example.com',
+          env: { SENTINEL_LINKEDIN_DRAFT_WAIT_MS: '0' },
+          ...testCase.input,
+        });
       assert.deepStrictEqual(responseMetadata(result), expectedMetadata, testCase.name);
       assert.match(result.text, /External action: unavailable/, testCase.name);
       assert.doesNotMatch(result.text, /approval_required/, testCase.name);
@@ -395,6 +415,16 @@ async function main() {
     });
     assert.strictEqual(responseMetadata(draftOnly), null);
     assert.strictEqual(draftOnly.externalAction, undefined);
+    assert.strictEqual(
+      responseMetadata(failedRouteResponse(
+        'SENTINEL, create a local LinkedIn draft preview.',
+      )),
+      null,
+    );
+    assert.match(
+      serverSource,
+      /return sentinelLinkedinFailedRouteResponse\(text\);/,
+    );
   });
 
   await check('fails closed when the completed receipt has no final preview', async () => {
