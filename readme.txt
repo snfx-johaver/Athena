@@ -1092,7 +1092,7 @@ snfx-online/
         openclaw.plugin.json  Plugin identity, activation and configuration schema
         package.json          OpenClaw extension package entry
     scout/
-      snfx-board-action-consumer.mjs Strict LinkedIn draft and durable feedback action consumer
+      snfx-board-action-consumer.mjs Strict LinkedIn/HUB preparation and durable feedback consumer
       snfx-knowledge-publisher.mjs One-shot Work/Shared selective knowledge publisher
       knowledge-manifest.example.json Exact-heading Scout knowledge allowlist example
 
@@ -1150,6 +1150,7 @@ snfx-online/
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
+    frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
@@ -1967,6 +1968,7 @@ snfx-online/
     frost-executive-boards.js Structured executive schema, safe links, action lifecycle,
                              narration isolation, responsive layout and planted controls
     scout-board-action-consumer.js Scout LinkedIn draft and feedback claim/ack regression
+    hub-action-team.js        Employee-safe evidence, tabs, prompt edits and durable Scout feedback
     sentinel-linkedin-draft.js SENTINEL-to-ATLAS reversible draft routing, receipts,
                              marker preservation and 50-prompt clean streak
     frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production

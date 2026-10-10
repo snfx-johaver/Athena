@@ -1309,6 +1309,7 @@ const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
 const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
 const frostExecutiveMetadata = require('./lib/frostExecutiveMetadata');
+const frostHubTeam = require('./lib/frostHubTeam');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
 const FROST_STATIC_TABS = [
@@ -1489,6 +1490,14 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     if (executive.error) return { error: executive.error };
     if (Object.prototype.hasOwnProperty.call(metadata, 'executive')) {
       metadata = { ...metadata, executive: executive.executive };
+    }
+    if (Object.prototype.hasOwnProperty.call(metadata, 'hub_team')) {
+      if (slug !== 'hub-one-on-one-prep' || agentKey !== 'hub' || raw.public === true) {
+        return { error: 'hub_team is restricted to the private HUB one-on-one prep board' };
+      }
+      const team = frostHubTeam.normaliseHubTeam(metadata.hub_team);
+      if (team.error) return { error: team.error };
+      metadata = { ...metadata, hub_team: team.team };
     }
     if (executive.executive) {
       const actionIds = new Set(actionItems.items.map(item => item.id));
@@ -1826,6 +1835,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       ],
       boards: cataloguedBoards,
       ingestConfigured: !!frostIngestToken(),
+      hubActionsConfigured: process.env.FROST_SCOUT_HUB_ACTIONS_ENABLED === 'true',
     });
   } catch (err) {
     logger.error('app', 'Frost boards read failed', { message: err.message }, req.ip);
@@ -1892,6 +1902,10 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     if (!board || board.visibility !== 'private') {
       return res.status(404).json({ error: 'Private board not found' });
     }
+    if (Object.prototype.hasOwnProperty.call(req.body, 'board_checksum')
+        && req.body.board_checksum !== (board.checksum || '')) {
+      return res.status(409).json({ error: 'Board changed after preview; refresh before requesting this action' });
+    }
     const normalized = frostActions.normaliseActionItems(
       board.metadata && board.metadata.action_items
     );
@@ -1903,6 +1917,12 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     }
     const item = normalized.items.find(candidate => candidate.id === itemId);
     if (!item) return res.status(409).json({ error: 'Board item is stale or no longer exists' });
+    if (item.target && item.target.type === 'hub-preparation' && req.body.action_type === 'send') {
+      const teamBoard = board.slug === 'hub-one-on-one-prep'
+        ? board : await dal.frost.getBoard('hub-one-on-one-prep');
+      const sourceError = frostHubTeam.validateHubPreparationSources(item, teamBoard);
+      if (sourceError) return res.status(409).json({ error: sourceError });
+    }
 
     const prepared = frostActions.prepareActionRequest({
       board,
@@ -1919,7 +1939,9 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     const sameRequest = saved.board_slug === prepared.action.boardSlug
       && saved.item_id === prepared.action.itemId
       && saved.action_type === prepared.action.actionType
-      && saved.action_payload.fingerprint === prepared.action.actionPayload.fingerprint;
+      && saved.action_payload.fingerprint === prepared.action.actionPayload.fingerprint
+      && saved.action_payload.user_comment === prepared.action.actionPayload.user_comment
+      && JSON.stringify(saved.action_payload.feedback) === JSON.stringify(prepared.action.actionPayload.feedback);
     if (!sameRequest) {
       return res.status(409).json({ error: 'Idempotency key was already used for another action' });
     }

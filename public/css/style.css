@@ -6209,6 +6209,42 @@ body.blog-reader-open .blog-card {
   outline: 2px solid var(--fcc-accent, var(--accent));
   outline-offset: 3px;
 }
+.fcc-hub-member {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fcc-hub-member section { margin-bottom: 18px; }
+.fcc-hub-member h5 { margin-bottom: 8px; }
+.fcc-hub-member .fcc-hub-prep {
+  table-layout: fixed;
+  width: 100%;
+}
+.fcc-hub-prep th:first-child { width: 28%; }
+.fcc-hub-member .fcc-hub-prep tbody th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fcc-hub-sources {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+.fcc-hub-sources a,
+.fcc-hub-citations a,
+.fcc-hub-prep a {
+  color: var(--accent2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fcc-hub-sources a { min-height: 44px; }
+.fcc-hub-freshness,
+.fcc-hub-citations { color: var(--muted); }
+.fcc-action-item .fcc-action-error { color: var(--frost-status-critical); }
+.fcc-action-item .fcc-action-unavailable { color: var(--frost-status-issue); }
+#fcc-team-panel:focus-visible {
+  outline: 2px solid var(--fcc-accent, var(--accent));
+  outline-offset: 3px;
+}
 .fcc-report-status {
   display: inline-flex;
   align-items: center;
