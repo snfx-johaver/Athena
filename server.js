@@ -5718,6 +5718,8 @@ function startStreamingAiResponse(res) {
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
 }
 
+const DIRECT_CHAT_TIMEOUT_MS = 150_000;
+
 function createDirectChatAbort(res) {
   const controller = new AbortController();
   res.on('close', function() {
@@ -7176,6 +7178,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const int = settings.integrations || {};
       const openaiModel = model || int.openaiModel || 'gpt-4o';
       const requestAbort = createDirectChatAbort(res);
+      const providerSignal = AbortSignal.any([
+        requestAbort.signal,
+        AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
+      ]);
       const resp = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -7183,7 +7189,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'Authorization': `Bearer ${apiKey}`,
         },
         body: JSON.stringify({ model: openaiModel, messages: modelMessages, stream: true }),
-        signal: requestAbort.signal,
+        signal: providerSignal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
@@ -7201,7 +7207,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         destination: res,
         provider: 'openai',
         serviceName: 'OpenAI',
-        signal: requestAbort.signal,
+        signal: providerSignal,
         isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
       if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
@@ -7211,6 +7217,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const settings = readJSON('settings.json');
       const int = settings.integrations || {};
       const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
+      res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert OpenAI-style messages to Anthropic format
       const systemMsg = modelMessages.find(m => m.role === 'system');
       const nonSystemMsgs = modelMessages.filter(m => m.role !== 'system');
@@ -7223,6 +7230,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       if (systemMsg) anthropicBody.system = systemMsg.content;
 
       const requestAbort = createDirectChatAbort(res);
+      const providerSignal = AbortSignal.any([
+        requestAbort.signal,
+        AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
+      ]);
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
@@ -7231,15 +7242,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify(anthropicBody),
-        signal: requestAbort.signal,
+        signal: providerSignal,
       });
       if (!resp.ok) {
         const err = await resp.text().catch(() => 'unknown');
         console.error('[AI] Anthropic error:', resp.status, err.slice(0, 200));
         return res.status(502).json({ error: 'Anthropic service error', provider: 'anthropic', reason: 'upstream_error' });
       }
-      // Same rail-honesty fix as the OpenAI branch above.
-      res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert Anthropic SSE stream to OpenAI-compatible SSE format
       startStreamingAiResponse(res);
       await relayAnthropicStream({
@@ -7247,7 +7256,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         destination: res,
         provider: 'anthropic',
         serviceName: 'Anthropic',
-        signal: requestAbort.signal,
+        signal: providerSignal,
         isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
       if (!requestAbort.signal.aborted && !res.writableEnded) res.end();
@@ -7457,6 +7466,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         reasoningEffort: getReasoningEffort(),
       });
       const requestAbort = createDirectChatAbort(res);
+      const providerSignal = AbortSignal.any([
+        requestAbort.signal,
+        AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
+      ]);
       const localInit = {
         method: 'POST',
         headers: {
@@ -7464,7 +7477,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           ...(LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {}),
         },
         body: JSON.stringify(chatBody),
-        signal: requestAbort.signal,
+        signal: providerSignal,
       };
       let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', localInit);
       // Ollama builds older than 0.33 do not know `reasoning_effort`. They
@@ -7488,7 +7501,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         destination: res,
         provider: 'local',
         serviceName: getAiProviderName(),
-        signal: requestAbort.signal,
+        signal: providerSignal,
         isCancelled: () => requestAbort.signal.aborted || res.destroyed,
       });
       if (!requestAbort.signal.aborted && !res.writableEnded) res.end();

@@ -96,6 +96,8 @@ async function relay(chunks, options = {}) {
     provider: options.provider || 'hermes',
     serviceName: options.serviceName || 'Hermes',
     signal: options.signal,
+    maxPendingBytes: options.maxPendingBytes,
+    backpressureTimeoutMs: options.backpressureTimeoutMs,
     isCancelled: options.isCancelled || (() => false),
   });
   return { body, destination, result, rendered: rendered(destination.output) };
@@ -159,6 +161,50 @@ async function check(name, fn) {
     });
     assert.strictEqual(outcome.rendered.text, 'SNFX-E2E conversational control OK');
     assert.strictEqual(outcome.rendered.error, null);
+  });
+
+  for (const finishReason of ['length', 'tool_calls', 'function_call', 'content_filter']) {
+    await check(`${finishReason} cannot become a successful direct-provider response`, async () => {
+      const outcome = await relay([
+        'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+        `data: {"choices":[{"delta":{},"finish_reason":"${finishReason}"}]}\n\n`,
+        'data: [DONE]\n\n',
+      ]);
+      assert.strictEqual(outcome.result.terminalSeen, false);
+      assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+      assert.match(outcome.destination.output, /"reason":"incomplete_stream"/);
+    });
+  }
+
+  await check('bare DONE cannot prove successful completion', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+  });
+
+  await check('stop without DONE remains incomplete', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+    ]);
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+  });
+
+  await check('duplicate or conflicting finish reasons are malformed', async () => {
+    for (const secondReason of ['stop', 'length']) {
+      const outcome = await relay([
+        'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        `data: {"choices":[{"delta":{},"finish_reason":"${secondReason}"}]}\n\n`,
+        'data: [DONE]\n\n',
+      ]);
+      assert.strictEqual(outcome.result.terminalSeen, false);
+      assert.strictEqual(outcome.result.error.reason, 'malformed_stream');
+    }
   });
 
   await check('a final chat-completion message is adapted when no deltas carried content', async () => {
@@ -239,6 +285,40 @@ async function check(name, fn) {
     assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
   });
 
+  await check('all direct providers bound backpressure that never drains', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+    ], {
+      destination: { blockAt: 1, noDrain: true },
+      backpressureTimeoutMs: 10,
+    });
+    assert.strictEqual(outcome.result.error.reason, 'timeout');
+    assert.match(outcome.destination.output, /"reason":"timeout"/);
+    assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
+  });
+
+  await check('unterminated stream events have a byte ceiling', async () => {
+    const below = await relay(['1234567'], { maxPendingBytes: 7 });
+    assert.strictEqual(below.result.error.reason, 'incomplete_stream');
+
+    const above = await relay(['12345678'], { maxPendingBytes: 7 });
+    assert.strictEqual(above.result.error.reason, 'malformed_stream');
+    assert.match(above.destination.output, /"reason":"malformed_stream"/);
+
+    const unicode = await relay(['\u{1F600}\u{1F600}'], { maxPendingBytes: 7 });
+    assert.strictEqual(unicode.result.error.reason, 'malformed_stream');
+  });
+
+  await check('chunked event boundaries do not count completed frames as pending bytes', async () => {
+    const outcome = await relay([
+      'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n',
+      '\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ], { maxPendingBytes: 80 });
+    assert.strictEqual(outcome.result.error, null);
+    assert.strictEqual(outcome.rendered.text, 'OK');
+  });
+
   await check('client cancellation cancels upstream without manufacturing a failure', async () => {
     let cancelled = false;
     const outcome = await relay([
@@ -276,6 +356,7 @@ async function check(name, fn) {
   await check('DONE with no visible content produces a user-visible empty-response failure', async () => {
     const outcome = await relay([
       'data: {"choices":[{"delta":{"content":"   "},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
       'data: [DONE]\n\n',
     ]);
     assert.strictEqual(outcome.result.contentSeen, false);
@@ -289,6 +370,7 @@ async function check(name, fn) {
     const outcome = await relay([
       'event: message_start\ndata: {"type":"message_start","message":{"role":"assistant"}}\n\n',
       'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Anthropic OK"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
       'event: message_stop\ndata: {"type":"message_stop"}\n\n',
     ], {
       protocol: 'anthropic',
@@ -302,6 +384,80 @@ async function check(name, fn) {
     });
     assert.strictEqual(outcome.rendered.text, 'Anthropic OK');
     assert.strictEqual(outcome.rendered.error, null);
+  });
+
+  for (const stopReason of ['max_tokens', 'tool_use', 'pause_turn', 'stop_sequence']) {
+    await check(`Anthropic ${stopReason} cannot become successful completion`, async () => {
+      const outcome = await relay([
+        'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\n\n',
+        `event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"${stopReason}"}}\n\n`,
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+      ], {
+        protocol: 'anthropic',
+        provider: 'anthropic',
+        serviceName: 'Anthropic',
+      });
+      assert.strictEqual(outcome.result.terminalSeen, false);
+      assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+    });
+  }
+
+  await check('Anthropic visible refusal is a complete user-facing answer', async () => {
+    const outcome = await relay([
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"I cannot help with that."}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"refusal"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.error, null);
+    assert.strictEqual(outcome.result.terminalSeen, true);
+    assert.strictEqual(outcome.rendered.text, 'I cannot help with that.');
+  });
+
+  await check('Anthropic message_stop without end_turn is incomplete', async () => {
+    const outcome = await relay([
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+  });
+
+  await check('Anthropic end_turn without message_stop remains incomplete', async () => {
+    const outcome = await relay([
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.terminalSeen, false);
+    assert.strictEqual(outcome.result.error.reason, 'incomplete_stream');
+  });
+
+  await check('Anthropic duplicate or conflicting stop reasons are malformed', async () => {
+    for (const secondReason of ['end_turn', 'max_tokens']) {
+      const outcome = await relay([
+        'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+        `event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"${secondReason}"}}\n\n`,
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+      ], {
+        protocol: 'anthropic',
+        provider: 'anthropic',
+        serviceName: 'Anthropic',
+      });
+      assert.strictEqual(outcome.result.terminalSeen, false);
+      assert.strictEqual(outcome.result.error.reason, 'malformed_stream');
+    }
   });
 
   await check('Anthropic EOF cannot invent message_stop or DONE', async () => {
@@ -321,6 +477,7 @@ async function check(name, fn) {
 
   await check('Anthropic message_stop without text is an empty response failure', async () => {
     const outcome = await relay([
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
       'event: message_stop\ndata: {"type":"message_stop"}\n\n',
     ], {
       protocol: 'anthropic',
@@ -356,7 +513,9 @@ async function check(name, fn) {
     assert.strictEqual((route.match(/await relayAnthropicStream\(\{/g) || []).length, 1);
     assert.doesNotMatch(route, /pumpAnthropic|function pumpHermes/);
     assert.strictEqual((route.match(/const requestAbort = createDirectChatAbort\(res\)/g) || []).length, 4);
-    assert.strictEqual((route.match(/signal: requestAbort\.signal/g) || []).length, 6);
+    assert.strictEqual((route.match(/const providerSignal = AbortSignal\.any\(/g) || []).length, 3);
+    assert.strictEqual((route.match(/signal: providerSignal/g) || []).length, 6);
+    assert.match(server, /const DIRECT_CHAT_TIMEOUT_MS = 150_000;/);
     assert.match(route, /const hermesSignal = AbortSignal\.any\([^]*?signal: hermesSignal,[^]*?signal: hermesSignal,/);
     assert.match(route, /if \(isTimeoutError\(e\)\)[^]*?status\(504\)[^]*?reason: 'timeout'/);
   });
