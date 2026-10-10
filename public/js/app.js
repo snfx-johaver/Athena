@@ -9303,7 +9303,9 @@
       var browserTaskPoller = window.SNFXAgentTaskRecovery.createPoller({
         poll: pollBrowserTask,
         visibility: function() {
-          return document.hidden ? 'hidden' : 'visible';
+          return document.hidden || (activeBrowserTask && activeBrowserTask.status === 'awaiting_followup')
+            ? 'hidden'
+            : 'visible';
         },
         onError: function(error) {
           updateRequestPath('interrupted', null, activeBrowserRequestPathId);
@@ -9947,7 +9949,7 @@
 
       function ensureBrowserTaskPolling(task) {
         var status = task && task.status;
-        if (status === 'awaiting_followup' || ['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
+        if (['completed', 'failed', 'stopped'].indexOf(status) !== -1) {
           browserTaskPoller.stop();
           return;
         }
@@ -9981,7 +9983,7 @@
                   });
                 }
                 updateRequestPath('completed', null, activeBrowserRequestPathId);
-                return false;
+                return true;
               }
               if (['completed', 'failed', 'stopped'].indexOf(body.status) !== -1) {
                 updateRequestPath(
@@ -10078,7 +10080,11 @@
           body: JSON.stringify({ prompt: text }),
         }).then(function(response) {
           return response.json().then(function(body) {
-            if (!response.ok) throw new Error(body.error || 'Browser follow-up failed');
+            if (!response.ok) {
+              var error = new Error(body.error || 'Browser follow-up failed');
+              error.status = response.status;
+              throw error;
+            }
             updateRequestPath('responding', null, requestPath.id);
             renderBrowserTask(body);
             ensureBrowserTaskPolling(body);
@@ -10092,6 +10098,7 @@
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
           appendMessage('assistant', 'I could not continue the browser task, Sir: '
             + (error.message || 'unavailable'));
+          if (error.status === 409) pollBrowserTask();
           return null;
         });
       }

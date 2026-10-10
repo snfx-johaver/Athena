@@ -629,7 +629,8 @@ check('browser sessions remain open for follow-up instructions', () => {
   assert.match(app, /Browser result: /);
   assert.match(app, /receipt !== browserFollowupReceipt/);
   assert.match(app, /ensureBrowserTaskPolling\(body\)/);
-  assert.match(app, /status === 'awaiting_followup'[\s\S]*?browserTaskPoller\.stop\(\)/);
+  assert.match(app, /activeBrowserTask && activeBrowserTask\.status === 'awaiting_followup'[\s\S]*?'hidden'/);
+  assert.doesNotMatch(app, /status === 'awaiting_followup' \|\| \['completed'/);
   assert.match(app, /createPoller\(\{[\s\S]*?visibility:[\s\S]*?document\.hidden/);
   assert.match(app, /visibilitychange', browserTaskPoller\.visibilityChanged/);
   assert.doesNotMatch(app, /setInterval\(pollBrowserTask/);
@@ -661,6 +662,7 @@ check('multi-action consent follow-up stays on the existing browser task and rep
   assert.doesNotMatch(app, /I have accepted the terms|I am searching|Please wait/);
   assert.match(app, /body\.status === 'awaiting_followup' && body\.result[\s\S]*?Browser result:/);
   assert.match(app, /updateRequestPath\('completed', null, activeBrowserRequestPathId\)/);
+  assert.match(app, /error\.status === 409\) pollBrowserTask\(\)/);
 });
 
 check('all browser header controls share the live action handler', () => {
@@ -687,8 +689,13 @@ check('console layer clears both Frost surfaces and minimized console releases p
 });
 
 check('manual takeover invalidates model actions planned from stale snapshots', () => {
-  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);\s*if \(job\.controlVersion !== controlVersion\) continue;/);
+  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
   assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
+});
+
+check('stop invalidates in-flight planner work before stale actions or results can publish', () => {
+  assert.match(worker, /operation === 'stop'[\s\S]*?job\.cancelled = true;\s*job\.controlVersion \+= 1/);
+  assert.match(taskFlow, /const action = await options\.plan\(job, current\);[\s\S]*?if \(job\.cancelled\) throw new Error\('Task stopped'\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
 });
 
 check('direct chat excludes task-only and stale search context', () => {

@@ -4,7 +4,11 @@ const http = require('http');
 const crypto = require('crypto');
 const { chromium } = require('playwright');
 const { assertSafeUrl, classifyAction } = require('./policy');
-const { resumeBrowserTask, runBrowserTaskSteps } = require('./taskFlow');
+const {
+  resumeBrowserTask,
+  runBrowserTaskSteps,
+  setBrowserTakeover,
+} = require('./taskFlow');
 
 const PORT = Number(process.env.PORT || 3210);
 const WORKER_TOKEN = String(process.env.BROWSER_WORKER_TOKEN || '');
@@ -491,13 +495,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, publicJob(job));
     }
     if (req.method === 'POST' && operation === 'takeover') {
-      if (!job.page) return json(res, 409, { error: 'Browser is not active' });
-      const takeover = payload.active !== false;
-      if (job.takeover !== takeover) job.controlVersion += 1;
-      job.takeover = takeover;
-      job.status = job.takeover ? 'paused' : 'running';
-      if (job.takeover) await snapshot(job);
-      addEvent(job, 'takeover', job.takeover ? 'Manual control enabled' : 'Agent control resumed');
+      const changed = await setBrowserTakeover(job, payload.active, snapshot, addEvent);
+      if (!changed.ok) return json(res, changed.status, { error: changed.error });
       return json(res, 200, publicJob(job));
     }
     if (req.method === 'POST' && operation === 'manual') {
@@ -513,6 +512,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && operation === 'stop') {
       job.cancelled = true;
+      job.controlVersion += 1;
       if (job.resolveApproval) job.resolveApproval(false);
       if (job.resolveFollowup) job.resolveFollowup();
       job.status = 'stopped';

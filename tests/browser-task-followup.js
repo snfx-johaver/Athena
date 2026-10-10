@@ -4,6 +4,7 @@ const assert = require('assert');
 const {
   resumeBrowserTask,
   runBrowserTaskSteps,
+  setBrowserTakeover,
 } = require('../browser-worker/taskFlow');
 
 let checks = 0;
@@ -108,6 +109,62 @@ async function check(label, fn) {
       status: 409,
       error: 'Browser task is not ready for a follow-up',
     });
+  });
+
+  await check('returning control restores awaiting-followup instead of claiming active execution', async () => {
+    const events = [];
+    const job = {
+      controlVersion: 5,
+      page: {},
+      status: 'awaiting_followup',
+      takeover: false,
+    };
+    assert.deepStrictEqual(
+      await setBrowserTakeover(job, true, async () => {}, (_job, type) => events.push(type)),
+      { ok: true }
+    );
+    assert.strictEqual(job.status, 'paused');
+    assert.strictEqual(job.statusBeforeTakeover, 'awaiting_followup');
+    assert.deepStrictEqual(
+      await setBrowserTakeover(job, false, async () => {}, (_job, type) => events.push(type)),
+      { ok: true }
+    );
+    assert.strictEqual(job.status, 'awaiting_followup');
+    assert.strictEqual(job.statusBeforeTakeover, null);
+    assert.strictEqual(job.controlVersion, 7);
+    assert.deepStrictEqual(events, ['takeover', 'takeover']);
+  });
+
+  await check('stop during planning cannot publish a stale successful result', async () => {
+    let releasePlan;
+    const job = {
+      cancelled: false,
+      controlVersion: 1,
+      result: null,
+      status: 'running',
+      step: 0,
+    };
+    const running = runBrowserTaskSteps(job, {
+      addEvent() {},
+      deadline: 10_000,
+      execute() {
+        throw new Error('stale action must not execute');
+      },
+      maxSteps: 10,
+      now: () => 0,
+      plan: () => new Promise((resolve) => { releasePlan = resolve; }),
+      snapshot: async () => ({}),
+      waitForFollowup: async () => false,
+      waitIfPaused: async () => {},
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    job.cancelled = true;
+    job.controlVersion += 1;
+    job.status = 'stopped';
+    releasePlan({ type: 'finish', summary: 'Success' });
+    await assert.rejects(running, /Task stopped/);
+    assert.strictEqual(job.status, 'stopped');
+    assert.strictEqual(job.result, null);
   });
 
   console.log(`\n  ${checks} checks passed\n`);
