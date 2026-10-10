@@ -75,7 +75,10 @@ const voice = fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'VoiceCon
 
 check('chat classifies HA before web search while aggregate private tools still honor the boundary', () => {
   const chatStart = server.indexOf("app.post('/api/ai/chat'");
-  const searchStart = server.indexOf('if (req.body.webSearch === true', chatStart);
+  const searchStart = server.indexOf(
+    "if (directToolRequirement.mode !== 'required'",
+    chatStart,
+  );
   const boundaryStart = server.indexOf('resolveMcpTrustBoundary({', chatStart);
   const homeAssistantStart = server.indexOf('if (homeAssistantDecision)', chatStart);
   const requiredTelemetryStart = server.indexOf(

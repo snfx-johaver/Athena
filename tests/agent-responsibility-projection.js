@@ -191,7 +191,7 @@ check('isolated private-detail requests fail closed before board or model contex
 check('server returns the deterministic projection before retrieval or model routing', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const projectionIndex = server.indexOf('const exactResponsibilityAnswer = responsibilitySummary');
-  const boardIndex = server.indexOf('const boardMessages = await withAgentBoardContext');
+  const boardIndex = server.indexOf('const boardMessages = directToolRequirement');
   const providerIndex = server.indexOf("if ('provider' in req.body)");
   assert.ok(projectionIndex > 0);
   assert.ok(projectionIndex < providerIndex);
