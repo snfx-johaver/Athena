@@ -118,6 +118,8 @@ check('explicit Home Assistant controls keep only the unambiguous fast path', ()
   assert.ok(match, 'Home Assistant intent function should remain extractable');
   const isControl = Function('text', match[1]);
   assert.strictEqual(isControl('turn off the lights in office joris'), true);
+  assert.strictEqual(isControl("don't turn off the lights in office joris"), false);
+  assert.strictEqual(isControl('do not turn on Home Assistant lights'), false);
   assert.strictEqual(isControl('set the lights in my office to 100% brightness'), false);
   assert.strictEqual(isControl('dim office lights to 40%'), false);
   assert.strictEqual(isControl('what is the brightness of the office lights?'), false);

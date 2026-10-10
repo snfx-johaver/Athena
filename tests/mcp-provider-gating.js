@@ -48,6 +48,10 @@ console.log('\nMCP provider gating\n');
 // The gate, read out of server.js
 // ---------------------------------------------------------------------------
 const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const capabilityProfiles = fs.readFileSync(
+  path.join(__dirname, '..', 'lib', 'capabilityProfiles.js'),
+  'utf8',
+);
 
 // Non-emptiness before anything is judged: a read that returned nothing would
 // make every "contains" assertion below vacuously false and every "does not
@@ -69,18 +73,26 @@ ok(/choose the mutation tool rather than a prerequisite search tool/.test(source
 ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
   'area requests are classified for one bulk MCP mutation');
 ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source)
-    && /if \(homeAssistantOpenclawCutoverEnabled\)[^]*?classifyHomeAssistantTurn\(/.test(routeSource),
+    && /const homeAssistantClassification = await classifyHomeAssistantTurn\(/.test(routeSource),
   'Home Assistant classification uses a non-executing synthetic route tool');
-ok(/if \(homeAssistantOpenclawCutoverEnabled\)[^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
+ok(/classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification\.decision;[^]*?if \(homeAssistantDecision\) return res\.json\(homeAssistantDecision\)/.test(routeSource),
   'Home Assistant routing is decided before the aggregate MCP catalogue is required');
+ok(/homeAssistantClassifierProvider\(provider\)/.test(source)
+    && /classifierProvider !== provider[^]*?resolveRequestChatModel\(\s*classifierProvider,\s*''/.test(source),
+  'unsupported answer providers use the deterministic local-only classifier fallback');
+ok(/if \(!homeAssistantClassification\.ok\)[^]*?status\(503\)[^]*?Home Assistant routing classifier is unavailable/.test(routeSource),
+  'an unavailable HA classifier fails explicitly instead of falling through to agent routing');
+ok(/async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCallAccumulator\(\)[^]*?let sawDone = false;[^]*?let finishReason = '';[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/.test(source),
+  'classifier model, transport, stream, and malformed tool-call failures share the explicit unavailable path');
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/if \(mcpBoundary\.privateMcpAllowed[^]*?homeAssistantOpenclawCutoverEnabled[^]*?hasHomeAssistantProfile\(requestedProfiles\)\)/.test(chatRoute)
+ok(/const homeAssistantClassification = latestUserText\.trim\(\)[^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
-  'Home Assistant profiles are executed only by OpenClaw HEARTH');
-ok(/allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/.test(chatRoute),
-  'the legacy direct MCP catalogue is restored when the HEARTH cutover is off');
+  'every chat turn is server-classified and only HA decisions execute through OpenClaw HEARTH');
+ok(!/allowHomeAssistant/.test(chatRoute)
+    && /if \(capability === 'homeassistant'\) continue;/.test(capabilityProfiles),
+  'the aggregate MCP catalogue can never restore a second Home Assistant owner');
 ok(/parseHomeAssistantReceipt\(result\.text\)/.test(chatRoute)
     && /Home Assistant result could not be verified/.test(chatRoute),
   'HEARTH results require a valid structured verification receipt');

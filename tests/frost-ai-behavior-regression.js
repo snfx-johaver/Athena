@@ -9,6 +9,7 @@ const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const widgetSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const homeAssistant = fs.readFileSync(path.join(root, 'lib/homeAssistantOpenclaw.js'), 'utf8');
 const toolLoop = fs.readFileSync(path.join(root, 'lib/mcpToolLoop.js'), 'utf8');
 
 const scenarios = [
@@ -158,9 +159,9 @@ for (const required of [
 
 assert.match(app, /fetch\('\/api\/ai\/route'/,
   'semantic MCP scenarios use the live-catalogue route classifier');
-assert.match(server, /Call route_home_assistant exactly once/,
+assert.match(homeAssistant, /Call route_home_assistant exactly once/,
   'Home Assistant classification uses a non-executing dedicated route tool');
-assert.match(server, /provider:\s*'openclaw'[\s\S]*capabilityProfiles:/,
+assert.match(homeAssistant, /provider:\s*'openclaw'[\s\S]*capabilityProfiles:/,
   'classified Home Assistant turns enter the authoritative OpenClaw path');
 assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/,
   'Home Assistant execution is pinned to HEARTH');

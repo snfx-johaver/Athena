@@ -4,7 +4,6 @@ export const VOICE_CONFIG = {
   REALTIME_ENDPOINT: '/api/ai/realtime',
   REALTIME_MODEL: 'AIpipeline',
   OPENCLAW_BROWSER_TALK: false,
-  HOME_ASSISTANT_OPENCLAW_CUTOVER_ENABLED: false,
   BROWSER_WORKER_CUTOVER_ENABLED: false,
 
   // Fallback individual endpoints (HTTP, proxied through Express)
@@ -145,8 +144,6 @@ export async function loadVoiceConfig() {
       // turn streaming back OFF, not a missing value to be ignored.
       VOICE_CONFIG.STT_STREAMING = cfg.sttStreaming === true;
       VOICE_CONFIG.OPENCLAW_BROWSER_TALK = cfg.openclawBrowserTalk === true;
-      VOICE_CONFIG.HOME_ASSISTANT_OPENCLAW_CUTOVER_ENABLED =
-        cfg.homeAssistantOpenclawCutoverEnabled === true;
       VOICE_CONFIG.BROWSER_WORKER_CUTOVER_ENABLED = cfg.browserWorkerCutoverEnabled === true;
       if (typeof cfg.openclawRealtimeEndpoint === 'string'
         && cfg.openclawRealtimeEndpoint.startsWith('/api/ai/')) {

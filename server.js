@@ -115,8 +115,12 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
-  hasHomeAssistantProfile,
+  createHomeAssistantClassifierCallAccumulator,
+  homeAssistantClassificationFromStream,
   homeAssistantContext,
+  homeAssistantClassifierProvider,
+  homeAssistantRouteDecision,
+  homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
   parseHomeAssistantReceipt,
   storeHomeAssistantContext,
@@ -240,7 +244,6 @@ const {
   filterMcpCatalogue,
 } = require('./lib/capabilityProfiles');
 const {
-  isHomeAssistantOpenclawCutoverEnabled,
   isBrowserWorkerCutoverEnabled,
 } = require('./lib/frostCutoverFlags');
 const { executionVisibility } = require('./lib/runtimeRegistry');
@@ -6178,7 +6181,6 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     ),
     webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
-    homeAssistantOpenclawCutoverEnabled: isHomeAssistantOpenclawCutoverEnabled(),
     browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
   });
 });
@@ -6519,65 +6521,82 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
 }
 
 async function classifyHomeAssistantTurn(provider, model, text, int, context, signal) {
-  const contextHint = context && context.entities && context.entities.length
-    ? ` A prior Home Assistant turn resolved these entity IDs: ${
-      context.entities.map(entity => entity.entityId).join(', ')
-    }. Treat pronouns or contextual property changes as Home Assistant only when they refer to that set.`
-    : '';
-  const upstream = await mcpUpstreamRequest(provider, {
-    messages: [
-      {
-        role: 'system',
-        content: 'Classify one Frost request. Call route_home_assistant exactly once if answering or '
-          + 'executing it requires current Home Assistant data or a Home Assistant state change. '
-          + 'Do not call it for general conversation, public web questions, widgets, media, infrastructure, '
-          + 'or hypothetical smart-home discussion. Classification only: never claim that an action ran.'
-          + contextHint,
-      },
-      { role: 'user', content: text },
-    ],
-    tools: [HOME_ASSISTANT_ROUTE_TOOL],
-    model,
-    int,
-    signal,
-  });
-  if (!upstream.ok || !upstream.chunks) return null;
-
-  const reader = createSseLineReader();
-  const calls = createToolCallAccumulator();
-  const ingest = (payload) => {
-    if (!payload || payload === '[DONE]') return;
-    let parsed;
-    try {
-      parsed = JSON.parse(payload);
-    } catch {
-      return;
-    }
-    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
-    if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
-  };
-  for await (const chunk of upstream.chunks) {
-    for (const payload of reader.feed(chunk)) ingest(payload);
+  const classifierProvider = homeAssistantClassifierProvider(provider);
+  if (!classifierProvider) {
+    return { ok: false, reason: 'homeassistant_classifier_unavailable' };
   }
-  for (const payload of reader.flush()) ingest(payload);
-
-  const selected = calls.calls().find(call => call.name === 'route_home_assistant');
-  if (!selected) return null;
-  let args = {};
   try {
-    args = selected.arguments ? JSON.parse(selected.arguments) : {};
+    let classifierModel = model;
+    if (classifierProvider !== provider) {
+      const selection = await resolveRequestChatModel(
+        classifierProvider,
+        '',
+        int,
+        signal,
+      );
+      if (!selection.ok) {
+        return { ok: false, reason: 'homeassistant_classifier_unavailable' };
+      }
+      classifierModel = selection.model;
+    }
+    const upstream = await mcpUpstreamRequest(classifierProvider, {
+      messages: [
+        {
+          role: 'system',
+          content: homeAssistantRoutingSystemPrompt({ context }),
+        },
+        { role: 'user', content: text },
+      ],
+      tools: [HOME_ASSISTANT_ROUTE_TOOL],
+      model: classifierModel,
+      int,
+      signal,
+    });
+    if (!upstream.ok || !upstream.chunks) {
+      return { ok: false, reason: 'homeassistant_classifier_unavailable' };
+    }
+
+    const reader = createSseLineReader();
+    const calls = createHomeAssistantClassifierCallAccumulator();
+    let sawDone = false;
+    let finishReason = '';
+    let malformed = false;
+    const ingest = (payload) => {
+      if (!payload) return;
+      if (payload === '[DONE]') {
+        sawDone = true;
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        malformed = true;
+        return;
+      }
+      const choice = parsed.choices && parsed.choices[0];
+      if (choice && choice.finish_reason) {
+        if (finishReason && finishReason !== choice.finish_reason) malformed = true;
+        finishReason = choice.finish_reason;
+      }
+      const delta = choice && choice.delta;
+      if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
+    };
+    for await (const chunk of upstream.chunks) {
+      for (const payload of reader.feed(chunk)) ingest(payload);
+    }
+    for (const payload of reader.flush()) ingest(payload);
+
+    const accumulated = calls.result();
+    return homeAssistantClassificationFromStream({
+      calls: accumulated.calls,
+      sawDone,
+      finishReason,
+      malformed: malformed || accumulated.malformed,
+    });
   } catch {
-    args = {};
+    return { ok: false, reason: 'homeassistant_classifier_unavailable' };
   }
-  const operation = args.operation === 'control' ? 'control' : 'read';
-  return {
-    route: 'homeassistant',
-    provider: 'openclaw',
-    capabilityProfiles: operation === 'control'
-      ? ['home-read', 'home-control']
-      : ['home-read'],
-    toolNames: ['openclaw:hearth:homeassistant'],
-  };
 }
 
 app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
@@ -6599,16 +6618,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
         : undefined,
     }],
   });
-  if (!mcpBoundary.privateMcpAllowed) {
-    return res.json({
-      route: 'agent',
-      capabilityProfiles: [],
-      trustBoundary: mcpBoundary.trust,
-    });
-  }
   const timeoutMs = resolveMcpTimeoutMs(int);
-  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
-
   const abort = new AbortController();
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   try {
@@ -6621,16 +6631,28 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     if (!selection.ok) return sendChatModelSelectionError(res, selection);
     const model = selection.model;
     setChatModelSelectionHeaders(res, selection);
-    if (homeAssistantOpenclawCutoverEnabled) {
-      const homeAssistantDecision = await classifyHomeAssistantTurn(
-        provider,
-        model,
-        text,
-        int,
-        homeAssistantContext(req.session),
-        abort.signal,
-      );
-      if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    const homeAssistantClassification = await classifyHomeAssistantTurn(
+      provider,
+      model,
+      text,
+      int,
+      homeAssistantContext(req.session),
+      abort.signal,
+    );
+    if (!homeAssistantClassification.ok) {
+      return res.status(503).json({
+        error: 'Home Assistant routing classifier is unavailable',
+        reason: homeAssistantClassification.reason,
+      });
+    }
+    const homeAssistantDecision = homeAssistantClassification.decision;
+    if (homeAssistantDecision) return res.json(homeAssistantDecision);
+    if (!mcpBoundary.privateMcpAllowed) {
+      return res.json({
+        route: 'agent',
+        capabilityProfiles: [],
+        trustBoundary: mcpBoundary.trust,
+      });
     }
     if (!isMcpEnabledFor(provider, int)) {
       return res.json({ route: 'agent', capabilityProfiles: [] });
@@ -6644,7 +6666,6 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       int,
       catalogue,
       abort.signal,
-      { allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled },
     );
     return res.json({ ...decision, provider });
   } catch (error) {
@@ -6744,22 +6765,6 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
   }
 
-  if (req.body.webSearch === true && latestUserText) {
-    const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
-    if (outcome.ok && outcome.results.length) {
-      const results = outcome.results.slice(0, 8);
-      clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
-        role: 'system',
-        content: `Fresh web search results for "${latestUserText}":\n`
-          + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
-          + '\nUse these results to answer the current question and cite sources when relevant.',
-      });
-      res.setHeader('X-SNFX-Search', 'ok');
-    } else {
-      res.setHeader('X-SNFX-Search', outcome.reason || 'empty');
-    }
-  }
-
   // Runtime provider switching: an optional, request-scoped override of the
   // admin default. `req.body.provider` may originate from the chat picker's
   // localStorage-persisted choice — untrusted client input regardless of
@@ -6850,25 +6855,35 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  const homeAssistantOpenclawCutoverEnabled = isHomeAssistantOpenclawCutoverEnabled();
-  if (mcpBoundary.privateMcpAllowed
-      && homeAssistantOpenclawCutoverEnabled
-      && hasHomeAssistantProfile(requestedProfiles)) {
+  const homeAssistantClassification = latestUserText.trim()
+    ? await classifyHomeAssistantTurn(
+      provider,
+      model,
+      latestUserText,
+      providerIntegrations,
+      homeAssistantContext(req.session),
+    )
+    : null;
+  if (homeAssistantClassification && !homeAssistantClassification.ok) {
+    return res.status(503).json({
+      error: 'Home Assistant routing classifier is unavailable',
+      reason: homeAssistantClassification.reason,
+    });
+  }
+  const homeAssistantDecision = homeAssistantClassification
+    ? homeAssistantClassification.decision
+    : null;
+  if (homeAssistantDecision) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     if (!isChatProviderUsable('openclaw', int)) {
-      return res.status(424).json({
+      return res.status(503).json({
         error: 'Authoritative Home Assistant control is unavailable',
         provider: 'openclaw',
         reason: 'not_configured',
       });
     }
-    const latestUserText = [...clean].reverse()
-      .find(message => message && message.role === 'user')?.content || '';
-    if (!latestUserText.trim()) {
-      return res.status(400).json({ error: 'Missing Home Assistant request' });
-    }
-    const allowControl = requestedProfiles.includes('home-control');
+    const allowControl = homeAssistantDecision.capabilityProfiles.includes('home-control');
     const openclawStartedAt = Date.now();
     const openclawAbort = new AbortController();
     const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
@@ -6891,6 +6906,14 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         signal: openclawAbort.signal,
         agentId: HOME_ASSISTANT_AGENT_ID,
       });
+    } catch (error) {
+      if (openclawAbort.signal.aborted || res.destroyed) return undefined;
+      console.error('[Home Assistant] OpenClaw execution failed:', error && error.message);
+      return res.status(503).json({
+        error: 'Authoritative Home Assistant execution failed',
+        provider: 'openclaw',
+        reason: 'upstream_error',
+      });
     } finally {
       unbindClientAbandonment();
     }
@@ -6910,7 +6933,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
     if (result.reason === 'client_gone' || res.writableEnded) return undefined;
     if (!result.ok) {
-      return res.status(424).json({
+      return res.status(503).json({
         error: 'Authoritative Home Assistant execution failed',
         provider: 'openclaw',
         reason: result.reason,
@@ -6919,7 +6942,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const parsed = parseHomeAssistantReceipt(result.text);
     if (!parsed.ok) {
       console.error('[Home Assistant] OpenClaw returned no valid execution receipt:', parsed.reason);
-      return res.status(502).json({
+      return res.status(503).json({
         error: 'Home Assistant result could not be verified',
         provider: 'openclaw',
         reason: parsed.reason,
@@ -6937,6 +6960,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       console.error('[Home Assistant] Failed to persist resolved entity context:', error && error.message);
     }
 
+    res.setHeader('X-SNFX-MCP-Boundary', 'private');
     setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'homeassistant-authoritative'));
     res.setHeader('X-SNFX-AI-Label', `OpenClaw / ${result.agentName || 'HEARTH'}`);
     res.setHeader('X-SNFX-AI-Mode', 'homeassistant');
@@ -6961,6 +6985,22 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     res.write(mcpContentChunk(parsed.text));
     res.write('data: [DONE]\n\n');
     return res.end();
+  }
+
+  if (req.body.webSearch === true && latestUserText) {
+    const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
+    if (outcome.ok && outcome.results.length) {
+      const results = outcome.results.slice(0, 8);
+      clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, {
+        role: 'system',
+        content: `Fresh web search results for "${latestUserText}":\n`
+          + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
+          + '\nUse these results to answer the current question and cite sources when relevant.',
+      });
+      res.setHeader('X-SNFX-Search', 'ok');
+    } else {
+      res.setHeader('X-SNFX-Search', outcome.reason || 'empty');
+    }
   }
 
   const boardMessages = await withAgentBoardContext(clean, req, res);
@@ -6999,9 +7039,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const requiredHomeAssistantAction = requestedProfiles.includes('home-control')
         ? homeAssistantControlRequirement(latestUserText)
         : null;
-      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles, {
-        allowHomeAssistant: !homeAssistantOpenclawCutoverEnabled,
-      });
+      const catalogue = filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
       if (!rawCatalogue.ok) {
         console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));

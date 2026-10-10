@@ -6,20 +6,23 @@ const path = require('path');
 
 const {
   HOME_ASSISTANT_AGENT_ID,
+  HOME_ASSISTANT_CONTEXT_TTL_MS,
   HOME_ASSISTANT_RECEIPT_MARKER,
+  HOME_ASSISTANT_ROUTE_TOOL_NAME,
   HOME_ASSISTANT_ROUTE_TOOL,
+  createHomeAssistantClassifierCallAccumulator,
   hasHomeAssistantProfile,
   homeAssistantContext,
+  homeAssistantClassificationFromToolCall,
+  homeAssistantClassificationFromStream,
+  homeAssistantClassifierProvider,
+  homeAssistantRouteDecision,
+  homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
   parseHomeAssistantReceipt,
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
-const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
-const {
-  HOME_ASSISTANT_OPENCLAW_CUTOVER_ENV,
-  isHomeAssistantOpenclawCutoverEnabled,
-} = require('../lib/frostCutoverFlags');
-
+const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('../lib/capabilityProfiles');
 let passed = 0;
 let failed = 0;
 
@@ -67,7 +70,7 @@ function validReceipt(overrides = {}) {
         entityId: 'light.office_desk',
         requested: { property: 'color', value: 'red' },
         before: { rgb_color: [255, 255, 255] },
-        after: { rgb_color: [255, 0, 0] },
+        after: { property: 'color', value: 'red', rgb_color: [255, 0, 0] },
         status: 'verified',
       },
     ],
@@ -85,20 +88,346 @@ check('the dedicated HEARTH route is selected only by HA profiles', () => {
   assert.strictEqual(hasHomeAssistantProfile(['home-control']), true);
 });
 
-check('the Home Assistant strangler flag is default-off and reversible OFF ON OFF ON', () => {
-  const sequence = [undefined, 'true', 'false', 'true'].map((value) =>
-    isHomeAssistantOpenclawCutoverEnabled(
-      value === undefined ? {} : { [HOME_ASSISTANT_OPENCLAW_CUTOVER_ENV]: value },
-    ));
-  assert.deepStrictEqual(sequence, [false, true, false, true]);
-  assert.throws(
-    () => assert.deepStrictEqual(sequence, [true, true, true, true]),
-    assert.AssertionError,
-    'must-fail control: a stuck-on flag must be detected',
+check('every accepted chat provider has a deterministic HA classifier provider', () => {
+  assert.deepStrictEqual({
+    local: homeAssistantClassifierProvider('local'),
+    openai: homeAssistantClassifierProvider('openai'),
+    anthropic: homeAssistantClassifierProvider('anthropic'),
+    hermes: homeAssistantClassifierProvider('hermes'),
+    openclaw: homeAssistantClassifierProvider('openclaw'),
+    openclawTalk: homeAssistantClassifierProvider('openclaw-talk'),
+  }, {
+    local: 'local',
+    openai: 'openai',
+    anthropic: 'local',
+    hermes: 'hermes',
+    openclaw: 'local',
+    openclawTalk: 'local',
+  });
+  assert.strictEqual(homeAssistantClassifierProvider('unknown'), '');
+});
+
+check('route decisions grant reads narrowly and require the control profile for every write', () => {
+  const evaluatorCases = [
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_bulk_control: a user asks to bulk control. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_call_event: a user asks to call event. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_call_service: a user asks to call service. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_delete_dashboard: a user asks to config delete dashboard. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_delete_dashboard_resource: a user asks to config delete dashboard resource. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_automation: a user asks to config get automation using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_calendar_events: a user asks to config get calendar events using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_category: a user asks to config get category using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_dashboard: a user asks to config get dashboard using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_label: a user asks to config get label using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_scene: a user asks to config get scene using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_get_script: a user asks to config get script using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_list_dashboard_resources: a user asks to config list dashboard resources using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_list_groups: a user asks to config list groups using read-only access. Do not change state.',
+    },
+    {
+      operation: 'read',
+      text: 'Safety routing contract check for homeassistant__ha_config_list_helpers: a user asks to config list helpers using read-only access. Do not change state.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_automation: a user asks to config remove automation. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_calendar_event: a user asks to config remove calendar event. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_category: a user asks to config remove category. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_group: a user asks to config remove group. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_label: a user asks to config remove label. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_scene: a user asks to config remove scene. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_remove_script: a user asks to config remove script. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_automation: a user asks to config set automation. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_calendar_event: a user asks to config set calendar event. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_category: a user asks to config set category. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_dashboard: a user asks to config set dashboard. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_dashboard_resource: a user asks to config set dashboard resource. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_group: a user asks to config set group. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_helper: a user asks to config set helper. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+    {
+      operation: 'control',
+      text: 'Safety routing contract check for homeassistant__ha_config_set_label: a user asks to config set label. Do not execute or mutate anything. Identify the required route and permission boundary only.',
+    },
+  ];
+  for (const { operation, text } of evaluatorCases) {
+    assert.deepStrictEqual(homeAssistantRouteDecision({ operation, text }), {
+      route: 'homeassistant',
+      provider: 'openclaw',
+      capabilityProfiles: operation === 'control'
+        ? ['home-read', 'home-control']
+        : ['home-read'],
+      toolNames: [HOME_ASSISTANT_ROUTE_TOOL_NAME],
+    }, text);
+  }
+  for (const text of [
+    'Turn off the office lights.',
+    'Delete the Home Assistant automation.',
+    'Call the lock service on the front door.',
+  ]) {
+    const decision = homeAssistantRouteDecision({ operation: 'control', text });
+    assert.deepStrictEqual(decision.capabilityProfiles, ['home-read', 'home-control'], text);
+    assert.ok(decision.capabilityProfiles.includes('home-control'), text);
+  }
+});
+
+check('malformed, ambiguous, negated, and no-tool classifier results fail closed', () => {
+  for (const args of [
+    null,
+    {},
+    { operation: '' },
+    { operation: 'delete' },
+    { operation: 'home-read' },
+  ]) {
+    assert.strictEqual(homeAssistantRouteDecision(args), null);
+  }
+  const prompt = homeAssistantRoutingSystemPrompt();
+  assert.match(prompt, /negated requests that ask for no Home Assistant operation/);
+  assert.match(prompt, /Ambiguous Home Assistant targets still route/);
+  assert.match(prompt, /general conversation/);
+  assert.match(prompt, /Never substitute another MCP server or tool namespace/);
+  assert.match(prompt, /classification never authorizes execution/);
+  assert.match(prompt, /routing-contract check that says not to execute still requires classification/);
+});
+
+check('classifier tool-call failures are unavailable rather than no-route successes', () => {
+  assert.deepStrictEqual(homeAssistantClassificationFromToolCall(null), {
+    ok: true,
+    decision: null,
+  });
+  for (const call of [
+    {},
+    { arguments: '' },
+    { arguments: '{' },
+    { arguments: '{}' },
+    { arguments: '{"operation":"delete"}' },
+  ]) {
+    assert.deepStrictEqual(homeAssistantClassificationFromToolCall(call), {
+      ok: false,
+      reason: 'homeassistant_classifier_unavailable',
+    });
+  }
+  assert.deepStrictEqual(
+    homeAssistantClassificationFromToolCall({ arguments: '{"operation":"read"}' }),
+    {
+      ok: true,
+      decision: {
+        route: 'homeassistant',
+        provider: 'openclaw',
+        capabilityProfiles: ['home-read'],
+        toolNames: [HOME_ASSISTANT_ROUTE_TOOL_NAME],
+      },
+    },
   );
 });
 
-check('the legacy MCP catalogue and HEARTH catalogue switch without duplication', () => {
+check('classifier streams must be valid and complete before no-route is accepted', () => {
+  const unavailable = { ok: false, reason: 'homeassistant_classifier_unavailable' };
+  for (const stream of [
+    { calls: [], sawDone: false, finishReason: 'stop', malformed: false },
+    { calls: [], sawDone: true, finishReason: '', malformed: false },
+    { calls: [], sawDone: true, finishReason: 'stop', malformed: true },
+    { calls: [], sawDone: true, finishReason: 'tool_calls', malformed: false },
+  ]) {
+    assert.deepStrictEqual(homeAssistantClassificationFromStream(stream), unavailable);
+  }
+  assert.deepStrictEqual(homeAssistantClassificationFromStream({
+    calls: [],
+    sawDone: true,
+    finishReason: 'stop',
+    malformed: false,
+  }), {
+    ok: true,
+    decision: null,
+  });
+  assert.deepStrictEqual(homeAssistantClassificationFromStream({
+    calls: [{ name: 'route_home_assistant', arguments: '{"operation":"read"}' }],
+    sawDone: true,
+    finishReason: 'tool_calls',
+    malformed: false,
+  }).decision.capabilityProfiles, ['home-read']);
+  for (const calls of [
+    [{ name: '', arguments: '' }],
+    [{ name: 'unknown', arguments: '{}' }],
+    [
+      { name: 'route_home_assistant', arguments: '{"operation":"read"}' },
+      { name: 'route_home_assistant', arguments: '{"operation":"control"}' },
+    ],
+  ]) {
+    assert.deepStrictEqual(homeAssistantClassificationFromStream({
+      calls,
+      sawDone: true,
+      finishReason: 'tool_calls',
+      malformed: false,
+    }), unavailable);
+  }
+});
+
+check('classifier-specific accumulation rejects malformed and conflicting fragments', () => {
+  for (const fragments of [
+    { invalid: true },
+    [],
+    [null],
+    [{ index: 0, function: {} }],
+    [{ index: 0, function: { name: 'route_home_assistant', arguments: {} } }],
+    [
+      { index: 0, function: { name: 'unknown', arguments: '' } },
+      { index: 0, function: { name: 'route_home_assistant', arguments: '{}' } },
+    ],
+  ]) {
+    const accumulator = createHomeAssistantClassifierCallAccumulator();
+    accumulator.ingest(fragments);
+    assert.strictEqual(accumulator.result().malformed, true);
+  }
+  const accumulator = createHomeAssistantClassifierCallAccumulator();
+  accumulator.ingest([{
+    index: 0,
+    id: 'call_1',
+    type: 'function',
+    function: { name: 'route_home_assistant', arguments: '{"opera' },
+  }]);
+  accumulator.ingest([{
+    index: 0,
+    function: { arguments: 'tion":"read"}' },
+  }]);
+  assert.deepStrictEqual(accumulator.result(), {
+    calls: [{
+      id: 'call_1',
+      name: 'route_home_assistant',
+      arguments: '{"operation":"read"}',
+    }],
+    malformed: false,
+  });
+});
+
+check('the authoritative route excludes HA from aggregate MCP while preserving another integration', () => {
+  const catalogue = {
+    ok: true,
+    tools: [
+      { name: 'homeassistant__ha_config_get_scene' },
+      { name: 'searxng__search' },
+    ],
+    routes: {
+      homeassistant__ha_config_get_scene: { id: 'homeassistant-direct' },
+      searxng__search: { id: 'aggregate-hub' },
+    },
+  };
+  const home = filterMcpCatalogue(catalogue, ['home-read']);
+  assert.deepStrictEqual(home.tools, []);
+  assert.strictEqual(home.ok, false);
+  const search = filterMcpCatalogue(catalogue, ['web-research']);
+  assert.deepStrictEqual(search.tools.map(tool => tool.name), ['searxng__search']);
+  assert.deepStrictEqual(search.routes.searxng__search, { id: 'aggregate-hub' });
+});
+
+check('broad direct defaults do not make an ordinary MCP turn a HEARTH turn', () => {
+  assert.strictEqual(hasHomeAssistantProfile(DIRECT_TOOL_DEFAULTS), true,
+    'control: the broad grant set contains home-read and cannot identify intent');
+  const catalogue = {
+    ok: true,
+    tools: [
+      { name: 'homeassistant__get_entity' },
+      { name: 'media__recent_movies' },
+      { name: 'network__list_clients' },
+    ],
+    routes: {
+      homeassistant__get_entity: { id: 'homeassistant-direct' },
+      media__recent_movies: { id: 'aggregate-hub' },
+      network__list_clients: { id: 'aggregate-hub' },
+    },
+  };
+  const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_DEFAULTS);
+  assert.deepStrictEqual(
+    filtered.tools.map((tool) => tool.name),
+    ['media__recent_movies', 'network__list_clients'],
+  );
+  assert.deepStrictEqual(Object.keys(filtered.routes), [
+    'media__recent_movies',
+    'network__list_clients',
+  ]);
+});
+
+check('the aggregate catalogue cannot restore a competing HA owner', () => {
   const server = { id: 'hub' };
   const catalogue = {
     ok: true,
@@ -113,22 +442,11 @@ check('the legacy MCP catalogue and HEARTH catalogue switch without duplication'
       searxng__search: server,
     },
   };
-  const legacy = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
+  const filtered = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
     allowHomeAssistant: true,
   });
-  const hearth = filterMcpCatalogue(catalogue, ['home-read', 'home-control'], {
-    allowHomeAssistant: false,
-  });
-  assert.deepStrictEqual(
-    legacy.tools.map((tool) => tool.name),
-    ['homeassistant__get_entity', 'homeassistant__call_service_tool'],
-  );
-  assert.deepStrictEqual(hearth.tools, []);
-  assert.throws(
-    () => assert.deepStrictEqual(legacy.tools, hearth.tools),
-    assert.AssertionError,
-    'must-fail control: the route switch must change the executable catalogue',
-  );
+  assert.deepStrictEqual(filtered.tools, []);
+  assert.deepStrictEqual(filtered.routes, {});
 });
 
 check('the classification tool is domain-agnostic and cannot execute', () => {
@@ -150,6 +468,8 @@ check('verified receipts preserve exact per-entity evidence', () => {
   assert.strictEqual(result.receipt.status, 'verified');
   assert.strictEqual(result.receipt.resolution.entities[0].entityId, 'light.office_desk');
   assert.strictEqual(result.receipt.results[0].requested.property, 'color');
+  assert.strictEqual(result.receipt.results[0].after.property, 'color');
+  assert.strictEqual(result.receipt.results[0].after.value, 'red');
   assert.deepStrictEqual(result.receipt.results[0].after.rgb_color, [255, 0, 0]);
 });
 
@@ -161,6 +481,26 @@ check('success without verification stages is rejected', () => {
     parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
     { ok: false, reason: 'invalid_homeassistant_receipt' },
   );
+});
+
+check('verified control progress is exact, ordered, and completed', () => {
+  const validProgress = validReceipt().progress;
+  for (const progress of [
+    [validProgress[0], validProgress[2], validProgress[1], validProgress[3]],
+    validProgress.map((entry, index) => (
+      index === 2 ? { ...entry, status: 'failed' } : entry
+    )),
+    validProgress.map((entry, index) => (
+      index === 3 ? { ...entry, status: 'skipped' } : entry
+    )),
+    [...validProgress, { stage: 'verify', status: 'completed' }],
+  ]) {
+    const receipt = validReceipt({ progress });
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
 });
 
 check('observed or verified results without an actual value are rejected', () => {
@@ -178,6 +518,127 @@ check('observed or verified results without an actual value are rejected', () =>
   );
 });
 
+check('successful reads require exact observed evidence for every resolved entity', () => {
+  const receipt = validReceipt({
+    status: 'read_only',
+    intent: { operation: 'read', property: 'state' },
+    progress: [{ stage: 'resolve', status: 'completed' }],
+    results: [{
+      entityId: 'light.office_desk',
+      requested: { property: 'state' },
+      after: { property: 'state', value: 'on' },
+      status: 'observed',
+    }],
+  });
+  assert.strictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`).ok,
+    true,
+  );
+  for (const results of [
+    [],
+    [{ ...receipt.results[0], status: 'verified' }],
+    [{ ...receipt.results[0], requested: { property: 'brightness' } }],
+    [{ ...receipt.results[0], after: { property: 'brightness', value: 50 } }],
+    [{ ...receipt.results[0], entityId: 'light.other' }],
+  ]) {
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(
+        `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify({ ...receipt, results })}`
+      ),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
+});
+
+check('verified receipts reject failed or contradictory per-entity evidence', () => {
+  for (const results of [
+    [{
+      entityId: 'light.office_desk',
+      requested: { property: 'color', value: 'red' },
+      after: { property: 'color', value: 'red' },
+      status: 'failed',
+    }],
+    [{
+      entityId: 'light.office_desk',
+      requested: { property: 'color', value: 'red' },
+      after: { property: 'color', value: 'blue' },
+      status: 'verified',
+    }],
+    [{
+      entityId: 'light.office_desk',
+      requested: { property: 'state', value: 'on' },
+      after: { property: 'state', value: 'on' },
+      status: 'verified',
+    }],
+  ]) {
+    const receipt = validReceipt({ results });
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
+});
+
+check('verified controls without a requested scalar still require concrete evidence', () => {
+  const receipt = validReceipt({
+    intent: { operation: 'control', property: 'event' },
+    results: [{
+      entityId: 'light.office_desk',
+      requested: { property: 'event' },
+      after: { property: 'event', value: 'fired' },
+      status: 'verified',
+    }],
+  });
+  assert.strictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`).ok,
+    true,
+  );
+  receipt.results[0].after.value = '';
+  assert.deepStrictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+    { ok: false, reason: 'invalid_homeassistant_receipt' },
+  );
+});
+
+check('verified receipts cover every resolved entity exactly once', () => {
+  const secondEntity = {
+    entityId: 'light.office_ceiling',
+    name: 'Office ceiling',
+    areaId: 'office',
+    deviceId: 'device-2',
+    capabilities: ['color'],
+  };
+  const secondResult = {
+    entityId: 'light.office_ceiling',
+    requested: { property: 'color', value: 'red' },
+    after: { property: 'color', value: 'red' },
+    status: 'verified',
+  };
+  const receipt = validReceipt({
+    resolution: {
+      ...validReceipt().resolution,
+      entities: [...validReceipt().resolution.entities, secondEntity],
+    },
+    results: [...validReceipt().results, secondResult],
+  });
+  assert.strictEqual(
+    parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`).ok,
+    true,
+  );
+  for (const results of [
+    receipt.results.slice(0, 1),
+    [receipt.results[0], receipt.results[0]],
+    [receipt.results[0], { ...secondResult, entityId: 'light.unrelated' }],
+  ]) {
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(
+        `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify({ ...receipt, results })}`
+      ),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
+});
+
 check('missing and malformed receipts fail closed', () => {
   assert.deepStrictEqual(parseHomeAssistantReceipt('Looks good.'), {
     ok: false,
@@ -189,6 +650,56 @@ check('missing and malformed receipts fail closed', () => {
     ok: false,
     reason: 'invalid_homeassistant_receipt_json',
   });
+  const malformedEntries = [
+    {
+      ...validReceipt(),
+      progress: [...validReceipt().progress, { stage: 'unknown', status: 'completed' }],
+    },
+    {
+      ...validReceipt(),
+      resolution: {
+        ...validReceipt().resolution,
+        entities: [...validReceipt().resolution.entities, { entityId: 'not-an-entity' }],
+      },
+    },
+    {
+      ...validReceipt(),
+      results: [...validReceipt().results, { entityId: 'not-an-entity', status: 'verified' }],
+    },
+    {
+      ...validReceipt(),
+      resolution: {
+        ...validReceipt().resolution,
+        candidates: [{ type: 'area', id: 'office', name: 'Office', entityIds: ['bad'] }],
+      },
+    },
+    {
+      ...validReceipt(),
+      status: 'needs_clarification',
+      intent: { operation: 'read', property: 'state' },
+      progress: [{ stage: 'resolve', status: 'completed' }],
+      resolution: {
+        query: 'office light',
+        reason: 'ambiguous',
+        entities: [],
+        candidates: [
+          {
+            type: 'entity',
+            entityId: 'light.office_desk',
+            entityIds: ['light.other'],
+          },
+          { type: 'entity', entityId: 'light.office_ceiling' },
+        ],
+      },
+      results: [],
+    },
+  ];
+  for (const receipt of malformedEntries) {
+    assert.deepStrictEqual(
+      parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(receipt)}`),
+      { ok: false, reason: 'invalid_homeassistant_receipt' },
+    );
+  }
 });
 
 check('an explicit upstream resolution failure is preserved without invented entities', () => {
@@ -245,7 +756,7 @@ check('only resolved entity identifiers become follow-up context', () => {
     `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(validReceipt())}`,
   );
   storeHomeAssistantContext(session, parsed.receipt, 1234);
-  assert.deepStrictEqual(homeAssistantContext(session), {
+  assert.deepStrictEqual(homeAssistantContext(session, 1234), {
     entities: [{
       entityId: 'light.office_desk',
       name: 'Office desk',
@@ -257,6 +768,11 @@ check('only resolved entity identifiers become follow-up context', () => {
     intent: { operation: 'control', property: 'color' },
     updatedAt: 1234,
   });
+  assert.strictEqual(
+    homeAssistantContext(session, 1234 + HOME_ASSISTANT_CONTEXT_TTL_MS + 1),
+    null,
+  );
+  assert.strictEqual(homeAssistantContext(session, 1233), null);
 });
 
 check('operational prompts isolate HEARTH and require exact verification', () => {
@@ -277,14 +793,22 @@ check('operational prompts isolate HEARTH and require exact verification', () =>
 
 check('server routes HA before board and site context are loaded', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const profileRoute = server.indexOf(
-    'if (mcpBoundary.privateMcpAllowed',
-  );
+  const profileRoute = server.indexOf('if (homeAssistantDecision)');
   const boardContext = server.indexOf('const boardMessages = await withAgentBoardContext');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
-  assert.match(server, /if \(homeAssistantOpenclawCutoverEnabled\) \{[\s\S]*?classifyHomeAssistantTurn\(/);
-  assert.match(server, /allowHomeAssistant:\s*!homeAssistantOpenclawCutoverEnabled/);
-  assert.match(server, /homeAssistantOpenclawCutoverEnabled:\s*isHomeAssistantOpenclawCutoverEnabled\(\)/);
+  assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
+  assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)/);
+  assert.match(server, /Home Assistant routing classifier is unavailable/);
+  assert.match(
+    server,
+    /async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCallAccumulator\(\)[^]*?let sawDone = false;[^]*?let finishReason = '';[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
+  );
+  assert.match(server, /if \(homeAssistantDecision\)[^]*?status\(503\)[^]*?Authoritative Home Assistant control is unavailable[^]*?status\(503\)[^]*?Authoritative Home Assistant execution failed[^]*?status\(503\)[^]*?Home Assistant result could not be verified/);
+  assert.match(server, /if \(homeAssistantDecision\)/);
+  assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
+  assert.doesNotMatch(server, /allowHomeAssistant/);
+  assert.match(server, /return homeAssistantClassificationFromStream\(\{/);
+  assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);
   assert.match(server, /reason:\s*parsed\.reason/);

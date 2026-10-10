@@ -224,6 +224,22 @@ test('accepts a read-only direct route and detects direct-vs-proxy drift', () =>
     status: 'accepted',
   });
 
+  const homeAssistantDirect = projectCatalogue({
+    statusRaw: { servers: [statusEntry('homeassistant')] },
+    probes: {
+      homeassistant: probe('homeassistant', [{
+        name: 'homeassistant__ha_config_get_scene',
+        annotations: { readOnlyHint: true },
+      }]),
+    },
+    policy,
+    generatedAt: 0,
+  });
+  assert.deepStrictEqual(homeAssistantDirect.routing[0], {
+    toolPrefix: 'homeassistant__',
+    status: 'accepted',
+  });
+
   const drift = projectCatalogue({
     statusRaw: { servers: [statusEntry('hub')] },
     probes: { hub: probe('hub', ['homeassistant__get_state']) },

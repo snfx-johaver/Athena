@@ -20,20 +20,38 @@ direct-provider tool loop is built.
 
 - SNFX classifies Home Assistant turns with a non-executing synthetic route
   tool. The classifier has no fixed device-domain list.
-- `home-read` and `home-control` profiles are intercepted before Frost board
-  context, site RAG, or web-search context is loaded.
+- The classifier uses the selected provider when it supports synthetic tool
+  calls (`local`, `openai`, or `hermes`). `anthropic` and `openclaw` use the
+  local classifier only; this never changes the provider selected to answer
+  the turn. An unavailable classifier fails routing explicitly.
+- The authoritative HEARTH route has no runtime cutover selector. Route
+  classification and execution have one server-owned path, so a stale browser
+  config or environment flag cannot silently restore the removed aggregate-hub
+  owner.
+- A fresh server-classified HA decision, not merely the presence of
+  `home-read` or `home-control`, is intercepted before Frost board context,
+  site RAG, or web-search context is loaded. Chat reclassification runs even
+  when a stale or direct client omitted capability profiles.
 - Operational turns are pinned to the OpenClaw `hearth` agent.
 - HEARTH resolves current areas, devices, entities, aliases, state, and
   capabilities through its native Home Assistant MCP connection.
 - State-changing requests must return all four stages:
-  `resolve`, `capability_check`, `execute`, and `verify`.
+  `resolve`, `capability_check`, `execute`, and `verify`, exactly once and in
+  that order. A verified receipt requires all four stages to be completed.
 - SNFX accepts a result only when it contains a valid
   `SNFX_HOME_ASSISTANT_RESULT` receipt. Missing, malformed, incomplete, or
   success-shaped receipts fail closed.
-- Observed and verified per-entity results must contain the exact observed
-  property value. Empty evidence objects are rejected.
-- Resolved entity IDs are stored in the authenticated SNFX session and supplied
-  to HEARTH for follow-ups such as "turn those off" or "make them red".
+- Observed and verified per-entity results must identify the exact observed
+  property and value as `after.property` and `after.value`. Verified values
+  must match the requested effect; empty, failed, or contradictory evidence is
+  rejected. A top-level verified receipt must contain exactly one verified
+  result for every resolved entity.
+- A successful `read_only` receipt must contain exactly one `observed` result
+  for every resolved entity, naming the requested property and a concrete
+  observed value. Read claims without that evidence fail closed.
+- Resolved entity IDs are stored in the authenticated SNFX session for up to
+  15 minutes and supplied to HEARTH for follow-ups such as "turn those off" or
+  "make them red". Expired or future-dated context is ignored.
 
 ## Live acceptance evidence
 
@@ -66,10 +84,10 @@ suite exited `0` after the routing, receipt, frontend, and documentation changes
 
 ## Rollback
 
-Rollback is configuration-only:
+Rollback requires restoring both halves of the former topology:
 
 1. Re-enable the `homeassistant` upstream in the aggregate hub backup.
-2. Revert the SNFX authoritative routing commit.
+2. Revert the SNFX authoritative routing commit and deploy that build.
 3. Remove `homeassistant-authoritative` from HEARTH's skill list if the old
    OpenClaw behavior is also required.
 

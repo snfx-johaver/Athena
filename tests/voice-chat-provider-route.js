@@ -66,6 +66,10 @@ const {
   resolveVoiceChatProviderMode,
   VOICE_CHAT_PROVIDER_VALUES,
 } = require('../lib/ttsProvider');
+const {
+  homeAssistantClassificationFromToolCall,
+  homeAssistantClassifierProvider,
+} = require('../lib/homeAssistantOpenclaw');
 
 const chatFailure = require('../public/js/chat-failure.js');
 const selectedVoiceProvider = (() => {
@@ -146,6 +150,21 @@ eq(resolveEffectiveVoiceChatRoute('openclaw', 'local'), 'openclaw',
 eq(resolveEffectiveVoiceChatRoute('openclaw-talk', 'local'), 'openclaw-talk',
   'OpenClaw Talk is a separate explicit spoken backend',
   'it must not overwrite or alias the existing completed-turn OpenClaw route');
+
+eq(homeAssistantClassifierProvider('openclaw-talk'), 'local',
+  'OpenClaw Talk voice turns use the deterministic local HA classifier',
+  'classifying every voice turn must not make the shipped Talk provider return 503');
+
+eq(homeAssistantClassificationFromToolCall(null).decision, null,
+  'a non-HA OpenClaw Talk voice turn remains non-HA after successful classification');
+
+eq(
+  homeAssistantClassificationFromToolCall({
+    arguments: '{"operation":"read"}',
+  }).decision.route,
+  'homeassistant',
+  'an HA OpenClaw Talk voice turn remains owned by the authoritative HEARTH route',
+);
 
 eq(resolveEffectiveVoiceChatRoute('auto', 'openclaw'), 'openclaw',
   '"auto" mirrors the text provider',
@@ -535,8 +554,8 @@ ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
   'the shared persona carries the canonical Frost response style');
 ok(/Never fabricate facts, capabilities, memory, completed actions/.test(FROST_PERSONA_JS),
   'the shared persona preserves truth and capability boundaries');
-ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=152')
-    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=170'),
+ok(INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/app.js?v=155')
+    && INDEX_HTML.indexOf('/js/frost/persona.js?v=1') < INDEX_HTML.indexOf('/js/frost/Frost.js?v=172'),
   'the shared persona loads before typed and spoken Frost consumers');
 
 eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',

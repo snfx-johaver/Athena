@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=12';
+import { VOICE_CONFIG } from './config.js?v=13';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=8';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=9';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
 
@@ -2599,6 +2599,14 @@ export class VoiceController {
       const routedTurn = typeof this.resolveTurnRoute === 'function'
         ? await this.resolveTurnRoute(userText)
         : null;
+      if (routedTurn && routedTurn.route === 'routing-error') {
+        const error = new Error(
+          routedTurn.error || 'Home Assistant routing is unavailable. Nothing was executed.'
+        );
+        error.status = routedTurn.status;
+        error.reason = routedTurn.reason;
+        throw error;
+      }
       const shouldSearch = route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'
