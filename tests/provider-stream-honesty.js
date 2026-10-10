@@ -34,7 +34,11 @@ function bodyFrom(chunks, options = {}) {
             });
           }
           if (index >= chunks.length) return { done: true, value: undefined };
-          return { done: false, value: encoder.encode(chunks[index++]) };
+          const chunk = chunks[index++];
+          return {
+            done: false,
+            value: chunk instanceof Uint8Array ? chunk : encoder.encode(chunk),
+          };
         },
         async cancel() {
           cancelled = true;
@@ -319,6 +323,18 @@ async function check(name, fn) {
     assert.strictEqual(outcome.rendered.text, 'OK');
   });
 
+  await check('invalid UTF-8 cannot corrupt pending-byte accounting', async () => {
+    const invalidFrame = new Uint8Array([
+      0x64, 0x61, 0x74, 0x61, 0x3a, 0x20, 0xff, 0x0a, 0x0a,
+    ]);
+    const outcome = await relay([
+      invalidFrame,
+      '123456789',
+    ], { maxPendingBytes: 5 });
+    assert.strictEqual(outcome.result.error.reason, 'malformed_stream');
+    assert.match(outcome.destination.output, /"reason":"malformed_stream"/);
+  });
+
   await check('client cancellation cancels upstream without manufacturing a failure', async () => {
     let cancelled = false;
     const outcome = await relay([
@@ -415,6 +431,22 @@ async function check(name, fn) {
     assert.strictEqual(outcome.result.error, null);
     assert.strictEqual(outcome.result.terminalSeen, true);
     assert.strictEqual(outcome.rendered.text, 'I cannot help with that.');
+  });
+
+  await check('Anthropic ping after a successful stop reason remains valid', async () => {
+    const outcome = await relay([
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"pong"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+      'event: ping\ndata: {"type":"ping"}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ], {
+      protocol: 'anthropic',
+      provider: 'anthropic',
+      serviceName: 'Anthropic',
+    });
+    assert.strictEqual(outcome.result.error, null);
+    assert.strictEqual(outcome.result.terminalSeen, true);
+    assert.strictEqual(outcome.rendered.text, 'pong');
   });
 
   await check('Anthropic message_stop without end_turn is incomplete', async () => {
