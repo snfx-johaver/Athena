@@ -19,6 +19,27 @@ function resumeBrowserTask(job, prompt, addEvent) {
   return { ok: true };
 }
 
+async function setBrowserTakeover(job, active, snapshot, addEvent) {
+  if (!job.page) {
+    return { ok: false, status: 409, error: 'Browser is not active' };
+  }
+  const takeover = active !== false;
+  if (job.takeover !== takeover) job.controlVersion += 1;
+  if (takeover && !job.takeover) {
+    job.statusBeforeTakeover = job.status;
+  }
+  job.takeover = takeover;
+  if (job.takeover) {
+    job.status = 'paused';
+    await snapshot(job);
+  } else {
+    job.status = job.statusBeforeTakeover || 'running';
+    job.statusBeforeTakeover = null;
+  }
+  addEvent(job, 'takeover', job.takeover ? 'Manual control enabled' : 'Agent control resumed');
+  return { ok: true };
+}
+
 async function runBrowserTaskSteps(job, options) {
   while (job.step < options.maxSteps && options.now() < options.deadline) {
     if (job.cancelled) throw new Error('Task stopped');
@@ -27,6 +48,7 @@ async function runBrowserTaskSteps(job, options) {
     const controlVersion = job.controlVersion;
     const action = await options.plan(job, current);
     await options.waitIfPaused(job);
+    if (job.cancelled) throw new Error('Task stopped');
     if (job.controlVersion !== controlVersion) continue;
     if (action.type === 'finish') {
       job.result = String(action.summary || '').slice(0, 2000);
@@ -50,4 +72,5 @@ async function runBrowserTaskSteps(job, options) {
 module.exports = {
   resumeBrowserTask,
   runBrowserTaskSteps,
+  setBrowserTakeover,
 };
