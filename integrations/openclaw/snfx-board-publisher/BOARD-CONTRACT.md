@@ -96,3 +96,21 @@ must not copy operational narration into executive fields.
 Legacy Markdown-only boards remain accepted. Their Executive tab derives only
 conservative numeric or actionable signals and never treats process narration
 as an executive update.
+
+## Direct SENTINEL LinkedIn prompt route
+
+The browser Agent surface supports one deterministic cross-agent route: an
+explicit request addressed to SENTINEL for a local LinkedIn draft or final
+preview. SNFX converts that prompt into a stable, idempotent
+`atlas` / `scout` / `linkedin.scheduler.draft` / `prepare` action on
+`atlas-linkedin-prompt-drafts`. The exact bounded brief and any declared test
+markers travel only to the dedicated Scout draft adapter. They are never
+executed as an arbitrary prompt or tool request.
+
+Success is returned only after the action receipt contains a 1-3000 character
+`final_preview`; declared markers must remain present. A queued action is
+reported as queued, not completed. A combined publish or schedule request still
+creates only the reversible local draft and reports the external action as
+`unavailable` because no authorized LinkedIn publish or schedule action exists.
+It never fabricates an approval claim. SENTINEL gains no LinkedIn publication
+authority.

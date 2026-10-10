@@ -245,10 +245,20 @@ from the board-ingest token and from Scout's action token.
 Scout's tracked `integrations/scout/snfx-board-action-consumer.mjs` closes the
 previous LinkedIn Draft Queue gap: the repository had a Scout action token and
 queue routes but no Scout consumer. The adapter accepts only ATLAS
-`linkedin.scheduler.draft` prepare actions with the exact source-path and
-section-key schema. A successful receipt must include a final preview; SNFX
+`linkedin.scheduler.draft` prepare actions with the exact source-path,
+section-key, and optional bounded direct-brief schema. A successful receipt
+must include a final preview and preserve any declared request markers; SNFX
 then creates one unscheduled LinkedIn scheduler draft atomically. It never
 publishes or schedules the post.
+
+The authenticated browser Agent surface may route an explicit SENTINEL request
+for a local LinkedIn draft or final preview into that same ATLAS-owned queue.
+This is a deterministic server-side handoff, not a Sentinel tool grant and not
+an arbitrary OpenClaw prompt. The response reports success only after the
+Scout receipt and local draft exist. A combined publish or schedule request
+still produces only that safe local draft. The response reports the external
+action as `unavailable` with `no_authorized_linkedin_publish_or_schedule_action`;
+it does not claim that approval exists when no durable executable action exists.
 
 Install `skills/execution-contract/SKILL.md` as a shared skill and add
 `execution-contract` to every private agent without removing its existing

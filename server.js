@@ -113,6 +113,11 @@ const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const {
+  failedRouteResponse: sentinelLinkedinFailedRouteResponse,
+  responseMetadata: sentinelLinkedinResponseMetadata,
+  routeSentinelLinkedinDraft,
+} = require('./lib/sentinelLinkedinDraft');
+const {
   HOME_ASSISTANT_AGENT_ID,
   HOME_ASSISTANT_ROUTE_TOOL,
   createHomeAssistantClassifierCallAccumulator,
@@ -1842,6 +1847,23 @@ function frostActionReceipt(value, workerId) {
   const at = new Date(value.at);
   if (!producer || producer !== workerId || Number.isNaN(at.getTime())) return null;
   return { ...value, producer, at: at.toISOString() };
+}
+
+async function routeSentinelLinkedinDraftSafely(text, req) {
+  try {
+    return await routeSentinelLinkedinDraft({
+      text,
+      owner: frostActionOwner(req),
+      getBoard: (slug) => dal.frost.getBoard(slug),
+      store: dal.frostActions,
+      env: process.env,
+    });
+  } catch (error) {
+    logger.error('app', 'SENTINEL LinkedIn draft route failed', {
+      message: error.message,
+    }, req.ip);
+    return sentinelLinkedinFailedRouteResponse(text);
+  }
 }
 
 app.get('/api/frost/actions', requireAuth, async (req, res) => {
@@ -7420,6 +7442,30 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
+      const sentinelLinkedin = await routeSentinelLinkedinDraftSafely(latestUserText, req);
+      if (sentinelLinkedin) {
+        res.setHeader('X-SNFX-AI-Label', 'SENTINEL to ATLAS / LinkedIn draft');
+        setExecutionVisibilityHeaders(res, {
+          runtimeId: 'scout',
+          executionClass: 'board-action',
+          dataBoundary: 'work',
+          privacyLabel: 'Private',
+          routingReason: 'sentinel-linkedin-draft',
+        });
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.write(mcpContentChunk(sentinelLinkedin.text));
+        const sentinelMetadata = sentinelLinkedinResponseMetadata(sentinelLinkedin);
+        if (sentinelMetadata) {
+          res.write(`data: ${JSON.stringify({
+            choices: [{ delta: {}, index: 0, finish_reason: null }],
+            snfx: sentinelMetadata,
+          })}\n\n`);
+        }
+        res.write('data: [DONE]\n\n');
+        return res.end();
+      }
       const openclawStartedAt = Date.now();
       const openclawAbort = new AbortController();
       // IncomingMessage "close" also fires after a normal request body has

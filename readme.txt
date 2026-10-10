@@ -1147,6 +1147,7 @@ snfx-online/
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
+    sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
@@ -1959,6 +1960,8 @@ snfx-online/
     frost-executive-boards.js Structured executive schema, safe links, action lifecycle,
                              narration isolation, responsive layout and planted controls
     scout-board-action-consumer.js Scout LinkedIn draft and feedback claim/ack regression
+    sentinel-linkedin-draft.js SENTINEL-to-ATLAS reversible draft routing, receipts,
+                             marker preservation and 50-prompt clean streak
     frost-ai-behavior-regression.js  Direct/Agent routing, MCP controls and production
                              prompt regressions stay deterministic across 58 scenarios
     public-surface-guard.js   Every anonymous /api response is scrubbed of private
