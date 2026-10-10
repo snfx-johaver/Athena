@@ -12,7 +12,7 @@
  * that lets a release through was decided by the exit code alone.
  *
  * This suite does not read the step and agree with it. It extracts the shipped
- * `run:` block byte-verbatim out of .github/workflows/ci.yml, runs it under
+ * `run:` block byte-verbatim out of .github/workflows/regression.yml, runs it under
  * bash with `npm` replaced by a stub, and asks what it DOES for each shape --
  * including shapes that only a broken instrument produces.
  *
@@ -42,7 +42,7 @@ function check(name, cond, detail) {
 
 console.log('\nCI dependency-audit gate\n' + '\u2500'.repeat(52));
 
-const ymlPath = path.join(__dirname, '..', '.github', 'workflows', 'ci.yml');
+const ymlPath = path.join(__dirname, '..', '.github', 'workflows', 'regression.yml');
 const yml = fs.readFileSync(ymlPath, 'utf8');
 
 // ---------------------------------------------------------------------------
@@ -54,7 +54,7 @@ const yml = fs.readFileSync(ymlPath, 'utf8');
 // ---------------------------------------------------------------------------
 const lines = yml.split('\n');
 const stepAt = lines.findIndex(l => /^\s*-\s*name:\s*Audit production dependencies\s*$/.test(l));
-check('the audit step is present in ci.yml', stepAt !== -1,
+check('the audit step is present in regression.yml', stepAt !== -1,
   'no step named "Audit production dependencies" -- every check below would '
   + 'measure an empty string and pass');
 
@@ -129,6 +129,9 @@ const beforeBashBlock = passed + failed;
 
 if (bash.status === 0 && block) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-audit-'));
+  // npm's Windows PATH may expose a Node launcher rather than the executable.
+  // Pin fixture evaluation to the same real Node binary that runs this test.
+  const nodeFunction = `node() { ${JSON.stringify(process.execPath.replace(/\\/g, '/'))} "$@"; }`;
 
   // Run the shipped block with `npm` and `sleep` replaced. `sleep` is stubbed
   // because the real retry path waits 60s; nothing under test depends on it
@@ -146,6 +149,7 @@ if (bash.status === 0 && block) {
     fs.writeFileSync(path.join(dir, 'package.json'),
       JSON.stringify({ name: 'fixture', version: '1.0.0', dependencies: deps }));
     const preamble = [
+      nodeFunction,
       `CTR=${JSON.stringify(counter)}`,
       `ARGV=${JSON.stringify(argv)}`,
       `FIX=${JSON.stringify(stdout)}`,
@@ -226,6 +230,7 @@ if (bash.status === 0 && block) {
     fs.writeFileSync(counter, '');
     fs.writeFileSync(argv, '');
     const pre = [
+      nodeFunction,
       `CTR=${JSON.stringify(counter)}`, `ARGV=${JSON.stringify(argv)}`,
       `FIX=${JSON.stringify(CLEAN)}`, 'FIXCODE=0',
       'npm() { printf x >> "$CTR"; printf \'%s\\n\' "$*" >> "$ARGV"; '

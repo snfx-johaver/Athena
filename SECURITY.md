@@ -280,8 +280,8 @@ instead.
 
 1. Update the control in code.
 2. Update the matching line in `readme.txt` → SECURITY MEASURES.
-3. Update or add the assertion in `tests/security-check.js`. CI runs
-   `npm run test:security` in the integration step with
+3. Update or add the assertion in `tests/security-check.js`. Main/manual
+   Regression CI runs `npm run test:security` against a disposable local server with
    `ADMIN_USER`/`ADMIN_PASS`/`FROST_INGEST_TOKEN` set. A standalone run without
    those values still skips the authenticated and ingest checks, so a green
    manual run can cover less than the full list.

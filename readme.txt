@@ -12,6 +12,40 @@ social media scheduling, and a YouTube downloader sub-app.
 Domain: snfx.nl
 Environment: Node.js on Alpine Linux (Docker), reverse proxied via Synology NAS
 
+DEVELOPER VALIDATION
+--------------------
+Before a PR: npm run ci:fast (Node >=24.20.0).
+PR CI = obviously safe to merge: existing build/browser syntax and Docker
+context guards, server/tool syntax compilation, scoped JavaScript correctness
+lint, curated pure offline units, real PostgreSQL schema validation in PGlite,
+and Secretlint's recommended credential rules over tracked/unignored text.
+No bundler or TypeScript is configured; compilation here means syntax checking.
+Lint checks duplicate arguments/keys/cases in non-browser JS; browser files use
+the existing classic-script/ES-module parser, not an invented typecheck.
+Offline release-version and release-workflow guards remain in the lint gate.
+No application server, production endpoint, publishing or action execution
+runs in PR CI. Tests in the fast allowlist reject network and child processes.
+Main/manual Regression CI = npm test (the complete enrolled regression suite),
+dependency audit, and site/security checks against disposable local PostgreSQL
+and an application server. Existing mocked action/publishing contracts stay
+there; real actions, publishing and live Scout/SNFX tests never run in CI.
+There was no separate browser E2E runner; no E2E tool is added by this split.
+Use the Regression workflow's Run workflow trigger for architecture changes.
+release.yml remains independent, serialized and protected by freshness and
+atomic-push guards; it does not wait on expensive post-merge regression.
+Regression checks the selected branch's latest snapshot rather than a queued
+pre-release event SHA, avoiding a false version regression after a release bump.
+Schema validation applies both SQL migrations twice without network or disk
+state, checking idempotence and required tables/columns. Optional pgvector
+coverage remains outside the fast check (as with vanilla PostgreSQL CI).
+The secrets scan skips binary files, not directories or newly added text.
+It scans the working snapshot, not Git history; it is not dependency auditing.
+Only known fake example.com/example.test BasicAuth fixtures are allowlisted.
+ESLint's bulk suppression file records one pre-existing server.js duplicate
+lifecycleProjection key from HUB; this CI-only change does not edit HUB code.
+New duplicates beyond that baseline still fail. Do not regenerate the baseline
+to make a new lint failure green.
+
 
 ================================================================================
 TECHNOLOGY STACK
@@ -1046,6 +1080,9 @@ snfx-online/
   config.js                   Runtime configuration (COPYed into the image)
   package.json                Dependencies & scripts
   package-lock.json           Pinned dependency versions
+  eslint.config.js            Scoped duplicate-argument/key/case correctness lint
+  eslint-suppressions.json    One pre-existing HUB duplicate-key lint baseline
+  .secretlintrc.json          Recommended offline secret rules and exact fake fixtures
   Dockerfile                  Multi-stage production build
   docker-compose.yml          Container orchestration
   .dockerignore               Build context filter
@@ -1058,7 +1095,10 @@ snfx-online/
   AGENTS.md                   Measurement traps a session must read before working
 
   .github/
-    workflows/                CI: commitlint, unit + integration suites, release
+    workflows/                Fast PR checks, main/manual regression, independent release
+      ci.yml                  Offline syntax/lint/units/schema/secrets PR gate
+      regression.yml          Complete regression and disposable local integration
+      release.yml             Serialized release with freshness and atomic ref push
 
   apps/
     kometa-runner/
@@ -1332,6 +1372,11 @@ snfx-online/
       modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
+    check-server-js.js         Compile server/tool syntax without executing services
+    fast-unit-tests.js         Bounded pure-function allowlist for PR iteration
+    offline-unit-guard.js      Fail fast suites on network/server/process attempts
+    validate-schema.js         Apply SQL twice in disposable offline PostgreSQL
+    scan-secrets.js            Scan Git-tracked/unignored text with masked output
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
@@ -2149,10 +2194,11 @@ snfx-online/
                              of it and compare. Refuses to run on an
                              empty tag list rather than report the green a
                              shallow checkout would produce
-    ci-audit-gate.js          The CI dependency-audit step, extracted from ci.yml and
+    ci-audit-gate.js          The dependency-audit step, extracted from regression.yml and
                              run against stubbed npm output: an exit code of 0 with
                              no report behind it is an instrument failure, not a
                              clean audit
+    ci-fast.js                Split-workflow contract and failing lint/syntax/offline/secret controls
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door,
                              backup-retention and wake-word checks; 39 defects,
                              all caught.

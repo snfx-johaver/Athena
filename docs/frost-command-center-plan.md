@@ -233,7 +233,9 @@ lines 279–280.
 
 ## 5. Current deployment process
 
-CI (`.github/workflows/ci.yml`) runs the unit suite; `release.yml` auto-cuts a
+PR CI (`.github/workflows/ci.yml`) runs fast offline checks; main/manual
+`regression.yml` runs the full enrolled suite and local-server integration.
+`release.yml` independently auto-cuts a
 version bump via `commit-and-tag-version` on push to `main`. Deployment to the
 NAS is manual: archive the tracked tree, copy it to
 `/mnt/user/appdata/snfx-online`, extract, then

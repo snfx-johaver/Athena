@@ -1,0 +1,25 @@
+'use strict';
+
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { performance } = require('node:perf_hooks');
+
+// Explicit pure-function allowlist, not the historical "unit" regression chain.
+const suites = [
+  'trusted-ip.js',
+  'ws-origin.js',
+  'link-url-safety.js',
+  'speech-chunker.js',
+  'speech-emoji.js',
+  'kometa-sort.js',
+];
+const start = performance.now();
+for (const suite of suites) {
+  const result = spawnSync(process.execPath, [
+    '--require', path.join(__dirname, 'offline-unit-guard.js'),
+    path.join(__dirname, '..', 'tests', suite),
+  ], { stdio: 'inherit', timeout: 10000 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`Fast unit suite failed: ${suite} (exit ${result.status})`);
+}
+console.log(`Fast offline units: ${suites.length} suites in ${((performance.now() - start) / 1000).toFixed(2)}s`);
