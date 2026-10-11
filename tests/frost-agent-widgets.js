@@ -48,6 +48,69 @@ vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''
 const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
+function taskWidgetHarness(source, storage = new Map()) {
+  class TaskElement extends Element {
+    appendChild(node) { this.append(node); return node; }
+    get childElementCount() { return this.children.length; }
+  }
+  const requests = [];
+  const sandbox = {
+    document: { createElement: tag => new TaskElement(tag) },
+    agentTasksList: new TaskElement('ol'), agentTasksSummary: new TaskElement('p'),
+    layoutStore: { accountScope: 'a'.repeat(64) },
+    localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
+    console: { warn() {} },
+    statusDot: () => new TaskElement('span'),
+    approvalEnvelopeFromTask: () => ({ summary: 'Approval', actions: [] }),
+    appendApprovalPreview() {},
+    window: { _frostCreateAgentTaskCancelControl: () => new TaskElement('button') },
+    tasks: [], requests, storage,
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, json: async () => ({ tasks: sandbox.tasks }) };
+    },
+    agentWidgets: { stop() {} }, visualWidgets: { stop() {} },
+    setWidgetEditing() {}, applyWidgetPreferences() {},
+  };
+  const start = source.indexOf('    const AGENT_TASK_ENTRY_LIMIT = 12;');
+  const end = source.indexOf('    function approvalEnvelopeFromTask(', start);
+  const refresh = source.match(/    async function refreshAgentTasks\(\) \{[\s\S]*?\n    \}/);
+  const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
+  assert(start >= 0 && end > start && refresh && reset, 'actual task widget functions must be extracted');
+  vm.createContext(sandbox);
+  vm.runInContext(source.slice(start, end) + refresh[0] + reset[0], sandbox);
+  return sandbox;
+}
+
+async function taskHistoryControls(source) {
+  const widget = taskWidgetHarness(source);
+  const task = (id, status) => ({ id, status, updated_at: '2026-10-11T21:00:00Z' });
+  widget.tasks = [task('failed', 'failed'), task('done', 'completed'), task('cancelled', 'cancelled'),
+    task('running', 'running'), { ...task('approval', 'waiting_for_approval'), pending_approval_count: 1 }];
+  await widget.refreshAgentTasks();
+  assert.match(widget.agentTasksSummary.textContent, /^2 need attention/,
+    'failed displayed outcomes must count as attention');
+  await widget.clearAgentTaskHistory();
+  assert.match(widget.agentTasksSummary.textContent, /^1 need attention · 1 active · 0 recent/,
+    'clear must preserve active tasks and pending approvals');
+  const reloaded = taskWidgetHarness(source, widget.storage);
+  reloaded.tasks = widget.tasks;
+  await reloaded.refreshAgentTasks();
+  assert.match(reloaded.agentTasksSummary.textContent, /^1 need attention · 1 active · 0 recent/,
+    'explicit terminal dismissals must survive refresh');
+  reloaded.tasks = [...widget.tasks, task('future-failure', 'failed')].map(entry =>
+    entry.id === 'failed' ? { ...entry, updated_at: '2026-10-11T21:10:00Z' } : entry);
+  await reloaded.refreshAgentTasks();
+  assert.match(reloaded.agentTasksSummary.textContent, /^3 need attention/,
+    'new tasks and changed terminal revisions must not inherit old dismissals');
+  reloaded.layoutStore.accountScope = 'b'.repeat(64);
+  await reloaded.refreshAgentTasks();
+  assert.match(reloaded.agentTasksSummary.textContent, /^3 need attention · 1 active · 2 recent/,
+    'another account must not inherit widget history dismissal');
+  assert(widget.requests.every(request => request.url === '/api/frost/tasks?limit=20'
+    && !request.options.method), 'clearing widget history must never mutate backend tasks or audit records');
+}
+
 const snapshot = {
   checkedAt: now, ttlMs: 60000, stale: false,
   system: { nodes: [
@@ -496,6 +559,41 @@ const snapshot = {
     const widgets = createAgentWidgets({
       register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
       fetchImpl(url, options) { return new Promise(resolve => { requests.push({ url, signal: options.signal, resolve }); }); },
+    });
+    await check('actual Agent Tasks attention and clear preserve audit, active work, future outcomes and account scope', async () => {
+      await taskHistoryControls(read('public/js/frost/Frost.js'));
+    });
+    await check('task history storage failures and auth races cannot masquerade as successful clears', async () => {
+      const source = read('public/js/frost/Frost.js');
+      const widget = taskWidgetHarness(source);
+      widget.tasks = [{ id: 'failed', status: 'failed', updated_at: '2026-10-11T21:00:00Z' }];
+      await widget.refreshAgentTasks();
+      widget.localStorage.setItem = () => { throw new Error('synthetic storage denial'); };
+      await widget.clearAgentTaskHistory();
+      assert.match(widget.agentTasksSummary.textContent, /could not be hidden.*storage denial/);
+      assert.equal(widget.storage.size, 0);
+      let resolveFetch;
+      widget.fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+      const oldRefresh = widget.refreshAgentTasks();
+      widget.layoutStore.accountScope = null;
+      widget.clearAccountWidgets();
+      resolveFetch({ ok: true, json: async () => ({ tasks: widget.tasks }) });
+      await oldRefresh;
+      assert.equal(widget.agentTasksList.children.length, 0);
+      assert.equal(widget.agentTasksSummary.textContent, 'Sign in to load agent task state.');
+      assert.match(source, /setAttribute\('aria-label', 'Clear finished task history from this widget'\)/);
+      assert.match(source, /if \(button\.dataset\.widgetAction === 'clear-history'\) return;/);
+    });
+    await check('task widget failure controls reject zero-attention failures and cross-account dismissals', async () => {
+      const source = read('public/js/frost/Frost.js');
+      for (const [needle, replacement, failure] of [
+        [" || task.status === 'failed') return 'attention'", ") return 'attention'", 'failed displayed outcomes'],
+        ["'frost-task-history-v1:' + scope", "'frost-task-history-v1:shared'", 'another account must not inherit'],
+      ]) {
+        assert(source.includes(needle), 'task widget mutation must match actual source');
+        await assert.rejects(taskHistoryControls(source.replaceAll(needle, replacement)),
+          error => error.message.includes(failure));
+      }
     });
     widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
     widgets.start();

@@ -87,6 +87,7 @@ function appendMessageToChat(panel, role, text) {
 
 // Helper: append streaming text delta to the last assistant message (or create one)
 let _currentAssistantMsg = null;
+let _currentExecutionMetadata = null;
 function appendDeltaToChat(panel, delta) {
   const messagesEl = panel.querySelector('.frost-messages');
   if (!messagesEl) return;
@@ -96,13 +97,23 @@ function appendDeltaToChat(panel, delta) {
     _currentAssistantMsg.className = 'frost-msg frost-msg-assistant';
     messagesEl.appendChild(_currentAssistantMsg);
   }
-  _currentAssistantMsg.textContent += delta;
+  let content = _currentAssistantMsg.querySelector('.frost-msg-content');
+  if (!content) {
+    content = document.createElement('span');
+    content.className = 'frost-msg-content';
+    _currentAssistantMsg.appendChild(content);
+  }
+  content.textContent += delta;
+  if (window._frostAppendExecutionVisibility) {
+    window._frostAppendExecutionVisibility(_currentAssistantMsg, _currentExecutionMetadata);
+  }
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 // Reset assistant message accumulator when a new response starts
 function resetAssistantDelta() {
   _currentAssistantMsg = null;
+  _currentExecutionMetadata = null;
 }
 
 async function setupVoice() {
@@ -1154,10 +1165,14 @@ async function setupVoice() {
     agentTasksList.setAttribute('aria-live', 'polite');
     agentTasksPanel.append(agentTasksTitle, agentTasksSummary, agentTasksList);
     const AGENT_TASK_ENTRY_LIMIT = 12;
+    let agentTasksGeneration = 0;
+    let agentTasksSnapshot = [];
+    let agentTasksAccountScope = null;
+    let clearAgentTasksButton = null;
 
     function taskAttentionGroup(task) {
       if (Number(task.pending_approval_count) > 0
-          || task.status === 'waiting_for_approval') return 'attention';
+          || task.status === 'waiting_for_approval' || task.status === 'failed') return 'attention';
       if (!['completed', 'failed', 'cancelled'].includes(task.status)) return 'active';
       return 'recent';
     }
@@ -1179,6 +1194,42 @@ async function setupVoice() {
         remaining -= visible[group].length;
       });
       return visible;
+    }
+
+    function terminalTaskSignature(task) {
+      if (!['completed', 'failed', 'cancelled'].includes(task.status)
+          || task.pending_approval_id || Number(task.pending_approval_count) > 0
+          || !task.id || !(task.updated_at || task.completed_at)) return null;
+      return JSON.stringify([task.id, task.status, task.updated_at || task.completed_at]);
+    }
+
+    function hiddenAgentTaskSignatures(scope) {
+      if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)) return new Set();
+      const stored = JSON.parse(localStorage.getItem('frost-task-history-v1:' + scope) || '[]');
+      if (!Array.isArray(stored) || stored.some(value => typeof value !== 'string')) {
+        throw new Error('Saved task-widget history is invalid');
+      }
+      return new Set(stored);
+    }
+
+    async function clearAgentTaskHistory() {
+      try {
+        const scope = layoutStore.accountScope;
+        if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)
+            || scope !== agentTasksAccountScope) {
+          throw new Error('Load the current account task state before clearing history');
+        }
+        const hidden = hiddenAgentTaskSignatures(scope);
+        agentTasksSnapshot.forEach(task => {
+          const signature = terminalTaskSignature(task);
+          if (signature) hidden.add(signature);
+        });
+        localStorage.setItem('frost-task-history-v1:' + scope, JSON.stringify([...hidden]));
+        await refreshAgentTasks();
+      } catch (error) {
+        console.warn('[Frost] Task-widget history could not be hidden:', error);
+        agentTasksSummary.textContent = 'Task history could not be hidden: ' + error.message;
+      }
     }
 
     function approvalEnvelopeFromTask(task) {
@@ -1271,11 +1322,21 @@ async function setupVoice() {
     }
 
     async function refreshAgentTasks() {
+      const generation = ++agentTasksGeneration;
+      const scope = layoutStore.accountScope;
       try {
         const response = await fetch('/api/frost/tasks?limit=20', { cache: 'no-store' });
         if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
         const payload = await response.json();
-        const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+        if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
+        const allTasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+        const hidden = hiddenAgentTaskSignatures(scope);
+        const tasks = allTasks.filter(task => !hidden.has(terminalTaskSignature(task)));
+        agentTasksSnapshot = tasks;
+        agentTasksAccountScope = scope;
+        if (clearAgentTasksButton) {
+          clearAgentTasksButton.disabled = !scope || !tasks.some(task => terminalTaskSignature(task));
+        }
         agentTasksList.replaceChildren();
         const groups = { attention: [], active: [], recent: [] };
         tasks.forEach((task) => groups[taskAttentionGroup(task)].push(task));
@@ -1286,7 +1347,8 @@ async function setupVoice() {
         agentTasksSummary.textContent = tasks.length
           ? `${attention} need attention · ${active} active · ${groups.recent.length} recent`
             + (tasks.length > visibleCount ? ` · ${visibleCount} shown` : '')
-          : 'No agent tasks have been created.';
+          : allTasks.length ? 'Finished tasks hidden from this widget. Audit records retained.'
+            : 'No agent tasks have been created.';
         const ordered = [
           ['attention', 'Needs attention'],
           ['active', 'In progress'],
@@ -1374,9 +1436,10 @@ async function setupVoice() {
           });
         });
       } catch (error) {
+        if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
         agentTasksSummary.textContent = agentTasksList.childElementCount
-          ? 'Refresh failed. Showing the last known agent task state.'
-          : 'Agent task state is unavailable.';
+          ? 'Refresh failed. Showing the last known agent task state: ' + error.message
+          : 'Agent task state is unavailable: ' + error.message;
       }
     }
 
@@ -2134,6 +2197,18 @@ async function setupVoice() {
       controls.className = 'frost-cc-widget-controls';
       controls.setAttribute('role', 'group');
       controls.setAttribute('aria-label', `${title ? title.textContent : id} controls`);
+      if (id === 'agent-tasks') {
+        clearAgentTasksButton = document.createElement('button');
+        clearAgentTasksButton.type = 'button';
+        clearAgentTasksButton.className = 'frost-cc-widget-control';
+        clearAgentTasksButton.dataset.widgetAction = 'clear-history';
+        clearAgentTasksButton.textContent = '\u232b';
+        clearAgentTasksButton.disabled = true;
+        clearAgentTasksButton.setAttribute('aria-label', 'Clear finished task history from this widget');
+        clearAgentTasksButton.title = 'Hide finished tasks; keep audit records and active tasks';
+        clearAgentTasksButton.addEventListener('click', clearAgentTaskHistory);
+        controls.appendChild(clearAgentTasksButton);
+      }
       for (const [action, text, label] of [
         ['toggle', '−', 'Minimize widget'],
         ...(panel.dataset.widgetResizable === 'true' ? [['resize', '\u2194', 'Use two widget columns when space permits']] : []),
@@ -3685,6 +3760,7 @@ async function setupVoice() {
         button.focus({ preventScroll: true });
         return;
       }
+      if (button.dataset.widgetAction === 'clear-history') return;
       setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
       persistWidgetLayout();
     });
@@ -3887,6 +3963,12 @@ async function setupVoice() {
     }
 
     function clearAccountWidgets() {
+      agentTasksGeneration += 1;
+      agentTasksSnapshot = [];
+      agentTasksAccountScope = null;
+      agentTasksList.replaceChildren();
+      agentTasksSummary.textContent = 'Sign in to load agent task state.';
+      if (clearAgentTasksButton) clearAgentTasksButton.disabled = true;
       agentWidgets.stop();
       visualWidgets.stop();
       setWidgetEditing(false);
@@ -3923,6 +4005,7 @@ async function setupVoice() {
         }
         if (result.layout) applyWidgetPreferences(result.layout);
         setWidgetEditing(!result.conflict);
+        void refreshAgentTasks();
         if (modes.mode === 'command-center') agentWidgets.start();
         if (!result.layout || result.needsSave) persistWidgetLayout();
       });
@@ -4791,6 +4874,15 @@ async function setupVoice() {
       }
     },
 
+    onResponseStart: (response) => {
+      if (window._frostHistoryClearGeneration
+          && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      resetAssistantDelta();
+      _currentExecutionMetadata = window._frostReadExecutionVisibility
+        ? window._frostReadExecutionVisibility(response) : null;
+      appendDeltaToChat(panel, '');
+    },
+
     onResponse: (textDelta) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
@@ -4807,6 +4899,7 @@ async function setupVoice() {
           historyClearGeneration: voiceHistoryClearGeneration,
           surface: 'talk',
           provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
+          ...(_currentExecutionMetadata || {}),
         });
       }
     },

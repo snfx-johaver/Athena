@@ -389,6 +389,31 @@ try {
     assert.strictEqual(modelVoice.isProcessing, true);
     newerPending.finish();
 
+    await import('./chatStream.js');
+    const revealOrder = [];
+    const attributedVoice = new VoiceController({}, {
+      onStateChange() {},
+      onResponseStart(response) {
+        revealOrder.push('execution');
+        assert.strictEqual(response.headers.get('X-SNFX-Runtime-Id'), 'local');
+      },
+      onResponse() { revealOrder.push('text'); },
+      onError(error) { throw new Error(error); },
+    });
+    attributedVoice.resumeListening = async () => {};
+    attributedVoice._createStreamingSpeech = () => ({ feed() {}, stop() {}, finish: async () => {} });
+    let readIndex = 0;
+    attributedVoice._fetchWithRetry = async () => ({
+      ok: true, headers: new Headers({ 'X-SNFX-Runtime-Id': 'local' }),
+      body: { getReader: () => ({ read: async () => readIndex++ === 0
+        ? { done: false, value: new TextEncoder().encode(
+          'data: {"choices":[{"delta":{"content":"A direct voice answer."}}]}\\n\\ndata: [DONE]\\n\\n') }
+        : { done: true } }) },
+    });
+    await attributedVoice._doChat('A direct voice question.');
+    assert.deepStrictEqual(revealOrder, ['execution', 'text'],
+      'voice response must expose execution before its first text delta');
+
     const transcriptionVoice = new VoiceController({}, { onStateChange() {} });
     transcriptionVoice.conversationActive = true;
     transcriptionVoice.resumeListening = async () => {};
@@ -514,6 +539,8 @@ try {
       'if (true)', 'old model finally must not clear'],
     ['pending acquisition race', 'if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))',
       'if (false)', 'model ending during mic acquisition must not fabricate'],
+    ['voice execution onset', 'this.onResponseStart(res);', '',
+      'voice response must expose execution before'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(source.includes(needle), `mutation did not match: ${name}`);
@@ -593,8 +620,12 @@ function appHarness(source, cancellationFails = false) {
     resolveHomeAssistantControlProvider: () => '',
     createAgentTaskCancelControl: element,
     csrfReady: async () => {},
-    appendMessage(_role, text) { const node = element(); node.textContent = text; messages.push(node); return node; },
-    formatMarkdown: text => text, appendExecutionVisibility() {},
+    appendMessage(_role, text, metadata) {
+      const node = element(); node.textContent = text; node.metadata = metadata;
+      messages.push(node); return node;
+    },
+    formatMarkdown: text => text,
+    appendExecutionVisibility(node, metadata) { node.metadata = metadata; },
     persistDurableMessage() {}, recordActivity() {}, chatFailureMessage: () => 'Model failed',
     readExecutionVisibility: () => null, readRagSources: () => [],
     applyRequestPathSignal() {}, appendRagCitations() {},
@@ -614,7 +645,12 @@ function appHarness(source, cancellationFails = false) {
     return sandbox.fetch(url, options);
   };
   vm.createContext(sandbox);
-  vm.runInContext(source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
+  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel'].map(name => {
+    const fn = source.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`));
+    assert(fn, `${name} must be extracted from the actual app`);
+    return fn[0];
+  }).join('\n');
+  vm.runInContext(visibility + source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
   return { sandbox, requests, messages, voiceTurns,
     get recovery() { return recovery; }, get recoveryStops() { return recoveryStops; } };
 }
@@ -722,12 +758,43 @@ async function appPendingControls(source) {
   activeAgent.requests[1].resolve({ ok: true, headers: new Headers() });
   await nextTyped;
 
+  for (const interrupted of [false, true]) {
+    const failedAgent = appHarness(source);
+    const failedCreation = failedAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+    await settle();
+    if (interrupted) failedAgent.voiceTurns[0].cancel();
+    failedAgent.requests[0].resolve({ ok: false, json: async () => ({
+      error: 'Measured task creation failure',
+      task: { id: 'failed-task', agent_id: 'envoy', runtime_id: 'openclaw', status: 'failed' },
+    }) });
+    await failedCreation;
+    assert.strictEqual(failedAgent.messages[0].metadata.agentId, 'envoy',
+      'durable error receipt must retain its measured owner');
+    assert.strictEqual(failedAgent.messages[0].metadata.requested, false);
+    if (interrupted) {
+      assert(failedAgent.messages[0].textContent.includes('failed'),
+        'interrupted terminal failure receipt must not claim its task identity was lost');
+      assert.strictEqual(failedAgent.requests.length, 1,
+        'measured terminal failure must not send a redundant cancellation');
+    }
+  }
+
   const normalAgent = appHarness(source);
+  normalAgent.sandbox.resolveAgentTaskOwner = () => ({ id: 'keeper', name: 'Keeper' });
   const normalCreation = normalAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+  assert.strictEqual(normalAgent.messages[0].metadata.agentId, 'keeper',
+    'pending delegated turn must visibly retain its requested owner');
+  assert.strictEqual(normalAgent.messages[0].metadata.requested, true,
+    'pending attribution must not claim confirmed specialist execution');
   await settle();
   normalAgent.requests[0].resolve({ ok: true,
-    json: async () => ({ task: { id: 'normal-task', status: 'queued' } }) });
+    json: async () => ({ task: { id: 'normal-task', agent_id: 'main', runtime_id: 'openclaw', status: 'queued' } }) });
   await normalCreation;
+  assert.strictEqual(normalAgent.messages.length, 1,
+    'task receipt must update its original per-turn bubble instead of duplicating it');
+  assert.strictEqual(normalAgent.messages[0].metadata.agentId, 'main',
+    'confirmed task owner must override requested specialist');
+  assert.strictEqual(normalAgent.messages[0].metadata.requested, false);
   assert.strictEqual(normalAgent.sandbox.chatInFlight, true,
     'normal durable creation must retain ownership until a terminal task result');
   normalAgent.recovery.onTerminal({ id: 'normal-task', status: 'completed',
@@ -737,6 +804,35 @@ async function appPendingControls(source) {
 }
 
 async function runAppControls() {
+  const routeContext = {
+    window: { FrostPersona: { simpleCommandKind: () => '' } },
+    interactionMode: 'direct', currentModel: 'existing-model',
+    resolveMcpRoutingProvider: () => 'local', isExplicitAgentDelegation: () => false,
+    AbortController, setTimeout: () => 1, clearTimeout() {},
+    chatHistory: [], appendMessage() {}, persistDurableMessage() {},
+    fetch: async () => ({ ok: false, status: 503, json: async () => ({
+      requiredTelemetryUnavailable: true, label: 'WhatsApp', capability: 'message-read',
+    }) }),
+  };
+  const routeFunctions = ['requiredConnectorTelemetryCapability', 'requiredConnectorTelemetryLabel',
+    'isMcpRoutingFailure', 'resolveMcpTurnRoute', 'renderRequiredTelemetryUnavailable'].map(name =>
+    appSource.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+  vm.createContext(routeContext);
+  vm.runInContext(routeFunctions, routeContext);
+  const unavailable = await routeContext.resolveMcpTurnRoute('Check my WhatsApp messages');
+  assert.strictEqual(unavailable.capability, 'message-read',
+    'route failure must preserve the unavailable capability, not just connector status');
+  const failureCopy = routeContext.renderRequiredTelemetryUnavailable(unavailable);
+  assert(failureCopy.includes('No message summary has been verified.'));
+  assert(!failureCopy.includes('connection status'), 'message read failure must not become status-only copy');
+  routeContext.fetch = async () => { throw new Error('synthetic route transport failure'); };
+  const noRoute = await routeContext.resolveMcpTurnRoute('Show my latest WhatsApp messages');
+  assert.strictEqual(noRoute.capability, 'message-read');
+  assert(routeContext.renderRequiredTelemetryUnavailable(noRoute).includes('No message summary'));
+  assert.strictEqual(routeContext.requiredConnectorTelemetryLabel('Is WhatsApp connected now?'), 'WhatsApp');
+  assert(routeContext.renderRequiredTelemetryUnavailable({ label: 'WhatsApp' })
+    .includes('No connection status is being asserted.'));
+  console.log('Message-read unavailable: receipt and transport capability/copy controls passed');
   await appPendingControls(appSource);
   const mutations = [
     ['typed request abort', 'signal: controller.signal,', '', 'typed model interruption must abort'],
@@ -744,6 +840,11 @@ async function runAppControls() {
       'if (task) { /* late cancellation removed */ }', 'task identity arriving after interruption'],
     ['late client cleanup', 'if (turn && activeClientTurn !== turn) return;',
       '/* ownership guard removed */', 'late typed cleanup must not release'],
+    ['pending attribution', "appendMessage('assistant', 'Requesting delegated task...', taskExecution)",
+      "appendMessage('assistant', 'Requesting delegated task...', {})",
+      'pending delegated turn must visibly retain'],
+    ['confirmed attribution', 'if (task) taskExecution = agentTaskVisibility(task, false);',
+      '/* receipt identity ignored */', 'confirmed task owner must override'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);

@@ -10051,6 +10051,13 @@
         }
         return '';
       }
+      function requiredConnectorTelemetryCapability(text) {
+        var value = String(text || '');
+        return /\bwhats\s*app\b|\bwhatsapp\b/i.test(value)
+          && /\b(?:messages?|chats?|inbox|conversations?)\b/i.test(value)
+          && /\b(?:check|read|show|list|summari[sz]e|latest|last|recent|unread)\b/i.test(value)
+          ? 'message-read' : 'connector-status';
+      }
       function requiredConnectorTelemetryLabel(text) {
         var value = String(text || '');
         var label = /\bwhats\s*app\b|\bwhatsapp\b/i.test(value)
@@ -10061,6 +10068,7 @@
         if (!label || /\b(?:how|where|when|why)\s+(?:can|could|do|does|should|would)\b/i.test(value)) {
           return '';
         }
+        if (requiredConnectorTelemetryCapability(value) === 'message-read') return label;
         var hasLiveStatus = /\b(?:accessible|available|connected|connection|configured|down|enabled|health|healthy|online|operational|ready|readiness|reachable|running|status|up|working)\b/i.test(value);
         var asksForCheck = /\b(?:check|confirm|verify)\b/i.test(value);
         var asksCurrentState = /\b(?:is|are)\b/i.test(value) && hasLiveStatus;
@@ -10118,6 +10126,7 @@
                 provider: provider,
                 connector: body.connector,
                 label: body.label,
+                capability: body.capability,
                 reason: body.reason,
                 requiredTelemetryUnavailable: true,
               };
@@ -10143,6 +10152,7 @@
               route: 'required-telemetry-unavailable',
               provider: provider,
               label: requiredTelemetryLabel,
+              capability: requiredConnectorTelemetryCapability(text),
               reason: 'route_unavailable',
               requiredTelemetryUnavailable: true,
             };
@@ -10159,8 +10169,11 @@
       }
       function renderRequiredTelemetryUnavailable(route) {
         var label = route && route.label === 'Signal' ? 'Signal' : 'WhatsApp';
-        var message = 'Live ' + label + ' status is unavailable because the authorized connector '
-          + 'telemetry tool could not be reached. No connection status is being asserted.';
+        var message = route && route.capability === 'message-read'
+          ? 'Live ' + label + ' messages are unavailable because the authorized message-read '
+            + 'tool could not be reached. No message summary has been verified.'
+          : 'Live ' + label + ' status is unavailable because the authorized connector '
+            + 'telemetry tool could not be reached. No connection status is being asserted.';
         appendMessage('assistant', message);
         chatHistory.push({ role: 'assistant', content: message, channel: 'direct' });
         persistDurableMessage('assistant', message, {
@@ -11089,10 +11102,15 @@
         var turn = beginClientTurn(function() {
           hideTyping();
           endChatTurn(turn);
-          cancellationMessage = appendMessage('assistant',
+          cancellationMessage = taskMessage || appendMessage('assistant', '');
+          updateInterruptedTaskMessage(
             'Agent task interruption requested. Effects already executed may not be reversible.');
           if (createdTask) requestInterruptedTaskCancellation(createdTask);
         }, signal);
+        function updateInterruptedTaskMessage(text) {
+          cancellationMessage.textContent = text;
+          appendExecutionVisibility(cancellationMessage, taskExecution);
+        }
         function requestInterruptedTaskCancellation(task) {
           if (cancellationRequested) return;
           cancellationRequested = true;
@@ -11108,9 +11126,9 @@
             return response.json().then(function(payload) {
               if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
               if (!payload.task || !payload.task.status) throw new Error('Task cancellation returned no task status');
-              cancellationMessage.textContent = 'Interrupted task status: '
+              updateInterruptedTaskMessage('Interrupted task status: '
                 + payload.task.status.replace(/_/g, ' ')
-                + '. Effects already executed may not be reversible.';
+                + '. Effects already executed may not be reversible.');
               if (!taskRecovery && ['completed', 'failed', 'cancelled'].indexOf(payload.task.status) === -1) {
                 taskRecovery = window.SNFXAgentTaskRecovery.create({
                   task: payload.task,
@@ -11118,24 +11136,28 @@
                   EventSource: EventSource,
                   onProgress: function() {},
                   onReconnecting: function(_latest, error) {
-                    if (error) cancellationMessage.textContent = 'Task cancellation was requested, '
-                      + 'but terminal status could not be confirmed: ' + error.message;
+                    if (error) updateInterruptedTaskMessage('Task cancellation was requested, '
+                      + 'but terminal status could not be confirmed: ' + error.message);
                   },
                   onTerminal: reportInterruptedTaskStatus,
                 }).start();
               }
             });
           }).catch(function(error) {
-            cancellationMessage.textContent = 'Task cancellation could not be confirmed: '
-              + (error.message || 'unavailable') + '. Check the task before retrying it.';
+            updateInterruptedTaskMessage('Task cancellation could not be confirmed: '
+              + (error.message || 'unavailable') + '. Check the task before retrying it.');
           });
         }
         function reportInterruptedTaskStatus(task) {
-          cancellationMessage.textContent = 'Interrupted task status: '
+          updateInterruptedTaskMessage('Interrupted task status: '
             + task.status.replace(/_/g, ' ')
-            + '. Effects already executed may not be reversible.';
+            + '. Effects already executed may not be reversible.');
         }
         var requestedAgent = resolveAgentTaskOwner(objective);
+        var taskExecution = agentTaskVisibility({
+          agent_id: requestedAgent.id, runtime_id: taskRuntime,
+        }, true);
+        var taskMessage = appendMessage('assistant', 'Requesting delegated task...', taskExecution);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
           runtimeId: taskRuntime,
@@ -11183,9 +11205,10 @@
           });
         }).then(function(task) {
           createdTask = task;
+          if (task) taskExecution = agentTaskVisibility(task, false);
           if (turn.interrupted) {
             if (task) requestInterruptedTaskCancellation(task);
-            else cancellationMessage.textContent = 'Agent task creation interrupted before dispatch. No task was started.';
+            else updateInterruptedTaskMessage('Agent task creation interrupted before dispatch. No task was started.');
             return;
           }
           if (!task) {
@@ -11194,22 +11217,11 @@
             return;
           }
           if (ownsConversation()) hideTyping();
-          var agentLabel = task.agent_id && task.agent_id !== 'main'
-            ? String(task.agent_id).toUpperCase()
-            : requestedAgent.name;
-          var taskExecution = {
-            runtimeId: task.runtime_id || taskRuntime,
-            agentId: task.agent_id || requestedAgent.id,
-            agentName: agentLabel,
-            executionClass: 'agent-runtime',
-            dataBoundary: task.runtime_id === 'copilot' ? 'cloud' : 'runtime',
-            privacyLabel: task.runtime_id === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
-            routingReason: 'agent-task',
-          };
-          var taskMessage = ownsConversation()
-            ? appendMessage('assistant',
-              '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution)
-            : document.createElement('div');
+          var agentLabel = delegatedAgentLabel(taskExecution) || 'Agent';
+          if (!ownsConversation()) taskMessage = document.createElement('div');
+          taskMessage.innerHTML = formatMarkdown(
+            '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'));
+          appendExecutionVisibility(taskMessage, taskExecution);
           var cancelControl = createAgentTaskCancelControl(task, function() {
             if (taskRecovery) taskRecovery.reconcile();
           });
@@ -11405,10 +11417,20 @@
             },
           }).start();
         }).catch(function(error) {
+          if (error.task && error.task.id) {
+            createdTask = error.task;
+            taskExecution = agentTaskVisibility(error.task, false);
+          }
           if (turn.interrupted) {
+            if (error.task && error.task.id) {
+              if (['completed', 'failed', 'cancelled'].indexOf(error.task.status) !== -1) {
+                reportInterruptedTaskStatus(error.task);
+              } else requestInterruptedTaskCancellation(error.task);
+              return;
+            }
             if (!createdTask && cancellationMessage) {
-              cancellationMessage.textContent = 'Interrupted task creation did not return a task: '
-                + (error.message || 'unavailable') + '. Check task history before retrying.';
+              updateInterruptedTaskMessage('Interrupted task creation did not return a task: '
+                + (error.message || 'unavailable') + '. Check task history before retrying.');
             }
             return;
           }
@@ -11418,7 +11440,9 @@
             ? '\n\nA durable failed task was recorded as `' + error.task.id + '`.'
             : '';
           if (ownsConversation()) {
-            appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
+            taskExecution.failed = true;
+            taskMessage.textContent = (error.message || 'Agent task could not start') + suffix;
+            appendExecutionVisibility(taskMessage, taskExecution);
           }
           if (clearGeneration === historyClearGeneration) endChatTurn(turn);
         });
@@ -11649,8 +11673,23 @@
         if (name) return name;
         var id = String(metadata.agentId || '').trim()
           .replace(/^agent-/i, '')
-          .replace(/-life$/i, '');
+          .replace(/-life$/i, '').toLowerCase();
+        if (id === 'main' || id === 'frost') return 'Frost';
+        if (id === 'heart') id = 'hearth';
         return id ? id.charAt(0).toUpperCase() + id.slice(1) : '';
+      }
+
+      function agentTaskVisibility(task, requested) {
+        var runtimeId = task.runtime_id || '';
+        return {
+          runtimeId: runtimeId,
+          agentId: task.agent_id || '',
+          executionClass: 'agent-runtime',
+          dataBoundary: runtimeId === 'copilot' ? 'cloud' : 'runtime',
+          privacyLabel: runtimeId === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
+          routingReason: 'agent-task',
+          requested: requested === true,
+        };
       }
 
       function appendExecutionVisibility(messageEl, metadata) {
@@ -11670,7 +11709,7 @@
           : metadata.dataBoundary === 'cloud' ? '↗'
           : metadata.dataBoundary === 'local' ? '✓'
             : metadata.dataBoundary === 'runtime' ? '◆' : '–';
-        var portraitUrl = agentPortraitUrl(metadata.agentId);
+        var portraitUrl = routingReason === 'agent-task' ? agentPortraitUrl(metadata.agentId) : '';
         if (portraitUrl) {
           var portrait = document.createElement('img');
           portrait.className = 'frost-msg-execution-avatar';
@@ -11692,14 +11731,17 @@
         if (agentLabel) label.className = 'frost-msg-execution-agent';
         var reason = document.createElement('span');
         reason.className = 'frost-msg-execution-reason';
-        reason.textContent = metadata.failed ? 'Execution failed' : executionReasonLabel(routingReason);
-        wrap.title = (metadata.agentName ? 'Agent: ' + metadata.agentName + ' · ' : '')
+        reason.textContent = metadata.failed ? 'Execution failed'
+          : metadata.requested ? 'Delegation requested' : executionReasonLabel(routingReason);
+        wrap.title = (agentLabel ? 'Agent: ' + agentLabel + ' · ' : '')
           + 'Runtime: ' + (runtimeId || 'unknown')
           + ' · Data boundary: ' + (metadata.dataBoundary || 'unknown')
           + ' · Route: ' + reason.textContent;
         wrap.append(marker, label, reason);
         messageEl.appendChild(wrap);
       }
+      window._frostReadExecutionVisibility = readExecutionVisibility;
+      window._frostAppendExecutionVisibility = appendExecutionVisibility;
 
       // How long the search may take before the turn proceeds without it.
       //
@@ -12298,7 +12340,7 @@
           var reader = response.body.getReader();
           var assistantText = '';
           var tokenCount = 0;
-          var msgDiv = appendMessage('assistant', '');
+          var msgDiv = appendMessage('assistant', '', executionVisibility);
           var streamParser = window.FrostChatStream.createChatStreamParser({
             provider: currentProvider,
             onMetadata: function(metadata) {
@@ -12321,6 +12363,7 @@
               tokensSinceTick++;
               tokenCount++;
               msgDiv.innerHTML = formatMarkdown(assistantText);
+              appendExecutionVisibility(msgDiv, executionVisibility);
               messagesEl.scrollTop = messagesEl.scrollHeight;
             },
           });

@@ -446,6 +446,7 @@ export class VoiceController {
     // treats it as onTranscript would dispatch several chats per utterance.
     this.onPartialTranscript = callbacks.onPartialTranscript || null;
     this.onResponse = callbacks.onResponse || (() => {});
+    this.onResponseStart = callbacks.onResponseStart || (() => {});
     this.onResponseComplete = callbacks.onResponseComplete || (() => {});
     this.onInterrupted = callbacks.onInterrupted || (() => {});
     this.onError = callbacks.onError || (() => {});
@@ -2768,6 +2769,7 @@ export class VoiceController {
       if (!streamApi || typeof streamApi.createChatStreamParser !== 'function') {
         throw new Error('Chat stream parser is unavailable');
       }
+      this.onResponseStart(res);
       const reader = res.body.getReader();
       let assistantText = '';
 

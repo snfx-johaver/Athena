@@ -299,7 +299,11 @@ async function main() {
         updateRequestPath() {},
         formatMarkdown: value => value,
         appendExecutionVisibility() {},
-        appendMessage: (...args) => { displayed.push(args); return { appendChild() {} }; },
+        appendMessage: (_role, text) => {
+          const message = { textContent: text, appendChild() {} };
+          displayed.push(message);
+          return message;
+        },
         createAgentTaskCancelControl: () => ({}),
         persistDurableMessage: (...args) => persisted.push(args),
         beginClientTurn: () => ({ interrupted: false }),
@@ -318,7 +322,9 @@ async function main() {
           },
         },
       };
-      const run = vm.runInNewContext(`${source[0]}\ndoAgentTask`, context);
+      const visibility = ['agentTaskVisibility', 'delegatedAgentLabel'].map(name =>
+        app.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+      const run = vm.runInNewContext(`${visibility}\n${source[0]}\ndoAgentTask`, context);
       const pending = run('Ask GRID to inspect', 'text', 'openclaw');
       const moveThread = () => {
         context.browserConversationGeneration++;
@@ -347,12 +353,13 @@ async function main() {
       await pending;
       assert.strictEqual(requests[0].correlationId, 'original-thread');
       if (switchAt === 'invalid') {
-        assert.match(displayed[0][1], /no durable task/);
+        assert.match(displayed[0].textContent, /no durable task/);
         assert.strictEqual(ended, 1, 'invalid successful responses fail visibly and unlock');
         continue;
       }
       if (switchAt === 'error') {
-        assert.strictEqual(displayed.length, 0, 'late task error cannot enter unrelated thread');
+        assert.strictEqual(displayed.length, 1, 'late task error cannot append into unrelated thread');
+        assert.strictEqual(displayed[0].textContent, 'Requesting delegated task...');
         assert.strictEqual(ended, 1);
         continue;
       }
@@ -365,7 +372,10 @@ async function main() {
       if (switchAt !== 'never') {
         assert.strictEqual(context.chatHistory.length, 0, 'late result cannot pollute current history');
         assert.strictEqual(persisted.length, 0, 'late result cannot persist into current thread');
-        if (switchAt === 'create') assert.strictEqual(displayed.length, 0, 'late queued task renders detached');
+        if (switchAt === 'create') {
+          assert.strictEqual(displayed.length, 1, 'late queued task cannot append into unrelated thread');
+          assert.strictEqual(displayed[0].textContent, 'Requesting delegated task...');
+        }
       } else {
         assert.strictEqual(context.chatHistory.at(-1).content, 'GRID result');
         assert.strictEqual(persisted[0][3], 0, 'persistence carries generation for queued-write guard');

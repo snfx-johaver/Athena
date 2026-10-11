@@ -104,7 +104,7 @@ check('Direct and Agent modes are explicit and persisted independently', () => {
   assert.ok(app.includes('provider: requestProvider'));
   assert.ok(app.includes('mcp: requestMcpEnabled'));
   assert.ok(app.includes('Live updates interrupted; reconnecting.'));
-  assert.ok(app.includes("agentId: task.agent_id || requestedAgent.id"));
+  assert.ok(app.includes("agentId: task.agent_id || ''"));
   assert.ok(app.includes("'/images/agents/' + id + '.png'"));
   assert.ok(app.includes("portrait.className = 'frost-msg-execution-avatar'"));
   assert.ok(app.includes("routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : ''"));
@@ -124,6 +124,108 @@ check('explicit Home Assistant controls keep only the unambiguous fast path', ()
   assert.strictEqual(isControl('dim office lights to 40%'), false);
   assert.strictEqual(isControl('what is the brightness of the office lights?'), false);
   assert.strictEqual(isControl('set the speaker volume to 100%'), false);
+});
+
+function attributionControls(app, frost) {
+  const vm = require('node:vm');
+  class Element {
+    constructor() { this.children = []; this.dataset = {}; this._text = ''; this.className = ''; }
+    set textContent(value) { this._text = value; this.children = []; }
+    get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
+    appendChild(child) { this.children.push(child); return child; }
+    append(...children) { children.forEach(child => this.appendChild(child)); }
+    contains(child) { return this.children.includes(child); }
+    setAttribute() {}
+    addEventListener() {}
+    querySelector(selector) {
+      for (const child of this.children) {
+        if (child.className.split(' ').includes(selector.slice(1))) return child;
+        const nested = child.querySelector(selector);
+        if (nested) return nested;
+      }
+      return null;
+    }
+  }
+  const document = { createElement: () => new Element() };
+  const context = { document, window: {}, voiceHistoryClearGeneration: 0 };
+  const helpers = ['readExecutionVisibility', 'executionReasonLabel', 'agentPortraitUrl',
+    'delegatedAgentLabel', 'agentTaskVisibility', 'appendExecutionVisibility'].map(name => {
+    const fn = app.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`));
+    assert(fn, `actual attribution helper ${name} must remain extractable`);
+    return fn[0];
+  }).join('\n');
+  vm.createContext(context);
+  vm.runInContext(helpers, context);
+  const pending = document.createElement('div');
+  context.appendExecutionVisibility(pending,
+    context.agentTaskVisibility({ agent_id: 'keeper', runtime_id: 'openclaw' }, true));
+  assert.match(pending.textContent, /Keeper.*Delegation requested/);
+  const main = context.agentTaskVisibility({ agent_id: 'main', runtime_id: 'openclaw' }, false);
+  assert.strictEqual(context.delegatedAgentLabel(main), 'Frost',
+    'measured main owner must never retain a requested specialist');
+  assert.strictEqual(context.delegatedAgentLabel({ agentId: 'keeper-life' }), 'Keeper');
+  assert.strictEqual(context.delegatedAgentLabel({ agentId: 'heart' }), 'Hearth');
+  assert.strictEqual(context.delegatedAgentLabel(context.agentTaskVisibility({}, false)), '',
+    'missing durable identity must not invent a specialist');
+
+  const direct = document.createElement('div');
+  const local = { runtimeId: 'local', executionClass: 'direct-model', dataBoundary: 'local',
+    privacyLabel: 'Local model', routingReason: 'explicit-provider',
+    agentId: 'keeper', agentName: 'Keeper' };
+  context.appendExecutionVisibility(direct, local);
+  assert(!direct.textContent.includes('Keeper'), 'direct Local/MCP must not claim a specialist');
+  assert(!direct.querySelector('.frost-msg-execution').title.includes('Keeper'),
+    'direct execution tooltip must not claim a specialist');
+  assert(!direct.querySelector('.frost-msg-execution-avatar'),
+    'direct Local/MCP must not borrow a specialist portrait');
+
+  const messages = document.createElement('div');
+  const panel = { querySelector: () => messages };
+  context.panel = panel;
+  context.window._frostAppendExecutionVisibility = context.appendExecutionVisibility;
+  context.window._frostReadExecutionVisibility = context.readExecutionVisibility;
+  const start = frost.indexOf('let _currentAssistantMsg = null;');
+  const end = frost.indexOf('async function setupVoice()', start);
+  assert(start >= 0 && end > start);
+  vm.runInContext(frost.slice(start, end), context);
+  const responseStart = frost.match(/onResponseStart: \(response\) => \{([\s\S]*?)\n    \},/);
+  assert(responseStart, 'actual voice response-start callback must be extractable');
+  const onResponseStart = vm.runInContext(`(response) => {${responseStart[1]}}`, context);
+  onResponseStart({ headers: { get: name => ({
+    'X-SNFX-Runtime-Id': 'local', 'X-SNFX-Execution-Class': 'direct-model',
+    'X-SNFX-Data-Boundary': 'local', 'X-SNFX-Privacy-Label': 'Local model',
+    'X-SNFX-Routing-Reason': 'explicit-provider',
+  })[name] || null } });
+  context.appendDeltaToChat(panel, 'First ');
+  context.appendDeltaToChat(panel, 'second');
+  const message = messages.children[0];
+  assert.strictEqual(message.querySelector('.frost-msg-content').textContent, 'First second',
+    'voice text must stay separate from execution label while streaming');
+  assert(message.textContent.includes('Local model'), 'voice must visibly retain measured execution');
+  assert.strictEqual(message.children.filter(child => child.className === 'frost-msg-execution').length, 1);
+  context.resetAssistantDelta();
+  context.appendDeltaToChat(panel, 'Next turn');
+  assert.strictEqual(messages.children[1].textContent, 'Next turn',
+    'replacement voice turn must not inherit previous attribution');
+}
+
+check('actual task and voice renderers keep per-turn attribution truthful during streaming', () => {
+  attributionControls(read('public/js/app.js'), read('public/js/frost/Frost.js'));
+});
+
+check('attribution controls reject specialist labels and portraits on direct turns', () => {
+  const app = read('public/js/app.js');
+  const frost = read('public/js/frost/Frost.js');
+  for (const [needle, replacement, failure] of [
+    ["routingReason === 'agent-task' ? delegatedAgentLabel(metadata) : ''",
+      "delegatedAgentLabel(metadata)", 'direct Local/MCP must not claim'],
+    ["routingReason === 'agent-task' ? agentPortraitUrl(metadata.agentId) : ''",
+      'agentPortraitUrl(metadata.agentId)', 'direct Local/MCP must not borrow'],
+  ]) {
+    assert(app.includes(needle), 'attribution mutation must match the shipped source');
+    assert.throws(() => attributionControls(app.replace(needle, replacement), frost),
+      error => error.message.includes(failure));
+  }
 });
 
 check('explicit specialist delegation retains its owner before model routing or roster refresh', () => {
@@ -183,7 +285,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
     .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
-  const voice = app.match(/window\._frostTryAgentTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
   for (const mode of ['direct', 'agent']) {
     for (const surface of ['text', 'voice']) {
       const calls = [];
@@ -208,13 +310,13 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       const providerBefore = context.currentProvider;
       vm.runInNewContext(`${helpers}\n${surface === 'text' ? send + '\nsendMessage();'
         : voice + '\nwindow._frostTryAgentTask(' + JSON.stringify(text) + ');'}`, context);
-      assert.deepStrictEqual(calls, [[text, surface, 'openclaw']], `${mode}/${surface}`);
+      assert.deepStrictEqual(calls, [[text, surface, 'openclaw', ...(surface === 'voice' ? [undefined] : [])]], `${mode}/${surface}`);
       assert.strictEqual(context.currentProvider, providerBefore);
       assert.strictEqual(context.currentModel, 'qwen3:8b');
       assert.strictEqual(context.chatHistory[0].channel, 'agent');
     }
   }
-  assert.match(app, /function doAgentTask\(objective, surface, runtimeId\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
+  assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
   const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
   assert.ok(requestBody, 'durable task request body must be readable');
   const payload = Function('taskRuntime', 'requestedAgent', 'objective',

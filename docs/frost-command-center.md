@@ -150,6 +150,21 @@ effects are not claimed to have been reversed. Explicit task-button
 confirmation and action approvals remain unchanged. Old model responses,
 errors and cleanup cannot take ownership back from the replacement turn.
 
+Each delegated chat turn shows its requested agent while task creation is
+pending, then replaces that attribution with the durable task's returned owner.
+Requested delegation is not proof of specialist execution. Direct typed and
+voice replies show their measured runtime/data boundary while streaming; they
+do not borrow a specialist name or portrait from Agent mode or the previous
+turn.
+
+Failed Agent task outcomes count as needing attention until explicitly hidden
+from the widget. Its Clear history icon hides only the currently loaded terminal
+task revisions for the authenticated account in this browser. Active tasks and
+pending approvals remain visible; new tasks and changed outcomes are not hidden.
+The preference persists across refresh without deleting backend tasks, events,
+approvals, or conversation history. Storage failures are shown rather than
+reported as a successful clear.
+
 ## Staying off
 
 Three independent layers, so no single mistake exposes the feature.
