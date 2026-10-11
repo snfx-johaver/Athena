@@ -127,6 +127,30 @@ function searchAllowlistUpdates(agents) {
   return updates;
 }
 
+function searchProviderPolicyUpdate(agents, providers) {
+  const searchModels = new Set();
+  for (const agent of Object.values(agents)) {
+    if (!agent?.tools?.allow?.some(name => ['searxng__search', 'web_search'].includes(name))) continue;
+    const model = agent.model;
+    for (const ref of [typeof model === 'string' ? model : model?.primary, ...(model?.fallbacks || [])]) {
+      if (typeof ref === 'string') searchModels.add(ref);
+    }
+  }
+  const updated = { ...providers };
+  let changed = false;
+  for (const model of searchModels) {
+    const policy = providers[model];
+    if (!Array.isArray(policy?.deny) || !policy.deny.includes('group:web')) continue;
+    updated[model] = {
+      ...policy,
+      deny: [...new Set(policy.deny.flatMap(name =>
+        name === 'group:web' ? ['web_fetch', 'x_search'] : [name]))],
+    };
+    changed = true;
+  }
+  return changed ? { path: 'tools.byProvider', value: updated } : null;
+}
+
 function main(env = process.env, runImpl = run) {
   validateBaseUrl(env.SEARXNG_BASE_URL);
 
@@ -168,6 +192,12 @@ function main(env = process.env, runImpl = run) {
     'Agent entries'
   );
   const updates = searchAllowlistUpdates(agents);
+  const tools = parseJsonOutput(
+    runImpl('openclaw', ['config', 'get', 'tools', '--json'], { capture: true, env }),
+    'Tool policies'
+  );
+  const providerUpdate = searchProviderPolicyUpdate(agents, tools.byProvider || {});
+  if (providerUpdate) updates.push(providerUpdate);
   if (updates.length) {
     const args = ['config', 'set', '--batch-json', JSON.stringify(updates)];
     runImpl('openclaw', [...args, '--dry-run'], { env });
@@ -178,6 +208,16 @@ function main(env = process.env, runImpl = run) {
       'Updated agent entries'
     );
     for (const update of updates) {
+      if (update.path === 'tools.byProvider') {
+        const savedTools = parseJsonOutput(
+          runImpl('openclaw', ['config', 'get', 'tools', '--json'], { capture: true, env }),
+          'Updated tool policies'
+        );
+        if (JSON.stringify(savedTools.byProvider) !== JSON.stringify(update.value)) {
+          throw new Error('Search model policy update was not persisted');
+        }
+        continue;
+      }
       const id = update.path.split('.')[2];
       if (JSON.stringify(actual[id]?.tools?.allow) !== JSON.stringify(update.value)) {
         throw new Error(`Search allowlist update was not persisted for ${id}`);
@@ -231,5 +271,6 @@ module.exports = {
   main,
   parseVersion,
   searchAllowlistUpdates,
+  searchProviderPolicyUpdate,
   validateBaseUrl,
 };
