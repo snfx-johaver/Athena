@@ -134,11 +134,28 @@ export function latestMessage(messages, role) {
   return "";
 }
 
+function resultContent(text) {
+  const candidate = text.replace(/^```json\s*\n([\s\S]*)\n```\s*$/, "$1").trim();
+  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return { text };
+  let value;
+  try {
+    value = JSON.parse(candidate);
+  } catch {
+    return { text };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { text };
+  return {
+    text: typeof value.summary === "string" ? value.summary : text,
+    board: value.executive && typeof value.executive === "object" ? value : null,
+  };
+}
+
 export function boardPayload({ agentId, event, context }) {
   const succeeded = event?.success === true;
   const userText = String(event?.prompt || latestMessage(event?.messages, "user")).trim();
   const latest = latestMessage(event?.messages, "assistant");
-  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : latest;
+  const result = resultContent(latest);
+  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : result.text;
   if (succeeded && !assistantText) return null;
   const occurredAt = new Date().toISOString();
   const status = succeeded ? "completed" : "failed";
@@ -159,7 +176,7 @@ export function boardPayload({ agentId, event, context }) {
     assistantText ? "## Result" : "",
     assistantText,
   ].filter(Boolean).join("\n");
-  const structured = event?.board && typeof event.board === "object" ? event.board : {};
+  const structured = event?.board && typeof event.board === "object" ? event.board : result.board || {};
   const executive = executiveMetadata(
     structured.executive || event?.executive,
     occurredAt,
@@ -167,12 +184,25 @@ export function boardPayload({ agentId, event, context }) {
     event?.runId,
   );
   const actions = actionItems(structured.action_items || event?.action_items);
+  if (succeeded && !executive.items.length && !executive.kpis.length && assistantText
+      && !/\b(?:current responsibilities|operating contract|how (?:this|the) (?:board|process) works|guardrails|tool allow\/deny|runtime identity)\b/i.test(assistantText)) {
+    executive.items.push({
+      id: "latest-result", type: "task", title: "Latest finding",
+      detail: assistantText.replace(/\s+/g, " ").trim().slice(0, 1000),
+      status: "done", owner: agentId.toUpperCase(), due_date: "",
+      priority: "low", url: "", action_id: "",
+    });
+  }
+  if (!executive.stale_after) {
+    executive.stale_after = new Date(Date.parse(occurredAt) + 2 * 60 * 60 * 1000).toISOString();
+  }
+  const headline = executive.headline || summary.slice(0, 240);
 
   return {
     slug: `openclaw-${agentId}-activity`,
     agent_key: agentId,
-    title: "Latest OpenClaw activity",
-    summary: summary.slice(0, 500),
+    title: `${agentId.toUpperCase()} findings`,
+    summary: (succeeded ? headline : summary).slice(0, 500),
     body_md: body.slice(0, MAX_TEXT),
     visibility: "private",
     source_path: `openclaw:${agentId}`,
@@ -181,8 +211,9 @@ export function boardPayload({ agentId, event, context }) {
     sort_order: 0,
     synopsis: {
       status: succeeded ? "blue" : "red",
-      headline: summary.slice(0, 240),
-      items: userText ? [userText.slice(0, 240)] : [],
+      headline: headline.slice(0, 240),
+      items: executive.items.filter(item => !["done", "dismissed"].includes(item.status))
+        .slice(0, 5).map(item => item.title),
     },
     metadata: {
       producer: "openclaw",

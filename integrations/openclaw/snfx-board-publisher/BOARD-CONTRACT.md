@@ -97,6 +97,25 @@ Legacy Markdown-only boards remain accepted. Their Executive tab derives only
 conservative numeric or actionable signals and never treats process narration
 as an executive update.
 
+The existing hourly private-stack snapshot runner uses
+`integrations/openclaw/publish-runtime-boards.js` inside the SNFX container.
+It reads the currently configured MCP routes and existing Home Assistant and
+Gateway adapters; it no longer extracts authentication from the retired MCPO
+container. Install `integrations/openclaw/run-board-refresh.sh` over the
+existing host runner only after deploying the matching SNFX code. Preserve its
+existing cadence and a named rollback copy. `--dry-run` gathers actual read-only
+evidence without publication. Publication must acknowledge each exact private
+board and canonical agent, not merely return HTTP 200.
+
+These snapshots contain concrete blocked imports, missing subtitles, household
+alerts, pending channel approvals and unavailable readings. Unknown values are
+omitted, sampled queues are labelled, and evidence expires after two hours.
+Opening a board refreshes its stored copy every 45 seconds while the page is
+visible; it does not launch a model or execute an action. Selection, edited
+approval text and scroll position survive refresh, and logout clears the timer.
+Completed agent results appear separately from open actions. Role/configuration
+explanations do not become tasks, and missing measurements never imply healthy.
+
 ## HUB Action & Team
 
 Only the private `hub` / `hub-one-on-one-prep` board accepts `metadata.hub_team`.

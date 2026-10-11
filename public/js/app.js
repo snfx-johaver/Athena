@@ -790,6 +790,7 @@
   // an authenticated visitor — the endpoint enforces that independently.
   let frostState = { loaded: false, activeTab: 'overview', activeBoard: null, activeView: 'executive', employeeViews: {}, data: null, actions: [] };
   let frostActionPollTimer = null;
+  let frostBoardPollTimer = null;
 
   const frostAgentAliases = Object.freeze({
     'nexus-life': 'nexus',
@@ -1294,6 +1295,7 @@
     if (Number.isNaN(date.getTime())) return '';
     return new Intl.DateTimeFormat(undefined, {
       year: 'numeric', month: 'short', day: 'numeric',
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(value) ? {} : { hour: '2-digit', minute: '2-digit' }),
     }).format(date);
   }
 
@@ -1666,6 +1668,7 @@
     const bound = new Set(items.map(item => item.action_id).filter(Boolean));
     actionItems.forEach(item => {
       if (bound.has(item.id)) return;
+      if (structured && board.metadata.producer === 'openclaw') return;
       const disposition = frostBoardActionDisposition(frostBoardActionStatus(board.slug, item.id));
       if (disposition.state !== 'open') return;
       items.push({
@@ -1688,6 +1691,24 @@
           owner: '', due_date: '', priority: 'medium', url: '', action_id: '',
         }));
     }
+    const activity = board.metadata?.producer === 'openclaw' && /^openclaw-.+-activity$/.test(board.slug || '');
+    if (activity && !items.length && !structured?.kpis?.length) {
+      let summary = String(board.summary || '').trim();
+      if (summary.startsWith('{')) {
+        try {
+          const fullResult = String(board.body_md || '').match(/\n## Result\n([\s\S]*)$/);
+          const result = JSON.parse(fullResult ? fullResult[1] : summary);
+          summary = typeof result.summary === 'string' ? result.summary : '';
+        } catch {
+          summary = '';
+        }
+      }
+      if (summary && !frostIsProcessNarration(summary)) items.push({
+        id: 'latest-result', type: 'task', title: 'Latest finding', detail: summary.slice(0, 1000),
+        status: 'done', owner: '', due_date: '', priority: 'low', url: '', action_id: '',
+      });
+    }
+    const asOf = structured && structured.as_of || board.published_at || board.updated_at || '';
     return {
       headline: structured && !frostIsProcessNarration(structured.headline) ? structured.headline : '',
       items: items.filter(item => !frostIsProcessNarration(item.title) && !frostIsProcessNarration(item.detail)),
@@ -1697,8 +1718,10 @@
           unit: '', status: 'neutral', url: '', measured_at: '',
         })),
       source_links: structured && Array.isArray(structured.source_links) ? structured.source_links : [],
-      as_of: structured && structured.as_of || board.published_at || board.updated_at || '',
-      stale_after: structured && structured.stale_after || '',
+      as_of: asOf,
+      stale_after: structured && structured.stale_after
+        || (activity && Number.isFinite(Date.parse(asOf))
+          ? new Date(Date.parse(asOf) + 2 * 60 * 60 * 1000).toISOString() : ''),
     };
   }
 
@@ -1707,6 +1730,7 @@
     const today = new Date();
     const stale = executive.stale_after && new Date(executive.stale_after).getTime() < Date.now();
     const active = executive.items.filter(item => !['done', 'dismissed'].includes(item.status));
+    const results = executive.items.filter(item => item.status === 'done').slice(0, 3);
     const counts = {
       actions: active.filter(item => item.type === 'task').length,
       overdue: active.filter(item => item.status === 'overdue' ||
@@ -1765,15 +1789,19 @@
     return '<div class="fcc-exec-view">' +
       '<header class="fcc-exec-header">' +
         '<div><p class="fcc-exec-eyebrow">Decision Surface</p><h4>' +
-          escapeHtml(executive.headline || (active.length ? 'Attention required' : 'No action required')) +
+          escapeHtml(executive.headline || (active.length ? 'Attention required' : 'Latest findings')) +
           '</h4></div>' +
         '<div class="fcc-exec-freshness' + (stale ? ' is-stale' : '') + '">' +
           (stale ? 'Stale \u00b7 ' : 'As of ') + escapeHtml(frostFormatExecutiveDate(executive.as_of) || 'Unknown') +
         '</div>' +
       '</header>' +
       countHtml + itemHtml + kpiHtml +
+      (results.length ? '<section class="fcc-exec-section"><h4>Latest results</h4>' +
+        results.map(item => '<article class="fcc-exec-item"><h5>' + escapeHtml(item.title) + '</h5>' +
+          (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') + '</article>').join('') +
+        '</section>' : '') +
       (links.length ? '<nav class="fcc-exec-links" aria-label="Board sources">' + links.join('') + '</nav>' : '') +
-      (!active.length && !executive.kpis.length
+      (!active.length && !executive.kpis.length && !results.length
         ? '<p class="fcc-exec-empty">No open actions, decisions, blockers, risks, or measured KPIs.</p>' : '') +
     '</div>';
   }
@@ -2136,7 +2164,12 @@
           end: active.selectionEnd,
         }
       : null;
-    return { scrollTop: panel.scrollTop, comments, messageBodies, activeComment };
+    const filter = panel.querySelector('.fcc-filter');
+    return {
+      scrollTop: panel.scrollTop, comments, messageBodies, activeComment,
+      filter: filter ? filter.value : '',
+      activeFilter: active === filter ? { start: active.selectionStart, end: active.selectionEnd } : null,
+    };
   }
 
   function frostRestorePanelState(panel, snapshot) {
@@ -2156,6 +2189,15 @@
         input.dataset.messageRevision = saved.revision;
       }
     });
+    const filter = panel.querySelector('.fcc-filter');
+    if (filter && snapshot.filter) {
+      filter.value = snapshot.filter;
+      filter.dispatchEvent(new Event('input'));
+    }
+    if (filter && snapshot.activeFilter) {
+      filter.focus({ preventScroll: true });
+      filter.setSelectionRange(snapshot.activeFilter.start, snapshot.activeFilter.end);
+    }
     if (snapshot.activeComment) {
       const selector = snapshot.activeComment.kind === 'message'
         ? '[data-fcc-message-body]' : '[data-fcc-action-comment]';
@@ -2483,6 +2525,39 @@
     }, 5000);
   }
 
+  function frostScheduleBoardRefresh() {
+    if (frostBoardPollTimer || !frostState.loaded) return;
+    frostBoardPollTimer = window.setTimeout(async () => {
+      frostBoardPollTimer = null;
+      const requestState = frostState;
+      try {
+        if (document.visibilityState === 'hidden') return;
+        const response = await fetch('/api/frost/boards', {
+          cache: 'no-store', credentials: 'same-origin',
+        });
+        if (requestState !== frostState) return;
+        if (response.status === 401) {
+          resetFrostCommand();
+          return;
+        }
+        if (!response.ok) throw new Error(`Board refresh returned HTTP ${response.status}`);
+        const data = await response.json();
+        if (requestState !== frostState) return;
+        if (!Array.isArray(data.boards) || !Array.isArray(data.tabs)) {
+          throw new Error('Board refresh returned an invalid catalogue');
+        }
+        if (JSON.stringify(data) === JSON.stringify(frostState.data)) return;
+        frostState.data = data;
+        frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
+          { preservePanelState: true, updateUrl: false });
+      } catch (error) {
+        console.warn('[Frost] Failed to refresh boards:', error);
+      } finally {
+        if (requestState === frostState) frostScheduleBoardRefresh();
+      }
+    }, 45000);
+  }
+
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
     if (!hosts.length) return;
@@ -2522,6 +2597,7 @@
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
       frostScheduleActionRefresh();
+      frostScheduleBoardRefresh();
     } catch (e) {
       console.warn('[Frost] Failed to load Frost boards:', e);
     }
@@ -2557,6 +2633,8 @@
   function resetFrostCommand() {
     if (frostActionPollTimer) window.clearTimeout(frostActionPollTimer);
     frostActionPollTimer = null;
+    if (frostBoardPollTimer) window.clearTimeout(frostBoardPollTimer);
+    frostBoardPollTimer = null;
     frostState = {
       loaded: false,
       activeTab: 'overview',

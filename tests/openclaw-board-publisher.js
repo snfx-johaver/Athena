@@ -181,6 +181,127 @@ async function main() {
   });
   assert.strictEqual(structured.metadata.executive.items[0].id, 'service-check');
   assert.strictEqual(structured.metadata.action_items[0].id, 'service-check');
+  const encoded = boardPayload({
+    agentId: 'curator', event: { success: true, messages: [{
+      role: 'assistant', content: JSON.stringify({ status: 'fulfilled', summary: 'Two imports are blocked.' }),
+    }] }, context: {},
+  });
+  assert.equal(encoded.summary, 'Two imports are blocked.');
+  assert.equal(encoded.metadata.executive.items[0].detail, 'Two imports are blocked.');
+  assert.equal(encoded.metadata.executive.items[0].status, 'done');
+  assert.deepEqual(encoded.synopsis.items, [], 'A completed observation is not an open obligation');
+  assert.ok(Date.parse(encoded.metadata.executive.stale_after) > Date.parse(encoded.metadata.executive.as_of));
+  const explanation = boardPayload({
+    agentId: 'nexus', event: { success: true, messages: [{
+      role: 'assistant', content: 'Current responsibilities: calendar and mail.',
+    }] }, context: {},
+  });
+  assert.deepEqual(explanation.metadata.executive.items, []);
+  const jsonExecutive = boardPayload({
+    agentId: 'grid', event: { success: true, messages: [{
+      role: 'assistant', content: JSON.stringify({
+        executive: { headline: 'Two services need attention', items: [
+          { id: 'service-down', type: 'issue', title: 'Restore the media server', status: 'open', priority: 'high' },
+        ] },
+      }),
+    }] }, context: {},
+  });
+  assert.equal(jsonExecutive.metadata.executive.items[0].id, 'service-down');
+  assert.equal(jsonExecutive.summary, 'Two services need attention');
+
+  const { buildRuntimeBoards, messagingStatus, publishBoards } = require('../integrations/openclaw/publish-runtime-boards');
+  assert.deepEqual(messagingStatus('- Connected: Yes\n- Pending Approvals: 0'), { connected: true, approvals: 0 });
+  assert.deepEqual(messagingStatus('Connected: No\nPending Approvals: 3'), { connected: false, approvals: 3 });
+  assert.deepEqual(messagingStatus('Status unavailable'), { connected: null, approvals: null });
+  const at = '2026-10-11T19:30:00.000Z';
+  const observed = {
+    library: { sections: [{ items: 785 }, { items: 36 }] },
+    downloads: {
+      radarr: [{ title: 'A movie', trackedDownloadState: 'importBlocked' }],
+      sonarr: [{ title: 'An episode', trackedDownloadState: 'importPending' }],
+    },
+    movieSubtitles: { totalMissing: 41 }, episodeSubtitles: { totalMissing: 0 },
+    sessions: { activeSessions: 0 },
+    hub: { state: 'live', detail: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99, upstreams: [] } },
+    gateway: { reachable: true, pluginErrors: 0 },
+    messaging: { connected: true, approvals: 0 }, home: { connected: true, badges: [] },
+    memoryStorePresent: false,
+  };
+  const snapshots = buildRuntimeBoards(observed, at);
+  assert.equal(snapshots.length, 4);
+  assert.ok(snapshots.every(snapshot => snapshot.visibility === 'private'));
+  const curator = snapshots.find(snapshot => snapshot.agent_key === 'curator');
+  assert.match(curator.summary, /1 blocked import/);
+  assert.ok(curator.metadata.executive.items.some(entry => /A movie/.test(entry.title)));
+  assert.ok(curator.metadata.executive.kpis.some(entry => entry.id === 'active-playback' && entry.value === '0'));
+  assert.doesNotMatch(snapshots.map(snapshot => snapshot.body_md).join('\n'), /Guardrails|## Role|reverse.proxy|how.*works/i);
+  const second = buildRuntimeBoards(observed, '2026-10-11T20:30:00.000Z');
+  assert.deepEqual(curator.metadata.executive.items.map(entry => entry.id),
+    second[0].metadata.executive.items.map(entry => entry.id));
+  const unavailable = buildRuntimeBoards({}, at);
+  assert.ok(unavailable.every(snapshot => snapshot.metadata.executive.items.length > 0));
+  assert.ok(unavailable.every(snapshot => snapshot.metadata.executive.kpis.length === 0));
+  assert.doesNotMatch(unavailable.map(snapshot => snapshot.summary).join('\n'), /healthy|no alerts|store is present/i);
+  const fetchReceipt = value => async () => ({ ok: true, json: async () => value });
+  const receipt = {
+    accepted: 4, rejected: 0,
+    results: snapshots.map(snapshot => ({ slug: snapshot.slug, agent_key: snapshot.agent_key, visibility: 'private' })),
+  };
+  await publishBoards(snapshots, 'https://example.test/boards', 'test-only', fetchReceipt(receipt));
+  for (const mutation of [
+    { ...receipt, results: [] }, { ...receipt, accepted: 0 },
+    { ...receipt, results: receipt.results.map(row => ({ ...row, agent_key: null })) },
+    { ...receipt, results: receipt.results.map(row => ({ ...row, visibility: 'public' })) },
+  ]) await assert.rejects(publishBoards(snapshots, 'https://example.test/boards', 'test-only', fetchReceipt(mutation)),
+    /acknowledge|identity mismatch/);
+
+  const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const refreshStart = client.indexOf('  function frostScheduleBoardRefresh() {');
+  const refreshEnd = client.indexOf('  async function loadFrostCommand(', refreshStart);
+  assert.ok(refreshStart > 0 && refreshEnd > refreshStart);
+  const refreshSource = client.slice(refreshStart, refreshEnd);
+  const timers = new Map();
+  const projections = [];
+  let nextTimer = 0;
+  let responseFactory = async () => ({ ok: true, json: async () => ({ boards: [curator], tabs: [] }) });
+  const documentFixture = { visibilityState: 'visible' };
+  const refreshHarness = new Function('window', 'document', 'fetch', 'frostSetTab', 'console', `
+    let frostState = { loaded: true, data: null, activeTab: 'curator', activeBoard: 'openclaw-curator-library', activeView: 'executive' };
+    let frostBoardPollTimer = null;
+    function resetFrostCommand() { frostState = { loaded: false }; }
+    ${refreshSource}
+    return {
+      schedule: frostScheduleBoardRefresh,
+      state: () => frostState,
+      replace: value => { frostState = value; }
+    };
+  `)(
+    { setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; } },
+    documentFixture, () => responseFactory(),
+    (...args) => projections.push(args), { warn: () => {} },
+  );
+  refreshHarness.schedule();
+  refreshHarness.schedule();
+  assert.equal(timers.size, 1, 'Only one board-refresh timer is allowed');
+  await timers.get(1)();
+  assert.equal(refreshHarness.state().data.boards[0].slug, curator.slug);
+  assert.equal(projections[0][0], 'curator');
+  assert.equal(projections[0][3].preservePanelState, true);
+  documentFixture.visibilityState = 'hidden';
+  responseFactory = () => { throw new Error('A hidden page must not request boards'); };
+  await timers.get(2)();
+  assert.equal(projections.length, 1);
+  documentFixture.visibilityState = 'visible';
+  let resolveResponse;
+  responseFactory = () => new Promise(resolve => { resolveResponse = resolve; });
+  const pendingRefresh = timers.get(3)();
+  const replacement = { loaded: false, data: null };
+  refreshHarness.replace(replacement);
+  resolveResponse({ ok: true, json: async () => ({ boards: [], tabs: [] }) });
+  await pendingRefresh;
+  assert.equal(refreshHarness.state(), replacement);
+  assert.equal(projections.length, 1, 'Late board data cannot cross an account reset');
+  assert.equal(timers.size, 3, 'Old-account refresh cannot schedule another timer');
 
   for (const content of ['NO_REPLY', '  HEARTBEAT_OK\n', '', [{ type: 'text', text: 'NO_REPLY' }]]) {
     assert.strictEqual(boardPayload({

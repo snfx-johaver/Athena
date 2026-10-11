@@ -263,6 +263,22 @@ check('action-bound executive items without source URLs render a deep action lin
   assert.match(html, />Open action<\/a>/);
   assert.match(html, /frostBoard=nexus-commitments/);
   assert.match(html, /frostView=actions/);
+  const resultHtml = render({
+    slug: 'openclaw-grid-runtime',
+    metadata: {
+      producer: 'openclaw',
+      action_items: [{ id: 'inspect', label: 'Inspect now', capability: 'investigation.run' }],
+      executive: executive({
+        items: [{ id: 'latest', type: 'task', title: 'Tool hub responds', detail: '7/7 upstreams ready.',
+          status: 'done', priority: 'low' }],
+        kpis: [], source_links: [],
+      }),
+    },
+  }, { current: '' });
+  assert.match(resultHtml, /Latest results/);
+  assert.match(resultHtml, /7\/7 upstreams ready/);
+  assert.doesNotMatch(resultHtml, /Needs Attention|Inspect now/,
+    'Available inspection commands must not masquerade as open obligations');
 });
 
 check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {
@@ -303,6 +319,15 @@ check('board tabs retain keyboard and URL state wiring', () => {
   assert.match(app, /aria-live="polite"/);
   assert.match(app, /data-fcc-action="reopen"/);
   assert.match(app, /window\.confirm\([\s\S]*Dismiss this item/);
+  const refresh = extractNamedFunction(app, 'frostScheduleBoardRefresh');
+  assert.match(refresh, /45000/);
+  assert.match(refresh, /visibilityState === 'hidden'/);
+  assert.match(refresh, /requestState !== frostState/);
+  assert.match(refresh, /response\.status === 401[\s\S]*resetFrostCommand/);
+  assert.match(refresh, /preservePanelState: true/);
+  assert.match(refresh, /finally[\s\S]*requestState === frostState/);
+  assert.match(extractNamedFunction(app, 'resetFrostCommand'), /clearTimeout\(frostBoardPollTimer\)/);
+  assert.match(app, /hosts\.forEach\(host => frostRenderCockpit\(host, data\)\);[\s\S]*frostScheduleBoardRefresh\(\)/);
 });
 
 check('report prose uses the card width while retaining wrapping and code overflow safety', () => {
