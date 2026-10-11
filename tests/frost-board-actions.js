@@ -90,6 +90,14 @@ async function runWorkflowRouter(enabled, state, request) {
       },
     },
     service: {
+      async cancelTask(taskId, actor) {
+        state.cancelCalls.push({ taskId, actor });
+        return { ok: true, task: { id: taskId, status: 'cancellation_requested' } };
+      },
+      async decideApproval(taskId, approvalId, decision, actor, binding) {
+        state.approvalCalls.push({ taskId, approvalId, decision, actor, binding });
+        return { ok: true, approval: { id: approvalId, status: decision } };
+      },
       async createTask(input) {
         state.createCalls += 1;
         const task = {
@@ -138,6 +146,37 @@ async function runWorkflowRouter(enabled, state, request) {
 }
 
 console.log('\nfrost board actions\n');
+
+check('approval cancellation is not swallowed by the earlier whole-task cancellation route', async () => {
+  const state = { cancelCalls: [], approvalCalls: [] };
+  const taskId = '40000000-0000-4000-8000-000000000001';
+  const approvalId = '50000000-0000-4000-8000-000000000001';
+  const route = `/tasks/${taskId}/cancel`;
+  const binding = { actionId: 'message-draft', revision: 2, fingerprint: 'a'.repeat(64) };
+  const cancelTask = await runWorkflowRouter(false, state, {
+    path: route, method: 'POST', body: {},
+  });
+  assert.strictEqual(cancelTask.status, 200);
+  assert.strictEqual(state.cancelCalls.length, 1);
+  assert.strictEqual(state.approvalCalls.length, 0);
+  const cancelApproval = await runWorkflowRouter(false, state, {
+    path: route, method: 'POST', body: { approvalId, ...binding },
+  });
+  assert.strictEqual(cancelApproval.status, 200);
+  assert.strictEqual(JSON.parse(cancelApproval.text).approval.status, 'cancelled');
+  assert.strictEqual(state.cancelCalls.length, 1);
+  assert.deepStrictEqual(state.approvalCalls, [{
+    taskId, approvalId, decision: 'cancelled', actor: 'owner@example.com', binding,
+  }]);
+  for (const invalidId of ['', null, 'not-an-approval']) {
+    const invalid = await runWorkflowRouter(false, state, {
+      path: route, method: 'POST', body: { approvalId: invalidId, ...binding },
+    });
+    assert.strictEqual(invalid.status, 400);
+  }
+  assert.strictEqual(state.cancelCalls.length, 1);
+  assert.strictEqual(state.approvalCalls.length, 1);
+});
 
 check('normalises bounded producer action items without dropping the scheduler contract', () => {
   const result = actions.normaliseActionItems([item()]);

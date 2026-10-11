@@ -239,6 +239,11 @@ CSRF token, task creation is rate limited, and mutations are audit logged.
 | `GET` | `/api/frost/tasks/:taskId/events/stream` | Same events over SSE |
 | `GET` | `/api/frost/tasks/:taskId/artifacts` | Safe artifact metadata |
 
+Cancellation without an `approvalId` requests whole-task cancellation.
+Cancellation with an `approvalId` resolves only that pending approval and
+validates the same action, revision and fingerprint binding as approve/reject.
+An invalid approval ID is rejected; it never falls back to cancelling the task.
+
 Normalized events include `task.created`, `task.queued`, `task.started`,
 `task.progress`, `task.cancellation_requested`, `task.cancelled`,
 `task.completed`, `task.failed`, `task.approval_requested`, `task.approved`,
