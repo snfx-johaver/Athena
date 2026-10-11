@@ -663,7 +663,7 @@ async function httpTurnFixture(options = {}) {
 
   await check('inferred public cited research carries exact tool bounds into the durable adapter and aborts unrelated resource reads', async () => {
     const { executionRequestForTask } = require('../lib/agentExecutionContracts');
-    const objective = 'Ask ENVOY to perform a live public web_search for official documentation. Cite the canonical URL actually found and provide a short summary. Read-only, do not change anything.';
+    const objective = 'Ask ENVOY to perform a live public web_search for official documentation of Example Protocol. Cite the canonical URL actually found and provide a short summary. Read-only, do not change anything.';
     const { execution } = executionRequestForTask('envoy', 'openclaw', objective);
     assert.deepStrictEqual(execution.allowedTools, ['web_search']);
     const scenario = {
@@ -701,15 +701,25 @@ async function httpTurnFixture(options = {}) {
           action: 'tool.action.finished', status: 'succeeded',
         }] : [],
         terminal: { status: 'ok', terminalReply: { disposition: 'visible', text:
-          'Public result\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify({
-            schemaVersion: 1, status: 'completed', operation: 'public.research', summary: 'Public result',
+          'Public result [1](https://docs.example.org/canonical)\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify({
+            schemaVersion: 1, status: 'completed', operation: 'public.research',
+            summary: 'Public result [1](https://docs.example.org/canonical)',
             evidence: ['https://docs.example.org/canonical'], changes: [], validation: [], handoffs: [], errors: [],
           }) } },
       };
-      const response = await createOpenClawRuntimeAdapter(optionsFor(positive)).startTask(task);
+      const options = optionsFor(positive);
+      options.env.SNFX_PUBLISHER_REGISTRY = JSON.stringify([{
+        publisher: 'Example Protocol Foundation',
+        origin: 'https://docs.example.org',
+        subjects: ['Example Protocol'],
+      }]);
+      const response = await createOpenClawRuntimeAdapter(options).startTask(task);
       assert.strictEqual(response.receipt.valid, audited, 'model receipt needs a successful observed native search');
       if (!audited) assert.strictEqual(response.receipt.error, 'missing_public_search_receipt');
-      else assert.strictEqual(response.observedToolSources[0].toolName, 'web_search');
+      else {
+        assert.strictEqual(response.observedToolSources[0].toolName, 'web_search');
+        assert.strictEqual(response.sourceAuthority.state, 'verified');
+      }
     }
   });
 
