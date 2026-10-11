@@ -299,7 +299,11 @@ assert.match(server, /modelMessages\.filter\(m => m\.role === 'system'\)\.map\(m
   let upstreamSources = [];
   openclaw.runOpenclawAgentTurn = async (options) => {
     outgoing = options;
-    return { ok: true, text: upstreamText, observedToolSources: upstreamSources };
+    return {
+      ok: true,
+      text: JSON.stringify({ status: 'fulfilled', summary: upstreamText }),
+      observedToolSources: upstreamSources,
+    };
   };
   delete require.cache[adapterPath];
   try {
@@ -309,7 +313,8 @@ assert.match(server, /modelMessages\.filter\(m => m\.role === 'system'\)\.map\(m
     assert.strictEqual((await adapter.startTask(task)).ok, true);
     assert.strictEqual(outgoing.messages[0].role, 'system');
     assert.match(outgoing.messages[0].content, /ONLY one JSON object/);
-    assert.strictEqual(outgoing.messages[1].content, task.objective);
+    assert.match(outgoing.messages[1].content, /status must be fulfilled, blocked or unavailable/);
+    assert.strictEqual(outgoing.messages[2].content, task.objective);
     upstreamText = '{"counts":{"total":5},"owner":"PRIVATE_OWNER"}';
     const rejected = await adapter.startTask(task);
     assert.strictEqual(rejected.ok, false, 'actual durable adapter fails closed on extra private data');
