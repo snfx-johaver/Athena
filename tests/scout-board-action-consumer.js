@@ -87,6 +87,55 @@ async function nativeSourceControls() {
   }));
   assert.strictEqual(await store.getClaimedSource(row.id, 'scout', 'scout-fixture'), row);
   assert.ok(querySeen);
+  const { PGlite } = require('@electric-sql/pglite');
+  const database = new PGlite();
+  try {
+    await database.exec(`
+      CREATE TABLE frost_boards (
+        slug TEXT PRIMARY KEY, checksum TEXT, agent_key TEXT, visibility TEXT,
+        source_path TEXT, metadata JSONB
+      );
+      CREATE TABLE frost_board_actions (
+        id UUID PRIMARY KEY, runtime TEXT, claimed_by TEXT, status TEXT,
+        expires_at TIMESTAMPTZ, lease_expires_at TIMESTAMPTZ,
+        requested_at TIMESTAMPTZ, requested_by TEXT, idempotency_key TEXT,
+        board_slug TEXT, board_checksum TEXT, agent_key TEXT,
+        item_id TEXT, item_label TEXT, action_payload JSONB,
+        action_type TEXT, capability TEXT, authorization_mode TEXT
+      );
+    `);
+    await database.query(
+      'INSERT INTO frost_boards VALUES ($1,$2,$3,$4,$5,$6)',
+      [board.slug, board.checksum, board.agent_key, board.visibility,
+        board.source_path, JSON.stringify(board.metadata)],
+    );
+    const columns = ['id', 'runtime', 'claimed_by', 'status', 'expires_at',
+      'lease_expires_at', 'requested_at', 'requested_by', 'idempotency_key',
+      'board_slug', 'board_checksum', 'agent_key', 'item_id', 'item_label',
+      'action_payload', 'action_type', 'capability', 'authorization_mode'];
+    await database.query(
+      `INSERT INTO frost_board_actions (${columns.join(',')}) VALUES (${columns.map((_key, i) => `$${i + 1}`).join(',')})`,
+      columns.map(key => key === 'action_payload' ? JSON.stringify(row[key]) : row[key]),
+    );
+    const realStore = createFrostActionStore(() => database);
+    const current = await realStore.getClaimedSource(row.id, 'scout', 'scout-fixture');
+    assert.ok(directActionSource(current, context));
+    assert.strictEqual(await realStore.getClaimedSource(row.id, 'openclaw', 'scout-fixture'), null);
+    assert.strictEqual(await realStore.getClaimedSource(row.id, 'scout', 'foreign-worker'), null);
+    await database.query("UPDATE frost_board_actions SET lease_expires_at = NOW() - INTERVAL '1 second'");
+    assert.strictEqual(await realStore.getClaimedSource(row.id, 'scout', 'scout-fixture'), null);
+    await database.query("UPDATE frost_board_actions SET lease_expires_at = NOW() + INTERVAL '1 minute', status = 'completed'");
+    assert.strictEqual(await realStore.getClaimedSource(row.id, 'scout', 'scout-fixture'), null);
+    await database.query("UPDATE frost_board_actions SET status = 'running', expires_at = NOW() - INTERVAL '1 second'");
+    assert.strictEqual(await realStore.getClaimedSource(row.id, 'scout', 'scout-fixture'), null);
+    await database.query("UPDATE frost_board_actions SET expires_at = NOW() + INTERVAL '1 minute'");
+    await database.query('UPDATE frost_boards SET checksum = $1', ['b'.repeat(64)]);
+    assert.strictEqual(directActionSource(
+      await realStore.getClaimedSource(row.id, 'scout', 'scout-fixture'), context,
+    ), null);
+  } finally {
+    await database.close();
+  }
   const loggerCalls = [];
   let handlerRow = row;
   const handler = createFrostActionSourceHandler({
