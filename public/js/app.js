@@ -9848,7 +9848,7 @@
         if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)
             || /\b(?:my|our|the|all)\s+agents?\b/i.test(value)
             || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\b/i.test(value)
-              && /\b(?:agent|board|runtime|health|status|tasks?|metrics|overview|training|kpis?)\b/i.test(value)) {
+              && /\b(?:agent|widget|board|briefings?|runtime|health|status|tasks?|metrics|overview|training|kpis?)\b/i.test(value)) {
           return false;
         }
         return /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);

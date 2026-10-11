@@ -90,6 +90,12 @@ const explicitAgentTaskId = extractFunction('explicitAgentTaskId');
 const isExplicitAgentDelegation = extractFunction('isExplicitAgentDelegation', { explicitAgentTaskId });
 const isAgentInformationRequest = extractFunction('isAgentInformationRequest', { isExplicitAgentDelegation });
 
+for (const agent of ['NEXUS', 'HUB', 'ATLAS', 'SENTINEL', 'FORGE', 'KEEPER',
+  'CURATOR', 'GRID', 'HEARTH', 'AUREUS', 'PULSE', 'ENVOY']) {
+  assert.strictEqual(shouldUseWebSearch(`Open the ${agent} widget and summarize its current briefing.`), false);
+  assert.strictEqual(shouldUseWebSearch(`Find online documentation about the ${agent} widget.`), true);
+}
+
 for (const owner of ['GRID', 'HEARTH', 'ENVOY', 'KEEPER', 'FORGE']) {
   assert.strictEqual(isAgentInformationRequest(`Ask ${owner} to report live tool evidence.`), false);
   assert.strictEqual(isAgentInformationRequest(`Show me the ${owner} status.`), true);

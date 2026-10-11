@@ -15,18 +15,18 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['activity', /\b(frost activity|recent activity|model activity|recent actions?)\b/i],
   ['section-metrics', /\b(website sections?|section metrics|social scheduler|blog metrics|site sections?)\b/i],
   ['github', /\b(github|repository activity|repo activity)\b/i],
-  ['agent-nexus', /\b(nexus agent|agent nexus)\b/i],
-  ['agent-hub', /\b(hub agent|agent hub)\b/i],
-  ['agent-atlas', /\b(atlas agent|agent atlas)\b/i],
-  ['agent-sentinel', /\b(sentinel agent|agent sentinel)\b/i],
-  ['agent-forge', /\b(forge agent|agent forge)\b/i],
-  ['agent-keeper', /\b(keeper agent|agent keeper)\b/i],
-  ['agent-curator', /\b(curator agent|agent curator)\b/i],
-  ['agent-grid', /\b(grid agent|agent grid)\b/i],
-  ['agent-hearth', /\b(hearth agent|agent hearth|heart agent)\b/i],
-  ['agent-aureus', /\b(aureus agent|agent aureus)\b/i],
-  ['agent-pulse', /\b(pulse agent|agent pulse)\b/i],
-  ['agent-envoy', /\b(envoy agent|agent envoy)\b/i],
+  ['agent-nexus', /\b(nexus (?:agent|widget|board)|(?:agent|widget|board) nexus)\b/i],
+  ['agent-hub', /\b(hub (?:agent|widget|board)|(?:agent|widget|board) hub)\b/i],
+  ['agent-atlas', /\b(atlas (?:agent|widget|board)|(?:agent|widget|board) atlas)\b/i],
+  ['agent-sentinel', /\b(sentinel (?:agent|widget|board)|(?:agent|widget|board) sentinel)\b/i],
+  ['agent-forge', /\b(forge (?:agent|widget|board)|(?:agent|widget|board) forge)\b/i],
+  ['agent-keeper', /\b(keeper (?:agent|widget|board)|(?:agent|widget|board) keeper)\b/i],
+  ['agent-curator', /\b(curator (?:agent|widget|board)|(?:agent|widget|board) curator)\b/i],
+  ['agent-grid', /\b(grid (?:agent|widget|board)|(?:agent|widget|board) grid)\b/i],
+  ['agent-hearth', /\b(hearth (?:agent|widget|board)|(?:agent|widget|board) hearth|heart agent)\b/i],
+  ['agent-aureus', /\b(aureus (?:agent|widget|board)|(?:agent|widget|board) aureus)\b/i],
+  ['agent-pulse', /\b(pulse (?:agent|widget|board)|(?:agent|widget|board) pulse)\b/i],
+  ['agent-envoy', /\b(envoy (?:agent|widget|board)|(?:agent|widget|board) envoy)\b/i],
 ];
 
 const WIDGET_COMMAND_TARGETS = [
@@ -393,7 +393,7 @@ export function agentCardPresentationIntent(text, agentKey) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!input) return false;
-  const target = `(?:${normalizedKey}\\s+agent|agent\\s+${normalizedKey})`;
+  const target = `(?:${normalizedKey}\\s+(?:agent|widget|board)|(?:agent|widget|board)\\s+${normalizedKey})`;
   const negated = new RegExp(
     `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
     'i'

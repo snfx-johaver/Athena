@@ -352,6 +352,12 @@ microphone and speakers.
 
 ## Operations
 
+Council card requests accept both agent names and explicit widget/board labels.
+A compound request such as "Open the HUB widget and summarize its briefing"
+presents the card while retaining the AI answer and private board context.
+It does not trigger automatic public search; an explicit public-search request
+still follows the search path.
+
 The Command Centre Agent Tasks widget polls only while the Command Centre is
 visible and displays persisted status and current activity. It groups pending
 approvals and failures ahead of active work and recent outcomes, exposes

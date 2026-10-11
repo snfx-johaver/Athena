@@ -504,6 +504,17 @@ check('agent card presentation recognizes Nexus status without intercepting life
     'Assign a task to Agent Nexus',
     'Configure the Nexus agent',
   ]) assert.equal(module.exports.agentCardPresentationIntent(text, 'nexus'), false, text);
+  for (const agent of ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
+    for (const surface of ['widget', 'board']) {
+      const text = `Open the ${agent} ${surface} and summarize its current briefing.`;
+      assert.equal(module.exports.agentCardPresentationIntent(text, agent), true, text);
+      assert.ok(module.exports.contextualWidgetIds(text).includes(`agent-${agent}`), text);
+      assert.equal(module.exports.parseWidgetCommand(text), null, 'the summary must still reach AI');
+      assert.equal(module.exports.agentCardPresentationIntent(`Do not open ${agent} ${surface}.`, agent), false);
+      assert.equal(module.exports.agentCardPresentationIntent(`Run ${agent} ${surface}.`, agent), false);
+    }
+  }
   assert.equal(module.exports.agentCardPresentationIntent('Show unknown agent', 'unknown'), false);
 });
 check('Clock coordinator stays local, persistent and independently reversible', () => {
