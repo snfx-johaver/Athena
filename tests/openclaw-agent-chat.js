@@ -113,6 +113,7 @@ function fakePackages(scenario = {}) {
         if (scenario.describeError) throw scenario.describeError;
         return scenario.describeReceipt || { session: {
           key: params.key, sessionId: 'prepared-session',
+          lifecycleRevision: Object.hasOwn(scenario, 'snapshotRevision') ? scenario.snapshotRevision : 'revision-1',
           toolOverrides: scenario.policyApplied ? scenario.appliedOverrides : scenario.priorOverrides,
           ...(Object.hasOwn(scenario, 'snapshotOwner') ? { toolRestrictionOwner: scenario.snapshotOwner } : {}),
         } };
@@ -124,6 +125,7 @@ function fakePackages(scenario = {}) {
         return scenario.patchReceipt || {
           ok: true, key: params.key, entry: {
             sessionId: 'prepared-session', toolOverrides: params.toolOverrides,
+            lifecycleRevision: Object.hasOwn(scenario, 'patchRevision') ? scenario.patchRevision : 'revision-1',
             ...(Object.hasOwn(scenario, 'patchOwner') ? { toolRestrictionOwner: scenario.patchOwner } : {}),
           },
         };
@@ -636,7 +638,7 @@ async function httpTurnFixture(options = {}) {
 
   await check('optional device owner receipts bind cap admission to the attested device and session incarnation', async () => {
     const deviceId = 'a'.repeat(64);
-    const owner = { deviceId, sessionId: 'prepared-session' };
+    const owner = { deviceId, sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
     const effectiveTools = { agentId: 'grid', groups: [{ tools: [{ id: 'network_read__read_health' }] }] };
     const boundedOptions = {
       deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId }) },
@@ -649,12 +651,23 @@ async function httpTurnFixture(options = {}) {
       const patch = calls.find(call => call.method === 'sessions.patch');
       assert.strictEqual(Object.hasOwn(patch.params, 'toolRestrictionOwner'), false,
         'ownership is server-generated, never supplied or fabricated by the caller');
+      if (receipts.snapshotOwner) {
+        assert.strictEqual(patch.params.expectedLifecycleRevision, owner.lifecycleRevision,
+          'owned CAS binds the exact lifecycle as well as the session ID and full overlay');
+      } else {
+        assert.strictEqual(Object.hasOwn(patch.params, 'expectedLifecycleRevision'), false,
+          'absent receipts preserve existing profile-owner request parameters');
+      }
       assert.deepStrictEqual(scenario.clients[0].options.scopes, ['operator.read', 'operator.write']);
       assert.strictEqual(calls.filter(call => call.method === 'agent').length, 1);
     }
     const invalidOwners = [
       null, undefined, [], {}, deviceId,
       { deviceId }, { sessionId: owner.sessionId },
+      { deviceId, sessionId: owner.sessionId },
+      { ...owner, lifecycleRevision: undefined },
+      { ...owner, lifecycleRevision: '' },
+      { ...owner, lifecycleRevision: 'revision-2' },
       { ...owner, deviceId: 'b'.repeat(64) },
       { ...owner, deviceId: deviceId.toUpperCase() },
       { ...owner, sessionId: 'reset-session' },
@@ -703,6 +716,36 @@ async function httpTurnFixture(options = {}) {
       ...boundedOptions, deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
     }))).preflightStep, 'policy_snapshot', 'present ownership cannot be accepted without the paired identity');
     assert.strictEqual(noIdentity.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
+    for (const snapshotRevision of [undefined, null, '', 1, 'revision-2']) {
+      const scenario = { effectiveTools, snapshotOwner: owner, snapshotRevision };
+      assert.strictEqual((await runOpenclawAgentTurn(optionsFor(scenario, boundedOptions))).preflightStep,
+        'policy_snapshot', 'reset with the same session ID invalidates the old owner receipt');
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
+    }
+    for (const patchRevision of [undefined, null, '', 1, 'revision-2']) {
+      const scenario = { effectiveTools, snapshotOwner: owner, patchOwner: owner, patchRevision };
+      assert.strictEqual((await runOpenclawAgentTurn(optionsFor(scenario, boundedOptions))).preflightStep,
+        'policy_receipt');
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
+    }
+    const restamped = { effectiveTools, snapshotOwner: owner, patchRevision: 'revision-2',
+      patchOwner: { ...owner, lifecycleRevision: 'revision-2' } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(restamped, boundedOptions))).preflightStep,
+      'policy_receipt', 'a matching new row/owner revision cannot replace immutable snapshot ownership');
+    assert.strictEqual(restamped.clients[0].calls.some(call => call.method === 'agent'), false);
+    const conflict = { effectiveTools, snapshotOwner: owner };
+    const packages = fakePackages(conflict);
+    conflict.patchError = new packages.GatewayClientRequestError('private revision mismatch', {
+      code: 'INVALID_REQUEST', details: { reason: 'session-changed' },
+    });
+    const result = await runOpenclawAgentTurn(optionsFor(conflict, {
+      ...boundedOptions, clientPackages: packages,
+    }));
+    assert.strictEqual(result.code, 'capability_policy_changed');
+    const patches = conflict.clients[0].calls.filter(call => call.method === 'sessions.patch');
+    assert.strictEqual(patches.length, 1, 'revision CAS conflict never retries under a new lifecycle');
+    assert.strictEqual(patches[0].params.expectedLifecycleRevision, 'revision-1');
+    assert.strictEqual(conflict.clients[0].calls.some(call => call.method === 'agent'), false);
   });
 
   await check('discovery and CAS failures remain terminal without retries, policy widening or model execution', async () => {

@@ -97,14 +97,21 @@ overlays and deny lists retain their normalized meaning, including
 The patch receipt and a fresh effective projection must confirm the exact
 cap before model admission. Dispatch is bound to the capped session ID.
 When the gateway supplies `toolRestrictionOwner`, the caller requires a
-closed `{deviceId, sessionId}` receipt matching its existing paired device
-identity and the exact snapshot incarnation before any cap CAS. A successful
+closed `{deviceId, sessionId, lifecycleRevision}` receipt matching its existing
+paired device identity and the exact snapshot incarnation and lifecycle before
+any cap CAS. Owned patches also include `expectedLifecycleRevision` from that
+validated snapshot; absent receipts retain existing profile-owner parameters.
+A successful
 patch must retain that receipt; malformed, foreign, changed or disappearing
 ownership fails closed before further discovery or model admission. The caller
 never supplies an ownership stamp, recreates an old session to acquire one, or
 normalizes IDs into a match. Absent optional receipts preserve the gateway's
 existing profile-owner authorization; absence is not evidence of device
 ownership.
+Reset may retain the session ID while rotating `lifecycleRevision`; a present
+receipt with an absent or mismatched row revision is rejected. Patch readback
+must retain the snapshot revision, even if a replacement receipt matches a
+new revision. Device IDs must remain canonical lowercase SHA-256 hex.
 Conflicts, missing/invisible snapshots, malformed readbacks or effective tools
 outside the cap stop without a retry or broader-policy restoration. Caps are
 persisted monotonically for that session incarnation; a different operation
