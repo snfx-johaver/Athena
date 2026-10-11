@@ -444,7 +444,52 @@ async function testLateDirectResponses(app) {
   }
 }
 
+async function testRealOwnerClear() {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  try {
+    await db.waitReady;
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '002_auth_audit.sql'), 'utf8'));
+    const query = async (sql, params) => {
+      const result = await db.query(sql, params);
+      return { ...result, rowCount: result.affectedRows };
+    };
+    const repository = createChatHistoryRepository({
+      query,
+      connect: async () => ({ query, release() {} }),
+    });
+    const alice = await repository.create('alice', { title: 'Erase me' });
+    const bob = await repository.create('bob', { title: 'Keep me' });
+    await repository.append('alice', alice.id, { role: 'user', content: 'Old history' });
+    await repository.append('bob', bob.id, { role: 'user', content: 'Other user history' });
+    await db.query(`INSERT INTO frost_agent_tasks
+      (owner, title, objective, runtime_id, agent_id, correlation_id)
+      VALUES ('alice', 'Keep task', 'Read-only check', 'openclaw', 'grid', $1)`, [alice.id]);
+    await db.query("INSERT INTO audit_log (username, action) VALUES ('alice', 'keep-record')");
+    assert.deepStrictEqual(await repository.clear('alice'), { deleted: 1 });
+    assert.strictEqual(await repository.get('alice', alice.id), null);
+    assert.strictEqual((await repository.get('bob', bob.id)).messages.length, 1);
+    const remaining = await db.query('SELECT owner FROM frost_chat_messages');
+    assert.deepStrictEqual(remaining.rows, [{ owner: 'bob' }]);
+    assert.deepStrictEqual((await db.query('SELECT title FROM frost_agent_tasks')).rows,
+      [{ title: 'Keep task' }]);
+    assert.deepStrictEqual((await db.query('SELECT action FROM audit_log')).rows,
+      [{ action: 'keep-record' }]);
+    assert.strictEqual(await repository.append('alice', alice.id,
+      { role: 'assistant', content: 'Late result must not resurrect chat' }), null);
+    assert.deepStrictEqual(await repository.clear('alice'), { deleted: 0 });
+    const fresh = await repository.create('alice', { title: 'Fresh chat' });
+    assert.strictEqual((await repository.get('alice', fresh.id)).messages.length, 0);
+    console.log('ok  real disposable PostgreSQL owner erase, FK cascade, late-write rejection and fresh-chat controls');
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
+  await testRealOwnerClear();
   const pool = new MemoryPool();
   const firstProcess = createChatHistoryRepository(pool);
   await testClearAndCancelControls();
