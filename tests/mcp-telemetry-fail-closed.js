@@ -532,6 +532,40 @@ async function main() {
     assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(clearGeneration !== historyClearGeneration \|\| \(signal && signal\.aborted\)\) return null;\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
   });
 
+  await check('the actual Search-enabled dispatch preserves explicit private reads and their failures', async () => {
+    const source = fs.readFileSync(
+      process.env.MCP_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8',
+    );
+    const block = source.match(/\} else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{([^]*?)^        \} else \{/m);
+    assert.ok(block, 'the live Search-enabled dispatch must be extractable');
+    for (const fixture of [
+      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['whatsapp-message-read'] }, chats: 1, searches: 0, failures: 0 },
+      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['communications-read'] }, chats: 1, searches: 0, failures: 0 },
+      { route: { route: 'homeassistant', provider: 'openclaw', capabilityProfiles: ['home-control'] }, chats: 1, searches: 0, failures: 0 },
+      { route: { requiredTelemetryUnavailable: true, capability: 'message-read', provider: 'local' }, chats: 0, searches: 0, failures: 1 },
+      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['media-read'] }, chats: 0, searches: 1, failures: 0 },
+    ]) {
+      const calls = { chats: 0, searches: 0, failures: 0 };
+      const context = {
+        text: 'Read my WhatsApp messages', userHistoryEntry: {},
+        clearGeneration: 0, historyClearGeneration: 0, isStreaming: false,
+        sendBtn: { disabled: true }, pendingMcpTurnRoute: null, isMcpEnabled: false,
+        resolveMcpTurnRoute: async () => fixture.route,
+        isMcpRoutingFailure: () => false,
+        publishRequestPath() {},
+        renderRequiredTelemetryUnavailable: () => { calls.failures += 1; },
+        surfaceMcpRoutingFailure: () => { throw new Error('Unexpected routing failure'); },
+        doChat: () => { calls.chats += 1; },
+        doSearchThenChat: () => { calls.searches += 1; },
+      };
+      vm.runInNewContext(block[1], context);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepStrictEqual(calls, { chats: fixture.chats, searches: fixture.searches, failures: fixture.failures });
+      if (fixture.chats) assert.strictEqual(context.pendingMcpTurnRoute, fixture.route);
+      if (fixture.failures) assert.strictEqual(context.sendBtn.disabled, false);
+    }
+  });
+
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
 }

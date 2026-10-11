@@ -87,6 +87,12 @@ const mutations = [
     anchor: 'if (requiredTelemetryLabel) {',
     replacement: 'if (false) {',
   },
+  {
+    name: 'Search-enabled dispatch drops the explicit private read route',
+    target: 'app',
+    anchor: "return profile === 'communications-read' || profile === 'whatsapp-message-read';",
+    replacement: 'return false;',
+  },
 ];
 
 function run(env = {}) {

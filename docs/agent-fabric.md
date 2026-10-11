@@ -195,6 +195,9 @@ marking, deleting, authentication and profile updates remain excluded. A
 successful connection-status or documentation call is not message-read evidence.
 The answer must state the retrieved scope rather than claim all conversations
 were checked.
+With Search enabled, explicit private message/status reads still take this
+authorized route instead of adding web-search grounding. Required-read failures
+terminate visibly and do not fall through to web search or agent delegation.
 
 The direct MCP loop still permits at most five tool rounds. At exhaustion it
 makes one final model request without tools, using only the existing results and

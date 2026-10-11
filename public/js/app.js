@@ -10991,11 +10991,24 @@
           resolveMcpTurnRoute(text).then(function(route) {
             if (clearGeneration !== historyClearGeneration) return;
             isStreaming = false;
+            if (route && route.requiredTelemetryUnavailable === true) {
+              sendBtn.disabled = false;
+              publishRequestPath('direct-chat', text, 'text', {
+                mcp: true,
+                runtimeId: route.provider,
+              });
+              renderRequiredTelemetryUnavailable(route);
+              return;
+            }
             if (isMcpRoutingFailure(route)) {
               surfaceMcpRoutingFailure(route);
               return;
             }
-            if (route && route.route === 'homeassistant') {
+            if (route && (route.route === 'homeassistant'
+                || (route.route === 'mcp' && Array.isArray(route.capabilityProfiles)
+                  && route.capabilityProfiles.some(function(profile) {
+                    return profile === 'communications-read' || profile === 'whatsapp-message-read';
+                  })))) {
               pendingMcpTurnRoute = route;
               publishRequestPath('direct-chat', text, 'text', {
                 mcp: true,
