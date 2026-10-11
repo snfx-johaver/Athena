@@ -9626,10 +9626,21 @@
 
       function isAgentInformationRequest(text) {
         var value = String(text || '').trim();
+        if (isExplicitAgentDelegation(value)) return false;
         return /^(?:what|who|when|where|why|how)\b/i.test(value)
           || /^(?:tell|show|give)\s+me\b/i.test(value)
           || /^(?:list|summari[sz]e|describe|explain|report)\b/i.test(value)
           || /^(?:status|overview|latest|progress|update)\b/i.test(value);
+      }
+
+      function isExplicitAgentDelegation(text) {
+        return !!explicitAgentTaskId(text);
+      }
+
+      function explicitAgentTaskId(text) {
+        var match = /\b(?:ask|have|instruct|delegate\s+to)\s+(?:the\s+)?(frost|nexus|hub|atlas|sentinel|forge|keeper|curator|grid|hearth|heart|aureus|pulse|envoy)(?:\s+agent)?\s+to\b/i.exec(String(text || ''));
+        var id = match ? match[1].toLowerCase() : '';
+        return id === 'heart' ? 'hearth' : id === 'frost' ? 'main' : id;
       }
 
       function isAgentStatusRequest(text) {
@@ -9641,6 +9652,13 @@
 
       function resolveAgentTaskOwner(text) {
         var value = String(text || '').trim();
+        var explicitId = explicitAgentTaskId(value);
+        if (explicitId) {
+          return {
+            id: explicitId,
+            name: explicitId === 'main' ? 'Frost' : explicitId.charAt(0).toUpperCase() + explicitId.slice(1),
+          };
+        }
         var aliases = { heart: 'hearth' };
         var tabs = frostAgentTabs((frostState && frostState.data) || { tabs: [] });
         var compatible = tabs.filter(function(tab) {
@@ -9892,6 +9910,9 @@
         });
       }
       function resolveMcpTurnRoute(text) {
+        if (interactionMode === 'agent' && isExplicitAgentDelegation(text)) {
+          return Promise.resolve(null);
+        }
         var provider = resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
         var requiredTelemetryLabel = requiredConnectorTelemetryLabel(text);
@@ -10508,7 +10529,7 @@
 
       window._frostTryAgentTask = function(text) {
         if (interactionMode !== 'agent'
-            || isExplicitHomeAssistantControlRequest(text)
+            || (isExplicitHomeAssistantControlRequest(text) && !isExplicitAgentDelegation(text))
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
           if (route && route.requiredTelemetryUnavailable === true) {
@@ -10631,7 +10652,8 @@
           userHistoryEntry.channel = 'browser';
           if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
           else unavailableBrowserTask(text, 'text');
-        } else if (isExplicitHomeAssistantControlRequest(text)) {
+        } else if (isExplicitHomeAssistantControlRequest(text)
+            && !(interactionMode === 'agent' && isExplicitAgentDelegation(text))) {
           userHistoryEntry.channel = 'direct';
           var homeControlProvider = resolveHomeAssistantControlProvider();
           if (!homeControlProvider) {
@@ -11218,7 +11240,8 @@
         var marker = document.createElement('span');
         marker.className = 'frost-msg-execution-marker';
         marker.setAttribute('aria-hidden', 'true');
-        marker.textContent = metadata.dataBoundary === 'cloud' ? '↗'
+        marker.textContent = metadata.failed ? '!'
+          : metadata.dataBoundary === 'cloud' ? '↗'
           : metadata.dataBoundary === 'local' ? '✓'
             : metadata.dataBoundary === 'runtime' ? '◆' : '–';
         var portraitUrl = agentPortraitUrl(metadata.agentId);
@@ -11243,7 +11266,7 @@
         if (agentLabel) label.className = 'frost-msg-execution-agent';
         var reason = document.createElement('span');
         reason.className = 'frost-msg-execution-reason';
-        reason.textContent = executionReasonLabel(routingReason);
+        reason.textContent = metadata.failed ? 'Execution failed' : executionReasonLabel(routingReason);
         wrap.title = (metadata.agentName ? 'Agent: ' + metadata.agentName + ' · ' : '')
           + 'Runtime: ' + (runtimeId || 'unknown')
           + ' · Data boundary: ' + (metadata.dataBoundary || 'unknown')
@@ -11862,7 +11885,10 @@
               read();
             }).catch(function(error) {
               var reason = error && error.reason;
-              msgDiv.textContent = chatFailureMessage(undefined, reason, currentProvider);
+              msgDiv.textContent = chatFailureMessage(undefined, reason,
+                executionVisibility && executionVisibility.runtimeId || currentProvider);
+              if (executionVisibility) executionVisibility.failed = true;
+              appendExecutionVisibility(msgDiv, executionVisibility);
               updateRequestPath('failed', { failureReason: reason || 'stream_failed' });
               recordActivity(
                 'model',
@@ -11878,6 +11904,7 @@
         })
         .catch(function(err) {
           hideTyping();
+          if (executionVisibility) executionVisibility.failed = true;
           updateRequestPath('failed', {
             failureStatus: err && err.status,
             failureReason: err && err.reason,

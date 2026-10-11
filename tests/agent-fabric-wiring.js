@@ -126,6 +126,45 @@ check('explicit Home Assistant controls keep only the unambiguous fast path', ()
   assert.strictEqual(isControl('set the speaker volume to 100%'), false);
 });
 
+check('explicit specialist delegation retains its owner before model routing or roster refresh', () => {
+  const app = read('public/js/app.js');
+  const extract = name => {
+    const match = app.match(new RegExp(`function ${name}\\(text\\) \\{([\\s\\S]*?)\\n      \\}`));
+    assert.ok(match, `${name} must remain extractable`);
+    return match[1];
+  };
+  const explicitAgentTaskId = Function('text', extract('explicitAgentTaskId'));
+  const isExplicitAgentDelegation = text => !!explicitAgentTaskId(text);
+  const isInformation = Function('text', 'isExplicitAgentDelegation',
+    extract('isAgentInformationRequest'));
+  const resolveOwner = Function('text', 'explicitAgentTaskId', extract('resolveAgentTaskOwner'));
+  const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation',
+    extract('resolveMcpTurnRoute'));
+  for (const id of [
+    'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator',
+    'grid', 'hearth', 'aureus', 'pulse', 'envoy',
+  ]) {
+    const text = `Ask ${id.toUpperCase()} to perform a bounded read-only task.`;
+    assert.strictEqual(resolveOwner(text, explicitAgentTaskId).id, id);
+    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation) instanceof Promise);
+  }
+  for (const [text, id] of [
+    ['Ask GRID to list Ollama models using live tools.', 'grid'],
+    ['Please ask the KEEPER agent to inspect PostgreSQL schemas.', 'keeper'],
+    ['Ask ENVOY to research the official purpose of OpenClaw.', 'envoy'],
+    ['Ask HEARTH to prepare a test message without sending.', 'hearth'],
+    ['Ask HEART to turn off light.office after approval.', 'hearth'],
+  ]) {
+    assert.strictEqual(explicitAgentTaskId(text), id, text);
+    assert.strictEqual(isInformation(text, isExplicitAgentDelegation), false, text);
+    assert.strictEqual(resolveOwner(text, explicitAgentTaskId).id, id, text);
+    // Any attempt to consult routing provider state throws in this isolated control.
+    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation) instanceof Promise, text);
+  }
+  assert.strictEqual(explicitAgentTaskId('What is the current GRID board?'), '');
+  assert.match(app, /isExplicitHomeAssistantControlRequest\(text\) && !isExplicitAgentDelegation\(text\)/);
+});
+
 check('Command Centre exposes durable agent task state', () => {
   const frost = read('public/js/frost/Frost.js');
   const catalog = read('lib/widgetCatalog.js');

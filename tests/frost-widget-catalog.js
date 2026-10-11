@@ -353,6 +353,10 @@ check('catalogue widget syntax resolves locally without broadening task requests
     'Open a browser to example.com.',
     'Build a browser widget for this dashboard.',
     'Explain how the Browser widget works.',
+    'Show me the HUB agent widget and summarize its current training and person KPI overview.',
+    'Open the Grid agent widget. Then report current service health.',
+    'Ask the Grid agent to show the NAS status.',
+    'Ask HEARTH to show the home assistant lights.',
   ]) {
     assert.equal(module.exports.parseWidgetCommand(text), null, text);
     assert.equal(module.exports.isExplicitWidgetCommand(text), false, text);
@@ -629,7 +633,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(index, /frost-command-center\.css\?v=54/);
   assert.match(index, /Frost\.js\?v=[1-9]\d*/);
-  assert.match(frost, /widgetContext\.js\?v=26/);
+  assert.match(frost, /widgetContext\.js\?v=27/);
   assert.match(frost, /widgetGrid\.js\?v=2/);
   assert.match(index, /style\.css\?v=[1-9]\d*/);
   assert.match(index, /app\.js\?v=[1-9]\d*/);

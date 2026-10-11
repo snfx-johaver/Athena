@@ -2656,6 +2656,11 @@ export class VoiceController {
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
+      if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
+        window.SNFXUpdateRequestPath(res.ok ? 'responding' : 'failed', {
+          runtimeId: res.headers?.get?.('X-SNFX-Runtime-Id') || requestProvider || '',
+        });
+      }
       if (
         res.headers?.get?.('X-SNFX-Agent-Task-Context') === 'ready'
         || res.headers?.get?.('X-SNFX-Board-Context') === 'ready'

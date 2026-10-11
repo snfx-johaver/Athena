@@ -465,6 +465,10 @@ export function parseWidgetCommand(text) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!input) return null;
+  if (/\b(?:ask|have|instruct|delegate\s+to)\s+(?:the\s+)?\w+(?:\s+agent)?\s+to\b/i.test(input)
+      || /(?:\b(?:and|then|also)\b|[.;!?])\s*(?:please\s+)?(?:summari[sz]e|explain|report|tell|research|investigate|draft|prepare|compare|what|how|why)\b/i.test(input)) {
+    return null;
+  }
   const politePrefix = '(?:please\\s+)?(?:(?:can|could|would)\\s+you\\s+)?';
   const allWidgets = '(?:(?:all|every)\\s+(?:the\\s+)?widgets?|(?:the\\s+)?widgets?\\s+(?:all|every))';
   if (new RegExp(`^${politePrefix}(?:close|hide|remove|dismiss)\\s+${allWidgets}\\s*[.!?]*$`, 'i').test(input)) {

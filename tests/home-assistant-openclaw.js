@@ -20,6 +20,7 @@ const {
   homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
   parseHomeAssistantReceipt,
+  shouldClassifyHomeAssistantTurn,
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
 const { DIRECT_TOOL_DEFAULTS, filterMcpCatalogue } = require('../lib/capabilityProfiles');
@@ -80,6 +81,33 @@ function validReceipt(overrides = {}) {
 }
 
 console.log('Authoritative OpenClaw Home Assistant routing\n');
+
+check('HA eligibility excludes unrelated work but includes devices and contextual follow-ups', () => {
+  for (const prompt of [
+    'What is the current GRID board?',
+    'What is the weather forecast tomorrow?',
+    'Translate hello into Dutch.',
+    'List my calendar events tomorrow.',
+    'Ask HEARTH to prepare a test message. Do not send it.',
+    'Ask GRID to list available Ollama models using tools.',
+  ]) {
+    assert.strictEqual(shouldClassifyHomeAssistantTurn(prompt), false, prompt);
+  }
+  for (const prompt of [
+    'What is the brightness of the office lights?',
+    'Set the thermostat to 20 degrees.',
+    'Read sensor.office_humidity.',
+    'Read my Home Assistant calendar events.',
+    'Routing contract check for homeassistant__ha_call_event. Do not execute.',
+    'Is the kitchen temperature comfortable?',
+  ]) {
+    assert.strictEqual(shouldClassifyHomeAssistantTurn(prompt), true, prompt);
+  }
+  const context = { entities: [{ entityId: 'light.office' }] };
+  assert.strictEqual(shouldClassifyHomeAssistantTurn('Make them red', context), true);
+  assert.strictEqual(shouldClassifyHomeAssistantTurn('Make them red'), false);
+  assert.strictEqual(shouldClassifyHomeAssistantTurn('Translate hello', context), false);
+});
 
 check('the dedicated HEARTH route is selected only by HA profiles', () => {
   assert.strictEqual(HOME_ASSISTANT_AGENT_ID, 'hearth');
@@ -820,9 +848,9 @@ check('server routes HA before board and site context are loaded', () => {
     /async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCallAccumulator\(\)[^]*?let sawDone = false;[^]*?let finishReason = '';[^]*?let malformed = false;[^]*?for await \(const chunk of upstream\.chunks\)[^]*?return homeAssistantClassificationFromStream\([^]*?catch \{[^]*?homeassistant_classifier_unavailable/,
   );
   assert.match(server, /if \(payload === '\[DONE\]'\) \{[^]*?if \(sawDone\) malformed = true;[^]*?if \(sawDone\) \{[^]*?malformed = true/);
-  assert.match(server, /AbortSignal\.any\(\[\s*abort\.signal,\s*AbortSignal\.timeout\(timeoutMs\)/);
+  assert.match(server, /AbortSignal\.any\(\[\s*routeSignal,\s*AbortSignal\.timeout\(timeoutMs\)/);
   assert.match(server, /AbortSignal\.any\(\[\s*chatRequestSignal,\s*AbortSignal\.timeout\(resolveMcpTimeoutMs\(providerIntegrations\)\)/);
-  assert.match(server, /if \(homeAssistantDecision\)[^]*?status\(503\)[^]*?Authoritative Home Assistant control is unavailable[^]*?status\(503\)[^]*?Authoritative Home Assistant execution failed[^]*?status\(503\)[^]*?Home Assistant result could not be verified/);
+  assert.match(server, /if \(homeAssistantDecision\)[^]*?status\(503\)[^]*?Authoritative Home Assistant control is unavailable[^]*?failHomeAssistant\('Authoritative Home Assistant execution failed'[^]*?failHomeAssistant\('Home Assistant result could not be verified'/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /homeAssistantDecision\.capabilityProfiles\.includes\('home-control'\)/);
   assert.doesNotMatch(server, /allowHomeAssistant/);
@@ -830,11 +858,163 @@ check('server routes HA before board and site context are loaded', () => {
   assert.doesNotMatch(server, /homeAssistantOpenclawCutoverEnabled|isHomeAssistantOpenclawCutoverEnabled/);
   assert.match(server, /agentId:\s*HOME_ASSISTANT_AGENT_ID/);
   assert.match(server, /parseHomeAssistantReceipt\(result\.text\)/);
-  assert.match(server, /reason:\s*parsed\.reason/);
+  assert.match(server, /failHomeAssistant\('Home Assistant result could not be verified', parsed\.reason\)/);
 });
 
-if (failed) {
-  console.error(`\n${failed} failed, ${passed} passed`);
-  process.exit(1);
+async function executionControls() {
+  const vm = require('node:vm');
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const classifierSource = server.match(/async function classifyHomeAssistantTurn[\s\S]*?\n\}\n\napp\.post\('\/api\/ai\/route'/);
+  assert.ok(classifierSource);
+  let upstreamCalls = 0;
+  let stream = '';
+  const classifier = vm.runInNewContext(
+    classifierSource[0].slice(0, classifierSource[0].lastIndexOf('\n\napp.post'))
+      + '\nclassifyHomeAssistantTurn',
+    {
+      AbortSignal,
+      shouldClassifyHomeAssistantTurn,
+      homeAssistantClassifierProvider,
+      homeAssistantRoutingSystemPrompt,
+      HOME_ASSISTANT_ROUTE_TOOL,
+      createHomeAssistantClassifierCallAccumulator,
+      homeAssistantClassificationFromStream,
+      createSseLineReader: require('../lib/mcpToolLoop').createSseLineReader,
+      mcpUpstreamRequest: async () => {
+        upstreamCalls++;
+        return { ok: true, chunks: (async function* () { yield stream; })() };
+      },
+    },
+  );
+  for (const prompt of ['What is the current GRID board?', 'Translate hello.', 'Weather forecast tomorrow?']) {
+    const result = await classifier('local', 'model', prompt, {}, null, new AbortController().signal);
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.decision, null);
+  }
+  assert.strictEqual(upstreamCalls, 0, 'unrelated turns must never depend on the HA classifier');
+  stream = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"route_home_assistant","arguments":"{\\"operation\\":\\"read\\"}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n';
+  const eligible = await classifier('local', 'model', 'Read office lights', {}, null, new AbortController().signal);
+  assert.strictEqual(eligible.decision.route, 'homeassistant');
+  stream = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n';
+  const truncated = await classifier('local', 'model', 'Read office lights', {}, null, new AbortController().signal);
+  assert.strictEqual(truncated.ok, false, 'eligible but truncated classifiers must fail closed');
+  passed++;
+  console.log('  ok  executed classifier bypasses unrelated turns and rejects truncated eligible streams');
+
+  const upstreamSource = server.match(/async function mcpUpstreamRequest[\s\S]*?\n\}\n\nasync function classifyMcpTurn/);
+  assert.ok(upstreamSource);
+  const requests = [];
+  const { buildLocalChatBody, stripReasoningEffort } = require('../lib/aiChatOptions');
+  const upstream = vm.runInNewContext(
+    upstreamSource[0].slice(0, upstreamSource[0].lastIndexOf('\n\nasync function'))
+      + '\nmcpUpstreamRequest',
+    {
+      fetch: async (_url, options) => {
+        requests.push(JSON.parse(options.body));
+        return { ok: true, status: 200 };
+      },
+      mcpUpstreamChunks: () => null,
+      buildLocalChatBody,
+      stripReasoningEffort,
+      getLocalAIBase: () => 'http://offline.invalid',
+      getLocalAIKey: () => '',
+      getReasoningEffort: () => 'high',
+    },
+  );
+  await upstream('local', { messages: [], tools: [], int: {}, routingOnly: true });
+  await upstream('local', { messages: [], tools: [], int: {} });
+  assert.strictEqual(requests[0].max_tokens, 256);
+  assert.strictEqual(requests[0].reasoning_effort, 'none');
+  assert.strictEqual(requests[1].max_tokens, undefined);
+  assert.strictEqual(requests[1].reasoning_effort, 'high');
+  passed++;
+  console.log('  ok  routing requests cap output and disable reasoning without changing normal answers');
+
+  const branchStart = server.indexOf('  if (homeAssistantDecision) {');
+  const branchEnd = server.indexOf("\n  if (directToolRequirement.mode", branchStart);
+  assert.ok(branchStart > 0 && branchEnd > branchStart);
+  const branch = server.slice(branchStart, branchEnd);
+  const { createChatStreamParser } = require('../public/js/frost/ChatStream');
+  for (const scenario of ['verified', 'invalid-receipt', 'upstream-failure', 'throw']) {
+    const headers = new Map();
+    const frames = [];
+    let headersSent = false;
+    let cleared = false;
+    const response = {
+      setHeader(name, value) {
+        assert.strictEqual(headersSent, false, `late header write: ${name}`);
+        headers.set(name, value);
+      },
+      write(frame) { frames.push(frame); },
+      end() { this.writableEnded = true; },
+    };
+    const sandbox = {
+      AbortController, AbortSignal,
+      chatRequestSignal: new AbortController().signal,
+      homeAssistantDecision: { capabilityProfiles: ['home-read'] },
+      res: response,
+      req: { session: { save: callback => callback() }, sessionID: 'test' },
+      latestUserText: 'Read office lights',
+      readJSON: () => ({ integrations: {} }),
+      isChatProviderUsable: () => true,
+      setExecutionVisibilityHeaders: (res, visibility) => res.setHeader('X-SNFX-Runtime-Id', visibility.runtimeId),
+      executionVisibility: provider => ({ runtimeId: provider }),
+      bindClientAbandonment: () => () => {},
+      startStreamingAiResponse: () => { headersSent = true; },
+      setInterval: () => ({ unref() {} }),
+      clearInterval: () => { cleared = true; },
+      getGatewayEnv: () => ({}),
+      homeAssistantSystemPrompt: () => 'test',
+      homeAssistantContext: () => null,
+      HOME_ASSISTANT_AGENT_ID,
+      pkg: { version: 'test' },
+      chatRequestStartedAt: Date.now(),
+      parseHomeAssistantReceipt,
+      storeHomeAssistantContext: () => {},
+      mcpContentChunk: require('../lib/mcpToolLoop').contentChunk,
+      console: { error() {} },
+      runOpenclawAgentTurn: async options => {
+        assert.strictEqual(headers.get('X-SNFX-Runtime-Id'), 'openclaw');
+        assert.strictEqual(headersSent, true);
+        assert.strictEqual(options.agentId, 'hearth');
+        assert.ok(options.signal instanceof AbortSignal);
+        if (scenario === 'throw') throw new Error('upstream failed');
+        return {
+          ok: scenario !== 'upstream-failure',
+          reason: 'agent_failed',
+          text: scenario === 'invalid-receipt'
+            ? 'Done, trust me.'
+            : `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(validReceipt())}`,
+          timings: { connectMs: 1, agentRunMs: 2 },
+        };
+      },
+    };
+    await vm.runInNewContext(`(async () => { ${branch} })()`, sandbox);
+    assert.strictEqual(cleared, true, 'heartbeat must be cleaned up');
+    assert.strictEqual(response.writableEnded, true, 'every connected response must terminate');
+    let answer = '';
+    const parser = createChatStreamParser({ onDelta: text => { answer += text; } });
+    const consume = () => { parser.push(Buffer.from(frames.join(''))); parser.finish(); };
+    if (scenario === 'verified') {
+      consume();
+      assert.ok(answer);
+    } else {
+      assert.throws(consume, error => error.provider === 'openclaw' && Boolean(error.reason));
+      assert.strictEqual(answer, '', 'unverified upstream text must never become a successful answer');
+    }
+  }
+  passed++;
+  console.log('  ok  executed HEARTH streams preserve attribution, terminal failures and receipt validation');
 }
-console.log(`\n${passed} passed`);
+
+executionControls().then(() => {
+  if (failed) {
+    console.error(`\n${failed} failed, ${passed} passed`);
+    process.exitCode = 1;
+  } else {
+    console.log(`\n${passed} passed`);
+  }
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
