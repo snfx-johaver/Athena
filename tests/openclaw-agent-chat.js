@@ -80,9 +80,19 @@ function fakePackages(scenario = {}) {
         : configuredDurations;
       if (Number.isFinite(duration)) scenario.clock = (scenario.clock || 0) + duration;
       if (method === 'tools.effective') {
+        if (scenario.missingSession && (!scenario.sessionPrepared || scenario.stillMissingSession)) {
+          throw new GatewayClientRequestError(`unknown session key "${params.sessionKey}"`, { code: 'INVALID_REQUEST' });
+        }
         if (scenario.preflightError) throw scenario.preflightError;
         return scenario.effectiveTools || {
           agentId: params.agentId, groups: [{ tools: [{ id: 'network__readiness' }] }],
+        };
+      }
+      if (method === 'sessions.create') {
+        if (scenario.sessionPreparationError) throw scenario.sessionPreparationError;
+        scenario.sessionPrepared = true;
+        return scenario.sessionPreparationReceipt || {
+          ok: true, key: params.key, sessionId: 'prepared-session', runStarted: false,
         };
       }
       if (method === 'chat.history' && this.calls.filter((call) => call.method === method).length === 1) {
@@ -338,6 +348,57 @@ async function httpTurnFixture(options = {}) {
     };
   }
 
+  await check('fresh sessions are prepared without a turn before exact-session preflight, with no permission or tool override', async () => {
+    const scenario = { missingSession: true };
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+      preflightTools: true, requiredToolPrefixes: ['network__'],
+    }));
+    assert.strictEqual(result.ok, true);
+    const calls = scenario.clients[0].calls;
+    assert.deepStrictEqual(calls.slice(0, 3).map(call => call.method),
+      ['tools.effective', 'sessions.create', 'tools.effective']);
+    assert.deepStrictEqual(calls[1].params, { key: scenario.agentParams.sessionKey, agentId: 'grid' });
+    assert.strictEqual(calls.filter(call => call.method === 'sessions.create').length, 1);
+    assert(calls.findIndex(call => call.method === 'agent') > 2);
+
+    for (const extra of [
+      { stillMissingSession: true },
+      { sessionPreparationError: new Error('preparation denied') },
+      { sessionPreparationReceipt: { ok: true, key: 'foreign-session', sessionId: 'id', runStarted: false } },
+      { sessionPreparationReceipt: { ok: true, key: calls[1].params.key, sessionId: 'id', runStarted: true } },
+      { sessionPreparationReceipt: { ok: true, key: calls[1].params.key, runStarted: false } },
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'network__readiness', deniedBySession: true }] }] } },
+      { effectiveTools: { agentId: 'foreign', groups: [] } },
+    ]) {
+      const failed = { missingSession: true, ...extra };
+      const outcome = await runOpenclawAgentTurn(optionsFor(failed, {
+        preflightTools: true, requiredToolPrefixes: ['network__'],
+      }));
+      assert.strictEqual(outcome.ok, false);
+      assert.match(outcome.code, /^capability_(unavailable|preflight_unavailable)$/);
+      assert.strictEqual(failed.clients[0].calls.filter(call => call.method === 'sessions.create').length, 1);
+      assert.strictEqual(failed.clients[0].calls.filter(call => call.method === 'agent').length, 0);
+    }
+    for (const rejection of [
+      ['INVALID_REQUEST', 'unknown session key "foreign-session"'],
+      ['FORBIDDEN', `unknown session key "${calls[1].params.key}"`],
+      ['INVALID_REQUEST', 'session is unavailable'],
+    ]) {
+      const failed = {};
+      const packages = fakePackages(failed);
+      failed.preflightError = new packages.GatewayClientRequestError(rejection[1], { code: rejection[0] });
+      const outcome = await runOpenclawAgentTurn(optionsFor(failed, {
+        clientPackages: packages, preflightTools: true, requiredToolPrefixes: ['network__'],
+      }));
+      assert.strictEqual(outcome.code, 'capability_preflight_unavailable');
+      assert.strictEqual(failed.clients[0].calls.filter(call => call.method === 'sessions.create').length, 0);
+    }
+    const existing = {};
+    await runOpenclawAgentTurn(optionsFor(existing, { preflightTools: true }));
+    assert.strictEqual(existing.clients[0].calls.filter(call => call.method === 'sessions.create').length, 0,
+      'existing sessions and their policy are never recreated or patched');
+  });
+
   await check('session-filtered capability preflight rejects absent, denied, malformed and unreadable capabilities before dispatch', async () => {
     for (const scenario of [
       { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'homeassistant__get_state' }] }] } },
@@ -374,6 +435,41 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((await runOpenclawAgentTurn(optionsFor(absentExact, {
       preflightTools: true, allowedTools: ['web_search'],
     }))).code, 'capability_unavailable', 'operation exact tool IDs must be eligible too');
+  });
+
+  await check('pending owning MCP inventory is distinct from missing or denied tools and never authorizes dispatch', async () => {
+    for (const noticeId of ['mcp-not-yet-connected', 'mcp-not-yet-listed', 'mcp-stale-catalog']) {
+      const scenario = { effectiveTools: {
+        agentId: 'grid', groups: [{ tools: [{ id: 'web_search' }] }],
+        notices: [{ id: noticeId, servers: ['network_read'] }],
+      } };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        preflightTools: true, requiredToolPrefixes: ['network_read__'],
+      }));
+      assert.strictEqual(result.code, 'capability_inventory_not_ready');
+      assert.strictEqual(result.stage, 'preflight');
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 0);
+    }
+    for (const extra of [
+      { notices: [{ id: 'mcp-not-yet-connected', servers: ['protect_read'] }] },
+      { notices: [{ id: 'unrecognized', servers: ['network_read'] }] },
+      { notices: [{ id: 'mcp-not-yet-connected', servers: ['network_read'] }],
+        groups: [{ tools: [{ id: 'network_read__read_health', deniedBySession: true }] }] },
+    ]) {
+      const scenario = { effectiveTools: { agentId: 'grid', groups: [], ...extra } };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        preflightTools: true, requiredToolPrefixes: ['network_read__'],
+      }));
+      assert.strictEqual(result.code, 'capability_unavailable');
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 0);
+    }
+    const eligible = { effectiveTools: {
+      agentId: 'grid', groups: [{ tools: [{ id: 'network_read__read_health' }] }],
+      notices: [{ id: 'mcp-not-yet-connected', servers: ['protect_read'] }],
+    } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(eligible, {
+      preflightTools: true, requiredToolPrefixes: ['network_read__'],
+    }))).ok, true, 'unrelated pending MCP inventory does not block verified owning tools');
   });
 
   await check('tool denial and unresolved failures cannot become a success-shaped completed result', async () => {

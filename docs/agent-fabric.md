@@ -48,9 +48,24 @@ for the exact agent and session. Contract allowlists are constraints, not proof
 that a plugin is loaded or a tool is eligible. Missing owning namespaces or
 operation tools terminate with `capability_unavailable`; an unreadable or
 malformed projection terminates with `capability_preflight_unavailable`, before
-model dispatch. GRID and SENTINEL integration reads cannot substitute another
+model dispatch. The gateway requires an existing session entry for this read.
+Only its typed `INVALID_REQUEST` for the exact unknown session key permits one
+metadata-only `sessions.create` using that key and agent, without a message,
+permission mode or tool overrides. Its receipt must confirm the same session
+and `runStarted: false`; then the exact-session effective-tool read is retried
+once. Existing sessions, access denials and other failures are never recreated
+or bypassed. GRID and SENTINEL integration reads cannot substitute another
 integration. Public ENVOY research requires native `web_search` eligibility and
 a successful audited search, not an Ollama verification claim.
+
+An owning MCP server's trusted `mcp-not-yet-connected`, `mcp-not-yet-listed` or
+`mcp-stale-catalog` notice with no projected owning tools yields
+`capability_inventory_not_ready`, not an assertion that its grants are absent.
+The installed gateway currently reads only already-discovered session MCP
+catalogues; listing tools through its separate CLI does not initialize that
+session inventory. This boundary requires gateway-owned discovery without
+starting a model turn. SNFX neither substitutes CLI names for effective tools
+nor starts an unchecked turn to populate the cache.
 
 Tool stages and synthesis stages each have a 30-second deadline measured from
 actual progress events, independently of model admission time and within the
