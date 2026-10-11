@@ -73,11 +73,11 @@ const scenarios = [
   ['HIST-012', 'history', 'agent', 'mcp-control', 'No, I asked to turn them off, not on.'],
 ];
 
-function extractFunction(name) {
+function extractFunction(name, dependencies = {}) {
   const pattern = new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`);
   const match = app.match(pattern);
   assert.ok(match, `${name} should remain extractable`);
-  const context = {};
+  const context = { ...dependencies };
   vm.runInNewContext(`${match[0]}\nthis.extracted = ${name};`, context);
   return context.extracted;
 }
@@ -86,7 +86,14 @@ const isExplicitBrowserTask = extractFunction('isExplicitBrowserTask');
 const isBrowserFollowUp = extractFunction('isBrowserFollowUp');
 const shouldUseWebSearch = extractFunction('shouldUseWebSearch');
 const isExplicitHomeAssistantControlRequest = extractFunction('isExplicitHomeAssistantControlRequest');
-const isAgentInformationRequest = extractFunction('isAgentInformationRequest');
+const explicitAgentTaskId = extractFunction('explicitAgentTaskId');
+const isExplicitAgentDelegation = extractFunction('isExplicitAgentDelegation', { explicitAgentTaskId });
+const isAgentInformationRequest = extractFunction('isAgentInformationRequest', { isExplicitAgentDelegation });
+
+for (const owner of ['GRID', 'HEARTH', 'ENVOY', 'KEEPER', 'FORGE']) {
+  assert.strictEqual(isAgentInformationRequest(`Ask ${owner} to report live tool evidence.`), false);
+  assert.strictEqual(isAgentInformationRequest(`Show me the ${owner} status.`), true);
+}
 
 const widgetContext = {};
 vm.runInNewContext(
