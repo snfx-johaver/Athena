@@ -2604,7 +2604,7 @@
   }
   window.loadFrostCommand = loadFrostCommand;
 
-  window.openFrostAgentBoard = async function (key, boardSlug) {
+  window.openFrostAgentBoard = async function (key, boardSlug, view = 'executive') {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     const current = frostState;
     await loadFrostCommand(false);
@@ -2617,7 +2617,7 @@
       ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostTabOf(board) === key)
       : null;
     if (boardSlug && !selectedBoard) return { ok: false, error: 'This agent action board is unavailable.' };
-    frostSetTab(key, selectedBoard ? selectedBoard.slug : null);
+    frostSetTab(key, selectedBoard ? selectedBoard.slug : null, view);
     const member = Array.from(host.querySelectorAll('[data-fcc-role-member]'))
       .find(element => element.dataset.fccRoleMember === key);
     const target = member || host.querySelector('.fcc-panel');

@@ -89,7 +89,7 @@
 
   function initialState() {
     return {
-      loaded: false, topology: null, status: null, tab: null, busy: false,
+      loaded: false, topology: null, status: null, tab: null, busy: false, deepLinkApplied: false,
       readings: {},
       routing: { scope: 'system', mode: '3d', motion: true, angle: -20, tilt: 35, zoom: 1, fit: false, selected: null },
     };
@@ -1428,6 +1428,20 @@
     paintAll();
 
     if (state !== current) return;
+    if (!state.deepLinkApplied) {
+      state.deepLinkApplied = true;
+      const component = new URLSearchParams(window.location.search).get('architectureComponent');
+      if (component) {
+        const result = await window.openArchitectureComponent(component);
+        if (state !== current) return;
+        if (!result.ok) {
+          list.forEach(host => {
+            const message = host.querySelector('.arch-meta-text');
+            if (message) message.textContent = result.error;
+          });
+        }
+      }
+    }
     // Operational endpoints refresh each minute; the Architecture sweep retains its server TTL.
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(async () => {

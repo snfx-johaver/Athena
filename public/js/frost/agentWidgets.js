@@ -300,11 +300,42 @@ export function sectionDestination(template, doc = document) {
 
 export async function openAgentDestination(template, component, {
   doc = document, win = window, leave = () => {}, boardSlug = null,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const destination = sectionDestination(template, doc);
-  if (!destination) return { ok: false, error: 'Section is not available.' };
+  if (!destination) {
+    if (doc.body?.dataset.frostStandalone !== 'true'
+      || !['command', 'architecture'].includes(template)) {
+      return { ok: false, error: 'Section is not available.' };
+    }
+    try {
+      const response = await fetchImpl('/api/content', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`Section lookup returned HTTP ${response.status}`);
+      const content = await response.json();
+      const matches = Array.isArray(content.sections) ? content.sections.filter(section =>
+        section?.template === template && section.visible !== false
+        && typeof section.id === 'string' && section.id) : [];
+      if (matches.length !== 1) {
+        return { ok: false, error: 'Section is unavailable or ambiguous.' };
+      }
+      const params = new URLSearchParams();
+      if (template === 'command' && component) {
+        params.set('frostTab', component);
+        if (boardSlug) {
+          params.set('frostBoard', boardSlug);
+          params.set('frostView', 'actions');
+        }
+      }
+      if (template === 'architecture' && component) params.set('architectureComponent', component);
+      const query = params.size ? `?${params}` : '';
+      win.location.assign(`/${query}#${encodeURIComponent(matches[0].id)}`);
+      return { ok: true, navigating: true };
+    } catch (error) {
+      return { ok: false, error: `Could not open section: ${error.message}` };
+    }
+  }
   if (template === 'command' && component && typeof win.openFrostAgentBoard === 'function') {
-    const result = await win.openFrostAgentBoard(component, boardSlug);
+    const result = await win.openFrostAgentBoard(component, boardSlug, boardSlug ? 'actions' : 'executive');
     if (!result.ok) return result;
     leave();
     return result;

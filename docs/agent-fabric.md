@@ -41,6 +41,13 @@ collapse them without changing the saved width or column. Expanded visual
 cards are bounded to 75% of their previous two-column size. Their contents
 remain scrollable when space is tight, and unavailable states retain Refresh.
 
+Agent-widget links use the existing website section and canonical agent or
+component selection. On standalone `/frost`, where those sections are absent,
+the link resolves the visible stored section ID through `/api/content` before
+navigating. Action links retain the exact board and open its Actions view;
+Grid links retain the component selection. Missing, duplicate or inaccessible
+sections show an error instead of guessing a hash or claiming navigation worked.
+
 ## Runtime registry and capability policy
 
 Durable OpenClaw dispatch first reads the gateway's `tools.effective` projection

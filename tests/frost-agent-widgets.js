@@ -40,7 +40,7 @@ const intervals = new Map();
 let intervalId = 0;
 const context = vm.createContext({
   document, navigator: { onLine: true }, window: { matchMedia: () => ({ matches: false }) },
-  Date, Number, Set, Map, Promise, AbortController, setTimeout, clearTimeout,
+  Date, Number, Set, Map, Promise, AbortController, URLSearchParams, setTimeout, clearTimeout,
   setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
   clearInterval(id) { intervals.delete(id); },
 });
@@ -269,6 +269,61 @@ const snapshot = {
     assert.match(admin, /custom-block-header h3'\)\.textContent/);
     assert.match(admin, /pageTemplateName\(template\)/);
     assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
+  });
+  await check('standalone widget links resolve stored section IDs and retain exact action/component destinations', async () => {
+    let assigned, left = 0;
+    const doc = { body: { dataset: { frostStandalone: 'true' } }, querySelector: () => null };
+    const sections = [
+      { id: 'page-board-123', template: 'command', visible: true },
+      { id: 'page-stack-456', template: 'architecture', visible: true },
+    ];
+    const options = { doc, win: { location: { assign(value) { assigned = value; } } },
+      leave() { left++; },
+      async fetchImpl(url, init) {
+        assert.equal(url, '/api/content');
+        assert.equal(init.credentials, 'same-origin');
+        assert.equal(init.cache, 'no-store');
+        return { ok: true, json: async () => ({ sections }) };
+      } };
+    assert.equal((await openAgentDestination('command', 'keeper', options)).ok, true);
+    assert.equal(assigned, '/?frostTab=keeper#page-board-123');
+    await openAgentDestination('command', 'keeper', { ...options, boardSlug: 'openclaw-keeper-memory' });
+    assert.equal(assigned, '/?frostTab=keeper&frostBoard=openclaw-keeper-memory&frostView=actions#page-board-123');
+    await openAgentDestination('architecture', 'unraid', options);
+    assert.equal(assigned, '/?architectureComponent=unraid#page-stack-456');
+    assert.equal(left, 0, 'cross-document navigation must not also trigger standalone close navigation');
+    for (const response of [
+      { ok: false, status: 401 },
+      { ok: true, json: async () => ({ sections: [] }) },
+      { ok: true, json: async () => ({ sections: [{ ...sections[0], visible: false }] }) },
+      { ok: true, json: async () => ({ sections: [sections[0], sections[0]] }) },
+      { ok: true, json: async () => ({ sections: null }) },
+    ]) {
+      assigned = null;
+      const result = await openAgentDestination('command', 'keeper', { ...options, fetchImpl: async () => response });
+      assert.equal(result.ok, false);
+      assert.ok(result.error);
+      assert.equal(assigned, null);
+    }
+  });
+  await check('cross-page Grid focus applies once and exposes a failed component instead of claiming success', async () => {
+    const source = read('public/apps/architecture/architecture.js');
+    const block = source.slice(source.indexOf('    if (!state.deepLinkApplied) {'),
+      source.indexOf('    // Operational endpoints refresh'));
+    const state = { deepLinkApplied: false };
+    let calls = 0, message = {};
+    const sandbox = { state, current: state, URLSearchParams,
+      list: [{ querySelector: () => message }],
+      window: { location: { search: '?architectureComponent=unraid' },
+        async openArchitectureComponent(id) { calls++; assert.equal(id, 'unraid'); return { ok: true }; } } };
+    const run = vm.runInNewContext('(async function() {' + block + '})', sandbox);
+    await run();
+    await run();
+    assert.equal(calls, 1);
+    state.deepLinkApplied = false;
+    sandbox.window.openArchitectureComponent = async () => ({ ok: false, error: 'Component unavailable' });
+    await run();
+    assert.equal(message.textContent, 'Component unavailable');
   });
   await check('Grid reuses infrastructure adapters without taking ownership of home controls', () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
