@@ -546,7 +546,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/);
-  const agentBridge = app.match(/window\._frostTryAgentTask = function\(text\) \{[\s\S]*?\n      \};/);
+  const agentBridge = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
   assert.ok(bridge, 'shared browser dispatcher must be exported from the app scope');
   assert.ok(information, 'agent information classifier must be shared');
   assert.ok(agentBridge, 'shared agent task dispatcher must be exported from the app scope');
@@ -606,7 +606,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   assert.deepStrictEqual(agentCalls, ['Give me the latest agent status']);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
-  assert.match(frost, /tryAgentTask: \(text\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text\) : null/);
+  assert.match(frost, /tryAgentTask: \(text, options\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text, options\) : null/);
 });
 
 check('agent tasks retain canonical specialist ownership and named completion receipts', () => {
