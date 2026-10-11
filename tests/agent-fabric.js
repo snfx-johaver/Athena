@@ -1216,7 +1216,7 @@ function memoryRepository() {
           assert.strictEqual(task.repository_context.execution.operation, 'infrastructure.inspect');
           assert.deepStrictEqual(
             task.repository_context.execution.grounding.allowedToolPrefixes,
-            ['network__'],
+            ['network__', 'network_read__'],
           );
           return {
             ok: true,

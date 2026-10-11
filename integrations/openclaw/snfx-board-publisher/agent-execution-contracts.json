@@ -147,7 +147,7 @@
       },
       "tools": {
         "scout": ["m365.permissions", "github.exposure", "automation.inventory"],
-        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "web_search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "network_read__read_health", "network_read__read_system_health", "protect_read__read_health", "protect_read__read_system_health", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["execution-contract"],
@@ -242,7 +242,7 @@
         "service.change": { "capability": "infrastructure.write", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["postgres__*", "media__*", "network__*", "protect__*", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["postgres__*", "media__*", "network_read__read_health", "network_read__read_system_health", "protect_read__read_health", "protect_read__read_system_health", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
       "handoffs": [

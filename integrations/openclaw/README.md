@@ -57,6 +57,71 @@ missing, writable, overlapping, or misowned. Restart OpenClaw and rerun the
 safe collector after the patch; do not apply this correction from SNFX without
 coordinator authorization.
 
+## Additive Network and Protect health facades
+
+Dynamic Network/Protect MCP servers advertise mutation-capable `execute` and
+`batch` surfaces. Do not grant those surfaces just to obtain health data.
+`readonly-health-facade.mjs` exposes only `read_health` and
+`read_system_health`, with empty, closed input schemas. Before each fixed read,
+it checks the upstream operation's current index entry: exact unique name,
+`readOnlyHint: true`, non-destructive, and an empty object input schema.
+Missing/changed schemas and unrecognized health statuses fail explicitly.
+Results include only bounded subsystem status, uptime, counts and CPU/memory/
+storage aggregates; measured unavailable Network counts remain null, never
+fabricated zero. Site names, hostnames, addresses, device IDs and raw output
+are omitted. Reads are bounded and never retried.
+
+The independently inspected upstream operations are
+`unifi_get_network_health`, `unifi_get_system_info`, `protect_get_health`
+and `protect_get_system_info`. Discovery alone is not operational health
+evidence. Successful task completion still requires the actual owning tool's
+successful audit receipt.
+
+The migration is additive: original upstream servers and existing consumers
+are unchanged. It creates `network_read` and `protect_read` facade servers,
+preserves every existing deny/allow entry, and adds only the four exact facade
+tool names to GRID and SENTINEL. An unknown existing facade, unsupported auth/
+transport configuration, or missing explicit agent allowlist is refused.
+The original configured URLs remain private environment values and are never
+printed by the migration. No generic executor, batch, shell or mutation grant
+is added.
+
+Coordinator-only deployment from a trusted checkout, inside the OpenClaw
+runtime environment (use its existing SDK; no package installation is needed):
+
+```bash
+install -d -m 0755 /home/node/.openclaw/bin
+install -m 0755 integrations/openclaw/readonly-health-facade.mjs \
+  /home/node/.openclaw/bin/readonly-health-facade.mjs
+node integrations/openclaw/configure-readonly-health.js \
+  --config /home/node/.openclaw/openclaw.json \
+  --facade /home/node/.openclaw/bin/readonly-health-facade.mjs \
+  --sdk-root /app/package.json
+# Review the safe names-only summary, then repeat with --write.
+# --write creates a timestamped config backup before an atomic replacement.
+openclaw config validate
+openclaw mcp reload
+node integrations/openclaw/configure-readonly-health.js \
+  --config /home/node/.openclaw/openclaw.json \
+  --facade /home/node/.openclaw/bin/readonly-health-facade.mjs \
+  --sdk-root /app/package.json --verify-reads
+```
+
+`--verify-reads` independently connects to the installed executable over MCP
+stdio, verifies both closed read-only tool schemas, and executes all four
+fixed health reads. It prints only exact tool names and verified flags, not
+credentials or raw results. Finally check gateway `tools.effective` for the
+actual GRID and SENTINEL sessions and perform the task acceptance read: a
+direct executable readback does not override gateway deny/session policies.
+Restore the recorded config backup and reload MCP if validation/readback fails.
+
+The safe catalogue policy classifies the new facade namespaces as fixed proxy
+owners. The currently installed CLI `mcp probe --json` reports tool names only,
+discarding actual MCP annotations; the safe collector therefore remains
+honestly unverifiable for missing annotations. Do not manufacture
+`readOnly:true` from a name-only probe. The executable readback above verifies
+the actual wire schemas instead.
+
 ## Signal channel with Home Assistant coexistence
 
 Use `install-signal-channel.sh` only with an already-linked

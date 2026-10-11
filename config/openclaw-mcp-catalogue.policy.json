@@ -1,6 +1,14 @@
 {
   "schemaVersion": 1,
   "servers": {
+    "network_read": {
+      "displayName": "Network read-only health facade",
+      "routeClass": "proxy"
+    },
+    "protect_read": {
+      "displayName": "Protect read-only health facade",
+      "routeClass": "proxy"
+    },
     "homeassistant": {
       "displayName": "Home Assistant",
       "routeClass": "direct"
@@ -19,6 +27,16 @@
     }
   },
   "routing": [
+    {
+      "toolPrefix": "network_read__",
+      "allowedRouteClasses": ["proxy"],
+      "requireReadOnly": true
+    },
+    {
+      "toolPrefix": "protect_read__",
+      "allowedRouteClasses": ["proxy"],
+      "requireReadOnly": true
+    },
     {
       "toolPrefix": "homeassistant__",
       "allowedRouteClasses": [

@@ -1118,6 +1118,8 @@ snfx-online/
       configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
       install-copilot-runtime.sh    Host installer, validation, restart and receipts
       safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
+      readonly-health-facade.mjs Fixed Network/Protect aggregate reads with runtime schema checks
+      configure-readonly-health.js Additive exact health grants and executable MCP readback
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       contracts/
@@ -1483,6 +1485,7 @@ snfx-online/
     openclaw-mcp-catalogue.js Secret-planted safe projection, schema and routing drift checks
     openclaw-mcp-catalogue.mutations.js launch/config/endpoint leak must-fail controls
     openclaw-grid-tools.js   Exact read-only Network/Protect grants from the safe catalogue
+    openclaw-readonly-health.js Fixed health reads, schema drift, mutation denial and additive migration
     grid-operational-prompts.js Fifty-prompt Network/Protect routing and receipt-grounding streak
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure

@@ -56,7 +56,7 @@ check('SENTINEL integration audits require the owning namespace rather than unre
   const result = executionRequestForTask('sentinel', 'openclaw', 'Inspect UniFi Protect readiness');
   assert.ifError(result.error);
   assert.strictEqual(result.execution.operation, 'boundary.audit');
-  assert.deepStrictEqual(result.execution.grounding.allowedToolPrefixes, ['protect__']);
+  assert.deepStrictEqual(result.execution.grounding.allowedToolPrefixes, ['protect__', 'protect_read__']);
   const unrelated = executionRequestForTask('sentinel', 'openclaw', 'Review authorization boundaries');
   assert.strictEqual(unrelated.execution, null, 'general security questions are not forced into a specific integration');
 });
@@ -110,7 +110,7 @@ check('GRID Network and Protect tasks receive separate trusted read grounding', 
     null,
   ).execution;
   assert.strictEqual(network.operation, 'infrastructure.inspect');
-  assert.deepStrictEqual(network.grounding.allowedToolPrefixes, ['network__']);
+  assert.deepStrictEqual(network.grounding.allowedToolPrefixes, ['network__', 'network_read__']);
 
   const protect = executionRequestForTask(
     'grid',
@@ -119,7 +119,7 @@ check('GRID Network and Protect tasks receive separate trusted read grounding', 
     null,
   ).execution;
   assert.strictEqual(protect.operation, 'infrastructure.inspect');
-  assert.deepStrictEqual(protect.grounding.allowedToolPrefixes, ['protect__']);
+  assert.deepStrictEqual(protect.grounding.allowedToolPrefixes, ['protect__', 'protect_read__']);
 
   const preview = executionRequestForTask(
     'grid',
@@ -189,7 +189,7 @@ check('GRID execution prompt names the owning namespace and forbids invented mut
     objective: 'Explain the Protect approval boundary before a configuration change.',
     repository_context: { execution },
   });
-  assert.match(prompt, /Allowed owning tool prefixes: \["protect__"\]/);
+  assert.match(prompt, /Allowed owning tool prefixes: \["protect__","protect_read__"\]/);
   assert.match(prompt, /PostgreSQL, media, shell/);
   assert.match(prompt, /grants no mutation tool authority/);
   assert.match(prompt, /Never invent shell commands, approval tokens/);
