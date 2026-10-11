@@ -227,6 +227,45 @@ check('execution prompt includes mandate, boundary, operation, and receipt schem
   assert.match(prompt, /SNFX_EXECUTION_RECEIPT/);
 });
 
+check('handoff prompt uses server-derived bounded grants without creating dispatch authority', () => {
+  const execution = normaliseExecutionRequest('frost', 'openclaw', {
+    operation: 'task.route',
+    approvalMode: 'prepare',
+    handoffGrants: [{ id: 'unvalidated-client-grant' }],
+  }).execution;
+  assert.strictEqual(execution.handoffGrants, undefined);
+  const task = {
+    agent_id: 'frost',
+    runtime_id: 'openclaw',
+    objective: 'Route the bounded household readiness request',
+    repository_context: { execution },
+  };
+  const empty = executionPrompt(task);
+  assert.match(empty, /Server-authorized bounded handoff grants: \[\]/);
+  assert.match(empty, /With no applicable stored grant, return handoffs:\[\]/);
+  assert.doesNotMatch(empty, /unvalidated-client-grant/);
+  execution.handoffGrants = [{
+    id: 'server-household-readiness',
+    agentId: 'hearth',
+    runtimeId: 'openclaw',
+    operation: 'home.inspect',
+    approvalMode: 'observe',
+    objective: 'Inspect household readiness',
+    contextRefs: [],
+    constraints: [],
+  }];
+  const prompt = executionPrompt(task);
+  assert.ok(prompt.includes(`Server-authorized bounded handoff grants: ${JSON.stringify(execution.handoffGrants)}`));
+  assert.ok(prompt.includes('handoffs:[{"grantId":"exact id"}]'));
+  assert.match(prompt, /no other fields or overrides/);
+  assert.match(prompt, /Catalogue handoff declarations do not create authority/);
+  assert.match(prompt, /Do not dispatch another agent yourself/);
+  assert.match(prompt, /not specialist completion or business delivery/);
+  assert.match(prompt, /never arbitrary client authority/);
+  assert.match(prompt, /same runtime and trust domain, read\/preview only/);
+  assert.match(prompt, /at most three children and one level deep/);
+});
+
 check('GRID execution prompt names the owning namespace and forbids invented mutation contracts', () => {
   const execution = executionRequestForTask(
     'grid',
