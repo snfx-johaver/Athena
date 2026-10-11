@@ -96,6 +96,15 @@ overlays and deny lists retain their normalized meaning, including
 
 The patch receipt and a fresh effective projection must confirm the exact
 cap before model admission. Dispatch is bound to the capped session ID.
+When the gateway supplies `toolRestrictionOwner`, the caller requires a
+closed `{deviceId, sessionId}` receipt matching its existing paired device
+identity and the exact snapshot incarnation before any cap CAS. A successful
+patch must retain that receipt; malformed, foreign, changed or disappearing
+ownership fails closed before further discovery or model admission. The caller
+never supplies an ownership stamp, recreates an old session to acquire one, or
+normalizes IDs into a match. Absent optional receipts preserve the gateway's
+existing profile-owner authorization; absence is not evidence of device
+ownership.
 Conflicts, missing/invisible snapshots, malformed readbacks or effective tools
 outside the cap stop without a retry or broader-policy restoration. Caps are
 persisted monotonically for that session incarnation; a different operation
@@ -107,9 +116,11 @@ These paths require a gateway build with the validated discovery-only API and
 monotonic exact-cap schema. An older or unsupported gateway fails closed;
 deploy the caller only together with the verified owning-gateway support.
 Policy admission also retains the gateway's method-scope requirements.
-The deployed patch owner requires `operator.admin` for tool-overlay changes;
-SNFX does not acquire that authority to bypass rejection. A missing scope is
-reported explicitly with a closed preflight step such as `policy_patch`,
+The original patch owner requires `operator.admin` for tool-overlay changes;
+the coordinated gateway update admits only owner-scoped narrowing under
+existing write authority. SNFX does not acquire admin authority to bypass
+rejection. A missing scope is reported explicitly with a closed preflight
+step such as `policy_patch`,
 and an allowlisted missing scope when the typed RPC error supplies it, without
 forwarding raw gateway error text. Other policy failures distinguish
 snapshot, normalization, patch, receipt and effective-readback diagnostics.

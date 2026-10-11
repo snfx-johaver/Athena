@@ -114,6 +114,7 @@ function fakePackages(scenario = {}) {
         return scenario.describeReceipt || { session: {
           key: params.key, sessionId: 'prepared-session',
           toolOverrides: scenario.policyApplied ? scenario.appliedOverrides : scenario.priorOverrides,
+          ...(Object.hasOwn(scenario, 'snapshotOwner') ? { toolRestrictionOwner: scenario.snapshotOwner } : {}),
         } };
       }
       if (method === 'sessions.patch') {
@@ -121,7 +122,10 @@ function fakePackages(scenario = {}) {
         scenario.policyApplied = true;
         scenario.appliedOverrides = params.toolOverrides;
         return scenario.patchReceipt || {
-          ok: true, key: params.key, entry: { sessionId: 'prepared-session', toolOverrides: params.toolOverrides },
+          ok: true, key: params.key, entry: {
+            sessionId: 'prepared-session', toolOverrides: params.toolOverrides,
+            ...(Object.hasOwn(scenario, 'patchOwner') ? { toolRestrictionOwner: scenario.patchOwner } : {}),
+          },
         };
       }
       if (method === 'tools.initialize') {
@@ -628,6 +632,77 @@ async function httpTurnFixture(options = {}) {
     'post-CAS stale prefix inventory cannot become unchecked model admission');
     assert.strictEqual(stalePrefix.clients[0].calls.filter(call => call.method === 'tools.initialize').length, 1);
     assert.strictEqual(stalePrefix.clients[0].calls.some(call => call.method === 'agent'), false);
+  });
+
+  await check('optional device owner receipts bind cap admission to the attested device and session incarnation', async () => {
+    const deviceId = 'a'.repeat(64);
+    const owner = { deviceId, sessionId: 'prepared-session' };
+    const effectiveTools = { agentId: 'grid', groups: [{ tools: [{ id: 'network_read__read_health' }] }] };
+    const boundedOptions = {
+      deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId }) },
+      preflightTools: true, allowedTools: ['network_read__read_health'],
+    };
+    for (const receipts of [{}, { snapshotOwner: owner, patchOwner: owner }, { patchOwner: owner }]) {
+      const scenario = { effectiveTools, ...receipts };
+      assert.strictEqual((await runOpenclawAgentTurn(optionsFor(scenario, boundedOptions))).ok, true);
+      const calls = scenario.clients[0].calls;
+      const patch = calls.find(call => call.method === 'sessions.patch');
+      assert.strictEqual(Object.hasOwn(patch.params, 'toolRestrictionOwner'), false,
+        'ownership is server-generated, never supplied or fabricated by the caller');
+      assert.deepStrictEqual(scenario.clients[0].options.scopes, ['operator.read', 'operator.write']);
+      assert.strictEqual(calls.filter(call => call.method === 'agent').length, 1);
+    }
+    const invalidOwners = [
+      null, undefined, [], {}, deviceId,
+      { deviceId }, { sessionId: owner.sessionId },
+      { ...owner, deviceId: 'b'.repeat(64) },
+      { ...owner, deviceId: deviceId.toUpperCase() },
+      { ...owner, sessionId: 'reset-session' },
+      { ...owner, deviceId: ` ${deviceId}` },
+      { ...owner, extra: true },
+    ];
+    for (const snapshotOwner of invalidOwners) {
+      const scenario = { effectiveTools, snapshotOwner };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, boundedOptions));
+      assert.strictEqual(result.code, 'capability_policy_unavailable');
+      assert.strictEqual(result.preflightStep, 'policy_snapshot');
+      assert.strictEqual(scenario.clients[0].calls.some(call =>
+        ['sessions.patch', 'tools.initialize', 'agent', 'sessions.create'].includes(call.method)), false);
+      assert.doesNotMatch(JSON.stringify(result), new RegExp(deviceId));
+    }
+    for (const receipt of [{}, ...invalidOwners.map(patchOwner => ({ patchOwner }))]) {
+      const scenario = { effectiveTools, snapshotOwner: owner, ...receipt };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, boundedOptions));
+      assert.strictEqual(result.code, 'capability_policy_unavailable');
+      assert.strictEqual(result.preflightStep, 'policy_receipt');
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'sessions.patch').length, 1);
+      assert.strictEqual(scenario.clients[0].calls.some(call =>
+        ['tools.initialize', 'agent'].includes(call.method)), false);
+    }
+    const newlyForeign = { effectiveTools, patchOwner: { ...owner, deviceId: 'b'.repeat(64) } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(newlyForeign, boundedOptions))).preflightStep,
+      'policy_receipt', 'an absent snapshot receipt never excuses a foreign patch receipt');
+    assert.strictEqual(newlyForeign.clients[0].calls.some(call => call.method === 'agent'), false);
+    const pendingForeign = { snapshotOwner: { ...owner, sessionId: 'reset-session' },
+      effectiveTools: { agentId: 'grid', groups: [], notices: [
+        { id: 'mcp-not-yet-connected', servers: ['network_read'] },
+      ] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(pendingForeign, {
+      ...boundedOptions, allowedTools: undefined, requiredToolPrefixes: ['network_read__'],
+    }))).preflightStep, 'policy_snapshot');
+    assert.strictEqual(pendingForeign.clients[0].calls.some(call =>
+      ['tools.initialize', 'sessions.patch', 'agent'].includes(call.method)), false,
+    'prefix discovery cannot precede validation of present ownership');
+    const unchanged = { effectiveTools, snapshotOwner: owner,
+      priorOverrides: { allowedTools: ['network_read__read_health'] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(unchanged, boundedOptions))).ok, true);
+    assert.strictEqual(unchanged.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
+      'a valid existing owned cap needs no redundant patch');
+    const noIdentity = { effectiveTools, snapshotOwner: owner };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(noIdentity, {
+      ...boundedOptions, deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
+    }))).preflightStep, 'policy_snapshot', 'present ownership cannot be accepted without the paired identity');
+    assert.strictEqual(noIdentity.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
   });
 
   await check('discovery and CAS failures remain terminal without retries, policy widening or model execution', async () => {
