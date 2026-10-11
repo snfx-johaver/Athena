@@ -88,6 +88,7 @@ async function main() {
     for (const prompt of [
       'Alright, so what I would like you to do next is to check my WhatsApp messages and give me a summary of all the things that I need to respond to.',
       "So what's the latest WhatsApp message I have?",
+      "What's the latest WhatsApp message I have? Read-only; do not send or change anything. State if your checked coverage is incomplete.",
     ]) {
       const requirement = connectorTelemetryToolRequirement(prompt);
       assert.strictEqual(requirement.capability, 'message-read', prompt);
@@ -101,6 +102,7 @@ async function main() {
   await check('read routing does not intercept instructions, negation, delegation or effects', () => {
     for (const prompt of [
       'Read my WhatsApp messages and send a reply',
+      'Read my WhatsApp messages; do not send anything. Then send a reply.',
       'Delete the latest WhatsApp message',
       'Do not check my WhatsApp messages',
       'Ask HEARTH to check my WhatsApp messages',
