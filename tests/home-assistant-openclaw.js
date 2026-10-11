@@ -965,6 +965,7 @@ async function executionControls() {
       clearInterval: () => { cleared = true; },
       getGatewayEnv: () => ({}),
       homeAssistantSystemPrompt: () => 'test',
+      responsePolicyMessage: require('../lib/aiResponsePolicy').responsePolicyMessage,
       homeAssistantContext: () => null,
       HOME_ASSISTANT_AGENT_ID,
       pkg: { version: 'test' },
@@ -977,6 +978,7 @@ async function executionControls() {
         assert.strictEqual(headers.get('X-SNFX-Runtime-Id'), 'openclaw');
         assert.strictEqual(headersSent, true);
         assert.strictEqual(options.agentId, 'hearth');
+        assert.match(options.messages[0].content, /^SNFX RESPONSE AND SOURCE POLICY:/);
         assert.ok(options.signal instanceof AbortSignal);
         if (scenario === 'throw') throw new Error('upstream failed');
         return {
