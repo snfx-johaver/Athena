@@ -2973,15 +2973,43 @@ body.cursor-hover .cursor-ring {
 }
 .frost-agent-task-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 10px;
 }
 .frost-agent-task-controls button {
   min-height: 44px;
-  padding: 8px 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-control);
+  color: var(--text);
   font: inherit;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.frost-agent-task-controls button:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--surface-hover);
+}
+.frost-agent-task-controls button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.frost-agent-task-controls button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.frost-agent-task-controls span {
+  flex: 1 1 120px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .frost-history-status {
   padding: 18px 10px;
