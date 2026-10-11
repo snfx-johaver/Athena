@@ -527,7 +527,7 @@ async function main() {
       assert.match(message, /Approved message target: Joris/);
       assert.match(
         message,
-        /Contract tools: \["searxng__search","ollama__\*","knowledge_search","knowledge_get_document"\]/
+        /Contract tools: \["web_search","ollama__\*","knowledge_search","knowledge_get_document"\]/
       );
       return {
         text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',

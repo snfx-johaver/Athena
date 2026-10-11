@@ -232,7 +232,7 @@ check('ENVOY public protocol research freezes public-only tools and forbids priv
   );
   assert.strictEqual(execution.operation, 'public.protocol_research');
   const normalized = normaliseExecutionRequest('envoy', 'openclaw', execution).execution;
-  assert.deepStrictEqual(normalized.allowedTools, ['searxng__search', 'public.web']);
+  assert.deepStrictEqual(normalized.allowedTools, ['web_search', 'public.web']);
   assert.deepStrictEqual(
     normalized.forbiddenTools,
     ['knowledge_search', 'knowledge_get_document', 'message.send'],

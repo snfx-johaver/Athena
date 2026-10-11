@@ -108,6 +108,25 @@ function parseJsonOutput(result, label) {
   }
 }
 
+function searchAllowlistUpdates(agents) {
+  if (!agents || typeof agents !== 'object' || Array.isArray(agents)) {
+    throw new Error('Agent entries did not return an object');
+  }
+  const updates = [];
+  for (const [id, agent] of Object.entries(agents)) {
+    const allow = agent && agent.tools && agent.tools.allow;
+    if (!Array.isArray(allow) || !allow.includes('searxng__search')) continue;
+    if (!/^[A-Za-z0-9_-]+$/.test(id) || allow.some((name) => typeof name !== 'string')) {
+      throw new Error('Search allowlist contains an invalid agent or tool name');
+    }
+    updates.push({
+      path: `agents.entries.${id}.tools.allow`,
+      value: [...new Set(allow.map((name) => name === 'searxng__search' ? 'web_search' : name))],
+    });
+  }
+  return updates;
+}
+
 function main(env = process.env, runImpl = run) {
   validateBaseUrl(env.SEARXNG_BASE_URL);
 
@@ -144,6 +163,27 @@ function main(env = process.env, runImpl = run) {
     throw new Error('Runtime inspection did not confirm the official SearXNG plugin');
   }
 
+  const agents = parseJsonOutput(
+    runImpl('openclaw', ['config', 'get', 'agents.entries', '--json'], { capture: true, env }),
+    'Agent entries'
+  );
+  const updates = searchAllowlistUpdates(agents);
+  if (updates.length) {
+    const args = ['config', 'set', '--batch-json', JSON.stringify(updates)];
+    runImpl('openclaw', [...args, '--dry-run'], { env });
+    runImpl('openclaw', args, { env });
+    runImpl('openclaw', ['config', 'validate', '--json'], { env });
+    const actual = parseJsonOutput(
+      runImpl('openclaw', ['config', 'get', 'agents.entries', '--json'], { capture: true, env }),
+      'Updated agent entries'
+    );
+    for (const update of updates) {
+      const id = update.path.split('.')[2];
+      if (JSON.stringify(actual[id]?.tools?.allow) !== JSON.stringify(update.value)) {
+        throw new Error(`Search allowlist update was not persisted for ${id}`);
+      }
+    }
+  }
   runImpl('openclaw', ['gateway', 'status', '--deep', '--require-rpc'], { env });
 
   const mcpServerId =
@@ -190,5 +230,6 @@ module.exports = {
   jsonContainsOfficialPlugin,
   main,
   parseVersion,
+  searchAllowlistUpdates,
   validateBaseUrl,
 };

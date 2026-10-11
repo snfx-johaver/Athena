@@ -147,7 +147,7 @@
       },
       "tools": {
         "scout": ["m365.permissions", "github.exposure", "automation.inventory"],
-        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "searxng__search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["homeassistant.read", "postgres.read", "media.read", "messaging.status", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["execution-contract"],
@@ -172,7 +172,7 @@
       },
       "tools": {
         "scout": ["github", "coding", "microsoft365.files", "searxng.search"],
-        "openclaw": ["github", "postgres.read", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["github", "postgres.read", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["pptx", "docx", "web-artifacts-builder", "execution-contract"],
@@ -224,7 +224,7 @@
         "download.inspect": { "capability": "investigation.run", "approval": "observe" }
       },
       "tools": {
-        "openclaw": ["media__*", "searxng__search", "ollama__ask_model", "ollama__list_models", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["media__*", "web_search", "ollama__ask_model", "ollama__list_models", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["summarize", "execution-contract"] },
       "handoffs": [
@@ -242,7 +242,7 @@
         "service.change": { "capability": "infrastructure.write", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["postgres__*", "media__*", "network__*", "protect__*", "ollama__*", "searxng__search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["postgres__*", "media__*", "network__*", "protect__*", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
       "handoffs": [
@@ -281,7 +281,7 @@
         "risk.analyze": { "capability": "investigation.run", "approval": "observe" },
         "decision.model": { "capability": "draft.create", "approval": "prepare" }
       },
-      "tools": { "openclaw": ["stock_quote", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
+      "tools": { "openclaw": ["stock_quote", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["stock-tracker", "summarize", "execution-contract"] },
       "handoffs": [
         { "to": "sentinel", "when": "a connector, credential, account permission, or financial data export is involved" },
@@ -297,7 +297,7 @@
         "trend.analyze": { "capability": "investigation.run", "approval": "observe" },
         "habit.plan": { "capability": "draft.create", "approval": "prepare" }
       },
-      "tools": { "openclaw": ["homeassistant.read", "searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
+      "tools": { "openclaw": ["homeassistant.read", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["summarize", "execution-contract"] },
       "handoffs": [
         { "to": "hearth", "when": "a safe household automation could support an approved habit" },
@@ -314,7 +314,7 @@
         "public.protocol_research": {
           "capability": "investigation.run",
           "approval": "observe",
-          "allowedTools": ["searxng__search", "public.web"],
+          "allowedTools": ["web_search", "public.web"],
           "forbiddenTools": ["knowledge_search", "knowledge_get_document", "message.send"],
           "resultSchema": "public-protocol-research-v1"
         },
@@ -324,7 +324,7 @@
       },
       "tools": {
         "scout": ["microsoft365.people", "workiq.outlook", "workiq.calendar", "workiq.teams", "public.web"],
-        "openclaw": ["searxng__search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["execution-contract"],
