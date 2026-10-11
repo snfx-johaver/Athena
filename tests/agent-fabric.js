@@ -265,6 +265,39 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('canonical Frost roots default to bounded routing without overriding explicit or child execution', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsApprovals: true },
+        async startTask() { return { ok: true, text: 'Unverified routing result' }; },
+      }]]),
+      logger: { error() {} },
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    for (const agentId of ['main', 'frost', 'fast']) {
+      const created = await service.createTask({ agentId, objective: 'Inspect readiness' }, 'owner');
+      assert.strictEqual(created.ok, true);
+      const stored = repository.tasks.get(created.task.id);
+      assert.strictEqual(stored.repository_context.execution.operation, 'task.route');
+      assert.strictEqual(stored.repository_context.execution.approvalMode, 'prepare');
+      assert.ok(stored.repository_context.execution.handoffGrants.length > 0);
+      await service.executeTask(stored.id);
+      assert.strictEqual(repository.tasks.get(stored.id).error_code, 'missing_execution_receipt');
+    }
+    const explicit = await service.createTask({
+      agentId: 'main', objective: 'Inspect readiness',
+      execution: { operation: 'task.route', approvalMode: 'prepare', constraints: ['Retain this scope'] },
+    }, 'owner');
+    assert.ok(repository.tasks.get(explicit.task.id).repository_context.execution.constraints.includes('Retain this scope'));
+    const child = await service.createTask({
+      agentId: 'main', objective: 'Inspect child readiness', parentTaskId: explicit.task.id,
+    }, 'owner');
+    assert.strictEqual(child.ok, true);
+    assert.strictEqual(repository.tasks.get(child.task.id).repository_context.execution, undefined);
+  });
+
   await check('explicit delegation cannot bypass the protected agent metadata guard', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({
@@ -294,13 +327,13 @@ function memoryRepository() {
       adapters: new Map([['openclaw', {
         capabilities: { supportsApprovals: true },
         async startTask() {
-          return { ok: true, text: 'Fallback text', receipt: { summary } };
+          return { ok: true, text: 'Fallback text', receipt: { summary, handoffs: [] } };
         },
       }]]),
     });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
     const created = await service.createTask({
-      objective: 'Inspect aggregate counts', runtimeId: 'openclaw', agentId: 'main',
+      objective: 'Inspect aggregate counts', runtimeId: 'openclaw', agentId: 'keeper',
     }, 'owner');
     assert.strictEqual(created.ok, true);
     await service.executeTask(created.task.id);
@@ -322,7 +355,7 @@ function memoryRepository() {
     assert.match(render(stored.result_summary), /<br><br>- Metadata only<br>- No row contents$/);
     summary = ('Bounded result\n').repeat(400);
     const longTask = await service.createTask({
-      objective: 'Inspect another aggregate', runtimeId: 'openclaw', agentId: 'main',
+      objective: 'Inspect another aggregate', runtimeId: 'openclaw', agentId: 'keeper',
     }, 'owner');
     assert.strictEqual(longTask.ok, true);
     await service.executeTask(longTask.task.id);
@@ -422,6 +455,7 @@ function memoryRepository() {
       title: 'Inspect deployment',
       objective: 'Inspect the deployment',
       runtimeId: 'openclaw',
+      agentId: 'curator',
     }, 'owner@example.com');
     assert.strictEqual(created.ok, true);
     await service.executeTask(created.task.id);
@@ -700,6 +734,7 @@ function memoryRepository() {
     const created = await service.createTask({
       objective: 'Finalize this result',
       runtimeId: 'openclaw',
+      agentId: 'curator',
     }, 'owner@example.com');
     const executing = service.executeTask(created.task.id);
     while (!artifactStarted) await new Promise((resolve) => setImmediate(resolve));
@@ -766,6 +801,7 @@ function memoryRepository() {
     const created = await service.createTask({
       objective: 'Return a result',
       runtimeId: 'openclaw',
+      agentId: 'curator',
     }, 'owner@example.com');
     await service.executeTask(created.task.id);
     const task = await repository.getTask(created.task.id);

@@ -38,6 +38,30 @@ Provider failures and malformed task fulfillment receipts remain failures.
 
 ## Widget controls and layout
 
+Canonical OpenClaw Frost roots (`main`, `frost`, `fast`) without an explicit
+execution use `task.route` in prepare mode. The server freezes same-runtime,
+same-trust-domain read/preview grants from canonical contracts. A validated
+receipt may select only `handoffs: [{grantId}]`: at most three different
+specialists, one child level, no arbitrary objective, runtime or tool grants.
+Closed status, message-preview, memory-hygiene and public-protocol operations
+produce no grants. Handoff children cannot perform external effects or write
+durable memory; those actions require a separate authorized approval path.
+
+A routing receipt is not specialist completion. The parent remains delegated
+until durable children settle; failed, blocked, queue or persistence outcomes
+fail the parent. Cancellation cascades and stays requested until confirmed.
+Authenticated task reads expose bounded child identity/status projections,
+not child objectives, context or internal grants. The task-flow widget animates
+only recorded running children and freezes stale snapshots.
+
+Atomic run claims prevent redelivery or restart from replaying execution.
+Startup recovers queued, never-claimed children and reconciles delegated
+parents; claimed interrupted runs remain unresolved rather than being replayed
+or marked successful. Terminal retained queue jobs may be replaced only for
+authoritatively queued tasks with no previous runs. The governed KEEPER
+completed-parent proposal path retains exact canonical input/provenance checks
+and does not acquire automatic grants.
+
 Every widget has move, minimize and remove controls. Removal saves the widget's
 rail, column, order and width to the account; Add restores that position.
 The catalogue shows inert layout previews in two columns (one on the narrowest

@@ -24,6 +24,15 @@ function check(name, fn) {
 
 console.log('Agent fabric wiring\n');
 
+check('startup starts dispatch before bounded handoff recovery and logs recovery failure', () => {
+  const server = read('server.js');
+  const start = server.indexOf('agentDispatcher.start();');
+  const recovery = server.indexOf('await agentFabricService.recoverHandoffs();', start);
+  assert.ok(start >= 0 && recovery > start);
+  assert.match(server.slice(start, recovery + 180),
+    /catch \(err\)[\s\S]*console\.error\('\[Agent Fabric\] Handoff recovery failed:'/);
+});
+
 check('schema block contains every durable entity and boot applies the block', () => {
   const schema = read('migrate/schema.sql');
   const server = read('server.js');

@@ -8635,6 +8635,11 @@ initData().then(async () => {
   // Initialize logger with PG pool
   await logger.init(dal.getPool());
   agentDispatcher.start();
+  try {
+    await agentFabricService.recoverHandoffs();
+  } catch (err) {
+    console.error('[Agent Fabric] Handoff recovery failed:', err.message);
+  }
 
   // --- SECURITY: Make a missing WebSocket origin allowlist loud instead of
   // silent. With ALLOWED_ORIGINS unset the fallback is http://localhost:PORT,
