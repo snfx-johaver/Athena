@@ -47,6 +47,7 @@ COPY apps/ ./apps/
 COPY config/ ./config/
 COPY docs/ ./docs/
 COPY integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json ./integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json
+COPY integrations/openclaw/publish-runtime-boards.js ./integrations/openclaw/publish-runtime-boards.js
 COPY lib/ ./lib/
 COPY social/ ./social/
 COPY migrate/ ./migrate/

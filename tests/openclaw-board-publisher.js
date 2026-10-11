@@ -210,6 +210,9 @@ async function main() {
   assert.equal(jsonExecutive.summary, 'Two services need attention');
 
   const { buildRuntimeBoards, messagingStatus, publishBoards } = require('../integrations/openclaw/publish-runtime-boards');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'),
+    /^COPY integrations\/openclaw\/publish-runtime-boards\.js \.\/integrations\/openclaw\/publish-runtime-boards\.js$/m,
+    'The actual production image must contain the scheduled board producer');
   assert.deepEqual(messagingStatus('- Connected: Yes\n- Pending Approvals: 0'), { connected: true, approvals: 0 });
   assert.deepEqual(messagingStatus('Connected: No\nPending Approvals: 3'), { connected: false, approvals: 3 });
   assert.deepEqual(messagingStatus('Status unavailable'), { connected: null, approvals: null });
