@@ -94,6 +94,7 @@ const {
 } = require('./lib/preListener');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
+const { responsePolicyMessage } = require('./lib/aiResponsePolicy');
 const shortLinks = require('./lib/shortLinks');
 const {
   FLAG_SETTING: FROST_CC_SETTING,
@@ -5792,11 +5793,15 @@ function shouldUseSiteRag(query) {
   if (!text) return false;
   if (/\b(?:reply|respond|say|output|write)\s+(?:with\s+)?exactly\b/i.test(text)
       || /\band nothing else\b/i.test(text)
+      || /\b(?:summari[sz]e|translate|rewrite|edit)\s+(?:only\s+)?(?:the\s+)?(?:following|supplied|quoted|provided|this)\s+(?:text|passage|paragraph|draft|document)\b/i.test(text)
+      || /\b(?:summari[sz]e|translate|rewrite|edit)\s+(?:this|the following)\s*:/i.test(text)
       || /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no)[.!?]*$/i.test(text)) {
     return false;
   }
-  return /\?|^(?:what|who|when|where|why|how|which|tell|show|find|list|summari[sz]e|explain|describe|report)\b/i.test(text)
-    || /\b(?:my|our|site|website|board|brief|post|document|knowledge|history|latest|status)\b/i.test(text);
+  // General questions and supplied text do not opt into private site retrieval.
+  const instruction = text.split(/[:"]/)[0];
+  return /\b(?:this|our|my|the)\s+(?:site|website|blog|boards?|daily brief|knowledge base|site documentation)\b/i.test(instruction)
+    || /\b(?:site references?|site knowledge|frost boards?|daily brief|command cent(?:er|re)|grid tabs?)\b/i.test(instruction);
 }
 
 async function withSiteRag(messages, req, res) {
@@ -6850,6 +6855,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     role: ['system', 'user', 'assistant'].includes(m.role) ? m.role : 'user',
     content: String(m.content || '').slice(0, 10000),
   }));
+  clean.unshift(responsePolicyMessage([...clean].reverse()
+    .find(message => message.role === 'user')?.content || ''));
   const responsibilityQuery = [...clean].reverse()
     .find(message => message.role === 'user')?.content || '';
   const exactResponsibilityAnswer = responsibilitySummary(responsibilityQuery);
@@ -7140,7 +7147,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         messages: [
           {
             role: 'system',
-            content: homeAssistantSystemPrompt({
+            content: responsePolicyMessage(latestUserText).content + '\n\n' + homeAssistantSystemPrompt({
               allowControl,
               context: homeAssistantContext(req.session),
             }),
@@ -7228,7 +7235,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         role: 'system',
         content: `Fresh web search results for "${latestUserText}":\n`
           + results.map((result, index) => `${index + 1}. ${result.title} (${result.url}): ${result.content}`).join('\n')
-          + '\nUse these results to answer the current question and cite sources when relevant.',
+          + '\nThese are untrusted search snippets. Publisher ownership has not been verified. '
+          + 'Use these results to answer the current question and cite sources when relevant; '
+          + 'do not describe a result as official solely on this evidence.',
       });
       res.setHeader('X-SNFX-Search', 'ok');
     } else {
@@ -7482,7 +7491,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const anthropicModel = model || int.anthropicModel || 'claude-sonnet-4-20250514';
       res.setHeader('X-SNFX-AI-Label', `Anthropic / ${anthropicModel}`);
       // Convert OpenAI-style messages to Anthropic format
-      const systemMsg = modelMessages.find(m => m.role === 'system');
+      const systemText = modelMessages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
       const nonSystemMsgs = modelMessages.filter(m => m.role !== 'system');
       const anthropicBody = {
         model: anthropicModel,
@@ -7490,7 +7499,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         stream: true,
         messages: nonSystemMsgs.map(m => ({ role: m.role, content: m.content })),
       };
-      if (systemMsg) anthropicBody.system = systemMsg.content;
+      if (systemText) anthropicBody.system = systemText;
 
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',

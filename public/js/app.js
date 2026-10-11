@@ -11408,19 +11408,28 @@
         }
       }
 
-      function appendRagCitations(messageEl, sources) {
+      function appendRagCitations(messageEl, sources, answerText) {
         if (!messageEl || !sources.length) return;
+        var factualText = String(answerText || '')
+          .replace(/```[\s\S]*?```|`[^`]*`/g, '');
+        var cited = sources.map(function(source, index) {
+          return { source: source, number: index + 1 };
+        }).filter(function(entry) {
+          return new RegExp('\\[' + entry.number + '\\](?!\\()').test(factualText);
+        });
+        if (!cited.length) return;
         var wrap = document.createElement('div');
         wrap.className = 'frost-msg-citations';
         var label = document.createElement('strong');
         label.textContent = 'Sources: ';
         wrap.appendChild(label);
-        sources.forEach(function(source, index) {
+        cited.forEach(function(entry, index) {
+          var source = entry.source;
           if (index) wrap.appendChild(document.createTextNode(' · '));
           var link = document.createElement('a');
           var url = String(source && source.url || '');
           link.href = /^\/(?!\/)/.test(url) ? url : '#';
-          link.textContent = '[' + (index + 1) + '] ' + String(source && source.title || 'Site source').slice(0, 200);
+          link.textContent = '[' + entry.number + '] ' + String(source && source.title || 'Site source').slice(0, 200);
           wrap.appendChild(link);
         });
         messageEl.appendChild(wrap);
@@ -12123,7 +12132,7 @@
                 streamParser.finish();
                 chatHistory.push({ role: 'assistant', content: assistantText, channel: 'direct' });
                 appendExecutionVisibility(msgDiv, executionVisibility);
-                appendRagCitations(msgDiv, ragSources);
+                appendRagCitations(msgDiv, ragSources, assistantText);
                 persistDurableMessage('assistant', assistantText, {
                   mode: 'direct',
                   provider: executionVisibility && executionVisibility.runtimeId || currentProvider,

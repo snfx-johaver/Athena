@@ -1205,6 +1205,7 @@ snfx-online/
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     chatModelSelection.js     Provider-owned model selection and stale local-model reconciliation
     aiProvider.js             Resolves the configured AI provider display name
+    aiResponsePolicy.js       Output constraints and vetted publisher authority
     globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
