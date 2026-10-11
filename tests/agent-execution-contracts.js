@@ -11,6 +11,7 @@ const {
   executionPrompt,
   gridResourceForObjective,
   normaliseExecutionRequest,
+  operationFor,
   parseExecutionResult,
   publicContract,
   validateExecutionGrounding,
@@ -619,7 +620,28 @@ check('completed sends require verified delivery evidence', () => {
 
 check('board actions are constrained by agent ownership and authorization', () => {
   assert.strictEqual(
-    boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
+    boardActionPermission('envoy', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
+    true,
+  );
+  assert.match(
+    boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
+    /not owned/,
+  );
+  assert.strictEqual(contracts.agents.atlas.operations['linkedin.draft'], undefined);
+  assert.ok(contracts.agents.atlas.handoffs.some(handoff => handoff.to === 'envoy'));
+  assert.ok(contracts.agents.envoy.skills.openclaw.includes('envoy-linkedin'));
+  assert.strictEqual(
+    boardActionPermission('envoy', 'openclaw', 'linkedin.scheduler.draft', 'prepare').ok,
+    false,
+  );
+  assert.strictEqual(operationFor('envoy', 'openclaw', 'linkedin.draft'), null);
+  assert.ok(operationFor('envoy', 'copilot', 'linkedin.draft'));
+  assert.strictEqual(
+    publicContract('envoy', ['openclaw']).operations.some(operation => operation.id === 'linkedin.draft'),
+    false,
+  );
+  assert.strictEqual(
+    publicContract('envoy', ['scout']).operations.some(operation => operation.id === 'linkedin.draft'),
     true,
   );
   assert.match(
@@ -638,6 +660,27 @@ check('board actions are constrained by agent ownership and authorization', () =
   );
 });
 
+check('personal mail/calendar declaration belongs to NEXUS without moving other Graph scopes', () => {
+  const mailCalendar = [
+    'outlook_mail_read', 'outlook_mail_write', 'outlook_calendar_read', 'outlook_calendar_write',
+  ];
+  for (const tool of mailCalendar) {
+    assert.ok(contracts.agents.nexus.tools.openclaw.includes(tool));
+    assert.strictEqual(contracts.agents.hearth.tools.openclaw.includes(tool), false);
+  }
+  for (const tool of ['onedrive_read', 'onedrive_update', 'microsoft_todo_read', 'microsoft_todo_write']) {
+    assert.strictEqual(contracts.agents.nexus.tools.openclaw.includes(tool), false);
+  }
+  assert.match(contracts.agents.nexus.decisionBoundary, /corporate M365 remains Scout-only/);
+  assert.match(contracts.agents.nexus.decisionBoundary, /Exact mail-send and calendar-write approvals remain mandatory/);
+  const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
+  assert.match(routes.get('nexus'), /same trust domain/);
+  assert.match(routes.get('nexus'), /only after verified Graph admission/);
+  assert.match(routes.get('atlas'), /Scout-only/);
+  assert.match(routes.get('atlas'), /no private runtime fallback or LinkedIn copywriting/);
+  assert.match(routes.get('envoy'), /public-source-only private previews, not scheduler drafts/);
+});
+
 check('public contracts omit tool internals while exposing decisions and handoffs', () => {
   const value = publicContract('keeper', ['scout', 'openclaw']);
   assert.strictEqual(value.mandate.includes('durable memory'), true);
@@ -652,6 +695,12 @@ check('every tracked OpenClaw skill has strict canonical governance metadata', (
     .metadata.capability_approvals['market.read'], 'observe');
   assert.strictEqual(validated.find((skill) => skill.name === 'homeassistant-authoritative')
     .metadata.capability_approvals['home.control'], 'execute');
+  const linkedin = validated.find((skill) => skill.name === 'envoy-linkedin');
+  assert.deepStrictEqual(linkedin.metadata.canonical_agents, ['envoy']);
+  assert.deepStrictEqual(linkedin.metadata.trust_domains, ['private']);
+  assert.deepStrictEqual(linkedin.metadata.allowed_capabilities, ['draft.create']);
+  assert.deepStrictEqual(linkedin.allowedTools, ['web_search', 'ollama__*']);
+  assert.match(linkedin.body, /replacement automation[\s\S]*must remain disabled/);
 });
 
 check('skill governance fails closed on missing, unknown, and contradictory metadata', () => {

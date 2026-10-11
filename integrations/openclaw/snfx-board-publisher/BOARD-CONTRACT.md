@@ -116,6 +116,40 @@ approval text and scroll position survive refresh, and logout clears the timer.
 Completed agent results appear separately from open actions. Role/configuration
 explanations do not become tasks, and missing measurements never imply healthy.
 
+## LinkedIn ownership and cutover
+
+ENVOY owns LinkedIn copy and public communication; ATLAS owns strategic thinking,
+insights and source-backed briefs. New direct SENTINEL draft requests use the
+private `envoy-linkedin-prompt-drafts` board and the strict ENVOY Scout consumer.
+This keeps work inputs in Scout and retains the existing atomic unscheduled
+SNFX draft/receipt path. The legacy ATLAS board, action IDs and frozen requests
+remain intact; the consumer accepts their original shape, but current contracts
+deny creation of new ATLAS LinkedIn actions.
+
+This is staged source, not a completed native-worker cutover. The canonical
+vault publisher/consumer still uses the compatibility ATLAS queue shape.
+Before deploying or activating the new direct route, verify its actual ENVOY
+worker and stable candidate/feedback mapping. Standalone adapter fixtures do
+not prove the native worker was installed. Never rekey existing live boards,
+discard frozen leases or duplicate queued candidates merely to change a label.
+
+OpenClaw ENVOY uses the `envoy-linkedin` skill for public-source-only previews.
+Its existing private session/activity-board bridge is a preview surface, not
+proof of a scheduler draft or successful publication. No OpenClaw LinkedIn
+scheduler action button is enabled: the strict OpenClaw consumer still rejects
+that unsupported operation. Do not copy the work queue, M365 data or credentials
+into private OpenClaw, or write through its read-only vault mount.
+
+The Wednesday 08:30 Europe/Amsterdam replacement must stay disabled until the
+live Scout scheduler confirms `ie8whq4cmqira6uf` is disabled and the replacement's
+skill, public tools, output and receipt handling are verified. Preserve Monday
+17:30 Tech Pulse as ATLAS strategy research, with briefs rather than finished
+posts. Canonical Scout policy projections and live skill/workflow instructions
+must be aligned during the coordinated cutover, not assumed updated by source
+changes or an `automations.json` disk edit. Dated scheduler writes and all public
+posting remain held; no global permission, publishing or Gateway changes are
+part of this ownership change.
+
 ## HUB Action & Team
 
 Only the private `hub` / `hub-one-on-one-prep` board accepts `metadata.hub_team`.
@@ -268,8 +302,9 @@ not as a HUB pass or justification to bypass worker controls.
 The browser Agent surface supports one deterministic cross-agent route: an
 explicit request addressed to SENTINEL for a local LinkedIn draft or final
 preview. SNFX converts that prompt into a stable, idempotent
-`atlas` / `scout` / `linkedin.scheduler.draft` / `prepare` action on
-`atlas-linkedin-prompt-drafts`. The exact bounded brief and any declared test
+`envoy` / `scout` / `linkedin.scheduler.draft` / `prepare` action on
+`envoy-linkedin-prompt-drafts`. Existing frozen ATLAS actions and their legacy
+board remain unchanged; new ATLAS preparation is denied. The exact bounded brief and any declared test
 markers travel only to the dedicated Scout draft adapter. They are never
 executed as an arbitrary prompt or tool request.
 
@@ -280,3 +315,8 @@ creates only the reversible local draft and reports the external action as
 `unavailable` because no authorized LinkedIn publish or schedule action exists.
 It never fabricates an approval claim. SENTINEL gains no LinkedIn publication
 authority.
+
+The source operation is explicitly Scout-only, including operation lookup,
+board admission and public contract projection. OpenClaw ENVOY has no scheduler
+draft consumer; its governed public-only skill produces a private preview,
+not a scheduler receipt.

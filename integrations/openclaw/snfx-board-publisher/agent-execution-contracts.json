@@ -65,14 +65,17 @@
       "tools": { "openclaw": ["knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["execution-contract", "weather"] },
       "handoffs": [
+        { "to": "nexus", "when": "email, calendar or schedule management in the same trust domain: personal OpenClaw only after verified Graph admission, corporate Scout only; never move work credentials or context" },
+        { "to": "atlas", "when": "strategic thinking or source-backed insights; Scout-only, no private runtime fallback or LinkedIn copywriting" },
+        { "to": "envoy", "when": "LinkedIn or public communication drafting; OpenClaw uses public-source-only private previews, not scheduler drafts; work context stays Scout-side" },
         { "to": "hearth", "when": "a Signal conversation requires private household state, family coordination, Home Assistant, or private messaging action" },
         { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
         { "to": "keeper", "when": "a result should become durable governed memory" }
       ]
     },
     "nexus": {
-      "mandate": "Own the professional decision surface, priorities, commitments, meeting preparation, and bounded follow-up.",
-      "decisionBoundary": "Coordinates work but does not take over people leadership, strategy, engineering, security, or memory governance.",
+      "mandate": "Own private and professional email, calendar, schedule, priorities, commitments, meeting preparation, and bounded follow-up.",
+      "decisionBoundary": "Personal Graph remains personal-account-scoped in OpenClaw; corporate M365 remains Scout-only. Never merge accounts, credentials or private/work memory. Exact mail-send and calendar-write approvals remain mandatory. Does not take over people leadership, strategic thinking, public drafting, engineering, security or memory governance.",
       "runtimes": ["scout", "openclaw"],
       "operations": {
         "brief.prepare": { "capability": "draft.create", "approval": "observe" },
@@ -82,7 +85,7 @@
       },
       "tools": {
         "scout": ["workiq.outlook", "workiq.calendar", "workiq.teams", "microsoft.todo"],
-        "openclaw": ["knowledge_search", "knowledge_get_document"]
+        "openclaw": ["outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["my-expense", "qualification-call-handoff", "execution-contract"],
@@ -90,7 +93,8 @@
       },
       "handoffs": [
         { "to": "hub", "when": "people leadership, team performance, or engagement closeout" },
-        { "to": "atlas", "when": "strategy, executive positioning, or public voice" },
+        { "to": "atlas", "when": "strategic thinking, insights collection, executive positioning, or technology direction" },
+        { "to": "envoy", "when": "LinkedIn drafting, public voice, or communication preparation" },
         { "to": "forge", "when": "an artifact, code change, or implementation is required" },
         { "to": "sentinel", "when": "outbound, permission, security, or cross-boundary risk" }
       ]
@@ -118,12 +122,11 @@
       ]
     },
     "atlas": {
-      "mandate": "Produce evidence-backed strategic choices, executive narratives, and draft public thought leadership.",
-      "decisionBoundary": "May research and draft. It never publishes, impersonates, or converts a trend into a fact without evidence.",
+      "mandate": "Collect insights and produce evidence-backed strategic choices, executive positioning, and technology direction.",
+      "decisionBoundary": "Strategy and insights only. LinkedIn copy and public communication drafting belong to ENVOY. Never convert a trend into a fact without evidence.",
       "runtimes": ["scout"],
       "operations": {
         "strategy.analyze": { "capability": "investigation.run", "approval": "observe" },
-        "linkedin.draft": { "capability": "linkedin.scheduler.draft", "approval": "prepare" },
         "roadmap.prepare": { "capability": "draft.create", "approval": "prepare" }
       },
       "tools": {
@@ -131,6 +134,7 @@
       },
       "skills": { "scout": ["execution-contract"] },
       "handoffs": [
+        { "to": "envoy", "when": "a strategic insight needs LinkedIn copy or public communication; hand over a source-backed brief, not a finished post" },
         { "to": "forge", "when": "a strategic idea needs a prototype, deck, demo, or code" },
         { "to": "sentinel", "when": "public claims, permissions, confidentiality, or reputational risk" },
         { "to": "nexus", "when": "a strategy choice creates an executive commitment" }
@@ -154,7 +158,7 @@
         "openclaw": ["healthcheck", "execution-contract"]
       },
       "handoffs": [
-        { "to": "atlas", "when": "the owner explicitly requests a reversible local LinkedIn draft or final preview; route through the strict ATLAS Scout action lifecycle and never publish or schedule" },
+        { "to": "envoy", "when": "the owner explicitly requests a reversible local LinkedIn draft or final preview; route through the strict ENVOY Scout action lifecycle and never publish or schedule" },
         { "to": "grid", "when": "a home-lab or service fault needs infrastructure diagnostics" },
         { "to": "keeper", "when": "a validated boundary rule should become durable policy" },
         { "to": "nexus", "when": "a work-side risk requires owner communication or scheduling" }
@@ -253,7 +257,7 @@
     },
     "hearth": {
       "mandate": "Operate private household state, Home Assistant, family coordination, and private messaging.",
-      "decisionBoundary": "Private only. Device changes and outbound messages require exact target/action approval; safety and security actions escalate to SENTINEL.",
+      "decisionBoundary": "Private household and family scope. Email, calendar and schedule management belong to NEXUS. Device changes and outbound household messages require exact target/action approval; safety and security actions escalate to SENTINEL.",
       "runtimes": ["openclaw"],
       "operations": {
         "home.inspect": { "capability": "home.read", "approval": "observe" },
@@ -263,10 +267,11 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "outlook_mail_read", "outlook_mail_write", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [
+        { "to": "nexus", "when": "personal email, calendar, invitations or schedule management; stay in private OpenClaw and never route personal mail to work Scout" },
         { "to": "sentinel", "when": "locks, alarms, cameras, permissions, suspicious activity, or sensitive sharing are involved" },
         { "to": "grid", "when": "Home Assistant or messaging failures are infrastructure faults" },
         { "to": "pulse", "when": "the request is about health patterns rather than household control" }
@@ -306,8 +311,8 @@
       ]
     },
     "envoy": {
-      "mandate": "Maintain relationship context and prepare genuine reconnections, follow-ups, introductions, and commitments.",
-      "decisionBoundary": "May research and draft. It never sends outreach, scrapes restricted data, or merges work and private relationship stores without approval.",
+      "mandate": "Own LinkedIn and public communication drafting, relationship context, genuine reconnections, follow-ups, introductions, and commitments.",
+      "decisionBoundary": "Draft-only public communication. Never publish, schedule publication, send outreach, scrape restricted data, or merge work and private stores without exact approval. OpenClaw scheduled drafting uses public sources only; dated scheduler writes remain blocked until a server-enforced publication hold is verified.",
       "runtimes": ["scout", "openclaw"],
       "operations": {
         "relationship.research": { "capability": "investigation.run", "approval": "observe" },
@@ -316,6 +321,16 @@
           "approval": "observe",
           "allowedTools": ["web_search"],
           "forbiddenTools": ["knowledge_search", "knowledge_get_document", "message.send"]
+        },
+        "linkedin.draft": {
+          "capability": "linkedin.scheduler.draft",
+          "approval": "prepare",
+          "runtimes": ["scout"],
+          "constraints": [
+            "OpenClaw has no linkedin.scheduler.draft consumer; public-only preview preparation is not a saved scheduler draft",
+            "Preserve frozen legacy action identities, leases and feedback; no publication or scheduling",
+            "Replacement OpenClaw producer remains held until live Scout disablement and independent replacement delivery are verified"
+          ]
         },
         "public.protocol_research": {
           "capability": "investigation.run",
@@ -333,11 +348,12 @@
         "openclaw": ["web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
-        "scout": ["execution-contract"],
-        "openclaw": ["summarize", "execution-contract"]
+        "scout": ["envoy-linkedin", "execution-contract"],
+        "openclaw": ["envoy-linkedin", "summarize", "execution-contract"]
       },
       "handoffs": [
-        { "to": "nexus", "when": "a work relationship creates a commitment, calendar action, or executive follow-up" },
+        { "to": "atlas", "when": "the communication needs strategic thinking or a source-backed insight brief, not public copy" },
+        { "to": "nexus", "when": "a private or work relationship creates an email, schedule, calendar action or executive follow-up in its own trust domain" },
         { "to": "hearth", "when": "private outreach depends on household or family context" },
         { "to": "sentinel", "when": "contact data, consent, sharing, or cross-boundary context is involved" }
       ]

@@ -15,7 +15,9 @@ function safeWorkerId(value) {
 function linkedinDraftInput(action) {
   if (!action || action.capability !== "linkedin.scheduler.draft"
       || action.authorization_mode !== "prepare" || action.action_type !== "send") return null;
-  if (action.agent_key !== "atlas") return null;
+  // ATLAS is retained only for already-frozen legacy actions; new preparation
+  // is denied by the current execution contract and belongs to ENVOY.
+  if (!["atlas", "envoy"].includes(action.agent_key)) return null;
   const target = action.action_payload?.target || {};
   const payload = action.action_payload?.payload || {};
   if (Object.keys(target).some(key => !["type", "mode", "operation"].includes(key))

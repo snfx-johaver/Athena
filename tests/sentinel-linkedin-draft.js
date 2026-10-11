@@ -27,7 +27,7 @@ function board() {
   return {
     slug: BOARD_SLUG,
     checksum: 'd'.repeat(64),
-    agent_key: 'atlas',
+    agent_key: 'envoy',
     visibility: 'private',
     metadata: { action_runtime: 'scout' },
   };
@@ -245,7 +245,7 @@ async function main() {
     );
   });
 
-  await check('builds one strict ATLAS-owned Scout prepare action', () => {
+  await check('builds one strict ENVOY-owned Scout prepare action', () => {
     const prepared = buildAction({
       board: board(),
       owner: 'owner@example.com',
@@ -253,7 +253,7 @@ async function main() {
       markers: ['A016-MARKER'],
     });
     assert.ifError(prepared.error);
-    assert.strictEqual(prepared.action.agentKey, 'atlas');
+    assert.strictEqual(prepared.action.agentKey, 'envoy');
     assert.strictEqual(prepared.action.runtime, 'scout');
     assert.strictEqual(prepared.action.authorizationMode, 'prepare');
     assert.strictEqual(prepared.action.actionType, 'send');
@@ -516,7 +516,8 @@ async function main() {
   });
 
   await check('canonical config exposes the route without granting SENTINEL capability', () => {
-    assert.match(schemaSource, /atlas-linkedin-prompt-drafts/);
+    assert.match(schemaSource, /envoy-linkedin-prompt-drafts/);
+    assert.match(schemaSource, /atlas-linkedin-prompt-drafts/, 'Legacy board remains intact');
     assert.match(serverSource, /routeSentinelLinkedinDraft/);
     assert.match(serverSource, /routingReason: 'sentinel-linkedin-draft'/);
     assert.strictEqual(
@@ -527,7 +528,31 @@ async function main() {
       false,
     );
     assert.ok(contractSource.agents.sentinel.handoffs.some(handoff =>
-      handoff.to === 'atlas' && /LinkedIn draft/.test(handoff.when)));
+      handoff.to === 'envoy' && /LinkedIn draft/.test(handoff.when)));
+    assert.strictEqual(contractSource.agents.atlas.operations['linkedin.draft'], undefined);
+    assert.strictEqual(
+      contractSource.agents.envoy.operations['linkedin.draft'].approval,
+      'prepare',
+    );
+  });
+
+  await check('new prompt routing rejects ATLAS and an unverified OpenClaw write route', async () => {
+    for (const invalidBoard of [
+      { ...board(), agent_key: 'atlas' },
+      { ...board(), metadata: { action_runtime: 'openclaw' } },
+      { ...board(), metadata: {} },
+      { ...board(), visibility: 'public' },
+    ]) {
+      const store = createStore();
+      const result = await routeSentinelLinkedinDraft({
+        text: 'SENTINEL, create a local LinkedIn draft preview.',
+        owner: 'owner@example.com',
+        getBoard: async () => invalidBoard,
+        store,
+      });
+      assert.strictEqual(result.status, 503);
+      assert.deepStrictEqual(store.calls, []);
+    }
   });
 
   await check('50 consecutive explicit prompt routes return clean bounded receipts', async () => {

@@ -37,9 +37,14 @@ async function main() {
     requiredMarkers: [],
     comment: 'Keep it concise.',
   });
+  assert.deepStrictEqual(
+    testing.linkedinDraftInput({ ...action, agent_key: 'envoy' }),
+    testing.linkedinDraftInput(action),
+    'ENVOY owns new drafts; already-frozen ATLAS actions keep their original shape',
+  );
   assert.strictEqual(testing.linkedinDraftInput({
     ...action, agent_key: 'sentinel',
-  }), null, 'SENTINEL must not inherit ATLAS publishing authority');
+  }), null, 'SENTINEL must not inherit LinkedIn drafting authority');
   assert.strictEqual(testing.linkedinDraftInput({
     ...action,
     action_payload: {
@@ -50,11 +55,12 @@ async function main() {
 
   const originalFetch = global.fetch;
   const calls = [];
+  let claimedAction = action;
   global.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({ url: String(url), body });
     if (String(url).endsWith('/claim')) {
-      return { status: 200, ok: true, text: async () => JSON.stringify({ action }) };
+      return { status: 200, ok: true, text: async () => JSON.stringify({ action: claimedAction }) };
     }
     assert.strictEqual(body.status, 'completed');
     assert.strictEqual(body.receipt.operation, 'linkedin.draft');
@@ -64,7 +70,7 @@ async function main() {
       ok: true,
       text: async () => JSON.stringify({
         action: {
-          ...action,
+          ...claimedAction,
           status: 'completed',
           receipt: { ...body.receipt, scheduler_post_id: 'post-1' },
         },
@@ -72,6 +78,7 @@ async function main() {
     };
   };
   try {
+    claimedAction = { ...action, agent_key: 'envoy' };
     const consumer = createScoutBoardActionConsumer({
       endpoint: 'https://example.test/api/frost/actions',
       token: 'x'.repeat(32),

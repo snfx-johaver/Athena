@@ -72,7 +72,7 @@ check('projection schema is closed and keeps only approved categories', () => {
   const projection = projectAgentResponsibility('nexus');
   assert.deepStrictEqual(Object.keys(projection).sort(), [...SAFE_PROJECTION_KEYS].sort());
   assert.strictEqual(projection.agentDisplay, 'NEXUS');
-  assert.match(projection.domain, /Professional orchestration/);
+  assert.match(projection.domain, /Private and professional email, calendar, schedule/);
   assert.ok(projection.capabilityClasses.includes('Drafting'));
   assert.ok(projection.capabilityClasses.includes('Messaging'));
   assert.ok(projection.integrationClasses.includes('Work integration'));
@@ -145,7 +145,7 @@ check('summary snapshot contains only bounded role categories', () => {
   );
   assert.strictEqual(summary, [
     '**NEXUS**',
-    '- Domain: Professional orchestration, priorities, commitments, and follow-up',
+    '- Domain: Private and professional email, calendar, schedule, priorities, and commitments',
     '- Capability classes: Commitment and task updates, Drafting, Messaging',
     '- Integration classes: Private agent runtime, Work integration',
     '- Approval boundaries: Execution only with explicit approval, Observation and summarization, Preparation for owner review',

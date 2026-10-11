@@ -39,9 +39,9 @@ function check(name, fn) {
 
 function board(overrides = {}) {
   return {
-    slug: 'atlas-linkedin-draft-queue',
+    slug: 'envoy-linkedin-draft-queue',
     checksum: 'a'.repeat(64),
-    agent_key: 'atlas',
+    agent_key: 'envoy',
     metadata: {},
     ...overrides,
   };
@@ -652,7 +652,7 @@ check('immediate execution is refused when producer or capability did not allow 
 
 check('agent contracts reject capabilities owned by another specialist', () => {
   const prepared = actions.prepareActionRequest({
-    board: board(),
+    board: board({ agent_key: 'atlas' }),
     item: item({ capability: 'message.send' }),
     actionType: 'send',
     owner: 'joris@example.com',
