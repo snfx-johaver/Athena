@@ -87,6 +87,37 @@ check('general public ENVOY research requires actual native public search eviden
     { toolName: 'web_search', action: 'tool.action.finished', status: 'succeeded' },
   ]).receipt.valid, true);
 });
+check('public cited research recognizes tool identifiers and ordinary discovery wording without topic hardcoding', () => {
+  for (const objective of [
+    'Ask ENVOY to perform a live public web_search for the official Model Context Protocol documentation. Cite the canonical documentation URL you actually find and provide a short summary. Read-only, do not change anything.',
+    'Use web_search to retrieve documentation for an unfamiliar project and cite the returned URL.',
+    'Perform a web-search for release documentation and summarize the results.',
+    'Find the canonical documentation and summarize it with a citation.',
+    'Look up public documentation for a new library.',
+    'Search online for an unrelated subject.',
+    'Research official documentation. Do not use private tools.',
+    'Research public documentation; no official publisher verification is needed.',
+  ]) {
+    const task = executionRequestForTask('envoy', 'openclaw', objective);
+    assert.ifError(task.error);
+    assert.strictEqual(task.execution.operation, 'public.research', objective);
+    assert.deepStrictEqual(task.execution.allowedTools, ['web_search']);
+    assert.strictEqual(task.execution.approvalMode, 'observe');
+  }
+  for (const objective of [
+    'Do not use web_search. Summarize the supplied text.',
+    'Never perform a live public web_search. Summarize the supplied text.',
+    'Research private records without web search.',
+    'Summarize these official documentation excerpts.',
+    'Inspect ollama resources and report model status.',
+  ]) {
+    assert.strictEqual(executionRequestForTask('envoy', 'openclaw', objective).execution, null, objective);
+  }
+  assert.strictEqual(executionRequestForTask('grid', 'openclaw', 'Use web_search for official documentation').execution, null);
+  const explicit = executionRequestForTask('envoy', 'openclaw', 'Research public documentation',
+    { operation: 'relationship.research', approvalMode: 'observe' });
+  assert.strictEqual(explicit.execution.operation, 'relationship.research', 'explicit contracts remain explicit');
+});
 check('structured execution freezes bounded context but leaves approval to the tool boundary', () => {
   const result = normaliseExecutionRequest('envoy', 'openclaw', {
     operation: 'message.send',

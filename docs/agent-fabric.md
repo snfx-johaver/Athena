@@ -57,6 +57,13 @@ once. Existing sessions, access denials and other failures are never recreated
 or bypassed. GRID and SENTINEL integration reads cannot substitute another
 integration. Public ENVOY research requires native `web_search` eligibility and
 a successful audited search, not an Ollama verification claim.
+Public research inference recognizes explicit `web_search`/`web-search` calls
+and affirmative research/search/find/look-up requests for public, online or
+canonical sources without depending on the subject or publisher domain.
+Negated search instructions and summarization-only requests do not infer a
+live research operation. The inferred contract permits exactly `web_search`;
+the runner stops an observed out-of-policy attempt rather than accepting an
+unrelated integration result as research evidence.
 
 An owning MCP server's trusted `mcp-not-yet-connected`, `mcp-not-yet-listed` or
 `mcp-stale-catalog` notice with no projected owning tools yields

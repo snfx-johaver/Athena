@@ -653,10 +653,63 @@ async function httpTurnFixture(options = {}) {
       const result = await adapter.startTask({
         id: 'task', agent_id: 'grid', objective: 'Inspect readiness', repository_context: {},
       });
+
       assert.strictEqual(result.ok, status === 'fulfilled');
       if (status === 'fulfilled') assert.strictEqual(result.text, 'Observed result\n\n- Evidence');
       else assert.strictEqual(result.code, status === 'invalid' ? 'invalid_task_outcome' : `task_${status}`);
       assert.match(scenario.agentParams.extraSystemPrompt, /fulfilled means/);
+    }
+  });
+
+  await check('inferred public cited research carries exact tool bounds into the durable adapter and aborts unrelated resource reads', async () => {
+    const { executionRequestForTask } = require('../lib/agentExecutionContracts');
+    const objective = 'Ask ENVOY to perform a live public web_search for official documentation. Cite the canonical URL actually found and provide a short summary. Read-only, do not change anything.';
+    const { execution } = executionRequestForTask('envoy', 'openclaw', objective);
+    assert.deepStrictEqual(execution.allowedTools, ['web_search']);
+    const scenario = {
+      effectiveTools: { agentId: 'envoy', groups: [{ tools: [
+        { id: 'web_search' }, { id: 'ollama__resources_read' },
+      ] }] },
+      agentEvents: [
+        { stream: 'tool', data: { phase: 'start', toolName: 'web_search', toolCallId: 'search' } },
+        { stream: 'tool', data: { phase: 'result', toolName: 'web_search', toolCallId: 'search',
+          result: { results: [{ url: 'https://docs.example.org/canonical' }] } } },
+        { stream: 'tool', data: { phase: 'start', toolName: 'ollama__resources_read', toolCallId: 'foreign' } },
+      ],
+      waitPromise: new Promise(() => {}),
+    };
+    const adapter = createOpenClawRuntimeAdapter(optionsFor(scenario));
+    const result = await adapter.startTask({
+      id: 'public-research', agent_id: 'envoy', runtime_id: 'openclaw',
+      objective, repository_context: { execution },
+    });
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.code, 'tool_policy_violation');
+    assert(scenario.sessionAbortParams.runId);
+    assert.match(scenario.agentParams.extraSystemPrompt, /\["web_search"\]/);
+    assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /ollama__resources_read/);
+    const task = {
+      id: 'public-research', agent_id: 'envoy', runtime_id: 'openclaw',
+      objective, repository_context: { execution },
+    };
+    for (const audited of [true, false]) {
+      const positive = {
+        effectiveTools: scenario.effectiveTools,
+        agentEvents: audited ? scenario.agentEvents.slice(0, 2) : [],
+        auditEvents: audited ? [{
+          kind: 'tool_action', runId: 'active', toolName: 'web_search', toolCallId: 'search',
+          action: 'tool.action.finished', status: 'succeeded',
+        }] : [],
+        terminal: { status: 'ok', terminalReply: { disposition: 'visible', text:
+          'Public result\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify({
+            schemaVersion: 1, status: 'completed', operation: 'public.research', summary: 'Public result',
+            evidence: ['https://docs.example.org/canonical'], changes: [], validation: [], handoffs: [], errors: [],
+          }) } },
+      };
+      const response = await createOpenClawRuntimeAdapter(optionsFor(positive)).startTask(task);
+      assert.strictEqual(response.receipt.valid, audited, 'model receipt needs a successful observed native search');
+      if (!audited) assert.strictEqual(response.receipt.error, 'missing_public_search_receipt');
+      else assert.strictEqual(response.observedToolSources[0].toolName, 'web_search');
     }
   });
 
