@@ -14,6 +14,12 @@ The browser stores the mode in `frost:interactionMode` and the selected runtime
 in the existing `frost:chatProvider` key. A previous explicit OpenClaw
 selection initializes Agent mode, preserving that choice across the migration.
 Changing mode is always visible and never silently changes during a turn.
+Agent tasks retain the conversation generation captured at dispatch. Switching
+or reopening a conversation cannot attach late task creation, errors or results
+to the newly selected chat, including queued history writes. Task recovery still
+reconciles the authoritative terminal state and releases the composer. Completed
+receipt summaries retain bounded Markdown line breaks in task, run and artifact
+storage; titles and activity labels remain single-line.
 The Chat / Agent segmented control sits at the top of the chat panel. Its
 buttons drive the existing mode selector, so routing, conversation restore,
 provider settings and permissions have the same source of truth. Arrow keys,

@@ -34,6 +34,7 @@ function memoryRepository() {
   return {
     tasks,
     events,
+    runs,
     artifacts,
     handoffs,
     approvals,
@@ -215,6 +216,50 @@ function memoryRepository() {
       assert.match(result.error, /^I can provide only the bounded responsibility summary;/);
     }
     assert.strictEqual(repository.tasks.size, 0, 'protected metadata never reaches runtime dispatch');
+  });
+
+  await check('receipt summaries retain Markdown line breaks in task, run and artifact storage', async () => {
+    const repository = memoryRepository();
+    let summary = '| Schema | Objects |\r\n| --- | --- |\r\n| public | 4 |\r\n\r\n- Metadata only\r\n- No row contents';
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsApprovals: true },
+        async startTask() {
+          return { ok: true, text: 'Fallback text', receipt: { summary } };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      objective: 'Inspect aggregate counts', runtimeId: 'openclaw', agentId: 'main',
+    }, 'owner');
+    assert.strictEqual(created.ok, true);
+    await service.executeTask(created.task.id);
+    const expected = summary.replace(/\r\n/g, '\n');
+    const stored = await repository.getTask(created.task.id);
+    assert.strictEqual(stored.status, 'completed');
+    assert.strictEqual(stored.result_summary, expected);
+    assert.strictEqual([...repository.runs.values()][0].result_summary, expected);
+    assert.strictEqual(repository.artifacts[0].metadata.result, expected);
+    assert.ok(stored.result_summary.split('\n').length === 6);
+    const app = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const renderer = ['escapeChatHtml', 'safeChatUrl', 'formatMarkdown'].map((name) => {
+      const source = app.match(new RegExp(`function ${name}\\([^]*?\\n      \\}`));
+      assert.ok(source, `shipped ${name} renderer must be found`);
+      return source[0];
+    }).join('\n');
+    const render = require('vm').runInNewContext(`${renderer}\nformatMarkdown`);
+    assert.strictEqual((render(stored.result_summary).match(/<br>/g) || []).length, 5);
+    assert.match(render(stored.result_summary), /<br><br>- Metadata only<br>- No row contents$/);
+    summary = ('Bounded result\n').repeat(400);
+    const longTask = await service.createTask({
+      objective: 'Inspect another aggregate', runtimeId: 'openclaw', agentId: 'main',
+    }, 'owner');
+    assert.strictEqual(longTask.ok, true);
+    await service.executeTask(longTask.task.id);
+    assert.strictEqual((await repository.getTask(longTask.task.id)).result_summary, summary.trim().slice(0, 4000),
+      'line-break preservation retains the existing 4000-code-unit storage bound');
   });
 
   await check('a successful dispatch produces durable lifecycle state', async () => {

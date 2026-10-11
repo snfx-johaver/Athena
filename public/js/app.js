@@ -9109,6 +9109,7 @@
 
       function ensureConversation(firstContent) {
         if (currentConversationId) return Promise.resolve(currentConversationId);
+        var conversationGeneration = browserConversationGeneration;
         currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
           || 'New conversation';
         return window.snfxCsrfFetch('/api/frost/conversations', {
@@ -9124,10 +9125,12 @@
           if (!response.ok) throw new Error('Conversation could not be saved');
           return response.json();
         }).then(function(payload) {
+          var savedId = payload.conversation.id;
+          if (conversationGeneration !== browserConversationGeneration) return savedId;
           currentConversationId = payload.conversation.id;
           activeConversationStore.write(currentConversationId);
           return refreshConversationList(currentConversationId).then(function() {
-            return currentConversationId;
+            return savedId;
           });
         });
       }
@@ -10824,6 +10827,11 @@
       }
 
       function doAgentTask(objective, surface, runtimeId) {
+        var conversationGeneration = browserConversationGeneration;
+        var taskConversationId = currentConversationId;
+        var ownsConversation = function() {
+          return conversationGeneration === browserConversationGeneration;
+        };
         var taskRuntime = runtimeId || currentProvider;
         if (taskRuntime === 'openclaw' && !openclawConfigured) {
           appendMessage('assistant', 'Specialist delegation is unavailable because the OpenClaw runtime is not configured.');
@@ -10845,8 +10853,11 @@
         var contextualObjective = window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
         return Promise.resolve(historyWriteChain).then(function() {
+          if (!ownsConversation() && !taskConversationId) return null;
+          if (taskConversationId) return taskConversationId;
           return ensureConversation(objective);
         }).then(function(conversationId) {
+          if (!conversationId) return null;
           return window.snfxCsrfFetch('/api/frost/tasks', {
             method: 'POST',
             headers: {
@@ -10867,15 +10878,24 @@
             }),
           });
         }).then(function(response) {
+          if (!response) return null;
           return response.json().catch(function() { return {}; }).then(function(payload) {
             if (!response.ok) {
               var err = new Error(payload.error || 'Agent task could not start');
               err.task = payload.task;
               throw err;
             }
+            if (!payload.task || !payload.task.id) {
+              throw new Error('Agent task creation returned no durable task');
+            }
             return payload.task;
           });
         }).then(function(task) {
+          if (!task) {
+            updateRequestPath('interrupted', null, requestPath.id);
+            endChatTurn();
+            return;
+          }
           hideTyping();
           var agentLabel = task.agent_id && task.agent_id !== 'main'
             ? String(task.agent_id).toUpperCase()
@@ -10889,8 +10909,10 @@
             privacyLabel: task.runtime_id === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
             routingReason: 'agent-task',
           };
-          var taskMessage = appendMessage('assistant',
-            '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution);
+          var taskMessage = ownsConversation()
+            ? appendMessage('assistant',
+              '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution)
+            : document.createElement('div');
           function decideVisibleApproval(envelope, decision) {
             return csrfReady().then(function() {
               var csrfFetch = window.snfxCsrfFetch || fetch;
@@ -10956,7 +10978,7 @@
                   item.disabled = true;
                 });
                 decideVisibleApproval(envelope, decision).then(function() {
-                  if (edit && typeof preview.body === 'string') {
+                  if (edit && ownsConversation() && typeof preview.body === 'string') {
                     inputEl.value = preview.body;
                     inputEl.dispatchEvent(new Event('input'));
                     inputEl.focus();
@@ -11050,19 +11072,21 @@
                 appendExecutionVisibility(taskMessage, taskExecution);
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
-                persistDurableMessage('assistant', durableResult, {
-                  mode: 'agent',
-                  runtimeId: latest.runtime_id || taskRuntime,
-                  taskId: latest.id || task.id,
-                  taskStatus: latest.status,
-                  agentId: latest.agent_id || taskExecution.agentId,
-                  agentName: taskExecution.agentName,
-                  executionClass: taskExecution.executionClass,
-                  dataBoundary: taskExecution.dataBoundary,
-                  privacyLabel: taskExecution.privacyLabel,
-                  routingReason: taskExecution.routingReason,
-                });
+                if (ownsConversation()) {
+                  chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
+                  persistDurableMessage('assistant', durableResult, {
+                    mode: 'agent',
+                    runtimeId: latest.runtime_id || taskRuntime,
+                    taskId: latest.id || task.id,
+                    taskStatus: latest.status,
+                    agentId: latest.agent_id || taskExecution.agentId,
+                    agentName: taskExecution.agentName,
+                    executionClass: taskExecution.executionClass,
+                    dataBoundary: taskExecution.dataBoundary,
+                    privacyLabel: taskExecution.privacyLabel,
+                    routingReason: taskExecution.routingReason,
+                  }, conversationGeneration);
+                }
               } finally {
                 endChatTurn();
               }
@@ -11074,7 +11098,9 @@
           var suffix = error.task && error.task.id
             ? '\n\nA durable failed task was recorded as `' + error.task.id + '`.'
             : '';
-          appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
+          if (ownsConversation()) {
+            appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
+          }
           endChatTurn();
         });
       }

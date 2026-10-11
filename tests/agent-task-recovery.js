@@ -239,6 +239,8 @@ async function main() {
         chatHistory: history,
         persistDurableMessage: (...args) => persisted.push(args),
         taskRuntime: 'openclaw',
+        ownsConversation: () => true,
+        conversationGeneration: 0,
         task,
         endChatTurn() { unlocked++; },
       };
@@ -262,6 +264,166 @@ async function main() {
       context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
       assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);
       assert.strictEqual(unlocked, 2, 'renderer failure must still unlock composer in finally');
+    }
+  }
+
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const source = app.match(/function doAgentTask\(objective, surface, runtimeId\) \{[\s\S]*?\n      \}/);
+    assert.ok(source);
+    for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'never']) {
+      let resolveCreation;
+      let recovery;
+      let ended = 0;
+      const displayed = [];
+      const persisted = [];
+      const requests = [];
+      let resolveHistory;
+      const context = {
+        browserConversationGeneration: 0,
+        currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',
+        currentProvider: 'openclaw',
+        openclawConfigured: true,
+        chatInFlight: false, isStreaming: false,
+        sendBtn: {},
+        chatHistory: [{ role: 'user', content: 'Ask GRID to inspect' }],
+        historyWriteChain: switchAt === 'history' || switchAt === 'blank-history'
+          ? new Promise(resolve => { resolveHistory = resolve; }) : Promise.resolve(),
+        showTyping() {}, hideTyping() {},
+        resolveAgentTaskOwner: () => ({ id: 'grid', name: 'GRID' }),
+        publishRequestPath: () => ({ id: 'old-request' }),
+        updateRequestPath() {},
+        formatMarkdown: value => value,
+        appendExecutionVisibility() {},
+        appendMessage: (...args) => { displayed.push(args); return {}; },
+        persistDurableMessage: (...args) => persisted.push(args),
+        endChatTurn() { ended++; },
+        lifecycleProjector: null,
+        document: { createElement: () => ({}) },
+        fetch() {}, EventSource: FakeEventSource,
+        window: {
+          SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },
+          snfxCsrfFetch: (url, init) => {
+            requests.push(JSON.parse(init.body));
+            return new Promise(resolve => { resolveCreation = resolve; });
+          },
+          SNFXAgentTaskRecovery: {
+            create(options) { recovery = options; return { start() {} }; },
+          },
+        },
+      };
+      const run = vm.runInNewContext(`${source[0]}\ndoAgentTask`, context);
+      const pending = run('Ask GRID to inspect', 'text', 'openclaw');
+      const moveThread = () => {
+        context.browserConversationGeneration++;
+        context.currentConversationId = switchAt === 'reopen' ? 'original-thread' : 'unrelated-thread';
+        context.chatHistory = [];
+      };
+      if (switchAt === 'history' || switchAt === 'blank-history') {
+        moveThread();
+        resolveHistory();
+      }
+      await flush();
+      if (switchAt === 'blank-history') {
+        await pending;
+        assert.strictEqual(requests.length, 0, 'navigation before correlation creation cannot bind a task to the newly selected chat');
+        assert.strictEqual(ended, 1);
+        continue;
+      }
+      if (switchAt === 'create' || switchAt === 'error') moveThread();
+      resolveCreation({
+        ok: switchAt !== 'error',
+        json: () => Promise.resolve(switchAt === 'error'
+          ? { error: 'Task creation failed' }
+          : switchAt === 'invalid' ? {}
+          : { task: { ...task, agent_id: 'grid', runtime_id: 'openclaw' } }),
+      });
+      await pending;
+      assert.strictEqual(requests[0].correlationId, 'original-thread');
+      if (switchAt === 'invalid') {
+        assert.match(displayed[0][1], /no durable task/);
+        assert.strictEqual(ended, 1, 'invalid successful responses fail visibly and unlock');
+        continue;
+      }
+      if (switchAt === 'error') {
+        assert.strictEqual(displayed.length, 0, 'late task error cannot enter unrelated thread');
+        assert.strictEqual(ended, 1);
+        continue;
+      }
+      if (switchAt === 'terminal' || switchAt === 'reopen') moveThread();
+      recovery.onProgress({ ...task, status: 'running', current_activity: 'Late progress' });
+      recovery.onTerminal({ ...task, status: 'completed', result_summary: 'GRID result', runtime_id: 'openclaw' });
+      assert.strictEqual(ended, 1, 'late task still releases authoritative composer lock');
+      if (switchAt !== 'never') {
+        assert.strictEqual(context.chatHistory.length, 0, 'late result cannot pollute current history');
+        assert.strictEqual(persisted.length, 0, 'late result cannot persist into current thread');
+        if (switchAt === 'create') assert.strictEqual(displayed.length, 0, 'late queued task renders detached');
+      } else {
+        assert.strictEqual(context.chatHistory.at(-1).content, 'GRID result');
+        assert.strictEqual(persisted[0][3], 0, 'persistence carries generation for queued-write guard');
+      }
+    }
+  }
+
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const ensureSource = app.match(/function ensureConversation\(firstContent\) \{[\s\S]*?\n      \}/);
+    const persistSource = app.match(/function persistDurableMessage\([^]*?\n      \}/);
+    assert.ok(ensureSource && persistSource);
+    for (const switchAt of ['queued', 'creating', 'never']) {
+      let resolveHistory;
+      let resolveCreation;
+      const requests = [];
+      const activeWrites = [];
+      const context = {
+        browserConversationGeneration: 0,
+        currentConversationId: '',
+        currentConversationTitle: '',
+        interactionMode: 'agent',
+        currentProvider: 'openclaw',
+        historyWriteChain: switchAt === 'queued'
+          ? new Promise(resolve => { resolveHistory = resolve; }) : Promise.resolve(),
+        historyReady: Promise.resolve(),
+        historyHeaders: () => ({}),
+        activeConversationStore: { write: id => activeWrites.push(id) },
+        refreshConversationList: () => Promise.resolve(),
+        console,
+        window: {
+          snfxCsrfFetch(url) {
+            requests.push(url);
+            return new Promise(resolve => { resolveCreation = resolve; });
+          },
+        },
+      };
+      const persist = vm.runInNewContext(`${ensureSource[0]}\n${persistSource[0]}\npersistDurableMessage`, context);
+      const pending = persist('assistant', 'Original result', {}, 0);
+      function moveThread() {
+        context.browserConversationGeneration++;
+        context.currentConversationId = 'unrelated-thread';
+      }
+      if (switchAt === 'queued') {
+        moveThread();
+        resolveHistory();
+        await pending;
+        assert.strictEqual(requests.length, 0, 'queued stale persistence must not even create a conversation');
+      } else {
+        await flush();
+        if (switchAt === 'creating') moveThread();
+        resolveCreation({ ok: true, json: () => Promise.resolve({ conversation: { id: 'original-thread' } }) });
+        await flush();
+        if (switchAt === 'never') {
+          assert.strictEqual(requests[1], '/api/frost/conversations/original-thread/messages');
+          resolveCreation({ ok: true, json: () => Promise.resolve({}) });
+        }
+        await pending;
+        if (switchAt === 'creating') {
+          assert.strictEqual(context.currentConversationId, 'unrelated-thread', 'late creation cannot change selected conversation');
+          assert.strictEqual(activeWrites.length, 0);
+          assert.strictEqual(requests.length, 1, 'late creation cannot persist into new conversation');
+        } else {
+          assert.strictEqual(activeWrites[0], 'original-thread', 'positive persistence control saves the original thread');
+        }
+      }
     }
   }
 
