@@ -116,6 +116,27 @@ is a strong end signal (900ms). See `SILENCE_AFTER_SPEECH_MS` in
 `VoiceController.js` — it is the number here most likely to want tuning against
 a real voice.
 
+### HTTP voice interruption
+
+The default HTTP voice path supports barge-in during both streaming answers and
+standalone speech. It uses the shared microphone and the existing bounded
+three-poll onset detector; it does not change the chat, STT or TTS provider.
+An interruption stops current playback, abandons queued speech and cancels the
+active chat request without letting that old response rearm the next turn.
+
+MediaRecorder timeslices are container fragments, not independently decodable
+audio files. The monitor retains the complete encoded recording within its
+120-second maximum, then retains the speech and the 200ms preceding detection
+before producing the existing 16kHz WAV upload. The trim is
+anchored to the decoded end, not recorder startup wall time. A failed trim
+is reported rather than uploading the preceding assistant speech. Playback and
+synthesis failures are also shown in the conversation, not only the console.
+
+`node tests/openclaw-barge-in.js` executes the controller's recording, playback
+and interruption lifecycle with failing mutation controls. These checks do not
+establish audible playback or acoustic echo cancellation on a user's device;
+that acceptance still requires a real microphone and speaker session.
+
 ## Staying off
 
 Three independent layers, so no single mistake exposes the feature.

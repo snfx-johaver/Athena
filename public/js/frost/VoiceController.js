@@ -1519,6 +1519,11 @@ export class VoiceController {
   }
 
   _stopAudioPlayback() {
+    if (this._resolveCurrentAudio) {
+      const resolve = this._resolveCurrentAudio;
+      this._resolveCurrentAudio = null;
+      resolve();
+    }
     this.audioQueue = [];
     this.isPlayingAudio = false;
     this._processAudioQueue = null;
@@ -1853,6 +1858,7 @@ export class VoiceController {
       this.mediaRecorder = mediaRecorder;
       const chunks = [];
       const preRoll = [];
+      let speechStartOffsetMs = 0;
       let bargeInDetected = !bargeInMode;
       let bargeInOnsetFrames = 0;
       if (bargeInMode) {
@@ -1867,7 +1873,8 @@ export class VoiceController {
           return;
         }
         preRoll.push(e.data);
-        if (preRoll.length > BARGE_IN_ONSET_FRAMES + 1) preRoll.shift();
+        // Encoded timeslices are not standalone files. Keep the header and
+        // trim decoded audio instead; the monitor is bounded by its max timer.
       };
 
       mediaRecorder.onstop = async () => {
@@ -1882,14 +1889,23 @@ export class VoiceController {
         }
 
         // Skip recordings shorter than 500ms — too short for real speech
-        if (Date.now() - recordingStartTime < 500) {
+        if (Date.now() - recordingStartTime - speechStartOffsetMs < 500) {
           console.log('[Frost] Recording too short, skipping');
           this.resumeListening();
           return;
         }
 
         const audioBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-        const wavBlob = await this._convertToWav(audioBlob);
+        let wavBlob;
+        try {
+          const speechDurationMs = Date.now() - recordingStartTime - speechStartOffsetMs;
+          wavBlob = await this._convertToWav(audioBlob, bargeInMode ? speechDurationMs : null);
+        } catch (err) {
+          console.error('[Frost] Recording decode failed:', err.message);
+          this.onError('Voice recording could not be decoded. Please try again.');
+          this.resumeListening();
+          return;
+        }
 
         // Hand the measurement to the transcription step. Averages are computed
         // here rather than in the poll so the poll stays a comparison and a
@@ -1948,7 +1964,7 @@ export class VoiceController {
           // corpus comparable across the change, and it has to be reported by
           // the client because only the client knows which value it used.
           threshold: SPEECH_LEVEL_THRESHOLD,
-          durationMs: Date.now() - recordingStartTime,
+          durationMs: Date.now() - recordingStartTime - speechStartOffsetMs,
           // Why the turn ended, and how much trailing silence was actually
           // observed when it did. Spread from the verdict recorded in
           // _stopRecorder so the three fields cannot drift apart or be
@@ -2089,6 +2105,8 @@ export class VoiceController {
           if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) {
             bargeInDetected = true;
             this._httpBargeInDetected = true;
+            speechStartOffsetMs = Math.max(0, Date.now() - recordingStartTime
+              - (BARGE_IN_ONSET_FRAMES + 1) * SILENCE_POLL_MS);
             chunks.push(...preRoll);
             preRoll.length = 0;
             heardSound = true;
@@ -2877,10 +2895,12 @@ export class VoiceController {
       finish: async () => {
         for (const chunk of chunker.flush()) enqueue(chunk);
         pipeline.end();
-        await pipeline.done;
+        const result = await pipeline.done;
+        if (this._activeSpeech !== pipeline) return;
         this._activeSpeech = null;
         this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
+        if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');
         this._afterSpeaking();
       },
       stop: () => {
@@ -3153,6 +3173,7 @@ export class VoiceController {
 
     try {
       await new Promise((resolve, reject) => {
+        this._resolveCurrentAudio = resolve;
         audio.onended = resolve;
         audio.onerror = () => reject(new Error('Audio playback error'));
         audio.play().catch(reject);
@@ -3181,7 +3202,10 @@ export class VoiceController {
         wordIndex = words.length;
       }
       URL.revokeObjectURL(handle.url);
-      if (this.currentAudio === audio) this.currentAudio = null;
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+        this._resolveCurrentAudio = null;
+      }
     }
   }
 
@@ -3254,6 +3278,8 @@ export class VoiceController {
       const audio = new Audio(audioUrl);
       audio.volume = 1.0;
       this.currentAudio = audio;
+      this._httpBargeInDetected = false;
+      this._armHttpBargeIn();
 
       // Start word-by-word text reveal synced to audio duration
       let revealTimer = null;
@@ -3281,6 +3307,7 @@ export class VoiceController {
       }
 
       await new Promise((resolve, reject) => {
+        this._resolveCurrentAudio = resolve;
         audio.onended = () => {
           if (revealTimer) clearInterval(revealTimer);
           resolve();
@@ -3299,8 +3326,12 @@ export class VoiceController {
         });
       });
 
+      if (revealTimer) clearInterval(revealTimer);
       URL.revokeObjectURL(audioUrl);
       this.currentAudio = null;
+      this._resolveCurrentAudio = null;
+      if (this._httpBargeInDetected) return;
+      this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
 
       // After speaking, resume listening for next turn
@@ -3310,7 +3341,10 @@ export class VoiceController {
     } catch (err) {
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;
+      this._resolveCurrentAudio = null;
+      this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
+      this.onError('Voice response failed. Please try again.');
       // A failed TTS turn is not a usable turn. If synthesis keeps failing, the
       // loop must not spin on the microphone forever waiting for a reply the
       // owner never heard a prompt for.
@@ -3340,21 +3374,27 @@ export class VoiceController {
     return bytes.buffer;
   }
 
-  async _convertToWav(blob) {
+  async _convertToWav(blob, tailMs = null) {
     const arrayBuffer = await blob.arrayBuffer();
     let audioBuffer;
     try {
       const audioCtx = new OfflineAudioContext(1, 1, 16000);
       audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-    } catch {
+    } catch (err) {
+      if (tailMs !== null) throw new Error('Could not decode interruption audio', { cause: err });
       return blob;
     }
 
-    const offlineCtx = new OfflineAudioContext(1, Math.ceil(audioBuffer.duration * 16000), 16000);
+    // Recorder startup is not sample time. Anchor the retained speech to the
+    // decoded end so encoder startup delay cannot cut off the user's onset.
+    const startSeconds = tailMs === null ? 0 : Math.max(0, audioBuffer.duration - tailMs / 1000);
+    const duration = audioBuffer.duration - startSeconds;
+    if (duration <= 0) throw new Error('Interruption recording contains no audio after onset');
+    const offlineCtx = new OfflineAudioContext(1, Math.ceil(duration * 16000), 16000);
     const bufferSource = offlineCtx.createBufferSource();
     bufferSource.buffer = audioBuffer;
     bufferSource.connect(offlineCtx.destination);
-    bufferSource.start(0);
+    bufferSource.start(0, startSeconds);
 
     const rendered = await offlineCtx.startRendering();
     const pcmData = rendered.getChannelData(0);
