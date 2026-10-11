@@ -43,7 +43,7 @@ function loadWorker() {
       return require(name);
     },
   };
-  vm.runInNewContext(`${worker}\nthis.api = { plan, execute, approval, manualAction, waitIfPaused, jobs };`, context);
+  vm.runInNewContext(`${worker}\nthis.api = { plan, execute, approval, manualAction, waitIfPaused, jobs, publicJob };`, context);
   const job = {
     page: {
       goto: async url => effects.push(['navigate', url]),
@@ -529,6 +529,98 @@ async function check(label, fn) {
     await assert.rejects(api.manualAction(job, { type: 'shell' }), /Unsupported manual action/);
     assert.deepStrictEqual(effects, []);
     assert.strictEqual(job.controlVersion, 1);
+  });
+
+  await check('typing approval exposes the exact bounded text and target through worker receipt and inert UI before sending', async () => {
+    const render = app.match(/^      function renderBrowserTask\(task\) \{[^]*?^      \}/m)[0];
+    for (const fieldType of ['text', 'password']) {
+      const { api, job, effects } = loadWorker();
+      job.refs.set('e1', { index: 0, tag: 'input', type: fieldType, label: 'Search Wikipedia' });
+      job.url = 'https://example.com';
+      const text = '<img src=x onerror=alert(1)>\n"SNFX audit" ' + 'x'.repeat(4100);
+      const pending = api.execute(job, { type: 'type', ref: 'e1', text });
+      await new Promise(resolve => setImmediate(resolve));
+      const receipt = JSON.parse(JSON.stringify(api.publicJob(job)));
+      assert.deepStrictEqual(effects, [], 'Approval preview must precede every website write');
+      const preview = receipt.pendingApproval.preview;
+      assert.deepStrictEqual(preview.target, {
+        ref: 'e1', label: 'Search Wikipedia', tag: 'input', type: fieldType, index: 0,
+      });
+      assert.strictEqual(preview.redacted, fieldType === 'password');
+      assert.strictEqual(preview.text, fieldType === 'password' ? null : text.slice(0, 4000));
+      const nodes = [];
+      const panelNodes = [];
+      const context = {
+        JSON, String,
+        ensureBrowserTaskPanel() {}, activeBrowserTask: null, document: {
+          activeElement: null,
+          createElement(tag) {
+            const node = { tag, dataset: {}, style: {} };
+            Object.defineProperty(node, 'innerHTML', { set() { assert.fail('Approval previews must never parse HTML'); } });
+            nodes.push(node);
+            return node;
+          },
+        },
+        browserTaskStatus: {}, browserTaskImage: {}, browserTaskTakeover: {},
+        browserTaskLog: { replaceChildren() {}, appendChild() {} },
+        browserTaskApproval: { replaceChildren() {}, append(...children) { panelNodes.push(...children); } },
+        reportBrowserTaskState() {}, lifecycleProjector: null,
+        browserTaskPanel: { querySelector: () => null },
+      };
+      vm.runInNewContext(`${render}\nthis.render = renderBrowserTask;`, context);
+      context.render(receipt);
+      assert.ok(panelNodes.some(node => /Search Wikipedia.*snapshot e1, index 0/.test(node.textContent)));
+      const pre = panelNodes.find(node => node.tag === 'pre');
+      assert.ok(pre);
+      assert.strictEqual(pre.textContent, fieldType === 'password'
+        ? 'Password text is hidden.' : 'Exact text to send:\n' + JSON.stringify(text.slice(0, 4000)));
+      assert.strictEqual(panelNodes.find(node => node.dataset.browserApproval === 'deny').dataset.approvalId,
+        receipt.pendingApproval.id);
+      job.resolveApproval(fieldType !== 'password');
+      await pending;
+      assert.deepStrictEqual(effects, fieldType === 'password' ? [] : [['type', preview.text]]);
+      if (fieldType === 'password') assert.ok(!JSON.stringify(receipt).includes('SNFX audit'), 'Password content must not enter the receipt or audit');
+    }
+  });
+
+  await check('denied or expired typing ends the turn without repeated approval and a new follow-up remains usable', async () => {
+    for (const expired of [false, true]) {
+      const { api, job, effects, timers } = loadWorker();
+      job.step = 0;
+      let plans = 0;
+      let followups = 0;
+      const pending = runBrowserTaskSteps(job, {
+        deadline: 10_000, maxSteps: 10, now: () => 0,
+        snapshot: async () => ({}), waitIfPaused: async () => {},
+        plan: async () => {
+          plans += 1;
+          return plans === 1 ? { type: 'type', ref: 'e1', text: 'SNFX audit' }
+            : { type: 'finish', summary: 'Read-only follow-up completed' };
+        },
+        execute: api.execute,
+        addEvent: (_job, type, message) => job.events.push({ type, message }),
+        waitForFollowup: async () => {
+          followups += 1;
+          assert.strictEqual(job.status, 'awaiting_followup');
+          if (followups > 1) return false;
+          assert.match(job.result, /not approved.*proposed action was not sent/);
+          assert.strictEqual(job.pendingApproval, null);
+          assert.strictEqual(plans, 1, 'No replanning is allowed until a new instruction');
+          const resumed = resumeBrowserTask(job, 'Read the current title instead', () => {});
+          assert.strictEqual(resumed.ok, true);
+          return true;
+        },
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(job.status, 'awaiting_approval');
+      if (expired) timers[0].fn();
+      else job.resolveApproval(false);
+      await pending;
+      assert.deepStrictEqual(effects, []);
+      assert.strictEqual(job.events.filter(event => event.type === 'approval').length, 1);
+      assert.strictEqual(plans, 2);
+      assert.strictEqual(job.result, 'Read-only follow-up completed');
+    }
   });
 
   await check('pause and resume preserve ownership and reject mixed manual/agent control', async () => {

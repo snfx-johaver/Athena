@@ -314,6 +314,20 @@ async function approval(job, action, element, classification) {
     description: element && (element.label || element.text) || action.url || action.type,
     reason: classification.reason,
     url: job.url,
+    ...(action.type === 'type' ? {
+      preview: {
+        target: {
+          ref: String(action.ref || '').slice(0, 40),
+          label: String(element && (element.label || element.name || element.text) || 'Unlabelled field').slice(0, 160),
+          tag: String(element && element.tag || '').slice(0, 40),
+          type: String(element && element.type || '').slice(0, 40),
+          index: element.index,
+        },
+        text: String(element.type || '').toLowerCase() === 'password'
+          ? null : String(action.text || '').slice(0, 4000),
+        redacted: String(element.type || '').toLowerCase() === 'password',
+      },
+    } : {}),
   };
   addEvent(job, 'approval', classification.reason, job.pendingApproval);
   return new Promise((resolve) => {
@@ -355,7 +369,7 @@ async function execute(job, action) {
     const approved = await approval(job, action, element, classification);
     if (!approved) {
       addEvent(job, 'approval-denied', 'Action was not approved');
-      return;
+      return { denied: true };
     }
   }
   await waitIfPaused(job);

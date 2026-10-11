@@ -10299,6 +10299,20 @@
         if (approval) {
           var prompt = document.createElement('p');
           prompt.textContent = (approval.description || approval.action) + '. ' + (approval.reason || '');
+          if (approval.preview && approval.action === 'type') {
+            var target = approval.preview.target || {};
+            var targetPreview = document.createElement('p');
+            targetPreview.textContent = 'Replace text in: ' + (target.label || 'Unlabelled field')
+              + ' (' + (target.tag || 'field') + (target.type ? ', ' + target.type : '')
+              + '; snapshot ' + (target.ref || '?') + ', index ' + target.index + ').';
+            var textPreview = document.createElement('pre');
+            textPreview.style.whiteSpace = 'pre-wrap';
+            textPreview.style.overflowWrap = 'anywhere';
+            textPreview.textContent = approval.preview.redacted
+              ? 'Password text is hidden.'
+              : 'Exact text to send:\n' + JSON.stringify(String(approval.preview.text || ''));
+            browserTaskApproval.append(targetPreview, textPreview);
+          }
           var approve = document.createElement('button');
           approve.type = 'button';
           approve.textContent = 'Approve once';

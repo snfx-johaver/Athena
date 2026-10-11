@@ -72,7 +72,14 @@ async function runBrowserTaskSteps(job, options) {
       ref: action.ref || null,
       url: action.url || null,
     });
-    await options.execute(job, action);
+    const outcome = await options.execute(job, action);
+    if (job.cancelled) throw new Error('Task stopped');
+    if (outcome && outcome.denied) {
+      job.result = 'The action was not approved. The proposed action was not sent; this browser turn has ended.';
+      job.status = 'awaiting_followup';
+      options.addEvent(job, 'awaiting-followup', job.result);
+      if (!await options.waitForFollowup(job, options.deadline)) return;
+    }
   }
   throw new Error(job.step >= options.maxSteps
     ? 'Browser task reached its step limit'

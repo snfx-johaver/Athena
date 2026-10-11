@@ -133,6 +133,13 @@ another conversation leaves the live browser panel intact but suppresses late
 browser acknowledgements, results and errors in the new chat, including speech
 and queued history writes. An explicit follow-up attaches the next browser
 turn to the conversation that issued it.
+Typing approvals show the target field label, tag/type and snapshot reference
+with index, plus the exact bounded text that will be sent (up to 4000 code
+units). The preview renders as inert text with escaped whitespace; password
+contents are redacted from both the approval receipt and its audit event.
+Denial or approval expiry ends the current turn with an explicit no-action
+result and waits for a new follow-up; the planner cannot re-request the same
+denied action in a loop. A new explicit follow-up remains permitted.
 
 ## Durable task model
 
