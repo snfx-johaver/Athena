@@ -361,7 +361,7 @@ async function main() {
     assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
     assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
     assert.match(app, /\.catch\(function\(error\) \{\s*if \(requiredTelemetryLabel\) \{[^]*?requiredTelemetryUnavailable: true/);
-    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
+    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(clearGeneration !== historyClearGeneration\) return null;\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
   });
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
