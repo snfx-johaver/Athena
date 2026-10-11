@@ -277,6 +277,7 @@ const snapshot = {
   });
   await check('each icon opens the canonical agent board', async () => {
     const source = read('public/js/app.js');
+    const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostBoardsFor('));
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
     assert.match(bridge, /window.openFrostAgentBoard/);
     let loaded = 0, selected = null, focused = false;
@@ -287,7 +288,7 @@ const snapshot = {
     };
     const state = { data: null };
     const win = {};
-    vm.runInNewContext(bridge, {
+    vm.runInNewContext(boardIdentity + bridge, {
       window: win, frostState: state, Array,
       document: { querySelector: () => host },
       async loadFrostCommand() { loaded++; state.data = {
@@ -295,13 +296,14 @@ const snapshot = {
         boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }],
       }; },
       frostSetTab(key, slug) { selected = [key, slug]; },
-      frostCanonicalAgentKey(key) { return key; },
     });
     assert.equal((await win.openFrostAgentBoard('keeper')).ok, true);
     assert.deepEqual(selected, ['keeper', null]);
     assert.equal(focused, true);
     assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
     assert.deepEqual(selected, ['keeper', 'openclaw-keeper-memory']);
+    state.data.boards[0].agent_key = 'keeper-life';
+    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
     assert.equal((await win.openFrostAgentBoard('keeper', 'foreign-board')).ok, false);
     selected = null;
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);

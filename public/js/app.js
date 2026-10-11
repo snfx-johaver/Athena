@@ -2614,7 +2614,7 @@
     const host = document.querySelector('.custom-body--command');
     if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
     const selectedBoard = boardSlug
-      ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostCanonicalAgentKey(board.agent_key) === key)
+      ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostTabOf(board) === key)
       : null;
     if (boardSlug && !selectedBoard) return { ok: false, error: 'This agent action board is unavailable.' };
     frostSetTab(key, selectedBoard ? selectedBoard.slug : null);
