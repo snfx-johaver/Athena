@@ -105,11 +105,15 @@ check('browser-context navigation remains a follow-up without implying policy ap
     'In the browser, go to http://192.168.1.5:9900. Ask for approval before navigating.',
     'On this browser: click the first link',
     'In the browser, please scroll down',
+    'Use the browser to type exactly SNFX approval audit into the existing search field.',
   ]) assert.strictEqual(context.detect(prompt), true, prompt);
   for (const prompt of [
     'In the browser, do not go to example.com',
     'In the browser, explain the page',
     'Search the web for recent AI news',
+    'Use the browser to do not submit the form',
+    'Use the browser to explain the page',
+    'Use the browser to search the web for recent AI news',
   ]) assert.strictEqual(context.detect(prompt), false, prompt);
   assert.doesNotMatch(app, /I have opened the isolated browser/);
   assert.match(app, /The isolated browser task has been queued/);
@@ -371,8 +375,10 @@ check('terminal browser sessions start explicit navigation afresh and reject oth
   for (const surface of ['text', 'voice']) {
     for (const status of ['completed', 'failed', 'stopped', 'running', 'paused', 'awaiting_approval', 'awaiting_followup']) {
       for (const enabled of [false, true]) {
-        for (const explicit of [false, true]) {
-          const text = explicit
+        for (const explicit of [false, true, 'use-browser']) {
+          const text = explicit === 'use-browser'
+            ? 'Use the browser to open https://example.com and report title'
+            : explicit
             ? 'Open a browser to https://example.com and report title'
             : 'Click the first link';
           const calls = [];

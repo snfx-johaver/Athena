@@ -358,6 +358,10 @@ presents the card while retaining the AI answer and private board context.
 It does not trigger automatic public search; an explicit public-search request
 still follows the search path.
 
+Browser follow-ups accept the explicit "Use the browser to..." prefix as well
+as direct action wording. An awaiting-followup task continues on the same
+session; running, paused and approval-waiting tasks retain the busy gate.
+
 The Command Centre Agent Tasks widget polls only while the Command Centre is
 visible and displays persisted status and current activity. It groups pending
 approvals and failures ahead of active work and recent outcomes, exposes

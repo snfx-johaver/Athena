@@ -9835,6 +9835,7 @@
         var value = String(text || '').trim().toLowerCase();
         if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
         value = value.replace(/^(?:in|on)\s+(?:the|this)\s+browser[,:\s]+/, '');
+        value = value.replace(/^use\s+(?:(?:the|this)\s+)?browser\s+to\s+/, '');
         if (/\b(?:search the web|search online|find online|browse the web|on the web)\b/.test(value)) return false;
         var action = '(?:accept|agree|dismiss|click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)';
         return new RegExp('^(?:(?:please|now|next|then)\\s+)*(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?' + action + '\\b').test(value)
