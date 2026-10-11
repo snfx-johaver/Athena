@@ -106,11 +106,11 @@ const MUTANTS = [
     why: 'closing the double dispatch must not trade it for a stuck guard',
     from: [
       '        try {',
-      '          doChatInner();',
+      '          return doChatInner(turn, controller);',
       '        } catch (err) {',
     ].join('\n'),
     to: [
-      '        doChatInner();',
+      '        doChatInner(turn, controller);',
       '        if (false) {',
     ].join('\n'),
   },

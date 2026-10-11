@@ -98,8 +98,9 @@ function lift(name, signature) {
 }
 
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
-const SRC_DOCHAT = lift('doChat', 'doChat()');
-const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
+const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal)');
 // The search fetch is wrapped in a deadline, so the helper that wraps it is
 // part of the path under test and is lifted too rather than faked. Faking it
 // would put a stub between this suite and the dispatch it counts, and the
@@ -159,6 +160,8 @@ function run(opts) {
     isStreaming: false,
     historyClearGeneration: 0,
     chatInFlight: false,
+    activeClientTurn: null,
+    window: {},
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
     chatHistory: state.chatHistory,
@@ -194,7 +197,7 @@ function run(opts) {
 
   vm.runInContext(
     SRC_CTX_CONSTS + '\n'
-    + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_BEGINTURN + '\n' + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
     + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
     + SRC_COMPACT_REF + '\n' + SRC_REMEMBER + '\n' + SRC_SEARCH + '\n', sandbox);
 
@@ -362,14 +365,15 @@ const SEARCH_FAILED = 'Search failed';
     const counter = { n: 0 };
     const sandbox = {
       console: { log() {}, error() {} },
-      isStreaming: false, chatInFlight: false,
+      isStreaming: false, chatInFlight: false, activeClientTurn: null,
+      AbortController, window: {},
       sendBtn: { disabled: false },
       hideTyping() {}, appendMessage() {}, chatFailureMessage() { return ''; },
       doChatInner() { counter.n++; },
     };
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n', sandbox);
+    vm.runInContext(SRC_BEGINTURN + '\n' + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n', sandbox);
 
     vm.runInContext('doChat()', sandbox);
     eq(counter.n, 1, 'the first turn dispatches');
@@ -394,7 +398,7 @@ const SEARCH_FAILED = 'Search failed';
     // sites were open-coded before; a fourth condition to clear is exactly how
     // one gets missed, so assert the teardown is centralised rather than
     // trusting that it was.
-    const inner = APP_JS.slice(APP_JS.indexOf('      function doChatInner() {'));
+    const inner = APP_JS.slice(APP_JS.indexOf('      function doChatInner(turn, controller) {'));
     const strayClears = (inner.match(/isStreaming = false;/g) || []).length;
     eq(strayClears, 0,
       'no open-coded `isStreaming = false` survives inside the chat turn',

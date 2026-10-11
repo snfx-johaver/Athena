@@ -1836,6 +1836,12 @@ export class VoiceController {
       // what used to leave the browser's recording indicator lit afterwards.
       const hub = getAudioHub();
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
+      if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn))) {
+        hub.release(RECORDER_CONSUMER_ID);
+        this._setState('isRecording', false);
+        if (!this.conversationActive) this.resumeListening();
+        return;
+      }
       // A successful acquisition is the only proof of permission that does not
       // require a second API. It must be recorded, or a user who denies once
       // and then grants stays labelled `denied` for the life of the tab -- a
@@ -2095,8 +2101,14 @@ export class VoiceController {
         }
         if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
+        if (!bargeInMode && this._pendingModelTurn) {
+          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) bargeInOnsetFrames += 1;
+          else bargeInOnsetFrames = 0;
+          if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) this._interruptHttpSpeech();
+        }
+
         if (bargeInMode && !bargeInDetected) {
-          if (!this.isSpeaking) {
+          if (this.muted || (!this.isSpeaking && !this._pendingModelTurn)) {
             this._stopRecorder('bargeMonitorEnded');
             return;
           }
@@ -2105,6 +2117,7 @@ export class VoiceController {
           if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) {
             bargeInDetected = true;
             this._httpBargeInDetected = true;
+            if (!this.conversationActive) this.beginConversation();
             speechStartOffsetMs = Math.max(0, Date.now() - recordingStartTime
               - (BARGE_IN_ONSET_FRAMES + 1) * SILENCE_POLL_MS);
             chunks.push(...preRoll);
@@ -2168,8 +2181,35 @@ export class VoiceController {
     }
   }
 
+  beginPendingModelTurn(cancel) {
+    const trigger = this.activeTrigger();
+    const armed = !this.muted
+      && (this.conversationActive || this.isListening || this.isRecording
+        || (trigger && trigger.running === true));
+    const turn = {
+      interrupted: false,
+      cancel,
+      finish: ({ keepMonitor = false } = {}) => {
+        if (this._pendingModelTurn !== turn) return;
+        this._pendingModelTurn = null;
+        this._setState('isProcessing', false);
+        if (!this.isSpeaking && !keepMonitor) {
+          this._cancelHttpBargeInMonitor();
+          if (!this.conversationActive) this.resumeListening();
+        }
+      },
+    };
+    if (armed) {
+      this._pendingModelTurn = turn;
+      this._setState('isProcessing', true);
+      this._armHttpBargeIn();
+    }
+    return turn;
+  }
+
   _armHttpBargeIn() {
-    if (!this.conversationActive || this.config.OPENCLAW_BROWSER_TALK || this.isRecording) return;
+    if (this.muted || (!this.conversationActive && !this._pendingModelTurn)
+        || this.config.OPENCLAW_BROWSER_TALK || this.isRecording) return;
     this.startRecording({ bargeIn: true }).catch((err) => {
       console.warn('[Frost] HTTP barge-in monitor unavailable:', err && err.message);
     });
@@ -2181,6 +2221,12 @@ export class VoiceController {
   }
 
   _interruptHttpSpeech() {
+    const pendingTurn = this._pendingModelTurn;
+    this._pendingModelTurn = null;
+    if (pendingTurn) {
+      pendingTurn.interrupted = true;
+      pendingTurn.cancel();
+    }
     const activeSpeech = this._activeSpeech;
     this._activeSpeech = null;
     if (activeSpeech) activeSpeech.stop();
@@ -2379,6 +2425,8 @@ export class VoiceController {
       return;
     }
 
+    const transcription = {};
+    this._activeTranscription = transcription;
     try {
       // Two flags, not one, because these are two different waits and the UI
       // has a distinct animation for each that has never been reachable.
@@ -2555,13 +2603,17 @@ export class VoiceController {
       // stuck `transcribing` animation over an idle system -- which is the
       // same defect as the mic button that stayed `active`, wearing a
       // different state name.
-      this._setState('isTranscribing', false);
+      if (this._activeTranscription === transcription) {
+        this._activeTranscription = null;
+        this._setState('isTranscribing', false);
+      }
     }
   }
 
   // ---- LLM Chat (Dolphin via server proxy) ----
 
   async _doChat(userText) {
+    if (this._pendingModelTurn) this._interruptHttpSpeech();
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
     let routeDetail = '';
@@ -2569,10 +2621,13 @@ export class VoiceController {
     let speech = null;
     const chatAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this._activeChatAbort = chatAbort;
+    const pendingTurn = this.beginPendingModelTurn(() => { if (chatAbort) chatAbort.abort(); });
+    const interrupted = () => pendingTurn.interrupted || (chatAbort && chatAbort.signal.aborted);
     try {
       const widgetTask = this.tryWidgetTask(userText);
       if (widgetTask) {
         await widgetTask;
+        if (interrupted()) return;
         recordVoiceActivity(
           'widget',
           'Widget command',
@@ -2587,6 +2642,7 @@ export class VoiceController {
       if (browserTask) {
         this._setState('isProcessing', true);
         const browserResult = await browserTask;
+        if (interrupted()) return;
         this._setState('isProcessing', false);
         recordVoiceActivity(
           'browser',
@@ -2598,10 +2654,11 @@ export class VoiceController {
         this.resumeListening();
         return;
       }
-      const agentTask = this.tryAgentTask(userText);
+      const agentTask = this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
       if (agentTask) {
         this._setState('isProcessing', true);
         await agentTask;
+        if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         this._setState('isProcessing', false);
         recordVoiceActivity(
           'agent',
@@ -2617,6 +2674,7 @@ export class VoiceController {
       const routedTurn = typeof this.resolveTurnRoute === 'function'
         ? await this.resolveTurnRoute(userText)
         : null;
+      if (interrupted()) return;
       if (routedTurn && routedTurn.route === 'routing-error') {
         const error = new Error(
           routedTurn.error || 'Home Assistant routing is unavailable. Nothing was executed.'
@@ -2673,6 +2731,7 @@ export class VoiceController {
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
+      if (interrupted()) return;
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
       if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
         window.SNFXUpdateRequestPath(res.ok ? 'responding' : 'failed', {
@@ -2739,6 +2798,7 @@ export class VoiceController {
 
       while (true) {
         const { done, value } = await reader.read();
+        if (interrupted()) return;
         if (done) break;
         parser.push(value);
       }
@@ -2761,9 +2821,8 @@ export class VoiceController {
       // returning to listening.
       await speech.finish();
     } catch (err) {
-      if (chatAbort && this._interruptedChatAbort === chatAbort) {
+      if (interrupted()) {
         this._interruptedChatAbort = null;
-        this._setStates({ isProcessing: false, isStreaming: false, isSpeaking: false });
         return;
       }
       if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
@@ -2796,6 +2855,7 @@ export class VoiceController {
       this.resumeListening();
     } finally {
       if (this._activeChatAbort === chatAbort) this._activeChatAbort = null;
+      pendingTurn.finish();
     }
   }
 

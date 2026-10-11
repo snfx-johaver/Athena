@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const sourceDir = path.join(root, 'public', 'js', 'frost');
@@ -317,6 +318,166 @@ try {
     await assert.rejects(() => playback._convertToWav(originalBlob, 1100),
       /Could not decode interruption audio/,
       'failed interruption decoding must not upload the old assistant audio');
+
+    let pendingCancelled = 0;
+    const pendingVoice = new VoiceController({}, { onStateChange() {} });
+    pendingVoice.isListening = true;
+    let pendingArm;
+    pendingVoice.startRecording = async (options) => { pendingArm = options; };
+    pendingVoice.resumeListening = async () => {};
+    const typedPending = pendingVoice.beginPendingModelTurn(() => { pendingCancelled += 1; });
+    assert.deepStrictEqual(pendingArm, { bargeIn: true },
+      'an armed typed model run must listen before the first token');
+    pendingVoice._interruptHttpSpeech();
+    assert.strictEqual(pendingCancelled, 1);
+    const nextPending = pendingVoice.beginPendingModelTurn(() => {});
+    typedPending.finish();
+    assert.strictEqual(pendingVoice._pendingModelTurn, nextPending,
+      'late old cleanup must not release the new pending turn');
+    assert.strictEqual(pendingVoice.isProcessing, true);
+    nextPending.finish();
+    pendingVoice.muted = true;
+    pendingArm = null;
+    const mutedPending = pendingVoice.beginPendingModelTurn(() => {});
+    assert.strictEqual(pendingArm, null, 'typed model runs must never acquire a muted microphone');
+    mutedPending.finish();
+
+    let resolveModel;
+    let requestSignal;
+    let responses = 0;
+    const modelVoice = new VoiceController({}, {
+      onStateChange() {},
+      onResponse() { responses += 1; },
+      onError(error) { throw new Error('Old model must not report an error: ' + error); },
+    });
+    modelVoice.conversationActive = true;
+    modelVoice.startRecording = async () => { pendingArm = true; };
+    modelVoice.resumeListening = async () => {};
+    modelVoice._fetchWithRetry = async (_url, options) => {
+      requestSignal = options.signal;
+      return new Promise(resolve => { resolveModel = resolve; });
+    };
+    const pendingChat = modelVoice._doChat('A slow model question.');
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    assert(requestSignal && !requestSignal.aborted, 'the pending model control must reach fetch');
+    modelVoice._interruptHttpSpeech();
+    assert.strictEqual(requestSignal.aborted, true, 'speech onset must abort the pending model request');
+    const replacementPending = modelVoice.beginPendingModelTurn(() => {});
+    resolveModel({ headers: new Headers(), ok: true });
+    await pendingChat;
+    assert.strictEqual(responses, 0, 'late pending-model output must not reach the replacement turn');
+    assert.strictEqual(modelVoice._pendingModelTurn, replacementPending);
+    assert.strictEqual(modelVoice.isProcessing, true,
+      'late pending-model abort completion must not reset the replacement state');
+    replacementPending.finish();
+
+    let finishAgent;
+    let agentSignal;
+    modelVoice.tryAgentTask = (_text, options) => {
+      agentSignal = options.signal;
+      return new Promise(resolve => { finishAgent = resolve; });
+    };
+    const agentChat = modelVoice._doChat('An explicit delegated request.');
+    assert(agentSignal && !agentSignal.aborted, 'voice delegation must receive its turn signal');
+    modelVoice._interruptHttpSpeech();
+    const newerPending = modelVoice.beginPendingModelTurn(() => {});
+    finishAgent();
+    await agentChat;
+    assert(agentSignal.aborted, 'voice delegated interruption must reach the app lifecycle signal');
+    assert.strictEqual(modelVoice._pendingModelTurn, newerPending,
+      'late delegated receipt must not reset the replacement voice state');
+    assert.strictEqual(modelVoice.isProcessing, true);
+    newerPending.finish();
+
+    const transcriptionVoice = new VoiceController({}, { onStateChange() {} });
+    transcriptionVoice.conversationActive = true;
+    transcriptionVoice.resumeListening = async () => {};
+    transcriptionVoice._blobToBase64 = async () => '';
+    let finishOldModel;
+    let finishNextTranscription;
+    let transcriptionRequests = 0;
+    transcriptionVoice._fetchWithRetry = async () => {
+      transcriptionRequests += 1;
+      if (transcriptionRequests === 1) return { json: async () => ({ text: 'A first utterance.' }) };
+      return new Promise(resolve => { finishNextTranscription = resolve; });
+    };
+    transcriptionVoice._doChat = async () => new Promise(resolve => { finishOldModel = resolve; });
+    const oldTranscription = transcriptionVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    assert(finishOldModel, 'transcription ownership control must reach the old model await');
+    const nextTranscription = transcriptionVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    finishOldModel();
+    await oldTranscription;
+    assert.strictEqual(transcriptionVoice.isTranscribing, true,
+      'old model finally must not clear the replacement transcription');
+    transcriptionVoice.conversationActive = false;
+    finishNextTranscription({ json: async () => ({ text: '' }) });
+    await nextTranscription;
+    assert.strictEqual(transcriptionVoice.isTranscribing, false);
+
+    amplitude = 0;
+    now = 10000;
+    const waiting = new VoiceController({}, { onStateChange() {} });
+    waiting.conversationActive = true;
+    waiting.resumeListening = async () => {};
+    waiting._startSttStream = () => {};
+    let onsetCancellations = 0;
+    try {
+      Date.now = () => now;
+      globalThis.setInterval = callback => { poll = callback; return 1; };
+      globalThis.clearInterval = () => {};
+      globalThis.setTimeout = () => 2;
+      globalThis.clearTimeout = () => {};
+      const longRun = waiting.beginPendingModelTurn(() => { onsetCancellations += 1; });
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+      assert(waiting.mediaRecorder, 'pending model must acquire the real recorder path');
+      for (let index = 0; index < 40; index += 1) { now += 50; poll(); }
+      assert(waiting.mediaRecorder && waiting.mediaRecorder.state === 'recording',
+        'long first-token delay must not stop the pending-run microphone');
+      amplitude = 30;
+      for (let index = 0; index < 3; index += 1) { now += 50; poll(); }
+      assert.strictEqual(onsetCancellations, 1, 'bounded onset must cancel the silent pending model');
+      assert.strictEqual(longRun.interrupted, true);
+      assert.strictEqual(waiting.isRecording, true, 'the next utterance must retain its recorder');
+      waiting._stopRecorder('teardown');
+      await stoppedRecording;
+      const mutedDuringRun = waiting.beginPendingModelTurn(() => { onsetCancellations += 1; });
+      for (let index = 0; index < 10; index += 1) await Promise.resolve();
+      waiting.muted = true;
+      poll();
+      await stoppedRecording;
+      assert.strictEqual(waiting.isRecording, false, 'muting a pending run must release its recorder');
+      assert.strictEqual(mutedDuringRun.interrupted, false, 'mute is not task cancellation');
+      mutedDuringRun.finish();
+    } finally {
+      Date.now = realNow;
+      globalThis.setInterval = realInterval;
+      globalThis.clearInterval = realClearInterval;
+      globalThis.setTimeout = realTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    }
+
+    const acquisitionErrors = [];
+    const acquisitionVoice = new VoiceController({}, {
+      onStateChange() {},
+      onError: error => acquisitionErrors.push(error),
+    });
+    acquisitionVoice.isListening = true;
+    acquisitionVoice.resumeListening = async () => {};
+    let completeAcquire;
+    let releasedClaims = 0;
+    hub.acquire = async () => new Promise(resolve => { completeAcquire = resolve; });
+    hub.release = () => { releasedClaims += 1; };
+    const completedBeforeMic = acquisitionVoice.beginPendingModelTurn(() => {});
+    assert(completeAcquire, 'acquisition-race control must be waiting on the hub');
+    completedBeforeMic.finish();
+    completeAcquire({ context: { createAnalyser() { throw new Error('stale claim used'); } } });
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    assert.strictEqual(acquisitionErrors.length, 0,
+      'a model ending during mic acquisition must not fabricate a microphone failure');
+    assert.strictEqual(releasedClaims, 1);
+    assert.strictEqual(acquisitionVoice.isRecording, false);
   `);
   const runFile = path.join(tempDir, 'run.mjs');
   execFileSync(process.execPath, [runFile], { cwd: tempDir, stdio: 'inherit' });
@@ -343,6 +504,16 @@ try {
     ['unsafe decode fallback',
       "if (tailMs !== null) throw new Error('Could not decode interruption audio', { cause: err });",
       '/* interruption decode failure hidden */', 'Missing expected rejection'],
+    ['pending model monitor', 'if (this.muted || (!this.isSpeaking && !this._pendingModelTurn))',
+      'if (this.muted || !this.isSpeaking)', 'long first-token delay must not stop'],
+    ['armed typed monitor', 'this.conversationActive || this.isListening || this.isRecording',
+      'this.conversationActive || this.isRecording', 'an armed typed model run must listen'],
+    ['pending model ownership', 'if (this._pendingModelTurn !== turn) return;',
+      '/* pending ownership removed */', 'late old cleanup must not release'],
+    ['transcription ownership', 'if (this._activeTranscription === transcription)',
+      'if (true)', 'old model finally must not clear'],
+    ['pending acquisition race', 'if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))',
+      'if (false)', 'model ending during mic acquisition must not fabricate'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(source.includes(needle), `mutation did not match: ${name}`);
@@ -362,3 +533,228 @@ try {
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }
+
+const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+
+function appHarness(source, cancellationFails = false) {
+  const agentStart = source.indexOf('      function doAgentTask(');
+  const agentEnd = source.indexOf('      function showTyping()', agentStart);
+  const chatStart = source.indexOf('      var chatInFlight = false;');
+  const chatEnd = source.indexOf('      // ---- VOICE SYSTEM', chatStart);
+  assert(agentStart >= 0 && agentEnd > agentStart && chatStart >= 0 && chatEnd > chatStart,
+    'the app lifecycle extractor must locate the shipped functions');
+  const requests = [];
+  const messages = [];
+  const voiceTurns = [];
+  let recovery;
+  let recoveryStops = 0;
+  function element() {
+    return { textContent: '', innerHTML: '', appendChild() {}, append() {}, replaceChildren() {} };
+  }
+  const voice = {
+    beginPendingModelTurn(cancel) {
+      const turn = { cancel, finished: false, finish(options) {
+        this.finished = true; this.options = options;
+      } };
+      voiceTurns.push(turn);
+      return turn;
+    },
+  };
+  const sandbox = {
+    console, AbortController, AbortSignal, Headers, Intl, performance,
+    setInterval: () => 1, clearInterval() {}, setTimeout() {},
+    window: {
+      Frost: { voiceController: voice },
+      SNFXChatHistoryState: { buildAgentTaskObjective: (_history, objective) => objective },
+      SNFXAgentTaskRecovery: {
+        create(options) {
+          recovery = options;
+          return { start: () => ({ stop() { recoveryStops += 1; } }) };
+        },
+      },
+      snfxCsrfToken: () => '',
+      _frostSetSpeaking() {}, _frostSetAudioLevel() {},
+      FrostChatStream: require('../public/js/frost/chatStream'),
+    },
+    document: { createElement: element },
+    EventSource: function() {},
+    historyClearGeneration: 0, browserConversationGeneration: 0,
+    historyWriteChain: Promise.resolve(), currentConversationId: 'conversation',
+    currentProvider: 'openclaw', currentModel: 'existing-model', openclawConfigured: true,
+    isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
+    isMcpEnabled: false, lifecycleProjector: null,
+    chatHistory: [{ role: 'user', content: 'A model question.', channel: 'direct' }],
+    sendBtn: { disabled: false }, messagesEl: { scrollHeight: 0 },
+    resolveAgentTaskOwner: () => ({ id: 'main', name: 'Frost' }),
+    ensureConversation: async () => 'conversation',
+    publishRequestPath: () => ({ id: 'request' }),
+    updateRequestPath() {}, showTyping() {}, hideTyping() {},
+    isExplicitHomeAssistantControlRequest: () => false,
+    resolveHomeAssistantControlProvider: () => '',
+    createAgentTaskCancelControl: element,
+    csrfReady: async () => {},
+    appendMessage(_role, text) { const node = element(); node.textContent = text; messages.push(node); return node; },
+    formatMarkdown: text => text, appendExecutionVisibility() {},
+    persistDurableMessage() {}, recordActivity() {}, chatFailureMessage: () => 'Model failed',
+    readExecutionVisibility: () => null, readRagSources: () => [],
+    applyRequestPathSignal() {}, appendRagCitations() {},
+  };
+  sandbox.document.dispatchEvent = () => {};
+  sandbox.CustomEvent = class {};
+  sandbox.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
+  sandbox.window.snfxCsrfFetch = (url, options) => {
+    if (url.endsWith('/cancel')) {
+      requests.push({ url, options });
+      return Promise.resolve({
+        ok: !cancellationFails,
+        json: async () => cancellationFails ? { error: 'synthetic cancellation failure' }
+          : { task: { id: 'task', status: 'cancellation_requested' } },
+      });
+    }
+    return sandbox.fetch(url, options);
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
+  return { sandbox, requests, messages, voiceTurns,
+    get recovery() { return recovery; }, get recoveryStops() { return recoveryStops; } };
+}
+
+async function settle() {
+  for (let index = 0; index < 30; index += 1) await Promise.resolve();
+}
+
+async function appPendingControls(source) {
+  const ordinary = appHarness(source);
+  const completed = ordinary.sandbox.doChat();
+  const frames = ['data: {"choices":[{"delta":{"content":"An ordinary answer."}}]}\n\n',
+    'data: [DONE]\n\n'];
+  let frameIndex = 0;
+  ordinary.requests[0].resolve({ ok: true, headers: new Headers(), body: { getReader() {
+    return { read: async () => frameIndex < frames.length
+      ? { done: false, value: Buffer.from(frames[frameIndex++]) } : { done: true } };
+  } } });
+  await completed;
+  assert.strictEqual(ordinary.sandbox.chatHistory.length, 2,
+    'uninterrupted typed model must preserve its actual response');
+  assert.strictEqual(ordinary.sandbox.chatInFlight, false);
+  assert.strictEqual(ordinary.voiceTurns[0].options.keepMonitor, true,
+    'typed response must hand the pending microphone to immediate speech, not stop it');
+
+  const typed = appHarness(source);
+  const oldRequest = typed.sandbox.doChat();
+  const oldOwner = typed.sandbox.activeClientTurn;
+  assert.strictEqual(typed.requests.length, 1, 'typed pending control must dispatch exactly once');
+  const oldTurn = typed.voiceTurns[0];
+  oldTurn.cancel();
+  assert(typed.requests[0].options.signal && typed.requests[0].options.signal.aborted,
+    'typed model interruption must abort its actual request');
+  const nextRequest = typed.sandbox.doChat();
+  typed.sandbox.endChatTurn(oldOwner);
+  assert.strictEqual(typed.sandbox.chatInFlight, true,
+    'late typed cleanup must not release the replacement composer');
+  typed.requests[0].resolve({ ok: true, headers: new Headers() });
+  await oldRequest;
+  assert.strictEqual(typed.sandbox.chatInFlight, true,
+    'late typed response must not release the replacement composer');
+  assert.strictEqual(typed.messages.length, 0, 'late typed response must not append a model result or error');
+  typed.voiceTurns[1].cancel();
+  typed.requests[1].resolve({ ok: true, headers: new Headers() });
+  await nextRequest;
+
+  for (const cancellationFails of [false, true]) {
+    const delegated = appHarness(source, cancellationFails);
+    const creation = delegated.sandbox.doAgentTask('Research a topic.', 'voice', 'openclaw');
+    await settle();
+    assert.strictEqual(delegated.requests.length, 1, 'agent control must dispatch one durable task');
+    assert.strictEqual(delegated.requests[0].options.signal, undefined,
+      'task creation must not be abandoned without receiving its durable identity');
+    delegated.voiceTurns[0].cancel();
+    const nextTyped = delegated.sandbox.doChat();
+    delegated.requests[0].resolve({ ok: true,
+      json: async () => ({ task: { id: 'late-task', status: 'queued' } }) });
+    await creation;
+    await settle();
+    const cancellations = delegated.requests.filter(request => request.url.endsWith('/cancel'));
+    assert.strictEqual(cancellations.length, 1,
+      'a task identity arriving after interruption must be cancelled exactly once');
+    assert(cancellations[0].options.signal,
+      'task cancellation must carry a bounded request signal');
+    assert.strictEqual(delegated.sandbox.chatInFlight, true,
+      'late task creation must not clear the replacement composer');
+    assert.strictEqual(delegated.sandbox.chatHistory.length, 1,
+      'late delegated result must not attach to the replacement history');
+    assert.strictEqual(!!delegated.recovery, !cancellationFails,
+      'accepted late task cancellation must reconcile its terminal status, not model output');
+    const receipt = delegated.messages[0].textContent;
+    assert(receipt.includes(cancellationFails ? 'could not be confirmed' : 'cancellation requested'),
+      'task cancellation receipt must distinguish request status from remote completion');
+    assert(!receipt.includes('stopped'), 'request receipt must not invent remote stop confirmation');
+    if (!cancellationFails) {
+      delegated.recovery.onTerminal({ id: 'late-task', status: 'cancelled' });
+      assert(delegated.messages[0].textContent.includes('cancelled'),
+        'measured terminal cancellation must replace the request-only status');
+    }
+    delegated.voiceTurns[1].cancel();
+    delegated.requests[1].resolve({ ok: true, headers: new Headers() });
+    await nextTyped;
+  }
+
+  const activeAgent = appHarness(source);
+  const created = activeAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+  await settle();
+  activeAgent.requests[0].resolve({ ok: true,
+    json: async () => ({ task: { id: 'active-task', status: 'queued' } }) });
+  await created;
+  assert(activeAgent.recovery, 'active delegated control must establish recovery callbacks');
+  activeAgent.voiceTurns[0].cancel();
+  const nextTyped = activeAgent.sandbox.doChat();
+  await settle();
+  activeAgent.recovery.onProgress({ safe_summary: 'Old progress' });
+  activeAgent.recovery.onTerminal({ id: 'active-task', status: 'completed', result_summary: 'Old result' });
+  await settle();
+  assert.strictEqual(activeAgent.sandbox.chatHistory.length, 1,
+    'late interrupted agent completion must not append history');
+  assert.strictEqual(activeAgent.sandbox.chatInFlight, true,
+    'late interrupted agent completion must not release the replacement composer');
+  assert.strictEqual(activeAgent.recoveryStops, 0,
+    'task status recovery must remain until cancellation reaches a measured terminal state');
+  activeAgent.voiceTurns[1].cancel();
+  activeAgent.requests[1].resolve({ ok: true, headers: new Headers() });
+  await nextTyped;
+
+  const normalAgent = appHarness(source);
+  const normalCreation = normalAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+  await settle();
+  normalAgent.requests[0].resolve({ ok: true,
+    json: async () => ({ task: { id: 'normal-task', status: 'queued' } }) });
+  await normalCreation;
+  assert.strictEqual(normalAgent.sandbox.chatInFlight, true,
+    'normal durable creation must retain ownership until a terminal task result');
+  normalAgent.recovery.onTerminal({ id: 'normal-task', status: 'completed',
+    result_summary: 'A measured ordinary task result.' });
+  assert.strictEqual(normalAgent.sandbox.chatHistory.length, 2);
+  assert.strictEqual(normalAgent.sandbox.chatInFlight, false);
+}
+
+async function runAppControls() {
+  await appPendingControls(appSource);
+  const mutations = [
+    ['typed request abort', 'signal: controller.signal,', '', 'typed model interruption must abort'],
+    ['late task cancellation', 'if (task) requestInterruptedTaskCancellation(task);',
+      'if (task) { /* late cancellation removed */ }', 'task identity arriving after interruption'],
+    ['late client cleanup', 'if (turn && activeClientTurn !== turn) return;',
+      '/* ownership guard removed */', 'late typed cleanup must not release'],
+  ];
+  for (const [name, needle, replacement, expectedFailure] of mutations) {
+    assert(appSource.includes(needle), `app mutation did not match: ${name}`);
+    let failure;
+    try { await appPendingControls(appSource.replaceAll(needle, replacement)); }
+    catch (error) { failure = error; }
+    assert(failure && failure.message.includes(expectedFailure),
+      `app mutation must fail the intended assertion: ${name}\n${failure && failure.stack}`);
+    console.log(`  MUST-FAIL caught: app ${name}`);
+  }
+  console.log('Pending model interruption: typed and delegated request controls passed');
+}
+
+runAppControls().catch(error => { console.error(error); process.exitCode = 1; });

@@ -244,6 +244,7 @@ async function main() {
         ownsConversation: () => true,
         conversationGeneration: 0,
         task,
+        turn: { interrupted: false },
         endChatTurn() { unlocked++; },
       };
       const onTerminal = vm.runInNewContext(`(function(latest) { ${handler[1]} })`, context);
@@ -271,7 +272,7 @@ async function main() {
 
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const source = app.match(/function doAgentTask\(objective, surface, runtimeId\) \{[\s\S]*?\n      \}/);
+    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
@@ -301,6 +302,7 @@ async function main() {
         appendMessage: (...args) => { displayed.push(args); return { appendChild() {} }; },
         createAgentTaskCancelControl: () => ({}),
         persistDurableMessage: (...args) => persisted.push(args),
+        beginClientTurn: () => ({ interrupted: false }),
         endChatTurn() { ended++; },
         lifecycleProjector: null,
         document: { createElement: () => ({ appendChild() {} }) },

@@ -4758,7 +4758,7 @@ async function setupVoice() {
     },
 
     tryBrowserTask: (text) => window._frostTryBrowserTask ? window._frostTryBrowserTask(text) : null,
-    tryAgentTask: (text) => window._frostTryAgentTask ? window._frostTryAgentTask(text) : null,
+    tryAgentTask: (text, options) => window._frostTryAgentTask ? window._frostTryAgentTask(text, options) : null,
     resolveTurnRoute: (text) => window._frostResolveTurnRoute
       ? window._frostResolveTurnRoute(text)
       : Promise.resolve(null),

@@ -10762,7 +10762,9 @@
 
       window._frostResolveTurnRoute = resolveFutureTurnRoute;
 
-      window._frostTryAgentTask = function(text) {
+      window._frostTryAgentTask = function(text, options) {
+        var signal = options && options.signal;
+        if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
         if (isExplicitAgentDelegation(text)) {
@@ -10772,14 +10774,14 @@
           } else {
             lastDelegated.channel = 'agent';
           }
-          return doAgentTask(text, 'voice', 'openclaw');
+          return doAgentTask(text, 'voice', 'openclaw', signal);
         }
         if (interactionMode !== 'agent'
             || window.FrostPersona.simpleCommandKind(text)
             || (isExplicitHomeAssistantControlRequest(text) && !isExplicitAgentDelegation(text))
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
-          if (clearGeneration !== historyClearGeneration) return null;
+          if (clearGeneration !== historyClearGeneration || (signal && signal.aborted)) return null;
           if (route && route.requiredTelemetryUnavailable === true) {
             renderRequiredTelemetryUnavailable(route);
             return;
@@ -10802,13 +10804,13 @@
               mcp: true,
               runtimeId: route.provider,
             });
-            return doChat();
+            return doChat(signal);
           }
           var last = chatHistory[chatHistory.length - 1];
           if (!last || last.role !== 'user' || last.content !== text) {
             chatHistory.push({ role: 'user', content: text, channel: 'agent' });
           }
-          return doAgentTask(text, 'voice');
+          return doAgentTask(text, 'voice', null, signal);
         });
       };
 
@@ -11059,12 +11061,13 @@
       }
       window._frostCreateAgentTaskCancelControl = createAgentTaskCancelControl;
 
-      function doAgentTask(objective, surface, runtimeId) {
+      function doAgentTask(objective, surface, runtimeId, signal) {
+        if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         var conversationGeneration = browserConversationGeneration;
         var taskConversationId = currentConversationId;
         var ownsConversation = function() {
-          return conversationGeneration === browserConversationGeneration;
+          return conversationGeneration === browserConversationGeneration && !turn.interrupted;
         };
         var taskRuntime = runtimeId || currentProvider;
         if (taskRuntime === 'openclaw' && !openclawConfigured) {
@@ -11079,6 +11082,59 @@
         isStreaming = true;
         sendBtn.disabled = true;
         showTyping();
+        var createdTask = null;
+        var cancellationRequested = false;
+        var cancellationMessage = null;
+        var taskRecovery;
+        var turn = beginClientTurn(function() {
+          hideTyping();
+          endChatTurn(turn);
+          cancellationMessage = appendMessage('assistant',
+            'Agent task interruption requested. Effects already executed may not be reversible.');
+          if (createdTask) requestInterruptedTaskCancellation(createdTask);
+        }, signal);
+        function requestInterruptedTaskCancellation(task) {
+          if (cancellationRequested) return;
+          cancellationRequested = true;
+          csrfReady().then(function() {
+            return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/cancel', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json',
+                'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+              body: JSON.stringify({}),
+              signal: AbortSignal.timeout(15000),
+            });
+          }).then(function(response) {
+            return response.json().then(function(payload) {
+              if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
+              if (!payload.task || !payload.task.status) throw new Error('Task cancellation returned no task status');
+              cancellationMessage.textContent = 'Interrupted task status: '
+                + payload.task.status.replace(/_/g, ' ')
+                + '. Effects already executed may not be reversible.';
+              if (!taskRecovery && ['completed', 'failed', 'cancelled'].indexOf(payload.task.status) === -1) {
+                taskRecovery = window.SNFXAgentTaskRecovery.create({
+                  task: payload.task,
+                  fetch: fetch,
+                  EventSource: EventSource,
+                  onProgress: function() {},
+                  onReconnecting: function(_latest, error) {
+                    if (error) cancellationMessage.textContent = 'Task cancellation was requested, '
+                      + 'but terminal status could not be confirmed: ' + error.message;
+                  },
+                  onTerminal: reportInterruptedTaskStatus,
+                }).start();
+              }
+            });
+          }).catch(function(error) {
+            cancellationMessage.textContent = 'Task cancellation could not be confirmed: '
+              + (error.message || 'unavailable') + '. Check the task before retrying it.';
+          });
+        }
+        function reportInterruptedTaskStatus(task) {
+          cancellationMessage.textContent = 'Interrupted task status: '
+            + task.status.replace(/_/g, ' ')
+            + '. Effects already executed may not be reversible.';
+        }
         var requestedAgent = resolveAgentTaskOwner(objective);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
@@ -11087,11 +11143,12 @@
         var contextualObjective = window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
         return Promise.resolve(historyWriteChain).then(function() {
+          if (turn.interrupted) return null;
           if (!ownsConversation() && !taskConversationId) return null;
           if (taskConversationId) return taskConversationId;
           return ensureConversation(objective);
         }).then(function(conversationId) {
-          if (!conversationId) return null;
+          if (!conversationId || turn.interrupted) return null;
           return window.snfxCsrfFetch('/api/frost/tasks', {
             method: 'POST',
             headers: {
@@ -11125,9 +11182,15 @@
             return payload.task;
           });
         }).then(function(task) {
+          createdTask = task;
+          if (turn.interrupted) {
+            if (task) requestInterruptedTaskCancellation(task);
+            else cancellationMessage.textContent = 'Agent task creation interrupted before dispatch. No task was started.';
+            return;
+          }
           if (!task) {
             updateRequestPath('interrupted', null, requestPath.id);
-            if (clearGeneration === historyClearGeneration) endChatTurn();
+            if (clearGeneration === historyClearGeneration) endChatTurn(turn);
             return;
           }
           if (ownsConversation()) hideTyping();
@@ -11147,7 +11210,6 @@
             ? appendMessage('assistant',
               '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution)
             : document.createElement('div');
-          var taskRecovery;
           var cancelControl = createAgentTaskCancelControl(task, function() {
             if (taskRecovery) taskRecovery.reconcile();
           });
@@ -11261,6 +11323,7 @@
             fetch: fetch,
             EventSource: EventSource,
             onEvent: function(eventType, eventData) {
+              if (turn.interrupted) return;
               if (lifecycleProjector) {
                 lifecycleProjector.projectAgentFabric(eventData, {
                   requestId: requestPath.id,
@@ -11274,6 +11337,7 @@
               }
             },
             onProgress: function(data) {
+              if (turn.interrupted) return;
               updateRequestPath('responding', null, requestPath.id);
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
@@ -11282,6 +11346,7 @@
               taskMessage.appendChild(cancelControl);
             },
             onReconnecting: function(latest) {
+              if (turn.interrupted) return;
               updateRequestPath('interrupted', null, requestPath.id);
               if (latest && latest.current_activity) {
                 taskMessage.innerHTML = formatMarkdown(
@@ -11301,6 +11366,10 @@
               taskMessage.appendChild(cancelControl);
             },
             onTerminal: function(latest) {
+              if (turn.interrupted) {
+                reportInterruptedTaskStatus(latest);
+                return;
+              }
               try {
                 updateRequestPath(
                   latest.status === 'completed' ? 'completed'
@@ -11331,11 +11400,18 @@
                   }, conversationGeneration);
                 }
               } finally {
-                if (clearGeneration === historyClearGeneration) endChatTurn();
+                if (clearGeneration === historyClearGeneration) endChatTurn(turn);
               }
             },
           }).start();
         }).catch(function(error) {
+          if (turn.interrupted) {
+            if (!createdTask && cancellationMessage) {
+              cancellationMessage.textContent = 'Interrupted task creation did not return a task: '
+                + (error.message || 'unavailable') + '. Check task history before retrying.';
+            }
+            return;
+          }
           updateRequestPath('failed', null, requestPath.id);
           if (clearGeneration === historyClearGeneration) hideTyping();
           var suffix = error.task && error.task.id
@@ -11344,7 +11420,7 @@
           if (ownsConversation()) {
             appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
           }
-          if (clearGeneration === historyClearGeneration) endChatTurn();
+          if (clearGeneration === historyClearGeneration) endChatTurn(turn);
         });
       }
 
@@ -11988,19 +12064,47 @@
       // underway", which is a wider question than "has a chat POST already been
       // sent for this turn", and only the narrow one is a re-entrancy guard.
       var chatInFlight = false;
+      var activeClientTurn = null;
+
+      function beginClientTurn(cancel, signal) {
+        var turn = { interrupted: false, voice: null, signal: signal };
+        turn.interrupt = function() {
+          if (turn.interrupted) return;
+          turn.interrupted = true;
+          cancel();
+        };
+        activeClientTurn = turn;
+        var voice = window.Frost && window.Frost.voiceController;
+        if (voice && typeof voice.beginPendingModelTurn === 'function') {
+          turn.voice = voice.beginPendingModelTurn(turn.interrupt);
+        }
+        if (signal) {
+          signal.addEventListener('abort', turn.interrupt, { once: true });
+          if (signal.aborted) turn.interrupt();
+        }
+        return turn;
+      }
 
       // Every way a chat turn can end, in one place. There were three separate
       // `isStreaming = false; sendBtn.disabled = false;` sites and now there is
       // a fourth condition to clear with them; three copies of a two-line
       // teardown is how one of them gets missed, and a missed clear here does
       // not fail loudly -- it wedges the composer with no way back.
-      function endChatTurn() {
+      function endChatTurn(turn, keepMonitor) {
+        if (turn && activeClientTurn !== turn) return;
+        turn = turn || activeClientTurn;
+        if (turn) {
+          if (turn.signal) turn.signal.removeEventListener('abort', turn.interrupt);
+          if (turn.voice) turn.voice.finish({ keepMonitor: keepMonitor === true });
+        }
+        activeClientTurn = null;
         chatInFlight = false;
         isStreaming = false;
         sendBtn.disabled = false;
       }
 
-      function doChat() {
+      function doChat(signal) {
+        if (signal && signal.aborted) return Promise.resolve(null);
         // The guard lives HERE, with the state it protects, rather than at each
         // call site. sendMessage() checked isStreaming before calling; nothing
         // else did, so doSearchThenChat()'s handlers -- and any call site added
@@ -12012,9 +12116,15 @@
         chatInFlight = true;
         isStreaming = true;
         sendBtn.disabled = true;
+        var controller = new AbortController();
+        var turn = beginClientTurn(function() {
+          controller.abort();
+          hideTyping();
+          endChatTurn(turn);
+        }, signal);
 
         try {
-          doChatInner();
+          return doChatInner(turn, controller);
         } catch (err) {
           // A synchronous throw in the prologue below is the ONLY thing that
           // ever produced the double dispatch, so it is also the one path that
@@ -12022,11 +12132,11 @@
           // double dispatch would trade it for a permanently disabled composer.
           hideTyping();
           appendMessage('assistant', chatFailureMessage(null, null, null));
-          endChatTurn();
+          endChatTurn(turn);
         }
       }
 
-      function doChatInner() {
+      function doChatInner(turn, controller) {
         var clearGeneration = historyClearGeneration;
         showTyping();
 
@@ -12079,8 +12189,9 @@
             turnCapabilityProfiles.push('home-control');
           }
         }
-        fetch('/api/ai/chat', {
+        return fetch('/api/ai/chat', {
           method: 'POST',
+          signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model: chatModel,
@@ -12106,6 +12217,7 @@
           }),
         })
         .then(function(response) {
+          if (turn.interrupted) return;
           if (clearGeneration !== historyClearGeneration) {
             if (response.body) {
               var discardedReader = response.body.getReader();
@@ -12174,7 +12286,7 @@
           // `Math.random()` conveys nothing and averages to a constant.
           var tokensSinceTick = 0;
           var streamPulse = setInterval(function() {
-            if (!isStreaming || clearGeneration !== historyClearGeneration) { clearInterval(streamPulse); return; }
+            if (turn.interrupted || !isStreaming || clearGeneration !== historyClearGeneration) { clearInterval(streamPulse); return; }
             // Normalised against a brisk-but-ordinary rate. Ten deltas in an
             // 80 ms window reads as full amplitude; the cap keeps a burst from
             // pinning it rather than inventing headroom that is never used.
@@ -12214,7 +12326,11 @@
           });
 
           function read() {
-            reader.read().then(function(result) {
+            return reader.read().then(function(result) {
+              if (turn.interrupted) {
+                clearInterval(streamPulse);
+                return;
+              }
               if (clearGeneration !== historyClearGeneration) {
                 clearInterval(streamPulse);
                 if (!result.done) read();
@@ -12233,7 +12349,7 @@
                   privacyLabel: executionVisibility && executionVisibility.privacyLabel,
                   routingReason: executionVisibility && executionVisibility.routingReason,
                 });
-                endChatTurn();
+                endChatTurn(turn, true);
                 recordActivity(
                   'model',
                   activityLabel,
@@ -12243,7 +12359,7 @@
                 );
                 // Keep red/speaking for a moment after response finishes so user sees it
                 setTimeout(function() {
-                  if (clearGeneration !== historyClearGeneration) return;
+                  if (turn.interrupted || activeClientTurn || clearGeneration !== historyClearGeneration) return;
                   window._frostSetSpeaking(false);
                   window._frostSetAudioLevel(0);
                 }, 1500);
@@ -12254,9 +12370,10 @@
                 return;
               }
               streamParser.push(result.value);
-              read();
+              return read();
             }).catch(function(error) {
-              if (clearGeneration !== historyClearGeneration) return;
+              clearInterval(streamPulse);
+              if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
               var reason = error && error.reason;
               msgDiv.textContent = chatFailureMessage(undefined, reason,
                 executionVisibility && executionVisibility.runtimeId || currentProvider);
@@ -12270,13 +12387,13 @@
                 performance.now() - chatStarted,
                 false
               );
-              endChatTurn();
+              endChatTurn(turn);
             });
           }
-          read();
+          return read();
         })
         .catch(function(err) {
-          if (clearGeneration !== historyClearGeneration) return;
+          if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
           hideTyping();
           if (executionVisibility) executionVisibility.failed = true;
           updateRequestPath('failed', {
@@ -12299,7 +12416,7 @@
             chatFailureMessage(err && err.status, err && err.reason, err && err.provider || currentProvider),
             executionVisibility
           );
-          endChatTurn();
+          endChatTurn(turn);
         });
       }
 

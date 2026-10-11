@@ -137,6 +137,19 @@ and interruption lifecycle with failing mutation controls. These checks do not
 establish audible playback or acoustic echo cancellation on a user's device;
 that acceptance still requires a real microphone and speaker session.
 
+The same bounded recorder remains available while a model is waiting for its
+first token, including typed requests when voice is already armed. Muted or
+unarmed voice does not acquire a microphone for a typed request. Three
+consecutive onset polls interrupt the pending run and retain the next utterance.
+Ephemeral chat requests are aborted; a durable Agent task instead receives one
+request through its existing cancellation endpoint. If its creation receipt
+arrives after interruption, that task ID is reconciled and cancelled without
+retrying the creation POST. The UI distinguishes cancellation requested,
+measured terminal task status, and cancellation/status failures; executed
+effects are not claimed to have been reversed. Explicit task-button
+confirmation and action approvals remain unchanged. Old model responses,
+errors and cleanup cannot take ownership back from the replacement turn.
+
 ## Staying off
 
 Three independent layers, so no single mistake exposes the feature.
