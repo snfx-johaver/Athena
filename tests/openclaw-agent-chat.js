@@ -574,6 +574,28 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(generic.clients[0].calls.some(call =>
       ['sessions.describe', 'sessions.patch', 'tools.initialize'].includes(call.method)), false,
     'generic tasks retain normal prior policy without cap writes or unrelated initialization');
+
+    const reused = { effectiveTools: { agentId: 'grid', groups: [{ tools: [
+      { id: 'network_read__read_health' }, { id: 'protect_read__read_health' },
+    ] }] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(reused, {
+      preflightTools: true, allowedTools: ['network_read__read_health'],
+    }))).ok, true);
+    assert.deepStrictEqual(reused.appliedOverrides.allowedTools, ['network_read__read_health']);
+    const next = await runOpenclawAgentTurn(optionsFor(reused, {
+      preflightTools: true, allowedTools: ['protect_read__read_health'],
+    }));
+    assert.strictEqual(next.code, 'capability_unavailable');
+    assert.deepStrictEqual(reused.appliedOverrides.allowedTools, [],
+      'a reused session cannot replace its previous cap with a broader/different operation');
+    assert.strictEqual(reused.agentCalls.length, 1, 'the second scope never starts a model turn');
+    const empty = { priorOverrides: { allowedTools: [], webSearch: false },
+      effectiveTools: { agentId: 'grid', groups: [] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(empty, {
+      preflightTools: true, allowedTools: ['web_search'],
+    }))).code, 'capability_unavailable');
+    assert.strictEqual(empty.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
+      'a valid pre-existing deny-all overlay is preserved without a redundant patch');
   });
 
   await check('discovery and CAS failures remain terminal without retries, policy widening or model execution', async () => {
