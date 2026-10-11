@@ -470,6 +470,7 @@ async function httpTurnFixture(options = {}) {
       timer.fn();
       const result = await pending;
       assert.strictEqual(result.code, `${stage}_timeout`);
+      assert.strictEqual(result.stage, stage, 'timeout diagnostics retain the actual stage');
       assert.ok(scenario.sessionAbortParams);
       assert.strictEqual(timers.size, 0);
       assert.strictEqual(scenario.agentCalls.length, 1);
@@ -478,6 +479,71 @@ async function httpTurnFixture(options = {}) {
     const noTools = {};
     await runOpenclawAgentTurn(optionsFor(noTools, { schedule(fn) { timers.push(fn); } }));
     assert.strictEqual(timers.length, 0, 'queued/model time is not charged to the tool deadline');
+  });
+
+  await check('approval waits suspend the tool deadline without resetting its remaining budget, and denial/expiry stay explicit', async () => {
+    for (const decision of ['approve', 'deny', 'expire']) {
+      let resolveWait;
+      const timers = new Map();
+      let sequence = 0;
+      const scenario = {
+        clock: 0, waitPromise: new Promise(resolve => { resolveWait = resolve; }),
+        agentEvents: [{ stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: 'waiting' } }],
+      };
+      const pending = runOpenclawAgentTurn(optionsFor(scenario, {
+        now: () => scenario.clock,
+        schedule(fn, delay) { timers.set(++sequence, { fn, delay }); return sequence; },
+        cancelSchedule(id) { timers.delete(id); },
+      }));
+      await new Promise(resolve => setImmediate(resolve));
+      const client = scenario.clients[0];
+      const params = scenario.agentParams;
+      scenario.clock = 5000;
+      client.options.onEvent({
+        event: 'exec.approval.requested',
+        payload: {
+          id: 'approval-pause', createdAtMs: 5000, expiresAtMs: 95000,
+          request: { command: 'bounded operation', sessionKey: params.sessionKey, runId: params.idempotencyKey },
+        },
+      });
+      assert.strictEqual(timers.size, 1, 'only approval expiry remains while waiting for the human');
+      assert.strictEqual([...timers.values()][0].delay, 90000);
+      scenario.clock = 45000;
+      if (decision === 'expire') {
+        scenario.clock = 95000;
+        [...timers.values()][0].fn();
+      } else {
+        client.options.onEvent({
+          event: 'exec.approval.resolved',
+          payload: { id: 'approval-pause', decision: decision === 'approve' ? 'allow-once' : 'deny' },
+        });
+      }
+      if (decision === 'approve') {
+        assert.strictEqual(timers.size, 1);
+        assert.strictEqual([...timers.values()][0].delay, 25000,
+          '>30s human wait is not tool execution, and approval does not reset spent execution time');
+        scenario.clock = 45500;
+        client.options.onEvent({
+          event: 'agent', payload: {
+            sessionKey: params.sessionKey, runId: params.idempotencyKey, stream: 'tool',
+            data: { phase: 'result', name: 'network__readiness', toolCallId: 'waiting' },
+          },
+        });
+        resolveWait({ status: 'ok' });
+      }
+      const result = await pending;
+      assert.strictEqual(result.ok, decision === 'approve');
+      if (decision === 'approve') {
+        assert.strictEqual(result.timings.toolMs, 5500);
+        assert.strictEqual(result.timings.approvalWaitMs, 40000);
+      } else {
+        assert.strictEqual(result.code, decision === 'deny' ? 'approval_denied' : 'approval_expired');
+        assert.strictEqual(result.stage, 'approval');
+        assert.ok(scenario.sessionAbortParams);
+      }
+      assert.strictEqual(timers.size, 0, 'all approval and stage timers are cleaned up');
+      assert.strictEqual(scenario.agentCalls.length, 1, 'approval never redispatches the objective');
+    }
   });
 
   await check('actual durable adapter distinguishes fulfilled, blocked, unavailable and malformed generic outcomes', async () => {
