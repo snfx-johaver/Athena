@@ -34,7 +34,7 @@
     const dutchTime = /^(?:frost[, ]+)?(?:hoe laat is het(?: nu)?|wat is de tijd)[?.!]*$/i;
     if (englishTime.test(text) || dutchTime.test(text)) return 'time';
     if (/^(?:hey|hello|hi|good morning|good afternoon|good evening|hallo|hoi)(?:[,\s]+frost)?[.!?]*$/i.test(text)) return 'greeting';
-    if (/^(?:frost[,\s]+)?(?:tell me about yourself|who are you|what are you|introduce yourself|vertel me over jezelf|wie ben je)[.!?]*$/i.test(text)) return 'identity';
+    if (/^(?:frost[,\s]+)?(?:tell me (?:something )?about yourself|who are you|what are you|introduce yourself|vertel me over jezelf|wie ben je)[.!?]*$/i.test(text)) return 'identity';
     return null;
   }
 

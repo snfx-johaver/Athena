@@ -102,7 +102,7 @@ function serverContext() {
     vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'persona.js'), 'utf8'), browser);
     for (const [kind, queries] of [
       ['greeting', ['Hey,Frost', 'Hey, Frost', 'Hello!', 'Good evening, Frost.', 'Hoi Frost']],
-      ['identity', ['Tell me about yourself', 'Who are you?', 'Frost, introduce yourself.', 'Wie ben je?']],
+      ['identity', ['Tell me about yourself', 'Tell me something about yourself', 'Who are you?', 'Frost, introduce yourself.', 'Wie ben je?']],
       ['time', ['What is the time?', "What's the current time?", 'Hoe laat is het?']],
     ]) {
       for (const query of queries) {
@@ -113,6 +113,9 @@ function serverContext() {
     for (const query of [
       'Hey Frost, turn on my lights', 'Hey, good afternoon. Tell me which lights are on in my house.',
       'Tell me about yourself and my email', 'Tell me about your tools',
+      'Tell me something about yourself and my email',
+      'Tell me something about your tools', 'Ask GRID to tell me something about yourself',
+      'Do not tell me something about yourself', 'Translate "Tell me something about yourself"',
       'Who are you and what private files can you access?',
       'Do not tell me about yourself', 'Translate "Who are you?"', '"Hey, Frost"',
       'Ask GRID to tell me the time', 'What is the time in Tokyo?',
@@ -129,7 +132,7 @@ function serverContext() {
   await check('typed simple commands reach chat once in either mode, without tasks or search classifiers', () => {
     for (const mode of ['agent', 'direct']) {
       for (const provider of ['openclaw', 'local', '']) {
-        for (const query of ['Hey,Frost', 'Tell me about yourself', 'What is the time?']) {
+        for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?']) {
           const run = client(query, mode, provider);
           run.context.send();
           assert.deepEqual(run.calls.filter(call => ['chat', 'task', 'classifier'].includes(call[0])), [['chat']]);
@@ -144,7 +147,7 @@ function serverContext() {
   await check('voice task hook leaves simple commands to chat and explicit delegation unchanged', async () => {
     for (const provider of ['openclaw', 'local']) {
       const run = client('', 'agent', provider);
-      for (const query of ['Hey,Frost', 'Tell me about yourself', 'What is the time?']) {
+      for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?']) {
         assert.equal(await run.window._frostTryAgentTask(query), null);
       }
       assert.equal(run.calls.length, 0);
@@ -174,7 +177,7 @@ function serverContext() {
     const context = serverContext();
     const handler = routeHandler('/api/ai/chat', context);
     for (const provider of ['openclaw', 'local', '']) {
-      for (const query of ['Hey,Frost', 'Tell me about yourself', 'What is the time?']) {
+      for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?']) {
         const res = response();
         await handler({ body: {
           provider, model: 'unavailable-model', mcp: true,
