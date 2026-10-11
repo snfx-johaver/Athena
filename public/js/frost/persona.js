@@ -27,5 +27,30 @@
     return CORE + ' Keep spoken replies natural and compact. Avoid markdown, bullets, and lists unless Joris explicitly asks for detail.';
   }
 
-  return Object.freeze({ core: CORE, written, voice });
+  function simpleCommandKind(query) {
+    if (typeof query !== 'string') return null;
+    const text = query.trim().replace(/[’]/g, "'");
+    const englishTime = /^(?:frost[, ]+)?(?:what(?:'s| is) (?:the )?(?:current |local )?time(?: (?:now|right now))?|what time is it(?: (?:now|right now))?|tell me (?:the )?(?:current |local )?time)[?.!]*$/i;
+    const dutchTime = /^(?:frost[, ]+)?(?:hoe laat is het(?: nu)?|wat is de tijd)[?.!]*$/i;
+    if (englishTime.test(text) || dutchTime.test(text)) return 'time';
+    if (/^(?:hey|hello|hi|good morning|good afternoon|good evening|hallo|hoi)(?:[,\s]+frost)?[.!?]*$/i.test(text)) return 'greeting';
+    if (/^(?:frost[,\s]+)?(?:tell me about yourself|who are you|what are you|introduce yourself|vertel me over jezelf|wie ben je)[.!?]*$/i.test(text)) return 'identity';
+    return null;
+  }
+
+  function simpleReply(query) {
+    const kind = simpleCommandKind(query);
+    if (kind === 'greeting') {
+      return /^(?:hallo|hoi)\b/i.test(query.trim()) ? 'Ik ben er, Joris.' : "I'm here, Joris.";
+    }
+    if (kind === 'identity') {
+      return /\b(?:vertel me over jezelf|wie ben je)\b/i.test(query)
+        ? 'Ik ben Frost, de cognitieve architectuur en het Second Brain van Joris Haverkort. Ik help informatie, beslissingen en vervolgstappen te ordenen, zonder toegang of afgeronde acties te verzinnen.'
+        : CORE.slice(0, CORE.indexOf('.') + 1)
+          + ' I help organize information, decisions and next actions, without inventing access or completed work.';
+    }
+    return null;
+  }
+
+  return Object.freeze({ core: CORE, written, voice, simpleCommandKind, simpleReply });
 }));

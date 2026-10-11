@@ -138,15 +138,16 @@ check('explicit specialist delegation retains its owner before model routing or 
   const isInformation = Function('text', 'isExplicitAgentDelegation',
     extract('isAgentInformationRequest'));
   const resolveOwner = Function('text', 'explicitAgentTaskId', extract('resolveAgentTaskOwner'));
-  const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation',
+  const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation', 'window',
     extract('resolveMcpTurnRoute'));
+  const personaWindow = { FrostPersona: require('../public/js/frost/persona') };
   for (const id of [
     'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator',
     'grid', 'hearth', 'aureus', 'pulse', 'envoy',
   ]) {
     const text = `Ask ${id.toUpperCase()} to perform a bounded read-only task.`;
     assert.strictEqual(resolveOwner(text, explicitAgentTaskId).id, id);
-    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation) instanceof Promise);
+    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise);
   }
   for (const [text, id] of [
     ['Ask GRID to list Ollama models using live tools.', 'grid'],
@@ -159,7 +160,7 @@ check('explicit specialist delegation retains its owner before model routing or 
     assert.strictEqual(isInformation(text, isExplicitAgentDelegation), false, text);
     assert.strictEqual(resolveOwner(text, explicitAgentTaskId).id, id, text);
     // Any attempt to consult routing provider state throws in this isolated control.
-    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation) instanceof Promise, text);
+    assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise, text);
   }
   assert.strictEqual(explicitAgentTaskId('What is the current GRID board?'), '');
   assert.match(app, /isExplicitHomeAssistantControlRequest\(text\) && !isExplicitAgentDelegation\(text\)/);
@@ -190,7 +191,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       const context = {
         historyClearGeneration: 0,
         historyClearing: false,
-        window: {},
+        window: { FrostPersona: require('../public/js/frost/persona') },
         inputEl: { value: text, style: {} },
         sendBtn: { disabled: false },
         isStreaming: false,

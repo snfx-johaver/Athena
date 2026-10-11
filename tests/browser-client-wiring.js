@@ -19,6 +19,9 @@ const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/wid
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const delegationHelpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
   .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+const persona = require('../public/js/frost/persona');
+const personaPrelude = 'globalThis.window = globalThis.window || {}; '
+  + `window.FrostPersona = { simpleCommandKind: ${persona.simpleCommandKind.toString()} };\n`;
 const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
@@ -125,7 +128,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     'explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest',
   ].map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
-  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   for (const search of [false, true]) {
     for (const [text, browser] of [
       ['Open a Google website and search for something cool.', true],
@@ -374,7 +377,7 @@ check('terminal browser sessions start explicit navigation afresh and reject oth
   const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
   const reject = app.match(/function rejectBusyBrowserFollowUp\(text, surface\) \{[\s\S]*?\n      \}/)[0];
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
-  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const typedStart = send.indexOf('if (activeBrowserTask && isBrowserFollowUp(text)');
   const typedEnd = send.indexOf('} else if (isExplicitHomeAssistantControlRequest(text)', typedStart);
   assert.ok(typedStart >= 0 && typedEnd > typedStart, 'Typed browser dispatch must be found');
@@ -507,7 +510,7 @@ check('typed browser language fails visibly instead of delegating while the cuto
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
-  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const calls = [];
   vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
     historyClearGeneration: 0, historyClearing: false,
@@ -575,7 +578,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const agentCalls = [];
   const agentContext = {
     historyClearGeneration: 0, historyClearing: false,
-    window: {},
+    window: { FrostPersona: persona },
     interactionMode: 'agent',
     currentProvider: 'openclaw',
     chatHistory: [],

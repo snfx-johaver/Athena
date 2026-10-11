@@ -26,6 +26,16 @@ provider settings and permissions have the same source of truth. Arrow keys,
 Home and End switch modes. The active indicator slides and a brief particle
 burst marks a change; reduced-motion preferences disable those effects.
 
+Exact greetings, self-introductions and current-time questions use the same
+bounded site-service route in Chat and Agent mode, including the voice task
+hook. They do not start durable tasks, run a model routing classifier or grant
+tools. Greetings and introductions come from the public Frost persona and are
+labeled `snfx-persona`, not as successful model completions. Time still comes
+from the request-scoped server clock and validated browser time zone. Quoted,
+negated, combined, tool-status and explicit delegation requests are not simple
+commands; they retain their existing runtime, evidence and approval contracts.
+Provider failures and malformed task fulfillment receipts remain failures.
+
 ## Widget controls and layout
 
 Every widget has move, minimize and remove controls. Removal saves the widget's

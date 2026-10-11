@@ -111,6 +111,7 @@ const {
   weatherCacheKey,
 } = require('./lib/weather');
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
+const { simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const {
@@ -6700,6 +6701,9 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const requestedModel = String(req.body && req.body.model || '').trim().slice(0, 200);
   if (!text) return res.status(400).json({ error: 'Missing text' });
   if (!CHAT_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Invalid provider' });
+  if (simpleCommandKind(text)) {
+    return res.json({ route: 'site-service', capabilityProfiles: [] });
+  }
   const settings = readJSON('settings.json');
   const int = settings.integrations || {};
   if (!isChatProviderUsable(provider, int)) {
@@ -6862,6 +6866,24 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     .find(message => message.role === 'user')?.content || ''));
   const responsibilityQuery = [...clean].reverse()
     .find(message => message.role === 'user')?.content || '';
+  const exactPersonaAnswer = simpleReply(responsibilityQuery);
+  if (exactPersonaAnswer) {
+    res.setHeader('X-SNFX-AI-Label', 'Frost / Public persona');
+    res.setHeader('X-SNFX-Board-Context', 'not_requested');
+    res.setHeader('X-SNFX-Agent-Task-Context', 'not_requested');
+    setSiteRagHeaders(res, 'not_requested');
+    setExecutionVisibilityHeaders(res, {
+      runtimeId: 'snfx-persona',
+      executionClass: 'site-service',
+      dataBoundary: 'source-controlled',
+      privacyLabel: 'Public persona',
+      routingReason: 'simple-persona',
+    });
+    startStreamingAiResponse(res);
+    res.write(mcpContentChunk(exactPersonaAnswer));
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  }
   const exactResponsibilityAnswer = responsibilitySummary(responsibilityQuery);
   if (exactResponsibilityAnswer) {
     res.setHeader('X-SNFX-AI-Label', 'Frost / Agent responsibility registry');

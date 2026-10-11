@@ -10092,6 +10092,7 @@
         });
       }
       function resolveMcpTurnRoute(text) {
+        if (window.FrostPersona.simpleCommandKind(text)) return Promise.resolve(null);
         if (interactionMode === 'agent' && isExplicitAgentDelegation(text)) {
           return Promise.resolve(null);
         }
@@ -10774,6 +10775,7 @@
           return doAgentTask(text, 'voice', 'openclaw');
         }
         if (interactionMode !== 'agent'
+            || window.FrostPersona.simpleCommandKind(text)
             || (isExplicitHomeAssistantControlRequest(text) && !isExplicitAgentDelegation(text))
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
@@ -10854,7 +10856,8 @@
             widgetHandled = true;
           }
         }
-        if (!currentProvider) {
+        var simpleCommand = window.FrostPersona.simpleCommandKind(text);
+        if (!currentProvider && !simpleCommand) {
           if (widgetHandled) {
             inputEl.value = '';
             inputEl.style.height = 'auto';
@@ -10891,7 +10894,11 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (activeBrowserTask && isBrowserFollowUp(text)
+        if (simpleCommand) {
+          userHistoryEntry.channel = 'direct';
+          publishRequestPath('direct-chat', text, 'text', { mcp: false });
+          doChat();
+        } else if (activeBrowserTask && isBrowserFollowUp(text)
             && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
               || !isExplicitBrowserTask(text))) {
           userHistoryEntry.channel = 'browser';
@@ -11543,6 +11550,7 @@
           'voice-route': 'Voice route',
           'live-clock': 'Live site data',
           'live-weather': 'Live site data',
+          'simple-persona': 'Public persona reply',
           'agent-task': 'Delegated task',
           'browser-task': 'Browser automation',
         }[reason] || 'Runtime route';
