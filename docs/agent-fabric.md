@@ -57,6 +57,9 @@ once. Existing sessions, access denials and other failures are never recreated
 or bypassed. GRID and SENTINEL integration reads cannot substitute another
 integration. Public ENVOY research requires native `web_search` eligibility and
 a successful audited search, not an Ollama verification claim.
+GRID read objectives with explicit prohibitions such as "do not change settings"
+remain observe-only. A separate affirmative change request still selects
+`change.prepare`; negation never supplies mutation authority.
 Public research inference recognizes explicit `web_search`/`web-search` calls
 and affirmative research/search/find/look-up requests for public, online or
 canonical sources without depending on the subject or publisher domain.

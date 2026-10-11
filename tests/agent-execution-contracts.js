@@ -142,6 +142,26 @@ check('GRID Network and Protect tasks receive separate trusted read grounding', 
   ).execution;
   assert.strictEqual(network.operation, 'infrastructure.inspect');
   assert.deepStrictEqual(network.grounding.allowedToolPrefixes, ['network__', 'network_read__']);
+  for (const objective of [
+    'Report current Network health. Do not change settings or restart devices.',
+    "Inspect Network health; don't modify settings and enable features.",
+    'Check Network readiness without changing settings.',
+    'Never update Network settings. Report health only.',
+  ]) {
+    const read = executionRequestForTask('grid', 'openclaw', objective).execution;
+    assert.strictEqual(read.operation, 'infrastructure.inspect', objective);
+    assert.strictEqual(read.approvalMode, 'observe', objective);
+  }
+  for (const objective of [
+    'Do not change Network settings, but restart the service.',
+    'Do not update Network settings. Enable the service.',
+    'Inspect Network before changing settings.',
+    'Do not report Network health before changing settings.',
+  ]) {
+    const change = executionRequestForTask('grid', 'openclaw', objective).execution;
+    assert.strictEqual(change.operation, 'change.prepare', objective);
+    assert.strictEqual(change.approvalMode, 'prepare', objective);
+  }
 
   const protect = executionRequestForTask(
     'grid',
