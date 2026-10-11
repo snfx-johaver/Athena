@@ -52,6 +52,12 @@ function taskWidgetHarness(source, storage = new Map()) {
   class TaskElement extends Element {
     appendChild(node) { this.append(node); return node; }
     get childElementCount() { return this.children.length; }
+    insertBefore(node, before) {
+      node.remove();
+      const index = before ? this.children.indexOf(before) : this.children.length;
+      this.children.splice(index, 0, node);
+      node.parentElement = this;
+    }
   }
   const requests = [];
   const sandbox = {
@@ -71,6 +77,7 @@ function taskWidgetHarness(source, storage = new Map()) {
     },
     agentWidgets: { stop() {} }, visualWidgets: { stop() {} },
     setWidgetEditing() {}, applyWidgetPreferences() {},
+    setTimeout: () => 1, clearTimeout() {},
   };
   const start = source.indexOf('    const AGENT_TASK_ENTRY_LIMIT = 12;');
   const end = source.indexOf('    function approvalEnvelopeFromTask(', start);
@@ -78,6 +85,8 @@ function taskWidgetHarness(source, storage = new Map()) {
   const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
   assert(start >= 0 && end > start && refresh && reset, 'actual task widget functions must be extracted');
   vm.createContext(sandbox);
+  vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^export /gm, ''), sandbox);
+  sandbox.agentTaskFlow = sandbox.createAgentTaskFlow({ document: sandbox.document });
   vm.runInContext(source.slice(start, end) + refresh[0] + reset[0], sandbox);
   return sandbox;
 }
@@ -109,6 +118,61 @@ async function taskHistoryControls(source) {
     'another account must not inherit widget history dismissal');
   assert(widget.requests.every(request => request.url === '/api/frost/tasks?limit=20'
     && !request.options.method), 'clearing widget history must never mutate backend tasks or audit records');
+}
+
+function flowControls(source) {
+  class FlowElement extends Element {
+    insertBefore(node, before) {
+      node.remove();
+      const index = before ? this.children.indexOf(before) : this.children.length;
+      this.children.splice(index, 0, node);
+      node.parentElement = this;
+    }
+  }
+  let stale;
+  const flowContext = vm.createContext({
+    document: { createElement: tag => new FlowElement(tag) },
+    setTimeout(fn) { stale = fn; return 1; }, clearTimeout() { stale = null; },
+  });
+  vm.runInContext(source.replace(/^export /gm, ''), flowContext);
+  const parent = { id: 'parent', agent_id: 'main', owner: 'owner', children: [] };
+  const child = { id: 'child', parent_task_id: 'parent', agent_id: 'keeper', owner: 'owner',
+    status: 'running', updated_at: '2026-10-11T21:00:00Z' };
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, handoffCount: 12, result_summary: 'Delegated to Keeper' }]).length, 0,
+    'receipt declarations cannot manufacture an active handoff');
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [{ ...child, parent_task_id: 'elsewhere' }] }]).length, 0,
+    'flow requires a matching durable parent identity');
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [{ ...child, owner: 'other' }] }]).length, 0);
+  const flow = flowContext.createAgentTaskFlow();
+  flow.update([{ ...parent, children: [child] }]);
+  const list = flow.element.children[1];
+  const row = list.children[0];
+  assert.match(row.text, /Frost.*Keeper.*In progress/);
+  assert.equal(row.dataset.state, 'active');
+  flow.update([{ ...parent, children: [child] }]);
+  assert.equal(list.children[0], row, 'unchanged refreshes must preserve the animated node');
+  for (const [status, state, label] of [
+    ['queued', 'requested', 'Requested'], ['dispatching', 'requested', 'Dispatching'],
+    ['waiting_for_approval', 'approval', 'Approval required'], ['failed', 'failed', 'Failed'],
+    ['completed', 'completed', 'Completed'], ['cancelled', 'cancelled', 'Cancelled'],
+    ['not-real', 'unknown', 'Status unavailable'], ['toString', 'unknown', 'Status unavailable'],
+  ]) {
+    flow.update([{ ...parent, children: [{ ...child, status }] }]);
+    assert.equal(row.dataset.state, state, 'only actual running children can animate');
+    assert.match(row.text, new RegExp(label));
+  }
+  flow.update([{ ...parent, children: [child] }]);
+  assert.equal(flow.element.dataset.stale, 'false');
+  assert.equal(typeof stale, 'function', 'freshness expiry must be armed for the flow');
+  stale();
+  assert.equal(flow.element.dataset.stale, 'true', 'expired snapshots must stop claiming current flow');
+  assert.match(flow.element.children[2].text, /paused/);
+  const hidden = new Set([JSON.stringify(['child', 'completed', child.updated_at])]);
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [{ ...child, status: 'completed' }] }], hidden).length, 0);
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [child] }], hidden).length, 1);
+  flow.reset('Sign in to load agent handoff state.');
+  assert.equal(list.children.length, 0);
+  assert.equal(flow.element.dataset.stale, 'true');
 }
 
 const snapshot = {
@@ -594,6 +658,43 @@ const snapshot = {
         await assert.rejects(taskHistoryControls(source.replaceAll(needle, replacement)),
           error => error.message.includes(failure));
       }
+    });
+    await check('actual handoff renderer uses durable direction, state and freshness without fabricated motion', () => {
+      flowControls(read('public/js/frost/agentTaskFlow.js'));
+    });
+    await check('clearing terminal widget history hides finished child flow without suppressing active handoffs', async () => {
+      const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+      widget.tasks = [{ id: 'parent', agent_id: 'main', status: 'delegated',
+        updated_at: '2026-10-11T21:00:00Z', children: [
+          { id: 'active-child', parent_task_id: 'parent', agent_id: 'keeper', status: 'running',
+            updated_at: '2026-10-11T21:00:00Z' },
+          { id: 'done-child', parent_task_id: 'parent', agent_id: 'sentinel', status: 'completed',
+            updated_at: '2026-10-11T21:00:00Z' },
+        ] }];
+      await widget.refreshAgentTasks();
+      assert.match(widget.agentTaskFlow.element.text, /Completed/);
+      await widget.clearAgentTaskHistory();
+      assert.doesNotMatch(widget.agentTaskFlow.element.text, /Completed/);
+      assert.match(widget.agentTaskFlow.element.text, /Keeper.*In progress/);
+      assert.match(widget.agentTasksSummary.textContent, /1 active/);
+    });
+    await check('handoff flow rejects unrelated child identities and queued-as-running mutations', () => {
+      const source = read('public/js/frost/agentTaskFlow.js');
+      for (const [needle, replacement, failure] of [
+        [' || child.parent_task_id !== parent.id', '', 'flow requires a matching durable parent identity'],
+        ["queued: ['requested', 'Requested']", "queued: ['active', 'Requested']", 'only actual running children'],
+      ]) {
+        assert(source.includes(needle), 'flow mutation must match actual source');
+        assert.throws(() => flowControls(source.replace(needle, replacement)), error => error.message.includes(failure));
+      }
+    });
+    await check('task flow CSS gates motion on current running state and supports reduced motion', () => {
+      const css = read('public/ui/styles/frost-command-center.css');
+      assert.match(css, /\.frost-cc-task-flow\[data-stale="false"\] \.frost-cc-task-flow-row\[data-state="active"\] \.frost-cc-task-flow-packet \{[^}]*animation: frost-task-handoff/);
+      assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.frost-cc-task-flow \.frost-cc-task-flow-packet \{[^}]*animation: none !important;/);
+      assert.match(css, /@container \(max-width: 240px\)/);
+      assert.match(read('public/js/frost/Frost.js'), /agentTaskFlow\.update\(allTasks, hidden\)/);
+      assert.match(read('public/js/frost/Frost.js'), /agentTaskFlow\.unavailable\(\)/);
     });
     widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
     widgets.start();

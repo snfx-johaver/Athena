@@ -5,6 +5,7 @@ import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPres
 import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=9';
+import { createAgentTaskFlow } from './agentTaskFlow.js';
 import { VoiceController } from './VoiceController.js?v=77';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=13';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -1163,7 +1164,8 @@ async function setupVoice() {
     const agentTasksList = document.createElement('ol');
     agentTasksList.className = 'frost-cc-activity';
     agentTasksList.setAttribute('aria-live', 'polite');
-    agentTasksPanel.append(agentTasksTitle, agentTasksSummary, agentTasksList);
+    const agentTaskFlow = createAgentTaskFlow();
+    agentTasksPanel.append(agentTasksTitle, agentTaskFlow.element, agentTasksSummary, agentTasksList);
     const AGENT_TASK_ENTRY_LIMIT = 12;
     let agentTasksGeneration = 0;
     let agentTasksSnapshot = [];
@@ -1221,8 +1223,11 @@ async function setupVoice() {
         }
         const hidden = hiddenAgentTaskSignatures(scope);
         agentTasksSnapshot.forEach(task => {
-          const signature = terminalTaskSignature(task);
-          if (signature) hidden.add(signature);
+          for (const entry of [task, ...(Array.isArray(task.children)
+            ? task.children.filter(child => child.parent_task_id === task.id) : [])]) {
+            const signature = terminalTaskSignature(entry);
+            if (signature) hidden.add(signature);
+          }
         });
         localStorage.setItem('frost-task-history-v1:' + scope, JSON.stringify([...hidden]));
         await refreshAgentTasks();
@@ -1331,11 +1336,17 @@ async function setupVoice() {
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
         const allTasks = Array.isArray(payload.tasks) ? payload.tasks : [];
         const hidden = hiddenAgentTaskSignatures(scope);
+        agentTaskFlow.update(allTasks, hidden);
         const tasks = allTasks.filter(task => !hidden.has(terminalTaskSignature(task)));
-        agentTasksSnapshot = tasks;
+        agentTasksSnapshot = allTasks;
         agentTasksAccountScope = scope;
         if (clearAgentTasksButton) {
           clearAgentTasksButton.disabled = !scope || !tasks.some(task => terminalTaskSignature(task));
+          if (scope && allTasks.some(task => Array.isArray(task.children)
+              && task.children.some(child => child.parent_task_id === task.id
+                && terminalTaskSignature(child) && !hidden.has(terminalTaskSignature(child))))) {
+            clearAgentTasksButton.disabled = false;
+          }
         }
         agentTasksList.replaceChildren();
         const groups = { attention: [], active: [], recent: [] };
@@ -1437,6 +1448,7 @@ async function setupVoice() {
         });
       } catch (error) {
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
+        agentTaskFlow.unavailable();
         agentTasksSummary.textContent = agentTasksList.childElementCount
           ? 'Refresh failed. Showing the last known agent task state: ' + error.message
           : 'Agent task state is unavailable: ' + error.message;
@@ -3967,6 +3979,7 @@ async function setupVoice() {
       agentTasksSnapshot = [];
       agentTasksAccountScope = null;
       agentTasksList.replaceChildren();
+      agentTaskFlow.reset('Sign in to load agent handoff state.');
       agentTasksSummary.textContent = 'Sign in to load agent task state.';
       if (clearAgentTasksButton) clearAgentTasksButton.disabled = true;
       agentWidgets.stop();

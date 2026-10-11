@@ -165,6 +165,16 @@ The preference persists across refresh without deleting backend tasks, events,
 approvals, or conversation history. Storage failures are shown rather than
 reported as a successful clear.
 
+The task widget's compact handoff flow uses only authenticated durable parent
+and child task identities, owners and statuses. Up to three directed handoffs
+are shown, with running children first. Only a measured running child animates;
+requested, approval, failed and completed states remain static. Declarations in
+result text and handoff counts are not evidence of activity. Refresh failures
+or a snapshot older than 45 seconds pause motion, and reduced-motion users see
+the same agent names, direction and status without animation. Clearing finished
+widget history also hides its terminal child-flow revisions, not active work
+or the underlying audit records.
+
 ## Staying off
 
 Three independent layers, so no single mistake exposes the feature.
