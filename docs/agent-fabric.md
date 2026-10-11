@@ -118,6 +118,11 @@ loopback exception. DNS infrastructure failures report `browser_dns_unavailable`
 (503), separately from private-destination policy failures (400). Approval and
 manual control never bypass private-address checks.
 
+After a session completes, fails or stops, explicit browser navigation starts a
+new task; other follow-ups report that the old session has ended. Address Go
+uses the existing task's manual-navigation command during takeover. It never
+creates a replacement while the worker is running, paused or awaiting approval.
+
 ## Durable task model
 
 PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in

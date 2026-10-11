@@ -350,10 +350,96 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)\) \{[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
   assert.match(app, /else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
   assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
+});
+
+check('terminal browser sessions start explicit navigation afresh and reject other follow-ups honestly on text and voice', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const reject = app.match(/function rejectBusyBrowserFollowUp\(text, surface\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const typedStart = send.indexOf('if (activeBrowserTask && isBrowserFollowUp(text)');
+  const typedEnd = send.indexOf('} else if (isExplicitHomeAssistantControlRequest(text))', typedStart);
+  assert.ok(typedStart >= 0 && typedEnd > typedStart, 'Typed browser dispatch must be found');
+  const typed = send.slice(typedStart, typedEnd) + '}';
+  for (const surface of ['text', 'voice']) {
+    for (const status of ['completed', 'failed', 'stopped', 'running', 'paused', 'awaiting_approval', 'awaiting_followup']) {
+      for (const enabled of [false, true]) {
+        for (const explicit of [false, true]) {
+          const text = explicit
+            ? 'Open a browser to https://example.com and report title'
+            : 'Click the first link';
+          const calls = [];
+          const messages = [];
+          const context = {
+            text, window: {}, Promise, userHistoryEntry: {},
+            activeBrowserTask: { id: 'old-task', status },
+            browserWorkerCutoverEnabled: enabled,
+            canContinueBrowserTask: () => status === 'awaiting_followup',
+            continueBrowserTask: () => calls.push('continue'),
+            startBrowserTask: () => calls.push('start'),
+            unavailableBrowserTask: () => calls.push('unavailable'),
+            publishRequestPath: () => calls.push('reject'),
+            appendMessage: (_role, message) => messages.push(message),
+            chatHistory: [],
+          };
+          vm.runInNewContext(`${detect}\n${followUp}\n${reject}\n${bridge}\n`
+            + (surface === 'text' ? typed : 'window._frostTryBrowserTask(text);'), context);
+          const terminal = ['completed', 'failed', 'stopped'].includes(status);
+          const expected = terminal && explicit ? (enabled ? 'start' : 'unavailable')
+            : status === 'awaiting_followup' ? 'continue' : 'reject';
+          assert.deepStrictEqual(calls, [expected], `${surface}/${status}/${enabled}/${explicit}`);
+          if (expected === 'reject') {
+            assert.strictEqual(messages.length, 1);
+            assert.match(messages[0], terminal ? /session has ended/ : /still working/);
+          }
+          assert.strictEqual(context.activeBrowserTask.id, 'old-task');
+        }
+      }
+    }
+  }
+});
+
+check('address Go navigates the owned manual task without creating a replacement', () => {
+  const submit = app.match(/address\.addEventListener\('submit', function\(event\) \{([\s\S]*?)\n        \}\);/);
+  assert.ok(submit, 'Address submit handler must exist');
+  for (const [status, takeover, expected] of [
+    ['paused', true, 'manual'],
+    ['awaiting_followup', false, 'takeover,manual'],
+    ['running', false, 'busy'],
+    ['paused', false, 'busy'],
+    ['awaiting_approval', false, 'busy'],
+    ['completed', false, 'start'],
+    ['failed', false, 'start'],
+    ['stopped', false, 'start'],
+    [null, false, 'start'],
+  ]) {
+    const calls = [];
+    const task = status ? { id: 'existing-task', status, takeover } : null;
+    const context = {
+      event: { preventDefault() {} },
+      address: { querySelector: () => ({ value: 'https://www.iana.org/domains/reserved' }) },
+      activeBrowserTask: task,
+      canContinueBrowserTask: () => status === 'awaiting_followup',
+      normalizeBrowserUrl: value => value,
+      startBrowserTask: (_prompt, _surface, options) => calls.push(['start', options.initialUrl]),
+      rejectBusyBrowserFollowUp: () => calls.push(['busy']),
+      browserTaskCommand: (operation, payload) => {
+        calls.push([operation, payload.type, payload.url, context.activeBrowserTask.id]);
+        return { then(callback) { context.activeBrowserTask.takeover = true; callback(context.activeBrowserTask); } };
+      },
+    };
+    vm.runInNewContext(`(function(event) {${submit[1]}\n})(event);`, context);
+    assert.strictEqual(calls.map(call => call[0]).join(','), expected, `${status}/${takeover}`);
+    const manual = calls.find(call => call[0] === 'manual');
+    if (manual) assert.deepStrictEqual(manual,
+      ['manual', 'navigate', 'https://www.iana.org/domains/reserved', 'existing-task']);
+    assert.strictEqual(context.activeBrowserTask, task);
+  }
 });
 
 check('rollback changes only future browser dispatch and never replays an active action', () => {
@@ -633,7 +719,7 @@ check('floating console provides manual navigation, expansion and standard windo
   }
   assert.match(app, /name="browser-url"/);
   assert.match(app, /type: 'navigate', url: url/);
-  assert.match(app, /if \(!canContinueBrowserTask\(\)\) \{[\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
+  assert.match(app, /if \(!activeBrowserTask \|\| \['completed', 'failed', 'stopped'\][\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
   assert.match(app, /body:\s*JSON\.stringify\(\{[\s\S]*?initialUrl: taskOptions\.initialUrl/);
   assert.match(server, /createBrowserTaskRequestHandler\(\{/);
   assert.match(browserTaskClient, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);

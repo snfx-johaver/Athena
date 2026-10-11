@@ -10218,8 +10218,12 @@
             reportBrowserTaskState({ label: 'Browser task', status: 'failed', error: error.message });
             return;
           }
-          if (!canContinueBrowserTask()) {
+          if (!activeBrowserTask || ['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) !== -1) {
             startBrowserTask('Browse to ' + url, 'manual', { initialUrl: url });
+            return;
+          }
+          if (!activeBrowserTask.takeover && !canContinueBrowserTask()) {
+            rejectBusyBrowserFollowUp('Browse to ' + url, 'manual');
             return;
           }
           var navigate = function() {
@@ -10517,7 +10521,10 @@
       }
 
       function rejectBusyBrowserFollowUp(text, surface) {
-        var message = 'The active browser task is still working. Wait for its measured result before sending another browser instruction.';
+        var ended = activeBrowserTask && ['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) !== -1;
+        var message = ended
+          ? 'The browser session has ended. Start a new browser task with an explicit navigation instruction.'
+          : 'The active browser task is still working. Wait for its measured result before sending another browser instruction.';
         publishRequestPath('browser-task', text, surface || 'text', {
           preserveActive: true,
           status: 'interrupted',
@@ -10528,7 +10535,9 @@
       }
 
       window._frostTryBrowserTask = function(text) {
-        if (activeBrowserTask && isBrowserFollowUp(text)) {
+        if (activeBrowserTask && isBrowserFollowUp(text)
+            && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
+              || !isExplicitBrowserTask(text))) {
           return canContinueBrowserTask()
             ? continueBrowserTask(text, 'voice')
             : rejectBusyBrowserFollowUp(text, 'voice');
@@ -10658,7 +10667,9 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (activeBrowserTask && isBrowserFollowUp(text)) {
+        if (activeBrowserTask && isBrowserFollowUp(text)
+            && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
+              || !isExplicitBrowserTask(text))) {
           userHistoryEntry.channel = 'browser';
           if (canContinueBrowserTask()) continueBrowserTask(text, 'text');
           else rejectBusyBrowserFollowUp(text, 'text');
