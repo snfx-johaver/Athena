@@ -207,6 +207,8 @@ async function check(label, fn) {
         encodeURIComponent,
         activeBrowserTask: { id: 'task-1', status: 'awaiting_followup' },
         activeBrowserRequestPathId: '',
+        browserConversationGeneration: 0,
+        activeBrowserConversationGeneration: 0,
         browserFollowupSubmitting: false,
         browserTaskSnapshotGeneration: 0,
         browserTaskResultReported: false,
@@ -578,6 +580,122 @@ async function check(label, fn) {
       resolveFetch({ ok: true, json: async () => ({ id: 'task-1', status: 'paused' }) });
       assert.strictEqual(await pending, null);
       assert.strictEqual(context.activeBrowserTask, replacement);
+    }
+  });
+
+  await check('late browser results keep the panel live without speaking, appending or saving into another conversation', async () => {
+    const poll = app.match(/^      function pollBrowserTask\(\) \{[^]*?^      \}/m)[0];
+    for (const status of ['awaiting_followup', 'completed', 'failed', 'stopped']) {
+      for (const switched of [false, true]) {
+        let resolveFetch;
+        const renders = [];
+        const messages = [];
+        const saves = [];
+        const context = {
+          Promise, encodeURIComponent, Array, String,
+          activeBrowserTask: { id: 'task-1' }, browserTaskSnapshotGeneration: 0,
+          activeBrowserConversationGeneration: 3, browserConversationGeneration: 3,
+          browserFollowupReceipt: '', browserTaskResultReported: false,
+          activeBrowserRequestPathId: 'path-1', interactionMode: 'direct',
+          isCurrentBrowserTaskSnapshot: () => true,
+          renderBrowserTask: task => renders.push(task),
+          updateRequestPath() {},
+          appendMessage: (_role, message) => messages.push(message),
+          persistDurableMessage: (...args) => saves.push(args),
+          chatHistory: [],
+          fetch: () => new Promise(resolve => { resolveFetch = resolve; }),
+        };
+        vm.runInNewContext(`${poll}\nthis.poll = pollBrowserTask;`, context);
+        const pending = context.poll();
+        if (switched) context.browserConversationGeneration += 1;
+        resolveFetch({ ok: true, json: async () => ({
+          id: 'task-1', status,
+          result: status === 'failed' ? null : 'Example Domain',
+          error: status === 'failed' ? 'Private and local network destinations are blocked' : null,
+        }) });
+        assert.strictEqual(await pending, status === 'awaiting_followup');
+        assert.strictEqual(renders.length, 1, 'Panel must still receive late worker state');
+        assert.strictEqual(messages.length, switched ? 0 : 1, status);
+        assert.strictEqual(context.chatHistory.length, switched ? 0 : 1, status);
+        assert.strictEqual(saves.length, !switched && status === 'awaiting_followup' ? 1 : 0);
+        if (saves.length) assert.strictEqual(saves[0][3], 3);
+        assert.strictEqual(context.browserTaskResultReported, true);
+      }
+    }
+  });
+
+  await check('queued browser history writes cannot migrate to a conversation selected before persistence', async () => {
+    const persist = app.match(/^      function persistDurableMessage\(role, content, metadata, conversationGeneration\) \{[^]*?^      \}/m)[0];
+    for (const switchPhase of ['before-ensure', 'during-ensure', 'none']) {
+      let releaseReady;
+      const writes = [];
+      const context = {
+        String, Promise, encodeURIComponent,
+        browserConversationGeneration: 1,
+        historyWriteChain: Promise.resolve(),
+        historyReady: new Promise(resolve => { releaseReady = resolve; }),
+        currentConversationTitle: 'Browser task', currentConversationId: 'thread-1',
+        ensureConversation: async () => {
+          if (switchPhase === 'during-ensure') context.browserConversationGeneration = 2;
+          return 'thread-1';
+        },
+        historyHeaders: () => ({}),
+        refreshConversationList: async () => [],
+        window: { snfxCsrfFetch: async url => {
+          writes.push(url);
+          return { ok: true, json: async () => ({}) };
+        } },
+        console,
+      };
+      vm.runInNewContext(`${persist}\nthis.persist = persistDurableMessage;`, context);
+      const pending = context.persist('assistant', 'Browser result: Example Domain', {}, 1);
+      if (switchPhase === 'before-ensure') context.browserConversationGeneration = 2;
+      releaseReady();
+      await pending;
+      assert.strictEqual(writes.length, switchPhase === 'none' ? 1 : 0);
+    }
+    assert.match(app, /function openConversation\(id\) \{\s*if \(!id\) return Promise\.resolve\(\);\s*browserConversationGeneration \+= 1;/);
+    assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*browserConversationGeneration \+= 1;/);
+  });
+
+  await check('pending browser admission and follow-up acknowledgements or errors stay out of a new conversation', async () => {
+    for (const name of ['startBrowserTask', 'continueBrowserTask']) {
+      const fn = app.match(new RegExp(`^      function ${name}\\([^]*?^      \\}`, 'm'))[0];
+      for (const ok of [true, false]) {
+        let resolveFetch;
+        const messages = [];
+        const renders = [];
+        const context = {
+          Promise, JSON, Error, encodeURIComponent,
+          browserConversationGeneration: 1, activeBrowserConversationGeneration: -1,
+          activeBrowserTask: { id: 'task-1', status: 'awaiting_followup' },
+          activeBrowserRequestPathId: '', browserFollowupSubmitting: false,
+          browserTaskResultReported: false, browserFollowupReceipt: '',
+          chatHistory: [], browserTaskStatus: {}, browserTaskBody: {},
+          browserTaskPoller: { stop() {}, start() {} },
+          browserTaskPanel: { classList: { remove() {} }, querySelector: () => ({
+            setAttribute() {}, focus() {},
+          }) },
+          ensureBrowserTaskPanel() {}, canContinueBrowserTask: () => true,
+          invalidateBrowserTaskSnapshots: () => 1, isCurrentBrowserTaskSnapshot: () => true,
+          publishRequestPath: () => ({ id: 'path-1' }), updateRequestPath() {},
+          browserTaskHeaders: () => ({}), reportBrowserTaskState() {},
+          renderBrowserTask: body => renders.push(body), ensureBrowserTaskPolling() {},
+          appendMessage: (_role, message) => messages.push(message),
+          window: { snfxCsrfFetch: () => new Promise(resolve => { resolveFetch = resolve; }) },
+        };
+        vm.runInNewContext(`${fn}\nthis.run = ${name};`, context);
+        const pending = context.run('Open example.com', 'text');
+        assert.strictEqual(context.activeBrowserConversationGeneration, 1);
+        context.browserConversationGeneration = 2;
+        resolveFetch({ ok, status: ok ? 202 : 503, json: async () => ({
+          id: 'task-1', status: 'running', error: 'Worker unavailable',
+        }) });
+        await pending;
+        assert.deepStrictEqual(messages, []);
+        assert.strictEqual(context.chatHistory.length, 0);
+        assert.strictEqual(renders.length, ok ? 1 : 0);
+      }
     }
   });
 

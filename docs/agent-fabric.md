@@ -122,6 +122,11 @@ After a session completes, fails or stops, explicit browser navigation starts a
 new task; other follow-ups report that the old session has ended. Address Go
 uses the existing task's manual-navigation command during takeover. It never
 creates a replacement while the worker is running, paused or awaiting approval.
+Browser turns capture their conversation generation. Opening or starting
+another conversation leaves the live browser panel intact but suppresses late
+browser acknowledgements, results and errors in the new chat, including speech
+and queued history writes. An explicit follow-up attaches the next browser
+turn to the conversation that issued it.
 
 ## Durable task model
 

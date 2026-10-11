@@ -8952,6 +8952,7 @@
       var newConversationBtn = panel.querySelector('.frost-new-conversation');
       var closeBtn = panel.querySelector('.frost-close-btn');
       var currentConversationId = '';
+      var browserConversationGeneration = 0;
       var currentConversationTitle = '';
       var conversationCache = [];
       var historyWriteChain = Promise.resolve();
@@ -9066,6 +9067,7 @@
 
       function openConversation(id) {
         if (!id) return Promise.resolve();
+        browserConversationGeneration += 1;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Opening chat…';
         return fetch('/api/frost/conversations/' + encodeURIComponent(id), {
@@ -9130,14 +9132,16 @@
         });
       }
 
-      function persistDurableMessage(role, content, metadata) {
+      function persistDurableMessage(role, content, metadata, conversationGeneration) {
         var clean = String(content || '').trim();
         if (!clean) return historyWriteChain;
         historyWriteChain = historyWriteChain.then(function() {
           return historyReady;
         }).then(function() {
+          if (conversationGeneration !== undefined && conversationGeneration !== browserConversationGeneration) return null;
           return ensureConversation(role === 'user' ? clean : currentConversationTitle);
         }).then(function(id) {
+          if (!id || (conversationGeneration !== undefined && conversationGeneration !== browserConversationGeneration)) return null;
           return window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
             method: 'POST',
             headers: historyHeaders(),
@@ -9148,6 +9152,7 @@
             return response.json();
           });
         }).then(function() {
+          if (conversationGeneration !== undefined && conversationGeneration !== browserConversationGeneration) return null;
           return refreshConversationList(currentConversationId);
         }).catch(function(error) {
           console.warn('[Frost] Chat history write failed:', error.message);
@@ -9183,6 +9188,7 @@
       historyCloseBtn.addEventListener('click', function() { setHistoryDrawer(false); });
       historyBackdrop.addEventListener('click', function() { setHistoryDrawer(false); });
       newConversationBtn.addEventListener('click', function() {
+        browserConversationGeneration += 1;
         currentConversationId = '';
         currentConversationTitle = '';
         activeConversationStore.clear();
@@ -9574,6 +9580,7 @@
       // Send message
       var activeBrowserTask = null;
       var activeBrowserRequestPathId = '';
+      var activeBrowserConversationGeneration = -1;
       var browserTaskPanel = null;
       var browserTaskBody = null;
       var browserTaskImage = null;
@@ -10367,6 +10374,7 @@
               if (!response.ok) throw new Error(body.error || 'Browser task unavailable');
               if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return false;
               renderBrowserTask(body);
+              var ownsConversation = activeBrowserConversationGeneration === browserConversationGeneration;
               if (body.status === 'awaiting_followup' && body.result) {
                 var resultEvent = Array.isArray(body.events)
                   ? body.events.slice().reverse().find(function(event) {
@@ -10380,12 +10388,14 @@
                   browserTaskResultReported = true;
                   var resultMessage = 'Browser result: ' + body.result
                     + '\n\nYou can give me another browser instruction.';
-                  appendMessage('assistant', resultMessage);
-                  chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
-                  persistDurableMessage('assistant', resultMessage, {
-                    mode: interactionMode,
-                    provider: 'browser-worker',
-                  });
+                  if (ownsConversation) {
+                    appendMessage('assistant', resultMessage);
+                    chatHistory.push({ role: 'assistant', content: resultMessage, channel: 'browser' });
+                    persistDurableMessage('assistant', resultMessage, {
+                      mode: interactionMode,
+                      provider: 'browser-worker',
+                    }, activeBrowserConversationGeneration);
+                  }
                 }
                 updateRequestPath('completed', null, activeBrowserRequestPathId);
                 return true;
@@ -10400,8 +10410,10 @@
                 if (!browserTaskResultReported) {
                   browserTaskResultReported = true;
                   var result = body.result || body.error || ('Browser task ' + body.status);
-                  appendMessage('assistant', 'Sir, ' + result);
-                  chatHistory.push({ role: 'assistant', content: 'Sir, ' + result });
+                  if (ownsConversation) {
+                    appendMessage('assistant', 'Sir, ' + result);
+                    chatHistory.push({ role: 'assistant', content: 'Sir, ' + result, channel: 'browser' });
+                  }
                 }
                 return false;
               }
@@ -10412,6 +10424,8 @@
 
       function startBrowserTask(text, surface, options) {
         var taskOptions = options || {};
+        var conversationGeneration = browserConversationGeneration;
+        activeBrowserConversationGeneration = conversationGeneration;
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         activeBrowserRequestPathId = requestPath.id;
         ensureBrowserTaskPanel();
@@ -10440,14 +10454,16 @@
             updateRequestPath('responding', null, requestPath.id);
             renderBrowserTask(body);
             var acknowledgement = 'The isolated browser task has been queued, Sir. Its progress will appear in the browser panel.';
-            appendMessage('assistant', acknowledgement, {
-              runtimeId: 'browser-worker',
-              executionClass: 'browser-automation',
-              dataBoundary: 'local',
-              privacyLabel: 'Isolated browser worker',
-              routingReason: 'browser-task',
-            });
-            chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
+            if (conversationGeneration === browserConversationGeneration) {
+              appendMessage('assistant', acknowledgement, {
+                runtimeId: 'browser-worker',
+                executionClass: 'browser-automation',
+                dataBoundary: 'local',
+                privacyLabel: 'Isolated browser worker',
+                routingReason: 'browser-task',
+              });
+              chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
+            }
             browserTaskPoller.stop();
             browserTaskPoller.start();
             return body;
@@ -10460,7 +10476,9 @@
             status: 'failed',
             error: error.message || 'Browser task could not start',
           });
-          appendMessage('assistant', 'I could not start the browser task, Sir: ' + (error.message || 'unavailable'));
+          if (conversationGeneration === browserConversationGeneration) {
+            appendMessage('assistant', 'I could not start the browser task, Sir: ' + (error.message || 'unavailable'));
+          }
           return null;
         });
       }
@@ -10480,6 +10498,8 @@
 
       function continueBrowserTask(text, surface) {
         if (!canContinueBrowserTask()) return Promise.resolve(null);
+        var conversationGeneration = browserConversationGeneration;
+        activeBrowserConversationGeneration = conversationGeneration;
         var requestPath = publishRequestPath('browser-task', text, surface || 'text');
         var taskId = activeBrowserTask.id;
         activeBrowserRequestPathId = requestPath.id;
@@ -10504,8 +10524,10 @@
             browserFollowupSubmitting = false;
             ensureBrowserTaskPolling(body);
             var acknowledgement = 'The follow-up is attached to the active browser task. I’ll report its result when the browser finishes.';
-            appendMessage('assistant', acknowledgement);
-            chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
+            if (conversationGeneration === browserConversationGeneration) {
+              appendMessage('assistant', acknowledgement);
+              chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
+            }
             return body;
           });
         }).catch(function(error) {
@@ -10513,8 +10535,10 @@
           browserFollowupSubmitting = false;
           updateRequestPath('failed', null, requestPath.id);
           browserTaskStatus.textContent = error.message || 'Browser follow-up failed';
-          appendMessage('assistant', 'I could not continue the browser task, Sir: '
-            + (error.message || 'unavailable'));
+          if (conversationGeneration === browserConversationGeneration) {
+            appendMessage('assistant', 'I could not continue the browser task, Sir: '
+              + (error.message || 'unavailable'));
+          }
           ensureBrowserTaskPolling(activeBrowserTask);
           return null;
         });
