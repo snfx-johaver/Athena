@@ -481,6 +481,10 @@ export function parseWidgetCommand(text) {
   if (explicitWidgetCommand) {
     return { action: explicitWidgetCommand.action, ids: explicitWidgetCommand.ids };
   }
+  if (/^(?:explain|describe|build|create|write|design)\b/i.test(input)
+      || /\b(?:do\s+not|don['’]?t|dont|never|avoid|no\s+need\s+to)\s+(?:show|open|display|reveal|close|hide|remove|dismiss|minimi[sz]e|collapse|expand|maximi[sz]e|restore)\b/i.test(input)) {
+    return null;
+  }
   const ids = (typeof contextualWidgetIds === 'function'
     ? contextualWidgetIds
     : exports.contextualWidgetIds)(input);
