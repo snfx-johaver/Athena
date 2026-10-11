@@ -969,6 +969,25 @@ check('logout tears down the private Frost surface and releases voice resources'
 async function checkVoiceDispatch() {
   const method = voice.match(/^ {2}async _doChat\([^]*?^ {2}\}$/m);
   assert.ok(method, 'actual voice dispatcher must be exercised');
+  const lifecycle = ['beginPendingModelTurn', '_interruptHttpSpeech'].map(name => {
+    const match = voice.match(new RegExp(`^ {2}${name}\\([^]*?^ {2}\\}`, 'm'));
+    assert.ok(match, `actual ${name} lifecycle must be exercised`);
+    return match[0];
+  }).join(',\n');
+  function attachVoiceLifecycle(controller) {
+    Object.assign(controller, vm.runInNewContext(`({${lifecycle}})`, { window: {} }));
+    controller.activeTrigger = () => null;
+    controller._armHttpBargeIn = () => {};
+    controller._cancelHttpBargeInMonitor = () => {};
+    controller._stopAudioPlayback = () => {};
+    controller.onInterrupted = () => {};
+    controller.onResponseStart = () => {};
+    return controller;
+  }
+  function assertVoiceTurnFinished(controller) {
+    assert.strictEqual(controller._pendingModelTurn, null, 'completed dispatch must release its pending turn');
+    assert.strictEqual(controller._activeChatAbort, null, 'completed dispatch must release its abort owner');
+  }
   const widgetBridge = frost.match(/tryWidgetTask: \(text\) => \{[\s\S]*?\n    \},/);
   assert.ok(widgetBridge, 'actual voice widget bridge must be exercised');
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
@@ -990,7 +1009,7 @@ async function checkVoiceDispatch() {
       onError: message => { throw new Error(message); },
     };
     const context = {
-      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
+      controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
       window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
@@ -1011,6 +1030,7 @@ async function checkVoiceDispatch() {
     });
     await controller._doChat(text);
     assert.deepStrictEqual(calls, text.startsWith('Open') ? ['browser', 'listen'] : ['chat']);
+    assertVoiceTurnFinished(controller);
   }
   {
     const calls = [];
@@ -1025,13 +1045,14 @@ async function checkVoiceDispatch() {
     vm.runInNewContext(`
       controller._doChat = ({${method[0]}})._doChat;
     `, {
-      controller, console, CHAT_TIMEOUT_MS: 1000,
+      controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
       window: {},
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
     });
     await controller._doChat('Turn off the office lights');
     assert.deepStrictEqual(calls, ['agent', 'listen']);
+    assertVoiceTurnFinished(controller);
   }
   {
     let fetchCalls = 0;
@@ -1063,7 +1084,7 @@ async function checkVoiceDispatch() {
     vm.runInNewContext(`
       controller._doChat = ({${method[0]}})._doChat;
     `, {
-      controller, console, CHAT_TIMEOUT_MS: 1000,
+      controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
       window: {},
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {},
@@ -1072,6 +1093,7 @@ async function checkVoiceDispatch() {
     await controller._doChat('Are the office lights on?');
     assert.strictEqual(fetchCalls, 0);
     assert.deepStrictEqual(errors, ['Home Assistant routing classifier is unavailable']);
+    assertVoiceTurnFinished(controller);
   }
   {
     let requestBody;
@@ -1107,7 +1129,7 @@ async function checkVoiceDispatch() {
     vm.runInNewContext(`
       controller._doChat = ({${method[0]}})._doChat;
     `, {
-      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
+      controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
       window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => 'local',
       recordVoiceActivity() {},
@@ -1120,6 +1142,50 @@ async function checkVoiceDispatch() {
       JSON.parse(JSON.stringify(requestBody.capabilityProfiles)),
       ['home-read', 'home-control'],
     );
+    assertVoiceTurnFinished(controller);
+  }
+  for (const route of ['browser', 'agent']) {
+    const calls = [];
+    let resolveTask;
+    let agentSignal;
+    const task = new Promise(resolve => { resolveTask = resolve; });
+    const controller = attachVoiceLifecycle({
+      tryBrowserTask: () => route === 'browser' ? (calls.push('browser'), task) : null,
+      tryAgentTask: (_text, options) => {
+        if (route !== 'agent') return null;
+        agentSignal = options.signal;
+        calls.push('agent');
+        return task;
+      },
+      tryWidgetTask: () => null,
+      config: {}, chatHistory: [], conversationActive: true,
+      _setState() {}, _setStates() {},
+      resumeListening() { calls.push('listen'); },
+      async _fetchWithRetry() { throw new Error('task route must not dispatch chat'); },
+      onError(message) { throw new Error(message); },
+    });
+    vm.runInNewContext(`controller._doChat = ({${method[0]}})._doChat;`, {
+      controller, console, AbortController, CHAT_TIMEOUT_MS: 1000, window: {},
+      explicitVoiceChatProvider: () => '',
+      recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
+    });
+    const pending = controller._doChat('A bounded task request');
+    const oldTurn = controller._pendingModelTurn;
+    assert.ok(oldTurn, 'task route must establish pending-model ownership');
+    controller._interruptHttpSpeech();
+    assert.strictEqual(oldTurn.interrupted, true);
+    if (route === 'agent') {
+      assert.ok(agentSignal instanceof AbortSignal, 'agent dispatch must receive its actual abort signal');
+      assert.strictEqual(agentSignal.aborted, true, 'voice interruption must propagate to the agent hook');
+    }
+    const replacement = controller.beginPendingModelTurn(() => {});
+    resolveTask({});
+    await pending;
+    assert.deepStrictEqual(calls, [route], 'late task completion must not dispatch chat or resume old listening');
+    assert.strictEqual(controller._pendingModelTurn, replacement,
+      'late task cleanup must not release the replacement pending turn');
+    replacement.finish();
+    assertVoiceTurnFinished(controller);
   }
   checks++;
   console.log('  ok  actual voice dispatcher shares browser and agent routing without duplicate chat dispatch');
