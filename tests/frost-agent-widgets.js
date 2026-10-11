@@ -325,6 +325,30 @@ const snapshot = {
     await run();
     assert.equal(message.textContent, 'Component unavailable');
   });
+  await check('cross-page agent navigation scrolls its real section after rendering, not an absent static anchor', async () => {
+    const source = read('public/js/app.js');
+    const loader = source.slice(source.indexOf('  async function loadFrostCommand('),
+      source.indexOf('  window.openFrostAgentBoard ='));
+    const events = [];
+    const section = { id: 'page-board-123', scrollIntoView() { events.push('scroll'); } };
+    const host = { closest: () => section };
+    const state = { loaded: false, employeeViews: {} };
+    const sandbox = { window: { location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
+      document: { querySelectorAll: () => [host] }, URLSearchParams, encodeURIComponent, console,
+      frostState: state, frostRenderCockpit() { events.push('render'); },
+      frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {},
+      fetch: async url => ({ ok: true, json: async () => url.endsWith('/boards')
+        ? { boards: [], tabs: [{ key: 'keeper' }] } : { actions: [] } }) };
+    vm.runInNewContext(loader, sandbox);
+    await sandbox.window.loadFrostCommand(false);
+    assert.deepEqual(events, ['render', 'scroll']);
+    assert.equal(state.activeTab, 'keeper');
+    events.length = 0;
+    state.loaded = false;
+    sandbox.window.location.hash = '#unrelated-section';
+    await sandbox.window.loadFrostCommand(false);
+    assert.deepEqual(events, ['render']);
+  });
   await check('Grid reuses infrastructure adapters without taking ownership of home controls', () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
     assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'\]/);

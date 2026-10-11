@@ -2596,6 +2596,12 @@
       }
       frostState.loaded = true;
       hosts.forEach(host => frostRenderCockpit(host, data));
+      hosts.forEach(host => {
+        const section = host.closest('section[id]');
+        if (section && window.location.hash === `#${encodeURIComponent(section.id)}`) {
+          section.scrollIntoView({ block: 'start' });
+        }
+      });
       frostScheduleActionRefresh();
       frostScheduleBoardRefresh();
     } catch (e) {
