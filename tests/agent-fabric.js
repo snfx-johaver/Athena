@@ -39,6 +39,11 @@ function memoryRepository() {
     handoffs,
     approvals,
     async createTask(input) {
+      if (input.parentTaskId) {
+        const parent = tasks.get(input.parentTaskId);
+        if (!parent || parent.parent_task_id || ['failed', 'cancelled'].includes(parent.status)
+            || handoffs.filter((handoff) => tasks.get(handoff.task_id).parent_task_id === parent.id).length >= 3) return null;
+      }
       const task = {
         id: `00000000-0000-4000-8000-${String(++taskSequence).padStart(12, '0')}`,
         owner: input.owner,
@@ -90,9 +95,72 @@ function memoryRepository() {
       return row;
     },
     async createRun(taskId, runtimeId) {
-      const run = { id: 'run-1', task_id: taskId, runtime_id: runtimeId, status: 'running' };
+      const run = { id: `run-${runs.size + 1}`, task_id: taskId, runtime_id: runtimeId, status: 'running' };
       runs.set(run.id, run);
       return run;
+    },
+    async claimRun(taskId, runtimeId) {
+      const task = tasks.get(taskId);
+      if (task.status !== 'queued' || [...runs.values()].some((run) => run.task_id === taskId)) return null;
+      task.status = 'running';
+      return this.createRun(taskId, runtimeId);
+    },
+    async isQueuedUnclaimed(taskId) {
+      const task = tasks.get(taskId);
+      return Boolean(task && task.status === 'queued'
+        && ![...runs.values()].some((run) => run.task_id === taskId));
+    },
+    async confirmCancellation(taskId, activity) {
+      const task = tasks.get(taskId);
+      if (task.status !== 'cancellation_requested') return null;
+      return this.updateTask(taskId, {
+        status: 'cancelled', cancellationState: 'confirmed', currentActivity: activity,
+      });
+    },
+    async listChildren(taskId) {
+      return [...tasks.values()].filter((task) => task.parent_task_id === taskId).map((task) => ({ ...task }));
+    },
+    async listHandoffs(taskId) {
+      return handoffs.filter((handoff) => handoff.task_id === taskId);
+    },
+    async listDelegations() {
+      return [...tasks.values()].filter((task) =>
+        ['delegated', 'cancellation_requested'].includes(task.status) && task.repository_context.handoffOutcome);
+    },
+    async delegateTask(parent, runId, summary, receipt, children) {
+      const task = tasks.get(parent.id);
+      if (task.status !== 'running' || (await this.listChildren(task.id)).length) {
+        throw new Error('Handoff parent is no longer dispatchable');
+      }
+      task.status = 'delegated';
+      task.current_activity = 'Waiting for specialist results';
+      task.result_summary = summary;
+      task.repository_context.handoffOutcome = receipt;
+      for (const input of children) {
+        const child = await this.createTask(input);
+        await this.createHandoff({
+          taskId: child.id, fromRuntimeId: task.runtime_id, toRuntimeId: child.runtime_id,
+          safeSummary: `Task delegated from ${task.agent_id} to ${child.agent_id}`,
+        });
+      }
+      await this.finishRun(runId, 'completed', summary, null);
+    },
+    async settleDelegation(taskId) {
+      const task = tasks.get(taskId);
+      if (!['delegated', 'cancellation_requested'].includes(task.status)
+          || !task.repository_context.handoffOutcome) return null;
+      const previousStatus = task.status;
+      const children = await this.listChildren(taskId);
+      if (task.status !== previousStatus) return null;
+      if (!children.length || children.some((child) => !['completed', 'failed', 'cancelled'].includes(child.status))) return null;
+      task.status = previousStatus === 'cancellation_requested' ? 'cancelled'
+        : children.every((child) => child.status === 'completed') ? 'completed' : 'failed';
+      task.result_summary += '\n' + children.map((child) =>
+        `${child.agent_id} [${child.status}]: ${child.result_summary || child.current_activity}`).join('\n');
+      task.current_activity = task.status === 'completed' ? 'Specialist results completed'
+        : task.status === 'cancelled' ? 'Specialist cancellation confirmed' : 'A specialist did not complete';
+      task.error_code = task.status === 'failed' ? 'handoff_failed' : null;
+      return { ...task, children };
     },
     async finishRun(id, status, resultSummary, errorCode) {
       Object.assign(runs.get(id), { status, result_summary: resultSummary, error_code: errorCode });
@@ -821,7 +889,7 @@ function memoryRepository() {
               evidence: task.repository_context.workflow.evidenceRefs,
               changes: [],
               validation: ['Board checksum and source task evidence retained'],
-              handoffs: ['AUREUS to KEEPER'],
+              handoffs: [],
               errors: [],
             },
           };
@@ -1274,12 +1342,422 @@ function memoryRepository() {
     assert.ok(!/\bt\.objective\b/.test(taskQueries[0]));
     assert.ok(!/\bt\.objective\b/.test(taskQueries[1]));
     assert.ok(/\bt\.objective\b/.test(taskQueries[2]));
+    assert.match(taskQueries[0], /#- '\{execution,handoffGrants\}'/);
+    assert.match(taskQueries[1], /#- '\{execution,handoffGrants\}'/);
+    assert.doesNotMatch(taskQueries[2], /#- '\{execution,handoffGrants\}'/);
     assert.match(taskQueries[1], /pending_approval_count/);
     assert.match(taskQueries[1], /pending_approval_id/);
     assert.match(taskQueries[1], /pending_approval_summary/);
     assert.match(taskQueries[1], /pending_approval_expires_at/);
     assert.match(taskQueries[1], /artifact_count/);
+    for (const sql of taskQueries) {
+      assert.match(sql, /AS children/);
+      assert.match(sql, /child\.owner = t\.owner/);
+      assert.doesNotMatch(sql, /child\.(?:objective|repository_context|correlation_id|capability_profiles)/);
+    }
     assert.ok(queries.some((sql) => /SET status = 'expired'/.test(sql)));
+  });
+
+  function handoffFixture(selection = [{ grantId: 'sentinel:boundary.audit' }], childStatus = 'completed') {
+    const repository = memoryRepository();
+    const queue = [];
+    const starts = [];
+    const adapter = {
+      capabilities: { supportsApprovals: true },
+      async startTask(task, context) {
+        starts.push(task.id);
+        if (task.parent_task_id) {
+          await context.onLifecycleEvent({ type: 'runtime.progress', safeSummary: 'Reviewing the bounded scope' });
+        }
+        return {
+          ok: true,
+          receipt: {
+            valid: true, status: task.parent_task_id ? childStatus : 'completed',
+            operation: task.repository_context.execution.operation,
+            summary: task.parent_task_id ? 'Boundary review result.' : 'Routing prepared.',
+            evidence: [], changes: [], validation: [],
+            handoffs: task.parent_task_id ? [] : selection,
+            errors: [],
+          },
+        };
+      },
+    };
+    const service = createAgentFabric({
+      repository, adapters: new Map([['openclaw', adapter]]),
+      logger: { error() {} },
+    });
+    service.setDispatcher({
+      enqueue: async (id) => { queue.push(id); },
+      cancel: async () => true,
+    });
+    const create = (extra = {}) => service.createTask({
+      agentId: 'frost', runtimeId: 'openclaw',
+      objective: 'Review the household permission boundary, without changes.',
+      allowedCapabilityProfiles: ['conversation-basic'],
+      execution: { operation: 'task.route', approvalMode: 'prepare', constraints: ['No external changes.'] },
+      repositoryContext: { privateParentContext: 'must not be copied', execution: { approved: true } },
+      ...extra,
+    }, 'owner@example.com');
+    return { repository, service, queue, starts, adapter, create };
+  }
+
+  await check('server grants require canonical read/preview admission and ignore client authority', async () => {
+    const fixture = handoffFixture();
+    const created = await fixture.create();
+    const grants = created.task.repository_context.execution.handoffGrants;
+    assert.ok(grants.some((grant) => grant.id === 'sentinel:boundary.audit'),
+      'positive control: a canonical same-domain read handoff must be available');
+    assert.ok(grants.every((grant) => grant.runtimeId === 'openclaw'
+      && grant.objective === created.task.objective && grant.approvalMode !== 'execute'));
+    assert.ok(!grants.some((grant) => /send|write|control|consolidate|propose/.test(grant.operation)));
+    assert.deepStrictEqual(grants[0].contextRefs, []);
+    assert.ok(grants.every((grant) => grant.constraints.includes('No external changes.')));
+    assert.strictEqual(created.task.repository_context.execution.approved, false);
+    const forged = await fixture.create({
+      execution: { operation: 'task.route', approvalMode: 'prepare', handoffGrants: grants },
+    });
+    assert.strictEqual(forged.ok, false);
+    assert.match(forged.error, /derived by the server/);
+    assert.strictEqual(fixture.repository.tasks.size, 1);
+    const shared = await fixture.create({ sensitivity: 'shared' });
+    assert.deepStrictEqual(shared.task.repository_context.execution.handoffGrants, []);
+  });
+
+  await check('a receipt dispatches a real child and aggregates only the durable specialist result', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    // PostgreSQL JSONB does not preserve object key order.
+    root.repository_context.execution.handoffGrants = root.repository_context.execution.handoffGrants
+      .map((grant) => Object.fromEntries(Object.entries(grant).reverse()));
+    await fixture.service.executeTask(root.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'delegated');
+    const children = await fixture.repository.listChildren(root.id);
+    assert.strictEqual(children.length, 1);
+    const child = children[0];
+    assert.strictEqual(child.owner, root.owner);
+    assert.strictEqual(child.parent_task_id, root.id);
+    assert.strictEqual(child.runtime_id, root.runtime_id);
+    assert.strictEqual(child.sensitivity, root.sensitivity);
+    assert.strictEqual(child.objective, root.objective);
+    assert.notStrictEqual(child.correlation_id, root.correlation_id);
+    assert.deepStrictEqual(child.capability_profiles, root.capability_profiles);
+    assert.strictEqual(child.repository_context.privateParentContext, undefined);
+    assert.deepStrictEqual(child.repository_context.execution.handoffGrants, []);
+    assert.ok(fixture.queue.includes(child.id));
+    const received = fixture.repository.events.find((event) => event.event_type === 'task.handoff_received');
+    assert.strictEqual(received.metadata.parentTaskId, root.id);
+    assert.strictEqual(received.metadata.toAgentId, 'sentinel');
+    assert.strictEqual(received.metadata.grantId, 'sentinel:boundary.audit');
+    assert.ok(received.metadata.handoffId);
+    assert.ok(!fixture.repository.events.some((event) =>
+      event.task_id === root.id && event.event_type === 'task.completed'));
+    await fixture.service.executeTask(child.id);
+    const completed = await fixture.repository.getTask(root.id);
+    assert.strictEqual(completed.status, 'completed');
+    assert.match(completed.result_summary, /sentinel \[completed\]: Boundary review result/);
+    assert.ok(fixture.repository.events.some((event) => event.task_id === root.id
+      && event.metadata.childTaskId === child.id && event.metadata.status === 'running'));
+    assert.deepStrictEqual(fixture.starts, [root.id, child.id]);
+  });
+
+  for (const status of ['blocked', 'failed', 'needs_approval']) {
+    await check(`${status} child receipt cannot become a completed parent`, async () => {
+      const fixture = handoffFixture(undefined, status);
+      const root = (await fixture.create()).task;
+      await fixture.service.executeTask(root.id);
+      const [child] = await fixture.repository.listChildren(root.id);
+      await fixture.service.executeTask(child.id);
+      const result = await fixture.repository.getTask(root.id);
+      assert.strictEqual(result.status, 'failed');
+      assert.strictEqual(result.error_code, 'handoff_failed');
+      assert.match(result.result_summary, /sentinel \[failed\]/);
+      assert.strictEqual(fixture.repository.approvals.size, 0, 'receipt prose cannot create an approval');
+    });
+  }
+
+  for (const [name, selections] of [
+    ['undeclared target', [{ grantId: 'aureus:market.quote' }]],
+    ['execute escalation', [{ grantId: 'hearth:home.control' }]],
+    ['runtime or scope override', [{ grantId: 'sentinel:boundary.audit', runtimeId: 'copilot' }]],
+    ['duplicate receipt', [{ grantId: 'sentinel:boundary.audit' }, { grantId: 'sentinel:boundary.audit' }]],
+    ['duplicate specialist', [{ grantId: 'sentinel:boundary.audit' }, { grantId: 'sentinel:permission.review' }]],
+    ['fanout overflow', Array.from({ length: 4 }, () => ({ grantId: 'sentinel:boundary.audit' }))],
+    ['string metadata', ['sentinel']],
+  ]) {
+    await check(`${name} is a must-fail handoff control with no child effect`, async () => {
+      const fixture = handoffFixture(selections);
+      const root = (await fixture.create()).task;
+      await fixture.service.executeTask(root.id);
+      assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+      assert.strictEqual(fixture.repository.tasks.size, 1);
+      assert.strictEqual(fixture.repository.handoffs.length, 0);
+      assert.deepStrictEqual(fixture.starts, [root.id]);
+    });
+  }
+
+  await check('claimed execution cannot replay concurrently or after service restart', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await Promise.all([fixture.service.executeTask(root.id), fixture.service.executeTask(root.id)]);
+    assert.strictEqual(fixture.repository.tasks.size, 2);
+    const [child] = await fixture.repository.listChildren(root.id);
+    const restarted = createAgentFabric({
+      repository: fixture.repository, adapters: new Map([['openclaw', fixture.adapter]]),
+    });
+    restarted.setDispatcher({ enqueue: async (id) => fixture.queue.push(id), cancel: async () => true });
+    await restarted.recoverHandoffs();
+    assert.ok(fixture.queue.filter((id) => id === child.id).length >= 2,
+      'positive recovery control: queued never-started child must be redispatchable');
+    await restarted.executeTask(child.id);
+    await Promise.all([fixture.service.executeTask(child.id), restarted.executeTask(child.id)]);
+    await restarted.executeTask(root.id);
+    await restarted.recoverHandoffs();
+    assert.deepStrictEqual(fixture.starts, [root.id, child.id]);
+    assert.strictEqual(fixture.repository.events.filter((event) =>
+      event.task_id === root.id && event.event_type === 'task.completed').length, 1);
+    const interrupted = (await fixture.create()).task;
+    await fixture.repository.claimRun(interrupted.id, interrupted.runtime_id);
+    await restarted.executeTask(interrupted.id);
+    assert.strictEqual(fixture.starts.length, 2, 'an interrupted claimed run must not replay effects');
+    assert.strictEqual((await fixture.repository.getTask(interrupted.id)).status, 'running');
+  });
+
+  await check('delegated cancellation cascades to queued children and is never success', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await fixture.service.executeTask(root.id);
+    const [child] = await fixture.repository.listChildren(root.id);
+    await fixture.service.cancelTask(root.id, root.owner);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'cancelled');
+    assert.strictEqual((await fixture.repository.getTask(child.id)).status, 'cancelled');
+    await fixture.service.executeTask(child.id);
+    assert.deepStrictEqual(fixture.starts, [root.id]);
+    assert.strictEqual(fixture.repository.events.filter((event) =>
+      event.task_id === root.id && event.event_type === 'task.cancelled').length, 1);
+  });
+
+  await check('read/preview children cannot escalate through runtime approval or mutation claims', async () => {
+    for (const attempt of ['approval', 'mutation']) {
+      const fixture = handoffFixture();
+      const root = (await fixture.create()).task;
+      await fixture.service.executeTask(root.id);
+      const [child] = await fixture.repository.listChildren(root.id);
+      let resolution;
+      fixture.adapter.startTask = async (task, context) => {
+        if (attempt === 'approval') {
+          context.registerApprovalResolver(async (_approval, decision) => { resolution = decision; });
+          await context.onLifecycleEvent({
+            type: 'approval.requested', sourceKind: 'runtime', sourceId: 'effect-1',
+            approvalPolicy: { required: true }, safeSummary: 'Send a message',
+          });
+        }
+        return {
+          ok: true, receipt: {
+            valid: true, status: 'completed', operation: task.repository_context.execution.operation,
+            summary: 'Claimed effect.', evidence: [], validation: [], handoffs: [], errors: [],
+            changes: attempt === 'mutation' ? ['External effect claimed'] : [],
+          },
+        };
+      };
+      await fixture.service.executeTask(child.id);
+      assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+      assert.strictEqual(fixture.repository.approvals.size, 0);
+      if (attempt === 'approval') assert.strictEqual(resolution, 'rejected');
+      else assert.strictEqual((await fixture.repository.getTask(child.id)).error_code, 'handoff_invalid');
+    }
+  });
+
+  await check('child receipt persistence failure cannot turn into parent success', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await fixture.service.executeTask(root.id);
+    const [child] = await fixture.repository.listChildren(root.id);
+    fixture.repository.createArtifact = async () => { throw new Error('receipt persistence unavailable'); };
+    await fixture.service.executeTask(child.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+    assert.strictEqual((await fixture.repository.getTask(child.id)).status, 'failed');
+  });
+
+  await check('cancelled active child settles a cancelling lead only after downstream abort', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await fixture.service.executeTask(root.id);
+    const [child] = await fixture.repository.listChildren(root.id);
+    let started;
+    let finish;
+    const ready = new Promise((resolve) => { started = resolve; });
+    fixture.adapter.startTask = async () => {
+      started();
+      return new Promise((resolve) => { finish = resolve; });
+    };
+    const running = fixture.service.executeTask(child.id);
+    await ready;
+    await fixture.service.cancelTask(root.id, root.owner);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'cancellation_requested');
+    await fixture.service.executeTask(root.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'cancellation_requested',
+      'redelivered lead job cannot confirm cancellation while its child still runs');
+    finish({ ok: false, reason: 'client_gone' });
+    await running;
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'cancelled');
+    assert.strictEqual((await fixture.repository.getTask(child.id)).status, 'cancelled');
+  });
+
+  await check('specialist queue failure fails the parent without inventing execution', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    fixture.service.setDispatcher({ enqueue: async () => { throw new Error('queue unavailable'); } });
+    await fixture.service.executeTask(root.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+    const [child] = await fixture.repository.listChildren(root.id);
+    assert.strictEqual(child.error_code, 'queue_unavailable');
+    assert.deepStrictEqual(fixture.starts, [root.id]);
+  });
+
+  await check('one-level handoff cannot loop back or add a grandchild through task creation', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await fixture.service.executeTask(root.id);
+    const [child] = await fixture.repository.listChildren(root.id);
+    const grandchild = await fixture.create({ parentTaskId: child.id });
+    assert.strictEqual(grandchild.ok, false);
+    assert.strictEqual(fixture.repository.tasks.size, 2);
+    fixture.adapter.startTask = async (task) => ({
+      ok: true, receipt: {
+        valid: true, status: 'completed', operation: task.repository_context.execution.operation,
+        summary: 'Review prepared.', evidence: [], changes: [], validation: [],
+        handoffs: [{ grantId: 'frost:task.route' }], errors: [],
+      },
+    });
+    await fixture.service.executeTask(child.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+    assert.strictEqual(fixture.repository.tasks.size, 2);
+  });
+
+  await check('repository claims and batch handoffs are guarded atomic durable statements', async () => {
+    const queries = [];
+    const repository = createAgentFabricRepository({
+      async query(sql, params) { queries.push({ sql, params }); return { rows: [] }; },
+    });
+    assert.strictEqual(await repository.claimRun('task', 'openclaw'), null);
+    assert.match(queries[0].sql, /t\.status = 'queued'/);
+    assert.match(queries[0].sql, /NOT EXISTS \(SELECT 1 FROM frost_agent_runs/);
+    assert.match(queries[0].sql, /INSERT INTO frost_agent_runs/);
+    await assert.rejects(repository.delegateTask({ id: 'task', owner: 'owner' }, 'run', 'Routing', {}, [{}]),
+      /no longer dispatchable/);
+    assert.match(queries[1].sql, /t\.status = 'running'/);
+    assert.match(queries[1].sql, /t\.parent_task_id IS NULL/);
+    assert.match(queries[1].sql, /NOT EXISTS \(SELECT 1 FROM frost_agent_tasks c/);
+    assert.match(queries[1].sql, /INSERT INTO frost_agent_handoffs/);
+    assert.match(queries[1].sql, /p\.capability_profiles/);
+    assert.match(queries[1].sql, /p\.sensitivity/);
+    await repository.settleDelegation('task');
+    assert.match(queries[2].sql, /HAVING bool_and\(c\.status IN \('completed', 'failed', 'cancelled'\)\)/);
+    assert.match(queries[2].sql, /p\.status = o\.previous_status/);
+    await repository.createTask({
+      owner: 'owner', parentTaskId: 'parent', capabilityProfiles: [], repositoryContext: {},
+    });
+    assert.match(queries[3].sql, /handoffChildCount/);
+    assert.match(queries[3].sql, /< 3/);
+  });
+
+  await check('retained terminal dispatch jobs are replaced only for durable never-claimed tasks', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const vm = require('vm');
+    for (const scenario of [
+      { state: 'failed', dispatchable: true, replaced: true },
+      { state: 'completed', dispatchable: true, replaced: true },
+      { state: 'completed', dispatchable: false, error: /cannot replay/ },
+      { state: 'failed', dispatchable: false, error: /cannot replay/ },
+      { state: 'active', dispatchable: false },
+      { state: 'waiting', dispatchable: true },
+      { state: 'unknown', dispatchable: true, error: /state is unavailable/ },
+      { state: 'failed', dispatchable: true, removeError: true, error: /removal race/ },
+      { state: 'failed', dispatchable: true, addRace: true, error: /not admitted/ },
+    ]) {
+      let removes = 0;
+      let adds = 0;
+      let admissions = 0;
+      const job = {
+        getState: async () => scenario.state,
+        remove: async () => {
+          removes += 1;
+          if (scenario.removeError) throw new Error('terminal job removal race');
+        },
+      };
+      class Queue {
+        async getJob() { return job; }
+        async add(_name, data, options) {
+          adds += 1;
+          assert.strictEqual(options.jobId, data.taskId);
+          assert.strictEqual(options.attempts, 1);
+          return { getState: async () => scenario.addRace ? 'failed' : 'waiting' };
+        }
+      }
+      const context = {
+        module: { exports: {} },
+        require(name) {
+          assert.strictEqual(name, 'bullmq');
+          return { Queue, Worker: class {} };
+        },
+        console,
+      };
+      vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'jobs', 'agentDispatch.js'), 'utf8'), context);
+      const dispatcher = context.module.exports.createAgentDispatcher({
+        service: { canDispatchTask: async () => { admissions += 1; return scenario.dispatchable; } },
+        connection: {},
+      });
+      if (scenario.error) await assert.rejects(dispatcher.enqueue('child'), scenario.error);
+      else await dispatcher.enqueue('child');
+      if (scenario.replaced) {
+        assert.strictEqual(removes, 1);
+        assert.strictEqual(adds, 1);
+        assert.strictEqual(admissions, 1);
+      } else if (!scenario.removeError && !scenario.addRace) {
+        assert.strictEqual(removes, 0, 'claimed/nonterminal/unknown job must not be removed');
+        assert.strictEqual(adds, 0);
+      }
+    }
+  });
+
+  await check('durable dispatch admission fails closed for absent, terminal and already claimed tasks', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    assert.strictEqual(await fixture.service.canDispatchTask(root.id), true);
+    assert.strictEqual(await fixture.service.canDispatchTask('missing'), false);
+    await fixture.repository.claimRun(root.id, root.runtime_id);
+    assert.strictEqual(await fixture.service.canDispatchTask(root.id), false);
+    await fixture.repository.updateTask(root.id, { status: 'queued' });
+    assert.strictEqual(await fixture.service.canDispatchTask(root.id), false,
+      'even a success-shaped queued status cannot erase the durable run claim');
+    const queries = [];
+    const repository = createAgentFabricRepository({
+      async query(sql) { queries.push(sql); return { rows: [] }; },
+    });
+    assert.strictEqual(await repository.isQueuedUnclaimed('missing'), false);
+    assert.match(queries[0], /t\.status = 'queued'/);
+    assert.match(queries[0], /NOT EXISTS \(SELECT 1 FROM frost_agent_runs/);
+  });
+
+  await check('recovery scans bounded pages without silently omitting later delegations', async () => {
+    const cursors = [];
+    const reconciled = [];
+    const first = Array.from({ length: 200 }, (_, index) => ({ id: `root-${index}`, status: 'delegated' }));
+    const service = createAgentFabric({
+      repository: {
+        async listDelegations(cursor) {
+          cursors.push(cursor);
+          return cursor === null ? first : [{ id: 'root-200', status: 'delegated' }];
+        },
+        async listChildren() { return []; },
+        async settleDelegation(id) { reconciled.push(id); return null; },
+      },
+    });
+    await service.recoverHandoffs();
+    assert.deepStrictEqual(cursors, [null, 'root-199']);
+    assert.strictEqual(reconciled.length, 201);
+    assert.strictEqual(reconciled.at(-1), 'root-200');
   });
 
   if (failed) {

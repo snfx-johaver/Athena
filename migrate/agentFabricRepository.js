@@ -50,10 +50,20 @@ function createAgentFabricRepository(pool) {
     return `${p}id, ${p}owner, ${p}title,
       ${includeObjective ? `${p}objective,` : ''}
       ${p}status, ${p}runtime_id, ${p}agent_id, ${p}parent_task_id,
-      ${p}correlation_id, ${p}capability_profiles, ${p}repository_context,
+      ${p}correlation_id, ${p}capability_profiles,
+      ${includeObjective ? `${p}repository_context`
+        : `(${p}repository_context - 'handoffOutcome' - 'handoffChildCount') #- '{execution,handoffGrants}' AS repository_context`},
       ${p}sensitivity, ${p}current_activity, ${p}progress,
       ${p}result_summary, ${p}error_code, ${p}cancellation_state,
       ${p}created_at, ${p}started_at, ${p}completed_at, ${p}updated_at`;
+  }
+
+  function childProjection() {
+    return `child.id, child.owner, child.title, child.parent_task_id,
+      child.status, child.runtime_id, child.agent_id, child.sensitivity,
+      child.current_activity, child.progress, child.result_summary, child.error_code,
+      child.cancellation_state, child.created_at, child.started_at,
+      child.completed_at, child.updated_at`;
   }
 
   return {
@@ -87,10 +97,26 @@ function createAgentFabricRepository(pool) {
 
     async createTask(task) {
       const { rows } = await pool.query(
-        `INSERT INTO frost_agent_tasks
+        `WITH parent AS (
+           UPDATE frost_agent_tasks p
+           SET repository_context = jsonb_set(p.repository_context, '{handoffChildCount}',
+                 to_jsonb(COALESCE((p.repository_context->>'handoffChildCount')::int, 0) + 1)),
+               updated_at = NOW()
+           WHERE p.id = $6 AND p.owner = $1 AND p.parent_task_id IS NULL
+             AND (p.status IN ('queued', 'running', 'waiting_for_approval')
+                  AND p.runtime_id = $4 AND p.sensitivity = $10
+               OR p.status = 'completed' AND $5 = 'keeper'
+                  AND $9::jsonb->'execution'->>'operation' = 'memory.propose'
+                  AND $9::jsonb->'workflow'->>'sourceTaskId' = p.id::text)
+             AND COALESCE((p.repository_context->>'handoffChildCount')::int, 0) < 3
+             AND (SELECT count(*) FROM frost_agent_tasks c WHERE c.parent_task_id = p.id) < 3
+           RETURNING p.id
+         )
+         INSERT INTO frost_agent_tasks
           (owner, title, objective, runtime_id, agent_id, parent_task_id,
            correlation_id, capability_profiles, repository_context, sensitivity)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
+         WHERE $6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent)
          RETURNING ${taskProjection('', true)}`,
         [
           task.owner, task.title, task.objective, task.runtimeId, task.agentId,
@@ -98,7 +124,7 @@ function createAgentFabricRepository(pool) {
           JSON.stringify(task.repositoryContext), task.sensitivity,
         ]
       );
-      return rows[0];
+      return rows[0] || null;
     },
 
     async getTask(taskId, owner, options = {}) {
@@ -118,7 +144,14 @@ function createAgentFabricRepository(pool) {
                 COALESCE((
                   SELECT jsonb_agg(h ORDER BY h.created_at ASC)
                   FROM frost_agent_handoffs h WHERE h.task_id = t.id
-                ), '[]'::jsonb) AS handoffs
+                ), '[]'::jsonb) AS handoffs,
+                COALESCE((
+                  SELECT jsonb_agg(c ORDER BY c.created_at ASC)
+                  FROM (SELECT ${childProjection()}
+                        FROM frost_agent_tasks child
+                        WHERE child.parent_task_id = t.id AND child.owner = t.owner
+                        ORDER BY child.created_at ASC LIMIT 3) c
+                ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}`,
         params
       );
@@ -205,7 +238,14 @@ function createAgentFabricRepository(pool) {
                   SELECT COUNT(*)::int
                   FROM frost_agent_artifacts ar
                   WHERE ar.task_id = t.id
-                ), 0) AS artifact_count
+                ), 0) AS artifact_count,
+                COALESCE((
+                  SELECT jsonb_agg(c ORDER BY c.created_at ASC)
+                  FROM (SELECT ${childProjection()}
+                        FROM frost_agent_tasks child
+                        WHERE child.parent_task_id = t.id AND child.owner = t.owner
+                        ORDER BY child.created_at ASC LIMIT 3) c
+                ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}
          ORDER BY t.created_at DESC LIMIT $${params.length}`,
         params
@@ -247,6 +287,138 @@ function createAgentFabricRepository(pool) {
         [taskId, runtimeId]
       );
       return rows[0];
+    },
+
+    async claimRun(taskId, runtimeId) {
+      const { rows } = await pool.query(
+        `WITH claimed AS (
+           UPDATE frost_agent_tasks t
+           SET status = 'running', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
+           WHERE t.id = $1 AND t.runtime_id = $2 AND t.status = 'queued'
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
+           RETURNING t.id
+         )
+         INSERT INTO frost_agent_runs (task_id, runtime_id)
+         SELECT id, $2 FROM claimed RETURNING *`,
+        [taskId, runtimeId]
+      );
+      return rows[0] || null;
+    },
+
+    async isQueuedUnclaimed(taskId) {
+      const { rows } = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM frost_agent_tasks t WHERE t.id = $1 AND t.status = 'queued'
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
+         ) AS dispatchable`,
+        [taskId]
+      );
+      return rows.length === 1 && rows[0].dispatchable === true;
+    },
+
+    async confirmCancellation(taskId, activity) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks SET status = 'cancelled', cancellation_state = 'confirmed',
+           current_activity = $2, completed_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND status = 'cancellation_requested'
+         RETURNING ${taskProjection()}`,
+        [taskId, activity]
+      );
+      return rows[0] || null;
+    },
+
+    async listChildren(taskId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('c')}
+         FROM frost_agent_tasks c JOIN frost_agent_tasks p ON p.id = c.parent_task_id
+         WHERE p.id = $1 AND c.owner = p.owner ORDER BY c.created_at ASC`,
+        [taskId]
+      );
+      return rows;
+    },
+
+    async listDelegations(afterId = null) {
+      const { rows } = await pool.query(
+        `SELECT id, owner, status FROM frost_agent_tasks
+         WHERE status IN ('delegated', 'cancellation_requested')
+           AND repository_context ? 'handoffOutcome'
+           AND ($1::uuid IS NULL OR id > $1::uuid)
+         ORDER BY id ASC LIMIT 200`,
+        [afterId]
+      );
+      return rows;
+    },
+
+    async delegateTask(task, runId, summary, receipt, children) {
+      const { rows } = await pool.query(
+        `WITH parent AS (
+           UPDATE frost_agent_tasks t
+           SET status = 'delegated', current_activity = 'Waiting for specialist results',
+               result_summary = $3, repository_context = repository_context ||
+                 jsonb_build_object('handoffOutcome', $4::jsonb,
+                   'handoffChildCount', jsonb_array_length($6::jsonb)), updated_at = NOW()
+           WHERE t.id = $1 AND t.owner = $5 AND t.status = 'running'
+             AND t.parent_task_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_tasks c WHERE c.parent_task_id = t.id)
+           RETURNING t.*
+         ), children AS (
+           INSERT INTO frost_agent_tasks
+             (owner, title, objective, runtime_id, agent_id, parent_task_id,
+              correlation_id, capability_profiles, repository_context, sensitivity)
+           SELECT p.owner, c.title, c.objective, p.runtime_id, c."agentId", p.id,
+                  c."correlationId", p.capability_profiles, c."repositoryContext", p.sensitivity
+           FROM parent p CROSS JOIN jsonb_to_recordset($6::jsonb) AS c(
+             title text, objective text, "agentId" text,
+             "correlationId" text, "repositoryContext" jsonb)
+           RETURNING *
+         ), handoffs AS (
+           INSERT INTO frost_agent_handoffs (task_id, from_runtime_id, to_runtime_id, safe_summary)
+           SELECT c.id, p.runtime_id, c.runtime_id,
+                  'Task delegated from ' || p.agent_id || ' to ' || c.agent_id
+           FROM children c CROSS JOIN parent p RETURNING id
+         ), finished AS (
+           UPDATE frost_agent_runs SET status = 'completed', result_summary = $3, completed_at = NOW()
+           WHERE id = $2 AND task_id IN (SELECT id FROM parent) RETURNING id
+         )
+         SELECT id FROM children`,
+        [task.id, runId, summary, JSON.stringify(receipt), task.owner, JSON.stringify(children)]
+      );
+      if (rows.length !== children.length) throw new Error('Handoff parent is no longer dispatchable');
+      return rows;
+    },
+
+    async settleDelegation(taskId) {
+      const { rows } = await pool.query(
+        `WITH outcome AS (
+           SELECT p.id, p.status AS previous_status,
+             CASE WHEN p.status = 'cancellation_requested' THEN 'cancelled'
+                  WHEN bool_and(c.status = 'completed') THEN 'completed' ELSE 'failed' END AS status,
+             concat_ws(E'\\n', left(p.result_summary, 3000),
+               string_agg(c.agent_id || ' [' || c.status || ']: ' ||
+                 left(COALESCE(c.result_summary, c.current_activity, 'No specialist result'), 2000), E'\\n'
+                 ORDER BY c.created_at ASC)) AS summary,
+             jsonb_agg(jsonb_build_object('id', c.id, 'status', c.status,
+               'agent_id', c.agent_id) ORDER BY c.created_at ASC) AS children
+           FROM frost_agent_tasks p JOIN frost_agent_tasks c ON c.parent_task_id = p.id
+           WHERE p.id = $1 AND p.status IN ('delegated', 'cancellation_requested')
+             AND p.repository_context ? 'handoffOutcome' AND c.owner = p.owner
+           GROUP BY p.id
+           HAVING bool_and(c.status IN ('completed', 'failed', 'cancelled'))
+         )
+         UPDATE frost_agent_tasks p
+         SET status = o.status, result_summary = left(o.summary, 12000),
+             error_code = CASE WHEN o.status = 'failed' THEN 'handoff_failed' ELSE NULL END,
+             current_activity = CASE WHEN o.status = 'completed' THEN 'Specialist results completed'
+               WHEN o.status = 'cancelled' THEN 'Specialist cancellation confirmed'
+               ELSE 'A specialist did not complete' END,
+             progress = CASE WHEN o.status = 'completed' THEN 100 ELSE p.progress END,
+             cancellation_state = CASE WHEN o.status = 'cancelled' THEN 'confirmed' ELSE p.cancellation_state END,
+             completed_at = NOW(), updated_at = NOW()
+         FROM outcome o WHERE p.id = o.id AND p.status = o.previous_status
+         RETURNING p.*, o.children`,
+        [taskId]
+      );
+      return rows[0] || null;
     },
 
     async finishRun(runId, status, resultSummary, errorCode) {
