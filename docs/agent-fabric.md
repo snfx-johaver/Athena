@@ -66,13 +66,43 @@ the runner stops an observed out-of-policy attempt rather than accepting an
 unrelated integration result as research evidence.
 
 An owning MCP server's trusted `mcp-not-yet-connected`, `mcp-not-yet-listed` or
-`mcp-stale-catalog` notice with no projected owning tools yields
-`capability_inventory_not_ready`, not an assertion that its grants are absent.
-The installed gateway currently reads only already-discovered session MCP
-catalogues; listing tools through its separate CLI does not initialize that
-session inventory. This boundary requires gateway-owned discovery without
-starting a model turn. SNFX neither substitutes CLI names for effective tools
-nor starts an unchecked turn to populate the cache.
+`mcp-stale-catalog` notice with no projected owning tools permits one bounded
+gateway `tools.initialize` request for that exact session. Its closed receipt
+must confirm the same session incarnation, `runStarted: false`,
+`discoveryOnly: true`, and a valid agent-owned inventory. SNFX then independently
+reads `tools.effective` again; the receipt itself never authorizes a model run.
+If the owning inventory is still pending, the result remains
+`capability_inventory_not_ready`. Discovery refusal, unsupported runtime,
+deadline and cancellation remain explicit non-success outcomes. Discovery
+uses at most 60 seconds of the existing total admission budget; it is not a
+tool-execution stage and does not start the 30-second tool timer.
+
+Bounded operations read `sessions.describe` for the exact key/incarnation and
+full sparse `toolOverrides` before changing anything. Known exact operation
+names are intersected with an existing `allowedTools` cap and contract denies,
+then committed by `sessions.patch` with `expectedSessionId` and
+`expectedToolOverrides` compare-and-swap. Prefix-only operations first discover
+schemas under the existing policy, choose only eligible owning exact IDs, and
+then apply the same intersection. Semantic aliases such as `public.web`,
+groups and wildcards never become exact grants. Unrelated MCP/server/skill
+overlays and deny lists retain their normalized meaning, including
+`webSearch: false`; an existing empty cap continues to deny every tool.
+
+The patch receipt and a fresh effective projection must confirm the exact
+cap before model admission. Dispatch is bound to the capped session ID.
+Conflicts, missing/invisible snapshots, malformed readbacks or effective tools
+outside the cap stop without a retry or broader-policy restoration. Caps are
+persisted monotonically for that session incarnation; a different operation
+scope may require a new session. Generic tasks neither patch policy nor
+initialize unrelated MCP servers. Cancellation during admission ends the
+caller without starting a model or tool.
+
+These paths require a gateway build with the validated discovery-only API and
+monotonic exact-cap schema. An older or unsupported gateway fails closed;
+deploy the caller only together with the verified owning-gateway support.
+Listing through a separate MCP CLI is not session eligibility evidence.
+SNFX never substitutes CLI names or starts an unchecked model turn to populate
+the gateway's session catalogue.
 
 Tool stages and synthesis stages each have a 30-second deadline measured from
 actual progress events, independently of model admission time and within the

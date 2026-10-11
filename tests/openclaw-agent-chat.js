@@ -84,15 +84,49 @@ function fakePackages(scenario = {}) {
           throw new GatewayClientRequestError(`unknown session key "${params.sessionKey}"`, { code: 'INVALID_REQUEST' });
         }
         if (scenario.preflightError) throw scenario.preflightError;
-        return scenario.effectiveTools || {
+        const projection = structuredClone(scenario.initialized && scenario.discoveredTools
+          || scenario.effectiveTools || {
           agentId: params.agentId, groups: [{ tools: [{ id: 'network__readiness' }] }],
-        };
+        });
+        if (scenario.policyApplied && !scenario.ignoreToolCap) {
+          projection.groups?.forEach(group => {
+            if (Array.isArray(group.tools)) {
+              group.tools = group.tools.filter(tool => scenario.appliedOverrides.allowedTools.includes(tool.id));
+            }
+          });
+        }
+        return projection;
       }
       if (method === 'sessions.create') {
         if (scenario.sessionPreparationError) throw scenario.sessionPreparationError;
         scenario.sessionPrepared = true;
         return scenario.sessionPreparationReceipt || {
           ok: true, key: params.key, sessionId: 'prepared-session', runStarted: false,
+        };
+      }
+      if (method === 'sessions.describe') {
+        if (scenario.describeError) throw scenario.describeError;
+        return scenario.describeReceipt || { session: {
+          key: params.key, sessionId: 'prepared-session',
+          toolOverrides: scenario.policyApplied ? scenario.appliedOverrides : scenario.priorOverrides,
+        } };
+      }
+      if (method === 'sessions.patch') {
+        if (scenario.patchError) throw scenario.patchError;
+        scenario.policyApplied = true;
+        scenario.appliedOverrides = params.toolOverrides;
+        return scenario.patchReceipt || {
+          ok: true, key: params.key, entry: { sessionId: 'prepared-session', toolOverrides: params.toolOverrides },
+        };
+      }
+      if (method === 'tools.initialize') {
+        if (scenario.initializeError) throw scenario.initializeError;
+        scenario.initializeAbortController?.abort();
+        if (scenario.initializePromise) return scenario.initializePromise;
+        scenario.initialized = true;
+        return scenario.initializeReceipt || {
+          ok: true, sessionKey: params.sessionKey, sessionId: 'prepared-session',
+          runStarted: false, discoveryOnly: true, inventory: scenario.discoveredTools || scenario.effectiveTools,
         };
       }
       if (method === 'chat.history' && this.calls.filter((call) => call.method === method).length === 1) {
@@ -407,6 +441,10 @@ async function httpTurnFixture(options = {}) {
         toolAccess: { tools: [{ id: 'network__readiness', status: 'excluded' }] } } },
       { effectiveTools: { agentId: 'other', groups: [] } },
       { effectiveTools: { agentId: 'grid', groups: [{ tools: null }] } },
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: ' network__readiness' }] }] } },
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'network__readiness' }] }],
+        toolAccess: { tools: [{ id: 'network__readiness', status: 'unknown' }] } } },
+      { effectiveTools: { agentId: 'grid', groups: [], toolAccess: { tools: null } } },
       { preflightError: new Error('effective projection unavailable') },
     ]) {
       const result = await runOpenclawAgentTurn(optionsFor(scenario, {
@@ -470,6 +508,185 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((await runOpenclawAgentTurn(optionsFor(eligible, {
       preflightTools: true, requiredToolPrefixes: ['network_read__'],
     }))).ok, true, 'unrelated pending MCP inventory does not block verified owning tools');
+  });
+
+  await check('discovery-only initialization precedes exact owning policy CAS and verified model admission', async () => {
+    const pending = {
+      agentId: 'grid', groups: [{ tools: [{ id: 'web_search' }] }],
+      notices: [{ id: 'mcp-not-yet-connected', servers: ['network_read'] }],
+    };
+    const discovered = { agentId: 'grid', groups: [{ tools: [
+      { id: 'network_read__read_health' }, { id: 'network_read__read_system_health' },
+      { id: 'protect_read__read_health' }, { id: 'web_search' },
+    ] }] };
+    const scenario = { missingSession: true, effectiveTools: pending, discoveredTools: discovered,
+      priorOverrides: {
+        mcpServers: { protect_read: false, network_read: true },
+        mcpToolsDeny: { protect_read: ['private_read', 'private_read'], unused: [] },
+        skills: { private: false }, webSearch: false,
+      } };
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+      preflightTools: true, requiredToolPrefixes: ['network_read__'],
+    }));
+    assert.strictEqual(result.ok, true);
+    const calls = scenario.clients[0].calls;
+    const initialize = calls.find(call => call.method === 'tools.initialize');
+    assert.deepStrictEqual(initialize.params, {
+      sessionKey: scenario.agentParams.sessionKey, agentId: 'grid', timeoutMs: 60000,
+    });
+    assert.strictEqual(calls.filter(call => call.method === 'tools.initialize').length, 1);
+    const patch = calls.find(call => call.method === 'sessions.patch');
+    assert.deepStrictEqual(patch.params, {
+      key: scenario.agentParams.sessionKey, agentId: 'grid', expectedSessionId: 'prepared-session',
+      expectedToolOverrides: {
+        mcpServers: { network_read: true, protect_read: false },
+        mcpToolsDeny: { protect_read: ['private_read'] }, skills: { private: false }, webSearch: false,
+      },
+      toolOverrides: {
+        allowedTools: ['network_read__read_health', 'network_read__read_system_health'],
+        mcpServers: { network_read: true, protect_read: false },
+        mcpToolsDeny: { protect_read: ['private_read'] }, skills: { private: false }, webSearch: false,
+      },
+    });
+    assert(calls.indexOf(patch) > calls.indexOf(initialize));
+    assert(calls.slice(calls.indexOf(patch) + 1).some(call => call.method === 'tools.effective'));
+    assert(calls.findIndex(call => call.method === 'agent') > calls.indexOf(patch));
+    assert.strictEqual(scenario.agentParams.expectedExistingSessionId, 'prepared-session',
+      'dispatch remains bound to the capped session incarnation');
+    assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /protect_read__read_health|"web_search"/);
+
+    const exact = {
+      effectiveTools: pending, discoveredTools: discovered,
+      priorOverrides: { allowedTools: ['network_read__read_health', 'web_search'], skills: { helper: false } },
+    };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(exact, {
+      preflightTools: true, allowedTools: ['network_read__read_health', 'network_read__read_system_health'],
+    }))).ok, true);
+    const exactCalls = exact.clients[0].calls;
+    const exactPatch = exactCalls.find(call => call.method === 'sessions.patch');
+    assert.deepStrictEqual(exactPatch.params.toolOverrides.allowedTools, ['network_read__read_health']);
+    assert(exactCalls.indexOf(exactPatch) < exactCalls.findIndex(call => call.method === 'tools.initialize'),
+      'known exact operation cap is committed before discovery');
+
+    const generic = { priorOverrides: { allowedTools: ['web_search'], skills: { helper: false } },
+      effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'web_search' }] }] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(generic, { preflightTools: true }))).ok, true);
+    assert.strictEqual(generic.clients[0].calls.some(call =>
+      ['sessions.describe', 'sessions.patch', 'tools.initialize'].includes(call.method)), false,
+    'generic tasks retain normal prior policy without cap writes or unrelated initialization');
+  });
+
+  await check('discovery and CAS failures remain terminal without retries, policy widening or model execution', async () => {
+    const pending = { agentId: 'grid', groups: [], notices: [
+      { id: 'mcp-not-yet-connected', servers: ['network_read'] },
+    ] };
+    const discovered = { agentId: 'grid', groups: [{ tools: [{ id: 'network_read__read_health' }] }] };
+    const receipt = {
+      ok: true, sessionKey: sessionKeyFor('capability-control', 'grid'), sessionId: 'prepared-session',
+      runStarted: false, discoveryOnly: true, inventory: discovered,
+    };
+    for (const change of [
+      { initializeError: new Error('discovery denied') },
+      { initializeReceipt: { ...receipt, sessionKey: 'foreign' } },
+      { initializeReceipt: { ...receipt, sessionId: 'foreign' } },
+      { initializeReceipt: { ...receipt, runStarted: true } },
+      { initializeReceipt: { ...receipt, discoveryOnly: false } },
+      { initializeReceipt: { ...receipt, unexpected: true } },
+      { initializeReceipt: { ...receipt, inventory: { agentId: 'foreign', groups: [] } } },
+    ]) {
+      const scenario = { effectiveTools: pending, discoveredTools: discovered, ...change };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        preflightTools: true, requiredToolPrefixes: ['network_read__'],
+      }));
+      assert.strictEqual(result.code, 'capability_discovery_unavailable');
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'tools.initialize').length, 1);
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
+    }
+    for (const change of [
+      { describeReceipt: { session: null } },
+      { describeReceipt: { session: { key: 'foreign', sessionId: 'prepared-session' } } },
+      { priorOverrides: { allowedTools: ['group:web'] } },
+      { priorOverrides: { unexpectedPolicy: true } },
+      { patchError: new Error('CAS denied') },
+      { patchReceipt: { ok: true, key: 'foreign', entry: { sessionId: 'prepared-session' } } },
+      { patchReceipt: { ok: true, key: receipt.sessionKey,
+        entry: { sessionId: 'foreign', toolOverrides: { allowedTools: ['network_read__read_health'] } } } },
+      { patchReceipt: { ok: true, key: receipt.sessionKey,
+        entry: { sessionId: 'prepared-session', toolOverrides: { allowedTools: ['exec'] } } } },
+      { ignoreToolCap: true, effectiveTools: { agentId: 'grid', groups: [
+        { tools: [{ id: 'network_read__read_health' }, { id: 'exec' }] },
+      ] } },
+    ]) {
+      const scenario = { effectiveTools: discovered, ...change };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        preflightTools: true, allowedTools: ['network_read__read_health'],
+      }));
+      assert.strictEqual(result.code, 'capability_policy_unavailable');
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
+      assert(scenario.clients[0].calls.filter(call => call.method === 'sessions.patch').length <= 1);
+    }
+    const denyAll = { effectiveTools: discovered, priorOverrides: { allowedTools: [] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(denyAll, {
+      preflightTools: true, allowedTools: ['network_read__read_health'],
+    }))).code, 'capability_policy_unavailable',
+    'an effective projection that exceeds an existing deny-all cap fails closed');
+    assert.strictEqual(denyAll.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
+      'an existing empty cap is never widened');
+    for (const tools of [['*'], ['group:web'], [' web_search'], ['public.web']]) {
+      const scenario = {};
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, { preflightTools: true, allowedTools: tools }));
+      assert.strictEqual(result.code, 'capability_policy_unavailable');
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
+    }
+    for (const [detail, expected] of [
+      ['MCP_DISCOVERY_UNSUPPORTED_RUNTIME', 'capability_discovery_unsupported'],
+      ['MCP_DISCOVERY_DEADLINE', 'capability_discovery_timeout'],
+      ['MCP_DISCOVERY_CANCELLED', 'capability_discovery_cancelled'],
+      ['MCP_DISCOVERY_FAILED', 'capability_discovery_unavailable'],
+    ]) {
+      const scenario = { effectiveTools: pending };
+      const packages = fakePackages(scenario);
+      scenario.initializeError = new packages.GatewayClientRequestError('private upstream error', {
+        code: 'UNAVAILABLE', details: { code: detail },
+      });
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        clientPackages: packages, preflightTools: true, requiredToolPrefixes: ['network_read__'],
+      }));
+      assert.strictEqual(result.code, expected);
+      assert.doesNotMatch(JSON.stringify(result), /private upstream error/);
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
+    }
+    const conflict = { effectiveTools: discovered };
+    const packages = fakePackages(conflict);
+    conflict.patchError = new packages.GatewayClientRequestError('session changed', {
+      code: 'INVALID_REQUEST', details: { reason: 'session-changed' },
+    });
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(conflict, {
+      clientPackages: packages, preflightTools: true, allowedTools: ['network_read__read_health'],
+    }))).code, 'capability_policy_changed');
+    assert.strictEqual(conflict.clients[0].calls.filter(call => call.method === 'sessions.patch').length, 1);
+
+    const cancelled = { effectiveTools: pending, discoveredTools: discovered,
+      initializeAbortController: new AbortController(), initializePromise: new Promise(() => {}) };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(cancelled, {
+      signal: cancelled.initializeAbortController.signal,
+      preflightTools: true, requiredToolPrefixes: ['network_read__'],
+    }))).reason, 'client_gone');
+    assert.strictEqual(cancelled.clients[0].calls.some(call => call.method === 'agent'), false);
+    assert.strictEqual(cancelled.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
+    const timed = { effectiveTools: pending, discoveredTools: discovered,
+      requestDurations: { 'tools.initialize': 45000 }, clock: 0 };
+    const timedResult = await runOpenclawAgentTurn(optionsFor(timed, {
+      now: () => timed.clock, timeoutMs: 45000,
+      preflightTools: true, requiredToolPrefixes: ['network_read__'],
+    }));
+    assert.strictEqual(timedResult.code, 'capability_discovery_timeout');
+    const initializeCall = timed.clients[0].calls.find(call => call.method === 'tools.initialize');
+    assert.strictEqual(initializeCall.params.timeoutMs, 45000);
+    assert.strictEqual(initializeCall.requestOptions.timeoutMs, 45000);
+    assert.strictEqual(timed.clients[0].calls.some(call => call.method === 'agent'), false);
   });
 
   await check('tool denial and unresolved failures cannot become a success-shaped completed result', async () => {
