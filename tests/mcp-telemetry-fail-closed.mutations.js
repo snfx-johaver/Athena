@@ -24,8 +24,14 @@ const mutations = [
   {
     name: 'live connector telemetry is downgraded from required to optional',
     target: 'contract',
-    anchor: "mode: 'required',",
-    replacement: "mode: 'optional',",
+    anchor: "mode: 'required',\n    capability: 'connector-telemetry',",
+    replacement: "mode: 'optional',\n    capability: 'connector-telemetry',",
+  },
+  {
+    name: 'message reads are downgraded to optional model-only answers',
+    target: 'contract',
+    anchor: "mode: 'required',\n      capability: 'message-read',",
+    replacement: "mode: 'optional',\n      capability: 'message-read',",
   },
   {
     name: 'model prose is streamed before required evidence exists',
@@ -36,8 +42,20 @@ const mutations = [
   {
     name: 'a failed required tool is allowed to continue to another model request',
     target: 'loop',
-    anchor: "if (toolRequirement.mode === 'required' && !requiredToolSatisfied) {\n      return {",
+    anchor: "if (toolRequirement.mode === 'required' && !requiredToolSatisfied\n        && (toolRequirement.capability !== 'message-read' || requiredToolAttempted)) {\n      return {",
     replacement: "if (false) {\n      return {",
+  },
+  {
+    name: 'documentation is mistaken for message-read evidence',
+    target: 'loop',
+    anchor: '&& (!toolRequirement.toolNames || toolRequirement.toolNames.includes(name))',
+    replacement: '&& true',
+  },
+  {
+    name: 'budget synthesis receives executable tools',
+    target: 'loop',
+    anchor: '      tools: null,',
+    replacement: '      tools,',
   },
   {
     name: 'route classification calls a model before applying the required telemetry contract',

@@ -261,6 +261,7 @@ const {
 } = require('./lib/capabilityProfiles');
 const {
   catalogueSatisfiesRequirement,
+  connectorRequirementProfiles,
   connectorTelemetryToolRequirement,
   publicUnavailableReason,
   unavailableTelemetryFrames,
@@ -6724,11 +6725,12 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   try {
     const toolRequirement = connectorTelemetryToolRequirement(text);
     if (toolRequirement.mode === 'required') {
-      if (!isMcpEnabledFor(provider, int)) {
+      if (!mcpBoundary.privateMcpAllowed || !isMcpEnabledFor(provider, int)) {
         return res.status(503).json({
           error: 'Required connector telemetry is unavailable',
           reason: 'not_configured',
           requiredTelemetryUnavailable: true,
+          capability: toolRequirement.capability,
           connector: toolRequirement.connector,
           label: toolRequirement.label,
         });
@@ -6738,13 +6740,14 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
         signal: routeSignal,
       });
       if (abort.signal.aborted || res.destroyed) return undefined;
-      const telemetryCatalogue = filterMcpCatalogue(rawCatalogue, ['communications-read']);
+      const telemetryCatalogue = filterMcpCatalogue(rawCatalogue, connectorRequirementProfiles(toolRequirement));
       if (!telemetryCatalogue.ok
           || !catalogueSatisfiesRequirement(telemetryCatalogue, toolRequirement)) {
         return res.status(503).json({
           error: 'Required connector telemetry is unavailable',
           reason: publicUnavailableReason(rawCatalogue.ok ? telemetryCatalogue : rawCatalogue),
           requiredTelemetryUnavailable: true,
+          capability: toolRequirement.capability,
           connector: toolRequirement.connector,
           label: toolRequirement.label,
         });
@@ -6752,7 +6755,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       return res.json({
         route: 'mcp',
         provider,
-        capabilityProfiles: ['communications-read'],
+        capabilityProfiles: connectorRequirementProfiles(toolRequirement),
         toolNames: telemetryCatalogue.tools
           .map(tool => tool.name)
           .filter(name => toolRequirement.namespaces.includes(
@@ -7077,7 +7080,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       unbindClientAbandonment();
     }
     if (abort.signal.aborted || res.destroyed) return undefined;
-    const catalogue = filterMcpCatalogue(rawCatalogue, ['communications-read']);
+    const catalogue = filterMcpCatalogue(rawCatalogue, connectorRequirementProfiles(directToolRequirement));
     if (!catalogue.ok
         || !catalogueSatisfiesRequirement(catalogue, directToolRequirement)) {
       return unavailable(rawCatalogue.ok ? catalogue : rawCatalogue);
@@ -7315,7 +7318,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           signal: abort.signal,
         });
       const requestedProfiles = directToolRequirement.mode === 'required'
-        ? ['communications-read']
+        ? connectorRequirementProfiles(directToolRequirement)
         : Array.isArray(req.body.capabilityProfiles)
           ? req.body.capabilityProfiles
           : DIRECT_TOOL_DEFAULTS;
@@ -7384,6 +7387,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         result = await runOpenAiToolLoop({
           messages: withMcpToolInstructions(modelMessages, {
             userName: resolveMcpUserName(req.session && req.session.username, int),
+            toolRequirement,
           }),
           tools,
           routes: catalogue.routes,
@@ -7433,8 +7437,14 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // telemetry terminates here; only optional augmentation may retry the
       // same selected provider without tools.
       if (!started && !res.writableEnded) {
-        if (['empty_response', 'unexpected_tool_call'].includes(result.reason)) {
-          return res.status(502).json({ error: 'AI service returned no valid answer', provider, reason: result.reason });
+        if (['empty_response', 'unexpected_tool_call', 'max_iterations'].includes(result.reason)) {
+          return res.status(502).json({
+            error: result.reason === 'max_iterations'
+              ? 'The tool limit was reached without a verified answer'
+              : 'AI service returned no valid answer',
+            provider,
+            reason: result.reason,
+          });
         }
         try {
           const fallback = await mcpUpstreamRequest(provider, {
@@ -7457,8 +7467,14 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider, reason: result.reason || 'upstream_error' });
       }
       if (!res.writableEnded) {
-        if (['empty_response', 'unexpected_tool_call'].includes(result.reason)) {
-          write(`data: ${JSON.stringify({ error: 'AI service returned no valid answer', provider, reason: result.reason })}\n\n`);
+        if (['empty_response', 'unexpected_tool_call', 'max_iterations'].includes(result.reason)) {
+          write(`data: ${JSON.stringify({
+            error: result.reason === 'max_iterations'
+              ? 'The tool limit was reached without a verified answer'
+              : 'AI service returned no valid answer',
+            provider,
+            reason: result.reason,
+          })}\n\n`);
           write('data: [DONE]\n\n');
           return res.end();
         }

@@ -3,12 +3,14 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const {
   filterMcpCatalogue,
   isConnectorTelemetryTool,
 } = require('../lib/capabilityProfiles');
 const {
   catalogueSatisfiesRequirement,
+  connectorRequirementProfiles,
   connectorTelemetryToolRequirement,
   publicUnavailableReason,
   unavailableTelemetryFrames,
@@ -80,6 +82,103 @@ async function main() {
         evidence: 'successful_tool_result',
       },
     );
+  });
+
+  await check('the reported message prompts select real reads, never connection telemetry', () => {
+    for (const prompt of [
+      'Alright, so what I would like you to do next is to check my WhatsApp messages and give me a summary of all the things that I need to respond to.',
+      "So what's the latest WhatsApp message I have?",
+    ]) {
+      const requirement = connectorTelemetryToolRequirement(prompt);
+      assert.strictEqual(requirement.capability, 'message-read', prompt);
+      assert.deepStrictEqual(connectorRequirementProfiles(requirement), ['whatsapp-message-read']);
+      assert.ok(!catalogueSatisfiesRequirement(catalogue(['whatsapp__get_connection_status']), requirement));
+      assert.ok(catalogueSatisfiesRequirement(catalogue(['whatsapp__list_messages']), requirement));
+      assert.ok(!catalogueSatisfiesRequirement(catalogue(['whatsapp__get_tool_info']), requirement));
+    }
+  });
+
+  await check('read routing does not intercept instructions, negation, delegation or effects', () => {
+    for (const prompt of [
+      'Read my WhatsApp messages and send a reply',
+      'Delete the latest WhatsApp message',
+      'Do not check my WhatsApp messages',
+      'Ask HEARTH to check my WhatsApp messages',
+      'Explain "check my WhatsApp messages"',
+      'How can I read WhatsApp messages?',
+    ]) {
+      assert.notStrictEqual(connectorTelemetryToolRequirement(prompt).capability, 'message-read', prompt);
+    }
+  });
+
+  await check('message-read tools are an exact allowlist, not all apparently readable operations', () => {
+    const filtered = filterMcpCatalogue(catalogue([
+      'whatsapp__list_chats', 'whatsapp__list_messages', 'whatsapp__search_messages',
+      'whatsapp__search_contacts', 'whatsapp__get_tool_info', 'whatsapp__send_message',
+      'whatsapp__mark_read', 'whatsapp__get_user_info', 'whatsapp__get_group_invite_link',
+      'whatsapp__delete_message', 'whatsapp__get_connection_status', 'signal__health',
+    ]), ['whatsapp-message-read']);
+    assert.deepStrictEqual(filtered.tools.map(tool => tool.name), [
+      'whatsapp__list_chats', 'whatsapp__list_messages', 'whatsapp__search_messages',
+      'whatsapp__search_contacts', 'whatsapp__get_tool_info',
+    ]);
+    assert.deepStrictEqual(Object.keys(filtered.routes), filtered.tools.map(tool => tool.name));
+  });
+
+  await check('missing message evidence emits a message-read failure, not a status claim', () => {
+    const requirement = connectorTelemetryToolRequirement("What's my latest WhatsApp message?");
+    const frames = unavailableTelemetryFrames(requirement, { reason: 'timeout' });
+    assert.strictEqual(parseFrame(frames[0]).snfx.mcp.capability, 'message-read');
+    assert.match(parseFrame(frames[1]).choices[0].delta.content, /No message summary or completed read/);
+  });
+
+  await check('the actual route handler bypasses model classification for both reported message prompts', async () => {
+    const source = fs.readFileSync(process.env.MCP_SERVER_SRC || path.join(__dirname, '..', 'server.js'), 'utf8');
+    const start = source.indexOf("app.post('/api/ai/route'");
+    const end = source.indexOf("app.post('/api/ai/chat'", start);
+    assert.ok(start > 0 && end > start);
+    let handler;
+    let modelRequests = 0;
+    const context = {
+      app: { post(_path, _limiter, _auth, fn) { handler = fn; } },
+      aiLimiter() {}, requireAuth() {},
+      CHAT_PROVIDERS: ['local'],
+      simpleCommandKind: () => null,
+      readJSON: () => ({ integrations: {} }),
+      isChatProviderUsable: () => true,
+      isMcpEnabledFor: () => true,
+      resolveMcpTrustBoundary: require('../lib/mcpTrustBoundary').resolveMcpTrustBoundary,
+      resolveMcpTimeoutMs: () => 1000,
+      resolveMcpServers: () => [],
+      bindClientAbandonment: () => () => {},
+      connectorTelemetryToolRequirement, connectorRequirementProfiles,
+      catalogueSatisfiesRequirement, publicUnavailableReason, filterMcpCatalogue,
+      listMcpToolsCached: async () => catalogue([
+        'whatsapp__get_connection_status', 'whatsapp__list_chats',
+        'whatsapp__list_messages', 'whatsapp__send_message',
+      ]),
+      resolveRequestChatModel: async () => { modelRequests += 1; throw new Error('Classifier must not run'); },
+      AbortController, AbortSignal, console,
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    for (const prompt of [
+      'Check my WhatsApp messages and give me a summary of all the things that I need to respond to.',
+      "So what's the latest WhatsApp message I have?",
+    ]) {
+      let body;
+      const res = { destroyed: false, status() { return this; }, json(value) { body = value; } };
+      await handler({ body: { text: prompt, provider: 'local' } }, res);
+      assert.strictEqual(body.route, 'mcp');
+      assert.deepStrictEqual(Array.from(body.capabilityProfiles), ['whatsapp-message-read']);
+      assert.deepStrictEqual(Array.from(body.toolNames), ['whatsapp__list_chats', 'whatsapp__list_messages']);
+    }
+    assert.strictEqual(modelRequests, 0);
+    let blocked;
+    await handler({
+      body: { text: 'Read my WhatsApp messages', provider: 'local', webSearch: true },
+    }, { destroyed: false, status() { return this; }, json(value) { blocked = value; } });
+    assert.strictEqual(blocked.requiredTelemetryUnavailable, true);
+    assert.strictEqual(modelRequests, 0);
   });
 
   await check('common current availability wording also requires live evidence', () => {
@@ -271,6 +370,66 @@ async function main() {
     assert.deepStrictEqual(written, []);
   });
 
+  await check('tool documentation cannot satisfy message-read evidence', async () => {
+    let requests = 0;
+    const written = [];
+    const result = await runOpenAiToolLoop({
+      messages: [{ role: 'user', content: 'Read my WhatsApp messages' }],
+      tools: [{ type: 'function', function: { name: 'whatsapp__get_tool_info' } }],
+      routes: { whatsapp__get_tool_info: { id: 'hub', url: 'http://hub.invalid/mcp' } },
+      toolRequirement: connectorTelemetryToolRequirement('Read my WhatsApp messages'),
+      requestUpstream: async () => ({
+        ok: true,
+        chunks: (async function* chunks() {
+          requests += 1;
+          yield requests === 1
+            ? 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"help","function":{"name":"whatsapp__get_tool_info","arguments":"{\\"tool_name\\":\\"list_messages\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+            : 'data: {"choices":[{"delta":{"content":"Your latest message says hello."},"finish_reason":"stop"}]}\n\n';
+        }()),
+      }),
+      callTool: async () => ({ ok: true, isError: false, text: 'Documentation only; no messages.' }),
+      write: chunk => written.push(chunk),
+      logger: { log() {}, warn() {} },
+    });
+    assert.strictEqual(requests, 2);
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'required_tool_not_used');
+    assert.deepStrictEqual(written, []);
+  });
+
+  await check('budget synthesis never receives tools and rejects a disguised tool call', async () => {
+    let requests = 0;
+    let calls = 0;
+    let finalTools;
+    const written = [];
+    const result = await runOpenAiToolLoop({
+      messages: [{ role: 'user', content: 'Read my WhatsApp messages' }],
+      tools: [{ type: 'function', function: { name: 'whatsapp__list_chats' } }],
+      routes: { whatsapp__list_chats: { id: 'hub', url: 'http://hub.invalid/mcp' } },
+      toolRequirement: connectorTelemetryToolRequirement('Read my WhatsApp messages'),
+      maxIterations: 1,
+      requestUpstream: async ({ tools }) => {
+        requests += 1;
+        if (requests === 2) finalTools = tools;
+        return {
+          ok: true,
+          chunks: (async function* chunks() {
+            yield 'data: {"choices":[{"delta":{"content":"A fabricated final answer.","tool_calls":[{"index":0,"id":"chat","function":{"name":"whatsapp__list_chats","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n';
+          }()),
+        };
+      },
+      callTool: async () => { calls += 1; return { ok: true, isError: false, text: 'Synthetic chat preview.' }; },
+      write: chunk => written.push(chunk),
+      logger: { log() {}, warn() {} },
+    });
+    assert.strictEqual(requests, 2);
+    assert.strictEqual(finalTools, null);
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'max_iterations');
+    assert.deepStrictEqual(written, []);
+  });
+
   await check('successful required telemetry permits one evidence-grounded answer', async () => {
     let upstreamRequests = 0;
     let toolCalls = 0;
@@ -326,17 +485,17 @@ async function main() {
     const routeRequirement = classifier.indexOf('connectorTelemetryToolRequirement(text)');
     const routeModelSelection = classifier.indexOf('resolveRequestChatModel');
     assert.ok(routeRequirement > 0 && routeModelSelection > routeRequirement);
-    assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?communications-read[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
+    assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?connectorRequirementProfiles\(toolRequirement\)[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
     const requirement = route.indexOf('connectorTelemetryToolRequirement(latestUserText)');
     const modelSelection = route.indexOf('resolveRequestChatModel');
     const siteRag = route.indexOf('withSiteRag');
     const unavailable = route.indexOf("toolRequirement.mode === 'required'");
     const loop = route.indexOf('runOpenAiToolLoop');
     assert.ok(requirement > 0 && modelSelection > requirement && siteRag > modelSelection);
-    assert.match(route, /directToolRequirement\.mode === 'required'[^]*?communications-read[^]*?requiredTelemetryPreflight/);
+    assert.match(route, /directToolRequirement\.mode === 'required'[^]*?connectorRequirementProfiles\(directToolRequirement\)[^]*?requiredTelemetryPreflight/);
     assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext/);
     assert.match(route, /req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/);
-    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*\['communications-read'\]/);
+    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*connectorRequirementProfiles\(directToolRequirement\)/);
     assert.ok(unavailable > requirement && loop > unavailable);
     assert.match(route, /catalogueSatisfiesRequirement\(catalogue, toolRequirement\)[^]*?unavailableTelemetryFrames[^]*?return res\.end\(\)/);
     assert.match(route, /if \(toolRequirement\.mode === 'required' && !res\.writableEnded\)[^]*?return res\.end\(\)[^]*?if \(!started && !res\.writableEnded\)/);
@@ -361,7 +520,7 @@ async function main() {
     assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
     assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
     assert.match(app, /\.catch\(function\(error\) \{\s*if \(requiredTelemetryLabel\) \{[^]*?requiredTelemetryUnavailable: true/);
-    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(clearGeneration !== historyClearGeneration\) return null;\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
+    assert.match(app, /resolveMcpTurnRoute\(text\)\.then\(function\(route\) \{\s*if \(clearGeneration !== historyClearGeneration \|\| \(signal && signal\.aborted\)\) return null;\s*if \(route && route\.requiredTelemetryUnavailable === true\)[^]*?renderRequiredTelemetryUnavailable\(route\)[^]*?return;/);
   });
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);

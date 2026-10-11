@@ -188,6 +188,20 @@ direct tool set is read-oriented; Home Assistant mutation tools are excluded.
 OpenClaw remains responsible for enforcing its own per-agent tool allow/deny
 policy because Frost does not own that runtime's tool execution.
 
+Explicit WhatsApp message-read requests use a separate, read-only profile rather
+than connector-status tools or a model-based route classifier. Only chat/message
+listing, message/contact search, and tool documentation are admitted; sending,
+marking, deleting, authentication and profile updates remain excluded. A
+successful connection-status or documentation call is not message-read evidence.
+The answer must state the retrieved scope rather than claim all conversations
+were checked.
+
+The direct MCP loop still permits at most five tool rounds. At exhaustion it
+makes one final model request without tools, using only the existing results and
+requiring explicit missing-evidence/coverage limits. Empty, truncated or further
+tool-calling summaries fail instead of displaying a green completed answer.
+This does not increase the tool/action budget or change the selected model.
+
 ## Dashboard grounding and browser execution
 
 Explicit agent-status questions are resolved against the current pushed Frost

@@ -364,21 +364,43 @@ function harness(responses, options = {}) {
   // A model that asks for the same tool forever.
   const looper = harness([() => upstreamOk(toolCallStream('homeassistant__get_version', '{}'))]);
   const looped = await looper.run();
-  ok(looped.ok, 'a looping model still produces a completed response');
-  ok(looper.upstreamCalls() === MCP_MAX_TOOL_ITERATIONS,
-    `the loop stops at exactly ${MCP_MAX_TOOL_ITERATIONS} upstream requests`,
+  ok(!looped.ok, 'a model that still calls tools during final synthesis cannot report success');
+  ok(looper.upstreamCalls() === MCP_MAX_TOOL_ITERATIONS + 1,
+    `the loop permits ${MCP_MAX_TOOL_ITERATIONS} tool rounds and one no-tool synthesis`,
     String(looper.upstreamCalls()));
   ok(looped.reason === 'max_iterations', 'the cap is reported to the caller', looped.reason);
-  ok(/Stopped after \d+ rounds/.test(looper.text()),
-    'the cap is VISIBLE in the stream, not silent',
-    JSON.stringify(looper.text()));
-  ok(looper.written[looper.written.length - 1] === 'data: [DONE]\n\n', 'a capped stream is still terminated');
+  ok(looper.sentTools.at(-1) === null, 'final synthesis has no executable tools');
+  ok(!looper.text().includes('Stopped after'), 'a tool-budget failure is not emitted as a successful answer');
+
+  const summarized = harness([
+    upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    upstreamOk(textStream('The retrieved version is 2026.9.2.')),
+  ]);
+  const summaryResult = await summarized.run({ maxIterations: 2 });
+  ok(summaryResult.ok && summaryResult.reason === 'budget_summary',
+    'exhausted tool rounds still yield a bounded evidence-based final answer', JSON.stringify(summaryResult));
+  ok(summarized.sentTools.at(-1) === null
+    && summarized.sentMessages.at(-1).filter(message => message.role === 'tool').length === 2,
+  'no-tool synthesis receives all prior tool results and cannot request another effect');
+  ok(/Tool limit reached/.test(summarized.text())
+    && /retrieved version is 2026\.9\.2/.test(summarized.text()),
+  'the final answer includes retrieved evidence and explicitly bounded coverage', summarized.text());
+  ok(summarized.written.at(-1) === 'data: [DONE]\n\n', 'a valid budget summary terminates the stream');
+
+  const emptySummary = harness([
+    upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    upstreamOk(textStream('')),
+  ]);
+  ok(!(await emptySummary.run({ maxIterations: 1 })).ok,
+    'an empty budget summary is a failure, not success-shaped termination');
 
   // The cap is configurable and honoured — proving the constant is actually
   // read rather than the loop merely terminating for some other reason.
   const capped = harness([() => upstreamOk(toolCallStream('homeassistant__get_version', '{}'))]);
   await capped.run({ maxIterations: 2 });
-  ok(capped.upstreamCalls() === 2, 'an explicit lower cap is honoured', String(capped.upstreamCalls()));
+  ok(capped.upstreamCalls() === 3 && capped.sentTools.at(-1) === null,
+    'a lower tool budget allows exactly one non-executing summary request', String(capped.upstreamCalls()));
 
   ok(MCP_MAX_TOOL_ITERATIONS > 0 && MCP_MAX_TOOL_ITERATIONS <= 10,
     'the shipped cap is a sane bound', String(MCP_MAX_TOOL_ITERATIONS));
