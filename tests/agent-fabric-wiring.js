@@ -266,6 +266,8 @@ check('explicit specialist delegation retains its owner before model routing or 
     ['Ask ENVOY to research the official purpose of OpenClaw.', 'envoy'],
     ['Ask HEARTH to prepare a test message without sending.', 'hearth'],
     ['Ask HEART to turn off light.office after approval.', 'hearth'],
+    ['Frost, hand off a read-only review of my media library status to CURATOR.', 'main'],
+    ['Frost: please delegate the read-only status check to GRID.', 'main'],
   ]) {
     assert.strictEqual(explicitAgentTaskId(text), id, text);
     assert.strictEqual(isInformation(text, isExplicitAgentDelegation), false, text);
@@ -274,6 +276,11 @@ check('explicit specialist delegation retains its owner before model routing or 
     assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise, text);
   }
   assert.strictEqual(explicitAgentTaskId('What is the current GRID board?'), '');
+  for (const text of [
+    'Frost, do not hand off this review.',
+    'Explain what \"Frost, hand off a review\" means.',
+    'Frost, what is a handoff?',
+  ]) assert.strictEqual(explicitAgentTaskId(text), '', text);
   assert.match(app, /isExplicitHomeAssistantControlRequest\(text\) && !isExplicitAgentDelegation\(text\)/);
 });
 

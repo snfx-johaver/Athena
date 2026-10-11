@@ -9816,6 +9816,7 @@
       }
 
       function explicitAgentTaskId(text) {
+        if (/^\s*(?:hey\s+)?frost\s*[,!:]\s*(?:please\s+)?(?:hand\s+off|handoff|delegate)\b/i.test(String(text || ''))) return 'main';
         var match = /\b(?:ask|have|instruct|delegate\s+to)\s+(?:the\s+)?(frost|nexus|hub|atlas|sentinel|forge|keeper|curator|grid|hearth|heart|aureus|pulse|envoy)(?:\s+agent)?\s+to\b/i.exec(String(text || ''));
         var id = match ? match[1].toLowerCase() : '';
         return id === 'heart' ? 'hearth' : id === 'frost' ? 'main' : id;

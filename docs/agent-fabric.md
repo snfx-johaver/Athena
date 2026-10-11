@@ -39,8 +39,12 @@ Provider failures and malformed task fulfillment receipts remain failures.
 ## Widget controls and layout
 
 Canonical OpenClaw Frost roots (`main`, `frost`, `fast`) without an explicit
-execution use `task.route` in prepare mode. The server freezes same-runtime,
-same-trust-domain read/preview grants from canonical contracts. A validated
+execution use `task.route` in prepare mode.
+Explicit "Frost, hand off..." and "Ask Frost to..." requests retain Frost as
+the root owner and bypass direct MCP/web routing; mentioning a specialist in
+the handoff objective does not substitute that specialist for the root.
+The server freezes same-runtime, same-trust-domain read/preview grants from
+canonical contracts. A validated
 receipt may select only `handoffs: [{grantId}]`: at most three different
 specialists, one child level, no arbitrary objective, runtime or tool grants.
 Closed status, message-preview, memory-hygiene and public-protocol operations
