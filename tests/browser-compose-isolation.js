@@ -33,6 +33,7 @@ assert.match(compose, /BROWSER_WORKER_URL=http:\/\/browser-worker:3210/);
 assert.match(dockerfile, /apt-get install -y --no-install-recommends iptables/);
 assert.match(dockerfile, /COPY browser-worker\/entrypoint\.sh browser-worker\/policy\.js browser-worker\/taskFlow\.js browser-worker\/worker\.js \.\//);
 assert.match(dockerfile, /COPY lib\/browserTaskUrl\.js \/app\/lib\/browserTaskUrl\.js/);
+assert.match(dockerfile, /COPY lib\/aiChatOptions\.js \/app\/lib\/aiChatOptions\.js/);
 assert.match(dockerfile, /ENTRYPOINT \["\/app\/browser-worker\/entrypoint\.sh"\]/);
 assert.match(entrypoint, /ESTABLISHED,RELATED/);
 assert.match(entrypoint, /BROWSER_LLM_BASE_URL did not resolve/);
@@ -41,16 +42,86 @@ assert.match(entrypoint, /fc00::\/7/);
 assert.match(entrypoint, /fec0::\/10/);
 assert.match(entrypoint, /-o lo -m owner --uid-owner 0 -j ACCEPT/);
 assert.doesNotMatch(entrypoint, /-o lo -j ACCEPT/);
-assert.match(entrypoint, /--dport 53 -j ACCEPT/);
+assert.match(entrypoint, /--ctorigdst "\$address" --ctorigdstport 53 --ctdir ORIGINAL -j ACCEPT/);
 assert.match(entrypoint, /--bounding-set=-all/);
 assert.ok(
-  entrypoint.indexOf('--dport 53 -j ACCEPT') < entrypoint.indexOf('fec0::/10'),
+  entrypoint.indexOf('--ctorigdstport 53') < entrypoint.indexOf('fec0::/10'),
   'specific DNS egress must be allowed before the private IPv6 rejection'
 );
 assert.ok(
   entrypoint.indexOf('getent ahosts "$llm_host"') < entrypoint.indexOf('fec0::/10'),
   'the runtime firewall must reject fec0::/10 after destination resolution'
 );
+
+const firewall = childProcess.spawnSync(
+  process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash',
+  ['-s'],
+  {
+    input: `
+node() { printf '192.168.1.5\\n10000\\n'; }
+getent() { printf '192.168.1.5 STREAM test\\n'; }
+awk() {
+  if [[ "$*" == *nameserver* ]]; then
+    printf '127.0.0.11\\n2001:4860:4860::8888\\n';
+  else
+    command awk "$@";
+  fi
+}
+iptables() { printf 'iptables %s\\n' "$*"; }
+ip6tables() { printf 'ip6tables %s\\n' "$*"; }
+setpriv() { printf 'setpriv %s\\n' "$*"; }
+exec() { "$@"; }
+${entrypoint}
+`,
+    encoding: 'utf8',
+    timeout: 5000,
+  }
+);
+assert.strictEqual(firewall.status, 0, firewall.error || firewall.stderr);
+const rules = firewall.stdout.split('\n').filter((line) => /^(?:ip6?tables) -A OUTPUT /.test(line));
+for (const [binary, address] of [
+  ['iptables', '127.0.0.11'],
+  ['ip6tables', '2001:4860:4860::8888'],
+]) {
+  for (const protocol of ['udp', 'tcp']) {
+    const expected = `${binary} -A OUTPUT -p ${protocol} -d ${address} -m conntrack --ctorigdst ${address} --ctorigdstport 53 --ctdir ORIGINAL -j ACCEPT`;
+    assert.ok(rules.includes(expected), `Missing exact DNS rule: ${expected}`);
+  }
+}
+assert.match(firewall.stdout, /setpriv --reuid=1000 --regid=1000 --init-groups --bounding-set=-all/);
+
+function allowsResolverPacket(rule, packet) {
+  const args = rule.split(' ');
+  const option = (name) => args[args.indexOf(name) + 1];
+  if (!args.includes('--ctorigdstport') || option('-j') !== 'ACCEPT') return false;
+  return option('-p') === packet.protocol
+    && option('-d') === packet.destination
+    && option('--ctorigdst') === packet.originalDestination
+    && Number(option('--ctorigdstport')) === packet.originalPort
+    && option('--ctdir') === packet.direction;
+}
+const dnsRules = rules.filter((rule) => rule.includes('--ctorigdstport'));
+const dnsPacket = {
+  protocol: 'udp',
+  destination: '127.0.0.11',
+  destinationPort: 49633,
+  originalDestination: '127.0.0.11',
+  originalPort: 53,
+  direction: 'ORIGINAL',
+};
+assert.ok(dnsRules.some((rule) => allowsResolverPacket(rule, dnsPacket)), 'Docker DNAT DNS must remain allowed for the unprivileged worker');
+for (const changed of [
+  { originalPort: 3210 },
+  { originalDestination: '127.0.0.1' },
+  { destination: '127.0.0.1' },
+  { destination: '192.168.1.5' },
+  { protocol: 'icmp' },
+  { direction: 'REPLY' },
+]) {
+  assert.ok(!dnsRules.some((rule) => allowsResolverPacket(rule, { ...dnsPacket, ...changed })), JSON.stringify(changed));
+}
+const legacyRules = dnsRules.map((rule) => rule.replace(/-m conntrack .*? -j ACCEPT/, '--dport 53 -j ACCEPT'));
+assert.ok(!legacyRules.some((rule) => allowsResolverPacket(rule, dnsPacket)), 'must-fail control: port-53-only rules cannot admit Docker-remapped DNS');
 
 const imageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-browser-worker-image-'));
 try {
@@ -63,6 +134,7 @@ try {
     fs.copyFileSync(path.join(root, 'browser-worker', file), path.join(workerRoot, file));
   }
   fs.copyFileSync(path.join(root, 'lib', 'browserTaskUrl.js'), path.join(libRoot, 'browserTaskUrl.js'));
+  fs.copyFileSync(path.join(root, 'lib', 'aiChatOptions.js'), path.join(libRoot, 'aiChatOptions.js'));
   fs.writeFileSync(
     path.join(playwrightRoot, 'index.js'),
     "'use strict'; module.exports = { chromium: { launch: async () => { throw new Error('not used at startup'); } } };\n"

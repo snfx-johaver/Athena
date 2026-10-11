@@ -94,6 +94,30 @@ URL policy, approval, pause, takeover and audit boundaries. Opening the Browser
 Tasks surface without an active task focuses its address field, and submitting
 an address creates a manual-control task through the same isolated worker.
 
+Browser-context instructions such as "In the browser, go to example.com"
+stay on the browser path. Queue admission is acknowledged as queued, not as
+proof that a destination opened. Only worker snapshots and terminal events
+report execution results; malformed or missing planner actions fail explicitly.
+Planning uses the shared local-chat non-thinking option (`reasoning_effort:
+none`) and a 1024-token completion budget, retaining the 45-second request
+deadline. This prevents default Qwen reasoning from consuming the entire
+deadline without producing an action. Timeouts are reported as planner
+timeouts, not as navigation or destination-policy failures.
+The planner receives the last eight successfully executed actions for the
+current follow-up, rather than treating every snapshot as a fresh task or
+mistaking attempted actions for completed work.
+Pause, takeover and approval waits share the task deadline, and changes of
+control invalidate actions planned against older snapshots.
+
+The worker runs as UID 1000 after installing its egress firewall. Docker's
+embedded DNS may translate resolver port 53 before the OUTPUT filter, so DNS
+rules match the original conntrack destination and port as well as the current
+resolver address and protocol. They do not grant general loopback access.
+Diagnose DNS using the worker UID, not a root `docker exec`: root has a separate
+loopback exception. DNS infrastructure failures report `browser_dns_unavailable`
+(503), separately from private-destination policy failures (400). Approval and
+manual control never bypass private-address checks.
+
 ## Durable task model
 
 PostgreSQL is authoritative. The idempotent `AGENT FABRIC` migration block in

@@ -82,6 +82,8 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
     'Could you please visit https://example.com?',
     '/browse example.com',
     'Start the browser task',
+    'In the browser, go to http://192.168.1.5:9900. Ask for approval before navigating.',
+    'On this browser: visit https://example.com',
   ]) assert.strictEqual(context.detect(prompt), true, prompt);
   for (const prompt of [
     'Explain how to open a browser',
@@ -89,7 +91,26 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
     'Can you explain how to open a website?',
     'Open the settings',
     'What does launch BrowserTask mean?',
+    'In the browser, do not open example.com',
   ]) assert.strictEqual(context.detect(prompt), false, prompt);
+});
+
+check('browser-context navigation remains a follow-up without implying policy approval', () => {
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const context = {};
+  vm.runInNewContext(`${followUp}\nthis.detect = isBrowserFollowUp;`, context);
+  for (const prompt of [
+    'In the browser, go to http://192.168.1.5:9900. Ask for approval before navigating.',
+    'On this browser: click the first link',
+    'In the browser, please scroll down',
+  ]) assert.strictEqual(context.detect(prompt), true, prompt);
+  for (const prompt of [
+    'In the browser, do not go to example.com',
+    'In the browser, explain the page',
+    'Search the web for recent AI news',
+  ]) assert.strictEqual(context.detect(prompt), false, prompt);
+  assert.doesNotMatch(app, /I have opened the isolated browser/);
+  assert.match(app, /The isolated browser task has been queued/);
 });
 
 check('actual typed dispatcher chooses exactly one browser, search, or chat route', () => {
@@ -809,8 +830,8 @@ check('console layer clears both Frost surfaces and minimized console releases p
 });
 
 check('manual takeover invalidates model actions planned from stale snapshots', () => {
-  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
-  assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
+  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const current = await options\.snapshot\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;[\s\S]*?const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
+  assert.match(worker, /job\.controlVersion \+= 1;[\s\S]*?job\.page\.mouse\.click/);
 });
 
 check('stop invalidates in-flight planner work before stale actions or results can publish', () => {

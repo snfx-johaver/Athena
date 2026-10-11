@@ -48,12 +48,18 @@ async function runBrowserTaskSteps(job, options) {
   while (job.step < options.maxSteps && options.now() < options.deadline) {
     if (job.cancelled) throw new Error('Task stopped');
     await options.waitIfPaused(job);
-    const current = await options.snapshot(job);
+    if (job.cancelled) throw new Error('Task stopped');
+    if (options.now() >= options.deadline) break;
     const controlVersion = job.controlVersion;
+    const current = await options.snapshot(job);
+    if (job.cancelled) throw new Error('Task stopped');
+    if (job.controlVersion !== controlVersion) continue;
+    if (options.now() >= options.deadline) break;
     const action = await options.plan(job, current);
     await options.waitIfPaused(job);
     if (job.cancelled) throw new Error('Task stopped');
     if (job.controlVersion !== controlVersion) continue;
+    if (options.now() >= options.deadline) break;
     if (action.type === 'finish') {
       job.result = String(action.summary || '').slice(0, 2000);
       job.status = 'awaiting_followup';

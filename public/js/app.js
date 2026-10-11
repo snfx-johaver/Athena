@@ -9614,6 +9614,7 @@
         var value = String(text || '').trim();
         if (/^\/browse(?:\s|$)/i.test(value) || /^browser\s*:/i.test(value)) return true;
         value = value.replace(/^(?:(?:hey\s+)?frost[,:\s]+|(?:now|please)[,\s]+|(?:can|could|would|will)\s+you\s+|i(?:'d|\s+would)\s+like\s+you\s+to\s+|i\s+want\s+you\s+to\s+)*/i, '');
+        value = value.replace(/^(?:in|on)\s+(?:the|this)\s+browser[,:\s]+/i, '');
         value = value.replace(/^(?:(?:actually|really|just|directly)\s+)*/i, '');
         if (/^(?:the|a)\s+browser\s+(?:to|on)\s+/i.test(value)
             && /https?:\/\/|www\.|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|org|net|nl|io|dev|app|co|uk)\b/i.test(value)) {
@@ -9822,6 +9823,7 @@
       function isBrowserFollowUp(text) {
         var value = String(text || '').trim().toLowerCase();
         if (!value || /^(?:do not|don't|dont|stop talking|never)\b/.test(value)) return false;
+        value = value.replace(/^(?:in|on)\s+(?:the|this)\s+browser[,:\s]+/, '');
         if (/\b(?:search the web|search online|find online|browse the web|on the web)\b/.test(value)) return false;
         var action = '(?:accept|agree|dismiss|click|scroll|open|select|choose|fill|type|enter|submit|press|go|navigate|visit|search|find|refresh|reload|continue)';
         return new RegExp('^(?:(?:please|now|next|then)\\s+)*(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?' + action + '\\b').test(value)
@@ -10295,9 +10297,17 @@
         }
         browserTaskTakeover.hidden = !(task && task.takeover);
         var pauseButton = browserTaskPanel.querySelector('[data-browser-action="pause"]');
-        if (pauseButton) pauseButton.textContent = task && task.status === 'paused' && !task.takeover ? 'Resume' : 'Pause';
+        if (pauseButton) {
+          pauseButton.textContent = task && task.status === 'paused' && !task.takeover ? 'Resume' : 'Pause';
+          pauseButton.disabled = !(task && !task.takeover && ['running', 'paused'].indexOf(task.status) !== -1);
+        }
         var takeoverButton = browserTaskPanel.querySelector('[data-browser-action="takeover"]');
-        if (takeoverButton) takeoverButton.textContent = task && task.takeover ? 'Return control' : 'Take over';
+        if (takeoverButton) {
+          takeoverButton.textContent = task && task.takeover ? 'Return control' : 'Take over';
+          takeoverButton.disabled = !(task && !approval && ['running', 'paused', 'awaiting_followup'].indexOf(task.status) !== -1);
+        }
+        var stopButton = browserTaskPanel.querySelector('[data-browser-action="stop"]');
+        if (stopButton) stopButton.disabled = !(task && ['completed', 'failed', 'stopped'].indexOf(task.status) === -1);
 
         reportBrowserTaskState({
           id: task && task.id,
@@ -10313,19 +10323,22 @@
 
       function browserTaskCommand(operation, payload) {
         if (!activeBrowserTask) return Promise.resolve();
-        invalidateBrowserTaskSnapshots();
+        var taskId = activeBrowserTask.id;
+        var snapshotGeneration = invalidateBrowserTaskSnapshots();
         return window.snfxCsrfFetch('/api/frost/browser/tasks/' + encodeURIComponent(activeBrowserTask.id) + '/' + operation, {
           method: 'POST',
           headers: browserTaskHeaders(),
           body: JSON.stringify(payload || {}),
         }).then(function(response) {
           return response.json().then(function(body) {
+            if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return null;
             if (!response.ok) throw new Error(body.error || 'Browser command failed');
             renderBrowserTask(body);
             ensureBrowserTaskPolling(body);
             return body;
           });
         }).catch(function(error) {
+          if (!isCurrentBrowserTaskSnapshot(taskId, snapshotGeneration)) return null;
           browserTaskStatus.textContent = error.message || 'Browser command failed';
           ensureBrowserTaskPolling(activeBrowserTask);
         });
@@ -10422,14 +10435,15 @@
             if (!response.ok) throw new Error(body.error || 'Browser task could not start');
             updateRequestPath('responding', null, requestPath.id);
             renderBrowserTask(body);
-            appendMessage('assistant', 'I have opened the isolated browser, Sir.', {
+            var acknowledgement = 'The isolated browser task has been queued, Sir. Its progress will appear in the browser panel.';
+            appendMessage('assistant', acknowledgement, {
               runtimeId: 'browser-worker',
               executionClass: 'browser-automation',
               dataBoundary: 'local',
               privacyLabel: 'Isolated browser worker',
               routingReason: 'browser-task',
             });
-            chatHistory.push({ role: 'assistant', content: 'I have opened the isolated browser, Sir.' });
+            chatHistory.push({ role: 'assistant', content: acknowledgement, channel: 'browser' });
             browserTaskPoller.stop();
             browserTaskPoller.start();
             return body;

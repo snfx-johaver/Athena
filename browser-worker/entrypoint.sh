@@ -37,12 +37,13 @@ fi
 for address in "${dns_addresses[@]}"; do
   if [[ "$address" == *:* ]]; then
     if [[ "$ipv6_enabled" == true ]]; then
-      ip6tables -A OUTPUT -p udp -d "$address" --dport 53 -j ACCEPT
-      ip6tables -A OUTPUT -p tcp -d "$address" --dport 53 -j ACCEPT
+      ip6tables -A OUTPUT -p udp -d "$address" -m conntrack --ctorigdst "$address" --ctorigdstport 53 --ctdir ORIGINAL -j ACCEPT
+      ip6tables -A OUTPUT -p tcp -d "$address" -m conntrack --ctorigdst "$address" --ctorigdstport 53 --ctdir ORIGINAL -j ACCEPT
     fi
   else
-    iptables -A OUTPUT -p udp -d "$address" --dport 53 -j ACCEPT
-    iptables -A OUTPUT -p tcp -d "$address" --dport 53 -j ACCEPT
+    # Docker remaps its embedded resolver's port before the OUTPUT filter.
+    iptables -A OUTPUT -p udp -d "$address" -m conntrack --ctorigdst "$address" --ctorigdstport 53 --ctdir ORIGINAL -j ACCEPT
+    iptables -A OUTPUT -p tcp -d "$address" -m conntrack --ctorigdst "$address" --ctorigdstport 53 --ctdir ORIGINAL -j ACCEPT
   fi
 done
 

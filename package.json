@@ -102,7 +102,7 @@
     "test:mcp-toggle": "node tests/frost-mcp-toggle-state.js",
     "test:mcp-telemetry": "node tests/mcp-telemetry-fail-closed.js",
     "test:mcp-telemetry-mutations": "node tests/mcp-telemetry-fail-closed.mutations.js",
-    "test:browser": "node tests/browser-policy.js && node tests/browser-task-client.js && node tests/browser-task-polling.js && node tests/browser-compose-isolation.js && node tests/browser-client-wiring.js",
+    "test:browser": "node tests/browser-policy.js && node tests/browser-task-client.js && node tests/browser-task-followup.js && node tests/browser-task-polling.js && node tests/browser-compose-isolation.js && node tests/browser-client-wiring.js",
     "test:widgets": "node tests/frost-widget-backend.js && node tests/frost-widget-catalog.js && npm run test:widget-persistence",
     "test:search-deadline": "node tests/frost-search-deadline.js",
     "test:search-deadline-mutations": "node tests/frost-search-deadline.mutations.js",

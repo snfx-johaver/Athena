@@ -10,6 +10,57 @@ const {
   setBrowserTakeover,
 } = require('../browser-worker/taskFlow');
 const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+const worker = fs.readFileSync(path.join(__dirname, '..', 'browser-worker', 'worker.js'), 'utf8');
+
+function loadWorker() {
+  const timers = [];
+  const effects = [];
+  const policy = require('../browser-worker/policy');
+  const context = {
+    console: { log() {} },
+    URL, Map, Buffer, AbortController,
+    Date: class extends Date { static now() { return 0; } },
+    process: { env: { BROWSER_LLM_BASE_URL: 'http://planner.invalid', BROWSER_WORKER_TOKEN: 'test-token' }, once() {} },
+    setTimeout(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; },
+    clearTimeout(timer) { timer.cleared = true; },
+    setInterval() { return { unref() {} }; },
+    fetch: async (_url, request) => {
+      context.request = JSON.parse(request.body);
+      return { ok: true, json: async () => ({ choices: [{ message: context.message }] }) };
+    },
+    require(name) {
+      if (name === 'http') return { createServer: handler => {
+        context.handler = handler;
+        return { listen() {}, close() {} };
+      } };
+      if (name === 'playwright') return { chromium: {} };
+      if (name === './taskFlow') return require('../browser-worker/taskFlow');
+      if (name === '../lib/aiChatOptions') return require('../lib/aiChatOptions');
+      if (name === './policy') return {
+        ...policy,
+        assertSafeUrl: url => policy.assertSafeUrl(url, async () => [{ address: '93.184.216.34' }]),
+      };
+      return require(name);
+    },
+  };
+  vm.runInNewContext(`${worker}\nthis.api = { plan, execute, approval, manualAction, waitIfPaused, jobs };`, context);
+  const job = {
+    page: {
+      goto: async url => effects.push(['navigate', url]),
+      url: () => 'https://example.com',
+      locator: () => ({ nth: () => ({
+        click: async () => effects.push(['click']),
+        fill: async text => effects.push(['type', text]),
+      }) }),
+      goBack: async () => effects.push(['back']),
+      mouse: { wheel: async (...args) => effects.push(['scroll', ...args]) },
+      waitForTimeout: async () => effects.push(['wait']),
+    },
+    events: [], refs: new Map([['e1', { index: 0, text: 'Read details' }]]),
+    status: 'running', takeover: false, cancelled: false, controlVersion: 1, deadline: 10_000,
+  };
+  return { context, timers, effects, job, api: context.api };
+}
 
 let checks = 0;
 async function check(label, fn) {
@@ -294,6 +345,240 @@ async function check(label, fn) {
     await assert.rejects(running, /Task stopped/);
     assert.strictEqual(job.status, 'stopped');
     assert.strictEqual(job.result, null);
+  });
+
+  await check('takeover during snapshot invalidates the observation before planning', async () => {
+    const job = { step: 0, controlVersion: 1, cancelled: false };
+    let snapshots = 0;
+    let plans = 0;
+    await runBrowserTaskSteps(job, {
+      deadline: 10_000, maxSteps: 10, now: () => 0, addEvent() {},
+      waitIfPaused: async () => {},
+      snapshot: async () => { snapshots += 1; if (snapshots === 1) job.controlVersion += 1; return {}; },
+      plan: async () => { plans += 1; return { type: 'finish', summary: 'Current page' }; },
+      execute: () => assert.fail('No action expected'),
+      waitForFollowup: async () => false,
+    });
+    assert.strictEqual(snapshots, 2);
+    assert.strictEqual(plans, 1);
+  });
+
+  await check('deadline expiry after a pause, snapshot or planner never executes or reports success', async () => {
+    for (const phase of ['pause', 'snapshot', 'plan']) {
+      let now = 0;
+      const job = { step: 0, controlVersion: 1, cancelled: false, result: null };
+      await assert.rejects(runBrowserTaskSteps(job, {
+        deadline: 100, maxSteps: 10, now: () => now, addEvent() { assert.fail('No result or action expected'); },
+        waitIfPaused: async () => { if (phase === 'pause') now = 100; },
+        snapshot: async () => { if (phase === 'snapshot') now = 100; return {}; },
+        plan: async () => { if (phase === 'plan') now = 100; return { type: 'finish', summary: 'Stale success' }; },
+        execute: () => assert.fail('Expired action must not execute'),
+        waitForFollowup: () => assert.fail('Expired result must not wait for follow-up'),
+      }), /time limit/);
+      assert.strictEqual(job.result, null);
+      assert.strictEqual(job.step, 0);
+    }
+  });
+
+  await check('planner fails explicitly for missing, unsupported, malformed and incomplete tool actions', async () => {
+    const { context, api } = loadWorker();
+    for (const message of [
+      { content: 'I have successfully opened the page.' },
+      { tool_calls: [{ function: { name: 'shell', arguments: '{}' } }] },
+      { tool_calls: [{ function: { name: 'navigate', arguments: '{bad' } }] },
+      { tool_calls: [{ function: { name: 'navigate', arguments: '[]' } }] },
+      { tool_calls: [{ function: { name: 'navigate', arguments: '{}' } }] },
+      { tool_calls: [{ function: { name: 'finish', arguments: '{"summary":""}' } }] },
+    ]) {
+      context.message = message;
+      await assert.rejects(api.plan({ prompt: 'Open example.com' }, {}), /Browser planner/);
+    }
+    context.message = { tool_calls: [{ function: {
+      name: 'navigate', arguments: '{"url":"https://example.com","type":"finish"}',
+    } }] };
+    const action = await api.plan({ prompt: 'Open example.com' }, {});
+    assert.strictEqual(action.type, 'navigate');
+    assert.strictEqual(action.url, 'https://example.com');
+    assert.strictEqual(context.request.reasoning_effort, 'none');
+    assert.strictEqual(context.request.max_tokens, 1024);
+    assert.strictEqual(context.request.stream, false);
+    assert.strictEqual(context.request.tool_choice, 'required');
+    context.message = { tool_calls: [{ function: {
+      name: 'type', arguments: '{"ref":"e1","text":""}',
+    } }] };
+    assert.strictEqual((await api.plan({ prompt: 'Clear the field' }, {})).text, '');
+  });
+
+  await check('actual worker executes safe navigation, link, back, scroll and wait in order', async () => {
+    const { api, job, effects } = loadWorker();
+    for (const action of [
+      { type: 'navigate', url: 'https://example.com' }, { type: 'click', ref: 'e1' },
+      { type: 'back' }, { type: 'scroll', direction: 'down' }, { type: 'wait' },
+    ]) await api.execute(job, action);
+    assert.deepStrictEqual(effects.map(effect => effect[0]), ['navigate', 'click', 'back', 'scroll', 'wait']);
+    await assert.rejects(api.execute(job, { type: 'click' }), /current element reference/);
+    await assert.rejects(api.execute(job, { type: 'shell' }), /Unsupported browser action/);
+    await assert.rejects(api.execute(job, { type: 'navigate', url: 'http://192.168.1.5' }), /Private and local/);
+    assert.strictEqual(job.pendingApproval, undefined);
+    assert.strictEqual(effects.length, 5);
+    assert.deepStrictEqual(job.events.filter(event => event.type === 'action-completed').map(event => event.message),
+      ['navigate', 'click', 'back', 'scroll', 'wait']);
+  });
+
+  await check('planner timeout has explicit attribution without extending its 45-second bound', async () => {
+    const { context, api, timers } = loadWorker();
+    context.fetch = async (_url, request) => {
+      assert.strictEqual(timers[0].ms, 45_000);
+      timers[0].fn();
+      assert.strictEqual(request.signal.aborted, true);
+      throw new Error('This operation was aborted');
+    };
+    await assert.rejects(api.plan({ prompt: 'Open example.com', events: [] }, {}),
+      /Browser planner timed out after 45 seconds/);
+    assert.strictEqual(timers[0].cleared, true);
+  });
+
+  await check('planner receives bounded successful actions for this follow-up, not attempts or previous turns', async () => {
+    const { context, api, job } = loadWorker();
+    context.message = { tool_calls: [{ function: { name: 'finish', arguments: '{"summary":"Example Domain"}' } }] };
+    job.events = [
+      { type: 'action-completed', message: 'navigate', detail: { url: 'https://previous.example' } },
+      { type: 'follow-up', message: 'Click the link' },
+      { type: 'action', message: 'click', detail: { url: 'https://attempt.example' } },
+      ...Array.from({ length: 10 }, (_, index) => ({
+        type: 'action-completed', message: 'click', detail: { url: `https://example.com/${index}` },
+      })),
+    ];
+    await api.plan(job, {});
+    const message = context.request.messages.find(item => item.content.startsWith('Completed browser actions:'));
+    const actions = JSON.parse(message.content.split('\n')[1]);
+    assert.strictEqual(actions.length, 8);
+    assert.strictEqual(actions[0].url, 'https://example.com/2');
+    assert.strictEqual(actions[7].url, 'https://example.com/9');
+    assert.ok(!message.content.includes('previous.example'));
+    assert.ok(!message.content.includes('attempt.example'));
+  });
+
+  await check('browser controls reflect terminal and manual ownership instead of offering impossible operations', async () => {
+    const render = app.match(/^      function renderBrowserTask\(task\) \{[^]*?^      \}/m)[0];
+    const buttons = { pause: {}, takeover: {}, stop: {} };
+    const context = {
+      ensureBrowserTaskPanel() {}, activeBrowserTask: null, document: { activeElement: null },
+      browserTaskStatus: {}, browserTaskImage: {}, browserTaskTakeover: {},
+      browserTaskLog: { replaceChildren() {} },
+      browserTaskApproval: { replaceChildren() {} },
+      reportBrowserTaskState() {}, lifecycleProjector: null,
+      browserTaskPanel: { querySelector(selector) {
+        const action = selector.match(/data-browser-action="([^"]+)"/);
+        return action ? buttons[action[1]] : null;
+      } },
+    };
+    vm.runInNewContext(`${render}\nthis.render = renderBrowserTask;`, context);
+    for (const status of ['completed', 'failed', 'stopped']) {
+      context.render({ id: 'task-1', status });
+      for (const button of Object.values(buttons)) assert.strictEqual(button.disabled, true, status);
+    }
+    context.render({ id: 'task-1', status: 'running' });
+    for (const button of Object.values(buttons)) assert.strictEqual(button.disabled, false);
+    context.render({ id: 'task-1', status: 'paused', takeover: true });
+    assert.strictEqual(buttons.pause.disabled, true);
+    assert.strictEqual(buttons.takeover.disabled, false);
+    assert.strictEqual(buttons.stop.disabled, false);
+    context.render({ id: 'task-1', status: 'awaiting_followup' });
+    assert.strictEqual(buttons.pause.disabled, true);
+    assert.strictEqual(buttons.takeover.disabled, false);
+  });
+
+  await check('approval denial, expiry, stop and changed control cannot send text', async () => {
+    for (const decision of ['deny', 'expire', 'stop', 'takeover']) {
+      const { api, job, effects, timers } = loadWorker();
+      const pending = api.execute(job, { type: 'type', ref: 'e1', text: 'hello' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(job.status, 'awaiting_approval');
+      assert.strictEqual(timers[0].ms, 10_000, 'Approval must not outlive the task deadline');
+      if (decision === 'expire') timers[0].fn();
+      else {
+        if (decision === 'stop') job.cancelled = true;
+        if (decision === 'takeover') job.controlVersion += 1;
+        job.resolveApproval(decision !== 'deny');
+      }
+      if (decision === 'stop') await assert.rejects(pending, /Task stopped/);
+      else await pending;
+      assert.deepStrictEqual(effects, []);
+      assert.strictEqual(job.pendingApproval, null);
+      assert.strictEqual(job.resolveApproval, null);
+      assert.strictEqual(job.allowUnsafeRequestsUntil, undefined);
+    }
+    const { api, job, effects } = loadWorker();
+    const pending = api.execute(job, { type: 'type', ref: 'e1', text: 'hello' });
+    await new Promise(resolve => setImmediate(resolve));
+    job.resolveApproval(true);
+    await pending;
+    assert.deepStrictEqual(effects, [['type', 'hello']]);
+    assert.strictEqual(job.allowUnsafeRequestsUntil, 10_000);
+  });
+
+  await check('manual takeover and approval never bypass private-destination checks', async () => {
+    const { api, job, effects } = loadWorker();
+    job.takeover = true;
+    job.allowUnsafeRequestsUntil = 10_000;
+    await assert.rejects(api.manualAction(job, { type: 'navigate', url: 'http://192.168.1.5:9900' }), /Private and local/);
+    await assert.rejects(api.manualAction(job, { type: 'navigate', url: 'http://127.0.0.1:3210' }), /Private and local/);
+    await assert.rejects(api.manualAction(job, { type: 'shell' }), /Unsupported manual action/);
+    assert.deepStrictEqual(effects, []);
+    assert.strictEqual(job.controlVersion, 1);
+  });
+
+  await check('pause and resume preserve ownership and reject mixed manual/agent control', async () => {
+    const { context, api, job } = loadWorker();
+    api.jobs.set('abc-1', job);
+    async function pause(paused) {
+      let status;
+      let result;
+      await context.handler({
+        url: '/jobs/abc-1/pause', method: 'POST',
+        headers: { authorization: 'Bearer test-token' },
+        async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ paused })); },
+      }, {
+        writeHead(code) { status = code; },
+        end(payload) { result = JSON.parse(payload); },
+      });
+      return { status, result };
+    }
+    assert.strictEqual((await pause(true)).status, 200);
+    assert.strictEqual(job.status, 'paused');
+    assert.strictEqual((await pause(false)).status, 200);
+    assert.strictEqual(job.status, 'running');
+    job.takeover = true;
+    job.status = 'paused';
+    assert.strictEqual((await pause(false)).status, 409);
+    assert.strictEqual(job.status, 'paused');
+    assert.strictEqual(job.takeover, true);
+  });
+
+  await check('stale browser command responses cannot restore a replaced or closed task', async () => {
+    const command = app.match(/^      function browserTaskCommand\(operation, payload\) \{[^]*?^      \}/m)[0];
+    const invalidate = app.match(/^      function invalidateBrowserTaskSnapshots\(\) \{[^]*?^      \}/m)[0];
+    const current = app.match(/^      function isCurrentBrowserTaskSnapshot\(taskId, snapshotGeneration\) \{[^]*?^      \}/m)[0];
+    for (const replacement of [null, { id: 'task-2', status: 'running' }]) {
+      let resolveFetch;
+      const context = {
+        Promise, JSON, Error, encodeURIComponent,
+        activeBrowserTask: { id: 'task-1', status: 'running' },
+        browserTaskSnapshotGeneration: 0, browserTaskPoller: { stop() {} },
+        browserTaskHeaders: () => ({}), browserTaskStatus: {},
+        renderBrowserTask: () => assert.fail('Stale command must not render'),
+        ensureBrowserTaskPolling: () => assert.fail('Stale command must not restart polling'),
+        window: { snfxCsrfFetch: () => new Promise(resolve => { resolveFetch = resolve; }) },
+      };
+      vm.runInNewContext(`${invalidate}\n${current}\n${command}\nthis.command = browserTaskCommand;`, context);
+      const pending = context.command('pause', { paused: true });
+      context.activeBrowserTask = replacement;
+      context.browserTaskSnapshotGeneration += 1;
+      resolveFetch({ ok: true, json: async () => ({ id: 'task-1', status: 'paused' }) });
+      assert.strictEqual(await pending, null);
+      assert.strictEqual(context.activeBrowserTask, replacement);
+    }
   });
 
   console.log(`\n  ${checks} checks passed\n`);
