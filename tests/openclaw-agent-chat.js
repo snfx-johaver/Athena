@@ -508,6 +508,15 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((await runOpenclawAgentTurn(optionsFor(eligible, {
       preflightTools: true, requiredToolPrefixes: ['network_read__'],
     }))).ok, true, 'unrelated pending MCP inventory does not block verified owning tools');
+    const alternative = { effectiveTools: {
+      agentId: 'grid', groups: [{ tools: [{ id: 'network_read__read_health' }] }],
+      notices: [{ id: 'mcp-not-yet-connected', servers: ['network'] }],
+    } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(alternative, {
+      preflightTools: true, requiredToolPrefixes: ['network__', 'network_read__'],
+    }))).ok, true, 'a verified owning facade does not depend on discovery of the alternative legacy namespace');
+    assert.strictEqual(alternative.clients[0].calls.some(call => call.method === 'tools.initialize'), false);
+    assert.deepStrictEqual(alternative.appliedOverrides.allowedTools, ['network_read__read_health']);
   });
 
   await check('discovery-only initialization precedes exact owning policy CAS and verified model admission', async () => {

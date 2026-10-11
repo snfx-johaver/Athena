@@ -76,6 +76,9 @@ If the owning inventory is still pending, the result remains
 deadline and cancellation remain explicit non-success outcomes. Discovery
 uses at most 60 seconds of the existing total admission budget; it is not a
 tool-execution stage and does not start the 30-second tool timer.
+An already eligible owning tool satisfies the inventory check without
+initializing alternative or unrelated namespaces; an available health facade
+does not depend on discovery of its legacy dynamic server.
 
 Bounded operations read `sessions.describe` for the exact key/incarnation and
 full sparse `toolOverrides` before changing anything. Known exact operation
