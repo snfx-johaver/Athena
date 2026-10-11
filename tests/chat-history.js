@@ -155,7 +155,8 @@ async function testClearAndCancelControls() {
       historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
       historyWriteChain: new Promise(resolve => { releaseWrites = resolve; }),
       pendingConversationCreates: new Set([new Promise(resolve => { releaseCreation = resolve; })]),
-      clearConversationsBtn: {}, newConversationBtn: {}, inputEl: { focus() {} }, sendBtn: {},
+      clearConversationsBtn: {}, newConversationBtn: {},
+      inputEl: { value: 'Unsent old draft', style: { height: '120px' }, focus() {} }, sendBtn: {},
       historyStatus: {}, currentConversationId: 'old-chat', currentConversationTitle: 'Old title',
       conversationCache: ['old-chat'], chatHistory: ['old message'], systemPrompt: 'system', isStreaming: false,
       activeConversationStore: { clear() { effects.push('clear-local'); } },
@@ -187,12 +188,15 @@ async function testClearAndCancelControls() {
       assert.strictEqual(context.currentConversationId, '');
       assert.strictEqual(context.chatHistory.length, 1);
       assert.strictEqual(context.conversationCache.length, 0);
+      assert.strictEqual(context.inputEl.value, '');
+      assert.strictEqual(context.inputEl.style.height, 'auto');
       const deletion = effects.find(item => item[0] === 'delete');
       assert.strictEqual(deletion[2].method, 'DELETE');
       assert.strictEqual(deletion[2].headers['X-CSRF-Token'], 'csrf');
     } else {
       assert.strictEqual(context.currentConversationId, 'old-chat');
       assert.deepStrictEqual(context.chatHistory, ['old message']);
+      assert.strictEqual(context.inputEl.value, 'Unsent old draft');
     }
     if (choice === 'failure') assert.strictEqual(context.historyStatus.textContent, 'Delete unavailable');
     if (choice === 'invalid') assert.match(context.historyStatus.textContent, /no deletion result/);

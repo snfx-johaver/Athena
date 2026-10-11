@@ -9257,6 +9257,8 @@
               conversationCache = [];
               activeConversationStore.clear();
               chatHistory = [{ role: 'system', content: systemPrompt }];
+              inputEl.value = '';
+              inputEl.style.height = 'auto';
               renderConversationList([]);
               renderEmptyConversation('Chat history cleared. Start a fresh chat. Existing tasks remain active until cancelled separately.');
               setHistoryDrawer(false);
