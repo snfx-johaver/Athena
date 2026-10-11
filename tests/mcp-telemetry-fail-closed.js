@@ -512,11 +512,18 @@ async function main() {
       /function requiredConnectorTelemetryLabel\(text\) \{([^]*?)\n      \}\n      var pendingMcpTurnRoute/,
     );
     assert.ok(classifierMatch, 'browser telemetry classifier must be extractable');
-    const browserRequirement = new Function('text', classifierMatch[1]);
-    assert.strictEqual(browserRequirement('Is WhatsApp connected right now?'), 'WhatsApp');
-    assert.strictEqual(browserRequirement('Can you check whether Signal is accessible?'), 'Signal');
-    assert.strictEqual(browserRequirement('Can I use Signal on two phones?'), '');
-    assert.strictEqual(browserRequirement('How can I check WhatsApp connection status?'), '');
+    const capabilityMatch = app.match(
+      /function requiredConnectorTelemetryCapability\(text\) \{([^]*?)\n      \}\n      function requiredConnectorTelemetryLabel/,
+    );
+    assert.ok(capabilityMatch, 'browser failure-copy capability helper must be extractable');
+    const browserCapability = new Function('text', capabilityMatch[1]);
+    const browserRequirement = new Function('text', 'requiredConnectorTelemetryCapability', classifierMatch[1]);
+    assert.strictEqual(browserRequirement('Is WhatsApp connected right now?', browserCapability), 'WhatsApp');
+    assert.strictEqual(browserRequirement('Can you check whether Signal is accessible?', browserCapability), 'Signal');
+    assert.strictEqual(browserRequirement('Can I use Signal on two phones?', browserCapability), '');
+    assert.strictEqual(browserRequirement('How can I check WhatsApp connection status?', browserCapability), '');
+    assert.strictEqual(browserRequirement("What's my latest WhatsApp message?", browserCapability), 'WhatsApp');
+    assert.strictEqual(browserCapability("What's my latest WhatsApp message?"), 'message-read');
     assert.match(app, /function renderRequiredTelemetryUnavailable\(route\)[^]*?No connection status is being asserted/);
     assert.match(app, /setTimeout\(function\(\) \{ controller\.abort\(\); \}, 65000\)/);
     assert.match(app, /\.catch\(function\(error\) \{\s*if \(requiredTelemetryLabel\) \{[^]*?requiredTelemetryUnavailable: true/);
