@@ -10,6 +10,7 @@ const compression = require('compression');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { createChatStreamParser } = require('../public/js/frost/chatStream');
 const { chatFailureMessage } = require('../public/js/chat-failure');
+const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 
 const {
   createDeviceStore,
@@ -78,6 +79,12 @@ function fakePackages(scenario = {}) {
         ? configuredDurations.shift()
         : configuredDurations;
       if (Number.isFinite(duration)) scenario.clock = (scenario.clock || 0) + duration;
+      if (method === 'tools.effective') {
+        if (scenario.preflightError) throw scenario.preflightError;
+        return scenario.effectiveTools || {
+          agentId: params.agentId, groups: [{ tools: [{ id: 'network__readiness' }] }],
+        };
+      }
       if (method === 'chat.history' && this.calls.filter((call) => call.method === method).length === 1) {
         return { messages: scenario.beforeMessages || [] };
       }
@@ -108,6 +115,7 @@ function fakePackages(scenario = {}) {
           });
         }
         for (const event of scenario.agentEvents || []) {
+          if (Number.isFinite(event.elapsedMs)) scenario.clock = (scenario.clock || 0) + event.elapsedMs;
           this.options.onEvent({
             event: 'agent',
             payload: {
@@ -318,6 +326,217 @@ async function httpTurnFixture(options = {}) {
 }
 
 (async () => {
+  function optionsFor(scenario, extra = {}) {
+    return {
+      env: { OPENCLAW_GATEWAY_URL: 'ws://fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
+      sessionId: 'capability-control',
+      agentId: 'grid',
+      deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
+      clientPackages: fakePackages(scenario),
+      messages: [{ role: 'user', content: 'Inspect integration readiness' }],
+      ...extra,
+    };
+  }
+
+  await check('session-filtered capability preflight rejects absent, denied, malformed and unreadable capabilities before dispatch', async () => {
+    for (const scenario of [
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'homeassistant__get_state' }] }] } },
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'network__readiness', deniedBySession: true }] }] } },
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'network__readiness' }] }],
+        toolAccess: { tools: [{ id: 'network__readiness', status: 'excluded' }] } } },
+      { effectiveTools: { agentId: 'other', groups: [] } },
+      { effectiveTools: { agentId: 'grid', groups: [{ tools: null }] } },
+      { preflightError: new Error('effective projection unavailable') },
+    ]) {
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        preflightTools: true, requiredToolPrefixes: ['network__'],
+      }));
+      assert.strictEqual(result.ok, false);
+      assert.match(result.code, /^capability_(unavailable|preflight_unavailable)$/);
+      assert.strictEqual(result.stage, 'preflight');
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 0);
+      assert.ok(Number.isFinite(result.timings.preflightMs));
+    }
+    const scenario = {};
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+      preflightTools: true, requiredToolPrefixes: ['network__'],
+    }));
+    assert.strictEqual(result.ok, true, 'positive control starts model only with eligible owning namespace');
+    assert.deepStrictEqual(scenario.clients[0].calls.find(call => call.method === 'tools.effective').params,
+      { agentId: 'grid', sessionKey: scenario.agentParams.sessionKey });
+    assert.match(scenario.agentParams.extraSystemPrompt, /network__readiness/);
+    const denied = {};
+    const blocked = await runOpenclawAgentTurn(optionsFor(denied, {
+      preflightTools: true, requiredToolPrefixes: ['network__'], forbiddenTools: ['network__readiness'],
+    }));
+    assert.strictEqual(blocked.code, 'capability_unavailable', 'contract forbiddance still wins over runtime eligibility');
+    const absentExact = {};
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(absentExact, {
+      preflightTools: true, allowedTools: ['web_search'],
+    }))).code, 'capability_unavailable', 'operation exact tool IDs must be eligible too');
+  });
+
+  await check('tool denial and unresolved failures cannot become a success-shaped completed result', async () => {
+    for (const data of [
+      { phase: 'result', name: 'network__readiness', toolCallId: 'call1', status: 'blocked' },
+      { phase: 'result', name: 'network__readiness', toolCallId: 'call1', isError: true },
+      { phase: 'result', name: 'network__readiness', toolCallId: 'call1',
+        result: { content: [{ type: 'text', text: '{"error":"access_denied"}' }] } },
+      { phase: 'result', name: 'network__readiness', toolCallId: 'call1',
+        result: { content: [{ type: 'text', text: '{"error":"provider_access_denied"}' }] } },
+    ]) {
+      const scenario = { agentEvents: [{ stream: 'tool', data }] };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario));
+      assert.strictEqual(result.ok, false);
+      assert.ok(['tool_blocked', 'tool_failed'].includes(result.code));
+      if (result.code === 'tool_blocked') assert.ok(scenario.sessionAbortParams);
+      assert.strictEqual(scenario.agentCalls.length, 1, 'failures never replay an effect-bearing dispatch');
+    }
+    const recovered = { agentEvents: [
+      { stream: 'tool', data: { phase: 'result', name: 'network__readiness', toolCallId: 'first', isError: true } },
+      { stream: 'tool', data: { phase: 'result', name: 'network__readiness', toolCallId: 'second', isError: false } },
+    ] };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(recovered))).ok, true,
+      'successful bounded recovery clears the same tool failure');
+  });
+
+  await check('repeated failing probes stop before a third attempt, but duplicate tool/item projections do not count twice', async () => {
+    const resultEvent = (id, stream = 'tool') => ({
+      stream, data: { phase: 'result', name: 'network__readiness', toolCallId: id, isError: true },
+    });
+    const scenario = { agentEvents: [
+      resultEvent('first'), resultEvent('first', 'item'), resultEvent('second'),
+      { stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: 'third' } },
+    ] };
+    const result = await runOpenclawAgentTurn(optionsFor(scenario));
+    assert.strictEqual(result.code, 'repeated_tool_failure');
+    assert.ok(scenario.sessionAbortParams);
+    const duplicateOnly = { agentEvents: [
+      resultEvent('first'), resultEvent('first', 'item'),
+      { stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: 'second' } },
+      { stream: 'tool', data: { phase: 'result', name: 'network__readiness', toolCallId: 'second', isError: false } },
+    ] };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(duplicateOnly))).ok, true);
+  });
+
+  await check('identical successful probes are bounded without collapsing distinct nested arguments', async () => {
+    const scenario = { agentEvents: [1, 2, 3].flatMap(id => [
+      { stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: String(id), args: { target: { id: 'same' } } } },
+      { stream: 'tool', data: { phase: 'result', name: 'network__readiness', toolCallId: String(id), isError: false } },
+    ]) };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(scenario))).code, 'repeated_tool_probe');
+    assert.ok(scenario.sessionAbortParams);
+    const distinct = { agentEvents: [1, 2, 3, 4].flatMap(id => [
+      { stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: String(id), args: { target: { id } } } },
+      { stream: 'tool', data: { phase: 'result', name: 'network__readiness', toolCallId: String(id), isError: false } },
+    ]) };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(distinct))).ok, true);
+  });
+
+  await check('measured stage timing accounts actual tools and synthesis independently from model queue time', async () => {
+    const scenario = {
+      clock: 0,
+      requestDurations: { 'agent': 50000, 'agent.wait': 2000 },
+      agentEvents: [
+        { stream: 'tool', elapsedMs: 0, data: { phase: 'start', name: 'network__readiness', toolCallId: 'one' } },
+        { stream: 'tool', elapsedMs: 1200, data: { phase: 'result', name: 'network__readiness', toolCallId: 'one' } },
+      ],
+    };
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, { now: () => scenario.clock }));
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.timings.toolMs, 1200);
+    assert.strictEqual(result.timings.synthesisMs, 2000);
+    assert.strictEqual(result.timings.totalMs, 53200, 'a valid49s-class model turn is not capped globally at30s');
+  });
+
+  await check('tool and synthesis deadlines start from actual progress, stop the run once and clear timers', async () => {
+    for (const stage of ['tool', 'synthesis']) {
+      const timers = new Map();
+      let sequence = 0;
+      const scenario = {
+        waitPromise: new Promise(() => {}),
+        agentEvents: stage === 'tool'
+          ? [{ stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: 'one' } }]
+          : [{ stream: 'assistant', data: {} }, { stream: 'assistant', data: {} }],
+      };
+      const pending = runOpenclawAgentTurn(optionsFor(scenario, {
+        schedule(fn, delay) { timers.set(++sequence, { fn, delay }); return sequence; },
+        cancelSchedule(id) { timers.delete(id); },
+      }));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(timers.size, 1, 'repeated synthesis progress cannot extend its deadline');
+      const timer = [...timers.values()][0];
+      assert.strictEqual(timer.delay, 30000);
+      timer.fn();
+      const result = await pending;
+      assert.strictEqual(result.code, `${stage}_timeout`);
+      assert.ok(scenario.sessionAbortParams);
+      assert.strictEqual(timers.size, 0);
+      assert.strictEqual(scenario.agentCalls.length, 1);
+    }
+    const timers = [];
+    const noTools = {};
+    await runOpenclawAgentTurn(optionsFor(noTools, { schedule(fn) { timers.push(fn); } }));
+    assert.strictEqual(timers.length, 0, 'queued/model time is not charged to the tool deadline');
+  });
+
+  await check('actual durable adapter distinguishes fulfilled, blocked, unavailable and malformed generic outcomes', async () => {
+    for (const status of ['fulfilled', 'blocked', 'unavailable', 'invalid']) {
+      const scenario = {
+        terminal: { status: 'ok', terminalReply: { disposition: 'visible',
+          text: JSON.stringify({ status, summary: 'Observed result\n\n- Evidence' }) } },
+      };
+      const base = optionsFor(scenario);
+      const adapter = createOpenClawRuntimeAdapter(base);
+      const result = await adapter.startTask({
+        id: 'task', agent_id: 'grid', objective: 'Inspect readiness', repository_context: {},
+      });
+      assert.strictEqual(result.ok, status === 'fulfilled');
+      if (status === 'fulfilled') assert.strictEqual(result.text, 'Observed result\n\n- Evidence');
+      else assert.strictEqual(result.code, status === 'invalid' ? 'invalid_task_outcome' : `task_${status}`);
+      assert.match(scenario.agentParams.extraSystemPrompt, /fulfilled means/);
+    }
+  });
+
+  await check('publisher proof retains only observed successful public web_fetch results, not model arguments or snippets', async () => {
+    const result = { finalUrl: 'https://docs.example.org/project', status: 200, text: 'Actual document' };
+    for (const [toolName, data, expected] of [
+      ['web_fetch', { result }, 1],
+      ['web_fetch', { result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }, 1],
+      ['web_search', { result }, 0],
+      ['web_search', { result: { results: [{ url: result.finalUrl }] } }, 1],
+      ['web_search', { args: { results: [{ url: result.finalUrl }] } }, 0],
+      ['web_search', { result: { results: [{ title: 'Official', snippet: result.finalUrl }] } }, 0],
+      ['web_search', { isError: true, result: { results: [{ url: result.finalUrl }] } }, 0],
+      ['web_fetch', { args: result }, 0],
+      ['web_fetch', { result: { ...result, status: 403 } }, 0],
+      ['web_fetch', { isError: true, result }, 0],
+      ['web_fetch', { result: { ...result, text: '' } }, 0],
+      ['web_fetch', { result: { ...result, finalUrl: 'https://127.0.0.1/private' } }, 0],
+      ['web_fetch', { result: { ...result, finalUrl: 'https://docs.example.org/doc?access_token=private' } }, 0],
+    ]) {
+      const scenario = { agentEvents: [{
+        stream: 'tool', data: { phase: 'result', name: toolName, toolCallId: 'fetched-document', ...data },
+      }] };
+      const response = await runOpenclawAgentTurn(optionsFor(scenario));
+      assert.strictEqual((response.observedToolSources || []).length, expected);
+      if (expected) assert.deepStrictEqual(response.observedToolSources, [{
+        url: result.finalUrl, toolName, toolCallId: 'fetched-document',
+      }]);
+    }
+    const events = normalizeOpenclawToolAudit({ events: [
+      { kind: 'tool_action', runId: 'run', action: 'tool.action.finished', toolName: 'web_fetch',
+        toolCallId: 'one', status: 'succeeded', sourceUrls: [result.finalUrl, result.finalUrl, 'https://localhost/doc'] },
+      { kind: 'tool_action', runId: 'other', action: 'tool.action.finished', toolName: 'web_fetch',
+        toolCallId: 'two', status: 'succeeded', sourceUrls: [result.finalUrl] },
+      { kind: 'tool_action', runId: 'run', action: 'tool.action.finished', toolName: 'web_fetch',
+        toolCallId: 'three', status: 'failed', sourceUrls: [result.finalUrl] },
+    ] }, 'run');
+    assert.deepStrictEqual(events[0].sourceUrls, [result.finalUrl]);
+    assert.strictEqual(events.length, 2);
+    assert.strictEqual(events[1].sourceUrls, undefined, 'failed fetch is not source evidence');
+  });
+
   console.log('OpenClaw agent chat\n');
 
   await check('agent config is disabled without a URL', () => {

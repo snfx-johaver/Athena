@@ -43,6 +43,33 @@ remain scrollable when space is tight, and unavailable states retain Refresh.
 
 ## Runtime registry and capability policy
 
+Durable OpenClaw dispatch first reads the gateway's `tools.effective` projection
+for the exact agent and session. Contract allowlists are constraints, not proof
+that a plugin is loaded or a tool is eligible. Missing owning namespaces or
+operation tools terminate with `capability_unavailable`; an unreadable or
+malformed projection terminates with `capability_preflight_unavailable`, before
+model dispatch. GRID and SENTINEL integration reads cannot substitute another
+integration. Public ENVOY research requires native `web_search` eligibility and
+a successful audited search, not an Ollama verification claim.
+
+Tool stages and synthesis stages each have a 30-second deadline measured from
+actual progress events, independently of model admission time and within the
+existing total budget. Duplicate tool/item projections are coalesced. A third
+identical probe, a third attempt after two unresolved tool failures, or a
+structured authorization/capability denial stops the run without replay.
+Successful and failed terminal events retain measured stage timings.
+
+Runtime completion is not necessarily objective fulfillment. Generic tasks
+return a closed `status`/`summary` envelope with `fulfilled`, `blocked`, or
+`unavailable`; invalid envelopes fail explicitly. Only fulfilled results create
+completed tasks and result artifacts. Blocked/unavailable outcomes use the
+existing terminal `failed` lifecycle with distinct error codes, preserving
+composer recovery. Structured operations retain their receipt and audit
+validation. KEEPER's metadata read tools do not establish memory duplicate,
+provenance or stale-proposal counts: those checks remain unavailable without
+an authorized aggregate evidence tool, and partial unavailable checks cannot
+claim completed hygiene.
+
 `lib/runtimeRegistry.js` is the typed inventory for direct providers, agent
 runtimes, voice, speech-to-text, text-to-speech, and the MCP tool fabric. Its
 public projection deliberately omits endpoint URLs and credentials. It also

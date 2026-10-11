@@ -193,7 +193,7 @@
         "memory.hygiene_status": {
           "capability": "memory.read",
           "approval": "observe",
-          "allowedTools": ["postgres.read", "workspace.memory"],
+          "allowedTools": ["postgres__analyze_db_health", "postgres__list_schemas", "postgres__list_objects", "postgres__get_object_details"],
           "resultSchema": "memory-hygiene-status-v1"
         },
         "memory.propose": { "capability": "memory.propose", "approval": "prepare" },
@@ -311,6 +311,12 @@
       "runtimes": ["scout", "openclaw"],
       "operations": {
         "relationship.research": { "capability": "investigation.run", "approval": "observe" },
+        "public.research": {
+          "capability": "investigation.run",
+          "approval": "observe",
+          "allowedTools": ["web_search"],
+          "forbiddenTools": ["knowledge_search", "knowledge_get_document", "message.send"]
+        },
         "public.protocol_research": {
           "capability": "investigation.run",
           "approval": "observe",

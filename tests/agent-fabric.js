@@ -443,6 +443,37 @@ function memoryRepository() {
     assert.strictEqual(task.error_code, 'transport_not_verified');
   });
 
+  await check('blocked and unavailable runtime outcomes persist as terminal non-success with diagnostics and no artifact', async () => {
+    for (const outcome of ['blocked', 'unavailable']) {
+      const repository = memoryRepository();
+      const service = createAgentFabric({
+        repository,
+        adapters: new Map([['openclaw', {
+          async startTask() {
+            return {
+              ok: false, outcome, code: `task_${outcome}`, stage: 'outcome',
+              summary: 'Runtime stopped.\n\nRequested objective was not fulfilled.',
+              timings: { toolMs: 14, synthesisMs: 8 },
+            };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const created = await service.createTask({ objective: 'Inspect readiness', runtimeId: 'openclaw' }, 'owner');
+      assert.strictEqual(created.ok, true);
+      await service.executeTask(created.task.id);
+      const task = await repository.getTask(created.task.id);
+      assert.strictEqual(task.status, 'failed');
+      assert.strictEqual(task.error_code, `task_${outcome}`);
+      assert.match(task.result_summary, /\n\nRequested objective/);
+      assert.ok(!task.current_activity.includes('\n'), 'activity labels remain single line');
+      assert.strictEqual(repository.artifacts.length, 0);
+      assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
+      assert.strictEqual(repository.events.at(-1).metadata.outcome, outcome);
+      assert.strictEqual(repository.events.at(-1).metadata.timings.toolMs, 14);
+    }
+  });
+
   await check('runtime phase failures persist visible structured diagnostics', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({

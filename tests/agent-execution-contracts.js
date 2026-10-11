@@ -52,6 +52,14 @@ check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('nexus', 'copilot').runtime, 'scout');
 });
 
+check('SENTINEL integration audits require the owning namespace rather than unrelated HA probes', () => {
+  const result = executionRequestForTask('sentinel', 'openclaw', 'Inspect UniFi Protect readiness');
+  assert.ifError(result.error);
+  assert.strictEqual(result.execution.operation, 'boundary.audit');
+  assert.deepStrictEqual(result.execution.grounding.allowedToolPrefixes, ['protect__']);
+  const unrelated = executionRequestForTask('sentinel', 'openclaw', 'Review authorization boundaries');
+  assert.strictEqual(unrelated.execution, null, 'general security questions are not forced into a specific integration');
+});
 check('structured execution rejects foreign operations without trusting client approval flags', () => {
   assert.match(normaliseExecutionRequest('aureus', 'openclaw', {
     operation: 'home.control', approvalMode: 'execute', approved: true,
@@ -65,6 +73,20 @@ check('structured execution rejects foreign operations without trusting client a
   assert.strictEqual(message.execution.messageApproval, undefined);
 });
 
+check('general public ENVOY research requires actual native public search evidence', () => {
+  const task = executionRequestForTask('envoy', 'openclaw', 'Research the official project purpose');
+  assert.ifError(task.error);
+  assert.strictEqual(task.execution.operation, 'public.research');
+  assert.deepStrictEqual(task.execution.allowedTools, ['web_search']);
+  const parsed = { text: 'Research result', receipt: { valid: true, status: 'completed' } };
+  assert.strictEqual(validateExecutionGrounding(parsed, task.execution, []).receipt.error, 'missing_public_search_receipt');
+  assert.strictEqual(validateExecutionGrounding(parsed, task.execution, [
+    { toolName: 'ollama__generate', action: 'tool.action.finished', status: 'succeeded' },
+  ]).receipt.valid, false);
+  assert.strictEqual(validateExecutionGrounding(parsed, task.execution, [
+    { toolName: 'web_search', action: 'tool.action.finished', status: 'succeeded' },
+  ]).receipt.valid, true);
+});
 check('structured execution freezes bounded context but leaves approval to the tool boundary', () => {
   const result = normaliseExecutionRequest('envoy', 'openclaw', {
     operation: 'message.send',
@@ -182,7 +204,9 @@ check('exact KEEPER hygiene requests become bounded read-only aggregate operatio
   assert.strictEqual(execution.operation, 'memory.hygiene_status');
   const normalized = normaliseExecutionRequest('keeper', 'openclaw', execution).execution;
   assert.strictEqual(normalized.timeoutMs, null);
-  assert.deepStrictEqual(normalized.allowedTools, ['postgres.read', 'workspace.memory']);
+  assert.deepStrictEqual(normalized.allowedTools, [
+    'postgres__analyze_db_health', 'postgres__list_schemas', 'postgres__list_objects', 'postgres__get_object_details',
+  ]);
   assert.strictEqual(normalized.resultSchema, 'memory-hygiene-status-v1');
   const prompt = executionPrompt({
     agent_id: 'keeper',
@@ -217,11 +241,32 @@ check('KEEPER hygiene receipts discard private prose and preserve only aggregate
   );
   assert.strictEqual(parsed.receipt.valid, true);
   assert.match(parsed.text, /^Memory hygiene status:/);
+  assert.strictEqual(parsed.receipt.status, 'blocked', 'unavailable requested checks cannot claim full completion');
   assert.doesNotMatch(JSON.stringify(parsed), /DO_NOT_PERSIST/);
   assert.doesNotMatch(JSON.stringify(parsed), /MUST_NOT_PERSIST/);
   assert.deepStrictEqual(parsed.receipt.changes, []);
   assert.deepStrictEqual(parsed.receipt.validation, []);
   assert.deepStrictEqual(parsed.receipt.errors, []);
+  const execution = normaliseExecutionRequest('keeper', 'openclaw', {
+    operation: 'memory.hygiene_status', approvalMode: 'observe',
+  }).execution;
+  const audit = [{ toolName: 'postgres__list_schemas', action: 'tool.action.finished', status: 'succeeded' }];
+  assert.strictEqual(validateExecutionGrounding(parsed, execution, audit).receipt.error,
+    'memory_hygiene_evidence_unavailable', 'metadata reads cannot prove duplicate/provenance memory counts');
+  const unavailable = {
+    ...parsed,
+    receipt: { ...parsed.receipt, evidence: parsed.receipt.evidence.map((item) =>
+      ({ ...item, status: 'unavailable', count: 0 })) },
+  };
+  assert.strictEqual(validateExecutionGrounding(unavailable, execution, []).receipt.valid, true);
+  const schemaOnly = {
+    ...unavailable,
+    receipt: { ...unavailable.receipt, evidence: unavailable.receipt.evidence.map((item) =>
+      item.check === 'schema' ? { ...item, status: 'ok' } : item) },
+  };
+  assert.strictEqual(validateExecutionGrounding(schemaOnly, execution, audit).receipt.valid, true);
+  assert.strictEqual(validateExecutionGrounding(schemaOnly, execution, []).receipt.valid, false,
+    'even schema status needs a real successful metadata read');
 });
 
 check('ENVOY public protocol research freezes public-only tools and forbids private dispatch', () => {
