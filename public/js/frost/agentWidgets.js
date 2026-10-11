@@ -3,6 +3,8 @@ const SOURCES = {
   tasks: '/api/frost/tasks?limit=100',
   media: '/api/curator/overview',
   architecture: '/api/architecture/status',
+  topology: '/api/architecture/topology',
+  stack: '/api/frost/widgets/data',
   home: '/api/frost/widgets/home-assistant',
   market: '/api/frost/widgets/market?symbols=MSFT',
   gateway: '/api/frost/gateway/status',
@@ -80,6 +82,39 @@ export function agentRows(key, data) {
         ['Degraded', map.counts.degraded], ['Offline', map.counts.offline],
         [map.fresh ? 'Unknown / unmeasured' : 'Stale / unmeasured', map.counts.unknown],
       ] : [['System map', 'Unavailable']]));
+    const system = data.architecture?.system || data.topology?.system;
+    if (records(system?.layers, 'id') && records(system?.nodes, 'id')) {
+      for (const layer of system.layers) {
+        const members = system.nodes.filter(node => node.layer === layer.id);
+        rows.push([layer.label.replace(/^\d+ \/ /, ''),
+          members.map(node => node.label || node.id).join(', ') || 'Unavailable']);
+      }
+      rows.push(['Placement inventory', system.inventory?.checkedAt
+        ? `${system.inventory.checkedAt} (dated; not health)` : 'Unavailable']);
+    }
+    const live = map?.fresh ? data.architecture?.live : null;
+    rows.push(
+      ['MCP registry', number(live?.upstreamsReady) !== null && number(live?.upstreamsTotal) !== null
+        ? `${live.upstreamsReady}/${live.upstreamsTotal} ready / ${count(live.toolsExposed, 'tools')}` : 'Unavailable'],
+      ['Registered adapters', Array.isArray(live?.upstreams)
+        ? live.upstreams.map(upstream => `${upstream.name}: ${upstream.state}`).join(', ') || 'None reported' : 'Unavailable'],
+      ['Local models', Array.isArray(live?.models)
+        ? live.models.map(model => model.name).join(', ') || 'None reported' : 'Unavailable'],
+    );
+    const metrics = data.stack?.infrastructure;
+    const percent = value => number(value) === null ? 'Unavailable' : `${Number(value.toFixed(1))}%`;
+    rows.push(
+      ['Unraid resources', `CPU ${percent(metrics?.unraid?.cpuPercent)} / GPU ${percent(metrics?.unraid?.gpuPercent)} / storage ${percent(metrics?.unraid?.diskPercent)}`],
+      ['Synology resources', `CPU ${percent(metrics?.synology?.cpuPercent)} / memory ${percent(metrics?.synology?.memoryPercent)} / storage ${percent(metrics?.synology?.diskPercent)}`],
+      ['Host readings received', data.stack?.checkedAt || 'Unavailable'],
+      ['HA read-only adapter', data.stack?.homeAssistant?.status || 'Unavailable'],
+      ['Gateway connection', data.gateway?.openclaw?.reachable === true
+        ? `Protocol reachable${data.gateway.openclaw.version ? ' / ' + data.gateway.openclaw.version : ''}${data.gateway.openclaw.cached ? ' (cached)' : ''}`
+        : data.gateway?.openclaw?.reachable === false ? data.gateway.openclaw.reason || 'Unreachable' : 'Unavailable'],
+      ['Configured connections', Array.isArray(data.topology?.configuration?.links)
+        ? data.topology.configuration.links.map(link => link.name
+          + (link.state === 'retired-reference' ? ' (retired link)' : '')).join(', ') || 'None configured' : 'Unavailable'],
+    );
   }
   const boards = records(data.boards?.boards, 'agent_key')
     ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
@@ -373,6 +408,15 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       ? document.activeElement?.dataset.componentId : null;
     problems.replaceChildren();
     if (key === 'grid') {
+      const stackButton = document.createElement('button');
+      stackButton.type = 'button';
+      stackButton.className = 'frost-cc-widget-link';
+      stackButton.textContent = 'Inspect whole stack';
+      stackButton.addEventListener('click', async () => {
+        const result = await openAgentDestination('architecture', 'unraid', { leave });
+        status.textContent = result.ok ? '' : result.error;
+      });
+      problems.append(stackButton);
       for (const problem of systemMapSummary(current.architecture)?.problems.slice(0, 4) || []) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -430,7 +474,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
 
   function sourcesFor(key) {
     if (key === 'curator') return ['media', 'home', 'boards', 'agents'];
-    if (key === 'grid') return ['architecture', 'boards', 'agents'];
+    if (key === 'grid') return ['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'];
     if (key === 'aureus') return ['market', 'boards', 'tasks', 'gateway', 'agents'];
     return ['boards', 'tasks', 'agents', ...(OPENCLAW_AGENTS.has(key) ? ['gateway'] : []),
       ...(['sentinel', 'hearth'].includes(key) ? ['home'] : [])];
@@ -504,6 +548,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           : source === 'agents' ? Array.isArray(value?.agents)
             && value.agents.every(agent => agent && typeof (agent.id || agent.key) === 'string')
           : source === 'architecture' ? systemMapSummary(value) !== null
+            : source === 'topology' ? records(value?.system?.nodes, 'id')
+              : source === 'stack' ? value && typeof value.infrastructure === 'object' && value.infrastructure !== null
             : source === 'gateway' ? value && typeof value.openclaw?.reachable === 'boolean'
               : source === 'home' ? typeof value?.connected === 'boolean' && (!value.connected || Array.isArray(value.badges))
                 : source === 'market' ? Array.isArray(value?.quotes)

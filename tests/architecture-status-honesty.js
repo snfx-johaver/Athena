@@ -112,7 +112,7 @@ function rendererHarness(mutate = source => source) {
   const window = {};
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
-      initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, routingEvidence, wire,
+      initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
       toggleAllSections, updateExpandControl, shell, routingShell,
       setState(value) { state = value; }
     };
@@ -655,10 +655,11 @@ async function main() {
     const ids = new Set(nodes.map(node => node.id));
     assert.strictEqual(ids.size, nodes.length);
     assert.ok(edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
-    const upstreams = ['searxng', 'postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect'];
+    const upstreams = ['postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect'];
     for (const upstream of upstreams) {
       assert.ok(edges.some(edge => edge.from === 'hub' && edge.to === upstream + '-tool'));
     }
+    assert.ok(!nodes.some(node => node.id === 'searxng-tool'));
     assert.ok(edges.some(edge => edge.label.includes('/api/ai/openclaw/realtime')));
     assert.ok(!edges.some(edge => edge.from === 'scout' && edge.to === 'agent'),
       'standby Copilot task transport must not be drawn as implemented');
@@ -772,17 +773,97 @@ async function main() {
       /Connection traces illustrate routes, not packets/);
   });
 
-  check('semantic layers separate provider IDs, backend protocols, tool consumers and all nine upstreams', () => {
+  check('semantic layers separate provider IDs, backend protocols and the inventoried adapters', () => {
     const graph = topology.getTopology().routing;
     for (const node of graph.nodes) {
       assert.ok(graph.layers.some(layer => layer.id === node.layer));
       if (node.upstream) assert.strictEqual(node.layer, 'tools');
     }
     assert.strictEqual(graph.nodes.filter(node => node.layer === 'providers').length, 5);
-    assert.strictEqual(graph.nodes.filter(node => node.layer === 'tools').length, 9);
+    assert.strictEqual(graph.nodes.filter(node => node.layer === 'tools').length, 8);
     assert.strictEqual(graph.nodes.find(node => node.id === 'whisper').layer, 'backends');
     assert.strictEqual(graph.nodes.find(node => node.id === 'grafana').layer, 'observability');
     assert.ok(!graph.edges.some(edge => edge.from === 'anthropic' && edge.to === 'policy'));
+  });
+
+  await checkAsync('Loki host discovery is bounded, preserves log-only evidence and tolerates independent failure', async () => {
+    const run = series => status.probeLokiContainers({ baseUrl: 'http://logs.invalid', now: 1000000,
+      fetchImpl: async url => String(url).includes('/series')
+        ? series : jsonResponse(200, { data: ['sonarr', 'aa1122334455_snfx-unraid-metrics'] }),
+    });
+    const result = await run(jsonResponse(200, { data: [
+      { container: 'sonarr', host: 'synology', privateExtra: 'must not project' },
+      { container: 'aa1122334455_snfx-unraid-metrics', host: 'unraid' },
+    ] }));
+    assert.deepStrictEqual(result.containers, ['sonarr', 'snfx-unraid-metrics']);
+    assert.deepStrictEqual(result.hosts, [
+      { container: 'sonarr', host: 'synology' }, { container: 'snfx-unraid-metrics', host: 'unraid' },
+    ]);
+    const failed = await run(jsonResponse(503, {}));
+    assert.strictEqual(failed.ok, true);
+    assert.strictEqual(failed.hosts, null);
+    assert.match(failed.hostReason, /http-503/);
+    assert.strictEqual(status.resolveNodeStatus({ kind: 'loki', container: 'sonarr' }, { loki: failed }).source, 'loki');
+    for (const data of [[null], ['not-series'], Array.from({ length: 513 }, () => ({ container: 'sonarr', host: 'synology' }))]) {
+      const malformed = await run(jsonResponse(200, { data }));
+      assert.strictEqual(malformed.hosts, null);
+      assert.match(malformed.hostReason, /unavailable/);
+    }
+    assert.throws(() => assert.deepStrictEqual(result.hosts, []));
+  });
+
+  check('whole-stack placement and actual registry membership never certify target health', () => {
+    const snap = topology.describeSnapshot({ checkedAt: Date.now(),
+      probes: { mcpHub: { state: 'live', detail: { upstreams: [
+        { name: 'network', state: 'ready' }, { name: 'extra-reader', state: 'ready' },
+      ] } } },
+      loki: { ok: true, containers: ['sonarr', 'new-service'],
+        hosts: [{ container: 'sonarr', host: 'synology' }, { container: 'new-service', host: 'unraid' }] },
+    });
+    const graph = snap.system;
+    assert.strictEqual(graph.nodes.find(node => node.id === 'homeassistant-tool').registryListed, false);
+    assert.strictEqual(snap.nodes['system-homeassistant-tool'].state, 'unknown');
+    assert.strictEqual(snap.nodes['system-protect'].state, 'unknown');
+    const extra = graph.nodes.find(node => node.upstream === 'extra-reader');
+    assert.ok(extra.registryDiscovered);
+    assert.strictEqual(snap.nodes[extra.binding].source, 'http');
+    assert.strictEqual(snap.nodes[extra.binding].reason, 'upstream-ready');
+    assert.ok(!extra.container && !extra.observedHosts.length);
+    assert.ok(graph.edges.some(edge => edge.from === 'synology' && edge.to === 'sonarr' && edge.kind === 'hosting'));
+    assert.ok(!graph.edges.some(edge => edge.from === 'unraid' && edge.to === 'sonarr' && edge.kind === 'hosting'));
+    assert.ok(graph.edges.some(edge => edge.from === 'unraid' && edge.to === 'observed-new-service'));
+    assert.strictEqual(snap.nodes['system-sonarr'].source, 'loki');
+    assert.strictEqual(snap.nodes['system-protect-cameras'].state, 'unknown');
+    assert.strictEqual(graph.inventory.devices.cameraCount, 6);
+    assert.strictEqual(graph.inventory.devices.networkDeviceCount, null);
+    assert.strictEqual(graph.inventory.checkedAt, '2026-10-11');
+    const withoutMeasurement = topology.describeSnapshot(null).system;
+    assert.strictEqual(withoutMeasurement.coverage.registeredUpstreams, null);
+    assert.strictEqual(withoutMeasurement.coverage.hostLabelsMeasured, false);
+    assert.throws(() => assert.ok(graph.edges.some(edge => edge.from === 'unraid' && edge.to === 'sonarr')));
+    assert.throws(() => assert.strictEqual(snap.nodes['system-protect-cameras'].state, 'live'));
+  });
+
+  check('Current renders all stack domains and configured connections without private static data', () => {
+    const { api, element } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology({ configuration: { links: [{ name: '<unsafe-link>' }] } });
+    assert.match(state.topology.tabs.find(tab => tab.id === 'now').html,
+      /arch-stack-overview[^]*?<h2>Whole stack<\/h2>[^]*?arch-stack-content/);
+    api.setState(state);
+    const target = element('section');
+    api.paintStack({ querySelector: () => target });
+    assert.strictEqual((target.innerHTML.match(/data-arch-component=/g) || []).length, state.topology.system.nodes.length);
+    assert.match(target.innerHTML, /PHYSICAL INFRASTRUCTURE/);
+    assert.match(target.innerHTML, /WireGuard/);
+    assert.match(target.innerHTML, /2026-10-11/);
+    assert.match(target.innerHTML, /configured, not health-probed/);
+    assert.match(target.innerHTML, /&lt;unsafe-link&gt;/);
+    assert.doesNotMatch(target.innerHTML, /<unsafe-link>/);
+    assert.throws(() => assert.match(target.innerHTML, /<unsafe-link>/));
+    const css = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(css, /\.arch-stack-overview \[data-arch-component\]\s*\{[^}]*min-height:\s*44px;[^}]*max-width:\s*100%/);
+    assert.match(css, /\[data-arch-component\]:focus-visible/);
   });
 
   check('whole-system catalogue covers deployed containers in functional layers without health claims', () => {
@@ -790,7 +871,7 @@ async function main() {
     const ids = new Set(graph.nodes.map(node => node.id));
     const containers = graph.nodes.map(node => node.container).filter(Boolean);
     assert.strictEqual(ids.size, graph.nodes.length);
-    assert.strictEqual(new Set(containers).size, 42);
+    assert.strictEqual(new Set(containers).size, 46);
     assert.strictEqual(graph.layers.length, 12);
     assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
     for (const node of graph.nodes) {
@@ -815,9 +896,9 @@ async function main() {
     const graph = topology.getTopology().system;
     const before = JSON.stringify(graph);
     const universe = universeHarness(mutate).layout(graph);
-    assert.strictEqual(universe.nodes.length, 68);
+    assert.strictEqual(universe.nodes.length, graph.nodes.length);
     assert.strictEqual(universe.domains.length, 12);
-    assert.strictEqual(new Set(universe.nodes.map(n => `${n.x},${n.y},${n.z}`)).size, 68);
+    assert.strictEqual(new Set(universe.nodes.map(n => `${n.x},${n.y},${n.z}`)).size, graph.nodes.length);
     assert.strictEqual(universe.edges, graph.edges, 'presentation must reuse actual relationships');
     for (const node of universe.nodes) {
       const original = graph.nodes.find(n => n.id === node.id);
@@ -837,9 +918,10 @@ async function main() {
       assert.deepStrictEqual([next.x, next.y, next.z], [node.x, node.y, node.z],
         'new discoveries must not move the established constellations');
     }
-    const routing = universeHarness().layout(topology.getTopology().routing);
-    assert.strictEqual(routing.nodes.length, 40);
-    assert.strictEqual(routing.edges.length, 50);
+    const routingGraph = topology.getTopology().routing;
+    const routing = universeHarness().layout(routingGraph);
+    assert.strictEqual(routing.nodes.length, routingGraph.nodes.length);
+    assert.strictEqual(routing.edges.length, routingGraph.edges.length);
   }
   check('constellations preserve all components, roles and edges and size hubs by real connectivity', () => assertConstellations());
   control('collapsing all nodes onto their domain hub is rejected', () =>
@@ -942,9 +1024,11 @@ async function main() {
   });
   check('universe assets are loaded before integration and remain part of the authenticated Grid surface', () => {
     const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') >= 0);
-    assert.ok(index.indexOf('/apps/architecture/universe.js?v=4') < index.indexOf('/apps/architecture/architecture.js?v=25'));
-    assert.match(index, /architecture\.css\?v=23/);
+    const universePosition = index.search(/\/apps\/architecture\/universe\.js\?v=\d+/);
+    const rendererPosition = index.search(/\/apps\/architecture\/architecture\.js\?v=\d+/);
+    assert.ok(universePosition >= 0 && rendererPosition >= 0);
+    assert.ok(universePosition < rendererPosition);
+    assert.match(index, /architecture\.css\?v=\d+/);
     const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     assert.match(source, /clearUniverses\(\);/);
     assert.match(source, /window\.ArchitectureUniverse\.mount\(root, options\)/);
@@ -1173,6 +1257,10 @@ async function main() {
       } },
       requireAuth: auth,
       readJSON: () => ({ integrations: { openaiApiKey: 'SECRET', localaiChatModel: 'model-test' } }),
+      readInfraLinks: () => ({ links: [
+        { name: 'NAS', url: secretUrl }, { name: 'OpenwebUI', url: secretUrl },
+        { name: 'invalid', url: 'not a URL' },
+      ] }),
       architecture: {
         getEndpoints: () => ({ ollamaUrl: secretUrl }),
         describeEndpoints: () => ({
@@ -1202,6 +1290,10 @@ async function main() {
     assert.strictEqual(payload.configuration.providers.local.websiteMcp, true);
     assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
     assert.strictEqual(payload.configuration.mcp[0].origin, 'http://example.test');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(payload.configuration.links)), [
+      { name: 'NAS', origin: 'http://example.test', state: 'configured' },
+      { name: 'OpenwebUI', origin: 'http://example.test', state: 'retired-reference' },
+    ]);
     assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
   });
 

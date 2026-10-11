@@ -2743,6 +2743,9 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
         origin: origin(server.url),
       })),
       hubCandidates: (endpoints.hubOrigins || []).map(origin).filter(Boolean),
+      links: readInfraLinks().links.filter(link => link.name && origin(link.url))
+        .map(link => ({ name: link.name, origin: origin(link.url),
+          state: /^(open ?web ?ui|mcpo)$/i.test(link.name.trim()) ? 'retired-reference' : 'configured' })),
       voice: { enabled: getFrostEnabled(), chat: getVoiceChatRoute(), stt: getSttRoute(), tts: getTtsRoute() },
       rag: {
         enabled: loadSocialSettings().embeddings?.enabled === true,

@@ -249,6 +249,35 @@
     el.innerHTML = html;
   }
 
+  function paintStack(host) {
+    const el = host.querySelector('.arch-stack-content');
+    const system = state.status?.system || state.topology?.system;
+    if (!el || !system) return;
+    const focused = el.contains(document.activeElement) ? document.activeElement?.dataset.archComponent : null;
+    const inventory = system.inventory;
+    el.innerHTML = '<p>'
+      + esc(system.coverage.note) + '</p>'
+      + (inventory ? '<p>Placement / capacity inventory: ' + esc(inventory.checkedAt)
+        + '. ' + esc(inventory.source) + '. This date does not refresh with health probes.</p>' : '')
+      + '<div class="grid g3">' + system.layers.map(layer => {
+        const members = system.nodes.filter(node => node.layer === layer.id);
+        return '<div class="node b"><div class="t">' + esc(layer.label) + '</div><div class="d">'
+          + members.map(node => {
+            const evidence = routingEvidence(node);
+            return '<button type="button" class="arch-pill" data-arch-component="' + esc(node.id)
+              + '" title="' + esc(node.detail + ' / ' + evidence.source + ': ' + evidence.reason) + '">'
+              + esc(node.label) + ' <em>' + esc(evidence.badge) + '</em></button>';
+          }).join(' ') + '</div></div>';
+      }).join('') + '</div>';
+    const links = state.topology?.configuration?.links;
+    if (Array.isArray(links)) el.innerHTML += '<h3>Configured application connections</h3><p>'
+      + (links.length ? links.map(link => pill(link.name + (link.state === 'retired-reference'
+        ? ' / retired service; link still configured' : ' / configured, not health-probed'))).join(' ')
+        : 'No infrastructure links configured.')
+      + '</p>';
+    if (focused) el.querySelector('[data-arch-component="' + focused + '"]')?.focus({ preventScroll: true });
+  }
+
   // ---- the dots -------------------------------------------------------------
   function paintDots(host) {
     const nodes = (state.status && state.status.nodes) || {};
@@ -400,8 +429,20 @@
     add('Layer', currentGraph(model)?.layers?.find(layer => layer.id === node.layer)?.label);
     add('Container', node.container);
     if (node.container) add('Runtime (catalogue)', 'Docker; running state is not polled');
-    const host = model.topology.system?.edges.find(e => e.kind === 'hosting' && e.to === node.id);
-    if (host) add('Host (catalogue)', model.topology.system.nodes.find(n => n.id === host.from)?.label);
+    const graph = currentGraph(model);
+    const hosts = graph?.edges.filter(e => e.kind === 'hosting' && e.to === node.id) || [];
+    for (const host of hosts) add(node.observedHosts?.length ? 'Host (log evidence)' : 'Host (dated catalogue)',
+      graph.nodes.find(n => n.id === host.from)?.label);
+    const inventory = model.topology.system?.inventory;
+    if (inventory) add('Placement inventory date', inventory.checkedAt);
+    for (const [key, value] of Object.entries(inventory?.hosts?.[node.id] || {})) {
+      add('Capacity / ' + key, value === null ? 'Unmeasured' : value);
+    }
+    if (node.id === 'protect') {
+      for (const [key, value] of Object.entries(inventory?.devices || {})) {
+        add('Dated devices / ' + key, value === null ? 'Unmeasured' : value);
+      }
+    }
     if (node.container || node.logNames) add('Recent log evidence', node.logObserved === true
       ? 'Seen in the ' + windowLabel(snapshot?.loki?.windowMs) + ' Loki window'
       : node.logObserved === false ? 'Quiet or not collected; this is not a failure verdict' : 'Not measured');
@@ -454,6 +495,8 @@
       add('Tools', upstream?.tools);
       add('Transport', upstream?.transport);
       add('Registry state', upstream?.state);
+      add('Hub membership', node.registryListed === true ? 'listed in current snapshot'
+        : node.registryListed === false ? 'not listed; standalone adapter configuration is separate' : 'not measured');
     }
     if (node.id === 'hub') {
       add('Hub probe candidate origins', config?.hubCandidates?.join(', '));
@@ -1030,6 +1073,7 @@
     });
     updateExpandControl(host);
     paintDots(host);
+    paintStack(host);
   }
 
   function updateExpandControl(host) {
@@ -1059,7 +1103,7 @@
       paintLists(host);
       const panel = host.querySelector('.arch-panel');
       if (!panel || panel.dataset.archTab !== state.tab) paintTab(host);
-      else { paintDots(host); paintRouting(host); }
+      else { paintDots(host); paintRouting(host); paintStack(host); }
     });
   }
 
@@ -1211,8 +1255,17 @@
       e.preventDefault();
       node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    host.addEventListener('click', (e) => {
+    host.addEventListener('click', async (e) => {
       const state = currentState();
+      const stackComponent = e.target.closest('[data-arch-component]');
+      if (stackComponent) {
+        const result = await window.openArchitectureComponent(stackComponent.dataset.archComponent);
+        if (!result.ok && state === currentState()) {
+          const message = host.querySelector('.arch-meta-text');
+          if (message) message.textContent = result.error;
+        }
+        return;
+      }
       if (suppressClick) {
         suppressClick = false;
         if (e.target.closest('.arch-routing-viewport')) return;

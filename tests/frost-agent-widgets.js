@@ -120,6 +120,29 @@ const snapshot = {
     result.counts.healthy += result.counts.unknown;
     assert.throws(() => assert.equal(result.counts.healthy, 1));
   });
+  await check('Grid reflects every stack domain, live registry and separate HA/resource adapters', () => {
+    const system = require('../lib/architecture/system').buildSystem();
+    const result = rows('grid', {
+      architecture: { ...snapshot, system, live: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99,
+        upstreams: [{ name: 'network', state: 'ready' }], models: [{ name: 'qwen3.6:27b' }] } },
+      topology: { system, configuration: { links: [{ name: 'Plex' }] } },
+      stack: { infrastructure: { unraid: { cpuPercent: 0, gpuPercent: 0, diskPercent: null },
+        synology: { cpuPercent: 3, memoryPercent: 25, diskPercent: 51.5 } }, homeAssistant: { status: 'Connected' } },
+      gateway: { openclaw: { reachable: true, version: '2026.9.8' } },
+    });
+    for (const layer of system.layers) assert.ok(result[layer.label.replace(/^\d+ \/ /, '')]);
+    assert.match(result['NETWORK & INGRESS'], /WireGuard/);
+    assert.match(result['MEDIA SERVICES'], /Plex.*Sonarr.*Radarr/);
+    assert.match(result['Placement inventory'], /2026-10-11.*dated; not health/);
+    assert.equal(result['MCP registry'], '7/7 ready / 99 tools');
+    assert.equal(result['HA read-only adapter'], 'Connected');
+    assert.equal(result['Unraid resources'], 'CPU 0% / GPU 0% / storage Unavailable');
+    assert.equal(result['Synology resources'], 'CPU 3% / memory 25% / storage 51.5%');
+    assert.equal(rows('grid', {})['MCP registry'], 'Unavailable');
+    const stale = rows('grid', { architecture: { ...snapshot, stale: true, live: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99 } } });
+    assert.equal(stale['MCP registry'], 'Unavailable');
+    assert.throws(() => assert.equal(result['Unraid resources'], 'CPU 0% / GPU 0% / storage 0%'));
+  });
   await check('expired, failed, future and absent snapshots never retain a health verdict', () => {
     for (const value of [
       { ...snapshot, stale: true }, { ...snapshot, checkedAt: now - 60000 },
@@ -247,9 +270,9 @@ const snapshot = {
     assert.match(admin, /pageTemplateName\(template\)/);
     assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
   });
-  await check('Hearth owns the Home Assistant snapshot while Grid remains infrastructure-only', () => {
+  await check('Grid reuses infrastructure adapters without taking ownership of home controls', () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
-    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'boards', 'agents'\]/);
+    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'\]/);
     assert.match(agentSource, /\['sentinel', 'hearth'\]\.includes\(key\)/);
   });
   await check('each icon opens the canonical agent board', async () => {
@@ -358,7 +381,10 @@ const snapshot = {
         requests.push(url);
         if (url.includes('curator')) throw new Error('media down');
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('architecture/topology') ? { system: snapshot.system }
           : url.includes('architecture') ? snapshot
+          : url.includes('widgets/data') ? { infrastructure: {}, homeAssistant: { status: 'Connected' } }
+          : url.includes('gateway') ? { openclaw: { reachable: true } }
           : url.includes('boards') ? { boards: [], tabs: [] }
             : { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '2 MB/s' }] }] } };
       },
@@ -369,7 +395,7 @@ const snapshot = {
     assert.match(registered.get('agent-curator').text, /Plex \u2014/);
     assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
     assert.match(registered.get('agent-grid').text, /Map nodes 8/);
-    assert.equal(requests.length, 5);
+    assert.equal(requests.length, 8);
     assert.equal(registered.get('agent-grid').children[3].children.length, 3);
     assert.doesNotMatch(registered.get('agent-grid').text, /Open Grid/);
     assert.doesNotMatch(registered.get('agent-curator').text, /Open Curator/);

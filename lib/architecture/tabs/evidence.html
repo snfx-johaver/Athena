@@ -40,9 +40,17 @@
     Refresh now requests a rate-limited sweep. Each inspector distinguishes its check or
     receipt timestamp from configuration reads; upstream providers may cache their own data.
     Animated lines illustrate routes, not sampled network activity. The system catalogue is
-    supplemented by recent Loki container labels; unclassified services are visible without invented
-    dependencies. This is not a Docker running-state API, and probe coverage does not imply discovery
+    supplemented by recent Loki container labels and host-labelled series. The hub's actual registry,
+    not a fixed number of adapters, supplies current membership; an absent adapter stays unknown.
+    Unclassified services are visible without invented dependencies. The dated October 11 inventory
+    records host placement and Unraid capacity, never a continuously refreshed Docker health verdict.
+    This is not a Docker running-state API, and probe coverage does not imply discovery
     of every physical device, VM or quiet service.</p>
+  <p>The Frost Grid card uses these same system and registry snapshots, plus existing
+    infrastructure, Home Assistant and Gateway read-only adapters. Configured application links
+    come from the existing infrastructure directory and are not health checks. WireGuard is the
+    owner's existing VPN; peers, connectivity, storage redundancy and backup recovery remain
+    unmeasured. No new network, identity or proxy component is introduced.</p>
 </div>
 
 <div class="zone blue">

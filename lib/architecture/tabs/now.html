@@ -7,6 +7,11 @@
   under Status sources.
 </div>
 
+<div class="zone blue arch-stack-overview" aria-label="Whole stack inventory">
+  <h2>Whole stack</h2>
+  <div class="arch-stack-content"></div>
+</div>
+
 <div class="zone cyan">
   <h2>Human-facing surfaces</h2>
   <div class="grid g4">
@@ -38,8 +43,8 @@
   <div class="grid g4">
     <div class="node b"><span class="dot" data-arch-node="mcp-hub"></span>
       <div class="t">MCP hub</div><div class="d">Shared transport; catalogue is filtered by runtime capability profiles before model use.</div></div>
-    <div class="node b"><span class="dot" data-arch-node="mcp-proxy-searxng"></span>
-      <div class="t">OpenClaw web search</div><div class="d">The official SearXNG plugin replaces OpenClaw's redundant direct MCP entry; the shared proxy remains available to SNFX and other consumers as one of eight MCP proxies.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="routing-search"></span>
+      <div class="t">Web search</div><div class="d">SNFX uses its existing bounded SearXNG endpoint. OpenClaw uses the official plugin; no SearXNG MCP proxy was present in the October 11 container inventory.</div></div>
     <div class="node b"><span class="dot" data-arch-node="snfx-postgres"></span>
       <div class="t">Permission-aware RAG</div><div class="d">Blog-post-only vectors, authorization before ranking, bounded context and metadata-only citations.</div></div>
     <div class="node b"><span class="dot" data-arch-node="openclaw-board-publisher"></span>
