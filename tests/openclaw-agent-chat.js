@@ -84,6 +84,11 @@ function fakePackages(scenario = {}) {
           throw new GatewayClientRequestError(`unknown session key "${params.sessionKey}"`, { code: 'INVALID_REQUEST' });
         }
         if (scenario.preflightError) throw scenario.preflightError;
+        if (scenario.policyApplied && scenario.staleAfterPatch && !scenario.refreshedAfterPatch) {
+          return { agentId: params.agentId, groups: [], notices: [
+            { id: 'mcp-stale-catalog', servers: ['network_read'] },
+          ] };
+        }
         const projection = structuredClone(scenario.initialized && scenario.discoveredTools
           || scenario.effectiveTools || {
           agentId: params.agentId, groups: [{ tools: [{ id: 'network__readiness' }] }],
@@ -124,6 +129,7 @@ function fakePackages(scenario = {}) {
         scenario.initializeAbortController?.abort();
         if (scenario.initializePromise) return scenario.initializePromise;
         scenario.initialized = true;
+        if (scenario.policyApplied) scenario.refreshedAfterPatch = true;
         return scenario.initializeReceipt || {
           ok: true, sessionKey: params.sessionKey, sessionId: 'prepared-session',
           runStarted: false, discoveryOnly: true, inventory: scenario.discoveredTools || scenario.effectiveTools,
@@ -605,6 +611,23 @@ async function httpTurnFixture(options = {}) {
     }))).code, 'capability_unavailable');
     assert.strictEqual(empty.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
       'a valid pre-existing deny-all overlay is preserved without a redundant patch');
+    const staleExact = { effectiveTools: discovered, discoveredTools: discovered, staleAfterPatch: true };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(staleExact, {
+      preflightTools: true, allowedTools: ['network_read__read_health'],
+    }))).ok, true, 'exact cap invalidation is refreshed once under the narrowed policy');
+    const staleCalls = staleExact.clients[0].calls;
+    assert(staleCalls.findIndex(call => call.method === 'sessions.patch')
+      < staleCalls.findIndex(call => call.method === 'tools.initialize'));
+    assert.strictEqual(staleCalls.filter(call => call.method === 'tools.initialize').length, 1);
+    const stalePrefix = {
+      effectiveTools: pending, discoveredTools: discovered, staleAfterPatch: true,
+    };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(stalePrefix, {
+      preflightTools: true, requiredToolPrefixes: ['network_read__'],
+    }))).code, 'capability_inventory_not_ready',
+    'post-CAS stale prefix inventory cannot become unchecked model admission');
+    assert.strictEqual(stalePrefix.clients[0].calls.filter(call => call.method === 'tools.initialize').length, 1);
+    assert.strictEqual(stalePrefix.clients[0].calls.some(call => call.method === 'agent'), false);
   });
 
   await check('discovery and CAS failures remain terminal without retries, policy widening or model execution', async () => {
@@ -654,6 +677,8 @@ async function httpTurnFixture(options = {}) {
         preflightTools: true, allowedTools: ['network_read__read_health'],
       }));
       assert.strictEqual(result.code, 'capability_policy_unavailable');
+      assert(['policy_snapshot', 'policy_normalization', 'policy_patch', 'policy_receipt', 'policy_effective']
+        .includes(result.preflightStep), 'policy failures identify the actual closed diagnostic step');
       assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
       assert(scenario.clients[0].calls.filter(call => call.method === 'sessions.patch').length <= 1);
     }
@@ -698,6 +723,26 @@ async function httpTurnFixture(options = {}) {
       clientPackages: packages, preflightTools: true, allowedTools: ['network_read__read_health'],
     }))).code, 'capability_policy_changed');
     assert.strictEqual(conflict.clients[0].calls.filter(call => call.method === 'sessions.patch').length, 1);
+    const missingScope = { effectiveTools: discovered };
+    const scopedPackages = fakePackages(missingScope);
+    missingScope.patchError = new scopedPackages.GatewayClientRequestError(
+      'PRIVATE_GATEWAY_DETAIL', {
+        code: 'FORBIDDEN', details: {
+          code: 'MISSING_SCOPE', missingScope: 'operator.admin', requiredScopes: ['operator.admin'],
+        },
+      });
+    const scopeResult = await runOpenclawAgentTurn(optionsFor(missingScope, {
+      clientPackages: scopedPackages, preflightTools: true, allowedTools: ['network_read__read_health'],
+    }));
+    assert.strictEqual(scopeResult.reason, 'missing_scope');
+    assert.strictEqual(scopeResult.preflightStep, 'policy_patch');
+    assert.strictEqual(scopeResult.missingScope, 'operator.admin');
+    assert.match(scopeResult.summary, /required scope during policy_patch/);
+    assert.doesNotMatch(JSON.stringify(scopeResult), /PRIVATE_GATEWAY_DETAIL/);
+    assert.deepStrictEqual(missingScope.clients[0].options.scopes, ['operator.read', 'operator.write'],
+      'admin authority is not acquired to work around the policy admission owner');
+    assert.strictEqual(missingScope.clients[0].calls.some(call => call.method === 'agent'), false);
+    assert.strictEqual(missingScope.clients[0].calls.filter(call => call.method === 'sessions.patch').length, 1);
 
     const cancelled = { effectiveTools: pending, discoveredTools: discovered,
       initializeAbortController: new AbortController(), initializePromise: new Promise(() => {}) };

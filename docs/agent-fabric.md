@@ -103,6 +103,18 @@ caller without starting a model or tool.
 These paths require a gateway build with the validated discovery-only API and
 monotonic exact-cap schema. An older or unsupported gateway fails closed;
 deploy the caller only together with the verified owning-gateway support.
+Policy admission also retains the gateway's method-scope requirements.
+The deployed patch owner requires `operator.admin` for tool-overlay changes;
+SNFX does not acquire that authority to bypass rejection. A missing scope is
+reported explicitly with a closed preflight step such as `policy_patch`,
+and an allowlisted missing scope when the typed RPC error supplies it, without
+forwarding raw gateway error text. Other policy failures distinguish
+snapshot, normalization, patch, receipt and effective-readback diagnostics.
+If the restrictive CAS invalidates a previously discovered MCP catalogue, an
+exact-name operation can use its one discovery request after the patch.
+A prefix-derived operation that already used discovery before CAS fails
+`capability_inventory_not_ready` when readback becomes stale; it does not
+reinitialize repeatedly or start a model using the old catalogue.
 Listing through a separate MCP CLI is not session eligibility evidence.
 SNFX never substitutes CLI names or starts an unchecked model turn to populate
 the gateway's session catalogue.
