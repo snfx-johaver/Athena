@@ -39,6 +39,21 @@ check('explicit agent status requests select the canonical agent', () => {
   );
   assert.strictEqual(detectAgentBoardRequest('Open Google.com in a browser.'), null);
   assert.strictEqual(detectAgentBoardRequest('What does nexus mean?'), null);
+  for (const agent of ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
+    for (const surface of ['widget', 'board', 'briefing']) {
+      const intent = detectAgentBoardRequest(`Open the ${agent} ${surface} and summarize its current briefing.`);
+      assert.deepStrictEqual(intent, { agentKeys: [agent], allAgents: false });
+      const context = buildAgentBoardContext([{
+        id: `test-${agent}`,
+        agent_key: agent,
+        title: `${agent} briefing`,
+        body_md: 'The current priority is reviewing the plan.',
+      }], intent);
+      assert.strictEqual(context.sources.length, 1);
+      assert.match(context.message.content, /The current priority is reviewing the plan/);
+    }
+  }
 });
 
 const boards = [
