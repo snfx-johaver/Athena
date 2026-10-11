@@ -133,6 +133,41 @@ worker and stable candidate/feedback mapping. Standalone adapter fixtures do
 not prove the native worker was installed. Never rekey existing live boards,
 discard frozen leases or duplicate queued candidates merely to change a label.
 
+### Staged native direct-request source reader
+
+The existing session-only board-list route is not granted to machine workers.
+The staged `createFrostActionSourceHandler({store, workerIdFor, logger})` in
+`lib/frostActionSource.js` instead mounts at
+`POST /api/frost/actions/:id/source`, behind the **same**
+`frostIngestLimiter` and `requireFrostActionRuntime` as claim/ACK.
+Pass `dal.frostActions` and the existing `frostActionWorker` validator.
+No session cookie, board-list grant or arbitrary requested source is accepted.
+
+`getClaimedSource(id, runtime, workerId)` reads only the caller's running,
+unexpired claim and its current board in one SQL statement. The helper requires
+the private ENVOY direct-route system source, work/Scout domain, canonical
+producer and current checksum. It reconstructs the exact direct action from
+the authenticated stored owner and brief, checking its request identity,
+markers, target, payload, fingerprint and idempotency key. Only that action's
+source and bounded board identity are returned, not the owner's identity,
+other items, board body or account records. The original owner-authorized
+request is the source; it is not a fabricated local vault file.
+
+`integrations/scout/native-board-action-consumer.patch` is a **staged** patch
+for the existing canonical `consume-board-actions.js`. During a coordinated
+installation, validate/apply it with `git apply` and install the companion
+`native-envoy-action-source.cjs` beside that worker. Direct ENVOY inputs use the
+narrow source read twice before staging work and again before reviewed-result
+ACK, comparing every frozen field and required marker. The existing
+lease/checksum/atomic unscheduled-draft ACK is retained, as are legacy ATLAS
+source reads, identities, feedback ledgers and durable receipts. Source read
+failure produces an explicit blocked ACK, not a successful draft.
+
+This source/patch does not install the native Scout skill, disable the old
+producer, enable a new scheduler, publish a board or authorize production
+rollout. The native skill and exact live scheduler-disable/readback gates above
+remain mandatory.
+
 OpenClaw ENVOY uses the `envoy-linkedin` skill for public-source-only previews.
 Its existing private session/activity-board bridge is a preview surface, not
 proof of a scheduler draft or successful publication. No OpenClaw LinkedIn

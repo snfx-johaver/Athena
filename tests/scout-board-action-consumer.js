@@ -3,8 +3,131 @@
 const assert = require('assert');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { createFrostActionStore } = require('../lib/frostActionStore');
+const { directActionSource, createFrostActionSourceHandler } = require('../lib/frostActionSource');
+const { buildAction, requiredMarkers } = require('../lib/sentinelLinkedinDraft');
+const {
+  validateDirectEnvoySource, directEnvoyWork, validateDirectEnvoyResult,
+} = require('../integrations/scout/native-envoy-action-source.cjs');
+
+async function nativeSourceControls() {
+  const now = Date.now();
+  const board = {
+    slug: 'envoy-linkedin-prompt-drafts', agent_key: 'envoy', checksum: 'a'.repeat(64),
+    visibility: 'private', source_path: 'system:sentinel-linkedin-route',
+    metadata: {
+      producer: 'snfx', action_runtime: 'scout', trust_domain: 'work',
+      prompt_route: 'sentinel-linkedin-draft',
+    },
+  };
+  const brief = 'Sentinel prepare a LinkedIn draft. Marker: native-marker-123. Do not publish.';
+  const owner = 'fixture-owner';
+  const prepared = buildAction({ board, owner, brief, markers: requiredMarkers(brief) }).action;
+  assert.ok(prepared);
+  const row = {
+    id: '12345678-1234-4234-9234-123456789abc', runtime: 'scout',
+    board_slug: board.slug, board_checksum: board.checksum,
+    agent_key: 'envoy', item_id: prepared.itemId, item_label: prepared.itemLabel,
+    action_payload: prepared.actionPayload, action_type: 'send',
+    capability: 'linkedin.scheduler.draft', authorization_mode: 'prepare',
+    requested_by: owner, idempotency_key: prepared.idempotencyKey,
+    claimed_by: 'scout-fixture', status: 'running',
+    requested_at: new Date(now - 1000).toISOString(),
+    expires_at: new Date(now + 60000).toISOString(),
+    lease_expires_at: new Date(now + 30000).toISOString(),
+    source_board_slug: board.slug, source_board_checksum: board.checksum,
+    source_agent_key: board.agent_key, source_visibility: board.visibility,
+    source_path: board.source_path, source_metadata: board.metadata,
+  };
+  const context = { runtime: 'scout', workerId: 'scout-fixture', now };
+  const source = directActionSource(row, context);
+  assert.ok(source);
+  assert.ok(!JSON.stringify(source).includes(owner), 'Owner identity must not be exported');
+  assert.ok(!Object.hasOwn(source.board, 'body_md'));
+  assert.strictEqual(validateDirectEnvoySource(source.action, source, now).candidate.brief, brief);
+  assert.ok(directEnvoyWork(source.action, source).instructions.startsWith('ENVOY:'));
+  const result = {
+    action_id: row.id, board_checksum: row.board_checksum, fingerprint: row.action_payload.fingerprint,
+    reviewed_source: true, reviewed_user_comment: true,
+    final_preview: 'A bounded draft native-marker-123.',
+  };
+  assert.strictEqual(validateDirectEnvoyResult(result, source.action, source), result);
+  assert.throws(() => validateDirectEnvoyResult({
+    ...result, final_preview: 'Missing required marker.',
+  }, source.action, source), /required markers/);
+  for (const patch of [
+    { requested_by: 'foreign-owner' }, { claimed_by: 'foreign-worker' },
+    { runtime: 'openclaw' }, { status: 'completed' },
+    { expires_at: new Date(now - 1).toISOString() }, { lease_expires_at: 'invalid' },
+    { source_board_checksum: 'b'.repeat(64) }, { source_visibility: 'public' },
+    { source_agent_key: 'atlas' }, { agent_key: 'atlas' },
+    { source_path: 'unapproved-source' }, { source_metadata: { ...board.metadata, trust_domain: 'private' } },
+    { source_metadata: { ...board.metadata, producer: 'scout' } },
+    { action_type: 'do_now' }, { authorization_mode: 'execute' },
+    { item_id: 'changed-id' }, { idempotency_key: 'changed-key' },
+    { action_payload: { ...row.action_payload, payload: { ...row.action_payload.payload, brief: 'Changed brief' } } },
+    { action_payload: { ...row.action_payload, payload: { ...row.action_payload.payload, required_markers: [] } } },
+    { action_payload: { ...row.action_payload, target: { ...row.action_payload.target, mode: 'publish' } } },
+    { action_payload: { ...row.action_payload, fingerprint: 'b'.repeat(64) } },
+  ]) assert.strictEqual(directActionSource({ ...row, ...patch }, context), null, JSON.stringify(patch));
+  for (const changed of [
+    { ...source, board: { ...source.board, checksum: 'b'.repeat(64) } },
+    { ...source, action: { ...source.action, action_payload: { ...row.action_payload, user_comment: 'changed' } } },
+    { ...source, action: { ...source.action, lease_expires_at: new Date(now - 1).toISOString() } },
+  ]) assert.throws(() => validateDirectEnvoySource(source.action, changed, now), /changed/);
+  let querySeen = false;
+  const store = createFrostActionStore(() => ({
+    async query(sql, params) {
+      assert.deepStrictEqual(params, [row.id, 'scout', 'scout-fixture']);
+      for (const guard of ["a.claimed_by = $3", "a.runtime = $2", "a.status = 'running'",
+        'a.lease_expires_at > NOW()', 'a.expires_at > NOW()', 'JOIN frost_boards']) assert.ok(sql.includes(guard));
+      querySeen = true;
+      return { rows: [row] };
+    },
+  }));
+  assert.strictEqual(await store.getClaimedSource(row.id, 'scout', 'scout-fixture'), row);
+  assert.ok(querySeen);
+  const loggerCalls = [];
+  let handlerRow = row;
+  const handler = createFrostActionSourceHandler({
+    store: { async getClaimedSource() { return handlerRow; } },
+    workerIdFor: value => value === 'scout-fixture' ? value : '',
+    logger: { error(...args) { loggerCalls.push(args); } },
+  });
+  function response() {
+    return { statusCode: 200, headers: {}, set(k, v) { this.headers[k] = v; },
+      status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
+  }
+  const req = { params: { id: row.id }, body: { worker_id: 'scout-fixture' }, frostActionRuntime: 'scout' };
+  const good = response();
+  await handler(req, good);
+  assert.strictEqual(good.statusCode, 200);
+  assert.strictEqual(good.headers['Cache-Control'], 'no-store');
+  assert.deepStrictEqual(good.body, source);
+  handlerRow = null;
+  const denied = response();
+  await handler(req, denied);
+  assert.strictEqual(denied.statusCode, 409);
+  assert.ok(!Object.hasOwn(denied.body, 'action'));
+  const invalid = response();
+  await handler({ ...req, params: { id: 'unbounded' } }, invalid);
+  assert.strictEqual(invalid.statusCode, 400);
+  assert.deepStrictEqual(loggerCalls, []);
+  const unavailableHandler = createFrostActionSourceHandler({
+    store: { async getClaimedSource() { throw new Error('fixture database unavailable'); } },
+    workerIdFor: value => value,
+    logger: { error(...args) { loggerCalls.push(args); } },
+  });
+  const unavailable = response();
+  await unavailableHandler(req, unavailable);
+  assert.strictEqual(unavailable.statusCode, 500);
+  assert.strictEqual(loggerCalls.length, 1);
+  assert.ok(!JSON.stringify(unavailable.body).includes('fixture database'));
+  console.log('  ok  native direct source: scope, identity, frozen fields, leases, markers and no broad disclosure');
+}
 
 async function main() {
+  await nativeSourceControls();
   const moduleUrl = pathToFileURL(path.join(
     __dirname, '..', 'integrations', 'scout', 'snfx-board-action-consumer.mjs'
   ));

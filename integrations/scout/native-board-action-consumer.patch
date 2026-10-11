@@ -1,0 +1,70 @@
+diff --git a/consume-board-actions.js b/consume-board-actions.js
+--- a/consume-board-actions.js
++++ b/consume-board-actions.js
+@@ -6,6 +6,7 @@
+ const { boardSources, buildBoard } = require("./publish-frost-boards");
+ const { atlasCandidates } = require("./board-action-items");
+ const { hubScope, hubWork, hubResult, hubFeedback } = require("./hub-action-worker.cjs");
++const { isDirectEnvoyAction, validateDirectEnvoySource, directEnvoyWork, validateDirectEnvoyResult } = require("./native-envoy-action-source.cjs");
+ 
+ const endpoint = "https://www.snfx.nl/api/frost/actions";
+ const vault = path.resolve(__dirname, "..", "..", "..");
+@@ -138,5 +139,12 @@
+   const spool = path.join(localRoot, "frost-actions", config.worker_id);
+   const post = (route, body) => request(route, body, token, dependencies.fetchFn);
++  const sourceFor = action => post(`/${encodeURIComponent(action.id)}/source`, { worker_id: config.worker_id });
++  async function scopeFor(action) {
++    if (!isDirectEnvoyAction(action)) return validateAction(action, resolveBoard(action), Date.now(), config);
++    const source = await sourceFor(action);
++    return { kind: "draft", ...validateDirectEnvoySource(action, source), source };
++  }
++
+   const statePath = id => {
+     if (typeof id !== "string" || !fileIdPattern.test(id)) throw new Error("Invalid action record ID");
+     return path.join(spool, id + ".json");
+@@ -203,6 +211,6 @@
+     if (action.agent_key === "hub" && await replayPending(action, result)) return;
+     let resolved;
+-    try { resolved = validateAction(action, resolveBoard(action), Date.now(), config); }
++    try { resolved = await scopeFor(action); }
+     catch (error) { await ack(action, "blocked", {}, error.message); return; }
+     if (resolved.kind === "hub") {
+       let extra;
+@@ -213,6 +221,10 @@
+       return;
+     }
+     if (resolved.kind !== "draft") throw new Error("Only preparation claims accept a final preview");
++    if (isDirectEnvoyAction(action)) {
++      try { validateDirectEnvoyResult(result, action, await sourceFor(action)); }
++      catch (error) { await ack(action, "blocked", {}, error.message); return; }
++    }
+     await ack(action, "completed", { final_preview: result.final_preview,
+       ...(result.title ? { title: result.title } : {}), draft_only: true });
+     return;
+@@ -245,6 +257,6 @@
+   if (action.agent_key === "hub" && await replayPending(action)) return;
+   let resolved;
+-  try { resolved = validateAction(action, resolveBoard(action), Date.now(), config); }
++  try { resolved = await scopeFor(action); }
+   catch (error) { await ack(action, "blocked", {}, error.message); return; }
+   if (resolved.kind === "feedback") {
+     let hubReceipt = {};
+@@ -280,6 +292,18 @@
+       work_file: workPath, lease_expires_at: action.lease_expires_at }));
+     return;
+   }
++  if (isDirectEnvoyAction(action)) {
++    const prepared = directEnvoyWork(action, resolved.source);
++    try { await scopeFor(action); }
++    catch (error) { await ack(action, "blocked", {}, error.message); return; }
++    const work = { ...envelope, ...prepared };
++    const workPath = path.join(spool, action.id + ".work.json");
++    fs.writeFileSync(workPath + ".tmp", JSON.stringify(work, null, 2) + "\n", { mode: 0o600 });
++    fs.renameSync(workPath + ".tmp", workPath);
++    console.log(JSON.stringify({ action_id: action.id, status: "awaiting_scout_draft",
++      work_file: workPath, lease_expires_at: action.lease_expires_at }));
++    return;
++  }
+   const sourcePath = resolved.item.payload.source_path;
+   const source = fs.readFileSync(path.join(vaultRoot, sourcePath), "utf8");
+   const candidate = atlasCandidates(source).find(item => item.id === action.item_id);
