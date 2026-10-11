@@ -1114,6 +1114,7 @@ snfx-online/
     openclaw/
       README.md               Persistent OpenClaw Talk deployment configuration
       configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
+      configure-microsoft-root-hints.js  Read-grant-only OneDrive routing hints
       configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
       install-copilot-runtime.sh    Host installer, validation, restart and receipts
       safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
