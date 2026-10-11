@@ -161,6 +161,36 @@ function harness(responses, options = {}) {
 // "Which version of Home Assistant am I running?" -> homeassistant__get_version
 // -> "2026.9.2" -> finish_reason stop -> a prose answer naming the version.
 (async () => {
+  {
+    const repair = harness([
+      () => upstreamOk(textStream('')),
+      () => upstreamOk(textStream('The supplied HUB board has no training measurements.')),
+    ]);
+    const result = await repair.run();
+    ok(result.ok && repair.upstreamCalls() === 2, 'empty tool-free first response gets exactly one bounded repair');
+    ok(repair.sentTools[1] === null, 'empty-answer repair disables tools rather than repeating an action');
+    ok(repair.text().includes('HUB board'), 'repaired board answer reaches the client');
+    const empty = harness([() => upstreamOk(textStream(''))]);
+    const failed = await empty.run();
+    ok(!failed.ok && failed.reason === 'empty_response' && empty.upstreamCalls() === 2,
+      'two empty responses are an explicit failure, never a completed answer');
+    ok(!empty.written.includes('data: [DONE]\n\n'), 'failed empty turn does not emit success completion');
+    let repairToolCalls = 0;
+    const unexpected = harness([
+      () => upstreamOk(textStream('')),
+      () => upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+    ], { callTool: async () => { repairToolCalls++; return { ok: true }; } });
+    const refused = await unexpected.run();
+    ok(!refused.ok && refused.reason === 'unexpected_tool_call' && repairToolCalls === 0,
+      'text-only repair refuses hallucinated tool calls and executes no tools');
+    const afterTool = harness([
+      () => upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+      () => upstreamOk(textStream('')),
+    ]);
+    const postTool = await afterTool.run();
+    ok(!postTool.ok && postTool.reason === 'empty_response' && afterTool.upstreamCalls() === 2,
+      'empty synthesis after a real tool is not retried or replayed');
+  }
   const h = harness([
     upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
     upstreamOk(textStream('You are running Home Assistant 2026.9.2.')),

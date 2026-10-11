@@ -176,6 +176,59 @@ check('Command Centre exposes durable agent task state', () => {
   assert.ok(!frost.includes('Math.random() * 100'));
 });
 
+check('Direct and Agent text and voice explicitly delegate to OpenClaw without changing the picker', () => {
+  const vm = require('node:vm');
+  const app = read('public/js/app.js');
+  const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
+    .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const voice = app.match(/window\._frostTryAgentTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  for (const mode of ['direct', 'agent']) {
+    for (const surface of ['text', 'voice']) {
+      const calls = [];
+      const text = 'Ask KEEPER to inspect memory hygiene using aggregate counts only.';
+      const context = {
+        window: {},
+        inputEl: { value: text, style: {} },
+        sendBtn: { disabled: false },
+        isStreaming: false,
+        currentProvider: mode === 'direct' ? 'local' : 'openclaw',
+        currentModel: 'qwen3:8b',
+        interactionMode: mode,
+        chatHistory: [],
+        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
+        activeBrowserTask: null,
+        isBrowserFollowUp: () => false,
+        isExplicitBrowserTask: () => false,
+        doAgentTask: (...args) => { calls.push(args); return Promise.resolve(null); },
+      };
+      const providerBefore = context.currentProvider;
+      vm.runInNewContext(`${helpers}\n${surface === 'text' ? send + '\nsendMessage();'
+        : voice + '\nwindow._frostTryAgentTask(' + JSON.stringify(text) + ');'}`, context);
+      assert.deepStrictEqual(calls, [[text, surface, 'openclaw']], `${mode}/${surface}`);
+      assert.strictEqual(context.currentProvider, providerBefore);
+      assert.strictEqual(context.currentModel, 'qwen3:8b');
+      assert.strictEqual(context.chatHistory[0].channel, 'agent');
+    }
+  }
+  assert.match(app, /function doAgentTask\(objective, surface, runtimeId\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
+  const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
+  assert.ok(requestBody, 'durable task request body must be readable');
+  const payload = Function('taskRuntime', 'requestedAgent', 'objective',
+    'contextualObjective', 'conversationId', `return (${requestBody[1]});`)(
+    'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
+    'Inspect memory hygiene', 'conversation-1',
+  );
+  assert.strictEqual(payload.runtimeId, 'openclaw');
+  assert.strictEqual(payload.agentId, 'keeper');
+  assert.deepStrictEqual(payload.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
+  const searchSource = app.match(/function shouldUseWebSearch\(text\) \{[\s\S]*?\n      \}/)[0];
+  const search = vm.runInNewContext(`${searchSource}\nshouldUseWebSearch`);
+  assert.strictEqual(search('Show current GRID runtime health'), false);
+  assert.strictEqual(search('Summarize HUB training and person KPI overview'), false);
+  assert.strictEqual(search('Search the web for official GRID software documentation'), true);
+});
+
 check('Copilot UI wording keeps Scout compatibility inputs server-side', () => {
   const admin = read('public/admin/index.html');
   const settings = read('lib/copilotIntegrationSettings.js');

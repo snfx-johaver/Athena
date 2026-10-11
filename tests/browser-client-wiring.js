@@ -17,6 +17,8 @@ const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architectur
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
 const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const delegationHelpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
+  .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
 const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
@@ -350,7 +352,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitAgentDelegation\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text', 'openclaw'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
   assert.match(app, /else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
   assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
@@ -575,9 +577,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
       return Promise.resolve();
     },
   };
-  const delegation = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
-    .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
-  vm.runInNewContext(`${delegation}\n${information[0]}\n${agentBridge[0]}`, agentContext);
+  vm.runInNewContext(`${delegationHelpers}\n${information[0]}\n${agentBridge[0]}`, agentContext);
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
   agentContext.isExplicitHomeAssistantControlRequest = () => true;
   assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);
@@ -607,8 +607,7 @@ check('agent tasks retain canonical specialist ownership and named completion re
     frostAgentTabs: data => data.tabs,
     frostRoleOf: tab => tab.key,
   };
-  const explicitOwner = app.match(/function explicitAgentTaskId\(text\) \{[\s\S]*?\n      \}/)[0];
-  vm.runInNewContext(`${explicitOwner}\n${resolve[0]}\nthis.resolve = resolveAgentTaskOwner;`, context);
+  vm.runInNewContext(`${delegationHelpers}\n${resolve[0]}\nthis.resolve = resolveAgentTaskOwner;`, context);
   assert.deepStrictEqual(
     JSON.parse(JSON.stringify(context.resolve('Heart, turn off the bedroom lights.'))),
     { id: 'hearth', name: 'Hearth' }

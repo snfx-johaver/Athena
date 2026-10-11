@@ -45,11 +45,25 @@ direct-provider tool loop is built.
   keeps idle proxies alive, and shares the chat request's cancellation and
   deadline. Execution or receipt failures are terminal SSE error frames, not
   successful answers. Text and voice consume the same frames and timings.
-- In Agent mode, explicit specialist delegation stays on the durable task
+- In either Direct or Agent mode, explicit specialist delegation uses the
+  OpenClaw durable task runtime without changing the Direct provider/model picker.
+  Explicit specialist delegation stays on the durable task
   path instead of being downgraded to a Direct MCP turn. Mentioning tools or
   excluding private metadata does not turn an operational task into a role
   summary; actual requests to disclose protected agent details still receive
   the fixed bounded projection.
+  The durable task boundary enforces that same protected-detail guard before
+  task creation, so naming a specialist cannot bypass it.
+- Empty MCP model responses cannot complete successfully. Before any tool has
+  run, one same-provider, text-only repair is permitted; repeated emptiness or
+  empty synthesis after tool execution fails explicitly without replaying effects.
+- Durable agent tasks reconcile authenticated task snapshots every five seconds
+  while SSE is connected. Lost terminal events cannot leave the composer locked;
+  terminal hints received during an in-flight snapshot trigger a new read after
+  cleanup. A terminal snapshot ends the turn exactly once and cancels its watchdog.
+  Completion rendering has no dangling approval-handler reference and always
+  releases the composer in `finally`; a rendering exception is logged rather
+  than swallowed after recovery has marked the task stopped.
 - HEARTH resolves current areas, devices, entities, aliases, state, and
   capabilities through its native Home Assistant MCP connection.
 - State-changing requests must return all four stages:

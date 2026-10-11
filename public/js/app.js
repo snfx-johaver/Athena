@@ -9696,6 +9696,7 @@
 
       function publishRequestPath(route, text, surface, options) {
         var detail = options || {};
+        var taskRuntime = detail.runtimeId || currentProvider;
         var providerLabel = PROVIDER_LABELS[currentProvider] || currentProvider || 'Selected model';
         var providerPaths = {
           local: [['local', 'Local provider'], ['ollama', providerLabel]],
@@ -9720,8 +9721,8 @@
           'agent-task': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
             ['agent', 'Agent Fabric API'],
-            [currentProvider === 'copilot' ? 'scout' : 'openclaw', detail.agentName || providerLabel],
-            ...(currentProvider === 'copilot' ? [] : [['gateway', 'Paired Gateway']]),
+            [taskRuntime === 'copilot' ? 'scout' : 'openclaw', detail.agentName || providerLabel],
+            ...(taskRuntime === 'copilot' ? [] : [['gateway', 'Paired Gateway']]),
           ],
           'agent-status': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
@@ -9843,7 +9844,8 @@
         if (/\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)) return true;
         if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)
             || /\b(?:my|our|the|all)\s+agents?\b/i.test(value)
-            || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\s+agent\b/i.test(value)) {
+            || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\b/i.test(value)
+              && /\b(?:agent|board|runtime|health|status|tasks?|metrics|overview|training|kpis?)\b/i.test(value)) {
           return false;
         }
         return /\b(latest|current|today|tonight|this week|recent|news|price|score|schedule|release date|version)\b/i.test(value);
@@ -10575,6 +10577,15 @@
       window._frostResolveTurnRoute = resolveFutureTurnRoute;
 
       window._frostTryAgentTask = function(text) {
+        if (isExplicitAgentDelegation(text)) {
+          var lastDelegated = chatHistory[chatHistory.length - 1];
+          if (!lastDelegated || lastDelegated.role !== 'user' || lastDelegated.content !== text) {
+            chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          } else {
+            lastDelegated.channel = 'agent';
+          }
+          return doAgentTask(text, 'voice', 'openclaw');
+        }
         if (interactionMode !== 'agent'
             || (isExplicitHomeAssistantControlRequest(text) && !isExplicitAgentDelegation(text))
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
@@ -10701,6 +10712,9 @@
           userHistoryEntry.channel = 'browser';
           if (browserWorkerCutoverEnabled) startBrowserTask(text, 'text');
           else unavailableBrowserTask(text, 'text');
+        } else if (isExplicitAgentDelegation(text)) {
+          userHistoryEntry.channel = 'agent';
+          doAgentTask(text, 'text', 'openclaw');
         } else if (isExplicitHomeAssistantControlRequest(text)
             && !(interactionMode === 'agent' && isExplicitAgentDelegation(text))) {
           userHistoryEntry.channel = 'direct';
@@ -10809,7 +10823,12 @@
         return div;
       }
 
-      function doAgentTask(objective, surface) {
+      function doAgentTask(objective, surface, runtimeId) {
+        var taskRuntime = runtimeId || currentProvider;
+        if (taskRuntime === 'openclaw' && !openclawConfigured) {
+          appendMessage('assistant', 'Specialist delegation is unavailable because the OpenClaw runtime is not configured.');
+          return Promise.resolve(null);
+        }
         if (chatInFlight) {
           appendMessage('assistant', 'An agent task is already active in this conversation.');
           return Promise.resolve(null);
@@ -10821,6 +10840,7 @@
         var requestedAgent = resolveAgentTaskOwner(objective);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
+          runtimeId: taskRuntime,
         });
         var contextualObjective = window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
@@ -10839,9 +10859,9 @@
                 : requestedAgent.name + ': ' + objective).slice(0, 120),
               objective: contextualObjective,
               correlationId: conversationId,
-              runtimeId: currentProvider,
+              runtimeId: taskRuntime,
               agentId: requestedAgent.id,
-              allowedCapabilityProfiles: currentProvider === 'copilot'
+              allowedCapabilityProfiles: taskRuntime === 'copilot'
                 ? ['conversation-basic', 'web-research', 'coding']
                 : ['conversation-basic', 'web-research'],
             }),
@@ -10861,7 +10881,7 @@
             ? String(task.agent_id).toUpperCase()
             : requestedAgent.name;
           var taskExecution = {
-            runtimeId: task.runtime_id || currentProvider,
+            runtimeId: task.runtime_id || taskRuntime,
             agentId: task.agent_id || requestedAgent.id,
             agentName: agentLabel,
             executionClass: 'agent-runtime',
@@ -11016,34 +11036,36 @@
               appendExecutionVisibility(taskMessage, taskExecution);
             },
             onTerminal: function(latest) {
-              window.removeEventListener('frost:approval-edit', editApprovalDraft);
-              updateRequestPath(
-                latest.status === 'completed' ? 'completed'
-                  : latest.status === 'cancelled' ? 'interrupted' : 'failed',
-                null,
-                requestPath.id
-              );
-              var body = '**' + agentLabel + ' ' + latest.status + '**';
-              if (latest.result_summary) body += '\n\n' + latest.result_summary;
-              if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-              taskMessage.innerHTML = formatMarkdown(body);
-              appendExecutionVisibility(taskMessage, taskExecution);
-              var durableResult = latest.result_summary
-                || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-              chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
-              persistDurableMessage('assistant', durableResult, {
-                mode: 'agent',
-                runtimeId: latest.runtime_id || currentProvider,
-                taskId: latest.id || task.id,
-                taskStatus: latest.status,
-                agentId: latest.agent_id || taskExecution.agentId,
-                agentName: taskExecution.agentName,
-                executionClass: taskExecution.executionClass,
-                dataBoundary: taskExecution.dataBoundary,
-                privacyLabel: taskExecution.privacyLabel,
-                routingReason: taskExecution.routingReason,
-              });
-              endChatTurn();
+              try {
+                updateRequestPath(
+                  latest.status === 'completed' ? 'completed'
+                    : latest.status === 'cancelled' ? 'interrupted' : 'failed',
+                  null,
+                  requestPath.id
+                );
+                var body = '**' + agentLabel + ' ' + latest.status + '**';
+                if (latest.result_summary) body += '\n\n' + latest.result_summary;
+                if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
+                taskMessage.innerHTML = formatMarkdown(body);
+                appendExecutionVisibility(taskMessage, taskExecution);
+                var durableResult = latest.result_summary
+                  || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
+                chatHistory.push({ role: 'assistant', content: durableResult, channel: 'agent' });
+                persistDurableMessage('assistant', durableResult, {
+                  mode: 'agent',
+                  runtimeId: latest.runtime_id || taskRuntime,
+                  taskId: latest.id || task.id,
+                  taskStatus: latest.status,
+                  agentId: latest.agent_id || taskExecution.agentId,
+                  agentName: taskExecution.agentName,
+                  executionClass: taskExecution.executionClass,
+                  dataBoundary: taskExecution.dataBoundary,
+                  privacyLabel: taskExecution.privacyLabel,
+                  routingReason: taskExecution.routingReason,
+                });
+              } finally {
+                endChatTurn();
+              }
             },
           }).start();
         }).catch(function(error) {

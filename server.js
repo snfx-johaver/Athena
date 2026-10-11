@@ -7399,6 +7399,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // telemetry terminates here; only optional augmentation may retry the
       // same selected provider without tools.
       if (!started && !res.writableEnded) {
+        if (['empty_response', 'unexpected_tool_call'].includes(result.reason)) {
+          return res.status(502).json({ error: 'AI service returned no valid answer', provider, reason: result.reason });
+        }
         try {
           const fallback = await mcpUpstreamRequest(provider, {
             messages: modelMessages,
@@ -7420,6 +7423,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider, reason: result.reason || 'upstream_error' });
       }
       if (!res.writableEnded) {
+        if (['empty_response', 'unexpected_tool_call'].includes(result.reason)) {
+          write(`data: ${JSON.stringify({ error: 'AI service returned no valid answer', provider, reason: result.reason })}\n\n`);
+          write('data: [DONE]\n\n');
+          return res.end();
+        }
         write(mcpContentChunk('\n\n_The connection to the AI service was lost._'));
         write('data: [DONE]\n\n');
         return res.end();

@@ -26,6 +26,7 @@
     'task.handoff_received',
   ];
   const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
+  const TASK_RECONCILE_MS = 5000;
   const BROWSER_TASK_POLL_MS = 1500;
   const BROWSER_TASK_BACKGROUND_POLL_MS = 15000;
 
@@ -123,6 +124,7 @@
     let terminalHintSeen = false;
     let retryIndex = 0;
     let reconciliation = null;
+    let reconnecting = false;
 
     function taskUrl() {
       return '/api/frost/tasks/' + encodeURIComponent(task.id);
@@ -142,10 +144,12 @@
       options.onTerminal(latest);
     }
 
-    function scheduleReconciliation() {
+    function scheduleReconciliation(immediate) {
       if (stopped || timer !== null) return;
-      const delay = RETRY_DELAYS_MS[Math.min(retryIndex, RETRY_DELAYS_MS.length - 1)];
-      retryIndex += 1;
+      const delay = immediate ? 0 : reconnecting
+        ? RETRY_DELAYS_MS[Math.min(retryIndex, RETRY_DELAYS_MS.length - 1)]
+        : TASK_RECONCILE_MS;
+      if (reconnecting && !immediate) retryIndex += 1;
       timer = schedule(function() {
         timer = null;
         void reconcile(false);
@@ -157,6 +161,7 @@
       terminalHintSeen = terminalHintSeen || terminalHint;
       if (reconciliation) return reconciliation;
 
+      let retryImmediately = false;
       reconciliation = fetchImpl(taskUrl(), { cache: 'no-store' })
         .then(function(response) {
           if (!response.ok) throw new Error('Task reconciliation returned HTTP ' + response.status);
@@ -170,24 +175,33 @@
             finish(latest);
             return latest;
           }
-          options.onReconnecting(latest);
+          if (reconnecting) options.onReconnecting(latest);
           if (terminalHintSeen) {
             terminalHintSeen = false;
-            schedule(function() { void reconcile(false); }, 0);
-          } else {
-            scheduleReconciliation();
+            retryImmediately = true;
           }
           return latest;
         })
         .catch(function(error) {
-          if (!stopped) {
+          if (stopped) {
+            console.error('[Agent task recovery] terminal callback failed:', error);
+          } else {
+            reconnecting = true;
             options.onReconnecting(task, error);
-            scheduleReconciliation();
           }
           return null;
         })
         .finally(function() {
           reconciliation = null;
+          if (stopped) return;
+          if (retryImmediately || terminalHintSeen) {
+            terminalHintSeen = false;
+            if (timer !== null) cancelSchedule(timer);
+            timer = null;
+            scheduleReconciliation(true);
+          } else {
+            scheduleReconciliation();
+          }
         });
       return reconciliation;
     }
@@ -195,9 +209,10 @@
     function start() {
       source = new EventSourceImpl(taskUrl() + '/events/stream');
       source.onopen = function() {
+        if (stopped) return;
+        reconnecting = false;
         retryIndex = 0;
-        if (timer !== null) cancelSchedule(timer);
-        timer = null;
+        scheduleReconciliation();
       };
       PROGRESS_EVENTS.forEach(function(eventType) {
         source.addEventListener(eventType, function(event) {
@@ -234,6 +249,9 @@
       });
       source.onerror = function() {
         if (stopped) return;
+        reconnecting = true;
+        if (timer !== null) cancelSchedule(timer);
+        timer = null;
         options.onReconnecting(task);
         void reconcile(false);
       };
