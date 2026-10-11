@@ -322,6 +322,21 @@ transcript/assistant text use the same history contract. Existing Agent Fabric
 tasks are not backfilled into invented dialogue; they remain discoverable in
 the Command Centre Agent Tasks widget.
 
+**Clear all chats** in the Chats drawer requires confirmation and deletes only
+the authenticated owner's conversations and messages through
+`DELETE /api/frost/conversations` with `{ "confirm": true }`. It leaves a fresh
+empty chat and clears the stored active thread. Pending history writes and
+conversation creation finish before deletion; older browser, Agent, Direct and
+Talk responses cannot recreate the cleared history. Other users' chats, Agent
+tasks and audit records remain intact. Clearing history does not cancel
+external actions or stop an already submitted task.
+
+Active Agent chat receipts and the Agent Tasks widget have a separate
+**Cancel task** control, so tasks remain cancellable after clearing chats. After
+confirmation it requests whole-task cancellation, displays the returned
+durable status or error, and reconciles live recovery. Approval cancellation
+remains separate. Completed effects may not be reversible.
+
 ## Request routing and voice ownership
 
 Text and voice use the same deterministic route precedence:

@@ -157,6 +157,7 @@ function run(opts) {
     SEARCH_DEADLINE_MS: 10000,
     // ---- fakes the lifted code closes over ----
     isStreaming: false,
+    historyClearGeneration: 0,
     chatInFlight: false,
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
@@ -294,7 +295,7 @@ const SEARCH_FAILED = 'Search failed';
     // If the guard were on isStreaming, the happy path above would have
     // dispatched zero times. Assert the precondition explicitly so the reason
     // that test passes is visible rather than incidental.
-    ok(/function doSearchThenChat\(query\) \{\s*\n\s*isStreaming = true;/.test(SRC_SEARCH),
+    ok(/function doSearchThenChat\(query\) \{\s*var clearGeneration = historyClearGeneration;\s*isStreaming = true;/.test(SRC_SEARCH),
       'doSearchThenChat still sets isStreaming BEFORE dispatching',
       'if this stops being true, the "guard is not isStreaming" argument below\n      '
       + 'stops being load-bearing and this suite gets weaker without failing');
@@ -335,8 +336,7 @@ const SEARCH_FAILED = 'Search failed';
       'a .catch attached after the success handler also catches throws FROM\n      '
       + 'it, which is the entire mechanism of the double dispatch');
 
-    ok(/\.then\(function\(\) \{ doChat\(\); \}\);\s*$/.test(SRC_SEARCH.trimEnd())
-       || /\.then\(function\(\) \{ doChat\(\); \}\);/.test(SRC_SEARCH),
+    ok(/\.then\(function\(\) \{ if \(clearGeneration === historyClearGeneration\) doChat\(\); \}\);/.test(SRC_SEARCH),
       'dispatch happens in a TERMINAL .then, after both handlers have settled',
       'lifting it out of the handlers is what makes "exactly once" structural\n      '
       + 'rather than a property of how the handlers happen to be written');

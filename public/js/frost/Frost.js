@@ -1325,6 +1325,9 @@ async function setupVoice() {
           }
           detail.textContent = detailParts.filter(Boolean).join(' · ');
           item.append(head, detail);
+          if (!['completed', 'failed', 'cancelled'].includes(task.status)) {
+            item.appendChild(window._frostCreateAgentTaskCancelControl(task, refreshAgentTasks));
+          }
           if (task.pending_approval_id) {
             const envelope = approvalEnvelopeFromTask(task);
             const approval = document.createElement('div');
@@ -4653,6 +4656,7 @@ async function setupVoice() {
     voiceController.speak('Hey! What can I help you with?');
   }
 
+  let voiceHistoryClearGeneration = 0;
   const voiceController = new VoiceController(VOICE_CONFIG, {
     isMcpEnabled: () => {
       const toggle = panel.querySelector('.frost-mcp-toggle');
@@ -4772,6 +4776,8 @@ async function setupVoice() {
       if (!text || text === '[BLANK_AUDIO]') {
         return; // Realtime pipeline handles silence via VAD
       }
+      voiceHistoryClearGeneration = window._frostHistoryClearGeneration
+        ? window._frostHistoryClearGeneration() : 0;
       // Display user transcript in chat (for both realtime and HTTP fallback)
       appendMessageToChat(panel, 'user', text);
       if (!parseWidgetCommand(text)) {
@@ -4786,14 +4792,19 @@ async function setupVoice() {
     },
 
     onResponse: (textDelta) => {
+      if (window._frostHistoryClearGeneration
+          && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
       // Realtime pipeline streams text — append to assistant message
       appendDeltaToChat(panel, textDelta);
     },
 
     onResponseComplete: (text) => {
+      if (window._frostHistoryClearGeneration
+          && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
       if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('completed');
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', text, {
+          historyClearGeneration: voiceHistoryClearGeneration,
           surface: 'talk',
           provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
         });
@@ -4801,10 +4812,13 @@ async function setupVoice() {
     },
 
     onInterrupted: () => {
+      if (window._frostHistoryClearGeneration
+          && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
       const message = 'Interrupted — listening to you.';
       appendMessageToChat(panel, 'assistant', message);
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', message, {
+          historyClearGeneration: voiceHistoryClearGeneration,
           surface: 'talk',
           provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
           interrupted: true,

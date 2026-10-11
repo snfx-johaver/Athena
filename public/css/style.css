@@ -2953,7 +2953,8 @@ body.cursor-hover .cursor-ring {
   font-size: 22px;
   cursor: pointer;
 }
-.frost-new-conversation {
+.frost-new-conversation,
+.frost-clear-conversations {
   width: 100%;
   min-height: 42px;
   margin-bottom: 14px;
@@ -2964,6 +2965,22 @@ body.cursor-hover .cursor-ring {
   font: inherit;
   font-size: 12px;
   font-weight: 650;
+  cursor: pointer;
+}
+.frost-clear-conversations {
+  border-color: rgba(255, 120, 120, 0.4);
+  background: rgba(255, 120, 120, 0.08);
+}
+.frost-agent-task-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.frost-agent-task-controls button {
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
   cursor: pointer;
 }
 .frost-history-status {

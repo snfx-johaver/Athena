@@ -65,10 +65,11 @@ const MUTANTS = [
        + 'handler into the failure handler, which dispatches a second time',
     from: [
       '        }, function(err) {',
+      '          if (clearGeneration !== historyClearGeneration) return;',
       "          recordActivity('search', 'Search', query, performance.now() - searchStarted, false);",
       '          searchDiv.textContent = searchFailureSurface(err);',
       '        })',
-      '        .then(function() { doChat(); });',
+      '        .then(function() { if (clearGeneration === historyClearGeneration) doChat(); });',
     ].join('\n'),
     to: [
       '          doChat();',

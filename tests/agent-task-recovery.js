@@ -229,6 +229,8 @@ async function main() {
       const history = [];
       const persisted = [];
       const context = {
+        clearGeneration: 0,
+        historyClearGeneration: 0,
         updateRequestPath() {},
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
@@ -271,7 +273,7 @@ async function main() {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const source = app.match(/function doAgentTask\(objective, surface, runtimeId\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
-    for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'never']) {
+    for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
       let recovery;
       let ended = 0;
@@ -280,6 +282,7 @@ async function main() {
       const requests = [];
       let resolveHistory;
       const context = {
+        historyClearGeneration: 0,
         browserConversationGeneration: 0,
         currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',
         currentProvider: 'openclaw',
@@ -295,11 +298,12 @@ async function main() {
         updateRequestPath() {},
         formatMarkdown: value => value,
         appendExecutionVisibility() {},
-        appendMessage: (...args) => { displayed.push(args); return {}; },
+        appendMessage: (...args) => { displayed.push(args); return { appendChild() {} }; },
+        createAgentTaskCancelControl: () => ({}),
         persistDurableMessage: (...args) => persisted.push(args),
         endChatTurn() { ended++; },
         lifecycleProjector: null,
-        document: { createElement: () => ({}) },
+        document: { createElement: () => ({ appendChild() {} }) },
         fetch() {}, EventSource: FakeEventSource,
         window: {
           SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },
@@ -350,10 +354,12 @@ async function main() {
         assert.strictEqual(ended, 1);
         continue;
       }
-      if (switchAt === 'terminal' || switchAt === 'reopen') moveThread();
+      if (switchAt === 'terminal' || switchAt === 'reopen' || switchAt === 'cleared') moveThread();
+      if (switchAt === 'cleared') context.historyClearGeneration++;
       recovery.onProgress({ ...task, status: 'running', current_activity: 'Late progress' });
       recovery.onTerminal({ ...task, status: 'completed', result_summary: 'GRID result', runtime_id: 'openclaw' });
-      assert.strictEqual(ended, 1, 'late task still releases authoritative composer lock');
+      assert.strictEqual(ended, switchAt === 'cleared' ? 0 : 1,
+        'late task releases its own lock but not a new post-clear turn');
       if (switchAt !== 'never') {
         assert.strictEqual(context.chatHistory.length, 0, 'late result cannot pollute current history');
         assert.strictEqual(persisted.length, 0, 'late result cannot persist into current thread');
@@ -376,6 +382,9 @@ async function main() {
       const requests = [];
       const activeWrites = [];
       const context = {
+        historyClearGeneration: 0,
+        historyClearing: false,
+        pendingConversationCreates: new Set(),
         browserConversationGeneration: 0,
         currentConversationId: '',
         currentConversationTitle: '',

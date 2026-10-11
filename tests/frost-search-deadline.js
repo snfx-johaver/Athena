@@ -226,6 +226,7 @@ function run(opts) {
     AbortController: makeAbortController(),
     SEARCH_DEADLINE_MS,
     isStreaming: false,
+    historyClearGeneration: 0,
     chatInFlight: false,
     sendBtn: { disabled: false },
     messagesEl: makeEl(),

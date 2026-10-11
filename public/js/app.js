@@ -8385,6 +8385,7 @@
             '<button class="frost-history-close" type="button" aria-label="Close chat history">×</button>' +
           '</div>' +
           '<button class="frost-new-conversation" type="button">＋ New chat</button>' +
+          '<button class="frost-clear-conversations" type="button">Clear all chats</button>' +
           '<div class="frost-history-status" role="status">Loading conversations…</div>' +
           '<div class="frost-history-list" role="listbox" aria-label="Saved conversations"></div>' +
         '</aside>' +
@@ -8950,9 +8951,16 @@
       var historyStatus = panel.querySelector('.frost-history-status');
       var historyList = panel.querySelector('.frost-history-list');
       var newConversationBtn = panel.querySelector('.frost-new-conversation');
+      var clearConversationsBtn = panel.querySelector('.frost-clear-conversations');
       var closeBtn = panel.querySelector('.frost-close-btn');
       var currentConversationId = '';
       var browserConversationGeneration = 0;
+      var historyClearGeneration = 0;
+      var historyClearing = false;
+      var pendingConversationCreates = new Set();
+      window._frostHistoryClearGeneration = function() {
+        return historyClearing ? null : historyClearGeneration;
+      };
       var currentConversationTitle = '';
       var conversationCache = [];
       var historyWriteChain = Promise.resolve();
@@ -9040,6 +9048,7 @@
       }
 
       function refreshConversationList(selectId) {
+        var clearGeneration = historyClearGeneration;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Loading conversations…';
         return fetch('/api/frost/conversations?limit=30', {
@@ -9049,6 +9058,7 @@
           if (!response.ok) throw new Error('Conversation history unavailable');
           return response.json();
         }).then(function(payload) {
+          if (clearGeneration !== historyClearGeneration || historyClearing) return [];
           var conversations = payload.conversations || [];
           conversationCache = conversations;
           currentConversationId = activeConversationStore.resolve(
@@ -9058,6 +9068,7 @@
           renderConversationList(conversations);
           return conversations;
         }).catch(function() {
+          if (clearGeneration !== historyClearGeneration || historyClearing) return [];
           historyList.innerHTML = '';
           historyStatus.hidden = false;
           historyStatus.textContent = 'History failed to load. Your current chat is still available.';
@@ -9067,6 +9078,8 @@
 
       function openConversation(id) {
         if (!id) return Promise.resolve();
+        if (historyClearing) return Promise.resolve();
+        var clearGeneration = historyClearGeneration;
         browserConversationGeneration += 1;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Opening chat…';
@@ -9077,6 +9090,7 @@
           if (!response.ok) throw new Error('Conversation could not be opened');
           return response.json();
         }).then(function(payload) {
+          if (clearGeneration !== historyClearGeneration) return;
           var conversation = payload.conversation;
           currentConversationId = conversation.id;
           currentConversationTitle = conversation.title;
@@ -9101,6 +9115,7 @@
           historyStatus.hidden = true;
           scrollConversationToLatestAfterLayout();
         }).catch(function(error) {
+          if (clearGeneration !== historyClearGeneration) return;
           historyStatus.hidden = false;
           historyStatus.textContent = error.message || 'Conversation could not be opened.';
           renderEmptyConversation(error.message || 'Conversation could not be opened.');
@@ -9108,11 +9123,12 @@
       }
 
       function ensureConversation(firstContent) {
+        if (historyClearing) return Promise.resolve(null);
         if (currentConversationId) return Promise.resolve(currentConversationId);
         var conversationGeneration = browserConversationGeneration;
         currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
           || 'New conversation';
-        return window.snfxCsrfFetch('/api/frost/conversations', {
+        var creation = window.snfxCsrfFetch('/api/frost/conversations', {
           method: 'POST',
           headers: historyHeaders(),
           credentials: 'same-origin',
@@ -9133,17 +9149,23 @@
             return savedId;
           });
         });
+        pendingConversationCreates.add(creation);
+        return creation.finally(function() { pendingConversationCreates.delete(creation); });
       }
 
       function persistDurableMessage(role, content, metadata, conversationGeneration) {
+        var clearGeneration = historyClearGeneration;
+        if (historyClearing) return historyWriteChain;
         var clean = String(content || '').trim();
         if (!clean) return historyWriteChain;
         historyWriteChain = historyWriteChain.then(function() {
           return historyReady;
         }).then(function() {
+          if (clearGeneration !== historyClearGeneration) return null;
           if (conversationGeneration !== undefined && conversationGeneration !== browserConversationGeneration) return null;
           return ensureConversation(role === 'user' ? clean : currentConversationTitle);
         }).then(function(id) {
+          if (clearGeneration !== historyClearGeneration) return null;
           if (!id || (conversationGeneration !== undefined && conversationGeneration !== browserConversationGeneration)) return null;
           return window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(id) + '/messages', {
             method: 'POST',
@@ -9155,6 +9177,7 @@
             return response.json();
           });
         }).then(function() {
+          if (clearGeneration !== historyClearGeneration) return null;
           if (conversationGeneration !== undefined && conversationGeneration !== browserConversationGeneration) return null;
           return refreshConversationList(currentConversationId);
         }).catch(function(error) {
@@ -9178,6 +9201,8 @@
       }
 
       window._frostPersistChatMessage = function(role, content, metadata) {
+        if (historyClearing || (metadata && metadata.historyClearGeneration !== undefined
+            && metadata.historyClearGeneration !== historyClearGeneration)) return;
         if (role !== 'user' && role !== 'assistant') return;
         var clean = String(content || '').trim();
         if (!clean) return;
@@ -9191,6 +9216,7 @@
       historyCloseBtn.addEventListener('click', function() { setHistoryDrawer(false); });
       historyBackdrop.addEventListener('click', function() { setHistoryDrawer(false); });
       newConversationBtn.addEventListener('click', function() {
+        if (historyClearing) return;
         browserConversationGeneration += 1;
         currentConversationId = '';
         currentConversationTitle = '';
@@ -9201,6 +9227,61 @@
         renderEmptyConversation();
         inputEl.focus();
       });
+      function clearAllConversations() {
+        if (historyClearing || !window.confirm(
+          'Erase all your chat history? Agent tasks and external actions will not be cancelled; task and audit records are kept.'
+        )) return Promise.resolve(false);
+        historyClearing = true;
+        historyClearGeneration += 1;
+        browserConversationGeneration += 1;
+        clearConversationsBtn.disabled = true;
+        newConversationBtn.disabled = true;
+        inputEl.disabled = true;
+        sendBtn.disabled = true;
+        historyStatus.hidden = false;
+        historyStatus.textContent = 'Clearing chat history…';
+        return Promise.allSettled([historyWriteChain].concat(Array.from(pendingConversationCreates)))
+          .then(function() {
+            return window.snfxCsrfFetch('/api/frost/conversations', {
+              method: 'DELETE', headers: historyHeaders(), credentials: 'same-origin',
+              body: JSON.stringify({ confirm: true }),
+            });
+          }).then(function(response) {
+            return response.json().then(function(body) {
+              if (!response.ok) throw new Error(body.error || 'Chat history could not be cleared');
+              if (!body || !Number.isInteger(body.deleted) || body.deleted < 0) {
+                throw new Error('Chat history clearing returned no deletion result');
+              }
+              currentConversationId = '';
+              currentConversationTitle = '';
+              conversationCache = [];
+              activeConversationStore.clear();
+              chatHistory = [{ role: 'system', content: systemPrompt }];
+              renderConversationList([]);
+              renderEmptyConversation('Chat history cleared. Start a fresh chat. Existing tasks remain active until cancelled separately.');
+              setHistoryDrawer(false);
+              historyStatus.hidden = true;
+              hideTyping();
+              endChatTurn();
+              return true;
+            });
+          }).catch(function(error) {
+            historyStatus.hidden = false;
+            historyStatus.textContent = error.message || 'Chat history could not be cleared';
+            hideTyping();
+            endChatTurn();
+            return false;
+          }).finally(function() {
+            browserConversationGeneration += 1;
+            historyClearing = false;
+            clearConversationsBtn.disabled = false;
+            newConversationBtn.disabled = false;
+            inputEl.disabled = false;
+            sendBtn.disabled = isStreaming;
+            inputEl.focus();
+          });
+      }
+      clearConversationsBtn.addEventListener('click', clearAllConversations);
       document.addEventListener('keydown', function(event) {
         if (event.key === 'Escape' && historyToggle.getAttribute('aria-expanded') === 'true') {
           setHistoryDrawer(false);
@@ -10595,6 +10676,8 @@
       window._frostResolveTurnRoute = resolveFutureTurnRoute;
 
       window._frostTryAgentTask = function(text) {
+        var clearGeneration = historyClearGeneration;
+        if (historyClearing) return Promise.resolve(null);
         if (isExplicitAgentDelegation(text)) {
           var lastDelegated = chatHistory[chatHistory.length - 1];
           if (!lastDelegated || lastDelegated.role !== 'user' || lastDelegated.content !== text) {
@@ -10608,6 +10691,7 @@
             || (isExplicitHomeAssistantControlRequest(text) && !isExplicitAgentDelegation(text))
             || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
+          if (clearGeneration !== historyClearGeneration) return null;
           if (route && route.requiredTelemetryUnavailable === true) {
             renderRequiredTelemetryUnavailable(route);
             return;
@@ -10664,8 +10748,9 @@
       });
 
       function sendMessage() {
+        var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
-        if (!text || isStreaming) return;
+        if (!text || isStreaming || historyClearing) return;
         var widgetResult = globalThis.window && globalThis.window.SNFXHandleWidgetCommand
           ? globalThis.window.SNFXHandleWidgetCommand(text)
           : null;
@@ -10757,6 +10842,7 @@
           isStreaming = true;
           sendBtn.disabled = true;
           resolveMcpTurnRoute(text).then(function(route) {
+            if (clearGeneration !== historyClearGeneration) return;
             isStreaming = false;
             if (route && route.requiredTelemetryUnavailable === true) {
               sendBtn.disabled = false;
@@ -10795,6 +10881,7 @@
           isStreaming = true;
           sendBtn.disabled = true;
           resolveMcpTurnRoute(text).then(function(route) {
+            if (clearGeneration !== historyClearGeneration) return;
             isStreaming = false;
             if (isMcpRoutingFailure(route)) {
               surfaceMcpRoutingFailure(route);
@@ -10841,7 +10928,46 @@
         return div;
       }
 
+      function createAgentTaskCancelControl(task, reconcile) {
+        var taskId = task.id;
+        var controls = document.createElement('div');
+        var button = document.createElement('button');
+        var status = document.createElement('span');
+        button.type = 'button';
+        button.textContent = 'Cancel task';
+        controls.className = 'frost-agent-task-controls';
+        controls.append(button, status);
+        button.addEventListener('click', function() {
+          if (button.disabled || !window.confirm(
+            'Request cancellation of this Agent task? Effects already executed may not be reversible.'
+          )) return;
+          button.disabled = true;
+          status.textContent = 'Requesting cancellation…';
+          csrfReady().then(function() {
+            return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(taskId) + '/cancel', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json',
+                'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+              body: JSON.stringify({}),
+            });
+          }).then(function(response) {
+            return response.json().then(function(payload) {
+              if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
+              if (!payload.task || !payload.task.status) throw new Error('Task cancellation returned no task status');
+              status.textContent = 'Task status: ' + payload.task.status.replace(/_/g, ' ');
+              reconcile();
+            });
+          }).catch(function(error) {
+            status.textContent = error.message || 'Task cancellation failed';
+            button.disabled = false;
+          });
+        });
+        return controls;
+      }
+      window._frostCreateAgentTaskCancelControl = createAgentTaskCancelControl;
+
       function doAgentTask(objective, surface, runtimeId) {
+        var clearGeneration = historyClearGeneration;
         var conversationGeneration = browserConversationGeneration;
         var taskConversationId = currentConversationId;
         var ownsConversation = function() {
@@ -10908,10 +11034,10 @@
         }).then(function(task) {
           if (!task) {
             updateRequestPath('interrupted', null, requestPath.id);
-            endChatTurn();
+            if (clearGeneration === historyClearGeneration) endChatTurn();
             return;
           }
-          hideTyping();
+          if (ownsConversation()) hideTyping();
           var agentLabel = task.agent_id && task.agent_id !== 'main'
             ? String(task.agent_id).toUpperCase()
             : requestedAgent.name;
@@ -10928,6 +11054,11 @@
             ? appendMessage('assistant',
               '**' + (task.title || 'Agent task') + '**\n\nStatus: queued', taskExecution)
             : document.createElement('div');
+          var taskRecovery;
+          var cancelControl = createAgentTaskCancelControl(task, function() {
+            if (taskRecovery) taskRecovery.reconcile();
+          });
+          taskMessage.appendChild(cancelControl);
           function decideVisibleApproval(envelope, decision) {
             return csrfReady().then(function() {
               var csrfFetch = window.snfxCsrfFetch || fetch;
@@ -11030,8 +11161,9 @@
             );
             taskMessage.append(heading, details, actions);
             appendExecutionVisibility(taskMessage, taskExecution);
+            taskMessage.appendChild(cancelControl);
           }
-          window.SNFXAgentTaskRecovery.create({
+          taskRecovery = window.SNFXAgentTaskRecovery.create({
             task: task,
             fetch: fetch,
             EventSource: EventSource,
@@ -11054,6 +11186,7 @@
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
               );
               appendExecutionVisibility(taskMessage, taskExecution);
+              taskMessage.appendChild(cancelControl);
             },
             onReconnecting: function(latest) {
               updateRequestPath('interrupted', null, requestPath.id);
@@ -11064,6 +11197,7 @@
                   + '\n\nLive updates interrupted; reconnecting.'
                 );
                 appendExecutionVisibility(taskMessage, taskExecution);
+                taskMessage.appendChild(cancelControl);
                 return;
               }
               taskMessage.innerHTML = formatMarkdown(
@@ -11071,6 +11205,7 @@
                 + '**\n\nLive updates interrupted; reconnecting.'
               );
               appendExecutionVisibility(taskMessage, taskExecution);
+              taskMessage.appendChild(cancelControl);
             },
             onTerminal: function(latest) {
               try {
@@ -11103,20 +11238,20 @@
                   }, conversationGeneration);
                 }
               } finally {
-                endChatTurn();
+                if (clearGeneration === historyClearGeneration) endChatTurn();
               }
             },
           }).start();
         }).catch(function(error) {
           updateRequestPath('failed', null, requestPath.id);
-          hideTyping();
+          if (clearGeneration === historyClearGeneration) hideTyping();
           var suffix = error.task && error.task.id
             ? '\n\nA durable failed task was recorded as `' + error.task.id + '`.'
             : '';
           if (ownsConversation()) {
             appendMessage('assistant', (error.message || 'Agent task could not start') + suffix);
           }
-          endChatTurn();
+          if (clearGeneration === historyClearGeneration) endChatTurn();
         });
       }
 
@@ -11632,6 +11767,7 @@
 
       // Web search + chat
       function doSearchThenChat(query) {
+        var clearGeneration = historyClearGeneration;
         isStreaming = true;
         sendBtn.disabled = true;
         // Show searching indicator
@@ -11698,6 +11834,7 @@
           body: JSON.stringify({ query: query }),
         }, SEARCH_DEADLINE_MS)
         .then(function(data) {
+          if (clearGeneration !== historyClearGeneration) return;
           var searchMs = performance.now() - searchStarted;
           try {
             var found = (data && data.results) ? data.results.length : 0;
@@ -11732,10 +11869,11 @@
             searchDiv.textContent = '🔍 Couldn\'t read the web results — answering without web context.';
           }
         }, function(err) {
+          if (clearGeneration !== historyClearGeneration) return;
           recordActivity('search', 'Search', query, performance.now() - searchStarted, false);
           searchDiv.textContent = searchFailureSurface(err);
         })
-        .then(function() { doChat(); });
+        .then(function() { if (clearGeneration === historyClearGeneration) doChat(); });
       }
 
       // Stream chat from the configured AI provider
@@ -11786,6 +11924,7 @@
       }
 
       function doChatInner() {
+        var clearGeneration = historyClearGeneration;
         showTyping();
 
         // Ensure we never send a non-chat model to HTTP chat endpoint
@@ -11864,6 +12003,18 @@
           }),
         })
         .then(function(response) {
+          if (clearGeneration !== historyClearGeneration) {
+            if (response.body) {
+              var discardedReader = response.body.getReader();
+              var drain = function() {
+                return discardedReader.read().then(function(result) {
+                  if (!result.done) return drain();
+                });
+              };
+              return drain();
+            }
+            return;
+          }
           hideTyping();
           activityLabel = response.headers.get('X-SNFX-AI-Label') || chatModel;
           var resolvedModel = response.headers.get('X-SNFX-AI-Model');
@@ -11920,7 +12071,7 @@
           // `Math.random()` conveys nothing and averages to a constant.
           var tokensSinceTick = 0;
           var streamPulse = setInterval(function() {
-            if (!isStreaming) { clearInterval(streamPulse); return; }
+            if (!isStreaming || clearGeneration !== historyClearGeneration) { clearInterval(streamPulse); return; }
             // Normalised against a brisk-but-ordinary rate. Ten deltas in an
             // 80 ms window reads as full amplitude; the cap keeps a burst from
             // pinning it rather than inventing headroom that is never used.
@@ -11961,6 +12112,11 @@
 
           function read() {
             reader.read().then(function(result) {
+              if (clearGeneration !== historyClearGeneration) {
+                clearInterval(streamPulse);
+                if (!result.done) read();
+                return;
+              }
               if (result.done) {
                 streamParser.finish();
                 chatHistory.push({ role: 'assistant', content: assistantText, channel: 'direct' });
@@ -11984,6 +12140,7 @@
                 );
                 // Keep red/speaking for a moment after response finishes so user sees it
                 setTimeout(function() {
+                  if (clearGeneration !== historyClearGeneration) return;
                   window._frostSetSpeaking(false);
                   window._frostSetAudioLevel(0);
                 }, 1500);
@@ -11996,6 +12153,7 @@
               streamParser.push(result.value);
               read();
             }).catch(function(error) {
+              if (clearGeneration !== historyClearGeneration) return;
               var reason = error && error.reason;
               msgDiv.textContent = chatFailureMessage(undefined, reason,
                 executionVisibility && executionVisibility.runtimeId || currentProvider);
@@ -12015,6 +12173,7 @@
           read();
         })
         .catch(function(err) {
+          if (clearGeneration !== historyClearGeneration) return;
           hideTyping();
           if (executionVisibility) executionVisibility.failed = true;
           updateRequestPath('failed', {

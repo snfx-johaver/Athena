@@ -182,6 +182,8 @@ function converse(turns, searchEveryNth) {
     setTimeout, clearTimeout, AbortController,
     SEARCH_DEADLINE_MS: 10000,
     isStreaming: false,
+    historyClearGeneration: 0,
+    historyClearing: false,
     chatInFlight: false,
     isSearchEnabled: false,
     browserWorkerCutoverEnabled: false,

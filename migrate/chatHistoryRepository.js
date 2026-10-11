@@ -38,6 +38,14 @@ function createChatHistoryRepository(pool) {
     return rows;
   }
 
+  async function clear(owner) {
+    const result = await pool.query(
+      'DELETE FROM frost_chat_conversations WHERE owner = $1',
+      [owner],
+    );
+    return { deleted: result.rowCount };
+  }
+
   async function get(owner, id) {
     if (!UUID_RE.test(id)) return null;
     const conversation = await pool.query(
@@ -115,7 +123,7 @@ function createChatHistoryRepository(pool) {
     }
   }
 
-  return { append, create, get, list, update };
+  return { append, clear, create, get, list, update };
 }
 
 module.exports = { createChatHistoryRepository, UUID_RE };

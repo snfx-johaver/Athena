@@ -136,6 +136,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     ]) {
       const calls = [];
       vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+        historyClearGeneration: 0, historyClearing: false,
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         sendBtn: { disabled: false },
         currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
@@ -166,6 +167,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   ]) {
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
       currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
       browserWorkerCutoverEnabled: true,
@@ -190,6 +192,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     const calls = [];
     const replies = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
@@ -219,6 +222,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     const calls = [];
     const replies = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
@@ -262,6 +266,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   {
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
       sendBtn: { disabled: false },
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
@@ -292,6 +297,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     ]) {
       const calls = [];
       vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+        historyClearGeneration: 0, historyClearing: false,
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
         currentProvider: 'copilot', interactionMode: 'agent', isMcpEnabled: false,
         browserWorkerCutoverEnabled: true,
@@ -322,6 +328,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     }
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Ask the Grid agent to inspect the NAS.', style: {} },
       isStreaming: false, isSearchEnabled: false,
       sendBtn: { disabled: false },
@@ -503,6 +510,7 @@ check('typed browser language fails visibly instead of delegating while the cuto
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const calls = [];
   vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+    historyClearGeneration: 0, historyClearing: false,
     inputEl: { value: 'Open google.com', style: {} },
     isStreaming: false,
     isSearchEnabled: false,
@@ -566,6 +574,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   ]);
   const agentCalls = [];
   const agentContext = {
+    historyClearGeneration: 0, historyClearing: false,
     window: {},
     interactionMode: 'agent',
     currentProvider: 'openclaw',

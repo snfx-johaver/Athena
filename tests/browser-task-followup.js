@@ -724,6 +724,8 @@ async function check(label, fn) {
       const context = {
         String, Promise, encodeURIComponent,
         browserConversationGeneration: 1,
+        historyClearGeneration: 0,
+        historyClearing: false,
         historyWriteChain: Promise.resolve(),
         historyReady: new Promise(resolve => { releaseReady = resolve; }),
         currentConversationTitle: 'Browser task', currentConversationId: 'thread-1',
@@ -746,8 +748,8 @@ async function check(label, fn) {
       await pending;
       assert.strictEqual(writes.length, switchPhase === 'none' ? 1 : 0);
     }
-    assert.match(app, /function openConversation\(id\) \{\s*if \(!id\) return Promise\.resolve\(\);\s*browserConversationGeneration \+= 1;/);
-    assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*browserConversationGeneration \+= 1;/);
+    assert.match(app, /function openConversation\(id\) \{\s*if \(!id\) return Promise\.resolve\(\);\s*if \(historyClearing\) return Promise\.resolve\(\);\s*var clearGeneration = historyClearGeneration;\s*browserConversationGeneration \+= 1;/);
+    assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*if \(historyClearing\) return;\s*browserConversationGeneration \+= 1;/);
   });
 
   await check('pending browser admission and follow-up acknowledgements or errors stay out of a new conversation', async () => {

@@ -188,6 +188,8 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       const calls = [];
       const text = 'Ask KEEPER to inspect memory hygiene using aggregate counts only.';
       const context = {
+        historyClearGeneration: 0,
+        historyClearing: false,
         window: {},
         inputEl: { value: text, style: {} },
         sendBtn: { disabled: false },
