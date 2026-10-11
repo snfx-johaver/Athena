@@ -363,7 +363,7 @@ check('terminal browser sessions start explicit navigation afresh and reject oth
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const typedStart = send.indexOf('if (activeBrowserTask && isBrowserFollowUp(text)');
-  const typedEnd = send.indexOf('} else if (isExplicitHomeAssistantControlRequest(text))', typedStart);
+  const typedEnd = send.indexOf('} else if (isExplicitHomeAssistantControlRequest(text)', typedStart);
   assert.ok(typedStart >= 0 && typedEnd > typedStart, 'Typed browser dispatch must be found');
   const typed = send.slice(typedStart, typedEnd) + '}';
   for (const surface of ['text', 'voice']) {
