@@ -48,6 +48,7 @@ async function nativeSourceControls() {
   };
   const json = JSON.stringify(preview);
   assert.strictEqual(normaliseEnvoyPreview(json, evidence).normalization, 'none');
+  assert.strictEqual(normaliseEnvoyPreview(` ${json} `, evidence).rawCharacters, json.length + 2);
   assert.strictEqual(normaliseEnvoyPreview(`\`\`\`json\n${json}\n\`\`\``, evidence).normalization, 'single-json-fence');
   for (const text of [
     `outside\n\`\`\`json\n${json}\n\`\`\``, `\`\`\`json\n${json}\n\`\`\`\noutside`,
@@ -59,11 +60,14 @@ async function nativeSourceControls() {
     JSON.stringify({ ...preview, published: true }),
     JSON.stringify({ ...preview, approval_required: false }),
     JSON.stringify({ ...preview, title: 'AI Loop #47' }),
+    JSON.stringify({ ...preview, body: 'AI Loop #47: A public-source preview.' }),
+    JSON.stringify({ ...preview, body: 'Edition 47: A public-source preview.' }),
     JSON.stringify({ ...preview, body: 'word '.repeat(121) }),
     JSON.stringify({ ...preview, sources: ['https://example.org/unreturned'] }),
     JSON.stringify({ ...preview, sources: ['https://127.0.0.1/report'] }),
     JSON.stringify({ ...preview, sources: ['https://user:secret@example.org/report'] }),
     JSON.stringify({ ...preview, body: 'x'.repeat(1201) }),
+    `${' '.repeat(1201)}${json}`, `${json}${' '.repeat(1201)}`,
   ]) assert.throws(() => normaliseEnvoyPreview(text, evidence), /Invalid ENVOY preview/);
   for (const patch of [
     { runtimeId: 'scout' }, { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
