@@ -125,8 +125,23 @@ function serverContext() {
       assert.equal(persona.simpleReply(query), null, String(query));
     }
     assert.equal(persona.simpleReply('What is the time?'), null, 'time requires the live server clock');
-    assert.ok(persona.simpleReply('Tell me about yourself').startsWith(persona.core.split('.')[0] + '.'));
+    assert.ok(persona.simpleReply('Tell me about yourself').startsWith('FROST: ' + persona.core.split('.')[0] + '.'));
     assert.match(persona.simpleReply('Tell me about yourself'), /without inventing access or completed work/);
+  });
+
+  await check('shared identity and voice preserve autonomy, boundaries and machine-only formats', () => {
+    assert.match(persona.simpleReply('Who are you?'), /cognitive partner and virtual Council lead/);
+    assert.match(persona.simpleReply('Wie ben je?'), /cognitieve partner en virtuele leider/);
+    assert.doesNotMatch(persona.core, /cognitive architecture|chief of staff|Second Brain/);
+    for (const prompt of [persona.written(), persona.voice()]) {
+      assert.match(prompt, /existing delegated authority/);
+      assert.match(prompt, /Never create permissions or waive runtime/);
+      assert.match(prompt, /Keep work and private contexts separate/);
+      assert.match(prompt, /machine-only receipts and closed JSON keep their exact schema/);
+      assert.match(prompt, /Care through usefulness, earned autonomy, truth before confidence/);
+    }
+    assert.match(persona.voice(), /never a memo read aloud/);
+    assert.match(persona.written(), /decision-ready/);
   });
 
   await check('typed simple commands reach chat once in either mode, without tasks or search classifiers', () => {

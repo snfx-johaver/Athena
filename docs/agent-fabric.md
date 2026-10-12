@@ -40,6 +40,14 @@ negated, combined, tool-status and explicit delegation requests are not simple
 commands; they retain their existing runtime, evidence and approval contracts.
 Provider failures and malformed task fulfillment receipts remain failures.
 
+The public Frost persona follows the 12 October canonical identity and voice
+revision: cognitive partner and virtual Council lead, autonomy within existing
+delegated authority, natural spoken delivery and compact human-facing agent
+attribution. It is a public-safe presentation projection, not the private vault
+or an authorization source. Scout startup procedures, credentials and work
+memory do not transfer into SNFX/OpenClaw. Machine-only specialist receipts
+retain their exact transport schema without attribution prose.
+
 ## Widget controls and layout
 
 Canonical OpenClaw Frost roots (`main`, `frost`, `fast`) without an explicit
