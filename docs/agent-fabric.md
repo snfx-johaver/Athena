@@ -224,7 +224,13 @@ Explicit WhatsApp message-read requests use a separate, read-only profile rather
 than connector-status tools or a model-based route classifier. Only chat/message
 listing, message/contact search, and tool documentation are admitted; sending,
 marking, deleting, authentication and profile updates remain excluded. A
-successful connection-status or documentation call is not message-read evidence.
+successful connection-status, documentation or chat-discovery call is not
+message-read evidence for a message question. The required evidence is a
+successful message listing or search; discovery remains available to find an
+exact conversation JID. A model stopping after discovery receives at most one
+read-only correction within the existing five-round budget. Its unsupported
+answer is withheld, and a second missing read fails visibly rather than claiming
+the activity preview was a received message.
 The answer must state the retrieved scope rather than claim all conversations
 were checked.
 The SNFX MCP read boundary excludes WhatsApp Channels/Updates (`@newsletter`)

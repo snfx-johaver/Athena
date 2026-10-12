@@ -619,7 +619,6 @@ function appHarness(source, cancellationFails = false) {
     isExplicitHomeAssistantControlRequest: () => false,
     resolveHomeAssistantControlProvider: () => '',
     createAgentTaskCancelControl: element,
-    csrfReady: async () => {},
     appendMessage(_role, text, metadata) {
       const node = element(); node.textContent = text; node.metadata = metadata;
       messages.push(node); return node;
@@ -755,7 +754,9 @@ async function appPendingControls(source) {
   assert.strictEqual(activeAgent.recoveryStops, 0,
     'task status recovery must remain until cancellation reaches a measured terminal state');
   activeAgent.voiceTurns[1].cancel();
-  activeAgent.requests[1].resolve({ ok: true, headers: new Headers() });
+  const replacementRequest = activeAgent.requests.find(request => request.url === '/api/ai/chat');
+  assert(replacementRequest, 'the replacement chat must have its own request');
+  replacementRequest.resolve({ ok: true, headers: new Headers() });
   await nextTyped;
 
   for (const interrupted of [false, true]) {

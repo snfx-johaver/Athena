@@ -96,6 +96,7 @@ async function main() {
       assert.ok(!catalogueSatisfiesRequirement(catalogue(['whatsapp__get_connection_status']), requirement));
       assert.ok(catalogueSatisfiesRequirement(catalogue(['whatsapp__list_messages']), requirement));
       assert.ok(!catalogueSatisfiesRequirement(catalogue(['whatsapp__get_tool_info']), requirement));
+      assert.ok(!catalogueSatisfiesRequirement(catalogue(['whatsapp__list_chats']), requirement));
     }
   });
 
@@ -405,10 +406,10 @@ async function main() {
     let finalTools;
     const written = [];
     const result = await runOpenAiToolLoop({
-      messages: [{ role: 'user', content: 'Read my WhatsApp messages' }],
+      messages: [{ role: 'user', content: 'List my WhatsApp chats' }],
       tools: [{ type: 'function', function: { name: 'whatsapp__list_chats' } }],
       routes: { whatsapp__list_chats: { id: 'hub', url: 'http://hub.invalid/mcp' } },
-      toolRequirement: connectorTelemetryToolRequirement('Read my WhatsApp messages'),
+      toolRequirement: connectorTelemetryToolRequirement('List my WhatsApp chats'),
       maxIterations: 1,
       requestUpstream: async ({ tools }) => {
         requests += 1;
@@ -431,6 +432,61 @@ async function main() {
     assert.strictEqual(result.reason, 'max_iterations');
     assert.deepStrictEqual(written, []);
   });
+
+  for (const readsMessage of [false, true]) {
+    await check(`chat discovery cannot satisfy received-message evidence (${readsMessage ? 'corrected read' : 'still missing'})`, async () => {
+      let requests = 0;
+      const calls = [];
+      const written = [];
+      const result = await runOpenAiToolLoop({
+        messages: [{ role: 'user', content: "What's my latest received WhatsApp message?" }],
+        tools: ['whatsapp__list_chats', 'whatsapp__list_messages'].map(name => ({
+          type: 'function', function: { name, parameters: {} },
+        })),
+        routes: {
+          whatsapp__list_chats: { id: 'hub', url: 'http://hub.invalid/mcp' },
+          whatsapp__list_messages: { id: 'hub', url: 'http://hub.invalid/mcp' },
+        },
+        toolRequirement: connectorTelemetryToolRequirement("What's my latest received WhatsApp message?"),
+        requestUpstream: async ({ messages }) => {
+          requests += 1;
+          if (requests === 3) assert.match(messages.at(-1).content, /not a received-message read/);
+          const tool = requests === 1 ? 'whatsapp__list_chats'
+            : requests === 3 && readsMessage ? 'whatsapp__list_messages' : null;
+          const delta = tool ? {
+            tool_calls: [{
+              index: 0, id: `read-${requests}`,
+              function: { name: tool, arguments: tool.endsWith('list_messages') ? '{"chat":"123@lid"}' : '{}' },
+            }],
+          } : { content: requests === 4 ? 'Incoming evidence, scoped to one chat.' : 'Invented received message from activity preview.' };
+          return {
+            ok: true,
+            chunks: (async function* chunks() {
+              yield `data: ${JSON.stringify({ choices: [{ delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\n`;
+            }()),
+          };
+        },
+        callTool: async (_server, name) => {
+          calls.push(name);
+          return { ok: true, isError: false, text: name.endsWith('list_chats')
+            ? '{"conversationOnly":true,"chats":[{"jid":"123@lid","lastActivity":"outgoing preview"}]}'
+            : '[2026-10-12] Friend: Incoming evidence' };
+        },
+        write: chunk => written.push(chunk),
+        logger: { log() {}, warn() {} },
+      });
+      assert.strictEqual(result.ok, readsMessage);
+      assert.strictEqual(requests, readsMessage ? 4 : 3);
+      assert.deepStrictEqual(calls, readsMessage
+        ? ['whatsapp__list_chats', 'whatsapp__list_messages'] : ['whatsapp__list_chats']);
+      assert.doesNotMatch(written.join(''), /Invented received message/);
+      if (readsMessage) assert.match(written.join(''), /Incoming evidence/);
+      else {
+        assert.strictEqual(result.reason, 'required_tool_not_used');
+        assert.deepStrictEqual(written, []);
+      }
+    });
+  }
 
   await check('successful required telemetry permits one evidence-grounded answer', async () => {
     let upstreamRequests = 0;

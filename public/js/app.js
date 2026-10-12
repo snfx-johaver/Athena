@@ -11065,13 +11065,11 @@
           )) return;
           button.disabled = true;
           status.textContent = 'Requesting cancellation…';
-          csrfReady().then(function() {
-            return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(taskId) + '/cancel', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json',
-                'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
-              body: JSON.stringify({}),
-            });
+          window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(taskId) + '/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+            body: JSON.stringify({}),
           }).then(function(response) {
             return response.json().then(function(payload) {
               if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
@@ -11128,14 +11126,12 @@
         function requestInterruptedTaskCancellation(task) {
           if (cancellationRequested) return;
           cancellationRequested = true;
-          csrfReady().then(function() {
-            return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/cancel', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json',
-                'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
-              body: JSON.stringify({}),
-              signal: AbortSignal.timeout(15000),
-            });
+          window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+            body: JSON.stringify({}),
+            signal: AbortSignal.timeout(15000),
           }).then(function(response) {
             return response.json().then(function(payload) {
               if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
@@ -11241,21 +11237,18 @@
           });
           taskMessage.appendChild(cancelControl);
           function decideVisibleApproval(envelope, decision) {
-            return csrfReady().then(function() {
-              var csrfFetch = window.snfxCsrfFetch || fetch;
-              return csrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/' + decision, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
-                },
-                body: JSON.stringify({
-                  approvalId: envelope.approvalId,
-                  actionId: envelope.actionId,
-                  revision: envelope.revision,
-                  fingerprint: envelope.fingerprint,
-                }),
-              });
+            return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/' + decision, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+              },
+              body: JSON.stringify({
+                approvalId: envelope.approvalId,
+                actionId: envelope.actionId,
+                revision: envelope.revision,
+                fingerprint: envelope.fingerprint,
+              }),
             }).then(function(response) {
               return response.json().catch(function() { return {}; }).then(function(payload) {
                 if (!response.ok) throw new Error(payload.error || 'Approval decision failed');

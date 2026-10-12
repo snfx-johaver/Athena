@@ -225,6 +225,10 @@ async function testClearAndCancelControls() {
   assert.strictEqual(writes, 2, 'A genuinely new turn must still create and persist normally');
 
   const cancelSource = app.match(/^      function createAgentTaskCancelControl\([^]*?^      \}/m)[0];
+  const csrfStart = app.indexOf('  (function initCsrfRuntime() {');
+  const csrfEnd = app.indexOf('\n  // ---- LOGIN MODAL', csrfStart);
+  assert(csrfStart > 0 && csrfEnd > csrfStart);
+  const csrfSource = app.slice(csrfStart, csrfEnd);
   for (const outcome of ['accepted', 'error', 'decline']) {
     const nodes = [];
     const calls = [];
@@ -234,7 +238,6 @@ async function testClearAndCancelControls() {
         const node = { tag, append() {}, addEventListener(_type, handler) { this.click = handler; } };
         nodes.push(node); return node;
       } },
-      csrfReady: () => Promise.resolve(),
       window: {
         confirm: () => outcome !== 'decline',
         snfxCsrfToken: () => 'csrf',
@@ -261,6 +264,31 @@ async function testClearAndCancelControls() {
         outcome === 'accepted' ? /cancellation requested/ : /Cancellation denied/);
     } else assert.strictEqual(calls.length, 0);
     assert.strictEqual(reconciled, outcome === 'accepted' ? 1 : 0);
+  }
+
+  const approvalSource = app.match(/^          function decideVisibleApproval\([^]*?^          \}/m)[0];
+  for (const decision of ['approve', 'cancel']) {
+    const calls = [];
+    const context = {
+      JSON, Error, Headers, encodeURIComponent,
+      task: { id: alice.id }, window: {},
+      fetch: async (url, options) => {
+        calls.push([url, options]);
+        return new Response(JSON.stringify(url === '/api/csrf'
+          ? { token: 'fresh-csrf' } : { task: { id: alice.id, status: 'queued' } }), { status: 200 });
+      },
+    };
+    vm.runInNewContext(`${csrfSource}\n${approvalSource}\nthis.decide = decideVisibleApproval;`, context);
+    await context.decide({
+      approvalId: 'approval', actionId: 'action', revision: 2, fingerprint: 'frozen',
+    }, decision);
+    assert.deepStrictEqual(calls.map(call => call[0]), [
+      '/api/csrf', '/api/frost/tasks/' + alice.id + '/' + decision,
+    ], 'The actual approval path must initialize CSRF through the shared runtime, not a phantom helper');
+    assert.strictEqual(calls[1][1].headers.get('X-CSRF-Token'), 'fresh-csrf');
+    assert.deepStrictEqual(JSON.parse(calls[1][1].body), {
+      approvalId: 'approval', actionId: 'action', revision: 2, fingerprint: 'frozen',
+    });
   }
 
   const cancellations = [];
@@ -290,13 +318,17 @@ async function testClearAndCancelControls() {
 async function testAgentWidgetCancellation() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
   const refresh = frost.match(/^    async function refreshAgentTasks\(\) \{[^]*?^    \}/m)[0];
-  const helpers = ['taskAttentionGroup', 'taskStatusTone', 'limitAgentTaskGroups']
+  const helpers = ['taskAttentionGroup', 'taskStatusTone', 'limitAgentTaskGroups', 'terminalTaskSignature']
     .map(name => frost.match(new RegExp(`^    function ${name}\\([^]*?^    \\}`, 'm'))[0]).join('\n');
   const taskIds = [];
   function node() { return { append() {}, appendChild() {}, replaceChildren() {},
     setAttribute() {}, dataset: {} }; }
   const context = {
     AGENT_TASK_ENTRY_LIMIT: 12, agentTasksList: node(), agentTasksSummary: node(),
+    agentTasksGeneration: 0, agentTasksSnapshot: [], agentTasksAccountScope: 'alice',
+    layoutStore: { accountScope: 'alice' }, clearAgentTasksButton: null,
+    hiddenAgentTaskSignatures: () => new Set(),
+    agentTaskFlow: { update() {}, unavailable() {} },
     document: { createElement: node }, statusDot: node,
     fetch: async () => ({ ok: true, json: async () => ({ tasks:
       ['queued', 'running', 'waiting_for_approval', 'cancellation_requested', 'completed', 'failed', 'cancelled']
@@ -320,6 +352,7 @@ function testLateRouting(app) {
       const dispatches = [];
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
+        window: { FrostPersona: { simpleCommandKind: () => null } },
         inputEl: { value: 'Look up information', style: {} }, sendBtn: {},
         currentProvider: 'copilot', interactionMode: mode, chatHistory: [],
         appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
@@ -355,6 +388,7 @@ function testLateVoiceResponses() {
   let generation = 0;
   const context = {
     voiceHistoryClearGeneration: 0, panel: {}, VOICE_CONFIG: {},
+    _currentExecutionMetadata: null,
     parseWidgetCommand: () => true,
     appendMessageToChat: () => effects.push('message'),
     appendDeltaToChat: () => effects.push('delta'),
@@ -386,7 +420,7 @@ function testLateVoiceResponses() {
 }
 
 async function testLateDirectResponses(app) {
-  const source = app.match(/^      function doChatInner\(\) \{[^]*?^      \}/m)[0];
+  const source = app.match(/^      function doChatInner\(turn, controller\) \{[^]*?^      \}/m)[0];
   for (const phase of ['before-response', 'during-stream', 'new-turn']) {
     const effects = [];
     let releaseResponse;
@@ -427,7 +461,7 @@ async function testLateDirectResponses(app) {
       },
     };
     vm.runInNewContext(`${source}\nthis.run = doChatInner;`, context);
-    context.run();
+    context.run({ interrupted: false }, { signal: undefined });
     if (phase === 'before-response') context.historyClearGeneration += 1;
     releaseResponse({ ok: true, headers: { get: () => null },
       body: { getReader: () => reader, cancel() { throw new Error('Must not cancel external execution'); } } });
