@@ -124,12 +124,12 @@ export function messageText(content) {
     .trim();
 }
 
-export function latestMessage(messages, role) {
+export function latestMessage(messages, role, maxText = MAX_TEXT) {
   const list = Array.isArray(messages) ? messages : [];
   for (let index = list.length - 1; index >= 0; index -= 1) {
     if (list[index]?.role !== role) continue;
     const text = messageText(list[index].content);
-    if (text) return text.slice(0, MAX_TEXT);
+    if (text) return text.slice(0, maxText);
   }
   return "";
 }
@@ -152,31 +152,42 @@ function resultContent(text) {
 
 export function boardPayload({ agentId, event, context }) {
   const succeeded = event?.success === true;
-  const userText = String(event?.prompt || latestMessage(event?.messages, "user")).trim();
-  const latest = latestMessage(event?.messages, "assistant");
-  const result = resultContent(latest);
-  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : result.text;
+  const userText = String(event?.prompt || latestMessage(event?.messages, "user", Infinity)).trim();
+  const latest = latestMessage(event?.messages, "assistant", Infinity);
+  const parsedResult = resultContent(latest);
+  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : parsedResult.text;
   if (succeeded && !assistantText) return null;
   const occurredAt = new Date().toISOString();
   const status = succeeded ? "completed" : "failed";
   const summary = succeeded
     ? (assistantText || "OpenClaw completed the run.")
     : "OpenClaw reported that the run failed.";
-  const body = [
+  const header = [
     "# Latest OpenClaw activity",
     "",
     `**Status:** ${status}`,
     `**Updated:** ${occurredAt}`,
     context?.sessionKey ? `**Session:** \`${String(context.sessionKey).slice(0, 200)}\`` : "",
     event?.runId ? `**Run:** \`${String(event.runId).slice(0, 200)}\`` : "",
-    "",
-    userText ? "## Request" : "",
-    userText,
-    "",
-    assistantText ? "## Result" : "",
-    assistantText,
   ].filter(Boolean).join("\n");
-  const structured = event?.board && typeof event.board === "object" ? event.board : result.board || {};
+  const requestHeading = userText ? "\n## Request\n" : "";
+  const resultHeading = assistantText ? "\n## Result\n" : "";
+  const requestNote = "\n[Request truncated to reserve the result within the 20000-code-unit board limit.]";
+  const resultNote = "\n[Result truncated to the board body limit; read the runtime transcript for the complete output.]";
+  const resultBudget = MAX_TEXT - header.length - resultHeading.length
+    - (userText ? requestHeading.length + requestNote.length : 0);
+  const resultTruncated = assistantText.length > resultBudget;
+  const result = resultTruncated
+    ? assistantText.slice(0, resultBudget - resultNote.length) + resultNote
+    : assistantText;
+  const requestBudget = MAX_TEXT - header.length - resultHeading.length
+    - result.length - requestHeading.length;
+  const requestTruncated = userText.length > requestBudget;
+  const requestText = requestTruncated
+    ? userText.slice(0, requestBudget - requestNote.length) + requestNote
+    : userText;
+  const body = header + requestHeading + requestText + resultHeading + result;
+  const structured = event?.board && typeof event.board === "object" ? event.board : parsedResult.board || {};
   const executive = executiveMetadata(
     structured.executive || event?.executive,
     occurredAt,
@@ -203,7 +214,7 @@ export function boardPayload({ agentId, event, context }) {
     agent_key: agentId,
     title: `${agentId.toUpperCase()} findings`,
     summary: (succeeded ? headline : summary).slice(0, 500),
-    body_md: body.slice(0, MAX_TEXT),
+    body_md: body,
     visibility: "private",
     source_path: `openclaw:${agentId}`,
     category: "Activity",
@@ -222,6 +233,9 @@ export function boardPayload({ agentId, event, context }) {
       agentId,
       runId: event?.runId ? String(event.runId).slice(0, 200) : null,
       sessionKey: context?.sessionKey ? String(context.sessionKey).slice(0, 200) : null,
+      ...(requestTruncated || resultTruncated ? {
+        content_truncation: { request: requestTruncated, result: resultTruncated },
+      } : {}),
       executive,
       ...(actions.length ? { action_items: actions } : {}),
     },

@@ -116,6 +116,16 @@ approval text and scroll position survive refresh, and logout clears the timer.
 Completed agent results appear separately from open actions. Role/configuration
 explanations do not become tasks, and missing measurements never imply healthy.
 
+Activity bodies retain the existing 20,000 UTF-16-code-unit ceiling. The
+producer reserves the bounded result before budgeting the request; a long
+request must not consume the result's closing JSON or approval fields.
+Truncated content is labelled in the body and
+`metadata.content_truncation.{request,result}`. An oversized result is explicitly
+partial and cannot serve as complete preview acceptance. The activity board
+does not inherit the separate claimed-action source/checksum contract.
+Private bridge acceptance requires full parsed result comparison and actual
+runtime/session attribution, not a successful hook or summary substring.
+
 ## LinkedIn ownership and cutover
 
 ENVOY owns LinkedIn copy and public communication; ATLAS owns strategic thinking,

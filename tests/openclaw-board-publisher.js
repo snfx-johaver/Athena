@@ -140,6 +140,47 @@ async function main() {
   assert.match(board.body_md, /Plan my day/);
   assert.match(board.body_md, /Done\./);
 
+  const preview = JSON.stringify({
+    agent: 'envoy', status: 'preview', title: 'Public source preview', body: 'x'.repeat(950),
+    sources: ['https://example.org/report'], approval_required: true, scheduled_at: null, published: false,
+  });
+  assert.ok(preview.length <= 1200);
+  const resultText = `\`\`\`json\n${preview}\n\`\`\``;
+  const longRequest = 'r'.repeat(19000);
+  const preserved = boardPayload({
+    agentId: 'envoy',
+    event: {
+      success: true, runId: 'hook-run-fixture', prompt: longRequest,
+      messages: [{ role: 'assistant', content: resultText }],
+    },
+    context: { sessionKey: 'agent:envoy:cron:job-fixture:run:session-fixture' },
+  });
+  assert.ok(preserved.body_md.length <= 20000, 'The existing body ceiling must not increase');
+  assert.strictEqual(preserved.body_md.slice(preserved.body_md.lastIndexOf('\n## Result\n') + 11), resultText);
+  assert.deepStrictEqual(preserved.metadata.content_truncation, { request: true, result: false });
+  assert.match(preserved.body_md, /Request truncated to reserve the result/);
+  const oldBody = `# Latest OpenClaw activity\n${longRequest}\n## Result\n${resultText}`.slice(0, 20000);
+  assert.notStrictEqual(oldBody.slice(oldBody.lastIndexOf('\n## Result\n') + 11), resultText,
+    'Planted original prefix-slice control must lose the final result');
+  const oversized = boardPayload({
+    agentId: 'envoy',
+    event: {
+      success: true, prompt: 'p'.repeat(100000),
+      messages: [{ role: 'assistant', content: 'a'.repeat(100000) }],
+    },
+    context: {},
+  });
+  assert.ok(oversized.body_md.length <= 20000);
+  assert.deepStrictEqual(oversized.metadata.content_truncation, { request: true, result: true });
+  assert.match(oversized.body_md, /Result truncated to the board body limit/);
+  assert.match(oversized.body_md, /Request truncated to reserve the result/);
+  const requestOnly = boardPayload({
+    agentId: 'envoy', event: { success: false, prompt: 'p'.repeat(100000) }, context: {},
+  });
+  assert.ok(requestOnly.body_md.length <= 20000);
+  assert.deepStrictEqual(requestOnly.metadata.content_truncation, { request: true, result: false });
+  assert.strictEqual(board.metadata.content_truncation, undefined);
+
   const failed = boardPayload({
     agentId: 'sentinel',
     event: { success: false },
