@@ -398,7 +398,14 @@ export function createActionConsumer({
       if (typeof prepareLinkedinDraft?.verifyBeforeAck !== "function") {
         throw new Error("Fresh ENVOY guidance/admission acknowledgement guard is unavailable");
       }
-      await prepareLinkedinDraft.verifyBeforeAck({ action, result });
+      try {
+        await prepareLinkedinDraft.verifyBeforeAck({ action, result });
+      } catch (error) {
+        result = { ...result, status: "blocked", summary: error.message,
+          errors: ["envoy_pre_ack_authority_changed"] };
+        await persistSpool(spoolPath, { id: action.id, ...result });
+        spool.set(action.id, { id: action.id, ...result });
+      }
     }
     const arrayField = (value) => Array.isArray(value)
       ? value.slice(0, 100)
@@ -430,6 +437,19 @@ export function createActionConsumer({
         error: result.status === "failed" || result.status === "blocked" ? result.summary : "",
       },
     });
+    const terminal = response.body?.action;
+    if (action.capability === "linkedin.scheduler.draft" && terminal?.id === action.id
+        && ["cancelled", "blocked"].includes(terminal.status)) {
+      const final = {
+        id: action.id, status: "blocked", operation: "linkedin.draft",
+        summary: terminal.receipt?.summary || terminal.error || `SNFX ended this request as ${terminal.status}.`,
+        server_status: terminal.status,
+      };
+      await persistSpool(spoolPath, final);
+      spool.set(action.id, final);
+      logger.info?.(`snfx-board-publisher: ENVOY draft ${action.id} ended as ${terminal.status}; no reinference.`);
+      return;
+    }
     if (!response.response.ok) {
       throw new Error(`SNFX action acknowledgement returned HTTP ${response.response.status}`);
     }

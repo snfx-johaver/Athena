@@ -211,8 +211,10 @@ validate the manifest, install through supported
 `openclaw plugins install --force --no-enable <staged-directory>`, then apply
 only the above policy and exact draft capability admission through supported
 expected-hash configuration CAS. Recheck owner-idle before
-`openclaw plugins reload snfx-board-publisher --json`; this scoped native reload
-does not require a whole Gateway restart. Verify runtime generation, plugin
+`openclaw plugins reload snfx-board-publisher --json`; inspect its actual
+`restartRequired` and source-digest receipt rather than assuming edited code
+loaded. A restart-required or partial result stops for coordinated approval,
+not an unapproved whole Gateway restart. Verify runtime generation, plugin
 doctor/status, exact policy/file hashes and unchanged cron. On failure restore
 only the exact backups through supported install/CAS/reload, not a broad reset.
 Real UI/backend persistence verification follows the separately coordinated

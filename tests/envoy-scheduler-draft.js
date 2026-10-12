@@ -49,7 +49,7 @@ async function main() {
   const source = currentActionSource(action, { runtime: 'openclaw', workerId: action.claimed_by });
   assert.ok(source, 'actual source contract must admit the new direct action');
   const config = {
-    agents: { list: [{ id: 'envoy', model: 'ollama/qwen3.6:27b' }] },
+    agents: { entries: { envoy: { model: 'ollama/qwen3.6:27b' } } },
     plugins: { entries: { 'snfx-board-publisher': { llm: {
       allowAgentIdOverride: true, allowedCompletionModels: ['ollama/qwen3.6:27b'],
     } } } },
@@ -96,9 +96,18 @@ async function main() {
   const execute = createEnvoyDraftAdapter({ runtime, read });
   const input = { action, source, assertCurrent: async () => { currentCalls++; } };
   const result = await execute(input);
+  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: 'ollama/qwen3.6:27b' }] } };
+  assert.equal((await createEnvoyDraftAdapter({
+    runtime: { ...runtime, config: { current: () => legacyConfig } }, read,
+  })(input)).status, 'completed');
+  await assert.rejects(createEnvoyDraftAdapter({
+    runtime: { ...runtime, config: { current: () => ({
+      ...config, agents: { ...config.agents, list: legacyConfig.agents.list },
+    }) } }, read,
+  })(input), /Ambiguous/);
   await execute.verifyBeforeAck({ result });
   assert.equal(result.status, 'completed');
-  assert.ok(reads >= 4 && searches === 1 && models === 1 && currentCalls >= 4);
+  assert.ok(reads >= 8 && searches === 2 && models === 2 && currentCalls >= 8);
   for (const patch of [
     { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
     { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'ollama' } } },
@@ -125,7 +134,7 @@ async function main() {
   }) } };
   await assert.rejects(createEnvoyDraftAdapter({ runtime: badSearch, read })(input), /public source/);
   const changedConfig = structuredClone(config);
-  changedConfig.agents.list[0].model = 'ollama/different';
+  changedConfig.agents.entries.envoy.model = 'ollama/different';
   await assert.rejects(createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => changedConfig } }, read,
   })(input), /admission/);
@@ -133,7 +142,7 @@ async function main() {
   await assert.rejects(createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => midConfig },
       llm: { complete: async () => {
-        midConfig.agents.list[0].model = 'ollama/different';
+        midConfig.agents.entries.envoy.model = 'ollama/different';
         return completion;
       } } }, read,
   })(input), /admission/);
@@ -336,6 +345,7 @@ async function main() {
     let adapterCalls = 0;
     let ackLost = false;
     let acknowledgedId;
+    let cancelBeforeAck = false;
     const errors = [];
     const contextualRuntime = { ...runtime, llm: { async complete(message) {
       adapterCalls++;
@@ -360,6 +370,7 @@ async function main() {
           'openclaw', payload.worker_id), { runtime: 'openclaw', workerId: payload.worker_id });
         if (!response) return Response.json({ error: 'stale source' }, { status: 409 });
       } else if (operation === 'ack') {
+        if (cancelBeforeAck) await store.cancel(parts.at(-2), 'fixture-owner');
         const savedRow = await store.acknowledge({ id: parts.at(-2), runtime: 'openclaw',
           workerId: payload.worker_id, status: payload.status, receipt: payload.receipt,
           schedulerDraft: { content: payload.receipt.final_preview, title: payload.receipt.title } });
@@ -395,6 +406,24 @@ async function main() {
       assert.equal(adapterCalls, 1, 'restart must replay the fsynced receipt, not rerun inference');
       assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 2);
       assert.equal(errors.length, 1);
+      await queued('consumer-cancel');
+      cancelBeforeAck = true;
+      await consumer.start();
+      consumer.stop();
+      assert.equal((await store.getForOwner(acknowledgedId, 'fixture-owner')).status, 'cancelled');
+      assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 2);
+      assert.equal(errors.length, 1, 'owner cancellation must not produce a misleading failed-persistence log');
+      assert.match(fs.readFileSync(options.spoolPath, 'utf8'), /"server_status":"cancelled"/);
+      cancelBeforeAck = false;
+      await queued('consumer-pre-ack-guard');
+      const verified = realAdapter.verifyBeforeAck;
+      realAdapter.verifyBeforeAck = async () => { throw new Error('planted pre-ACK guidance change'); };
+      await consumer.start();
+      consumer.stop();
+      realAdapter.verifyBeforeAck = verified;
+      assert.equal((await store.getForOwner(acknowledgedId, 'fixture-owner')).status, 'blocked');
+      assert.equal(errors.length, 1);
+      assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 2);
       fs.appendFileSync(options.spoolPath, '{planted corrupt record}\n');
       await assert.rejects(createActionConsumer(options).start(), /JSON/);
       console.log('ENVOY actual consumer/adapter/store: wire schema, lost ACK, restart replay and corrupt-spool fail-closed controls passed.');

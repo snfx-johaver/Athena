@@ -10,8 +10,11 @@ const VOICE_PATH = "/home/node/.openclaw/frostvault/40-Resources/frost-governanc
 const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
 
 function admission(config) {
-  const agents = config?.agents?.list;
-  const agent = Array.isArray(agents) && agents.find(value => value.id === "envoy");
+  const agents = config?.agents;
+  const named = agents?.entries?.envoy;
+  const legacy = Array.isArray(agents?.list) && agents.list.find(value => value.id === "envoy");
+  if (named && legacy) throw new Error("Ambiguous ENVOY agent configuration");
+  const agent = named || legacy;
   const model = typeof agent?.model === "string" ? agent.model : agent?.model?.primary;
   const policy = config?.plugins?.entries?.["snfx-board-publisher"]?.llm;
   if (model !== `ollama/${MODEL}` || policy?.allowAgentIdOverride !== true
