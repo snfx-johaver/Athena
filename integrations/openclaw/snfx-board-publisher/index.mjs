@@ -9,6 +9,7 @@ import {
 } from "./payload.mjs";
 import { createActionConsumer } from "./action-consumer.mjs";
 import { createEnvoyDraftAdapter } from "./envoy-draft.mjs";
+import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-draft-rpc.mjs";
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 
 const require = createRequire(import.meta.url);
@@ -66,6 +67,13 @@ export default definePluginEntry({
       || endpoint.replace(/\/boards\/?$/, "/actions"),
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
+    const isolatedDraft = createEnvoyDraftAdapter({ runtime: api.runtime });
+    const draftRpc = createDraftRpc({
+      runtime: api.runtime, prepare: isolatedDraft, endpoint: actionEndpoint,
+      token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId,
+    });
+    api.registerGatewayMethod(DRAFT_METHOD, draftRpc.handler, { scope: "operator.write" });
+    api.registerService({ id: "snfx-envoy-draft-transport", start() {}, stop: () => draftRpc.stop() });
     const knowledgeEndpoint = String(
       config.knowledgeEndpoint
       || process.env.SNFX_KNOWLEDGE_URL
@@ -106,7 +114,10 @@ export default definePluginEntry({
       execute: async ({ agentId, message, timeoutMs: actionTimeoutMs }) =>
         api.runtime.subagent.complete({ agentId, message, timeoutMs: actionTimeoutMs }),
       inspectChannels: async (channels) => safeMessagingStatus(channels),
-      prepareLinkedinDraft: createEnvoyDraftAdapter({ runtime: api.runtime }),
+      prepareLinkedinDraft: createDraftBridgeAdapter({
+        endpoint: actionEndpoint, token: actionToken,
+        verifyBeforeAck: isolatedDraft.verifyBeforeAck,
+      }),
       logger: api.logger,
     }));
 

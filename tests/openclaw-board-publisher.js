@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 16);
+    assert.strictEqual(staged.files.length, 17);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -394,6 +394,9 @@ async function main() {
     .replace('"./envoy-draft.mjs"', JSON.stringify(pathToFileURL(path.join(
       __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs'
     )).href))
+    .replace('"./envoy-draft-rpc.mjs"', JSON.stringify(pathToFileURL(path.join(
+      __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft-rpc.mjs'
+    )).href))
     .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))));
   let handler;
   const services = [];
@@ -407,6 +410,11 @@ async function main() {
     },
     on: (event, callback) => { assert.strictEqual(event, 'agent_end'); handler = callback; },
     registerService: (value) => { services.push(value); },
+    registerGatewayMethod: (name, callback, options) => {
+      assert.strictEqual(name, 'snfx.envoyDraft.prepare');
+      assert.strictEqual(typeof callback, 'function');
+      assert.strictEqual(options.scope, 'operator.write');
+    },
     registerTool: (value) => { tools.push(value); },
     runtime: { subagent: { complete: async () => ({ text: '{}' }) } },
     logger: { info: (text) => logs.push(text), error: (text) => logs.push(text) },

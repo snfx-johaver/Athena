@@ -77,6 +77,8 @@ async function main() {
     'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs')).href);
   const { createActionConsumer } = await import(pathToFileURL(path.join(root,
     'integrations', 'openclaw', 'snfx-board-publisher', 'action-consumer.mjs')).href);
+  const { createDraftRpc, createDraftBridgeAdapter } = await import(pathToFileURL(path.join(root,
+    'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft-rpc.mjs')).href);
   const prepared = buildAction({ board, owner: 'fixture-owner', brief, markers: ['draft-marker-123'] });
   assert.ifError(prepared.error);
   const action = claimed(prepared.action);
@@ -95,6 +97,7 @@ async function main() {
     agentId: 'envoy', provider: 'ollama', model: 'qwen3.6:27b',
     execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'openclaw' } },
   };
+  await require('./helpers/envoy-draft-bridge')({ source, row: action, config, completion, createEnvoyDraftAdapter });
   let reads = 0;
   let searches = 0;
   let models = 0;
@@ -212,6 +215,43 @@ async function main() {
   const publicBoard = { ...board, slug: 'openclaw-envoy-activity', source_path: 'openclaw:envoy',
     metadata: { producer: 'openclaw', action_runtime: 'openclaw',
       trust_domain: 'private', action_items: [item] } };
+  const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const gateEnv = {};
+  let queuedByRoute = 0;
+  const routeContext = {
+    require: name => name === './lib/envoyDraftContract' ? {
+      ...require('../lib/envoyDraftContract'), draftTransportReady: () =>
+        require('../lib/envoyDraftContract').draftTransportReady(gateEnv),
+    } : require(name),
+    frostActions, frostSlug: value => value, frostActionOwner: () => 'fixture-owner',
+    process: { env: gateEnv },
+    dal: { frost: { getBoard: async () => publicBoard }, frostActions: {
+      create: async value => { queuedByRoute++; return {
+        ...claimed(value), board_slug: value.boardSlug, status: 'queued', inserted: true,
+      }; },
+    }, audit: { log() {} } },
+    logger: { error() {}, security() {} },
+  };
+  vm.createContext(routeContext);
+  vm.runInContext(serverSource.match(/function withCatalogActionItems\(board\) \{[^]*?\n\}/)[0]
+    + '\nvar createBoardAction = ' + serverSource.match(
+      /app.post\('\/api\/frost\/actions', requireAuth, verifyCsrf, (async \(req, res\) => \{[^]*?\n\})\);/
+    )[1], routeContext);
+  for (const flag of [undefined, 'false', 'TRUE', '1', true, 'malformed', 'true']) {
+    gateEnv.FROST_ENVOY_DRAFT_TRANSPORT_READY = flag;
+    const projected = routeContext.withCatalogActionItems(publicBoard);
+    assert.equal(projected.draft_transport_ready, flag === 'true');
+    assert.deepEqual(projected.metadata, publicBoard.metadata, 'readiness projection must not change canonical source');
+    assert.equal(projected.checksum, publicBoard.checksum);
+    const res = { status(value) { this.code = value; return this; }, json(value) { this.body = value; } };
+    await routeContext.createBoardAction({ body: {
+      board_slug: publicBoard.slug, item_id: item.id, board_checksum: publicBoard.checksum,
+      action_type: 'send', idempotency_key: 'ready-route-test', draft_transport_ready: true,
+    }, session: { username: 'fixture-owner' } }, res);
+    assert.equal(res.code, flag === 'true' ? 201 : 503);
+    assert.equal(queuedByRoute, flag === 'true' ? 1 : 0,
+      'forged browser readiness cannot bypass the server-owned flag');
+  }
   const queue = key => frostActions.prepareActionRequest({
     board: publicBoard, item, owner: 'fixture-owner', actionType: 'send', idempotencyKey: key,
   });
@@ -252,12 +292,21 @@ async function main() {
   vm.createContext(context);
   vm.runInContext(renderer('frostBoardActionScope') + '\n' + renderer('frostActionStatusHtml')
     + '\n' + renderer('frostBoardActionControls'), context);
+  publicBoard.draft_transport_ready = true;
   const freshHtml = context.frostBoardActionControls(publicBoard);
   assert.match(freshHtml, /Create private scheduler draft/);
   assert.doesNotMatch(freshHtml, /Execute now/);
+  for (const flag of [undefined, false, 'true', true]) {
+    publicBoard.draft_transport_ready = flag;
+    const html = context.frostBoardActionControls(publicBoard);
+    assert.equal(/data-fcc-action="send" disabled/.test(html), flag !== true);
+    assert.equal(/ENVOY draft transport is unavailable/.test(html), flag !== true);
+  }
+  publicBoard.draft_transport_ready = false;
   uiAction = { ...publicRow, status: 'running' };
   const pendingHtml = context.frostBoardActionControls(publicBoard);
   assert.match(pendingHtml, /data-fcc-action="cancel"/);
+  assert.doesNotMatch(pendingHtml, /data-fcc-action="cancel" disabled/);
   assert.doesNotMatch(pendingHtml, /data-fcc-action="send"/);
   uiAction = { ...publicRow, status: 'completed', receipt: {
     final_preview: '<planted unsafe markup>', scheduler_post_id: 'saved-post',
@@ -381,7 +430,9 @@ async function main() {
     let acknowledgedId;
     let cancelBeforeAck = false;
     const errors = [];
-    const contextualRuntime = { ...runtime, llm: { async complete(message) {
+    const bridgeConfig = structuredClone(config);
+    bridgeConfig.plugins.entries['snfx-board-publisher'].config = { trustedSNFXDeviceId: 'd'.repeat(64) };
+    const contextualRuntime = { ...runtime, config: { current: () => bridgeConfig }, llm: { async complete(message) {
       adapterCalls++;
       const requested = JSON.parse(message.messages[0].content).result_schema;
       return { ...completion, text: JSON.stringify({
@@ -390,6 +441,17 @@ async function main() {
       }) };
     } } };
     const realAdapter = createEnvoyDraftAdapter({ runtime: contextualRuntime, read });
+    const rpc = createDraftRpc({
+      runtime: contextualRuntime, prepare: realAdapter,
+      endpoint: 'https://snfx.invalid/api/frost/actions', token: 'x'.repeat(32),
+      trustedDeviceId: 'd'.repeat(64), spoolPath: path.join(spoolDir, 'rpc-receipts.jsonl'),
+      fetchImpl: (...args) => global.fetch(...args),
+    });
+    const authenticatedAdapter = createDraftBridgeAdapter({
+      endpoint: 'https://snfx.invalid/api/frost/actions', token: 'x'.repeat(32),
+      verifyBeforeAck: realAdapter.verifyBeforeAck,
+      fetchImpl: (...args) => global.fetch(...args),
+    });
     global.fetch = async (url, request) => {
       const payload = JSON.parse(request.body);
       const parts = String(url).split('/');
@@ -403,6 +465,17 @@ async function main() {
         response = currentActionSource(await store.getClaimedSource(parts.at(-2),
           'openclaw', payload.worker_id), { runtime: 'openclaw', workerId: payload.worker_id });
         if (!response) return Response.json({ error: 'stale source' }, { status: 409 });
+        return Response.json(response, { headers: { 'x-snfx-envoy-draft-transport-ready': 'true' } });
+      } else if (operation === 'prepare') {
+        let reply;
+        await rpc.handler({
+          params: { action_id: parts.at(-2), worker_id: payload.worker_id },
+          client: { connect: { role: 'operator', device: { id: 'd'.repeat(64) } } },
+          signal: request.signal, hasCurrentClientAuthority: () => !request.signal.aborted,
+          respond: (ok, result, error) => { reply = { ok, result, error }; },
+        });
+        if (!reply.ok) return Response.json({ error: reply.error.message }, { status: 503 });
+        response = { result: reply.result };
       } else if (operation === 'ack') {
         if (cancelBeforeAck) await store.cancel(parts.at(-2), 'fixture-owner');
         const savedRow = await store.acknowledge({ id: parts.at(-2), runtime: 'openclaw',
@@ -420,7 +493,7 @@ async function main() {
     const options = {
       endpoint: 'https://snfx.invalid/api/frost/actions', token: 'x'.repeat(32),
       workerId: action.claimed_by, agentIds: ['envoy'], capabilities: ['linkedin.scheduler.draft'],
-      spoolPath: path.join(spoolDir, 'receipts.jsonl'), prepareLinkedinDraft: realAdapter,
+      spoolPath: path.join(spoolDir, 'receipts.jsonl'), prepareLinkedinDraft: authenticatedAdapter,
       execute: async () => { throw new Error('generic subagent drafting is prohibited'); },
       logger: { error: message => errors.push(message) },
     };
@@ -450,11 +523,11 @@ async function main() {
       assert.match(fs.readFileSync(options.spoolPath, 'utf8'), /"server_status":"cancelled"/);
       cancelBeforeAck = false;
       await queued('consumer-pre-ack-guard');
-      const verified = realAdapter.verifyBeforeAck;
-      realAdapter.verifyBeforeAck = async () => { throw new Error('planted pre-ACK guidance change'); };
+      const verified = authenticatedAdapter.verifyBeforeAck;
+      authenticatedAdapter.verifyBeforeAck = async () => { throw new Error('planted pre-ACK guidance change'); };
       await consumer.start();
       consumer.stop();
-      realAdapter.verifyBeforeAck = verified;
+      authenticatedAdapter.verifyBeforeAck = verified;
       assert.equal((await store.getForOwner(acknowledgedId, 'fixture-owner')).status, 'blocked');
       assert.equal(errors.length, 1);
       assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 2);
@@ -463,6 +536,7 @@ async function main() {
       console.log('ENVOY actual consumer/adapter/store: wire schema, lost ACK, restart replay and corrupt-spool fail-closed controls passed.');
     } finally {
       consumer?.stop();
+      await rpc.stop();
       global.fetch = originalFetch;
       fs.rmSync(spoolDir, { recursive: true, force: true });
     }

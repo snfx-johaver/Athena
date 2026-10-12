@@ -197,11 +197,59 @@ state requires independent live evidence; repository changes do not disable a
 canonical scheduler. No vault/source migration, dated scheduling, public send,
 publish or global permission change is authorized.
 
+### Authenticated saved-draft transport
+
+Background service timers must not call `runtime.llm.complete`: a scoped plugin
+reload can leave their inherited Gateway caller disconnected. The consumer
+claims normally, then posts only the action ID and worker identity to SNFX's
+runtime-bearer-protected `/api/frost/actions/:id/prepare`. SNFX reconstructs the
+current private ENVOY source before opening its existing paired Gateway client.
+No browser receives device credentials or a direct completion endpoint.
+
+The registered `snfx.envoyDraft.prepare` RPC requires `operator.write`, the exact
+configured `trustedSNFXDeviceId` from authenticated `client.connect.device.id`,
+and a closed `{action_id, worker_id}` input. It retrieves the frozen source and
+lease from SNFX itself. The existing adapter executes inside that fresh RPC
+invocation; caller authority, connection cancellation, current source, expiry,
+configured identity and plugin shutdown remain enforced. No caller can select
+a prompt, agent, model, auth profile or tools.
+
+The RPC fsyncs an admitted-attempt record before inference and a result before
+replying. Lost replies, restart, simultaneous requests and interrupted attempts
+cannot cause reinference; conflicting source/worker bindings fail closed.
+Replayed completion rechecks guidance/admission before the consumer's existing
+source-bound ACK and transactional scheduler readback. A rejected bridge or
+native authority produces a blocked action, never a saved-draft success.
+Historical blocked actions and the separate preview cron are not replayed.
+
+The package adds one operator-write RPC and one shutdown service, not a core
+Gateway dispatcher grant. The installed SDK manifest has no `gatewayMethods`
+contract key; do not invent one or add `gatewayMethodDispatch`. Review the
+runtime registration delta separately from the manifest's unchanged two
+knowledge-tool declarations. Configure only the nonsecret existing SNFX paired
+device ID; preserve current Gateway scopes and credentials. Installation,
+configuration CAS, scoped reload, effective method/device admission and actual
+UI-to-row proof remain separate controlled gates.
+
+SNFX's `FROST_ENVOY_DRAFT_TRANSPORT_READY` is default-off and accepts only literal
+`true`. Missing, false or malformed values reject new board and direct-request
+admission before queueing and disable both Frost create affordances with a
+reason. The machine prepare route also refuses dispatch; the authenticated
+source response exposes readiness separately in a header, which the RPC
+rechecks throughout execution. Canonical source bytes/checksums, historical
+source/receipt reads, pending status and cancellation remain unchanged.
+Enable only after actual native method/scope/trusted-device/plugin readback,
+not manifest tool presence. Readiness is not an LLM or tool grant and does not
+mask execution errors when enabled.
+
 ### Controlled native installation (not deployed by repository tests)
 
-The installed plugin has one existing `runtime.subagent.complete` callsite
+The pre-bridge native surface had one `runtime.subagent.complete` callsite
 behind strict non-LinkedIn action contracts, two read-only knowledge tools,
 background services and an `agent_end` publisher; no completion RPC/tool.
+The 17-file candidate adds only the bounded authenticated preparation RPC
+and its shutdown service described above; it is not an arbitrary completion
+endpoint or a new tool declaration.
 The new `runtime.llm.complete` caller is isolated in the ENVOY adapter and
 accepts neither arbitrary agent IDs nor model/auth overrides. Required
 plugin-wide policy is exactly

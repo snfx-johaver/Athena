@@ -2,6 +2,7 @@ import { open, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import os from "node:os";
+import { dirname } from "node:path";
 
 const require = createRequire(import.meta.url);
 const contractCatalog = require("./agent-execution-contracts.json");
@@ -339,7 +340,7 @@ async function executeWithRetry(execute, input) {
   throw lastError || new Error("Agent execution failed");
 }
 
-async function loadSpool(path) {
+export async function loadSpool(path) {
   const records = new Map();
   try {
     const source = await readFile(path, "utf8");
@@ -357,13 +358,21 @@ async function loadSpool(path) {
   return records;
 }
 
-async function persistSpool(path, record) {
+export async function persistSpool(path, record) {
   const file = await open(path, "a", 0o600);
   try {
     await file.writeFile(`${JSON.stringify(record)}\n`, "utf8");
     await file.sync();
   } finally {
     await file.close();
+  }
+  if (process.platform !== "win32") {
+    const directory = await open(dirname(path), "r");
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
   }
 }
 
@@ -537,6 +546,7 @@ export function createActionConsumer({
             const source = await sourceRead();
             result = await prepareLinkedinDraft({
               action, source, signal: controller.signal, assertCurrent: sourceRead,
+              workerId: normalizedWorker,
             });
             await sourceRead();
           } catch (error) {

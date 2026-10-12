@@ -475,6 +475,11 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         button.className = 'frost-cc-widget-link';
         button.textContent = item.action_label || item.label;
         button.title = `${item.label}. Opens the frozen action on ${board.title || 'the agent board'}.`;
+        if (item.capability === 'linkedin.scheduler.draft' && board.draft_transport_ready !== true) {
+          button.disabled = true;
+          button.title = board.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.';
+          button.textContent += ' (unavailable)';
+        }
         button.addEventListener('click', async () => {
           const result = await openAgentDestination('command', key, { leave, boardSlug: board.slug });
           status.textContent = result.ok ? '' : result.error;

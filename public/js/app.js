@@ -1469,11 +1469,14 @@
         const preview = String(item.suggested_action || item.label);
         const draftKey = source.slug + ':' + item.id;
         const draft = frostState.actionDrafts && frostState.actionDrafts[draftKey];
-        const unavailable = hub ? frostHubActionUnavailable(source, item) : '';
         const isDraft = item.capability === 'linkedin.scheduler.draft';
+        const unavailable = hub ? frostHubActionUnavailable(source, item)
+          : isDraft && source.draft_transport_ready !== true
+            ? source.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.'
+            : '';
         const pending = (hub || isDraft) && current && ['queued', 'running'].includes(current.status);
         const feedbackUnavailable = hub && (!frostState.data || frostState.data.hubActionsConfigured !== true);
-        const disabled = pending || feedbackUnavailable ? ' disabled' : '';
+        const disabled = pending || feedbackUnavailable || isDraft && unavailable ? ' disabled' : '';
         const scope = frostBoardActionScope(item);
         const isMessage = item.capability === 'message.send'
           && ['signal', 'whatsapp'].includes(scope.channel);

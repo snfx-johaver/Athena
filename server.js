@@ -1229,7 +1229,7 @@ function frostInteractiveAuth(req, res, next) {
     || req.path === '/knowledge/get'
     || req.path === '/actions/claim'
     || /^\/actions\/[^/]+\/ack$/.test(req.path)
-    || /^\/actions\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/source$/i.test(req.path)
+    || /^\/actions\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/(?:source|prepare)$/i.test(req.path)
   );
   if (machineRoute) return next();
   return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
@@ -1571,6 +1571,11 @@ function normaliseFrostBoard(raw, knownTabKeys) {
 
 function withCatalogActionItems(board) {
   if (!board || typeof board !== 'object') return board;
+  if ((board.agent_key || board.agentKey) === 'envoy') {
+    const { draftTransportReady, DRAFT_TRANSPORT_UNAVAILABLE } = require('./lib/envoyDraftContract');
+    board = { ...board, draft_transport_ready: draftTransportReady(),
+      draft_transport_unavailable_reason: draftTransportReady() ? '' : DRAFT_TRANSPORT_UNAVAILABLE };
+  }
   if (board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub'
       && board.visibility === 'private') {
     board = { ...board, hub_progress_overview: frostHubTeam.projectHubProgressOverview(
@@ -1939,14 +1944,6 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     if (!board || board.visibility !== 'private') {
       return res.status(404).json({ error: 'Private board not found' });
     }
-    const requestedChecksum = String(req.body && req.body.board_checksum || '').trim();
-    if (!/^[a-f0-9]{64}$/.test(String(board.checksum || ''))) {
-      return res.status(409).json({ error: 'Board source checksum is unavailable; its producer must republish before actions can be reviewed' });
-    }
-    if (!/^[a-f0-9]{64}$/.test(requestedChecksum)
-        || requestedChecksum !== String(board.checksum || '')) {
-      return res.status(409).json({ error: 'Board changed after review; reopen the action preview' });
-    }
     const normalized = frostActions.normaliseActionItems(
       board.metadata && board.metadata.action_items
     );
@@ -1958,6 +1955,18 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     }
     const item = normalized.items.find(candidate => candidate.id === itemId);
     if (!item) return res.status(409).json({ error: 'Board item is stale or no longer exists' });
+    if (item.capability === 'linkedin.scheduler.draft') {
+      const { draftTransportReady, DRAFT_TRANSPORT_UNAVAILABLE } = require('./lib/envoyDraftContract');
+      if (!draftTransportReady()) return res.status(503).json({ error: DRAFT_TRANSPORT_UNAVAILABLE });
+    }
+    const requestedChecksum = String(req.body && req.body.board_checksum || '').trim();
+    if (!/^[a-f0-9]{64}$/.test(String(board.checksum || ''))) {
+      return res.status(409).json({ error: 'Board source checksum is unavailable; its producer must republish before actions can be reviewed' });
+    }
+    if (!/^[a-f0-9]{64}$/.test(requestedChecksum)
+        || requestedChecksum !== String(board.checksum || '')) {
+      return res.status(409).json({ error: 'Board changed after review; reopen the action preview' });
+    }
     if (item.target && item.target.type === 'hub-preparation' && req.body.action_type === 'send') {
       const teamBoard = board.slug === 'hub-one-on-one-prep'
         ? board : await dal.frost.getBoard('hub-one-on-one-prep');
@@ -2046,6 +2055,13 @@ app.post('/api/frost/actions/:id/source',
     store: dal.frostActions,
     workerIdFor: frostActionWorker,
     logger,
+  }));
+
+app.post('/api/frost/actions/:id/prepare',
+  frostIngestLimiter,
+  requireFrostActionRuntime,
+  require('./lib/openclawDraftBridge').createDraftBridgeHandler({
+    store: dal.frostActions, workerIdFor: frostActionWorker, logger,
   }));
 
 app.post('/api/frost/actions/:id/cancel', requireAuth, verifyCsrf, async (req, res) => {
@@ -7735,11 +7751,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
       const sentinelLinkedin = await routeSentinelLinkedinDraftSafely(latestUserText, req);
       if (sentinelLinkedin) {
-        res.setHeader('X-SNFX-AI-Label', 'SENTINEL to ATLAS / LinkedIn draft');
+        res.setHeader('X-SNFX-AI-Label', 'SENTINEL to ENVOY / LinkedIn draft');
         setExecutionVisibilityHeaders(res, {
-          runtimeId: 'scout',
+          runtimeId: 'openclaw',
           executionClass: 'board-action',
-          dataBoundary: 'work',
+          dataBoundary: 'local',
           privacyLabel: 'Private',
           routingReason: 'sentinel-linkedin-draft',
         });

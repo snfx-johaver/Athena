@@ -822,6 +822,34 @@ const snapshot = {
     assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
     widgets.stop();
   });
+  await check('ENVOY draft widget is unavailable unless server readiness is explicitly true', async () => {
+    const registered = new Map();
+    const board = { slug: 'openclaw-envoy-activity', agent_key: 'envoy',
+      metadata: { action_items: [{ id: 'draft', label: 'Create private scheduler draft',
+        capability: 'linkedin.scheduler.draft' }] } };
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {},
+      async fetchImpl(url) { return { ok: true, json: async () => url.includes('boards')
+        ? { boards: [board] } : { agents: [] } }; },
+    });
+    const descendants = element => [element, ...element.children.flatMap(descendants)];
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'envoy'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      for (const flag of [undefined, false, 'true', true]) {
+        board.draft_transport_ready = flag;
+        await widgets.refresh();
+        const button = descendants(registered.get('agent-envoy')).find(element =>
+          element.tagName === 'button' && element.textContent?.includes('Create private scheduler draft'));
+        assert.ok(button);
+        assert.equal(button.disabled === true, flag !== true);
+        assert.equal(button.textContent.includes('(unavailable)'), flag !== true);
+        if (flag !== true) assert.match(button.title, /transport is unavailable/);
+      }
+    } finally { widgets.stop(); }
+  });
   await check('old hidden-card samples expire on refresh without falsely retaining live counts', async () => {
     let shown = true;
     const originalDate = context.Date;

@@ -9,8 +9,12 @@ const {
   classifySentinelLinkedinRequest,
   failedRouteResponse,
   responseMetadata,
-  routeSentinelLinkedinDraft,
+  routeSentinelLinkedinDraft: routeDraft,
 } = require('../lib/sentinelLinkedinDraft');
+
+const routeSentinelLinkedinDraft = input => routeDraft({
+  ...input, env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: 'true', ...input.env },
+});
 
 const root = path.join(__dirname, '..');
 const schemaSource = fs.readFileSync(path.join(root, 'migrate', 'schema.sql'), 'utf8');
@@ -246,6 +250,21 @@ async function main() {
       ),
       null,
     );
+  });
+
+  await check('default-off readiness refuses missing, false and malformed flags before reads or queueing', async () => {
+    for (const flag of [undefined, 'false', 'TRUE', '1', true, 'invalid']) {
+      const store = createStore();
+      const result = await routeDraft({
+        text: 'ENVOY, create a private LinkedIn draft.',
+        owner: 'fixture-owner',
+        getBoard: async () => { throw new Error('unready transport must not reach the board'); },
+        store, env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: flag },
+      });
+      assert.equal(result.status, 503);
+      assert.match(result.text, /unavailable.*No request was queued/);
+      assert.deepEqual(store.calls, []);
+    }
   });
 
   await check('builds one strict ENVOY-owned OpenClaw prepare action', () => {
