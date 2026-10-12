@@ -228,6 +228,24 @@ source-bound ACK and transactional scheduler readback. A rejected bridge or
 native authority produces a blocked action, never a saved-draft success.
 Historical blocked actions and the separate preview cron are not replayed.
 
+Preparation stays on the existing public HTTPS action endpoint. Only after
+runtime authentication, readiness and exact current-source validation, SNFX
+flushes an `application/json` response with `Cache-Control: no-store,
+no-transform` and `X-Accel-Buffering: no`. Initial and four-second newline
+heartbeats are JSON whitespace, not progress receipts or completion evidence.
+At most 33 whitespace bytes precede the terminal envelope; the server response
+and consumer's entire body read are bounded to 130 seconds and 65,536 bytes.
+The native RPC retains its existing 120-second bound. Disconnect aborts the
+owned Gateway caller. No private HTTP hop, new origin, proxy setting, grant,
+identity, model retry or cron change is required.
+
+After headers flush, an execution error is a closed terminal `error` envelope,
+not a changed HTTP status. The consumer refuses redirects, invalid UTF-8,
+oversized/truncated/malformed bodies, mixed envelopes, missing outcomes and
+completed outcomes without their exact source-bound native draft receipt.
+HTTP 200 or heartbeat bytes alone never reach the result spool or saved-draft
+ACK. The existing atomic scheduler transaction/readback is still required.
+
 The package adds one operator-write RPC and one shutdown service, not a core
 Gateway dispatcher grant. The installed SDK manifest has no `gatewayMethods`
 contract key; do not invent one or add `gatewayMethodDispatch`. Review the

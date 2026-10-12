@@ -3,8 +3,36 @@ import { createRequire } from "node:module";
 import { loadSpool, persistSpool } from "./action-consumer.mjs";
 
 const require = createRequire(import.meta.url);
-const { validateSource } = require("../../../lib/envoyDraftContract");
+const { validateSource, validateDraftReceipt } = require("../../../lib/envoyDraftContract");
 export const DRAFT_METHOD = "snfx.envoyDraft.prepare";
+const MAX_RESPONSE_BYTES = 65536;
+
+async function boundedResponse(response, signal) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Authenticated ENVOY draft bridge returned no response body");
+  let rejectAbort;
+  const aborted = new Promise((resolve, reject) => { rejectAbort = reject; });
+  const abort = () => rejectAbort(signal.reason || new Error("Draft response aborted"));
+  signal.addEventListener("abort", abort, { once: true });
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await Promise.race([reader.read(), aborted]);
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) throw new Error("Authenticated draft response exceeds its transport bound");
+      if (value.byteLength) chunks.push(value);
+    }
+    signal.throwIfAborted();
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  } finally {
+    signal.removeEventListener("abort", abort);
+    await reader.cancel();
+    reader.releaseLock();
+  }
+}
 
 export function createDraftRpc({
   runtime, prepare, endpoint, token, trustedDeviceId,
@@ -153,15 +181,26 @@ export function createDraftRpc({
 
 export function createDraftBridgeAdapter({ endpoint, token, verifyBeforeAck, fetchImpl = fetch }) {
   const prepare = async ({ action, signal, workerId }) => {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(130000)]);
     const response = await fetchImpl(`${endpoint.replace(/\/+$/, "")}/${action.id}/prepare`, {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ worker_id: workerId }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(130000)]),
+      signal: bounded, redirect: "error",
     });
     if (!response.ok) throw new Error(`Authenticated ENVOY draft bridge rejected execution (HTTP ${response.status})`);
-    const body = await response.json();
-    if (!body.result || !["completed", "blocked"].includes(body.result.status)) {
+    const body = await boundedResponse(response, bounded);
+    if (!body || typeof body !== "object" || Array.isArray(body)
+        || Object.keys(body).length !== 1 || !body.result
+        || !["completed", "blocked"].includes(body.result.status)
+        || body.result.id !== action.id || body.result.worker_id !== workerId
+        || body.result.operation !== "linkedin.draft") {
       throw new Error("Authenticated ENVOY draft bridge returned no durable outcome");
+    }
+    if (body.result.status === "completed") {
+      validateDraftReceipt(action, { ...body.result, producer: workerId }, body.result.final_preview?.trim());
+    } else if (typeof body.result.summary !== "string" || !body.result.summary
+        || !Array.isArray(body.result.errors) || !body.result.errors.length) {
+      throw new Error("Authenticated ENVOY draft bridge returned no durable blocked outcome");
     }
     return body.result;
   };

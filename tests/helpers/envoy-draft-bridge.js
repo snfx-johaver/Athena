@@ -7,8 +7,159 @@ const os = require('node:os');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { pathToFileURL } = require('node:url');
 const { EventEmitter } = require('node:events');
+const http = require('node:http');
 const { prepareClaimedDraft, createDraftBridgeHandler } = require('../../lib/openclawDraftBridge');
 const { createFrostActionSourceHandler } = require('../../lib/frostActionSource');
+
+async function testHeartbeatTransport({ owned, result, worker, createDraftBridgeAdapter }) {
+  const action = { ...owned, claimed_by: worker };
+  const request = { action, workerId: worker, signal: new AbortController().signal };
+  const adapter = fetchImpl => createDraftBridgeAdapter({
+    endpoint: 'http://127.0.0.1/api/frost/actions', token: 'fixture',
+    verifyBeforeAck() {}, fetchImpl,
+  });
+  let cancelled = false;
+  const unfinished = new ReadableStream({
+    start(controller) { controller.enqueue(Buffer.from('\n')); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(adapter(async () => new Response(unfinished))({
+    ...request, signal: AbortSignal.timeout(50),
+  }), /timeout/i);
+  assert.equal(cancelled, true, 'the deadline covers a body stalled after successful headers');
+  for (const [name, body] of [
+    ['oversize', ' '.repeat(65537)],
+    ['malformed', '\n{"result":'],
+    ['invalid-utf8', Buffer.from([0xff])],
+    ['http200-only', '{}'],
+    ['success-without-receipt', '{"result":{"status":"completed"}}'],
+    ['blocked-without-receipt', JSON.stringify({ result: {
+      id: action.id, worker_id: worker, operation: 'linkedin.draft', status: 'blocked',
+    } })],
+    ['wrong-binding', JSON.stringify({ result: { ...result, id: '00000000-0000-0000-0000-000000000000' } })],
+    ['terminal-error', JSON.stringify({ error: { code: 'envoy_draft_transport_failed' } })],
+    ['mixed-error-and-result', JSON.stringify({ error: {}, result })],
+  ]) {
+    await assert.rejects(adapter(async () => new Response(body))(request), undefined, name);
+  }
+  const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const close = server => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+  let heartbeatMs = 20;
+  let mode = 'success';
+  let dispatches = 0;
+  let aborts = 0;
+  const logs = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    req.body = JSON.parse(Buffer.concat(chunks));
+    req.params = { id: owned.id };
+    req.frostActionRuntime = req.headers.authorization === 'Bearer fixture' ? 'openclaw' : 'scout';
+    res.status = code => { res.statusCode = code; return res; };
+    res.json = body => res.end(JSON.stringify(body));
+    const route = createDraftBridgeHandler({
+      env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: mode === 'off' ? 'false' : 'true' },
+      store: { getClaimedSource: async () => mode === 'no-source' ? null : action },
+      workerIdFor: value => value, heartbeatMs, timeoutMs: mode === 'deadline' ? 70 : 1000,
+      logger: { error: (...args) => logs.push(args) },
+      prepare: async ({ signal }) => {
+        dispatches++;
+        signal.addEventListener('abort', () => { aborts++; }, { once: true });
+        if (mode === 'deadline' || mode === 'disconnect') {
+          return new Promise((resolve, reject) => signal.addEventListener('abort',
+            () => reject(signal.reason), { once: true }));
+        }
+        await new Promise(resolve => setTimeout(resolve, mode === 'cap' ? 700 : 260));
+        signal.throwIfAborted();
+        if (mode === 'error') throw new Error('fixture preparation failed');
+        if (mode === 'oversize') return { ...result, final_preview: 'x'.repeat(65536) };
+        return result;
+      },
+    });
+    await route(req, res);
+  });
+  const proxy = http.createServer((req, res) => {
+    const upstream = http.request({
+      hostname: '127.0.0.1', port: server.address().port, path: req.url,
+      method: req.method, headers: req.headers,
+    }, response => {
+      res.writeHead(response.statusCode, response.headers);
+      response.pipe(res);
+      response.on('error', () => res.destroy());
+    });
+    upstream.setTimeout(100, () => upstream.destroy(new Error('fixture proxy idle cutoff')));
+    upstream.on('error', () => res.destroy());
+    res.on('close', () => upstream.destroy());
+    req.pipe(upstream);
+  });
+  try {
+    await listen(server);
+    await listen(proxy);
+    const endpoint = `http://127.0.0.1:${proxy.address().port}/api/frost/actions`;
+    const bridge = createDraftBridgeAdapter({ endpoint, token: 'fixture', verifyBeforeAck() {} });
+    const raw = await fetch(`${endpoint}/${owned.id}/prepare`, {
+      method: 'POST', headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
+      body: JSON.stringify({ worker_id: worker }),
+    });
+    assert.equal(raw.headers.get('x-accel-buffering'), 'no');
+    assert.match(raw.headers.get('cache-control'), /no-store.*no-transform/);
+    const text = await raw.text();
+    assert.ok(text.match(/^\s+/)[0].length >= 4, 'multiple actual HTTP frames must cross the idle proxy');
+    assert.deepEqual(JSON.parse(text), { result });
+    assert.equal((await bridge(request)).status, 'completed');
+    heartbeatMs = 1;
+    mode = 'cap';
+    const direct = await fetch(`http://127.0.0.1:${server.address().port}/${owned.id}/prepare`, {
+      method: 'POST', headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
+      body: JSON.stringify({ worker_id: worker }),
+    });
+    const boundedText = await direct.text();
+    assert.equal(boundedText.match(/^\s+/)[0].length, 33, 'heartbeat bytes have a hard frame cap');
+    assert.deepEqual(JSON.parse(boundedText), { result });
+    heartbeatMs = 4000;
+    mode = 'success';
+    await assert.rejects(bridge(request), undefined, 'NO periodic heartbeat must fail the same proxy control');
+    heartbeatMs = 20;
+    mode = 'error';
+    await assert.rejects(bridge(request), /no durable outcome/,
+      'flushed HTTP 200 error envelope is never a successful durable receipt');
+    mode = 'oversize';
+    await assert.rejects(bridge(request), /no durable outcome/, 'oversized native outcome produces only a terminal error');
+    mode = 'deadline';
+    await assert.rejects(bridge(request), /no durable outcome/);
+    assert.ok(aborts >= 1, 'server whole-response deadline aborts native work');
+    mode = 'disconnect';
+    const beforeAbort = aborts;
+    await assert.rejects(bridge({ ...request, signal: AbortSignal.timeout(60) }), /timeout/i);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(aborts > beforeAbort, 'actual response disconnect cancels the owned Gateway request');
+    const beforeGate = dispatches;
+    for (const [gate, status] of [['off', 503], ['no-source', 409]]) {
+      mode = gate;
+      const response = await fetch(`${endpoint}/${owned.id}/prepare`, {
+        method: 'POST', headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
+        body: JSON.stringify({ worker_id: worker }),
+      });
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get('x-accel-buffering'), null, 'failed admission must not open heartbeat headers');
+      await response.text();
+    }
+    assert.equal(dispatches, beforeGate);
+    const unauthorized = await fetch(`${endpoint}/${owned.id}/prepare`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ worker_id: worker }),
+    });
+    assert.equal(unauthorized.status, 400);
+    assert.equal(unauthorized.headers.get('x-accel-buffering'), null);
+    await unauthorized.text();
+    assert.equal(dispatches, beforeGate);
+    assert.ok(logs.length >= 3);
+    console.log('ENVOY HTTPS transport: actual idle-proxy heartbeat/NO-heartbeat control, full-body deadline, byte bound, error envelope and disconnect passed.');
+  } finally {
+    await close(proxy);
+    await close(server);
+  }
+}
 
 module.exports = async function testDraftBridge({ source, row, config, completion, createEnvoyDraftAdapter }) {
   const { createDraftRpc, createDraftBridgeAdapter } = await import(pathToFileURL(path.join(
@@ -211,10 +362,12 @@ module.exports = async function testDraftBridge({ source, row, config, completio
       verifyBeforeAck: adapter.verifyBeforeAck,
       fetchImpl: async (url, opts) => {
         assert.deepEqual(JSON.parse(opts.body), { worker_id: worker });
-        return { ok: true, json: async () => ({ result: first.payload }) };
+        assert.equal(opts.redirect, 'error');
+        return Response.json({ result: first.payload });
       },
     });
-    assert.equal((await bridge({ action: source.action, workerId: worker, signal: new AbortController().signal })).status, 'completed');
+    assert.equal((await bridge({ action: { ...source.action, claimed_by: worker },
+      workerId: worker, signal: new AbortController().signal })).status, 'completed');
     const missingIdentity = path.join(folder, 'missing-identity');
     await assert.rejects(prepareClaimedDraft({ actionId: params.action_id, workerId: worker }, {
       env: { OPENCLAW_GATEWAY_URL: 'ws://gateway.example', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
@@ -235,6 +388,10 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     const res = new EventEmitter();
     res.status = code => { res.code = code; return res; };
     res.json = body => { res.body = body; return res; };
+    res.setHeader = () => {};
+    res.flushHeaders = () => {};
+    res.write = () => {};
+    res.end = text => { res.body = JSON.parse(text); };
     await route({ frostActionRuntime: 'scout', params: { id: params.action_id }, body: { worker_id: worker } }, res);
     await route({ frostActionRuntime: 'openclaw', params: { id: params.action_id }, body: { worker_id: worker } }, res);
     assert.equal(dispatches, 0, 'wrong runtime/absent current owner-source cannot open a Gateway request');
@@ -287,6 +444,7 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     await authorizedRoute({ frostActionRuntime: 'openclaw', params: { id: params.action_id },
       body: { worker_id: worker, brief: 'injected' } }, res);
     assert.equal(dispatches, 1, 'machine prepare rejects arbitrary prompt fields');
+    await testHeartbeatTransport({ owned, result: first.payload, worker, createDraftBridgeAdapter });
     owned.requested_by = 'different-owner';
     await authorizedRoute({ frostActionRuntime: 'openclaw', params: { id: params.action_id },
       body: { worker_id: worker } }, res);
