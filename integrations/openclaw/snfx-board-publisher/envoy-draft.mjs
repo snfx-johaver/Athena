@@ -90,6 +90,7 @@ export function createEnvoyDraftAdapter({
         execution: { mode: "isolated-agent-runtime", timeoutMs: 90000 },
         signal: boundedSignal,
         maxTokens: 1600,
+        reasoning: "off",
         systemPrompt: [
           "You are ENVOY preparing one private, unscheduled LinkedIn draft.",
           "You have zero tools, no session history, no memory and no authority to send, publish or schedule.",

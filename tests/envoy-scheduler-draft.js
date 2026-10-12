@@ -115,6 +115,9 @@ async function main() {
       models++;
       assert.equal(input.agentId, 'envoy');
       assert.equal(input.execution.mode, 'isolated-agent-runtime');
+      assert.equal(input.execution.timeoutMs, 90000);
+      assert.equal(input.maxTokens, 1600);
+      assert.equal(input.reasoning, 'off');
       assert.equal(input.messages.length, 1);
       assert.equal(input.messages[0].role, 'user');
       assert.equal(input.tools, undefined);
@@ -165,6 +168,19 @@ async function main() {
       ...completion, text: JSON.stringify({ ...JSON.parse(completion.text), ...patch }),
     }) } };
     await assert.rejects(createEnvoyDraftAdapter({ runtime: bad, read })(input), /result/);
+  }
+  for (const empty of [
+    { text: '' },
+    { text: '   ', content: [{ type: 'thinking', thinking: completion.text }] },
+  ]) {
+    let calls = 0;
+    const bad = { ...runtime, llm: { complete: async request => {
+      calls++;
+      assert.equal(request.reasoning, 'off');
+      return { ...completion, ...empty };
+    } } };
+    await assert.rejects(createEnvoyDraftAdapter({ runtime: bad, read })(input), /JSON|result/);
+    assert.equal(calls, 1, 'empty visible output must not retry or use thinking as a preview');
   }
   const badSearch = { ...runtime, webSearch: { search: async () => ({
     provider: 'searxng', result: { results: [{ url: 'https://192.168.1.5/private' }] },

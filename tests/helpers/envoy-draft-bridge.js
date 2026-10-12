@@ -187,8 +187,11 @@ module.exports = async function testDraftBridge({ source, row, config, completio
         { url: 'https://example.org/report', title: 'Public report', snippet: 'Public evidence' },
       ] } };
     } },
-    llm: { async complete() {
+    llm: { async complete(request) {
       models++;
+      assert.equal(request.reasoning, 'off');
+      assert.equal(request.maxTokens, 1600);
+      assert.equal(request.execution.timeoutMs, 90000);
       assert.equal(scope.getStore()?.current, true, 'completion must not inherit a dead service/reload caller');
       modelStarted?.();
       if (hold) await hold;
@@ -324,6 +327,8 @@ module.exports = async function testDraftBridge({ source, row, config, completio
       ['wrong-model', { model: 'qwen3:8b' }],
       ['tool-bearing', { toolCalls: [{ name: 'exec' }] }],
       ['wrong-agent', { agentId: 'main' }],
+      ['empty-visible-output', { text: '' }],
+      ['thinking-only-output', { text: '', content: [{ type: 'thinking', thinking: completion.text }] }],
     ]) {
       runtime.llm.complete = async () => { models++; return { ...structuredClone(completion), ...patch }; };
       assert.equal((await invoke(create(suffix))).ok, false);

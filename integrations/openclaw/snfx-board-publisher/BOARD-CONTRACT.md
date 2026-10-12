@@ -183,6 +183,14 @@ exactly six fields and only actual returned public links. Changed admission,
 guidance, source, expiry, cancellation or tool-bearing output fails closed.
 There is no broad retry or fallback to an ordinary agent turn.
 
+The isolated completion explicitly requests the documented `reasoning: "off"`
+control for this bounded six-field JSON task, retaining the same 1,600-token
+hint, Qwen27 model and 90-second native deadline. The host's native Ollama
+transport maps that control to `think=false`; no provider internals are called
+by the plugin. Empty visible output remains blocked, and hidden thinking is
+never promoted to a preview. A measured native empty-output rejection does
+not establish reasoning-token exhaustion without actual token/finish metadata.
+
 The fsynced private spool precedes ACK; restart replays without new inference,
 but freshly rechecks admission and guidance. Corrupt spools stop rather than
 silently enabling duplicate execution. SNFX serializes cancellation and ACK
