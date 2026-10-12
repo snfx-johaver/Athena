@@ -1,5 +1,13 @@
 # Native ENVOY cutover package
 
+**Superseding Council alignment, 12 October 2026:** ENVOY/Scout is work-relationship
+observation only; all LinkedIn activity is ENVOY/OpenClaw-owned. The old Scout
+skill and worker installation instructions below are historical reference, not
+permission to reinstall or execute that drafting lane. Preserve legacy IDs,
+receipts and pending outcomes without replay or automatic cross-runtime transfer.
+The installed private preview remains public-source-only and approval-required;
+this ownership update does not grant public posting or native draft execution.
+
 **Status, 12 October 2026, 13:05 Europe/Amsterdam:** the native worker/helper
 are installed, and the exact OpenClaw private public-source preview replacement
 is enabled after strict model acceptance and independent authenticated bridge

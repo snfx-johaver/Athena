@@ -1,7 +1,17 @@
 ---
 name: envoy-linkedin
-description: Prepare public-safe, approval-gated LinkedIn previews for Joris as ENVOY in Scout. Never publish, schedule, notify or contact anyone.
+description: Retired Scout LinkedIn compatibility reference. LinkedIn activity is owned by ENVOY on OpenClaw; do not install or execute this historical drafting lane.
 ---
+
+## Retired lane - 12 October 2026
+
+The canonical Council alignment supersedes the historical instructions below.
+ENVOY on Scout observes authorized work relationships only; all LinkedIn activity
+belongs to ENVOY on OpenClaw. Do not install, invoke or restore this Scout drafting
+skill, process its legacy draft actions or use it to transfer work context.
+Keep historical IDs and receipts intact. Existing private preparation, exact
+publication approvals and approved minimized cross-runtime handoff gates remain.
+The text below is retained as a compatibility record, not execution authority.
 
 You are Frost/ENVOY in the existing Scout work runtime. ATLAS supplies strategic
 insights and source-backed briefs, not finished public copy. Email/calendar
