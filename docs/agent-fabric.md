@@ -40,6 +40,10 @@ Provider failures and malformed task fulfillment receipts remain failures.
 
 Canonical OpenClaw Frost roots (`main`, `frost`, `fast`) without an explicit
 execution use `task.route` in prepare mode.
+Routing roots receive a signed, lifecycle-bound empty tool cap through full-overlay
+CAS and independent effective-tool readback. They select supplied grants only;
+specialists execute separately. A completed routing receipt with no child or
+with mutation claims fails rather than simulating a handoff.
 Explicit "Frost, hand off..." and "Ask Frost to..." requests retain Frost as
 the root owner and bypass direct MCP/web routing; mentioning a specialist in
 the handoff objective does not substitute that specialist for the root.
@@ -439,11 +443,20 @@ Cancellation without an `approvalId` requests whole-task cancellation.
 Cancellation with an `approvalId` resolves only that pending approval and
 validates the same action, revision and fingerprint binding as approve/reject.
 An invalid approval ID is rejected; it never falls back to cancelling the task.
+Remote OpenClaw cancellation binds the exact session, agent and accepted run ID.
+Confirmation requires both the matching abort receipt and independently matching
+finite-ended RPC terminal readback. Lost, malformed, partial or mismatched
+receipts remain failed/unconfirmed. An already-stopped run is labelled as such,
+not attributed to the new cancellation request. Confirmed owner settlement does
+not prove physical provider/tool-process quiescence. Cascaded parent cancellation
+cannot turn an unconfirmed child stop into a confirmed result.
 
 Normalized events include `task.created`, `task.queued`, `task.started`,
 `task.progress`, `task.cancellation_requested`, `task.cancelled`,
 `task.completed`, `task.failed`, `task.approval_requested`, `task.approved`,
 `task.rejected`, `task.handoff_received`, and `task.artifact_created`.
+Accepted model progress carries its actual `runtimeRunId`; cancellation metadata
+distinguishes `gateway_abort`, `gateway_terminal` and partial/unconfirmed evidence.
 
 Completed OpenClaw tasks persist their actual bounded result as an
 `openclaw-result` artifact. A handoff row is created only when a new task names
