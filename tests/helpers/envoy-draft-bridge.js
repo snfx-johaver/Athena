@@ -83,6 +83,7 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     cfg.plugins.entries['snfx-board-publisher'].config.trustedSNFXDeviceId = deviceId;
     assert.equal((await invoke(rpc, { params: { ...params, worker_id: 'wrong-worker' } })).ok, false);
     assert.equal((await invoke(rpc, {}, { current: false })).ok, false);
+    assert.equal((await invoke(rpc, { signal: undefined, hasCurrentClientAuthority: undefined })).ok, false);
     assert.equal(models, 0);
     transportReady = false;
     assert.equal((await invoke(rpc)).ok, false, 'fresh authoritative source must admit transport readiness');
@@ -99,7 +100,7 @@ module.exports = async function testDraftBridge({ source, row, config, completio
       assert.equal(models, 0, 'invalid native source cannot admit an inference');
     }
     mutateSource = undefined;
-    const first = await invoke(rpc);
+    const first = await invoke(rpc, { signal: undefined });
     assert.equal(first.ok, true);
     assert.equal(first.payload.status, 'completed');
     assert.equal(models, 1);
@@ -127,6 +128,29 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     const beforeReplay = models;
     assert.equal((await invoke(create('race'))).payload.status, 'blocked');
     assert.equal(models, beforeReplay, 'disconnected admitted attempt remains terminal without reinference');
+
+    const nativeCaller = { current: true };
+    let observedAbort = false;
+    const noSignalStarted = new Promise(resolve => { modelStarted = resolve; });
+    runtime.llm.complete = async ({ signal }) => {
+      models++;
+      modelStarted();
+      return new Promise((resolve, reject) => signal.addEventListener('abort', () => {
+        observedAbort = true;
+        reject(signal.reason);
+      }, { once: true }));
+    };
+    const noSignalPending = invoke(create('native-optional-signal'), { signal: undefined }, nativeCaller);
+    await noSignalStarted;
+    nativeCaller.current = false;
+    const noSignalResult = await Promise.race([noSignalPending, new Promise((resolve, reject) =>
+      setTimeout(() => reject(new Error('native authority monitor failed to abort pending completion')), 1000))]);
+    assert.equal(noSignalResult.ok, false);
+    assert.equal(observedAbort, true, 'absent optional SDK signal must not lose native disconnect cancellation');
+    const afterNoSignal = models;
+    assert.equal((await invoke(create('native-optional-signal'), { signal: undefined })).payload.status, 'blocked');
+    assert.equal(models, afterNoSignal);
+    modelStarted = undefined;
 
     const cancelRpc = create('cancel');
     runtime.llm.complete = async () => {

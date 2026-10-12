@@ -24,6 +24,7 @@ export function createDraftRpc({
   });
   async function handler({ params, client, signal, hasCurrentClientAuthority, respond }) {
     let monitor;
+    let authorityMonitor;
     let controller;
     let record;
     const authority = () => {
@@ -37,20 +38,31 @@ export function createDraftRpc({
     try {
       if (!/^[a-f0-9]{64}$/.test(trustedDeviceId || "")
           || client?.connect?.role !== "operator"
-          || client?.connect?.device?.id !== trustedDeviceId
-          || !signal || !params || typeof params !== "object" || Array.isArray(params)
+          || client?.connect?.device?.id !== trustedDeviceId) {
+        throw new Error("Only the configured paired SNFX operator device may prepare a draft");
+      }
+      if (!params || typeof params !== "object" || Array.isArray(params)
           || Object.keys(params).length !== 2
           || typeof params.action_id !== "string" || typeof params.worker_id !== "string"
           || !/^[a-f0-9-]{36}$/i.test(params.action_id || "")
           || !/^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{2,159}$/.test(params.worker_id || "")
           || Object.keys(params).some(key => !["action_id", "worker_id"].includes(key))) {
-        throw new Error("Only the paired SNFX server may prepare an exact claimed ENVOY draft");
+        throw new Error("An exact claimed ENVOY action and worker identity are required");
+      }
+      if (typeof hasCurrentClientAuthority !== "function") {
+        throw new Error("Native authenticated caller authority is unavailable");
       }
       authority();
       if (active.size || active.has(params.action_id)) throw new Error("Authenticated draft execution is busy; no duplicate inference was started");
       controller = new AbortController();
       active.set(params.action_id, controller);
-      const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(120000)]);
+      const bounded = AbortSignal.any([
+        ...(signal ? [signal] : []), controller.signal, AbortSignal.timeout(120000),
+      ]);
+      authorityMonitor = setInterval(() => {
+        if (bounded.aborted) return;
+        try { authority(); } catch (error) { controller.abort(error); }
+      }, 100);
       const readSource = async () => {
         authority();
         const response = await fetchImpl(`${endpoint.replace(/\/+$/, "")}/${params.action_id}/source`, {
@@ -117,6 +129,7 @@ export function createDraftRpc({
       respond(false, undefined, { code: "UNAVAILABLE", message: error.message });
     } finally {
       clearInterval(monitor);
+      clearInterval(authorityMonitor);
       if (controller) {
         active.delete(params.action_id);
         controller.abort(new Error("Authenticated draft request settled"));

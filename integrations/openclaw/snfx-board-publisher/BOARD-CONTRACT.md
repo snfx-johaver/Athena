@@ -214,6 +214,12 @@ invocation; caller authority, connection cancellation, current source, expiry,
 configured identity and plugin shutdown remain enforced. No caller can select
 a prompt, agent, model, auth profile or tools.
 
+The native WebSocket dispatcher may omit its optional handler `signal` for a
+paired backend operator. `hasCurrentClientAuthority` is mandatory and must
+explicitly return true; a separate 100 ms native-authority monitor aborts the
+bounded controller even while search/completion is pending. A supplied native
+signal is also honored. This does not synthesize or bypass caller authority.
+
 The RPC fsyncs an admitted-attempt record before inference and a result before
 replying. Lost replies, restart, simultaneous requests and interrupted attempts
 cannot cause reinference; conflicting source/worker bindings fail closed.
