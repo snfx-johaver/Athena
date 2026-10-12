@@ -9,6 +9,7 @@ const {
   contracts,
   executionRequestForTask,
   executionPrompt,
+  executionReceiptPolicy,
   gridResourceForObjective,
   normaliseExecutionRequest,
   operationFor,
@@ -268,6 +269,39 @@ check('handoff prompt uses server-derived bounded grants without creating dispat
   assert.match(prompt, /routing only: do not call tools/);
   assert.match(prompt, /return the receipt immediately/);
   assert.match(prompt, /report blocked with handoffs:\[\]/);
+});
+
+check('server receipt serialization promotes no objective, context, grants, or client authority', () => {
+  const execution = normaliseExecutionRequest('sentinel', 'openclaw', {
+    operation: 'permission.review', approvalMode: 'observe',
+    contextRefs: ['PRIVATE_CONTEXT_CANARY'], constraints: ['USER_CONSTRAINT_CANARY'],
+  }).execution;
+  const task = {
+    agent_id: 'sentinel', runtime_id: 'openclaw', objective: 'USER_OBJECTIVE_CANARY',
+    repository_context: { execution: { ...execution,
+      handoffGrants: [{ id: 'GRANT_CANARY', objective: 'GRANT_OBJECTIVE_CANARY' }] } },
+  };
+  const policy = executionReceiptPolicy(task);
+  assert.match(policy, /server-authored response serialization contract/);
+  assert.match(policy, /SNFX_EXECUTION_RECEIPT\n\{"schemaVersion":1/);
+  assert.match(policy, /"operation":"permission.review"/);
+  assert.match(policy, /grants no tools, actions, approvals, handoffs, or access/);
+  assert.doesNotMatch(policy, /CANARY/);
+  assert.strictEqual(executionReceiptPolicy({ objective: 'Unstructured task' }), null);
+  assert.throws(() => executionReceiptPolicy({
+    ...task, repository_context: { execution: { ...execution, operation: 'message.send' } },
+  }), /no longer allowed/);
+  const channelTask = {
+    agent_id: 'hearth', runtime_id: 'openclaw', objective: 'Inspect channel readiness',
+    repository_context: { execution: normaliseExecutionRequest('hearth', 'openclaw', {
+      operation: 'channels.inspect', approvalMode: 'observe', channels: ['signal'],
+    }, 'Check Signal connection status only.').execution },
+  };
+  const channelPolicy = executionReceiptPolicy(channelTask);
+  assert.match(channelPolicy, /"projection":/);
+  assert.strictEqual(channelPolicy.slice(channelPolicy.indexOf('SNFX_EXECUTION_RECEIPT')),
+    executionPrompt(channelTask).slice(executionPrompt(channelTask).lastIndexOf('SNFX_EXECUTION_RECEIPT')),
+    'system and user serialization schemas must not drift');
 });
 
 check('GRID execution prompt names the owning namespace and forbids invented mutation contracts', () => {

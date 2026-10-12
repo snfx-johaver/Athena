@@ -11,6 +11,8 @@ const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { createChatStreamParser } = require('../public/js/frost/chatStream');
 const { chatFailureMessage } = require('../public/js/chat-failure');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
+  require('../lib/agentExecutionContracts');
 
 const {
   createDeviceStore,
@@ -810,6 +812,50 @@ async function httpTurnFixture(options = {}) {
     assert.match(scenario.agentParams.extraSystemPrompt, /routing operation has no tools/);
     assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /"exec"|"web_search"/);
     assert.match(scenario.agentParams.message, /do not call tools/i);
+  });
+
+  await check('specialist serialization is actually dispatched as system policy without promoting user authority', async () => {
+    const execution = normaliseExecutionRequest('sentinel', 'openclaw', {
+      operation: 'permission.review', approvalMode: 'observe',
+      contextRefs: ['PRIVATE_CONTEXT_CANARY'], constraints: ['USER_CONSTRAINT_CANARY'],
+    }).execution;
+    const task = {
+      agent_id: 'sentinel', runtime_id: 'openclaw', correlation_id: 'system-receipt-control',
+      objective: 'Review supplied policy. USER_OBJECTIVE_CANARY',
+      repository_context: { execution: { ...execution, handoffGrants: [] } },
+    };
+    function modelScenario() {
+      return {
+        get terminal() {
+          const policy = this.agentParams.extraSystemPrompt || '';
+          const text = policy.includes('SNFX server-authored response serialization contract')
+            ? 'Policy reviewed.\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify({
+              schemaVersion: 1, status: 'completed', operation: 'permission.review',
+              summary: 'Policy reviewed.', evidence: [], changes: [], validation: [], handoffs: [], errors: [],
+            }) : 'Policy reviewed, without a required execution receipt.';
+          return { status: 'ok', terminalReply: { disposition: 'visible', text } };
+        },
+      };
+    }
+    const scenario = modelScenario();
+    const result = await createOpenClawRuntimeAdapter(optionsFor(scenario)).startTask(task);
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.receipt.valid, true);
+    assert.strictEqual(result.receipt.operation, 'permission.review');
+    assert.match(scenario.agentParams.extraSystemPrompt, /SNFX_EXECUTION_RECEIPT/);
+    assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /CANARY/);
+    assert.match(scenario.agentParams.message, /USER_OBJECTIVE_CANARY/);
+    assert.match(scenario.agentParams.message, /PRIVATE_CONTEXT_CANARY/);
+    assert.match(scenario.agentParams.message, /USER_CONSTRAINT_CANARY/);
+    assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 1,
+      'receipt repair must not retry the specialist or manufacture a receipt');
+    const control = modelScenario();
+    const oldBoundary = await runOpenclawAgentTurn(optionsFor(control, {
+      agentId: 'sentinel', messages: [{ role: 'user', content: executionPrompt(task) }],
+    }));
+    assert.strictEqual(oldBoundary.ok, true, 'a completed model turn is not a fulfillment receipt');
+    assert.strictEqual(parseExecutionResult(oldBoundary.text, execution).receipt, null,
+      'must-fail control reproduces receipt omission when the serialization policy is only user content');
   });
 
   await check('explicit tool-free routing fails closed on ownership, readback or unexpected tool execution', async () => {
