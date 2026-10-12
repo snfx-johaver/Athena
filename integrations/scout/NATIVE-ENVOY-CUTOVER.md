@@ -1,10 +1,60 @@
 # Native ENVOY cutover package
 
-**Status:** staged and validated; not a live Scout or SNFX cutover. The
-coordinator owns server integration and production deployment. Native Scout
+**Status, 12 October 2026, 13:05 Europe/Amsterdam:** the native worker/helper
+are installed, and the exact OpenClaw private public-source preview replacement
+is enabled after strict model acceptance and independent authenticated bridge
+readback. The old Scout producer's disable/idle and skill registration are
+user-attested, not autonomous native readback. No real Scout draft insertion,
+source claim/ACK, public send or publishing test establishes business execution.
+The original package instructions below remain installation/rollback reference;
+do not replay them against the completed installation.
+
+The coordinator owns server integration and production deployment. Native Scout
 control must use its supported Automations/Skills UI or exposed native tools.
-No shared browser, injected IPC, scheduler-file edit or publishing test is
-part of this package.
+No injected IPC or scheduler-file edit is part of this package.
+
+## Verified cutover receipt
+
+| Surface | Evidence and boundary |
+| --- | --- |
+| Compatible server | Coordinator-reported SNFX `d5df6c1c` / app178 includes the mounted POST-only claim-scoped source route, preserving browser authentication and UUID-scoped machine exemption. |
+| Old native producer / skill | User attested exact `ie8whq4cmqira6uf` Disabled/no active run and registered `envoy-linkedin`; fresh idle was attested before installation. No autonomous Scout account/runtime tool inventory or business-connector readiness is implied. |
+| Installed worker | Installation at 11:06:27 after server-ready/fresh native idle. Worker SHA256 `c7d6035b8e9f58db941aabc052c6c9f98d6a4904dcf41b02b80129cb5e691dd4`; helper `3aad3acf7133c901b35b8ba6164179d0fd7a6773da1eb30d3a78b5572b7eaf75`. Actual installed isolated source roundtrip and 63 legacy/feedback checks passed. Config, IDs, leases and receipt custody preserved; no real claim/ACK or scheduler draft used as a test. |
+| Preview definition | Exact job `3adb1bcd-0f12-4e39-a11d-2efaffc13096`, declaration `envoy-linkedin-public-preview-wednesday-v1`, agent ENVOY, isolated private session, existing `ollama/qwen3.6:27b`, tools only `web_search`, timeout configured 180 seconds, delivery `none`. No mail/calendar, native scheduler mutation, public-send or publish grant. |
+| Supplied voice | Frozen snapshot SHA256 `45bba563e2d2ca559c8116da2ba98c1045f24845469b1e381b4bd27e5674f1a8`, explicitly supplied rather than live-read. Current local `47e05540...` differs only in wrapping/spacing: identical policy tokens/headings. Do not claim frozen bytes are current bytes. |
+| Accepted actual run | Manual wrapper `manual:3adb1bcd-0f12-4e39-a11d-2efaffc13096:1791801491937:5`; actual hook UUID `61708df4-f9bb-40d9-bc82-6037923a1aef`, session `2d575735-b3ca-4b47-a5d5-3f84fda92417`. Two correlated non-error `web_search` calls only; raw closed eight-field JSON, no normalization, 1,100 Unicode characters / 116 body words within hard 1,200/120 bounds. Advisory 900/65 targets were not met. |
+| Independent private bridge | Coordinator's signed-in GET200 found exact full raw result and deeply equal parsed eight fields, matching actual hook/run-specific session/private OpenClaw attribution. Published `2026-10-12T10:38:39.769Z`; raw SHA256 `eb7435bab8d904b2d0d8345871b342c56aefbb042a24d2c7a1ca5a81b2299623`; board 20,000 UTF-16 units, request truncated explicitly, result not truncated. This activity board is not the checksum-required claimed-action source board. |
+| Enabled readback | Supported `cron edit --enable --json` applied once; read-only verification at `2026-10-12T11:05:34.314Z` found enabled true, unchanged identity/model/tools/delivery/schedule/payload and prior run-receipt state. Message SHA256 `4578f0b3f0fbd324894e817fc03249fb97471d49ecddcbd35cd8363469de2278`. Next actual run `1791959400000`: Wednesday 14 October 08:30 Europe/Amsterdam / 06:30 UTC. No enable replay or immediate model run. |
+| Scheduler / owner-idle | Scheduler enabled, 15 jobs. Fresh complete 110/110 sessions inactive; all five `shutdownBudget.activeWork` counters zero, custody/degraded plugins empty, PID7. Missing startup-only `modelRuntime` remains unavailable diagnostic evidence, never empty supervisor state or physical Ollama idle proof. |
+
+The enable initialized only scheduling state (`scheduleErrorCount:0`,
+`scheduleActivatedAtMs` equal to the update timestamp, and matching next-run
+fields), besides enabled/update/revision. The initial comparator surfaced the
+derived fields; completion inspected exact differences read-only and did not
+replay enable, restart or restore stale queues. Exact disabled definition backup:
+`/home/node/.openclaw/config-backups/envoy-enabled-2026-10-12T11-01-26-066Z/job.json`.
+The native receipt copy was measured **post-install** at 11:28, not retrospectively
+claimed as a pre-install receipt snapshot.
+
+### Limits of this acceptance
+
+The enabled cadence produces a **private, unscheduled public-source preview**,
+not a LinkedIn post or Scout scheduler draft. Output still declares
+`approval_required:true`, `scheduled_at:null`, `published:false`. Human review
+and approval are required before public use.
+
+The shared normalizer and independent board comparison validated this exact run.
+This cutover does not establish automatic normalizer enforcement for every
+future cron output. `toolsAllow` restricts tool names; the one-to-three search
+budget and output limits are instructions, not a demonstrated runtime hard
+call-count/character limiter. Future results require their own evidence and
+validation; instruction compliance must not be presumed.
+
+Cited percentage figures occur in the returned secondary search snippets;
+original surveys and methodologies were not independently audited. A URL
+returned by search is provenance, not a primary-source fact guarantee. The
+initial oversized user input is display-capped in `chat.history`; full final
+output and actual model/tool records were retained and independently compared.
 
 ## Source integration
 
@@ -120,8 +170,9 @@ Read back installed worker/helper hashes and native ENVOY skill visibility.
 Validate existing frozen legacy actions and feedback in isolated fixtures,
 then use only an explicitly owner-authorized bounded preview if live acceptance
 is required. Never send, publicly schedule, publish or run another automation
-as a test. A model preview is not delivery; completion requires the attributed
-unscheduled-draft receipt.
+as a test. A model preview is not native draft delivery. An actual Scout draft
+lifecycle requires its attributed unscheduled-draft receipt; the private
+OpenClaw preview acceptance above does not claim that business operation.
 
 ## Executable offline validation
 
@@ -158,8 +209,8 @@ metadata: `runtimeId`, `agentId`, `provider`, `model`, actual `toolCalls`
 The normalizer accepts bare JSON or exactly one JSON fence with no outside
 prose and explicitly returns `normalization: "none" | "single-json-fence"`.
 It rejects malformed/duplicate/extra fields, unapproved effects, unverified
-series numbers, oversized output, wrong runtime/model, more than three actual
-searches, other tools, missing/error results and URLs not exactly returned by
+series numbers, oversized output, wrong runtime/model, fewer than one or more
+than three actual searches, other tools, missing/error results and URLs not exactly returned by
 those results. The preview has exactly eight fields: `agent`, `status`, `title`,
 `body`, `sources`, `approval_required`, `scheduled_at`, `published`.
 
