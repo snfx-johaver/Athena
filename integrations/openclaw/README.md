@@ -1,5 +1,45 @@
 # OpenClaw deployment integration
 
+## Canonical guidance projections
+
+`guidance-sync.cjs` builds hash-labelled, section-scoped projections from a
+private canonical policy root. It rejects missing, ambiguous, invalid and
+changed sources. Generated text and deployment snapshots stay in private
+storage, never in this repository. Scout-only startup, grants and writable
+memory procedures must not become OpenClaw prerequisites.
+
+Review actual loaded bootstrap files and all frozen scheduled snapshots before
+choosing the projection. Shared voice controls presentation, not authority:
+keep machine-only specialist receipts exact, source rights and existing approval
+gates intact. Unresolved authority conflicts hold the affected action; do not
+resolve them by copying more permissive guidance.
+
+Use guarded Gateway `agents.files.get` / `agents.files.set` with the exact
+`expectedHash` for existing bootstrap files. `applyFiles` requires independent
+source verification, complete owner-idle evidence, private backups and exact
+readbacks. Its failure includes `changedFiles` after partial application; never
+blindly roll back over concurrent edits. The Gateway re-reads bootstrap files on
+normal turns; existing transcripts are not rewritten and continuation-skip
+contexts are not proof of reinjection. No restart, session reset or model run is
+needed or implied.
+
+For an existing frozen voice snapshot, `refreshSnapshot` preserves the enclosing
+operation and machine-format instructions. Read the exact job with `cron.get`,
+then use `cronMessagePatch` with `cron.update`: its `expectedConfigRevision` and
+patch contain only `payload.kind` and `payload.message`. `verifyCronReadback`
+rejects changes to any other field except revision and update timestamp.
+Independently re-read all unchanged
+definition, delivery, tools, model, next-due and receipt-state fields. Never
+enable, replay or manually run a job as part of guidance synchronization.
+
+The idle gate requires a complete unfiltered, authorized `sessions.list`
+inventory, exact counts and pagination, explicit inactive-run flags, stable PID,
+all five `status.shutdownBudget.activeWork` counters zero, empty write custody
+and no degraded plugins. Missing fields are unknown, not idle. Measurements
+are not a lock; collect fresh evidence immediately before each CAS mutation.
+Run the fixture and planted-failure controls with
+`node tests/openclaw-guidance-sync.cjs`.
+
 ## Safe MCP inventory and status collection
 
 Repository automation must never print, save, attach, or forward the raw output

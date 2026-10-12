@@ -115,13 +115,18 @@ test('FORGE contract carries bounded execution and receipt requirements', () => 
     'allowed path scope',
     'timeout',
     'at most one retry',
-    'KEEPER approval',
+    'Joris-approved exact private engineering scope and target',
+    'KEEPER review cannot create execution authority',
+    'Public-repository GitHub writes',
+    'new exposure, credentials, permissions, protected exports and cross-runtime',
+    'require renewed authority',
     'validation command, exit code',
     'runtime/model',
     'Log task id',
   ]) {
     assert.ok(FORGE.includes(required), `missing contract phrase: ${required}`);
   }
+  assert.doesNotMatch(FORGE, /without KEEPER approval/);
 });
 
 test('OneDrive hints project only exact already-authorized read labels', () => {

@@ -12,8 +12,12 @@ Every delegated task must provide:
 - the smallest relevant validation command;
 - timeout (default 30 minutes) and at most one retry for a transient runtime
   or transport failure;
-- approval boundary: no commit, push, PR, destructive command, secret access,
-  production write, or deployment without KEEPER approval.
+- approval boundary: Joris-approved exact private engineering scope and target
+  authorize existing implementation and shipping mechanics through verification.
+  KEEPER review cannot create execution authority. Public-repository GitHub writes,
+  new exposure, credentials, permissions, protected exports and cross-runtime
+  transfers retain their existing exact gates. Changed scope and destructive or
+  irreversible actions outside the exact approved target require renewed authority.
 
 The result must return:
 
