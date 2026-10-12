@@ -223,6 +223,18 @@ marking, deleting, authentication and profile updates remain excluded. A
 successful connection-status or documentation call is not message-read evidence.
 The answer must state the retrieved scope rather than claim all conversations
 were checked.
+The SNFX MCP read boundary excludes WhatsApp Channels/Updates (`@newsletter`)
+and status/broadcast rows before any preview reaches the model. It preserves
+personal, LID and group conversations, fetching at most three chat pages when
+updates fill the requested sample. Discovery returns conversation-only JSON
+with explicit coverage and a bounded next-page cursor. Message reads and searches
+require an exact conversation JID; fuzzy names and unscoped searches are refused
+because the connector's text results do not independently identify their resolved
+chat. The model must discover the JID first and disclose the checked scope.
+Outgoing previews do not establish the latest received message. Unknown result
+formats fail closed rather than exposing unclassified updates. This boundary
+covers SNFX's direct MCP client; OpenClaw's own MCP execution remains governed
+by its separate runtime and upstream connector.
 With Search enabled, explicit private message/status reads still take this
 authorized route instead of adding web-search grounding. Required-read failures
 terminate visibly and do not fall through to web search or agent delegation.

@@ -37,6 +37,7 @@
 // Run: node tests/mcp-client-framing.js
 
 const {
+  callTool,
   parseJsonRpcBody,
   extractContentText,
   extractSemanticToolError,
@@ -139,5 +140,98 @@ ok(extractSemanticToolError('{"error":"HTTP error: 404 - Not Found"}') === 'HTTP
 ok(extractSemanticToolError('{"entity_id":"light.office_joris","state":"on"}') === null,
   'a normal Home Assistant entity response is not mistaken for an error');
 
-console.log(`\npassed ${pass}   failed ${fail}\n`);
-process.exit(fail === 0 ? 0 : 1);
+async function conversationReads() {
+  const server = { url: 'http://hub.invalid/mcp' };
+  const requests = [];
+  const row = (jid, name = 'Sample', kind = 'Chat') =>
+    `[${kind}] ${name}\n     Last: 2026-10-12, 10:00:00 | 1 messages: private preview\n     JID: ${jid} (User)`;
+  const page = rows => `Conversations (${rows.length}):\n\n${rows.join('\n\n')}`
+    + (rows.length === 20 ? '\n\nMore chats may be available - use page=1.' : '');
+  let responseText = page([
+    row('123@newsletter', 'Channel update'),
+    row('456@s.whatsapp.net', 'Personal'),
+    row('789@g.us', 'Group', 'Group'),
+    row('987@lid', 'Linked identity'),
+    row('status@broadcast', 'Status'),
+  ]);
+  const fetchImpl = async (_url, options) => {
+    requests.push(JSON.parse(options.body).params);
+    return {
+      ok: true,
+      text: async () => JSON.stringify({
+        result: { content: [{ type: 'text', text: responseText }] },
+      }),
+    };
+  };
+  const read = (name, args) => callTool(server, name, args, { fetchImpl });
+  const result = await read('whatsapp__list_chats', { limit: 1 });
+  const filtered = JSON.parse(result.text);
+  ok(result.ok && filtered.chats.length === 1 && filtered.chats[0].jid === '456@s.whatsapp.net',
+    'newer channel updates cannot replace the latest ordinary chat');
+  ok(!/newsletter|Channel update|broadcast/.test(result.text) && filtered.coverage.excludedUpdates === 2,
+    'channel and status content is removed before synthesis, not merely annotated');
+  ok(filtered.coverage.incomplete && /outgoing/.test(filtered.coverage.note),
+    'limited activity previews do not claim full received-message coverage');
+  const mixed = JSON.parse((await read('whatsapp__list_chats', {})).text);
+  ok(mixed.chats.map(chat => chat.jid).join(',') === '456@s.whatsapp.net,789@g.us,987@lid',
+    'personal, group and linked-identity chats survive filtering');
+  let pageCalls = 0;
+  const pagedFetch = async (_url, options) => {
+    const args = JSON.parse(options.body).params.arguments;
+    pageCalls += 1;
+    const rows = args.page === 0
+      ? Array.from({ length: 20 }, (_, i) => row(`${i}@newsletter`))
+      : [row('456@s.whatsapp.net')];
+    return { ok: true, text: async () => JSON.stringify({ result: { content: [{ type: 'text', text: page(rows) }] } }) };
+  };
+  const paged = await callTool(server, 'whatsapp__list_chats', { limit: 1 }, { fetchImpl: pagedFetch });
+  ok(pageCalls === 2 && JSON.parse(paged.text).chats[0].jid === '456@s.whatsapp.net',
+    'a channel-only first page is followed by a bounded conversation page');
+  pageCalls = 0;
+  const allUpdates = await callTool(server, 'whatsapp__list_chats', { limit: 1 }, {
+    fetchImpl: async () => {
+      pageCalls += 1;
+      return { ok: true, text: async () => JSON.stringify({
+        result: { content: [{ type: 'text', text: page(Array.from({ length: 20 }, (_, i) => row(`${i}@newsletter`))) }] },
+      }) };
+    },
+  });
+  const empty = JSON.parse(allUpdates.text);
+  ok(pageCalls === 3 && empty.chats.length === 0 && empty.coverage.incomplete
+      && empty.coverage.nextRead.page === 3,
+  'three channel-only pages stop with incomplete scope, not a global no-messages claim');
+  for (const args of [{ chat: '123@newsletter' }, { chat: 'status@broadcast' }, { chat: 'Channel update' }, {}]) {
+    const before = requests.length;
+    const refused = await read('whatsapp__search_messages', { query: 'test', ...args });
+    ok(!refused.ok && refused.isError && requests.length === before,
+      `unsafe or unscoped search is refused before transport: ${args.chat || 'no chat'}`);
+  }
+  const before = requests.length;
+  const refused = await read('whatsapp__list_messages', { chat: '123@newsletter' });
+  ok(!refused.ok && requests.length === before, 'direct channel reads never execute');
+  responseText = 'Messages from Personal (1):\n\n[2026-10-12] You\n  ID: sample\n  Read: yes\n  outgoing';
+  const messages = await read('whatsapp__list_messages', { chat: '456@s.whatsapp.net' });
+  ok(messages.ok && messages.text === responseText,
+    'conversation message timestamps and outgoing direction are preserved');
+  const search = await read('whatsapp__search_messages', { query: 'test', chat: '789@g.us' });
+  ok(search.ok && requests[requests.length - 1].arguments.chat === '789@g.us',
+    'scoped group search retains its exact conversation identity');
+  for (const malformed of ['Conversations (1):\n\n[Chat] Secret\n     Last: now\n     JID: unknown',
+    'Conversations (2):\n\n' + row('123@newsletter'), 'unclassified private response']) {
+    responseText = malformed;
+    const invalid = await read('whatsapp__list_chats', {});
+    ok(!invalid.ok && !invalid.text.includes('Secret') && !invalid.text.includes('private response'),
+      'unverifiable response shapes fail without leaking unclassified preview content');
+  }
+  const count = requests.length;
+  const invalid = await read('whatsapp__list_chats', { limit: 0 });
+  ok(!invalid.ok && requests.length === count, 'invalid pagination cannot silently reset to defaults');
+}
+
+conversationReads().then(() => {
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail === 0 ? 0 : 1);
+}).catch(error => {
+  console.error(error);
+  process.exit(1);
+});

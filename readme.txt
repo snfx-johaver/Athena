@@ -1273,6 +1273,8 @@ snfx-online/
                               and private MCP discovery or execution. Unknown grounding
                               markers are untrusted; ordinary private turns keep the
                               existing provider, profile and approval behaviour
+    whatsappConversationRead.js Conversation-only WhatsApp reads with bounded paging;
+                              excludes Channels/Updates before model evidence
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
@@ -1651,6 +1653,7 @@ snfx-online/
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     frost-weather.js          Weather settings, forecast route, and command-centre widget
     frost-clock.js            Timezone-aware live clock context and deterministic current-time answers
+    frost-simple-commands.js  Local greeting, identity and clock replies preserve routing gates
     frost-lifecycle-projections.js  Default-off lifecycle normalization, dedupe, privacy and projection wiring
     frost-chat-mode-bar.js    Chat / Agent routing bridge, keyboard behavior and responsive styling
     mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
