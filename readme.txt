@@ -1198,6 +1198,7 @@ snfx-online/
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
     frostActionSource.js      Lease-bound current source for exact native ENVOY draft requests
+    envoyPreviewResult.js     Strict public-source preview validation with explicit fence normalization
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table

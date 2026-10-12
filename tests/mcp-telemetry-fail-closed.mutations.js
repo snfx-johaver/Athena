@@ -48,8 +48,14 @@ const mutations = [
   {
     name: 'documentation is mistaken for message-read evidence',
     target: 'loop',
-    anchor: '&& (!toolRequirement.toolNames || toolRequirement.toolNames.includes(name))',
+    anchor: '&& (!evidenceTools || evidenceTools.includes(name))',
     replacement: '&& true',
+  },
+  {
+    name: 'chat discovery is mistaken for received-message evidence',
+    target: 'loop',
+    anchor: 'const evidenceTools = toolRequirement.evidenceToolNames || toolRequirement.toolNames;',
+    replacement: 'const evidenceTools = toolRequirement.toolNames;',
   },
   {
     name: 'budget synthesis receives executable tools',
