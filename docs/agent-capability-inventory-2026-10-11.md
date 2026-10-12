@@ -586,6 +586,58 @@ Gateway/SNFX release evidence and later WhatsApp/voice observations are
 attributed to the coordinator. This focused documentation commit was
 subsequently authorized for integration; no PR or push was created.
 
+### Canonical Frost alignment - 12 October 2026
+
+The rewritten canonical identity, entrypoint and voice are now projected into
+OpenClaw main and ten specialist workspaces, without changing the canonical
+files, runtime permissions, model selection or read-only vault mount. SNFX's
+public-safe persona was separately aligned and deployed as persona3; its
+deterministic authenticated identity response reflects the new Council identity.
+
+| Conflict measured | Resolution and retained boundary |
+| --- | --- |
+| Old personality copies and a main identity denying configured private specialists | One source-verified identity/voice projection; actual private Council membership replaces the stale local-tier claim. Membership does not prove authenticated account access. |
+| JORIS_CORE precedence over identity and routing | Explicit owner decision: canonical identity, registry and voice are authoritative; JORIS_CORE remains factual context only. |
+| Ordinary subagents omit SOUL.md | Full shared projection is in each specialist AGENTS.md; main/fast load it through SOUL.md. Compact identity/pointer files do not compete with canonical style. |
+| Every FORGE GitHub write required repeated approval; KEEPER text appeared to grant authority | Explicit owner decision: exact agreed private engineering scope and target cover implementation and shipping through verification. Public writes, new exposure, credentials, permissions, protected exports and cross-runtime transfers retain their gates; KEEPER cannot create authority. |
+| Scout startup, ingest and dream instructions assume writable work state | OpenClaw uses a runtime-scoped entrypoint, retaining read-only vault, account, tool, memory and work/private boundaries. Scout-only grants are not transplanted. |
+| Human attribution and natural voice versus closed machine receipts | Human presentation uses actual acting-agent attribution; specialist JSON and the scheduled eight-field JSON remain exact, without added prose or fields. |
+| Enabled private ENVOY preview froze the old voice | Only the existing cron message's voice snapshot/provenance was refreshed. Enabled state, model, tools, cadence, next due, delivery and prior receipt state were independently preserved. |
+| Repository Scout skill and SNFX draft route still described Scout LinkedIn creation | Obsolete skill/install instructions are marked historical. The owner additionally requested full ENVOY/OpenClaw saved-draft and actionable-board migration; this separate implementation is pending, not established by guidance synchronization. |
+
+Supported expected-hash publication updated 33 bootstrap files with exact private
+backups and preserved mode/UID/GID. The installed loader/cache/render routines
+were exercised read-only before and after: all 34 supported main/fast and
+specialist normal/subagent/cron contexts matched the planned injected guidance,
+within the existing 32,000 per-file and 60,000 aggregate budgets. Tiny planted
+budgets produced truncation warnings. This establishes next-authorized-turn
+bootstrap/cache freshness, not changes to running contexts or model compliance.
+Sequential complete 294-session inventory and PID7 owner counters were inactive
+before and after rollout; those observations are historical and are not a lock
+or universal physical-provider quiescence.
+
+Independent parent checks reproduced the canonical projection from local
+sources, all 33 retained file readback hashes, the 34 context results and exact
+cron message-only comparison. Private evidence remains in the guidance session's
+`guidance-plan.json`, `rollout-apply.json` and independent `cron.get.json`; the
+remote backup is `/home/node/.openclaw/backups/guidance-2026-10-12T13-46-12-377Z`.
+No private projection text is committed here.
+
+Current voice SHA-256 is
+`2f6d32cf439a430ab4b203075ac3fa5eeb6706a512d52ead8acd868c2e5774bc`;
+the refreshed cron payload SHA-256 is
+`033a5d75f027b292c34c36c096e53f2ee09dbe285f62ffbdfc4680a4e576abf9`.
+Job `3adb1bcd-0f12-4e39-a11d-2efaffc13096` remains enabled with next due
+14 October 2026 08:30 Europe/Amsterdam (06:30 UTC). No enable, replay, manual
+cron run, model run, restart or reset accompanied this update. The earlier
+accepted preview does not validate model behavior against the refreshed payload.
+
+Generic guidance controls are integrated as `d2e96b81`, with all existing unit
+enrolment preserved; `ci:fast` and focused guidance/FORGE controls passed. The
+integrated full unit run stopped at the pre-existing widget-catalogue assertion
+expecting CSS version54 while both unchanged HTML entrypoints load version55.
+It is not recorded as a full-suite pass.
+
 ### OpenClaw references
 
 - [Tools versus skills versus plugins](https://docs.openclaw.ai/tools)
