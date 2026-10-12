@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('node:fs');
 const path = require('path');
+const vm = require('node:vm');
 const { pathToFileURL } = require('url');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const { directActionSource, createFrostActionSourceHandler } = require('../lib/frostActionSource');
@@ -12,6 +13,27 @@ const {
 } = require('../integrations/scout/native-envoy-action-source.cjs');
 
 async function nativeSourceControls() {
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const auth = serverSource.match(/function frostInteractiveAuth\(req, res, next\) \{[^]*?\n\}/);
+  assert.ok(auth, 'Actual machine auth guard must be extractable');
+  const calls = [];
+  const authContext = {
+    requireAuth: (_req, _res, next) => { calls.push('auth'); next(); },
+    verifyCsrfUnsafe: (_req, _res, next) => { calls.push('csrf'); next(); },
+  };
+  vm.runInNewContext(auth[0] + '\nthis.guard = frostInteractiveAuth;', authContext);
+  for (const [method, requestPath, machine] of [
+    ['POST', '/actions/12345678-1234-4234-9234-123456789abc/source', true],
+    ['GET', '/actions/12345678-1234-4234-9234-123456789abc/source', false],
+    ['POST', '/actions/not-a-uuid/source', false],
+    ['POST', '/actions/12345678-1234-4234-9234-123456789abc', false],
+    ['POST', '/boards/private/source', false],
+  ]) {
+    calls.length = 0;
+    authContext.guard({ method, path: requestPath }, {}, () => calls.push('next'));
+    assert.deepStrictEqual(calls, machine ? ['next'] : ['auth', 'csrf', 'next']);
+  }
+  assert.match(serverSource, /app\.post\('\/api\/frost\/actions\/:id\/source',\s*frostIngestLimiter,\s*requireFrostActionRuntime,\s*createFrostActionSourceHandler\(\{\s*store: dal\.frostActions,\s*workerIdFor: frostActionWorker,\s*logger,/);
   const nativeSkill = fs.readFileSync(path.join(
     __dirname, '..', 'integrations', 'scout', 'envoy-linkedin', 'SKILL.md',
   ), 'utf8');

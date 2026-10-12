@@ -110,6 +110,12 @@ check('every registered agent projects extended execution contracts without expo
     runtimes: ['openclaw'],
     operations: { read: { capability: 'memory.read', approval: 'observe', allowedTools: 'not-an-array' } },
   }), /Invalid agent operation allowedTools/);
+  for (const [key, value] of [['runtimes', ['foreign-runtime']], ['constraints', [false]]]) {
+    assert.throws(() => validateResponsibilitySource({
+      runtimes: ['scout'],
+      operations: { read: { capability: 'memory.read', approval: 'observe', [key]: value } },
+    }), new RegExp(`Invalid agent operation ${key}`));
+  }
 });
 
 check('schema validation rejects additional and nested metadata', () => {

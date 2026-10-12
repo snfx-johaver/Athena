@@ -168,6 +168,7 @@ const {
   toOpenAiTool: toOpenAiMcpTool,
 } = require('./lib/mcpClient');
 const { resolveMcpTrustBoundary } = require('./lib/mcpTrustBoundary');
+const { createFrostActionSourceHandler } = require('./lib/frostActionSource');
 const {
   contentChunk: mcpContentChunk,
   createSseLineReader,
@@ -1228,6 +1229,7 @@ function frostInteractiveAuth(req, res, next) {
     || req.path === '/knowledge/get'
     || req.path === '/actions/claim'
     || /^\/actions\/[^/]+\/ack$/.test(req.path)
+    || /^\/actions\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/source$/i.test(req.path)
   );
   if (machineRoute) return next();
   return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
@@ -2031,6 +2033,15 @@ app.post('/api/frost/actions/claim', frostIngestLimiter, requireFrostActionRunti
     res.status(500).json({ error: 'Failed to claim board action' });
   }
 });
+
+app.post('/api/frost/actions/:id/source',
+  frostIngestLimiter,
+  requireFrostActionRuntime,
+  createFrostActionSourceHandler({
+    store: dal.frostActions,
+    workerIdFor: frostActionWorker,
+    logger,
+  }));
 
 app.post('/api/frost/actions/:id/ack', frostIngestLimiter, requireFrostActionRuntime, async (req, res) => {
   try {
