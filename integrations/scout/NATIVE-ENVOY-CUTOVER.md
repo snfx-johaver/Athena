@@ -147,6 +147,29 @@ The isolated actual native-worker roundtrip and 63 existing native legacy/
 feedback checks also passed against the patched stage. They are not live
 native installation or scheduler evidence.
 
+### Private replacement preview boundary
+
+`lib\envoyPreviewResult.js` exports
+`normaliseEnvoyPreview(text, evidence)` for the trusted producer/bridge boundary.
+Evidence must come from the exact completed OpenClaw run, not model-supplied
+metadata: `runtimeId`, `agentId`, `provider`, `model`, actual `toolCalls`
+(`id`, `name`) and matching `toolResults`
+(`toolCallId`, `toolName`, `isError`, `text`).
+The normalizer accepts bare JSON or exactly one JSON fence with no outside
+prose and explicitly returns `normalization: "none" | "single-json-fence"`.
+It rejects malformed/duplicate/extra fields, unapproved effects, unverified
+series numbers, oversized output, wrong runtime/model, more than three actual
+searches, other tools, missing/error results and URLs not exactly returned by
+those results. The preview has exactly eight fields: `agent`, `status`, `title`,
+`body`, `sources`, `approval_required`, `scheduled_at`, `published`.
+
+Use this shared boundary when comparing the existing private activity bridge
+against the completed preview; accepting a fence is measured normalization,
+not evidence that the original text was raw JSON. Successful normalization
+does not prove bridge delivery or enforce a future search budget. A failed
+validation must leave the producer disabled with the exact failure surfaced.
+Controls are enrolled in `tests\scout-board-action-consumer.js`.
+
 ## Activation and rollback
 
 Do not enable the OpenClaw Wednesday 08:30 replacement until the **exact old

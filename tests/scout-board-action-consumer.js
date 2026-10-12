@@ -8,6 +8,7 @@ const { pathToFileURL } = require('url');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const { directActionSource, createFrostActionSourceHandler } = require('../lib/frostActionSource');
 const { buildAction, requiredMarkers } = require('../lib/sentinelLinkedinDraft');
+const { normaliseEnvoyPreview } = require('../lib/envoyPreviewResult');
 const {
   validateDirectEnvoySource, directEnvoyWork, validateDirectEnvoyResult,
 } = require('../integrations/scout/native-envoy-action-source.cjs');
@@ -34,6 +35,44 @@ async function nativeSourceControls() {
     assert.deepStrictEqual(calls, machine ? ['next'] : ['auth', 'csrf', 'next']);
   }
   assert.match(serverSource, /app\.post\('\/api\/frost\/actions\/:id\/source',\s*frostIngestLimiter,\s*requireFrostActionRuntime,\s*createFrostActionSourceHandler\(\{\s*store: dal\.frostActions,\s*workerIdFor: frostActionWorker,\s*logger,/);
+  const preview = {
+    agent: 'envoy', status: 'preview', title: 'Public data foundations', body: 'A public-source preview.',
+    sources: ['https://example.org/report'], approval_required: true, scheduled_at: null, published: false,
+  };
+  const evidence = {
+    runtimeId: 'openclaw', agentId: 'envoy', provider: 'ollama', model: 'qwen3.6:27b',
+    toolCalls: [{ id: 'search-1', name: 'web_search' }],
+    toolResults: [{
+      toolCallId: 'search-1', toolName: 'web_search', isError: false, text: 'https://example.org/report',
+    }],
+  };
+  const json = JSON.stringify(preview);
+  assert.strictEqual(normaliseEnvoyPreview(json, evidence).normalization, 'none');
+  assert.strictEqual(normaliseEnvoyPreview(`\`\`\`json\n${json}\n\`\`\``, evidence).normalization, 'single-json-fence');
+  for (const text of [
+    `outside\n\`\`\`json\n${json}\n\`\`\``, `\`\`\`json\n${json}\n\`\`\`\noutside`,
+    `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``, `${json}\n${json}`,
+    json.replace('"agent":"envoy"', '"agent":"atlas","agent":"envoy"'),
+    json.replace('"agent":"envoy"', '"agent":"atlas","\\u0061gent":"envoy"'),
+    '{malformed}', 'null', '[]', JSON.stringify({ ...preview, extra: true }),
+    JSON.stringify({ ...preview, scheduled_at: '2026-10-14' }),
+    JSON.stringify({ ...preview, published: true }),
+    JSON.stringify({ ...preview, approval_required: false }),
+    JSON.stringify({ ...preview, title: 'AI Loop #47' }),
+    JSON.stringify({ ...preview, body: 'word '.repeat(121) }),
+    JSON.stringify({ ...preview, sources: ['https://example.org/unreturned'] }),
+    JSON.stringify({ ...preview, sources: ['https://127.0.0.1/report'] }),
+    JSON.stringify({ ...preview, sources: ['https://user:secret@example.org/report'] }),
+    JSON.stringify({ ...preview, body: 'x'.repeat(1201) }),
+  ]) assert.throws(() => normaliseEnvoyPreview(text, evidence), /Invalid ENVOY preview/);
+  for (const patch of [
+    { runtimeId: 'scout' }, { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
+    { toolCalls: [] }, { toolCalls: Array(4).fill(evidence.toolCalls[0]) },
+    { toolCalls: [{ id: 'search-1', name: 'send' }] }, { toolResults: [] },
+    { toolResults: [{ ...evidence.toolResults[0], isError: true }] },
+    { toolResults: [{ ...evidence.toolResults[0], toolCallId: 'foreign' }] },
+    { toolResults: [{ ...evidence.toolResults[0], text: 'https://example.org/report-unrelated' }] },
+  ]) assert.throws(() => normaliseEnvoyPreview(json, { ...evidence, ...patch }), /Invalid ENVOY preview/);
   const nativeSkill = fs.readFileSync(path.join(
     __dirname, '..', 'integrations', 'scout', 'envoy-linkedin', 'SKILL.md',
   ), 'utf8');
