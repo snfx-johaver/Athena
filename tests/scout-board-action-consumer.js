@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('node:fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { createFrostActionStore } = require('../lib/frostActionStore');
@@ -11,6 +12,18 @@ const {
 } = require('../integrations/scout/native-envoy-action-source.cjs');
 
 async function nativeSourceControls() {
+  const nativeSkill = fs.readFileSync(path.join(
+    __dirname, '..', 'integrations', 'scout', 'envoy-linkedin', 'SKILL.md',
+  ), 'utf8');
+  for (const requirement of [
+    'name: envoy-linkedin', 'Frost/ENVOY', 'NEXUS-owned',
+    'scheduler_post_id', 'ie8whq4cmqira6uf',
+  ]) {
+    assert.ok(nativeSkill.includes(requirement), `Native skill missing boundary: ${requirement}`);
+  }
+  assert.ok(!nativeSkill.includes('/home/node/'), 'Scout must not use private OpenClaw filesystem paths');
+  assert.ok(nativeSkill.includes('Never export work sources/credentials into private'));
+  assert.ok(nativeSkill.includes('Never publish, comment, like, repost, publicly'));
   const now = Date.now();
   const board = {
     slug: 'envoy-linkedin-prompt-drafts', agent_key: 'envoy', checksum: 'a'.repeat(64),
