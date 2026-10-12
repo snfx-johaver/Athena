@@ -109,6 +109,14 @@ The coordinator also observed a separate VoiceController task-promise lifetime
 bug preventing interruption cancellation after accepted creation; its repair
 is coordinator-owned and not proved complete by this private-preview cutover.
 
+**Separate voice acceptance, 12 October 11:25:17 UTC:** the coordinator deployed
+source6064b631/app179 and separately verified actual VoiceController interruption
+through matching cancellation POST200, accepted child Gateway run
+`7b12443c-4a7a-403f-865f-d641f95fe7f3`, `gateway_abort`, confirmed child/root
+settlement and released composer/voice ownership. This supersedes the voice
+repair limitation above, not the WhatsApp failure or future preview-enforcement
+limits. Input was a controlled public transcript, not an acoustic-recognition test.
+
 ## Catalogue and projection rules
 
 - **Native/plugin catalogue:** 90 definitions from a live read RPC; MCP tools are listed separately.
