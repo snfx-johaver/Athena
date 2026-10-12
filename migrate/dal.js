@@ -20,6 +20,7 @@
  */
 
 const { Pool } = require('pg');
+const { createHash } = require('node:crypto');
 const bcrypt = require('bcrypt');
 const formatter = require('../lib/linkedinFormatter');
 const postOrder = require('../lib/postOrder');
@@ -500,7 +501,8 @@ const frost = {
       [
         board.slug, board.agentKey || null, board.title || '', board.summary || '',
         board.bodyMd || '', board.bodyHtml || '', board.visibility || 'private',
-        board.sourcePath || '', board.checksum || '',
+        board.sourcePath || '', board.checksum
+          || createHash('sha256').update(board.bodyMd || '', 'utf8').digest('hex'),
         board.publishedAt || new Date(), JSON.stringify(board.metadata || {}),
         board.category || '', board.pinned === true, board.sortOrder || 0,
         JSON.stringify(board.synopsis || {}),

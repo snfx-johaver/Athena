@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const vm = require('node:vm');
+const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { PGlite } = require('@electric-sql/pglite');
 const { buildAction, BOARD_SLUG } = require('../lib/sentinelLinkedinDraft');
@@ -39,6 +40,39 @@ function claimed(prepared, id = '12345678-1234-4234-9234-123456789abc') {
 }
 
 async function main() {
+  const dalSource = fs.readFileSync(path.join(root, 'migrate', 'dal.js'), 'utf8');
+  const upsertSource = dalSource.match(/  async upsertBoard\(board\) \{[\s\S]*?\n  \},/);
+  assert.ok(upsertSource, 'extract the actual board persistence method');
+  const boardDb = new PGlite();
+  try {
+    const schema = fs.readFileSync(path.join(root, 'migrate', 'schema.sql'), 'utf8');
+    const boardTable = schema.match(/CREATE TABLE IF NOT EXISTS frost_boards \([^]*?\n\);/);
+    assert.ok(boardTable);
+    await boardDb.exec(boardTable[0].replace('uuid_generate_v4()', 'gen_random_uuid()'));
+    await boardDb.exec(`ALTER TABLE frost_boards ADD COLUMN category TEXT,
+      ADD COLUMN pinned BOOLEAN, ADD COLUMN sort_order INTEGER, ADD COLUMN synopsis JSONB;`);
+    const persistBoard = new Function('getPool', 'createHash',
+      `return ({${upsertSource[0]}}).upsertBoard;`)(() => boardDb, createHash);
+    const readBoard = async slug => (await boardDb.query(
+      'SELECT * FROM frost_boards WHERE slug = $1', [slug])).rows[0];
+    const body = '# Public preview\nExact Unicode evidence: \u{1f310}';
+    await persistBoard({ slug: 'openclaw-envoy-activity', bodyMd: body });
+    const checksum = (await readBoard('openclaw-envoy-activity')).checksum;
+    assert.equal(checksum, createHash('sha256').update(body, 'utf8').digest('hex'));
+    assert.match(checksum, /^[a-f0-9]{64}$/);
+    await persistBoard({ slug: 'openclaw-envoy-activity', bodyMd: body, publishedAt: new Date() });
+    assert.equal((await readBoard('openclaw-envoy-activity')).checksum, checksum,
+      'timestamps cannot invalidate an unchanged public preview');
+    await persistBoard({ slug: 'openclaw-envoy-activity', bodyMd: `${body}\nChanged` });
+    assert.notEqual((await readBoard('openclaw-envoy-activity')).checksum, checksum,
+      'actual source body changes invalidate the binding');
+    await persistBoard({ slug: 'legacy', bodyMd: body, checksum: 'legacy-producer-hash' });
+    assert.equal((await readBoard('legacy')).checksum, 'legacy-producer-hash',
+      'existing producer and historical bindings stay intact');
+  } finally {
+    await boardDb.close();
+  }
+  console.log('ENVOY actual DAL upsert: missing checksum binds exact UTF-8 body, stable repeats, source drift and legacy preservation passed.');
   const { createEnvoyDraftAdapter } = await import(pathToFileURL(path.join(root,
     'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs')).href);
   const { createActionConsumer } = await import(pathToFileURL(path.join(root,

@@ -1940,6 +1940,9 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
       return res.status(404).json({ error: 'Private board not found' });
     }
     const requestedChecksum = String(req.body && req.body.board_checksum || '').trim();
+    if (!/^[a-f0-9]{64}$/.test(String(board.checksum || ''))) {
+      return res.status(409).json({ error: 'Board source checksum is unavailable; its producer must republish before actions can be reviewed' });
+    }
     if (!/^[a-f0-9]{64}$/.test(requestedChecksum)
         || requestedChecksum !== String(board.checksum || '')) {
       return res.status(409).json({ error: 'Board changed after review; reopen the action preview' });

@@ -166,6 +166,14 @@ transaction locks and revalidates the source again.
 
 ### Private scheduler persistence
 
+Board persistence supplies a missing producer checksum as SHA-256 of the exact
+normalized Markdown body encoded as UTF-8, matching the runtime-board publisher.
+An unchanged body retains its checksum across polling and timestamp updates;
+body changes invalidate reviewed actions. Nonempty producer checksums are
+preserved, including historical bindings. Existing checksum-less rows require
+a separately controlled, checksum-only backfill before review; neither the
+64-hex review guard nor claimed-source validation is bypassed.
+
 `envoy-draft.mjs` calls native `runtime.webSearch.search` once, bounded to three
 results, then `runtime.llm.complete` with hardcoded ENVOY, one user message and
 `execution.mode=isolated-agent-runtime`. No tools, session lifecycle, delivery,
