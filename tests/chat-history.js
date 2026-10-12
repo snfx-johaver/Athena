@@ -310,9 +310,87 @@ async function testClearAndCancelControls() {
   assert.deepStrictEqual(cancellations, [[alice.id, 'alice'], [alice.id, 'bob']]);
   await testLateDirectResponses(app);
   await testAgentWidgetCancellation();
+  await testVoiceAgentLifetime(app);
+  const earlyVoiceCompletion = app.replace('return voiceTaskCompletion;', 'return null;');
+  assert.notStrictEqual(earlyVoiceCompletion, app, 'Early-completion mutation must change the actual source');
+  await assert.rejects(testVoiceAgentLifetime(earlyVoiceCompletion),
+    /Voice abort owner must remain pending after task acceptance/);
   testLateRouting(app);
   testLateVoiceResponses();
   console.log('  ok  owner-scoped clear, confirmation/error/late-write controls and immutable Agent cancellation');
+}
+
+async function testVoiceAgentLifetime(app) {
+  const source = app.match(/^      function doAgentTask\([^]*?^      \}/m)[0];
+  for (const outcome of ['completed', 'failed', 'cancelled', 'interrupted', 'creation-failed', 'text']) {
+    const calls = [];
+    let recovery;
+    let interrupted;
+    const task = { id: 'owned-task', status: 'queued', agent_id: 'main', runtime_id: 'openclaw' };
+    const node = () => ({ appendChild() {}, replaceChildren() {}, append() {},
+      innerHTML: '', textContent: '' });
+    const context = {
+      Promise, JSON, Error, AbortSignal, encodeURIComponent, fetch, EventSource: function() {},
+      historyClearGeneration: 0, browserConversationGeneration: 0,
+      currentConversationId: 'conversation', currentProvider: 'openclaw',
+      openclawConfigured: true, chatInFlight: false, isStreaming: false,
+      historyWriteChain: Promise.resolve(), chatHistory: [], lifecycleProjector: null,
+      sendBtn: {}, document: { createElement: node }, appendMessage: node,
+      showTyping() {}, hideTyping() {}, appendExecutionVisibility() {},
+      agentTaskVisibility: () => ({ agentId: 'main' }), delegatedAgentLabel: () => 'Frost',
+      resolveAgentTaskOwner: () => ({ id: 'main' }),
+      publishRequestPath: () => ({ id: 'request' }), updateRequestPath() {},
+      formatMarkdown: value => value, createAgentTaskCancelControl: node,
+      persistDurableMessage() {},
+      beginClientTurn(cancel) {
+        const turn = { interrupted: false };
+        interrupted = () => { turn.interrupted = true; cancel(); };
+        return turn;
+      },
+      endChatTurn() { context.chatInFlight = false; },
+      window: {
+        SNFXChatHistoryState: { buildAgentTaskObjective: (_history, objective) => objective },
+        snfxCsrfToken: () => 'csrf',
+        async snfxCsrfFetch(url, init) {
+          calls.push({ url, init });
+          return { ok: outcome !== 'creation-failed',
+            json: async () => ({ task: url.endsWith('/cancel')
+              ? { ...task, status: 'cancelled' } : task, error: 'Creation denied' }) };
+        },
+        SNFXAgentTaskRecovery: { create(options) {
+          recovery = options;
+          return { start() { return this; }, reconcile() {} };
+        } },
+      },
+    };
+    vm.runInNewContext(`${source}\nthis.run = doAgentTask;`, context);
+    let settled = false;
+    const pending = context.run('Public read-only fixture', outcome === 'text' ? 'text' : 'voice',
+      'openclaw', undefined).then(() => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    if (outcome === 'creation-failed' || outcome === 'text') {
+      assert.strictEqual(settled, true, 'Creation failure and text dispatch must not acquire a voice lifetime');
+      if (outcome === 'creation-failed') assert.strictEqual(context.chatInFlight, false);
+      else recovery.onTerminal({ ...task, status: 'completed' });
+    } else {
+      assert.strictEqual(settled, false, 'Voice abort owner must remain pending after task acceptance');
+      if (outcome === 'interrupted') {
+        interrupted();
+        await pending;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(calls.filter(call => call.url.endsWith('/cancel')).length, 1);
+        assert.strictEqual(calls[1].url, '/api/frost/tasks/owned-task/cancel');
+        assert.strictEqual(calls[1].init.method, 'POST');
+        recovery.onTerminal({ ...task, status: 'cancelled' });
+      } else {
+        recovery.onTerminal({ ...task, status: outcome });
+        await pending;
+        assert.strictEqual(calls.length, 1, 'Terminal completion must not request cancellation');
+      }
+      assert.strictEqual(settled, true);
+      assert.strictEqual(context.chatInFlight, false);
+    }
+  }
 }
 
 async function testAgentWidgetCancellation() {

@@ -226,6 +226,7 @@ async function main() {
     assert.ok(handler, 'real task completion renderer must be extractable');
     for (const status of ['completed', 'failed', 'cancelled']) {
       let unlocked = 0;
+      let voiceSettled = 0;
       const history = [];
       const persisted = [];
       const context = {
@@ -246,6 +247,7 @@ async function main() {
         task,
         turn: { interrupted: false },
         endChatTurn() { unlocked++; },
+        finishVoiceTask() { voiceSettled++; },
       };
       const onTerminal = vm.runInNewContext(`(function(latest) { ${handler[1]} })`, context);
       create({
@@ -262,11 +264,13 @@ async function main() {
       FakeEventSource.instances.at(-1).emit('task.' + status);
       await flush();
       assert.strictEqual(unlocked, 1, `${status} must execute actual composer cleanup`);
+      assert.strictEqual(voiceSettled, 1, `${status} must settle the voice delegation lifetime`);
       assert.strictEqual(history[0].content, 'Actual GRID result');
       assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
       context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
       assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);
       assert.strictEqual(unlocked, 2, 'renderer failure must still unlock composer in finally');
+      assert.strictEqual(voiceSettled, 2, 'renderer failure must still settle voice ownership in finally');
     }
   }
 

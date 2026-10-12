@@ -20,6 +20,10 @@ to the newly selected chat, including queued history writes. Task recovery still
 reconciles the authoritative terminal state and releases the composer. Completed
 receipt summaries retain bounded Markdown line breaks in task, run and artifact
 storage; titles and activity labels remain single-line.
+Voice delegation keeps its abort owner alive until the durable task reaches a
+terminal state or the voice turn is interrupted, not merely until task creation
+is accepted. Interruption requests cancellation of that exact durable task and
+continues reconciling its authoritative terminal state.
 The Chat / Agent segmented control sits at the top of the chat panel. Its
 buttons drive the existing mode selector, so routing, conversation restore,
 provider settings and permissions have the same source of truth. Arrow keys,

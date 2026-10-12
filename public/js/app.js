@@ -11111,6 +11111,15 @@
         var cancellationRequested = false;
         var cancellationMessage = null;
         var taskRecovery;
+        var settleVoiceTask;
+        var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
+          settleVoiceTask = resolve;
+        }) : null;
+        function finishVoiceTask() {
+          if (!settleVoiceTask) return;
+          settleVoiceTask();
+          settleVoiceTask = null;
+        }
         var turn = beginClientTurn(function() {
           hideTyping();
           endChatTurn(turn);
@@ -11118,6 +11127,7 @@
           updateInterruptedTaskMessage(
             'Agent task interruption requested. Effects already executed may not be reversible.');
           if (createdTask) requestInterruptedTaskCancellation(createdTask);
+          finishVoiceTask();
         }, signal);
         function updateInterruptedTaskMessage(text) {
           cancellationMessage.textContent = text;
@@ -11219,11 +11229,13 @@
           if (turn.interrupted) {
             if (task) requestInterruptedTaskCancellation(task);
             else updateInterruptedTaskMessage('Agent task creation interrupted before dispatch. No task was started.');
+            finishVoiceTask();
             return;
           }
           if (!task) {
             updateRequestPath('interrupted', null, requestPath.id);
             if (clearGeneration === historyClearGeneration) endChatTurn(turn);
+            finishVoiceTask();
             return;
           }
           if (ownsConversation()) hideTyping();
@@ -11387,6 +11399,7 @@
             onTerminal: function(latest) {
               if (turn.interrupted) {
                 reportInterruptedTaskStatus(latest);
+                finishVoiceTask();
                 return;
               }
               try {
@@ -11420,10 +11433,12 @@
                 }
               } finally {
                 if (clearGeneration === historyClearGeneration) endChatTurn(turn);
+                finishVoiceTask();
               }
             },
           }).start();
         }).catch(function(error) {
+          finishVoiceTask();
           if (error.task && error.task.id) {
             createdTask = error.task;
             taskExecution = agentTaskVisibility(error.task, false);
@@ -11452,6 +11467,8 @@
             appendExecutionVisibility(taskMessage, taskExecution);
           }
           if (clearGeneration === historyClearGeneration) endChatTurn(turn);
+        }).then(function() {
+          return voiceTaskCompletion;
         });
       }
 
