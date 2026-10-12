@@ -186,10 +186,56 @@ There is no broad retry or fallback to an ordinary agent turn.
 The isolated completion explicitly requests the documented `reasoning: "off"`
 control for this bounded six-field JSON task, retaining the same 1,600-token
 hint, Qwen27 model and 90-second native deadline. The host's native Ollama
-transport maps that control to `think=false`; no provider internals are called
-by the plugin. Empty visible output remains blocked, and hidden thinking is
-never promoted to a preview. A measured native empty-output rejection does
-not establish reasoning-token exhaustion without actual token/finish metadata.
+embedded-agent wrapper maps that control to `think=false`, but this is not the
+isolated simple-completion execution path. The earlier claim that this mapping
+proved the isolated request's wire control is superseded by the findings below.
+No provider internals are called by the plugin. Empty visible output remains
+blocked, and hidden thinking is never promoted to a preview. A measured native
+empty-output rejection does not establish reasoning-token exhaustion without
+actual token/finish metadata.
+
+#### Measured native blocker and corrected execution-path evidence
+
+Four coordinated live UI actions failed without scheduler persistence:
+`25f3d043-8edf-4d28-8b56-4c20e05589be` (inactive Gateway caller),
+`c1fe91de-7063-4b52-b3a4-ab23495a4902` (HTTP 504 and disconnected bridge),
+`7482e626-f81b-4aad-bbe1-8b1cae142eba` (native empty visible output), and
+`49cdc727-4ec4-4559-8caf-dd8fb6bade30` (the same native empty-output rejection
+after the explicit request-level reasoning-off control). Exact read-only
+database checks found zero linked scheduler rows for each. No failed action was
+replayed, and no completed native receipt or saved-draft success is claimed.
+Readiness was subsequently disabled persistently; actual API and disabled
+button readback confirmed unavailability. History, status and cancellation
+remain available.
+
+Read-only inspection of the installed native package resolved the isolated
+import chain: the harness imports public `plugin-sdk/simple-completion-runtime.js`,
+which exports `host-prepared-isolated-completion-gyLjX_hO.mjs`; that calls
+`simple-completion-execution-BUiGo_su.mjs`, then `completeSimple` in
+`stream-ZQ6dsG3P.mjs` and the provider's simple-completion dispatch.
+The provider loader's simple-completion wrapper invokes only
+`wrapSimpleCompletionStreamFn`. The shipped Ollama provider declares
+`createStreamFn` and `wrapStreamFn`, but not that simple-completion hook.
+Its raw native stream maps the maximum-token option to `num_predict` and derives
+`think` from model parameters, not the request's reasoning option. The
+embedded-agent `wrapStreamFn` reasoning mapping therefore cannot establish
+isolated execution behavior.
+
+These are observations of the installed static import/hook path, not captured
+wire options. Existing bounded diagnostic/capture telemetry did not provide
+effective `think`, terminal stop reason or token counts for the failures.
+Reasoning-only token exhaustion remains an unverified hypothesis. Another
+budget/model/control change or model trial is not justified by these findings.
+
+The minimum supported upstream investigation is an official Ollama
+simple-completion hook that honors the documented request-level reasoning
+control, plus privacy-safe metadata on empty-output rejection: effective
+thinking control, requested token bound, terminal stop reason, visible/thinking
+character counts and available input/output token counts with model/runtime
+attribution. Do not log prompts, provider content or credentials. This is a
+separate native SDK/provider scope requiring explicit approval, not permission
+to patch compiled internals, bypass caller authority, retry failed actions or
+claim scheduler persistence from HTTP success.
 
 The fsynced private spool precedes ACK; restart replays without new inference,
 but freshly rechecks admission and guidance. Corrupt spools stop rather than
