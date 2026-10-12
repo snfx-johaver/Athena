@@ -113,6 +113,13 @@ function memoryRepository() {
     async confirmCancellation(taskId, activity) {
       const task = tasks.get(taskId);
       if (task.status !== 'cancellation_requested') return null;
+      if ([...tasks.values()].some(child => child.parent_task_id === taskId
+          && child.cancellation_state === 'unconfirmed')) return null;
+      if ([...runs.values()].some(run => run.task_id === taskId)
+          && (!task.repository_context.handoffOutcome
+            || [...tasks.values()].some(child => child.parent_task_id === taskId
+              && (!['completed', 'failed', 'cancelled'].includes(child.status)
+                || child.cancellation_state === 'unconfirmed')))) return null;
       return this.updateTask(taskId, {
         status: 'cancelled', cancellationState: 'confirmed', currentActivity: activity,
       });
@@ -153,13 +160,16 @@ function memoryRepository() {
       const children = await this.listChildren(taskId);
       if (task.status !== previousStatus) return null;
       if (!children.length || children.some((child) => !['completed', 'failed', 'cancelled'].includes(child.status))) return null;
-      task.status = previousStatus === 'cancellation_requested' ? 'cancelled'
+      const cancellationUnconfirmed = children.some(child => child.cancellation_state === 'unconfirmed');
+      task.status = cancellationUnconfirmed ? 'failed' : previousStatus === 'cancellation_requested' ? 'cancelled'
         : children.every((child) => child.status === 'completed') ? 'completed' : 'failed';
       task.result_summary += '\n' + children.map((child) =>
         `${child.agent_id} [${child.status}]: ${child.result_summary || child.current_activity}`).join('\n');
       task.current_activity = task.status === 'completed' ? 'Specialist results completed'
         : task.status === 'cancelled' ? 'Specialist cancellation confirmed' : 'A specialist did not complete';
-      task.error_code = task.status === 'failed' ? 'handoff_failed' : null;
+      task.error_code = cancellationUnconfirmed ? 'cancellation_unconfirmed'
+        : task.status === 'failed' ? 'handoff_failed' : null;
+      if (cancellationUnconfirmed) task.cancellation_state = 'unconfirmed';
       return { ...task, children };
     },
     async finishRun(id, status, resultSummary, errorCode) {
@@ -1794,6 +1804,113 @@ function memoryRepository() {
     assert.deepStrictEqual(cursors, [null, 'root-199']);
     assert.strictEqual(reconciled.length, 201);
     assert.strictEqual(reconciled.at(-1), 'root-200');
+  });
+
+  await check('unconfirmed remote cancellation cannot become a cancelled child or successful lead', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await fixture.service.executeTask(root.id);
+    const [child] = await fixture.repository.listChildren(root.id);
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    fixture.adapter.startTask = async (_task, context) => {
+      started();
+      return new Promise(resolve => context.signal.addEventListener('abort', () => resolve({
+        ok: false, code: 'cancellation_unconfirmed', reason: 'cancellation_unconfirmed',
+        cancellationState: 'unconfirmed', summary: 'The exact remote run stop could not be confirmed.',
+      }), { once: true }));
+    };
+    const running = fixture.service.executeTask(child.id);
+    await ready;
+    await fixture.service.cancelTask(root.id, root.owner);
+    await running;
+    const failed = await fixture.repository.getTask(child.id);
+    assert.strictEqual(failed.status, 'failed');
+    assert.strictEqual(failed.cancellation_state, 'unconfirmed');
+    assert.strictEqual(failed.error_code, 'cancellation_unconfirmed');
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+    assert.strictEqual((await fixture.repository.getTask(root.id)).cancellation_state, 'unconfirmed');
+    assert.strictEqual(fixture.repository.events.some(event =>
+      event.task_id === child.id && event.event_type === 'task.cancelled'), false);
+  });
+
+  await check('a redelivered cancellation cannot fabricate stop confirmation for an already claimed remote run', async () => {
+    const fixture = handoffFixture();
+    const root = (await fixture.create()).task;
+    await fixture.repository.claimRun(root.id, root.runtime_id);
+    await fixture.repository.updateTask(root.id, { status: 'cancellation_requested' });
+    await fixture.service.executeTask(root.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'cancellation_requested');
+    assert.deepStrictEqual(fixture.starts, []);
+    assert.strictEqual(fixture.repository.events.some(event => event.event_type === 'task.cancelled'), false);
+    const queries = [];
+    const repository = createAgentFabricRepository({
+      async query(sql) { queries.push(sql); return { rows: [] }; },
+    });
+    await repository.confirmCancellation(root.id, 'Before dispatch');
+    assert.match(queries[0], /NOT EXISTS \(SELECT 1 FROM frost_agent_runs/);
+    assert.match(queries[0], /c\.status NOT IN \('completed', 'failed', 'cancelled'\)/);
+  });
+
+  await check('a success-shaped routing receipt with no child cannot complete a lead', async () => {
+    const fixture = handoffFixture([]);
+    const root = (await fixture.create()).task;
+    await fixture.service.executeTask(root.id);
+    const failed = await fixture.repository.getTask(root.id);
+    assert.strictEqual(failed.status, 'failed');
+    assert.strictEqual(failed.error_code, 'handoff_invalid');
+    assert.strictEqual(fixture.repository.tasks.size, 1);
+    assert.strictEqual(fixture.repository.events.some(event => event.event_type === 'task.completed'), false);
+  });
+
+  await check('real PostgreSQL rejects claimed-run cancellation and preserves unconfirmed child stop failures', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const crypto = require('node:crypto');
+    const { PGlite } = require('@electric-sql/pglite');
+    const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    try {
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+      const repository = createAgentFabricRepository(db);
+      const create = () => repository.createTask({
+        owner: 'fixture-owner', title: 'Bounded routing', objective: 'Offline lifecycle control',
+        runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,
+        correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'],
+        repositoryContext: {}, sensitivity: 'private',
+      });
+      const queued = await create();
+      await repository.updateTask(queued.id, { status: 'cancellation_requested' });
+      assert.strictEqual((await repository.confirmCancellation(queued.id, 'Before dispatch')).status, 'cancelled');
+      const claimed = await create();
+      await repository.claimRun(claimed.id, claimed.runtime_id);
+      await repository.updateTask(claimed.id, { status: 'cancellation_requested' });
+      assert.strictEqual(await repository.confirmCancellation(claimed.id, 'Before dispatch'), null);
+      for (const cancellationState of ['unconfirmed', 'confirmed']) {
+        const root = await create();
+        const run = await repository.claimRun(root.id, root.runtime_id);
+        const [child] = await repository.delegateTask(root, run.id, 'Routing prepared', {}, [{
+          title: 'Specialist review', objective: 'Read-only fixture', agentId: 'sentinel',
+          correlationId: crypto.randomUUID(), repositoryContext: {},
+        }]);
+        await repository.updateTask(root.id, { status: 'cancellation_requested' });
+        assert.strictEqual(await repository.settleDelegation(root.id), null);
+        assert.strictEqual(await repository.confirmCancellation(root.id, 'Before dispatch'), null);
+        await repository.updateTask(child.id, {
+          status: cancellationState === 'confirmed' ? 'cancelled' : 'failed',
+          cancellationState,
+        });
+        if (cancellationState === 'unconfirmed') {
+          assert.strictEqual(await repository.confirmCancellation(root.id, 'Before dispatch'), null);
+        }
+        const settled = await repository.settleDelegation(root.id);
+        assert.strictEqual(settled.status, cancellationState === 'confirmed' ? 'cancelled' : 'failed');
+        assert.strictEqual(settled.cancellation_state, cancellationState);
+        assert.strictEqual(settled.error_code, cancellationState === 'confirmed' ? null : 'cancellation_unconfirmed');
+      }
+    } finally {
+      await db.close();
+    }
   });
 
   if (failed) {

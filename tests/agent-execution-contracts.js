@@ -265,6 +265,9 @@ check('handoff prompt uses server-derived bounded grants without creating dispat
   assert.match(prompt, /never arbitrary client authority/);
   assert.match(prompt, /same runtime and trust domain, read\/preview only/);
   assert.match(prompt, /at most three children and one level deep/);
+  assert.match(prompt, /routing only: do not call tools/);
+  assert.match(prompt, /return the receipt immediately/);
+  assert.match(prompt, /report blocked with handoffs:\[\]/);
 });
 
 check('GRID execution prompt names the owning namespace and forbids invented mutation contracts', () => {

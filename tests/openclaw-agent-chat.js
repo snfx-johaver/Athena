@@ -191,6 +191,14 @@ function fakePackages(scenario = {}) {
         };
       }
       if (method === 'agent.wait') {
+        if (scenario.waitResults?.length) {
+          const result = scenario.waitResults.shift();
+          if (result instanceof Error) throw result;
+          return result && result.runId === 'active' ? { ...result, runId: params.runId } : result;
+        }
+        if (scenario.sessionAbortParams && !Object.hasOwn(scenario, 'sessionAbortReceipt')) {
+          return { runId: params.runId, status: 'error', stopReason: 'rpc', endedAt: Date.now() };
+        }
         if (scenario.waitPromise) return scenario.waitPromise;
         return scenario.terminal || { runId: params.runId, status: 'ok', stopReason: 'stop' };
       }
@@ -205,7 +213,10 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'sessions.abort') {
         scenario.sessionAbortParams = params;
-        return { ok: true };
+        if (scenario.sessionAbortError) throw scenario.sessionAbortError;
+        const receipt = Object.hasOwn(scenario, 'sessionAbortReceipt') ? scenario.sessionAbortReceipt
+          : { ok: true, status: 'aborted', abortedRunId: params.runId };
+        return receipt?.abortedRunId === 'active' ? { ...receipt, abortedRunId: params.runId } : receipt;
       }
       if (method === 'chat.send') {
         scenario.talkParams = params;
@@ -746,6 +757,104 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(patches.length, 1, 'revision CAS conflict never retries under a new lifecycle');
     assert.strictEqual(patches[0].params.expectedLifecycleRevision, 'revision-1');
     assert.strictEqual(conflict.clients[0].calls.some(call => call.method === 'agent'), false);
+  });
+
+  await check('routing roots commit a signed full-CAS empty tool cap and admit an actual receipt-producing model run', async () => {
+    const deviceId = 'a'.repeat(64);
+    const owner = { deviceId, sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
+    const receipt = {
+      schemaVersion: 1, status: 'completed', operation: 'task.route', summary: 'Routing prepared.',
+      evidence: [], changes: [], validation: [],
+      handoffs: [{ grantId: 'sentinel:boundary.audit' }], errors: [],
+    };
+    const scenario = {
+      missingSession: true,
+      snapshotOwner: owner, patchOwner: owner,
+      priorOverrides: { webSearch: false, skills: { helper: false }, mcpServers: { private: false } },
+      effectiveTools: { agentId: 'main', groups: [{ tools: [{ id: 'exec' }, { id: 'web_search' }] }],
+        notices: [{ id: 'mcp-not-yet-connected', servers: ['private'] }] },
+      terminal: { status: 'ok', terminalReply: { disposition: 'visible',
+        text: 'Routing prepared.\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify(receipt) } },
+    };
+    const adapter = createOpenClawRuntimeAdapter({
+      env: { OPENCLAW_GATEWAY_URL: 'ws://fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
+      clientPackages: fakePackages(scenario),
+      deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId }) },
+    });
+    const result = await adapter.startTask({
+      agent_id: 'main', runtime_id: 'openclaw', correlation_id: 'routing-tool-free',
+      objective: 'Hand off a read-only boundary review to Sentinel.',
+      repository_context: { execution: {
+        operation: 'task.route', capability: 'task.update', approvalMode: 'prepare',
+        requireReceipt: true, timeoutMs: null, allowedTools: [], forbiddenTools: [],
+        handoffGrants: [{ id: 'sentinel:boundary.audit', agentId: 'sentinel',
+          runtimeId: 'openclaw', operation: 'boundary.audit', approvalMode: 'observe',
+          objective: 'Hand off a read-only boundary review to Sentinel.', contextRefs: [], constraints: [] }],
+      } },
+    });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.receipt.valid, true);
+    assert.deepStrictEqual(result.receipt.handoffs, receipt.handoffs);
+    assert.deepStrictEqual(scenario.appliedOverrides, {
+      allowedTools: [], webSearch: false, skills: { helper: false }, mcpServers: { private: false },
+    });
+    const calls = scenario.clients[0].calls;
+    const patch = calls.find(call => call.method === 'sessions.patch');
+    assert.strictEqual(patch.params.expectedLifecycleRevision, 'revision-1');
+    assert.deepStrictEqual(patch.params.expectedToolOverrides, scenario.priorOverrides);
+    assert.strictEqual(patch.params.expectedSessionId, owner.sessionId);
+    assert(calls.slice(calls.indexOf(patch) + 1).some(call => call.method === 'tools.effective'));
+    assert.strictEqual(calls.some(call => call.method === 'tools.initialize'), false,
+      'a no-tool routing decision must not initialize private domain connectors');
+    assert.strictEqual(scenario.agentParams.expectedExistingSessionId, owner.sessionId);
+    assert.match(scenario.agentParams.extraSystemPrompt, /routing operation has no tools/);
+    assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /"exec"|"web_search"/);
+    assert.match(scenario.agentParams.message, /do not call tools/i);
+  });
+
+  await check('explicit tool-free routing fails closed on ownership, readback or unexpected tool execution', async () => {
+    const deviceId = 'a'.repeat(64);
+    const owner = { deviceId, sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
+    const noToolsOptions = {
+      agentId: 'main', preflightTools: true, toolPolicy: 'none',
+      deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId }) },
+    };
+    for (const planted of [
+      { snapshotOwner: undefined },
+      { snapshotOwner: { ...owner, deviceId: 'b'.repeat(64) } },
+      { patchOwner: { ...owner, lifecycleRevision: 'revision-2' }, patchRevision: 'revision-2' },
+      { ignoreToolCap: true },
+    ]) {
+      const scenario = {
+        snapshotOwner: owner, patchOwner: owner,
+        effectiveTools: { agentId: 'main', groups: [{ tools: [{ id: 'exec' }] }] },
+        ...planted,
+      };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, noToolsOptions));
+      assert.strictEqual(result.code, 'capability_policy_unavailable');
+      assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
+    }
+    const violation = {
+      snapshotOwner: owner, patchOwner: owner,
+      effectiveTools: { agentId: 'main', groups: [{ tools: [{ id: 'exec' }] }] },
+      agentEvents: [{ stream: 'tool', data: { phase: 'start', name: 'exec', toolCallId: 'forbidden-1' } }],
+      waitPromise: new Promise(() => {}),
+    };
+    const stopped = await runOpenclawAgentTurn(optionsFor(violation, noToolsOptions));
+    assert.strictEqual(stopped.code, 'tool_policy_violation');
+    assert.strictEqual(violation.sessionAbortParams.runId, violation.agentParams.idempotencyKey);
+    const unchanged = {
+      snapshotOwner: owner, priorOverrides: { allowedTools: [] },
+      effectiveTools: { agentId: 'main', groups: [] },
+    };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(unchanged, noToolsOptions))).ok, true);
+    assert.strictEqual(unchanged.clients[0].calls.some(call => call.method === 'sessions.patch'), false);
+    const generic = { effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'exec' }] }] } };
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(generic, {
+      preflightTools: true, allowedTools: [],
+    }))).ok, true);
+    assert.strictEqual(generic.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
+      'generic empty allowlists remain legacy-unspecified, not implicitly tool-free');
   });
 
   await check('discovery and CAS failures remain terminal without retries, policy widening or model execution', async () => {
@@ -1873,6 +1982,112 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(result.code, 'cancelled');
     assert.ok(scenario.sessionAbortParams.runId);
     assert.strictEqual(scenario.sessionAbortParams.key, scenario.agentParams.sessionKey);
+    assert.strictEqual(scenario.sessionAbortParams.agentId, scenario.agentParams.agentId);
+    assert.strictEqual(result.cancellationState, 'confirmed');
+    assert.strictEqual(result.cancellationEvidence, 'gateway_abort');
+  });
+
+  await check('stop RPC rejection, timeout and success-shaped invalid receipts never confirm remote cancellation', async () => {
+    for (const planted of [
+      { sessionAbortError: new Error('private connection failure') },
+      { sessionAbortError: Object.assign(new Error('private timeout'), { name: 'GatewayClientRequestTimeoutError' }) },
+      { sessionAbortReceipt: null },
+      { sessionAbortReceipt: { ok: true } },
+      { sessionAbortReceipt: { ok: true, status: 'aborted', abortedRunId: 'foreign-run' } },
+      { sessionAbortReceipt: { ok: false, status: 'aborted', abortedRunId: 'active' } },
+      { sessionAbortReceipt: { ok: true, status: 'aborted', abortedRunId: 'active', warning: 'partial history persistence' } },
+      { sessionAbortReceipt: { ok: true, status: 'aborted', abortedRunId: null } },
+      { sessionAbortReceipt: { ok: true, status: 'no-active-run', abortedRunId: null, warning: 'partial' },
+        waitResults: [new Promise(() => {}), { runId: 'active', status: 'error', stopReason: 'rpc', endedAt: 1234 }] },
+    ]) {
+      const scenario = { waitPromise: new Promise(() => {}), ...planted };
+      const controller = new AbortController();
+      const lifecycle = [];
+      const running = runOpenclawAgentTurn(optionsFor(scenario, {
+        signal: controller.signal,
+        onLifecycleEvent: async event => lifecycle.push(event),
+      }));
+      await new Promise(resolve => setImmediate(resolve));
+      controller.abort();
+      const result = await running;
+      assert.strictEqual(result.code, 'cancellation_unconfirmed');
+      assert.strictEqual(result.cancellationState, 'unconfirmed');
+      assert.strictEqual(result.ok, false);
+      assert.doesNotMatch(result.summary, /was confirmed|reached OpenClaw/);
+      assert.doesNotMatch(JSON.stringify(result), /private connection|private timeout|partial history/);
+      assert(lifecycle.some(event => ['abort_unconfirmed', 'abort_partial'].includes(event.code)));
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'sessions.abort').length, 1);
+      assert.strictEqual(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 1,
+        'unconfirmed cancellation cannot retry model effects');
+    }
+  });
+
+  await check('accepted stop and no-active-run both require matching persisted RPC cancellation readback', async () => {
+    const stopped = { runId: 'active', status: 'error', stopReason: 'rpc', endedAt: 1234 };
+    const terminals = [
+      [stopped, true],
+      [{ ...stopped, status: 'timeout' }, true],
+      [{ runId: 'active', status: 'timeout' }, false],
+      [{ ...stopped, runId: 'other-run' }, false],
+      [{ ...stopped, status: 'ok' }, false],
+      [{ ...stopped, stopReason: 'stop' }, false],
+      [{ ...stopped, stopReason: undefined }, false],
+      [{ ...stopped, endedAt: undefined }, false],
+      [{ ...stopped, endedAt: '1234' }, false],
+      [{ ...stopped, endedAt: -1 }, false],
+      [{ ...stopped, endedAt: NaN }, false],
+      [{ ...stopped, endedAt: Infinity }, false],
+      [{ ...stopped, yielded: true }, false],
+      [{ ...stopped, pendingError: true }, false],
+      [{ ...stopped, timeoutPhase: 'queue' }, false],
+      [{ ...stopped, timeoutPhase: 'gateway_draining' }, false],
+      [new Error('readback unavailable'), false],
+    ];
+    for (const receipt of [
+      { ok: true, status: 'no-active-run', abortedRunId: null },
+      { ok: true, status: 'aborted', abortedRunId: 'active' },
+    ]) {
+      for (const [terminal, confirmed] of terminals) {
+        const scenario = {
+          sessionAbortReceipt: receipt,
+          waitResults: [new Promise(() => {}), terminal],
+        };
+        const controller = new AbortController();
+        const running = runOpenclawAgentTurn(optionsFor(scenario, { signal: controller.signal }));
+        await new Promise(resolve => setImmediate(resolve));
+        controller.abort();
+        const result = await running;
+        assert.strictEqual(result.cancellationState, confirmed ? 'confirmed' : 'unconfirmed');
+        if (confirmed) {
+          assert.strictEqual(result.cancellationEvidence,
+            receipt.status === 'aborted' ? 'gateway_abort' : 'gateway_terminal');
+          if (receipt.status === 'no-active-run') assert.match(result.summary, /already cancelled/);
+        }
+        const reads = scenario.clients[0].calls.filter(call => call.method === 'agent.wait');
+        assert.strictEqual(reads.length, 2);
+        assert.strictEqual(reads[1].params.runId, scenario.agentParams.idempotencyKey);
+        assert.strictEqual(reads[1].params.timeoutMs, 5000);
+      }
+    }
+  });
+
+  await check('ambiguous dispatch and nonterminal model timeout attempt one exact stop without replay', async () => {
+    for (const planted of [
+      { agentError: new Error('dispatch reply lost') },
+      { terminal: { runId: 'active', status: 'timeout' } },
+      { terminal: { runId: 'active', status: 'pending', timeoutPhase: 'queue', providerStarted: false } },
+    ]) {
+      const scenario = { ...planted };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario));
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.cancellationState, 'confirmed');
+      const calls = scenario.clients[0].calls;
+      assert.strictEqual(calls.filter(call => call.method === 'agent').length, 1);
+      assert.strictEqual(calls.filter(call => call.method === 'sessions.abort').length, 1);
+      assert.strictEqual(scenario.sessionAbortParams.runId, scenario.agentParams.idempotencyKey);
+      assert.strictEqual(scenario.sessionAbortParams.key, scenario.agentParams.sessionKey);
+      assert.strictEqual(scenario.sessionAbortParams.agentId, scenario.agentParams.agentId);
+    }
   });
 
   await check('zero-tool clarification returns a visible ATLAS-style result', async () => {

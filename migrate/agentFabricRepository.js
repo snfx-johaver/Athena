@@ -321,6 +321,13 @@ function createAgentFabricRepository(pool) {
         `UPDATE frost_agent_tasks SET status = 'cancelled', cancellation_state = 'confirmed',
            current_activity = $2, completed_at = NOW(), updated_at = NOW()
          WHERE id = $1 AND status = 'cancellation_requested'
+           AND NOT EXISTS (SELECT 1 FROM frost_agent_tasks c
+             WHERE c.parent_task_id = frost_agent_tasks.id AND c.cancellation_state = 'unconfirmed')
+           AND (NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = frost_agent_tasks.id)
+             OR repository_context ? 'handoffOutcome'
+               AND NOT EXISTS (SELECT 1 FROM frost_agent_tasks c
+                 WHERE c.parent_task_id = frost_agent_tasks.id
+                   AND c.status NOT IN ('completed', 'failed', 'cancelled')))
          RETURNING ${taskProjection()}`,
         [taskId, activity]
       );
@@ -391,7 +398,9 @@ function createAgentFabricRepository(pool) {
       const { rows } = await pool.query(
         `WITH outcome AS (
            SELECT p.id, p.status AS previous_status,
-             CASE WHEN p.status = 'cancellation_requested' THEN 'cancelled'
+             bool_or(c.cancellation_state = 'unconfirmed') AS cancellation_unconfirmed,
+             CASE WHEN bool_or(c.cancellation_state = 'unconfirmed') THEN 'failed'
+                  WHEN p.status = 'cancellation_requested' THEN 'cancelled'
                   WHEN bool_and(c.status = 'completed') THEN 'completed' ELSE 'failed' END AS status,
              concat_ws(E'\\n', left(p.result_summary, 3000),
                string_agg(c.agent_id || ' [' || c.status || ']: ' ||
@@ -407,12 +416,14 @@ function createAgentFabricRepository(pool) {
          )
          UPDATE frost_agent_tasks p
          SET status = o.status, result_summary = left(o.summary, 12000),
-             error_code = CASE WHEN o.status = 'failed' THEN 'handoff_failed' ELSE NULL END,
+             error_code = CASE WHEN o.cancellation_unconfirmed THEN 'cancellation_unconfirmed'
+               WHEN o.status = 'failed' THEN 'handoff_failed' ELSE NULL END,
              current_activity = CASE WHEN o.status = 'completed' THEN 'Specialist results completed'
                WHEN o.status = 'cancelled' THEN 'Specialist cancellation confirmed'
                ELSE 'A specialist did not complete' END,
              progress = CASE WHEN o.status = 'completed' THEN 100 ELSE p.progress END,
-             cancellation_state = CASE WHEN o.status = 'cancelled' THEN 'confirmed' ELSE p.cancellation_state END,
+             cancellation_state = CASE WHEN o.cancellation_unconfirmed THEN 'unconfirmed'
+               WHEN o.status = 'cancelled' THEN 'confirmed' ELSE p.cancellation_state END,
              completed_at = NOW(), updated_at = NOW()
          FROM outcome o WHERE p.id = o.id AND p.status = o.previous_status
          RETURNING p.*, o.children`,
