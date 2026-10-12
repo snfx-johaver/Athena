@@ -658,7 +658,7 @@ check('completed sends require verified delivery evidence', () => {
 check('board actions are constrained by agent ownership and authorization', () => {
   assert.strictEqual(
     boardActionPermission('envoy', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
-    true,
+    false,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
@@ -669,17 +669,17 @@ check('board actions are constrained by agent ownership and authorization', () =
   assert.ok(contracts.agents.envoy.skills.openclaw.includes('envoy-linkedin'));
   assert.strictEqual(
     boardActionPermission('envoy', 'openclaw', 'linkedin.scheduler.draft', 'prepare').ok,
-    false,
+    true,
   );
-  assert.strictEqual(operationFor('envoy', 'openclaw', 'linkedin.draft'), null);
-  assert.ok(operationFor('envoy', 'copilot', 'linkedin.draft'));
+  assert.ok(operationFor('envoy', 'openclaw', 'linkedin.draft'));
+  assert.strictEqual(operationFor('envoy', 'copilot', 'linkedin.draft'), null);
   assert.strictEqual(
     publicContract('envoy', ['openclaw']).operations.some(operation => operation.id === 'linkedin.draft'),
-    false,
+    true,
   );
   assert.strictEqual(
     publicContract('envoy', ['scout']).operations.some(operation => operation.id === 'linkedin.draft'),
-    true,
+    false,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'message.send', 'prepare').error,
@@ -737,7 +737,7 @@ check('every tracked OpenClaw skill has strict canonical governance metadata', (
   assert.deepStrictEqual(linkedin.metadata.trust_domains, ['private']);
   assert.deepStrictEqual(linkedin.metadata.allowed_capabilities, ['draft.create']);
   assert.deepStrictEqual(linkedin.allowedTools, ['web_search', 'ollama__*']);
-  assert.match(linkedin.body, /replacement automation[\s\S]*must remain disabled/);
+  assert.match(linkedin.body, /Do not modify, manually run, replay or repurpose/);
 });
 
 check('skill governance fails closed on missing, unknown, and contradictory metadata', () => {

@@ -377,23 +377,33 @@ fails after execution and the lease is reclaimed, the plugin replays the saved
 receipt instead of executing the action twice. The action token is distinct
 from the board-ingest token and from Scout's action token.
 
-Scout's tracked `integrations/scout/snfx-board-action-consumer.mjs` closes the
-previous LinkedIn Draft Queue gap: the repository had a Scout action token and
-queue routes but no Scout consumer. The adapter accepts only ATLAS
-`linkedin.scheduler.draft` prepare actions with the exact source-path,
-section-key, and optional bounded direct-brief schema. A successful receipt
-must include a final preview and preserve any declared request markers; SNFX
-then creates one unscheduled LinkedIn scheduler draft atomically. It never
-publishes or schedules the post.
+New LinkedIn drafts belong exclusively to ENVOY/OpenClaw. The separate
+`envoy-draft.mjs` adapter performs bounded native public search and fresh,
+isolated zero-tool inference using the configured local ENVOY model. It reads
+only the canonical voice file and packaged skill, never workspace/history,
+work memory or the protected Scout queue. Claim/source/ACK retain their strict
+runtime, owner, checksum, fingerprint, expiry and lease bindings.
 
-The authenticated browser Agent surface may route an explicit SENTINEL request
-for a local LinkedIn draft or final preview into that same ATLAS-owned queue.
-This is a deterministic server-side handoff, not a Sentinel tool grant and not
-an arbitrary OpenClaw prompt. The response reports success only after the
-Scout receipt and local draft exist. A combined publish or schedule request
-still produces only that safe local draft. The response reports the external
-action as `unavailable` with `no_authorized_linkedin_publish_or_schedule_action`;
-it does not claim that approval exists when no durable executable action exists.
+An authenticated direct request addressed to SENTINEL or ENVOY, or the
+**Create private scheduler draft** button on an explicit public-preview board
+item, authorizes only `linkedin.scheduler.draft` / `linkedin.draft` / `prepare`.
+Completed ACKs atomically save one LinkedIn `draft` with `scheduled_at=NULL`,
+reread the row's owner/action/content/platform/status and retain the durable
+scheduler ID. Preview-only output cannot become a completed receipt. Owner
+cancellation arbitrates under the same action lock; duplicates replay without
+another inference or row. Public-board request identities also survive browser
+reloads. Historical Scout IDs/receipts remain intact, but Scout cannot claim
+LinkedIn actions and no historical work is transferred or replayed.
+
+The existing private-preview cron is separate and unchanged. A combined publish
+or schedule request still creates only a safe local draft and reports the
+external action as `unavailable` with
+`no_authorized_linkedin_publish_or_schedule_action`. No publication, scheduling,
+send, notification or broader agent/tool permission is granted.
+
+Native plugin installation/admission is a separately controlled rollout; see
+`snfx-board-publisher/BOARD-CONTRACT.md`. Repository tests exercise the actual
+adapter, consumer and PostgreSQL transaction, not a live model or deployed UI.
 
 Install `skills/execution-contract/SKILL.md` as a shared skill and add
 `execution-contract` to every private agent without removing its existing

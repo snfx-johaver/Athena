@@ -644,7 +644,7 @@ check('immediate execution is refused when producer or capability did not allow 
     idempotencyKey: '12345678-1234-4234-9234-123456789abc',
     env: {},
   };
-  assert.match(actions.prepareActionRequest({ ...base, item: item() }).error, /not authorized/);
+  assert.match(actions.prepareActionRequest({ ...base, item: item() }).error, /private ENVOY OpenClaw prepare/);
   assert.match(actions.prepareActionRequest({
     ...base, item: item({ immediate: true, capability: 'system.delete' }),
   }).error, /not allowed/);
@@ -661,10 +661,13 @@ check('agent contracts reject capabilities owned by another specialist', () => {
   assert.match(prepared.error, /not owned by this agent/);
 });
 
-check('Send to Scout remains preparation, not execution authorization', () => {
+check('new LinkedIn drafts use only ENVOY OpenClaw preparation, not execution authorization', () => {
   const prepared = actions.prepareActionRequest({
-    board: board(),
-    item: item(),
+    board: board({ visibility: 'private', source_path: 'openclaw:envoy',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private' } }),
+    item: item({ target: { type: 'snfx-linkedin-scheduler', mode: 'draft', operation: 'linkedin.draft' },
+      payload: { source_path: 'public.md', section_key: 'public-brief',
+        brief: 'Prepare a public-data draft', request_id: 'a'.repeat(64), required_markers: [] } }),
     actionType: 'send',
     owner: 'joris@example.com',
     idempotencyKey: '12345678-1234-4234-9234-123456789abc',
@@ -762,9 +765,9 @@ check('acknowledgement blocks when the published board checksum changed', () => 
 
 check('lost acknowledgement responses replay the terminal receipt without a live lease', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked', 'needs_approval'\)/);
+  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked', 'needs_approval', 'cancelled'\)/);
   assert.match(storeSource,
-    /if \(\['completed', 'failed', 'blocked', 'needs_approval'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
+    /if \(\['completed', 'failed', 'blocked', 'needs_approval', 'cancelled'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
 });
 
 check('persistent listing keeps an old stable disposition beyond 200 newer audit rows', async () => {

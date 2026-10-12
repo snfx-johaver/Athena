@@ -325,11 +325,11 @@
         "linkedin.draft": {
           "capability": "linkedin.scheduler.draft",
           "approval": "prepare",
-          "runtimes": ["scout"],
+          "runtimes": ["openclaw"],
           "constraints": [
-            "OpenClaw has no linkedin.scheduler.draft consumer; public-only preview preparation is not a saved scheduler draft",
-            "Preserve frozen legacy action identities, leases and feedback; no publication or scheduling",
-            "Replacement OpenClaw producer remains held until live Scout disablement and independent replacement delivery are verified"
+            "Only the strict ENVOY OpenClaw consumer may create private unscheduled scheduler drafts",
+            "Use bounded host public search and isolated zero-tool inference; never import protected work context",
+            "Completion requires current source binding and atomic scheduler persistence/readback; no publication, scheduling or sending"
           ]
         },
         "public.protocol_research": {

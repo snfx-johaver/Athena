@@ -29,7 +29,9 @@ function board() {
     checksum: 'd'.repeat(64),
     agent_key: 'envoy',
     visibility: 'private',
-    metadata: { action_runtime: 'scout' },
+    source_path: 'system:sentinel-linkedin-route',
+    metadata: { producer: 'snfx', prompt_route: 'sentinel-linkedin-draft',
+      action_runtime: 'openclaw', trust_domain: 'private' },
   };
 }
 
@@ -38,10 +40,11 @@ function completedAction(saved, marker = 'A016-MARKER') {
     ...saved,
     status: 'completed',
     receipt: {
-      producer: 'scout:snfx-board-actions',
+      producer: 'snfx-board-publisher',
       at: '2026-10-09T18:00:00.000Z',
       final_preview: `A bounded local LinkedIn preview containing ${marker}.`,
       scheduler_post_id: 'post-local-1',
+      scheduler_draft: { status: 'draft', scheduled_at: null, readback_verified: true },
     },
   };
 }
@@ -245,7 +248,7 @@ async function main() {
     );
   });
 
-  await check('builds one strict ENVOY-owned Scout prepare action', () => {
+  await check('builds one strict ENVOY-owned OpenClaw prepare action', () => {
     const prepared = buildAction({
       board: board(),
       owner: 'owner@example.com',
@@ -254,7 +257,7 @@ async function main() {
     });
     assert.ifError(prepared.error);
     assert.strictEqual(prepared.action.agentKey, 'envoy');
-    assert.strictEqual(prepared.action.runtime, 'scout');
+    assert.strictEqual(prepared.action.runtime, 'openclaw');
     assert.strictEqual(prepared.action.authorizationMode, 'prepare');
     assert.strictEqual(prepared.action.actionType, 'send');
     assert.strictEqual(prepared.action.capability, 'linkedin.scheduler.draft');

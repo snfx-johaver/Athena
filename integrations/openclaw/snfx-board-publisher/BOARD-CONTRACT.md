@@ -129,21 +129,12 @@ runtime/session attribution, not a successful hook or summary substring.
 ## LinkedIn ownership and cutover
 
 ENVOY owns LinkedIn copy and public communication; ATLAS owns strategic thinking,
-insights and source-backed briefs. New direct SENTINEL draft requests use the
-private `envoy-linkedin-prompt-drafts` board and the strict ENVOY Scout consumer.
-This keeps work inputs in Scout and retains the existing atomic unscheduled
-SNFX draft/receipt path. The legacy ATLAS board, action IDs and frozen requests
-remain intact; the consumer accepts their original shape, but current contracts
-deny creation of new ATLAS LinkedIn actions.
+insights and source-backed briefs. New owner-authorized direct and public-board
+draft requests use only ENVOY/OpenClaw. Historical Scout/ATLAS IDs, payloads,
+pending rows and receipts remain unchanged; Scout claims exclude the LinkedIn
+capability rather than transferring or replaying those rows.
 
-This is staged source, not a completed native-worker cutover. The canonical
-vault publisher/consumer still uses the compatibility ATLAS queue shape.
-Before deploying or activating the new direct route, verify its actual ENVOY
-worker and stable candidate/feedback mapping. Standalone adapter fixtures do
-not prove the native worker was installed. Never rekey existing live boards,
-discard frozen leases or duplicate queued candidates merely to change a label.
-
-### Staged native direct-request source reader
+### Strict claimed source reader
 
 The existing session-only board-list route is not granted to machine workers.
 The staged `createFrostActionSourceHandler({store, workerIdFor, logger})` in
@@ -155,45 +146,77 @@ No session cookie, board-list grant or arbitrary requested source is accepted.
 
 `getClaimedSource(id, runtime, workerId)` reads only the caller's running,
 unexpired claim and its current board in one SQL statement. The helper requires
-the private ENVOY direct-route system source, work/Scout domain, canonical
+the private ENVOY direct-route system source, private/OpenClaw domain, canonical
 producer and current checksum. It reconstructs the exact direct action from
 the authenticated stored owner and brief, checking its request identity,
 markers, target, payload, fingerprint and idempotency key. Only that action's
 source and bounded board identity are returned, not the owner's identity,
 other items, board body or account records. The original owner-authorized
-request is the source; it is not a fabricated local vault file.
+request is the source; it is not a fabricated local vault file. The immutable
+legacy Scout reconstruction remains available for historical validation, not
+new admission or execution.
 
-`integrations/scout/native-board-action-consumer.patch` is a **staged** patch
-for the existing canonical `consume-board-actions.js`. During a coordinated
-installation, validate/apply it with `git apply` and install the companion
-`native-envoy-action-source.cjs` beside that worker. Direct ENVOY inputs use the
-narrow source read twice before staging work and again before reviewed-result
-ACK, comparing every frozen field and required marker. The existing
-lease/checksum/atomic unscheduled-draft ACK is retained, as are legacy ATLAS
-source reads, identities, feedback ledgers and durable receipts. Source read
-failure produces an explicit blocked ACK, not a successful draft.
+Public-board source reads admit only explicit ENVOY private OpenClaw preview
+items from `openclaw:envoy`. Existing eight-field preview boards without action
+metadata can receive a deterministic read-time button projection from their
+complete structured Result; this reads no Scout content. The item remains an
+untrusted lead. The adapter independently researches public evidence, validates
+the current source before/after inference, monitors cancellation, and the ACK
+transaction locks and revalidates the source again.
 
-This source/patch does not install the native Scout skill, disable the old
-producer, enable a new scheduler, publish a board or authorize production
-rollout. The native skill and exact live scheduler-disable/readback gates above
-remain mandatory.
+### Private scheduler persistence
 
-OpenClaw ENVOY uses the `envoy-linkedin` skill for public-source-only previews.
-Its existing private session/activity-board bridge is a preview surface, not
-proof of a scheduler draft or successful publication. No OpenClaw LinkedIn
-scheduler action button is enabled: the strict OpenClaw consumer still rejects
-that unsupported operation. Do not copy the work queue, M365 data or credentials
-into private OpenClaw, or write through its read-only vault mount.
+`envoy-draft.mjs` calls native `runtime.webSearch.search` once, bounded to three
+results, then `runtime.llm.complete` with hardcoded ENVOY, one user message and
+`execution.mode=isolated-agent-runtime`. No tools, session lifecycle, delivery,
+workspace or memory enter inference. Fresh voice/skill hashes and actual
+provider/model/agent/execution-owner provenance are checked. Result JSON has
+exactly six fields and only actual returned public links. Changed admission,
+guidance, source, expiry, cancellation or tool-bearing output fails closed.
+There is no broad retry or fallback to an ordinary agent turn.
 
-The Wednesday 08:30 Europe/Amsterdam replacement must stay disabled until the
-live Scout scheduler confirms `ie8whq4cmqira6uf` is disabled and the replacement's
-skill, public tools, output and receipt handling are verified. Preserve Monday
-17:30 Tech Pulse as ATLAS strategy research, with briefs rather than finished
-posts. Canonical Scout policy projections and live skill/workflow instructions
-must be aligned during the coordinated cutover, not assumed updated by source
-changes or an `automations.json` disk edit. Dated scheduler writes and all public
-posting remain held; no global permission, publishing or Gateway changes are
-part of this ownership change.
+The fsynced private spool precedes ACK; restart replays without new inference,
+but freshly rechecks admission and guidance. Corrupt spools stop rather than
+silently enabling duplicate execution. SNFX serializes cancellation and ACK
+under the same action lock. Only a transactionally reread LinkedIn row with the
+authorized owner/action/content, `status=draft` and `scheduled_at=NULL` produces
+a completed receipt and `scheduler_post_id`. Rollback cannot leave completion.
+
+The existing Wednesday 08:30 Europe/Amsterdam preview cron and its exact
+eight-field JSON contract are separate and unchanged: never repurpose, replay
+or manually run it for saved-draft proof. The old Scout producer's disabled
+state requires independent live evidence; repository changes do not disable a
+canonical scheduler. No vault/source migration, dated scheduling, public send,
+publish or global permission change is authorized.
+
+### Controlled native installation (not deployed by repository tests)
+
+The installed plugin has one existing `runtime.subagent.complete` callsite
+behind strict non-LinkedIn action contracts, two read-only knowledge tools,
+background services and an `agent_end` publisher; no completion RPC/tool.
+The new `runtime.llm.complete` caller is isolated in the ENVOY adapter and
+accepts neither arbitrary agent IDs nor model/auth overrides. Required
+plugin-wide policy is exactly
+`llm.allowAgentIdOverride=true` and
+`llm.allowedCompletionModels=["ollama/qwen3.6:27b"]` on
+`plugins.entries.snfx-board-publisher`. The configured ENVOY primary model must
+match; actual execution must be Ollama/Qwen27/ENVOY and
+`owner={kind:"harness",id:"openclaw"}`. Preserve all other policy/configuration.
+
+Before each live mutation/model invocation obtain a fresh complete sequential
+sessions inventory followed by owner-idle status, with no active runs/work,
+write custody or degraded plugins. Privately back up exact plugin/config/
+install metadata and record hashes. Package with `package-board-publisher.js`,
+validate the manifest, install through supported
+`openclaw plugins install --force --no-enable <staged-directory>`, then apply
+only the above policy and exact draft capability admission through supported
+expected-hash configuration CAS. Recheck owner-idle before
+`openclaw plugins reload snfx-board-publisher --json`; this scoped native reload
+does not require a whole Gateway restart. Verify runtime generation, plugin
+doctor/status, exact policy/file hashes and unchanged cron. On failure restore
+only the exact backups through supported install/CAS/reload, not a broad reset.
+Real UI/backend persistence verification follows the separately coordinated
+SNFX deployment. No live model or cron run is implied by generic tests.
 
 ## HUB Action & Team
 
@@ -345,23 +368,22 @@ not as a HUB pass or justification to bypass worker controls.
 ## Direct SENTINEL LinkedIn prompt route
 
 The browser Agent surface supports one deterministic cross-agent route: an
-explicit request addressed to SENTINEL for a local LinkedIn draft or final
+explicit request addressed to SENTINEL or ENVOY for a local LinkedIn draft or final
 preview. SNFX converts that prompt into a stable, idempotent
-`envoy` / `scout` / `linkedin.scheduler.draft` / `prepare` action on
+`envoy` / `openclaw` / `linkedin.scheduler.draft` / `prepare` action on
 `envoy-linkedin-prompt-drafts`. Existing frozen ATLAS actions and their legacy
 board remain unchanged; new ATLAS preparation is denied. The exact bounded brief and any declared test
-markers travel only to the dedicated Scout draft adapter. They are never
+markers travel only to the dedicated isolated ENVOY adapter. They are never
 executed as an arbitrary prompt or tool request.
 
 Success is returned only after the action receipt contains a 1-3000 character
-`final_preview`; declared markers must remain present. A queued action is
+`final_preview` and verified saved scheduler row; declared markers remain present. A queued action is
 reported as queued, not completed. A combined publish or schedule request still
 creates only the reversible local draft and reports the external action as
 `unavailable` because no authorized LinkedIn publish or schedule action exists.
 It never fabricates an approval claim. SENTINEL gains no LinkedIn publication
 authority.
 
-The source operation is explicitly Scout-only, including operation lookup,
-board admission and public contract projection. OpenClaw ENVOY has no scheduler
-draft consumer; its governed public-only skill produces a private preview,
-not a scheduler receipt.
+Operation lookup, board admission and public contract projection expose new
+LinkedIn drafting only on OpenClaw. Direct requests use a new idempotency
+namespace, so identical historical Scout requests are not replayed or moved.

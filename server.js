@@ -1582,6 +1582,7 @@ function withCatalogActionItems(board) {
     : {};
   if (Object.prototype.hasOwnProperty.call(metadata, 'action_items')) return board;
   const actionItems = catalogActionItems({
+    ...board,
     slug: board.slug,
     agent_key: board.agent_key || board.agentKey,
     metadata,
@@ -2014,6 +2015,7 @@ app.post('/api/frost/actions/claim', frostIngestLimiter, requireFrostActionRunti
     res.json({
       action: {
         id: action.id,
+        runtime: action.runtime,
         board_slug: action.board_slug,
         board_checksum: action.board_checksum,
         item_id: action.item_id,
@@ -2042,6 +2044,21 @@ app.post('/api/frost/actions/:id/source',
     workerIdFor: frostActionWorker,
     logger,
   }));
+
+app.post('/api/frost/actions/:id/cancel', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    if (!/^[a-f0-9-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: 'Invalid action id' });
+    const action = await dal.frostActions.cancel(req.params.id, frostActionOwner(req));
+    if (!action) return res.status(404).json({ error: 'Owner action not found' });
+    dal.audit.log(req.session.username, 'frost.action.cancelled', {
+      actionId: action.id, status: action.status,
+    }, req.ip);
+    res.json({ action: frostActions.publicAction(action) });
+  } catch (error) {
+    logger.error('app', 'Frost action cancellation failed', { message: error.message }, req.ip);
+    res.status(409).json({ error: 'Private draft cancellation was not applied' });
+  }
+});
 
 app.post('/api/frost/actions/:id/ack', frostIngestLimiter, requireFrostActionRuntime, async (req, res) => {
   try {

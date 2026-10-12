@@ -1,7 +1,7 @@
 ---
 name: envoy-linkedin
 description: Prepare public-source-only LinkedIn drafts in Joris's voice as ENVOY. Never publish, schedule publication, or contact anyone.
-compatibility: Requires verified ENVOY public-source tools and canonical voice guidance; the scheduled replacement remains held until live cutover verification.
+compatibility: Requires verified ENVOY public-source tools and canonical voice guidance. The saved-draft lifecycle is separate from the existing private preview cron.
 metadata: {"owner":"SNFX","version":"1.0.0","canonical_agents":["envoy"],"trust_domains":["private"],"risk_level":"medium","allowed_tools":["web_search","ollama__*"],"allowed_capabilities":["draft.create"],"approval_mode":"prepare","capability_approvals":{"draft.create":"prepare"},"input_schema_version":1,"receipt_schema_version":1,"timeout_ms":120000,"retry_policy":{"max_attempts":2,"retryable":["timeout","rate_limited","temporary_unavailable","connection_reset"],"never_retry":["approval_required","permission_denied","invalid_input","boundary_violation"]},"provenance_requirements":{"required":true,"fields":["skill_path","content_sha256","canonical_contract_schema_version"]},"independent_verification":{"required":true,"method":"Check public claim sources independently; distinguish a private preview from a verified SNFX bridge acknowledgement."}}
 ---
 
@@ -39,6 +39,21 @@ guidance or unavailable public research means blocked, not invented output.
 
 ## Storage and receipts
 
+Authenticated Frost actions and direct draft requests use the isolated
+`linkedin.scheduler.draft` / `linkedin.draft` prepare lifecycle on OpenClaw.
+The host checks current owner authorization and lease, performs bounded public
+search, freshly hashes this skill and the canonical voice file, and requests
+one closed six-field JSON result from ENVOY with zero model tools. It imports
+no workspace, transcript or memory. Return `action_id`, `board_checksum`,
+`fingerprint`, `title`, `final_preview` and `sources`, bound to the supplied
+identity and actual public evidence.
+
+Only SNFX's atomic acknowledgement can create a scheduler row. Completion
+requires independent row readback proving owner/action identity, LinkedIn
+platform, `status=draft` and `scheduled_at=null`. Owner cancellation before
+commit prevents persistence; duplicate acknowledgements replay the saved
+receipt without creating another row. A model preview alone is not completion.
+
 Return drafts to the existing ENVOY session and its configured private SNFX
 activity-board bridge. A successful model run is preparation, not proof that
 SNFX accepted a board update or saved a scheduler draft. Report the actual
@@ -57,11 +72,11 @@ per-item publication hold are verified. A draft-only acknowledgement is not
 held-date proof. Do not call Publish/Schedule, publish-now/retry, set
 status=scheduled, change global publishing or enable public jobs.
 
-## Scheduled lane
+## Separate scheduled preview lane
 
-The intended cadence is Wednesday 08:30 Europe/Amsterdam. Use ENVOY's existing
-local model, not Scout's cloud model or credentials. A replacement automation
-must remain disabled until the exact Scout producer
-`ie8whq4cmqira6uf` is verified disabled in its live scheduler and skill
-eligibility, public-source tools, private output and receipt handling are
-verified. Never run both producers or create an additional heartbeat.
+The existing Wednesday 08:30 Europe/Amsterdam private-preview cron is distinct.
+Do not modify, manually run, replay or repurpose it for saved drafts. Preserve
+its exact eight-field preview format and delivery-none behavior. New saved
+drafts require explicit authenticated per-item authorization, not a cron run.
+The historical Scout producer and its protected work queue are outside this
+lifecycle; do not transfer or replay them or create another heartbeat.

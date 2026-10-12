@@ -7,7 +7,8 @@ const vm = require('node:vm');
 const { pathToFileURL } = require('url');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const { directActionSource, createFrostActionSourceHandler } = require('../lib/frostActionSource');
-const { buildAction, requiredMarkers } = require('../lib/sentinelLinkedinDraft');
+const { directRequestItem, requestIdentity, requiredMarkers } = require('../lib/sentinelLinkedinDraft');
+const { actionFingerprint } = require('../lib/frostActions');
 const { normaliseEnvoyPreview } = require('../lib/envoyPreviewResult');
 const {
   validateDirectEnvoySource, directEnvoyWork, validateDirectEnvoyResult,
@@ -28,6 +29,7 @@ async function nativeSourceControls() {
     ['GET', '/actions/12345678-1234-4234-9234-123456789abc/source', false],
     ['POST', '/actions/not-a-uuid/source', false],
     ['POST', '/actions/12345678-1234-4234-9234-123456789abc', false],
+    ['POST', '/actions/12345678-1234-4234-9234-123456789abc/cancel', false],
     ['POST', '/boards/private/source', false],
   ]) {
     calls.length = 0;
@@ -103,7 +105,16 @@ async function nativeSourceControls() {
   };
   const brief = 'Sentinel prepare a LinkedIn draft. Marker: native-marker-123. Do not publish.';
   const owner = 'fixture-owner';
-  const prepared = buildAction({ board, owner, brief, markers: requiredMarkers(brief) }).action;
+  const legacyItem = directRequestItem({ owner, brief, markers: requiredMarkers(brief) });
+  const prepared = {
+    itemId: legacyItem.id, itemLabel: legacyItem.label,
+    idempotencyKey: `sentinel-linkedin:${requestIdentity(owner, brief)}`,
+    actionPayload: {
+      fingerprint: actionFingerprint(board, legacyItem), preview: legacyItem.suggested_action,
+      target: legacyItem.target, payload: legacyItem.payload, feedback: {},
+      user_comment: 'Direct SENTINEL prompt routed to the ENVOY-owned reversible draft lifecycle.',
+    },
+  };
   assert.ok(prepared);
   const row = {
     id: '12345678-1234-4234-9234-123456789abc', runtime: 'scout',
@@ -174,7 +185,7 @@ async function nativeSourceControls() {
     await database.exec(`
       CREATE TABLE frost_boards (
         slug TEXT PRIMARY KEY, checksum TEXT, agent_key TEXT, visibility TEXT,
-        source_path TEXT, metadata JSONB
+        source_path TEXT, metadata JSONB, body_md TEXT DEFAULT ''
       );
       CREATE TABLE frost_board_actions (
         id UUID PRIMARY KEY, runtime TEXT, claimed_by TEXT, status TEXT,
@@ -186,7 +197,7 @@ async function nativeSourceControls() {
       );
     `);
     await database.query(
-      'INSERT INTO frost_boards VALUES ($1,$2,$3,$4,$5,$6)',
+      'INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
       [board.slug, board.checksum, board.agent_key, board.visibility,
         board.source_path, JSON.stringify(board.metadata)],
     );

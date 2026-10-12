@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 12);
+    assert.strictEqual(staged.files.length, 16);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -65,6 +65,8 @@ async function main() {
       'safe-mcp-catalogue.cjs',
       'hearth-messaging-contract.cjs',
       'openclaw-mcp-catalogue.policy.json',
+      'envoy-draft-contract.cjs',
+      'envoy-preview-result.cjs',
     ]) {
       const missing = path.join(extension, dependency);
       const saved = fs.readFileSync(missing);
@@ -389,6 +391,9 @@ async function main() {
     .replace(catalogueDependency, 'const collectCatalogue = () => ({ servers: [] });')
     .replace('"./payload.mjs"', JSON.stringify(moduleUrl.href))
     .replace('"./action-consumer.mjs"', JSON.stringify(actionModuleUrl.href))
+    .replace('"./envoy-draft.mjs"', JSON.stringify(pathToFileURL(path.join(
+      __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs'
+    )).href))
     .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))));
   let handler;
   const services = [];

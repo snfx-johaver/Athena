@@ -8,6 +8,7 @@ import {
   resolveAgentId,
 } from "./payload.mjs";
 import { createActionConsumer } from "./action-consumer.mjs";
+import { createEnvoyDraftAdapter } from "./envoy-draft.mjs";
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
 
 const require = createRequire(import.meta.url);
@@ -105,6 +106,7 @@ export default definePluginEntry({
       execute: async ({ agentId, message, timeoutMs: actionTimeoutMs }) =>
         api.runtime.subagent.complete({ agentId, message, timeoutMs: actionTimeoutMs }),
       inspectChannels: async (channels) => safeMessagingStatus(channels),
+      prepareLinkedinDraft: createEnvoyDraftAdapter({ runtime: api.runtime }),
       logger: api.logger,
     }));
 

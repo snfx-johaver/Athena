@@ -353,6 +353,9 @@ CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
 ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_action_type_check;
 ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_action_type_check
   CHECK (action_type IN ('done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now'));
+ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_status_check;
+ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_status_check
+  CHECK (status IN ('queued', 'running', 'completed', 'failed', 'blocked', 'needs_approval', 'cancelled'));
 
 -- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
 -- and tool availability are metadata; neither is encoded in the agent name.
@@ -422,11 +425,11 @@ VALUES
    '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
   ('envoy-linkedin-prompt-drafts', 'envoy', 'ENVOY LinkedIn prompt drafts',
    'Authorized reversible LinkedIn draft requests routed from direct SENTINEL prompts.',
-   E'# ENVOY LinkedIn prompt drafts\n\nENVOY prepares LinkedIn copy; ATLAS supplies strategic insights only. Direct SENTINEL requests use the strict ENVOY-owned Scout action lifecycle so work inputs stay in Scout. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.',
-   '<h1>ENVOY LinkedIn prompt drafts</h1><p>ENVOY prepares LinkedIn copy; ATLAS supplies strategic insights only. Direct SENTINEL requests use the strict ENVOY-owned Scout action lifecycle so work inputs stay in Scout. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.</p>',
+   E'# ENVOY LinkedIn prompt drafts\n\nNew owner-authorized local draft requests use ENVOY in an isolated OpenClaw runtime with public sources and canonical voice guidance only. Completion requires transactional private scheduler persistence and row readback. Work context and historical Scout requests are not transferred or replayed. Publishing, sending and scheduling remain prohibited.',
+   '<h1>ENVOY LinkedIn prompt drafts</h1><p>New owner-authorized local drafts use isolated ENVOY/OpenClaw public research. Completion requires verified private unscheduled scheduler persistence. Historical Scout work is preserved without transfer or replay. No publishing, sending or scheduling authority.</p>',
    'private', 'system:sentinel-linkedin-route', 'LinkedIn drafts', FALSE, 19,
-   '{"status":"blue","headline":"Local draft preparation only.","items":["ENVOY-owned Scout lifecycle","No publish or schedule authority"]}',
-   '{"producer":"snfx","action_runtime":"scout","trust_domain":"work","prompt_route":"sentinel-linkedin-draft"}'),
+   '{"status":"blue","headline":"Private unscheduled scheduler drafts.","items":["ENVOY isolated OpenClaw lifecycle","Saved row readback required; no publish or schedule"]}',
+   '{"producer":"snfx","action_runtime":"openclaw","trust_domain":"private","prompt_route":"sentinel-linkedin-draft"}'),
   ('atlas-linkedin-prompt-drafts', 'atlas', 'ATLAS LinkedIn prompt drafts',
    'Authorized reversible LinkedIn draft requests routed from direct SENTINEL prompts.',
    E'# ATLAS LinkedIn prompt drafts\n\nDirect SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.',

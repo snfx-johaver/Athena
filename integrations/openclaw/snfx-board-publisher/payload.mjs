@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
 const MAX_TEXT = 20000;
 const ITEM_TYPES = new Set(["task", "issue", "risk", "blocker", "decision", "approval"]);
 const ITEM_STATUSES = new Set(["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"]);
@@ -195,6 +198,13 @@ export function boardPayload({ agentId, event, context }) {
     event?.runId,
   );
   const actions = actionItems(structured.action_items || event?.action_items);
+  const publicDraft = agentId === "envoy" && succeeded ? publicPreviewAction(latest) : null;
+  if (publicDraft && !actions.some(item => item.id === publicDraft.id)) actions.push(publicDraft);
+  if (publicDraft) executive.items.push({
+    id: publicDraft.id, type: "decision", title: publicDraft.label,
+    detail: publicDraft.detail, status: "open", owner: "ENVOY",
+    due_date: "", priority: "medium", url: "", action_id: publicDraft.id,
+  });
   if (succeeded && !executive.items.length && !executive.kpis.length && assistantText
       && !/\b(?:current responsibilities|operating contract|how (?:this|the) (?:board|process) works|guardrails|tool allow\/deny|runtime identity)\b/i.test(assistantText)) {
     executive.items.push({

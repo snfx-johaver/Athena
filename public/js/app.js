@@ -1417,6 +1417,12 @@
       (action.agent_key === 'hub' && action.receipt && action.receipt.final_preview
         ? '<div class="fcc-action-preview"><span>Scout preparation</span>' +
           escapeHtml(action.receipt.final_preview) + '</div>' : '') +
+      (action.capability === 'linkedin.scheduler.draft' && action.status === 'completed'
+        && action.receipt && action.receipt.scheduler_post_id && action.receipt.scheduler_draft
+        && action.receipt.scheduler_draft.readback_verified === true
+        ? '<div class="fcc-action-preview"><span>Saved private unscheduled draft</span>' +
+          escapeHtml(action.receipt.final_preview || '') + '</div>' +
+          '<a class="fcc-action-source" href="/#social">Open social scheduler</a>' : '') +
     '</div>';
   }
 
@@ -1454,7 +1460,7 @@
     if (!classified.length) return '<p class="fcc-exec-empty">No open actions.</p>';
     const runtime = frostBoardActionRuntime(board);
     const open = classified.filter(entry => entry.disposition.state === 'open' ||
-      hub && entry.disposition.state === 'pending');
+      (hub || entry.item.capability === 'linkedin.scheduler.draft') && entry.disposition.state === 'pending');
     const history = classified.filter(entry => !open.includes(entry));
     const renderItems = (entries, resolved) => entries.map(entry => {
         const source = entry.board;
@@ -1464,7 +1470,8 @@
         const draftKey = source.slug + ':' + item.id;
         const draft = frostState.actionDrafts && frostState.actionDrafts[draftKey];
         const unavailable = hub ? frostHubActionUnavailable(source, item) : '';
-        const pending = hub && current && ['queued', 'running'].includes(current.status);
+        const isDraft = item.capability === 'linkedin.scheduler.draft';
+        const pending = (hub || isDraft) && current && ['queued', 'running'].includes(current.status);
         const feedbackUnavailable = hub && (!frostState.data || frostState.data.hubActionsConfigured !== true);
         const disabled = pending || feedbackUnavailable ? ' disabled' : '';
         const scope = frostBoardActionScope(item);
@@ -1521,7 +1528,10 @@
           '</div>' +
           '<div class="fcc-action-buttons" role="group" aria-label="Actions for ' +
             escapeHtml(item.label) + '">' +
-            (resolved && entry.disposition.state !== 'pending'
+            (isDraft && pending
+              ? '<button type="button" data-fcc-action="cancel">Cancel draft request</button>'
+              : isDraft && current && current.status === 'completed' ? ''
+              : resolved && entry.disposition.state !== 'pending'
               ? '<button type="button" data-fcc-action="reopen"' + disabled + '>Reopen</button>'
               : resolved ? ''
                 : isMessage
@@ -2438,6 +2448,22 @@
     try {
       const csrf = await frostCsrfToken();
       if (!csrf) throw new Error('Your session could not authorize this action.');
+      if (actionType === 'cancel') {
+        const current = frostBoardActionStatus(board.slug, item.id);
+        if (!current) throw new Error('The draft request is no longer available.');
+        const response = await fetch('/api/frost/actions/' + encodeURIComponent(current.id) + '/cancel', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+          body: '{}',
+        });
+        const result = await response.json();
+        if (!response.ok || !result.action) throw new Error(result.error || 'Cancellation was not applied.');
+        if (requestState !== frostState) return;
+        frostState.actions = [result.action, ...(frostState.actions || []).filter(action => action.id !== current.id)];
+        delete frostState.actionErrors[draftKey];
+        frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView, { preservePanelState: true });
+        return;
+      }
       const payload = {
         board_slug: board.slug,
         board_checksum: board.checksum,
@@ -2477,7 +2503,7 @@
         throw new Error(body.error || 'The action could not be queued.');
       }
       if (requestState !== frostState) return;
-      delete frostState.actionRequests[requestKey];
+      if (item.capability !== 'linkedin.scheduler.draft') delete frostState.actionRequests[requestKey];
       delete frostState.actionErrors[draftKey];
       frostState.actions = [
         body.action,
