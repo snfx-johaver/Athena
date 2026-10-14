@@ -2353,7 +2353,7 @@ export class VoiceController {
 
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = proto + '//' + location.host + VOICE_CONFIG.STT_STREAM_ENDPOINT
-        + '?language=' + encodeURIComponent(VOICE_CONFIG.WHISPER_LANGUAGE || 'en');
+        + '?language=' + encodeURIComponent(VOICE_CONFIG.WHISPER_LANGUAGE || 'auto');
 
       const stream = api.createSttStream({
         openSocket: () => new WebSocket(url),
@@ -2451,7 +2451,7 @@ export class VoiceController {
         body: JSON.stringify({
           audio: base64,
           model: this.config.WHISPER_MODEL,
-          language: this.config.WHISPER_LANGUAGE || 'en',
+          language: this.config.WHISPER_LANGUAGE || 'auto',
           // Names the caller, because this route has two of them.
           //
           // app.js's chat microphone posts to the same endpoint and the server's

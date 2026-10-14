@@ -16,7 +16,7 @@
     "scan:secrets": "node scripts/scan-secrets.js",
     "preview": "node server.js",
     "test": "npm run test:rag && npm run test:unit",
-    "test:unit": "npm run test:unit:a && npm run test:unit:b && npm run test:widget-persistence && npm run test:agent-widgets && npm run test:lifecycle && npm run test:hub-action-team && npm run test:ci-controls && node tests/openclaw-readonly-health.js && node tests/frost-simple-commands.js && npm run test:guidance-sync && npm run test:envoy-draft",
+    "test:unit": "npm run test:unit:a && npm run test:unit:b && npm run test:widget-persistence && npm run test:agent-widgets && npm run test:lifecycle && npm run test:hub-action-team && npm run test:ci-controls && node tests/openclaw-readonly-health.js && node tests/frost-simple-commands.js && npm run test:guidance-sync && npm run test:envoy-draft && node tests/isolated-talk-profile.cjs && node tests/transcription-language.js",
     "test:guidance-sync": "node tests/openclaw-guidance-sync.cjs",
     "test:envoy-draft": "node tests/envoy-scheduler-draft.js",
     "test:hub-action-team": "node tests/hub-action-team.js && node tests/hub-scout-vault.js",

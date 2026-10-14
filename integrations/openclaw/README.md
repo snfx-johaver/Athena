@@ -1,5 +1,38 @@
 # OpenClaw deployment integration
 
+## Isolated Talk evaluation
+
+`isolated-talk-profile.cjs` builds configuration only; it does not write or apply
+production configuration. Use a newly created `/tmp/snfx-talk-*` workspace and
+fresh `OPENCLAW_STATE_DIR` for each experiment, with a separate
+`OPENCLAW_CONFIG_PATH`. Copy reviewed, private Talk guidance into that workspace;
+never replace canonical production bootstrap with synthetic test guidance.
+
+The profile retains the provider's 8192-token window and explicitly disables
+thinking for the `nemotron` alias. Its loopback gateway is separate from the
+production port. Tools are denied unless the offline `synthetic_lookup` fixture
+is explicitly provided. Cron, trigger scheduling, heartbeat and memory indexing
+are disabled in this memory-less test environment so old maintenance and
+scheduled work cannot contaminate history/cancellation measurements. Production
+memory and embedding availability must be validated separately, not disabled as
+a rollout shortcut.
+
+Bounded safeguard compaction settings are experimental: configuration validation
+does not prove history fits. Inspect actual provider tokens, retained identifiers,
+terminal results, compaction records and clean shutdown. The 6000-byte transcript
+trigger is not a tokenizer or a request-size guarantee. Do not lower context,
+loosen the quality guard or count a one-token/error reply as success to pass a
+test. If the installed OpenClaw runtime still fails, preserve the failed receipt
+and hold production rollout pending a runtime fix.
+
+Reject empty or directive-only final events and internal runtime markers as
+visible answers. Measure per-request provider usage, not aggregate tool-loop
+tokens, and check every fixture execution against the requested action; a correct
+final answer can hide unrelated or repeated tool calls. Record whether an abort
+was actually sent: an error before streaming is not a passed cancellation test.
+
+Run `node tests/isolated-talk-profile.cjs` for pure configuration boundary checks.
+
 ## Canonical guidance projections
 
 `guidance-sync.cjs` builds hash-labelled, section-scoped projections from a
@@ -446,7 +479,10 @@ responses for one minute.
 SNFX exposes `/api/ai/openclaw/realtime` only when OpenClaw is enabled in saved
 integrations and `OPENCLAW_BROWSER_TALK_ENABLED=true`. The route uses the same
 exact-origin, signed-session, per-IP connection and message-rate controls as
-the existing Whisper stream.
+the existing Whisper stream. Conversation transcription auto-detects the spoken
+language by omitting Whisper's language override; `auto` is not forwarded as an
+upstream language code. Explicit lowercase language codes remain supported.
+The short wake-name pre-listener intentionally retains English recognition.
 
 The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
 

@@ -26,7 +26,7 @@ export const VOICE_CONFIG = {
   // Model selection
   CHAT_MODEL: 'qwen3:8b',
   WHISPER_MODEL: 'Systran/faster-whisper-large-v3',
-  WHISPER_LANGUAGE: 'en',
+  WHISPER_LANGUAGE: 'auto',
   TTS_MODEL: 'tts-1',
 
   // Wake word

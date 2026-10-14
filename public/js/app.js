@@ -9652,7 +9652,7 @@
                 fetch('/api/ai/transcribe', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ audio: base64, model: 'whisper-small', source: 'chat-mic' })
+                  body: JSON.stringify({ audio: base64, language: 'auto', source: 'chat-mic' })
                 })
                   .then(function(r) { return r.json(); })
                   .then(function(data) {

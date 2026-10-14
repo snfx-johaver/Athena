@@ -76,6 +76,7 @@ const {
   createWritingTransformer,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
+const { transcriptionLanguage } = require('./lib/transcriptionLanguage');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
 const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
@@ -7926,6 +7927,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) => {
   const { audio, model, language } = req.body;
   if (!audio) return res.status(400).json({ error: 'Missing audio data' });
+  let lang;
+  try {
+    lang = transcriptionLanguage(language);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
 
   try {
     // STT route is resolved independently of the chat provider — see
@@ -7938,7 +7945,6 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
 
     // Build multipart form data manually
     const boundary = '----snfx' + Date.now();
-    const lang = String(language || 'en').slice(0, 10);
 
     let targetUrl, modelName, authHeaders;
 
@@ -7957,7 +7963,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
 
     const parts = [
       `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${modelName}\r\n`,
-      `--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${lang}\r\n`,
+      ...(lang ? [`--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${lang}\r\n`] : []),
       // Ask for the acoustic evidence, not just the words.
       //
       // Without this Whisper returns its short form -- `{ text }` and nothing
@@ -8933,12 +8939,20 @@ initData().then(async () => {
       const settings = readJSON('settings.json');
       const int = settings.integrations || {};
       const model = int.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
-      const language = String(url.searchParams.get('language') || 'en').slice(0, 8);
+      let language;
+      try {
+        language = transcriptionLanguage(url.searchParams.get('language'));
+      } catch (error) {
+        logger.warn('voice', error.message, {}, clientIp);
+        clientWs.close(1008, 'Invalid transcription language');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
 
       const wsBase = getSttBase().replace(/^http/, 'ws').replace(/\/+$/, '');
       const targetUrl = `${wsBase}/v1/audio/transcriptions`
         + `?model=${encodeURIComponent(model)}`
-        + `&language=${encodeURIComponent(language)}`
+        + (language ? `&language=${encodeURIComponent(language)}` : '')
         + '&response_format=json';
 
       const upstream = new WebSocket(targetUrl);
@@ -9013,11 +9027,19 @@ initData().then(async () => {
       }
 
       const model = integrations.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
-      const language = String(url.searchParams.get('language') || 'en').slice(0, 8);
+      let language;
+      try {
+        language = transcriptionLanguage(url.searchParams.get('language'));
+      } catch (error) {
+        logger.warn('voice', error.message, {}, clientIp);
+        clientWs.close(1008, 'Invalid transcription language');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
       const wsBase = getSttBase().replace(/^http/, 'ws').replace(/\/+$/, '');
       const whisperUrl = `${wsBase}/v1/audio/transcriptions`
         + `?model=${encodeURIComponent(model)}`
-        + `&language=${encodeURIComponent(language)}`
+        + (language ? `&language=${encodeURIComponent(language)}` : '')
         + '&response_format=json';
       const sessionId = `browser-talk-${crypto.randomUUID()}`;
 
