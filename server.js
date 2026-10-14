@@ -313,6 +313,7 @@ const agentFabricService = createAgentFabric({
 const agentDispatcher = createAgentDispatcher({
   connection: resolveJobConnection(loadSocialSettings(), process.env),
   service: agentFabricService,
+  recoverActions: () => dal.frostActions.recoverStaleActions(),
 });
 agentFabricService.setDispatcher(agentDispatcher);
 

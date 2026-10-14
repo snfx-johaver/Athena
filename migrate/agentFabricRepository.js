@@ -295,6 +295,7 @@ function createAgentFabricRepository(pool) {
            UPDATE frost_agent_tasks t
            SET status = 'running', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
            WHERE t.id = $1 AND t.runtime_id = $2 AND t.status = 'queued'
+             AND t.updated_at > NOW() - INTERVAL '30 minutes'
              AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
            RETURNING t.id
          )
@@ -303,6 +304,81 @@ function createAgentFabricRepository(pool) {
         [taskId, runtimeId]
       );
       return rows[0] || null;
+    },
+
+    async recoverStaleTasks(activeTaskIds = []) {
+      const { rows } = await pool.query(
+        `WITH stale AS (
+           SELECT t.id, t.status AS old_status,
+                  r.status AS run_status, r.result_summary, r.error_code, r.completed_at
+           FROM frost_agent_tasks t
+           LEFT JOIN LATERAL (
+             SELECT * FROM frost_agent_runs WHERE task_id = t.id
+             ORDER BY started_at DESC, id DESC LIMIT 1
+           ) r ON TRUE
+           WHERE t.status IN ('queued', 'running', 'cancellation_requested')
+             AND t.updated_at <= NOW() - INTERVAL '30 minutes'
+             AND NOT (t.repository_context ? 'handoffOutcome')
+             AND NOT (t.id = ANY($1::uuid[]))
+             AND NOT EXISTS (
+               SELECT 1 FROM frost_agent_approvals a
+               WHERE a.task_id = t.id AND a.status IN ('pending', 'resolving')
+             )
+           ORDER BY t.updated_at, t.id
+           LIMIT 100 FOR UPDATE OF t SKIP LOCKED
+         ), recovered AS (
+           UPDATE frost_agent_tasks t
+           SET status = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL THEN 'cancelled'
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL THEN 'completed'
+                 ELSE 'failed' END,
+               result_summary = CASE
+                 WHEN s.old_status = 'cancellation_requested' AND s.run_status <> 'cancelled'
+                   THEN NULL
+                 WHEN s.completed_at IS NOT NULL THEN s.result_summary ELSE NULL END,
+               error_code = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL THEN NULL
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL THEN NULL
+                 ELSE COALESCE(s.error_code, 'stale_execution') END,
+               current_activity = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL
+                   THEN 'Recovered persisted runtime cancellation'
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL
+                   THEN 'Recovered persisted runtime completion'
+                 WHEN s.run_status = 'failed' AND s.completed_at IS NOT NULL
+                   THEN 'Recovered persisted runtime failure'
+                 ELSE 'No runtime completion after 30 minutes without progress. Outcome unknown; verify external effects before retrying.' END,
+               cancellation_state = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL THEN 'confirmed'
+                 WHEN s.old_status = 'cancellation_requested' THEN 'unconfirmed'
+                 ELSE t.cancellation_state END,
+               progress = CASE
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL THEN 100 ELSE t.progress END,
+               completed_at = NOW(), updated_at = NOW()
+           FROM stale s WHERE t.id = s.id RETURNING t.*
+         ), stopped_runs AS (
+           UPDATE frost_agent_runs r
+           SET status = 'failed', error_code = 'stale_execution', completed_at = NOW()
+           FROM recovered t WHERE r.task_id = t.id AND r.status = 'running'
+           RETURNING r.id
+         ), audit AS (
+           INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata, sensitivity)
+           SELECT id, 'task.' || status, current_activity,
+                  '{"recovery":"stale_execution","idleMinutes":30}'::jsonb, sensitivity
+           FROM recovered RETURNING *
+         )
+         SELECT * FROM audit`,
+        [activeTaskIds]
+      );
+      return rows;
     },
 
     async isQueuedUnclaimed(taskId) {

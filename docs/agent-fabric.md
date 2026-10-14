@@ -375,6 +375,34 @@ Task state is one of `queued`, `running`, `delegated`,
 lifecycle transitions and the numeric value moves from zero to 100 only after a
 verified completion.
 
+Stale recovery runs at dispatcher startup and once per minute, in batches of
+100 rows per lifecycle. Due queued board actions and expired-lease executions
+fail explicitly after **30 minutes without an update**; the due timestamp also
+starts a fresh 30-minute allowance for scheduled work. Future work, live leases,
+approval waits and terminal rows are excluded. Expired running leases are never
+reclaimed: a missing acknowledgement is not permission to replay a write/send.
+The failure explains that an execution's external outcome remains unknown and
+must be checked before requesting another action. Board receipt persistence and
+saved-draft persistence already share one transaction, so recovery does not
+invent a board completion from a preview or claimed receipt.
+
+Agent recovery skips locally active runs, delegated work and pending/resolving
+approvals, including cancelling parents still waiting on delegated children.
+Recovered children reconcile their parent's existing handoff lifecycle;
+unknown child stop outcomes cannot become confirmed parent cancellation.
+Orphaned queued/running/cancellation-requested rows idle for at least
+30 minutes reconcile a persisted terminal runtime run, or fail with
+`stale_execution` when no terminal evidence exists. A cancellation request is never promoted to confirmed cancellation without a
+persisted cancelled run or overwritten with success. Missing stop evidence is
+marked unconfirmed. Completion uses the run row written only after
+normal receipt/approval validation, not a queue acknowledgement or artifact
+preview. Recovery writes a durable terminal event, publishes it through the
+existing SSE emitter and removes the row from running/queued projections.
+Atomic dispatch claiming prevents a delayed queue job from reviving a recovered
+task. Recovery neither dispatches nor retries work.
+Both claim paths refuse already-stale queued work even before the next sweep,
+so startup ordering cannot dispatch an old request while recovery is pending.
+
 ## Execution contracts
 
 `integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json` is
