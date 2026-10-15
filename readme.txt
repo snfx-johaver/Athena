@@ -1861,8 +1861,8 @@ snfx-online/
                              one with it, and a duplicate tool name is dropped and
                              reported rather than silently routed to whichever came first
     direct-chat-tool-payload.js
-                             Direct Chat sends every granted MCP tool, in a compact form
-                             that defers heavy schemas to first use, shrinking the prompt;
+                             Direct Chat sends every granted MCP tool by exact name, with
+                             argument definitions disclosed on first use, shrinking the prompt;
                              the grant is never narrowed by
                              wording, language or history, and a deferred call is
                              disclosed unexecuted. Includes must-fail controls

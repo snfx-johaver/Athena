@@ -55,7 +55,7 @@ console.log('\nDirect Chat tool payload\n');
 const full = JSON.stringify(tools.map(toOpenAiTool)).length;
 const built = buildDirectToolPayload(tools);
 const small = JSON.stringify(built.tools).length;
-ok(small < full * 0.5, 'the payload is less than half the full serialisation', `${small} vs ${full}`);
+ok(small < full * 0.25, 'the payload is under a quarter of the full serialisation', `${small} vs ${full}`);
 
 // --- nothing is dropped, whatever the turn says -----------------------------
 ok(JSON.stringify(names(built.tools)) === JSON.stringify(names(tools.map(toOpenAiTool))),
@@ -116,22 +116,17 @@ ok(JSON.stringify(compactLit.required) === JSON.stringify(literalSchema.required
     'control: a compactor that recursed into enum literals would be detected');
 }
 
-// --- the threshold counts UTF-8 bytes, not UTF-16 units ----------------------
-const cjk = { type: 'object', properties: { q: { type: 'string', enum: ['\u4e2d'.repeat(40)] } } };
-const cjkParams = toCompactOpenAiTool({ name: 'a__cjk', description: 'd', inputSchema: cjk }).function.parameters;
-const units = JSON.stringify(cjkParams).length;
-const bytes = Buffer.byteLength(JSON.stringify(cjkParams), 'utf8');
-ok(bytes > units, 'fixture: the CJK schema is larger in bytes than in UTF-16 units');
-const threshold = Math.floor((units + bytes) / 2);
-ok(buildDirectToolPayload([{ name: 'a__cjk', description: 'd', inputSchema: cjk }], { stubParamBytes: threshold }).deferred.has('a__cjk'),
-  'a schema over the byte threshold but under the unit threshold is deferred');
-// --- stubs keep names and required; full schema is held for disclosure -------
-const stub = built.tools.find((t) => t.function.name === 'network__heavy_0').function.parameters;
-ok(Object.keys(stub.properties).length === 5 && JSON.stringify(stub.required) === JSON.stringify(['start', 'end']),
-  'a deferred tool is sent with all argument names and its required list');
-ok(built.deferred.size === 4 && built.deferred.has('media__heavy_0') && !built.deferred.has('media__small_0'),
-  'only heavy schemas are deferred; small ones are sent whole');
-
+// --- names-only stubs; full definition held for disclosure -------------------
+const stubFn = built.tools.find((t) => t.function.name === 'network__heavy_0').function;
+ok(Object.keys(stubFn).sort().join() === 'name,parameters' && JSON.stringify(stubFn.parameters) === '{"type":"object","properties":{}}',
+  'an argument-taking tool is sent as its exact name with an empty parameter object');
+ok(JSON.stringify(built.deferred.get('network__heavy_0').parameters.required) === '["start","end"]'
+  && Object.keys(built.deferred.get('network__heavy_0').parameters.properties).length === 5,
+'its full compact definition, with required and every argument, is held for disclosure');
+ok(built.deferred.size === 24 && !built.deferred.has('ollama__list_models'),
+  'every argument-taking tool is deferred; a no-argument tool has nothing to disclose');
+const payloadBytes = Buffer.byteLength(JSON.stringify(built.tools), 'utf8');
+ok(payloadBytes < tools.length * 130, 'the sent payload is bounded per tool and independent of schema size', String(payloadBytes));
 // --- scope is still the grant's: filterMcpCatalogue decides, not the payload --
 const hub = { ok: true, tools: [...tools, { name: 'whatsapp__send_message', description: 'send', inputSchema: smallSchema }], routes: {} };
 for (const t of hub.tools) hub.routes[t.name] = { id: 'hub' };
@@ -205,9 +200,9 @@ async function drive(script, { payload, routes, history = [] }) {
   ok(r.executed.length === 1 && r.sent.length === 3 && r.outcome.reason === 'complete',
     'two same-name calls in one batch both disclose; only the later round executes (once)', JSON.stringify({ n: r.executed.length, sent: r.sent.length, o: r.outcome }));
 
-  // a small tool is called immediately, no extra round
-  r = await drive([toolCallStream('network__small_0', '{"name":"a"}', 'c1'), textStream('ok')], { payload: buildDirectToolPayload(tools), routes });
-  ok(r.executed.length === 1 && r.sent.length === 2, 'a small tool runs on its first call');
+  // a no-argument tool is called immediately, no extra round
+  r = await drive([toolCallStream('ollama__list_models', '{}', 'c1'), textStream('ok')], { payload: buildDirectToolPayload(tools), routes });
+  ok(r.executed.length === 1 && r.sent.length === 2, 'a no-argument tool runs on its first call');
 
   // a tool the grant never contained is still refused
   r = await drive([toolCallStream('whatsapp__send_message', '{"name":"a"}', 'c1'), textStream('no')], { payload: buildDirectToolPayload(tools), routes });
