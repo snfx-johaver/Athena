@@ -967,6 +967,30 @@
               <input type="number" id="int-openclaw-timeout" class="input" min="1" max="30000" step="1" />
             </div>
             <div class="form-group">
+              <h4>GitHub Copilot subscription account</h4>
+              <p class="form-hint">Managed by OpenClaw's native provider, separate from the Copilot work-agent endpoint below. Changing this account affects the selected OpenClaw agent's subscription access, not your SNFX login.</p>
+              <p id="int-openclaw-copilot-status" role="status" aria-live="polite">Account status has not been checked.</p>
+              <label for="int-openclaw-copilot-login-choice">GitHub sign-in method</label>
+              <select id="int-openclaw-copilot-login-choice" class="input" disabled></select>
+              <label for="int-openclaw-copilot-profile">Saved account to disconnect</label>
+              <select id="int-openclaw-copilot-profile" class="input" disabled></select>
+              <div>
+                <button type="button" class="btn" id="int-openclaw-copilot-refresh">Refresh account status</button>
+                <button type="button" class="btn" id="int-openclaw-copilot-connect" disabled>Connect / change GitHub account</button>
+                <button type="button" class="btn" id="int-openclaw-copilot-disconnect" disabled>Disconnect saved account</button>
+              </div>
+              <div id="int-openclaw-copilot-wizard" hidden>
+                <p id="int-openclaw-copilot-step" style="white-space: pre-wrap" role="status" aria-live="polite"></p>
+                <p id="int-openclaw-copilot-code"></p>
+                <a id="int-openclaw-copilot-verify" target="_blank" rel="noopener noreferrer" hidden>Open GitHub device verification</a>
+                <p class="form-hint">Only authorize a code you requested here. Check the GitHub account shown before approving. Sign-in alone does not prove a model can answer.</p>
+                <div id="int-openclaw-copilot-answers"></div>
+                <button type="button" class="btn" id="int-openclaw-copilot-cancel">Cancel sign-in</button>
+              </div>
+              <p><a id="int-openclaw-copilot-ui" target="_blank" rel="noopener noreferrer" hidden>Open native OpenClaw UI (Models / GitHub Copilot)</a>
+                <a href="https://docs.openclaw.ai/providers/github-copilot" target="_blank" rel="noopener noreferrer">OpenClaw GitHub Copilot setup</a></p>
+            </div>
+            <div class="form-group">
               <label><input type="checkbox" id="int-copilot-enabled" /> Enable Copilot work-agent runtime</label>
             </div>
             <div class="form-group">

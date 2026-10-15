@@ -35,6 +35,178 @@
     return { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken };
   }
 
+  const copilotAccountBase = '/api/admin/openclaw/copilot';
+  let copilotAccountProfiles = [];
+  let copilotAccountFlow = null;
+  let copilotAccountTimer = null;
+  let copilotAccountBusy = false;
+  let copilotAccountCancelling = false;
+  const copilotElement = name => document.getElementById('int-openclaw-copilot-' + name);
+
+  async function copilotAccountRequest(path, body) {
+    if (body !== undefined && !csrfToken) await fetchCsrf();
+    const response = await fetch(copilotAccountBase + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      credentials: 'same-origin', cache: 'no-store',
+      headers: headers(),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'OpenClaw account request failed.');
+    return data;
+  }
+
+  async function refreshCopilotAccount() {
+    const status = copilotElement('status');
+    status.textContent = 'Checking OpenClaw GitHub account...';
+    copilotElement('connect').disabled = true;
+    copilotElement('disconnect').disabled = true;
+    try {
+      const data = await copilotAccountRequest('/status');
+      copilotAccountProfiles = data.profiles.filter(profile => profile.logoutSupported);
+      const profiles = copilotElement('profile');
+      profiles.replaceChildren();
+      copilotAccountProfiles.forEach(profile => {
+        const option = document.createElement('option');
+        option.value = profile.id;
+        option.textContent = profile.displayName + ' (' + profile.status + ')';
+        profiles.appendChild(option);
+      });
+      profiles.disabled = !copilotAccountProfiles.length || Boolean(copilotAccountFlow);
+      const names = data.profiles.map(profile => profile.displayName + ' (' + profile.status + ')').join(', ');
+      status.textContent = 'Copilot credential status: ' + data.status + (names ? '. ' + names : '') + '. ' + data.guidance;
+      const choices = copilotElement('login-choice');
+      choices.replaceChildren();
+      data.loginOptions.forEach(choice => {
+        const option = document.createElement('option');
+        option.value = choice.id;
+        option.textContent = choice.label;
+        choices.appendChild(option);
+      });
+      choices.disabled = !data.loginSupported || Boolean(copilotAccountFlow);
+      copilotElement('connect').disabled = !data.loginSupported || Boolean(copilotAccountFlow);
+      copilotElement('disconnect').disabled = !data.logoutSupported || Boolean(copilotAccountFlow);
+      const link = copilotElement('ui');
+      link.hidden = !data.controlUiUrl;
+      if (data.controlUiUrl) link.href = data.controlUiUrl;
+      else link.removeAttribute('href');
+    } catch (error) {
+      status.textContent = 'Account status unavailable: ' + error.message;
+      copilotElement('ui').hidden = true;
+    }
+  }
+
+  function renderCopilotAccountStep(data) {
+    const previous = copilotAccountFlow;
+    copilotAccountFlow = data;
+    copilotElement('wizard').hidden = false;
+    copilotElement('answers').replaceChildren();
+    copilotElement('code').textContent = '';
+    const link = copilotElement('verify');
+    link.hidden = true;
+    link.removeAttribute('href');
+    if (data.done) {
+      clearTimeout(copilotAccountTimer);
+      copilotAccountFlow = null;
+      copilotElement('cancel').hidden = true;
+      copilotElement('step').textContent = data.status === 'done'
+        ? 'OpenClaw finished sign-in. Refreshing credential status; model access still needs a successful chat.'
+        : data.error || 'Sign-in ended: ' + data.status + '.';
+      void refreshCopilotAccount();
+      return;
+    }
+    copilotElement('cancel').hidden = false;
+    const step = data.step;
+    copilotElement('step').textContent = step ? [step.title, step.message].filter(Boolean).join('\n') : 'Waiting for OpenClaw sign-in...';
+    if (step?.deviceCode) copilotElement('code').textContent = 'One-time GitHub code: ' + step.deviceCode;
+    if (step?.verificationUrl) {
+      const url = new URL(step.verificationUrl);
+      if (url.protocol === 'https:' && url.hostname === 'github.com'
+        && ['/login/device', '/login/device/'].includes(url.pathname) && !url.search && !url.hash) {
+        link.href = url.href;
+        link.hidden = false;
+      }
+    }
+    const answer = value => void advanceCopilotAccount({ stepId: step.id, ...(value === undefined ? {} : { value }) });
+    const button = (label, value) => {
+      const element = document.createElement('button');
+      element.type = 'button';
+      element.className = 'btn';
+      element.textContent = label;
+      element.disabled = Boolean(data.pending);
+      element.addEventListener('click', () => answer(value));
+      copilotElement('answers').appendChild(element);
+    };
+    if (step?.type === 'confirm') {
+      button('Yes', true);
+      button('No', false);
+    } else if (step?.type === 'select') {
+      (step.options || []).forEach(option => button(option.label, option.value));
+    } else if (step && ['note', 'action'].includes(step.type) && step.requiresAnswer && !data.pending) {
+      button('Continue', undefined);
+    } else {
+      clearTimeout(copilotAccountTimer);
+      copilotAccountTimer = setTimeout(() => void advanceCopilotAccount(), 2000);
+    }
+    // Do not re-enable a submitted prompt while its single Gateway next call waits.
+    if (data.pending && previous?.step?.id === step?.id) {
+      clearTimeout(copilotAccountTimer);
+      copilotAccountTimer = setTimeout(() => void advanceCopilotAccount(), 2000);
+    }
+  }
+
+  async function advanceCopilotAccount(answer) {
+    if (!copilotAccountFlow || copilotAccountBusy || copilotAccountCancelling) return;
+    const requestId = copilotAccountFlow.requestId;
+    copilotAccountBusy = true;
+    try {
+      const data = await copilotAccountRequest('/login/' + encodeURIComponent(requestId) + '/next',
+        answer === undefined ? {} : { answer });
+      if (!copilotAccountCancelling && copilotAccountFlow?.requestId === requestId) renderCopilotAccountStep(data);
+    } catch (error) {
+      if (!copilotAccountCancelling && copilotAccountFlow?.requestId === requestId) {
+        copilotElement('step').textContent = 'Sign-in could not continue: ' + error.message + ' Cancel and check OpenClaw Models settings.';
+      }
+      clearTimeout(copilotAccountTimer);
+    } finally { copilotAccountBusy = false; }
+  }
+
+  copilotElement('refresh').addEventListener('click', () => void refreshCopilotAccount());
+  copilotElement('connect').addEventListener('click', async () => {
+    if (copilotAccountFlow || copilotAccountBusy) return;
+    copilotAccountBusy = true;
+    copilotElement('connect').disabled = true;
+    copilotElement('disconnect').disabled = true;
+    try {
+      renderCopilotAccountStep(await copilotAccountRequest('/login', { choiceId: copilotElement('login-choice').value }));
+    } catch (error) {
+      copilotElement('status').textContent = 'Cannot start GitHub sign-in: ' + error.message;
+      copilotElement('connect').disabled = false;
+    } finally { copilotAccountBusy = false; }
+  });
+  async function cancelCopilotAccount() {
+    if (!copilotAccountFlow || copilotAccountCancelling) return;
+    copilotAccountCancelling = true;
+    copilotElement('cancel').disabled = true;
+    clearTimeout(copilotAccountTimer);
+    try {
+      renderCopilotAccountStep(await copilotAccountRequest('/login/' + encodeURIComponent(copilotAccountFlow.requestId) + '/cancel', {}));
+    } catch (error) { copilotElement('step').textContent = 'Cancellation could not be confirmed: ' + error.message; }
+    finally { copilotAccountCancelling = false; copilotElement('cancel').disabled = false; }
+  }
+  copilotElement('cancel').addEventListener('click', cancelCopilotAccount);
+  copilotElement('disconnect').addEventListener('click', async () => {
+    if (copilotAccountFlow || !copilotAccountProfiles.length || copilotAccountBusy) return;
+    if (!window.confirm('Disconnect the saved OpenClaw GitHub Copilot account? This removes the selected agent account credentials, not your GitHub subscription.')) return;
+    copilotAccountBusy = true;
+    try {
+      const data = await copilotAccountRequest('/logout', { profileIds: [copilotElement('profile').value] });
+      await refreshCopilotAccount();
+      if (data.warning) copilotElement('status').textContent += ' ' + data.warning;
+    } catch (error) { copilotElement('status').textContent = 'Disconnect failed: ' + error.message; }
+    finally { copilotAccountBusy = false; }
+  });
+
   // ---- AUTH CHECK ----
   async function checkAuth() {
     try {
@@ -56,6 +228,7 @@
     loadPosts();
     loadSettings();
     loadIntegrations();
+    void refreshCopilotAccount();
     loadWidgets();
     loadUsers();
     window.setTimeout(() => {
@@ -236,6 +409,10 @@
 
   // ---- LOGOUT ----
   document.getElementById('logout-btn').addEventListener('click', async () => {
+    clearTimeout(copilotAccountTimer);
+    if (copilotAccountFlow) {
+      await cancelCopilotAccount();
+    }
     await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
     window.location.reload();
   });

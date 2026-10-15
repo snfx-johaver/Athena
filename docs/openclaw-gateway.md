@@ -12,6 +12,66 @@ nowhere else.
 
 ---
 
+## Native GitHub Copilot account controls (OpenClaw 2026.9.8)
+
+SNFX Admin's GitHub Copilot subscription account controls use the built-in
+`github-copilot` provider, not the separate Copilot work-agent/SDK harness.
+Existing credentials are checked without automatically starting another login.
+Account state is credential health, not proof that a selected model can answer.
+Choose **Connect / change GitHub account**, authorize only the code you requested
+at `https://github.com/login/device`, and check the GitHub account before approving.
+Changing accounts follows OpenClaw's own replacement prompts; SNFX does not delete
+the old account before sign-in succeeds. **Disconnect saved account** removes only
+the selected removable profile from the selected agent, not the subscription.
+
+The server mount is `/api/admin/openclaw/copilot`:
+
+| Method | Path | Body / result |
+| --- | --- | --- |
+| GET | `/status` | Credential status, projected profile IDs/names, discovered device-login choices, capabilities and guidance |
+| POST | `/login` | `{choiceId}` from fresh status; returns `{requestId,done,status}` |
+| POST | `/login/:id/next` | `{}` to poll or `{answer:{stepId,value?}}` to answer the displayed prompt |
+| POST | `/login/:id/cancel` | `{}`; closes native input and reports the confirmed outcome |
+| POST | `/logout` | `{profileIds:[selectedId]}`; verifies current removal capability |
+
+All routes require Admin authentication and a browser session; mutations require
+the existing CSRF token. Sign-in requests belong to the browser session that
+started them. Only one login/account mutation can run at a time. A single paired
+Gateway connection stays open through the wizard because native login is bound
+to the originating client. `wizard.next` can wait for device authorization: HTTP
+returns `pending:true` after 20 seconds without starting a duplicate RPC. The
+local deadline is ten minutes; cancellation, timeout, completion and shutdown
+close the connection. If cancellation cannot be confirmed, check native Models
+settings for any saved changes instead of assuming nothing changed.
+
+`lib/openclawCopilotAuth.js` exports `connectGateway`,
+`createCopilotAuthManager` and `createCopilotAuthRouter`. The server must supply
+its runtime env/data directory, the same agent ID used by Frost, Admin auth and
+CSRF middleware, a safe error-code logger, and call `manager.stop()` on shutdown.
+Before destroying an authenticated Admin session, call
+`manager.cancelOwner(req.sessionID)` to close any sign-in it owns.
+The shared device store must implement `createDeviceStore(dataDir,
+{allowCreate:false})`; missing pairing must not generate a replacement identity.
+The existing device needs `operator.read` for status and `operator.admin` for
+login/logout. A read-only device gets status but disabled mutation controls.
+The native provider advertises login choices via `models.authStatus`; SNFX never
+invents choice IDs, models, credentials or OAuth endpoints.
+
+Source contracts were inspected at upstream tag `v2026.9.8`:
+`models.authStatus`, `models.authLogin`, `models.authLogout`, `wizard.next`,
+`wizard.cancel`, and the protocol's `HelloOkSchema`. Sensitive/text/multiselect
+steps and non-public-GitHub verification destinations require the native UI.
+The configured HTTP Control UI link (no embedded credentials/query/hash) and
+provider documentation remain available for unsupported flows. The supported
+terminal alternative on the OpenClaw host is
+`openclaw models auth login-github-copilot`; no desktop credential transfer is
+used. No separate chat sidecar is needed.
+
+Offline controls: `node tests/openclaw-copilot-auth.js` uses mocked Gateway
+responses, local HTTP auth/CSRF controls and an isolated Admin DOM harness.
+Deployment still needs actual paired-scope, login and selected-model checks;
+these tests do not authorize a real GitHub account.
+
 ## 1. Why a probe on this host needs a control
 
 The single most expensive thing to learn here: **OpenClaw's HTTP surface is a
