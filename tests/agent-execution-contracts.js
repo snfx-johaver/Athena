@@ -15,6 +15,7 @@ const {
   operationFor,
   parseExecutionResult,
   publicContract,
+  rootExecutionResponseFormat,
   validateExecutionGrounding,
 } = require('../lib/agentExecutionContracts');
 const { boundedExecutionForTask } = require('../lib/agentTaskPolicy');
@@ -32,6 +33,56 @@ function check(name, fn) {
 }
 
 console.log('\nagent execution contracts\n');
+
+check('opt-in root JSON schema freezes grants and strict whole-response parsing without marker salvage', () => {
+  for (const operation of ['task.route', 'turn.resolve']) {
+    const execution = {
+      ...normaliseExecutionRequest('main', 'openclaw', { operation, approvalMode: 'prepare' }).execution,
+      handoffGrants: [{ id: 'sentinel:permission.review' }],
+    };
+    const task = { agent_id: 'main', runtime_id: 'openclaw', objective: 'Inspect a boundary.',
+      repository_context: { execution } };
+    const format = rootExecutionResponseFormat(execution);
+    assert.equal(format.type, 'json_schema');
+    const schema = format.json_schema.schema;
+    assert.equal(schema.additionalProperties, false);
+    assert.deepEqual(schema.required, Object.keys(schema.properties));
+    assert.deepEqual(schema.properties.handoffs.items.properties.grantId.enum, ['sentinel:permission.review']);
+    const options = { jsonReceipt: true };
+    assert.match(executionPrompt(task, options), /exactly one JSON object/);
+    assert.doesNotMatch(executionPrompt(task, options), /SNFX_EXECUTION_RECEIPT/);
+    assert.doesNotMatch(executionReceiptPolicy(task, options), /SNFX_EXECUTION_RECEIPT/);
+    const receipt = {
+      schemaVersion: 1, status: 'completed', operation,
+      ...(operation === 'turn.resolve' ? { resolution: 'handoff' } : {}),
+      summary: 'Bounded routing.\n\nPending specialist.', evidence: [], changes: [], validation: [],
+      handoffs: [{ grantId: 'sentinel:permission.review' }], errors: [],
+    };
+    const parse = value => parseExecutionResult(JSON.stringify(value), execution, options);
+    assert.equal(parse(receipt).receipt.valid, true);
+    assert.equal(parse(receipt).text, receipt.summary);
+    assert.equal(parseExecutionResult(JSON.stringify(receipt), execution).receipt, null,
+      'legacy default never silently accepts whole JSON');
+    for (const text of [
+      '```json\n' + JSON.stringify(receipt) + '\n```',
+      'Visible\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify(receipt),
+      JSON.stringify(receipt) + JSON.stringify(receipt), '{broken',
+    ]) assert.equal(parseExecutionResult(text, execution, options).receipt.valid, false);
+    for (const changes of [
+      { extra: true }, { operation: 'message.send' }, { schemaVersion: 2 }, { status: 'needs_approval' },
+      { handoffs: [{ grantId: 'exec' }] }, { handoffs: [{ grantId: 'sentinel:permission.review', tool: 'exec' }] },
+      { handoffs: [receipt.handoffs[0], receipt.handoffs[0]] }, { changes: ['effect'] },
+      { evidence: ['fabricated'] }, { validation: ['unobserved'] }, { errors: [{}] },
+      { summary: '' }, { summary: 'x'.repeat(4001) },
+    ]) assert.equal(parse({ ...receipt, ...changes }).receipt.valid, false, JSON.stringify(changes));
+    assert.equal(parse(null).receipt.valid, false);
+    assert.equal(parseExecutionResult(JSON.stringify(receipt), 'task.route', options).receipt.valid, false);
+    const noGrants = { ...execution, handoffGrants: [] };
+    assert.equal(rootExecutionResponseFormat(noGrants).json_schema.schema.properties.handoffs.maxItems, 0);
+    assert.equal(parseExecutionResult(JSON.stringify(receipt), noGrants, options).receipt.valid, false);
+  }
+  assert.equal(rootExecutionResponseFormat({ requireReceipt: true, operation: 'message.send' }), null);
+});
 
 check('shared turn resolution admits conversation, handoff and blocked outcomes without weakening explicit routing', () => {
   const execution = normaliseExecutionRequest('main', 'openclaw', {

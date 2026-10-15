@@ -552,6 +552,55 @@ async function httpTurnFixture(options = {}) {
     assert(!ordinary.clients[0].options.scopes.includes('operator.admin'));
   });
 
+  await check('root JSON format is server-gated per request, keeps exact empty tool policy and rejects malformed output', async () => {
+    const owner = { deviceId: 'b'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
+    for (const operation of ['turn.resolve', 'task.route']) {
+      const execution = {
+        ...normaliseExecutionRequest('main', 'openclaw', { operation, approvalMode: 'prepare' }).execution,
+        handoffGrants: [{ id: 'sentinel:permission.review' }],
+      };
+      const receipt = {
+        schemaVersion: 1, status: 'completed', operation,
+        ...(operation === 'turn.resolve' ? { resolution: 'handoff' } : {}),
+        summary: 'Bounded route', evidence: [], changes: [], validation: [],
+        handoffs: [{ grantId: 'sentinel:permission.review' }], errors: [],
+      };
+      for (const [enabled, model, malformed] of [
+        [true, undefined, false], [true, 'vllm/nemotron', false],
+        [false, undefined, false], [true, 'github-copilot/gpt-5-mini', false],
+        [true, undefined, true],
+      ]) {
+        const jsonMode = enabled && (!model || model === 'vllm/nemotron');
+        const scenario = {
+          snapshotOwner: owner, patchOwner: owner,
+          effectiveTools: { agentId: 'main', groups: [] },
+          terminal: { status: 'ok', terminalReply: { disposition: 'visible',
+            text: malformed ? '{broken' : (jsonMode ? '' : 'Bounded route\nSNFX_EXECUTION_RECEIPT\n')
+              + JSON.stringify(receipt) } },
+        };
+        const adapter = createOpenClawRuntimeAdapter(optionsFor(scenario, {
+          env: { OPENCLAW_GATEWAY_URL: 'ws://fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture',
+            OPENCLAW_ROOT_JSON_SCHEMA_ENABLED: String(enabled) },
+          deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId: owner.deviceId }) },
+        }));
+        const result = await adapter.startTask({
+          id: 'root-json', agent_id: 'main', runtime_id: 'openclaw', objective: 'Route a bounded review.',
+          repository_context: { execution, ...(model ? { chatModel: model } : {}),
+            responseFormat: { type: 'json_object' } },
+        });
+        assert.equal(result.receipt.valid, !malformed);
+        assert.deepStrictEqual(scenario.appliedOverrides.allowedTools, []);
+        if (jsonMode) {
+          assert.equal(scenario.agentParams.responseFormat.type, 'json_schema');
+          assert.deepStrictEqual(scenario.agentParams.responseFormat.json_schema.schema.properties
+            .handoffs.items.properties.grantId.enum, ['sentinel:permission.review']);
+          assert.doesNotMatch(scenario.agentParams.message, /SNFX_EXECUTION_RECEIPT/);
+          assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /SNFX_EXECUTION_RECEIPT/);
+        } else assert(!Object.hasOwn(scenario.agentParams, 'responseFormat'));
+      }
+    }
+  });
+
   await check('fresh sessions are prepared without a turn before exact-session preflight, with no permission or tool override', async () => {
     const scenario = { missingSession: true };
     const result = await runOpenclawAgentTurn(optionsFor(scenario, {

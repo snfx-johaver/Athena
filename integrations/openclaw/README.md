@@ -71,6 +71,17 @@ receipts must match an observed concrete tool call, still within the original
 cap. This requires the corresponding native event repair; prospective
 `tools.effective` inventory alone is not an attestation.
 
+`OPENCLAW_ROOT_JSON_SCHEMA_ENABLED=true` opts default/Nemotron `task.route` and
+`turn.resolve` roots into a per-request native `responseFormat` JSON schema.
+Enable only after the reviewed native schema overlay is installed and verified;
+older Gateways reject the unknown field. This is not global model JSON mode.
+The closed response contains the complete answer/routing summary and only
+server-granted handoff IDs. Whole-response JSON is parsed strictly, without
+marker/fence repair; grant semantics and durable child execution remain
+server-validated. Other operations, explicit non-Nemotron model selections and
+the default disabled state retain their existing receipt format. Malformed
+schema-mode output fails rather than retrying in a less constrained format.
+
 Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
 the account, open GitHub device authorization, reconnect or disconnect selected
 profiles. The existing paired SNFX server identity needs `operator.admin` for
