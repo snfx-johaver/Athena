@@ -168,10 +168,15 @@ function attributionControls(app, frost) {
   const pending = document.createElement('div');
   context.appendExecutionVisibility(pending,
     context.agentTaskVisibility({ agent_id: 'keeper', runtime_id: 'openclaw' }, true));
-  assert.match(pending.textContent, /Keeper.*Delegation requested/);
+  assert.match(pending.textContent, /Keeper.*Task requested/);
   const main = context.agentTaskVisibility({ agent_id: 'main', runtime_id: 'openclaw' }, false);
   assert.strictEqual(context.delegatedAgentLabel(main), 'Frost',
     'measured main owner must never retain a requested specialist');
+  const answered = document.createElement('div');
+  context.appendExecutionVisibility(answered, main);
+  assert.match(answered.textContent, /Frost.*Agent task/);
+  assert.doesNotMatch(answered.textContent, /Delegated|Delegation/,
+    'a durable root answer does not prove specialist delegation');
   assert.strictEqual(context.delegatedAgentLabel({ agentId: 'keeper-life' }), 'Keeper');
   assert.strictEqual(context.delegatedAgentLabel({ agentId: 'heart' }), 'Hearth');
   assert.strictEqual(context.delegatedAgentLabel(context.agentTaskVisibility({}, false)), '',

@@ -291,6 +291,7 @@ async function main() {
         browserConversationGeneration: 0,
         currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',
         currentProvider: 'openclaw',
+        selectedOpenclawModel: '',
         openclawConfigured: true,
         chatInFlight: false, isStreaming: false,
         sendBtn: {},
@@ -363,7 +364,7 @@ async function main() {
       }
       if (switchAt === 'error') {
         assert.strictEqual(displayed.length, 1, 'late task error cannot append into unrelated thread');
-        assert.strictEqual(displayed[0].textContent, 'Requesting delegated task...');
+        assert.strictEqual(displayed[0].textContent, 'Requesting agent task...');
         assert.strictEqual(ended, 1);
         continue;
       }
@@ -378,7 +379,7 @@ async function main() {
         assert.strictEqual(persisted.length, 0, 'late result cannot persist into current thread');
         if (switchAt === 'create') {
           assert.strictEqual(displayed.length, 1, 'late queued task cannot append into unrelated thread');
-          assert.strictEqual(displayed[0].textContent, 'Requesting delegated task...');
+          assert.strictEqual(displayed[0].textContent, 'Requesting agent task...');
         }
       } else {
         assert.strictEqual(context.chatHistory.at(-1).content, 'GRID result');

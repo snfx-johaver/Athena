@@ -333,6 +333,7 @@ async function testVoiceAgentLifetime(app) {
       Promise, JSON, Error, AbortSignal, encodeURIComponent, fetch, EventSource: function() {},
       historyClearGeneration: 0, browserConversationGeneration: 0,
       currentConversationId: 'conversation', currentProvider: 'openclaw',
+      selectedOpenclawModel: '',
       openclawConfigured: true, chatInFlight: false, isStreaming: false,
       historyWriteChain: Promise.resolve(), chatHistory: [], lifecycleProjector: null,
       sendBtn: {}, document: { createElement: node }, appendMessage: node,

@@ -11285,7 +11285,7 @@
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
           repository_context: { chatModel: taskModel },
         }, true);
-        var taskMessage = appendMessage('assistant', 'Requesting delegated task...', taskExecution);
+        var taskMessage = appendMessage('assistant', 'Requesting agent task...', taskExecution);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
           runtimeId: taskRuntime,
@@ -11784,7 +11784,7 @@
           'live-clock': 'Live site data',
           'live-weather': 'Live site data',
           'simple-persona': 'Public persona reply',
-          'agent-task': 'Delegated task',
+          'agent-task': 'Agent task',
           'browser-task': 'Browser automation',
         }[reason] || 'Runtime route';
       }
@@ -11868,7 +11868,7 @@
         var reason = document.createElement('span');
         reason.className = 'frost-msg-execution-reason';
         reason.textContent = metadata.failed ? 'Execution failed'
-          : metadata.requested ? 'Delegation requested' : executionReasonLabel(routingReason);
+          : metadata.requested ? 'Task requested' : executionReasonLabel(routingReason);
         wrap.title = (agentLabel ? 'Agent: ' + agentLabel + ' · ' : '')
           + 'Runtime: ' + (runtimeId || 'unknown')
           + ' · Data boundary: ' + (metadata.dataBoundary || 'unknown')
