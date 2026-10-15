@@ -561,6 +561,10 @@ The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
 4. synthesizes the verified agent result with local XTTS; and
 5. returns 24 kHz PCM16 audio on the same socket.
 
+XTTS WAV output is decoded at its declared sample rate and resampled to 24 kHz
+when needed, including the local Frost voice's 22.05 kHz output. Invalid rates,
+non-mono/non-PCM16 formats and incomplete samples fail explicitly.
+
 During playback the browser continues measuring the shared echo-cancelled
 microphone. Three consecutive speech frames (about 512 ms at the relay's frame
 size) cancel the active OpenClaw generation, stop already-scheduled audio, and

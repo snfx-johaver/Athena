@@ -11,7 +11,7 @@ const {
   resamplePcm16,
 } = require('../lib/openclawRealtime');
 
-function wav24k(samples) {
+function wav24k(samples, sampleRate = 24000) {
   const data = Buffer.alloc(samples.length * 2);
   samples.forEach((sample, index) => data.writeInt16LE(sample, index * 2));
   const output = Buffer.alloc(44 + data.length);
@@ -21,8 +21,8 @@ function wav24k(samples) {
   output.writeUInt32LE(16, 16);
   output.writeUInt16LE(1, 20);
   output.writeUInt16LE(1, 22);
-  output.writeUInt32LE(24000, 24);
-  output.writeUInt32LE(48000, 28);
+  output.writeUInt32LE(sampleRate, 24);
+  output.writeUInt32LE(sampleRate * 2, 28);
   output.writeUInt16LE(2, 32);
   output.writeUInt16LE(16, 34);
   output.write('data', 36);
@@ -62,6 +62,12 @@ async function main() {
   source[0] = 32767;
   const resampled = resamplePcm16(source);
   assert.strictEqual(resampled.length, 320);
+  const interpolated = resamplePcm16(new Int16Array([0, 1600, 3200, 4800]), 22050, 24000);
+  assert.deepStrictEqual(
+    [0, 2, 4, 6].map(offset => interpolated.readInt16LE(offset)),
+    [0, 1470, 2940, 4410],
+    '22050 Hz samples are interpolated rather than relabeled'
+  );
 
   const wav = wav24k([1, -2, 3]);
   const extracted = extractPcm16Wav(wav);
@@ -72,6 +78,11 @@ async function main() {
     extracted.pcm.length / 2
   )], [1, -2, 3]);
   assert.throws(() => extractPcm16Wav(Buffer.from('not wav')), /invalid WAV/);
+  assert.throws(() => extractPcm16Wav(wav24k([1], 0)), /sample rate/);
+  assert.throws(() => extractPcm16Wav(wav24k([1], 96001)), /sample rate/);
+  const incomplete = wav24k([1]);
+  incomplete.writeUInt32LE(1, 40);
+  assert.throws(() => extractPcm16Wav(incomplete), /incomplete PCM16/);
 
   const client = new FakeSocket();
   client.readyState = 1;
@@ -89,7 +100,7 @@ async function main() {
       return { ok: true, text: 'Certainly, Sir.' };
     },
     async synthesize() {
-      return wav24k([10, 20, 30]);
+      return wav24k(new Array(22050).fill(1000), 22050);
     },
     logger: { warn() {}, error() {} },
     agentId: 'main',
@@ -112,6 +123,11 @@ async function main() {
     && event.transcript === 'Turn on the lights'
   )));
   assert(events.some((event) => event.type === 'response.audio.delta'));
+  const audioOutput = Buffer.from(events.find(event => event.type === 'response.audio.delta').delta, 'base64');
+  assert.strictEqual(audioOutput.length, 48000, 'one second at 22050 Hz becomes one second at 24000 Hz');
+  for (let offset = 0; offset < audioOutput.length; offset += 2) {
+    assert.strictEqual(audioOutput.readInt16LE(offset), 1000, 'resampling preserves PCM sample amplitude');
+  }
   assert(events.some((event) => event.type === 'response.done'));
   assert.strictEqual(whisperSockets.length, 2);
   session.close();
@@ -168,6 +184,11 @@ async function main() {
     event.type === 'response.audio_transcript.delta'
     && event.delta === 'Second answer'
   )));
+  assert.deepStrictEqual(
+    Buffer.from(interruptEvents.find(event => event.type === 'response.audio.delta').delta, 'base64'),
+    wav24k([40, 50, 60]).subarray(44),
+    '24000 Hz output stays byte-identical'
+  );
   interrupted.close();
 
   const voice = fs.readFileSync(
@@ -180,7 +201,7 @@ async function main() {
   assert.match(voice, /ws\.onclose = null/);
   assert.match(voice, /if \(shouldContinue\) this\.startRecording\(\)/);
 
-  console.log('OpenClaw browser realtime: 24 checks passed');
+  console.log('OpenClaw browser realtime checks passed');
 }
 
 main().catch((error) => {
