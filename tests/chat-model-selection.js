@@ -385,16 +385,17 @@ async function runAtomicityControls() {
   assert.ok(resolverSource);
   const routeCalls = [];
   let liveModels = ['nemotron'];
+  let copilotCatalogue = { ok: true, models: ['copilot/gpt-test'] };
   const runtime = { env: { NEMOTRON_BASE_URL: 'http://vllm:8000' } };
   const resolveModel = new Function(
     'process', 'localChatEndpoint', 'getLocalAIBase', 'getLocalAIKey',
-    'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId',
+    'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId', 'loadCopilotChatModels',
     `return async ${resolverSource};`
   )(runtime, localChatEndpoint, () => 'http://ollama:11434', () => 'ollama-key',
     async (signal, options) => {
       routeCalls.push(options);
       return { ok: true, models: liveModels };
-    }, selectChatModel, isChatCapable);
+    }, selectChatModel, isChatCapable, async () => copilotCatalogue);
   const selectedNemotron = await resolveModel('local', 'nemotron', integrations);
   assert.strictEqual(selectedNemotron.model, 'nemotron');
   assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });
@@ -406,6 +407,10 @@ async function runAtomicityControls() {
   assert.strictEqual(missingNemotron.reason, 'model_unavailable');
   delete runtime.env.NEMOTRON_BASE_URL;
   assert.strictEqual((await resolveModel('local', 'nemotron', integrations)).status, 424);
+  assert.strictEqual((await resolveModel('github-copilot', 'copilot/gpt-test', integrations)).model, 'copilot/gpt-test');
+  assert.strictEqual((await resolveModel('github-copilot', 'copilot/not-authorized', integrations)).status, 422);
+  copilotCatalogue = { ok: false, reason: 'model_catalog_unavailable' };
+  assert.strictEqual((await resolveModel('github-copilot', 'copilot/gpt-test', integrations)).status, 424);
 
   async function combinedSave(catalogue) {
     let persistedSocialSettings = '{"redis":{"host":"sentinel","port":6379}}';

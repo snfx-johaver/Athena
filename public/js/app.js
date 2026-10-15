@@ -8353,6 +8353,7 @@
         providerSelect.disabled = !current;
         modeSelect.value = interactionMode;
         modelSelect.hidden = interactionMode === 'agent';
+        if (interactionMode === 'direct') reconcileChatModelState();
         if (frostRenderSearchToggle) frostRenderSearchToggle();
         if (frostSyncMcpToggle) frostSyncMcpToggle();
         else if (frostRenderMcpToggle) frostRenderMcpToggle();
@@ -8399,6 +8400,9 @@
         );
         if (currentProvider === 'github-copilot' && currentModel.indexOf('copilot/') !== 0) {
           currentModel = availableChatModels.find(function(id) { return id.indexOf('copilot/') === 0; }) || '';
+        } else if (currentProvider === 'local' && currentModel.indexOf('copilot/') === 0) {
+          currentModel = availableChatModels.indexOf(configuredChatModel) !== -1 ? configuredChatModel
+            : availableChatModels.find(function(id) { return id.indexOf('copilot/') !== 0; }) || '';
         }
         if (modelSelect) modelSelect.value = currentModel;
         publishFrostChatRoute();
