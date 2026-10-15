@@ -614,6 +614,7 @@ function appHarness(source, cancellationFails = false) {
     chatHistory: [{ role: 'user', content: 'A model question.', channel: 'direct' }],
     sendBtn: { disabled: false }, messagesEl: { scrollHeight: 0 },
     resolveAgentTaskOwner: () => ({ id: 'main', name: 'Frost' }),
+    explicitAgentTaskExecution: () => null,
     ensureConversation: async () => 'conversation',
     publishRequestPath: () => ({ id: 'request' }),
     updateRequestPath() {}, showTyping() {}, hideTyping() {},

@@ -9922,6 +9922,13 @@
         return id === 'heart' ? 'hearth' : id === 'frost' ? 'main' : id;
       }
 
+      function explicitAgentTaskExecution(text) {
+        return explicitAgentTaskId(text) === 'main'
+          && /^\s*(?:hey\s+)?frost\s*[,!:]/i.test(String(text || ''))
+          ? { operation: 'task.route', approvalMode: 'prepare' }
+          : null;
+      }
+
       function isAgentStatusRequest(text) {
         var value = String(text || '').trim();
         if (!isAgentInformationRequest(value)) return false;
@@ -11312,6 +11319,8 @@
               correlationId: conversationId,
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
+              ...(explicitAgentTaskExecution(objective)
+                ? { execution: explicitAgentTaskExecution(objective) } : {}),
               ...(taskModel ? { model: taskModel } : {}),
               allowedCapabilityProfiles: taskRuntime === 'copilot'
                 ? ['conversation-basic', 'web-research', 'coding']

@@ -250,6 +250,8 @@ check('explicit specialist delegation retains its owner before model routing or 
     return match[1];
   };
   const explicitAgentTaskId = Function('text', extract('explicitAgentTaskId'));
+  const explicitExecution = Function('text', 'explicitAgentTaskId',
+    extract('explicitAgentTaskExecution'));
   const isExplicitAgentDelegation = text => !!explicitAgentTaskId(text);
   const isInformation = Function('text', 'isExplicitAgentDelegation',
     extract('isAgentInformationRequest'));
@@ -277,6 +279,9 @@ check('explicit specialist delegation retains its owner before model routing or 
     assert.strictEqual(explicitAgentTaskId(text), id, text);
     assert.strictEqual(isInformation(text, isExplicitAgentDelegation), false, text);
     assert.strictEqual(resolveOwner(text, explicitAgentTaskId).id, id, text);
+    assert.deepStrictEqual(explicitExecution(text, explicitAgentTaskId),
+      id === 'main' ? { operation: 'task.route', approvalMode: 'prepare' } : null,
+      'explicit lead handoffs must not complete as a conversational answer');
     // Any attempt to consult routing provider state throws in this isolated control.
     assert.ok(resolveRoute(text, 'agent', isExplicitAgentDelegation, personaWindow) instanceof Promise, text);
   }
@@ -285,7 +290,12 @@ check('explicit specialist delegation retains its owner before model routing or 
     'Frost, do not hand off this review.',
     'Explain what \"Frost, hand off a review\" means.',
     'Frost, what is a handoff?',
-  ]) assert.strictEqual(explicitAgentTaskId(text), '', text);
+  ]) {
+    assert.strictEqual(explicitAgentTaskId(text), '', text);
+    assert.strictEqual(explicitExecution(text, explicitAgentTaskId), null, text);
+  }
+  assert.strictEqual(explicitExecution('Ask Frost to rewrite this sentence.', explicitAgentTaskId), null);
+  assert.match(app, /execution: explicitAgentTaskExecution\(objective\)/);
   assert.match(app, /isExplicitHomeAssistantControlRequest\(text\) && !isExplicitAgentDelegation\(text\)/);
 });
 
@@ -303,7 +313,7 @@ check('Command Centre exposes durable agent task state', () => {
 check('Direct and Agent text and voice explicitly delegate to OpenClaw without changing the picker', () => {
   const vm = require('node:vm');
   const app = read('public/js/app.js');
-  const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
+  const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation', 'explicitAgentTaskExecution']
     .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
@@ -340,15 +350,24 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
   const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
   assert.ok(requestBody, 'durable task request body must be readable');
-  const payload = Function('taskRuntime', 'requestedAgent', 'objective',
-    'contextualObjective', 'conversationId', 'taskModel', `return (${requestBody[1]});`)(
+  const explicitExecution = vm.runInNewContext(`${helpers}\nexplicitAgentTaskExecution`);
+  const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
+    'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
+    `return (${requestBody[1]});`);
+  const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
-    'Inspect memory hygiene', 'conversation-1', 'github-copilot/gpt-5-mini',
+    'Inspect memory hygiene', 'conversation-1', 'github-copilot/gpt-5-mini', explicitExecution,
   );
   assert.strictEqual(payload.runtimeId, 'openclaw');
   assert.strictEqual(payload.agentId, 'keeper');
   assert.strictEqual(payload.model, 'github-copilot/gpt-5-mini');
   assert.deepStrictEqual(payload.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
+  assert.strictEqual(payload.execution, undefined);
+  const root = buildPayload('openclaw', { id: 'main', name: 'Frost' },
+    'Frost, hand off the bounded review to Sentinel.', 'Context with a bounded objective',
+    'conversation-1', '', explicitExecution);
+  assert.strictEqual(root.execution.operation, 'task.route');
+  assert.strictEqual(root.execution.approvalMode, 'prepare');
   const searchSource = app.match(/function shouldUseWebSearch\(text\) \{[\s\S]*?\n      \}/)[0];
   const search = vm.runInNewContext(`${searchSource}\nshouldUseWebSearch`);
   assert.strictEqual(search('Show current GRID runtime health'), false);

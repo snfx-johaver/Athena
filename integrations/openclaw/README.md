@@ -51,6 +51,10 @@ same-domain grants, specialist policies, approvals and child-result aggregation.
 Explicit `task.route` operations still require a specialist handoff and cannot
 complete as conversation. Missing or contradictory decisions fail visibly;
 specialist failures are never converted into guessed conversational answers.
+The existing explicit "Frost, hand off/delegate ..." command submits that
+handoff-only operation from the shared text/voice task path. It cannot be
+satisfied by a model choosing a conversational answer. Ordinary conversation
+and requests addressed directly to a specialist retain their existing paths.
 Repeated handoff scope is serialized once in a `shared` object alongside the
 exact grant entries. Each entry inherits those identical fields; distinct
 objectives, constraints and references remain explicit. Stored grants and
