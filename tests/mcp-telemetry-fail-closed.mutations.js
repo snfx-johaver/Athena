@@ -96,8 +96,14 @@ const mutations = [
   {
     name: 'Search-enabled dispatch drops the explicit private read route',
     target: 'app',
-    anchor: "return profile === 'communications-read' || profile === 'whatsapp-message-read';",
+    anchor: "return profile !== 'web-research' && profile !== 'conversation-basic';",
     replacement: 'return false;',
+  },
+  {
+    name: 'Search-enabled dispatch only honors messaging and drops other private profiles',
+    target: 'app',
+    anchor: "return profile !== 'web-research' && profile !== 'conversation-basic';",
+    replacement: "return profile === 'communications-read' || profile === 'whatsapp-message-read';",
   },
 ];
 
