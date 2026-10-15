@@ -172,7 +172,8 @@ function fakePackages(scenario = {}) {
             },
           });
         }
-        for (const event of scenario.agentEvents || []) {
+        for (const configuredEvent of scenario.agentEvents || []) {
+          const event = typeof configuredEvent === 'function' ? configuredEvent(params) : configuredEvent;
           if (Number.isFinite(event.elapsedMs)) scenario.clock = (scenario.clock || 0) + event.elapsedMs;
           this.options.onEvent({
             event: 'agent',
@@ -183,6 +184,7 @@ function fakePackages(scenario = {}) {
               ts: event.ts || 1,
               stream: event.stream,
               data: event.data || {},
+              ...event.envelope,
             },
           });
         }
@@ -407,6 +409,132 @@ async function httpTurnFixture(options = {}) {
       ...extra,
     };
   }
+
+  await check('deferred controls need a fresh run-bound exact catalog and never count as target effects', async () => {
+    const controls = ['tool_search', 'tool_describe', 'tool_call'];
+    const target = { id: 'openclaw:fixture:web_search', name: 'web_search' };
+    const surface = (seq = 1, changes = {}, envelope = {}) => params => ({
+      stream: 'tool_surface', seq,
+      envelope: { sessionId: 'prepared-session', ...envelope },
+      data: {
+        version: 1, mode: 'exact-cap-structured-search', status: 'active',
+        runId: params.idempotencyKey, sessionId: 'prepared-session',
+        controls, targets: [target], ...changes,
+      },
+    });
+    const tool = (name, seq, args = {}, extra = {}) => ({
+      stream: 'tool', seq, envelope: { sessionId: 'prepared-session' },
+      data: { phase: 'start', name, toolCallId: `call-${seq}`, args, ...extra },
+    });
+    const call = (seq = 2, id = target.id) => tool('tool_call', seq, { id, args: { query: 'Example' } });
+    const nested = (seq = 3, name = target.name, parent = 'call-2') =>
+      tool(name, seq, { query: 'Example' }, { parentToolCallId: parent });
+    const retired = seq => surface(seq, { status: 'retired', controls: [], targets: [] });
+    const run = async (events, extra = {}, auditEvents = [], owned = true) => {
+      const owner = { deviceId: 'a'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
+      const scenario = {
+        snapshotOwner: owner, patchOwner: owner,
+        effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'web_search' }, { id: 'read' }] }] },
+        agentEvents: events,
+        auditEvents: controls.map((toolName, index) => ({
+          kind: 'tool_action', runId: 'active', toolName, toolCallId: `audit-${index}`,
+          action: 'tool.action.finished', status: 'succeeded',
+        })).concat(auditEvents),
+      };
+      if (!owned) {
+        delete scenario.snapshotOwner;
+        delete scenario.patchOwner;
+      }
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        preflightTools: true, allowedTools: ['web_search', 'read'], collectToolAudit: true,
+        deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId: owner.deviceId }) }, ...extra,
+      }));
+      return { result, scenario };
+    };
+    for (const id of [target.id, target.name]) {
+      const { result } = await run([
+        surface(), tool('tool_search', 2, { query: 'web' }),
+        tool('tool_describe', 3, { id }), call(4, id), nested(5, target.name, 'call-4'),
+        { stream: 'tool', seq: 6, envelope: { sessionId: 'prepared-session' },
+          data: { phase: 'result', name: target.name,
+          toolCallId: 'call-5', parentToolCallId: 'call-4',
+          result: { results: [{ url: 'https://docs.example.org/canonical' }] } } },
+        { stream: 'tool', seq: 7, envelope: { sessionId: 'prepared-session' },
+          data: { phase: 'result', name: 'tool_call', toolCallId: 'call-4' } },
+        retired(8),
+      ], {}, ['call-5', 'unobserved'].map(toolCallId => ({
+        kind: 'tool_action', runId: 'active', toolName: target.name, toolCallId,
+        action: 'tool.action.finished', status: 'succeeded',
+      })));
+      assert.strictEqual(result.ok, true, `${id}: ${JSON.stringify(result)}`);
+      assert.deepStrictEqual(result.toolEvents.map(event => event.toolCallId), ['call-5'],
+        'only a streamed concrete target with matching audit proves execution');
+      assert.strictEqual(result.observedToolSources[0].toolName, 'web_search');
+    }
+    for (const events of [
+      [call()],
+      [surface(), call(2, 'exec')],
+      [surface(), call(1)],
+      [surface(), tool('tool_describe', 2, { id: 'exec' })],
+      [surface(), tool('tool_search', 2, {}) , tool('exec', 3)],
+      [surface(), call(), nested(3, 'read')],
+      [surface(), nested(3)],
+      [surface(), call(), { stream: 'tool', seq: 3, envelope: { sessionId: 'prepared-session' },
+        data: { phase: 'result', name: target.name, toolCallId: 'unobserved', parentToolCallId: 'call-2' } }],
+      [surface(), call(), retired(3), nested(4)],
+      [surface(), call(), surface(3), nested(4)],
+      [surface(), retired(2), call(3)],
+      [surface(), surface(1), call(2)],
+      [surface(), tool('read', 3), surface(2), call(4)],
+      [surface(), { stream: 'tool', seq: 2, data: {
+        phase: 'result', name: 'tool_call', toolCallId: 'unknown',
+      } }],
+      [surface(), { ...call(), envelope: { sessionId: 'foreign' } }],
+    ]) {
+      const { result, scenario } = await run(events);
+      assert.strictEqual(result.ok, false, JSON.stringify(events));
+      assert.strictEqual(result.code, 'tool_policy_violation');
+      assert(scenario.sessionAbortParams.runId);
+    }
+    for (const changes of [
+      { version: 2 }, { mode: 'unknown' }, { status: 'unknown' },
+      { runId: 'foreign' }, { sessionId: 'foreign' }, { controls: [] }, { controls: [...controls, 'exec'] },
+      { targets: [] }, { targets: [{ id: 'foreign', name: 'exec' }] },
+      { targets: [target, target] }, { targets: [{ ...target, extra: true }] },
+      { targets: [{ ...target, id: 'x'.repeat(257) }] },
+      { targets: new Array(257).fill(target) }, { extra: true },
+      { status: 'retired' },
+    ]) {
+      const { result } = await run([surface(1, changes), call()]);
+      assert.strictEqual(result.code, 'tool_policy_violation', JSON.stringify(changes));
+    }
+    for (const envelope of [{ sessionId: 'foreign' }, { sessionId: undefined }, { sessionKey: 'foreign' }]) {
+      const { result } = await run([surface(1, {}, envelope), call()]);
+      assert.strictEqual(result.code, 'tool_policy_violation');
+    }
+    const duplicateNames = [target, { id: 'second-id', name: target.name }];
+    assert.strictEqual((await run([surface(1, { targets: duplicateNames }), call(2, target.name)]))
+      .result.code, 'tool_policy_violation', 'ambiguous native name is not an alias');
+    assert.strictEqual((await run([surface(1, { targets: duplicateNames }), call(), nested()]))
+      .result.ok, true, 'opaque unique id still resolves with duplicate native names');
+    const collision = [target, { id: target.name, name: 'read' }];
+    assert.strictEqual((await run([surface(1, { targets: collision }), call()]))
+      .result.code, 'tool_policy_violation', 'id/name collisions cannot change resolution');
+    assert.strictEqual((await run([surface(), call()], { toolPolicy: 'none' }))
+      .result.code, 'tool_policy_violation', 'tool-free roots cannot attest presentation controls');
+    assert.strictEqual((await run([surface(), call()], { preflightTools: false }))
+      .result.code, 'tool_policy_violation', 'no signed exact preflight means no controls');
+    assert.strictEqual((await run([surface(), call()], {}, [], false))
+      .result.code, 'tool_policy_violation', 'legacy unsigned exact cap cannot attest controls');
+    const outerOnly = await run([surface(), call()], {}, [{
+      kind: 'tool_action', runId: 'active', toolName: target.name, toolCallId: 'unobserved',
+      action: 'tool.action.finished', status: 'succeeded',
+    }]);
+    assert.strictEqual(outerOnly.result.ok, true);
+    assert.deepStrictEqual(outerOnly.result.toolEvents, [], 'outer dispatch cannot stand in for nested execution');
+    assert.strictEqual((await run([retired(1), tool('read', 2)]))
+      .result.ok, true, 'retirement preserves authorized direct primitives');
+  });
 
   await check('explicit native model is carried per request without changing session or gateway defaults', async () => {
     const scenario = {};

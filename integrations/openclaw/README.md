@@ -60,6 +60,17 @@ exact grant entries. Each entry inherits those identical fields; distinct
 objectives, constraints and references remain explicit. Stored grants and
 Agent Fabric's exact selection/authority checks are unchanged.
 
+Bounded specialists accept native structured Tool Search controls only after a
+version-1 `tool_surface` event binds the actual catalog to the dispatched run,
+session incarnation and device-owned exact cap. Each active event replaces the
+whole catalog; retirement clears it. Native sequence ordering, exact opaque IDs
+or unique advertised native names, and concrete target membership are checked.
+Missing attestation leaves controls unavailable; malformed or stale surfaces fail
+closed. Search/describe/call wrappers never prove an effect: deferred audit
+receipts must match an observed concrete tool call, still within the original
+cap. This requires the corresponding native event repair; prospective
+`tools.effective` inventory alone is not an attestation.
+
 Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
 the account, open GitHub device authorization, reconnect or disconnect selected
 profiles. The existing paired SNFX server identity needs `operator.admin` for
