@@ -363,6 +363,23 @@ assert.match(
 );
 
 async function runAtomicityControls() {
+  const { copilotChatConfig, loadCopilotChatModels } = require('../lib/copilotChat');
+  assert.deepStrictEqual(copilotChatConfig({}), { configured: false });
+  const copilotEnv = { COPILOT_CHAT_URL: 'http://copilot:18003', COPILOT_CHAT_API_TOKEN: 'sidecar-only' };
+  let catalogBody = { data: [{ id: 'copilot/gpt-test', name: 'Test model', privateField: 'not-forwarded' }] };
+  const fetchCopilot = async (url, init) => {
+    assert.strictEqual(url, 'http://copilot:18003/v1/models');
+    assert.strictEqual(init.headers.Authorization, 'Bearer sidecar-only');
+    return { ok: true, json: async () => catalogBody };
+  };
+  const copilotModels = await loadCopilotChatModels({ env: copilotEnv, fetchImpl: fetchCopilot });
+  assert.deepStrictEqual(copilotModels.entries, [{ id: 'copilot/gpt-test', name: 'Test model', owned_by: 'github-copilot' }]);
+  catalogBody = { data: [{ id: 'untrusted-model' }] };
+  assert.strictEqual((await loadCopilotChatModels({ env: copilotEnv, fetchImpl: fetchCopilot })).ok, false);
+  assert.strictEqual((await loadCopilotChatModels({ env: {} })).reason, 'not_configured');
+  assert.strictEqual((await loadCopilotChatModels({
+    env: copilotEnv, fetchImpl: async () => ({ ok: false, status: 401 }),
+  })).ok, false);
   const { localChatEndpoint } = require('../lib/aiChatOptions');
   const resolverSource = extractFunction(server, 'resolveRequestChatModel');
   assert.ok(resolverSource);

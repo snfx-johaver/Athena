@@ -78,6 +78,17 @@ check('execution visibility preserves the actual route without guessing deployme
   });
   assert.strictEqual(executionVisibility('hermes', 'admin-default').dataBoundary, 'configured');
   assert.strictEqual(executionVisibility('unknown-runtime').dataBoundary, 'unknown');
+  assert.strictEqual(executionVisibility('github-copilot').dataBoundary, 'cloud');
+  assert.strictEqual(executionVisibility('github-copilot').executionClass, 'direct-provider');
+  const copilotChat = publicRegistry(createRuntimeRegistry({}, {
+    COPILOT_CHAT_URL: 'http://private-copilot.invalid',
+    COPILOT_CHAT_API_TOKEN: 'private-sidecar-token',
+  })).find(runtime => runtime.id === 'github-copilot');
+  assert.strictEqual(copilotChat.configured, true);
+  assert.strictEqual(copilotChat.supportsConversation, true);
+  assert.strictEqual(copilotChat.canStartTasks, false);
+  assert.strictEqual(copilotChat.toolOwnership, 'none');
+  assert.ok(!JSON.stringify(copilotChat).includes('private-sidecar-token'));
 });
 
 check('OpenClaw approvals are advertised only when gateway approval events are enabled', () => {

@@ -8271,7 +8271,7 @@
       // copies is how the same backend acquires two names.
       var PROVIDER_LABELS = window.SNFXChatFailure.PROVIDER_LABELS;
       PROVIDER_LABELS.copilot = 'Copilot';
-      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes'];
+      var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes', 'github-copilot'];
       var currentProvider = 'local'; // overwritten once /api/ai/config resolves
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
@@ -8301,6 +8301,7 @@
         var route = Object.freeze({
           mode: interactionMode,
           provider: currentProvider,
+          model: currentModel,
         });
         window.SNFXFrostChatRouteSelection = route;
         window.dispatchEvent(new CustomEvent('snfx-frost-route', { detail: route }));
@@ -8396,7 +8397,11 @@
           availableChatModels,
           modelSelectionTouched
         );
+        if (currentProvider === 'github-copilot' && currentModel.indexOf('copilot/') !== 0) {
+          currentModel = availableChatModels.find(function(id) { return id.indexOf('copilot/') === 0; }) || '';
+        }
         if (modelSelect) modelSelect.value = currentModel;
+        publishFrostChatRoute();
       }
 
       // Load configured default chat model from integrations
@@ -9425,7 +9430,8 @@
           chatModels.forEach(function(m) {
             var opt = document.createElement('option');
             opt.value = m.id;
-            opt.textContent = m.id.length > 20 ? m.id.slice(0, 20) + '…' : m.id;
+            opt.textContent = m.name || (m.id.length > 20 ? m.id.slice(0, 20) + '…' : m.id);
+            opt.title = m.id;
             if (m.id === currentModel) opt.selected = true;
             modelSelect.appendChild(opt);
           });
@@ -9437,6 +9443,14 @@
       modelSelect.addEventListener('change', function() {
         modelSelectionTouched = true;
         currentModel = modelSelect.value;
+        if (currentModel.indexOf('copilot/') === 0) {
+          currentProvider = 'github-copilot';
+        } else if (currentProvider === 'github-copilot') {
+          currentProvider = 'local';
+        }
+        renderInteractionMode();
+        frostWriteStoredProvider(currentProvider);
+        updateConversationMetadata();
       });
       capabilitySelect.addEventListener('change', function() {
         selectedCapabilityProfile = capabilitySelect.value;
@@ -9449,6 +9463,12 @@
           // temporary fallback (stored provider currently unconfigured) never
           // overwrites the browser's real preference.
           currentProvider = providerSelect.value;
+          if (currentProvider === 'github-copilot' && currentModel.indexOf('copilot/') !== 0) {
+            currentModel = availableChatModels.find(function(id) { return id.indexOf('copilot/') === 0; }) || '';
+          } else if (currentProvider === 'local' && currentModel.indexOf('copilot/') === 0) {
+            currentModel = configuredChatModel;
+          }
+          if (modelSelect) modelSelect.value = currentModel;
           frostWriteStoredProvider(currentProvider);
           updateConversationMetadata();
           // The grant is per provider, so the toggle has to be re-derived --
