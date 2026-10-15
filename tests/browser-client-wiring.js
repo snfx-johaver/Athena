@@ -649,7 +649,7 @@ check('every routed request publishes an animated path to its dedicated request 
   for (const route of ['browser-task', 'agent-task', 'agent-status', 'search', 'direct-chat']) {
     assert.match(app, new RegExp(`'${route}'`));
   }
-  assert.match(voice, /this\.onRequestPath\(shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
+  assert.match(voice, /this\.onRequestPath\(privateRoutedTurn \? 'direct-chat' : shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
   assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
   assert.match(requestFlow, /if \(window\.SNFXLastRequestPath\) render/);
   assert.match(requestFlow, /label\.textContent = String\(step\.label/);

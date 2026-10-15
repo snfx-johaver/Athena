@@ -2688,11 +2688,17 @@ export class VoiceController {
         error.reason = routedTurn.reason;
         throw error;
       }
-      const shouldSearch = route && route.mode !== 'agent'
+      const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
+        ? routedTurn.capabilityProfiles
+        : null;
+      const privateRoutedTurn = !!(routedTurn && (routedTurn.route === 'homeassistant'
+        || (routedTurn.route === 'mcp' && routedProfiles && routedProfiles.some(profile =>
+          profile !== 'web-research' && profile !== 'conversation-basic'))));
+      const shouldSearch = !privateRoutedTurn && route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'
         && window.SNFXShouldUseWebSearch(userText);
-      this.onRequestPath(shouldSearch ? 'search'
+      this.onRequestPath(privateRoutedTurn ? 'direct-chat' : shouldSearch ? 'search'
         : route && route.mode === 'agent' ? 'agent-status' : 'direct-chat', userText);
       this._setStates({ isProcessing: true, isStreaming: true });
 
@@ -2707,14 +2713,11 @@ export class VoiceController {
       const explicitProvider = typeof window !== 'undefined'
         ? explicitVoiceChatProvider(window)
         : '';
-      const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
-        ? routedTurn.capabilityProfiles
-        : null;
       const routedOverride = routedTurn && routedTurn.provider && routedTurn.route !== 'agent';
       const requestProvider = routedOverride
         ? routedTurn.provider
         : explicitProvider;
-      const webSearchRequested = typeof window !== 'undefined'
+      const webSearchRequested = !privateRoutedTurn && typeof window !== 'undefined'
         && (window.SNFXFrostSearchEnabled === true
           || (typeof window.SNFXShouldUseWebSearch === 'function'
             && window.SNFXShouldUseWebSearch(userText)));
@@ -2733,6 +2736,8 @@ export class VoiceController {
           ...(requestProvider ? { provider: requestProvider } : {}),
           mcp: !!routedTurn || this.isMcpEnabled() === true,
           ...(routedProfiles ? { capabilityProfiles: routedProfiles } : {}),
+          requireCapabilityEvidence: !!(privateRoutedTurn && routedTurn.route === 'mcp'
+            && routedProfiles.indexOf('home-control') === -1),
           webSearch: webSearchRequested,
           grounding: webSearchRequested ? 'web-search' : undefined,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',

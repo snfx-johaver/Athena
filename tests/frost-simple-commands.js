@@ -88,6 +88,7 @@ function serverContext() {
     readJSON: () => { effects.push('settings'); return { integrations: {} }; },
     isChatProviderUsable: () => false,
     connectorTelemetryToolRequirement: () => ({ mode: 'none' }),
+    routedReadToolRequirement: () => null,
     resolveRequestChatModel: async () => {
       effects.push('model');
       return { ok: false, status: 504, reason: 'timeout', provider: 'openclaw' };

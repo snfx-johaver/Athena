@@ -12400,6 +12400,10 @@
             mcp: requestMcpEnabled,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
             capabilityProfiles: turnCapabilityProfiles,
+            requireCapabilityEvidence: !!(routedMcpTurn && routedMcpTurn.route === 'mcp'
+              && routedProfiles && routedProfiles.some(function(profile) {
+                return ['web-research', 'conversation-basic'].indexOf(profile) === -1;
+              }) && routedProfiles.indexOf('home-control') === -1),
           }),
         })
         .then(function(response) {

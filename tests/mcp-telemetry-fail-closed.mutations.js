@@ -8,6 +8,7 @@ const { spawnSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
 const suite = path.join(__dirname, 'mcp-telemetry-fail-closed.js');
+const routedSuite = path.join(__dirname, 'routed-capability-evidence.js');
 const contractPath = path.join(root, 'lib', 'mcpTelemetryContract.js');
 const loopPath = path.join(root, 'lib', 'mcpToolLoop.js');
 const serverPath = path.join(root, 'server.js');
@@ -19,6 +20,9 @@ const originals = {
   app: fs.readFileSync(appPath, 'utf8'),
 };
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-mcp-telemetry-mutants-'));
+for (const name of ['capabilityProfiles.js', 'mcpTelemetryContract.js', 'mcpToolLoop.js']) {
+  fs.copyFileSync(path.join(root, 'lib', name), path.join(tempDir, name));
+}
 
 const mutations = [
   {
@@ -42,7 +46,7 @@ const mutations = [
   {
     name: 'a failed required tool is allowed to continue to another model request',
     target: 'loop',
-    anchor: "if (toolRequirement.mode === 'required' && !requiredToolSatisfied\n        && (toolRequirement.capability !== 'message-read' || requiredToolAttempted)) {\n      return {",
+    anchor: "if (toolRequirement.mode === 'required' && !requiredToolSatisfied\n        && toolRequirement.capability !== 'routed-read'\n        && (toolRequirement.capability !== 'message-read' || requiredToolAttempted)) {\n      return {",
     replacement: "if (false) {\n      return {",
   },
   {
@@ -78,8 +82,8 @@ const mutations = [
   {
     name: 'direct chat performs model selection before required telemetry preflight',
     target: 'server',
-    anchor: 'const directToolRequirement = connectorTelemetryToolRequirement(latestUserText);',
-    replacement: "const directToolRequirement = { mode: 'optional', namespaces: [], evidence: null };",
+    anchor: 'const connectorRequirement = connectorTelemetryToolRequirement(latestUserText);',
+    replacement: "const connectorRequirement = { mode: 'optional', namespaces: [], evidence: null };",
   },
   {
     name: 'client routing discards required telemetry failure and delegates to an agent',
@@ -105,10 +109,45 @@ const mutations = [
     anchor: "return profile !== 'web-research' && profile !== 'conversation-basic';",
     replacement: "return profile === 'communications-read' || profile === 'whatsapp-message-read';",
   },
+  {
+    name: 'routed reads accept documentation as concrete evidence',
+    target: 'contract',
+    routed: true,
+    anchor: 'if (metadata.test(operation)) return false;',
+    replacement: 'if (metadata.test(operation)) return true;',
+  },
+  {
+    name: 'routed wrapper reads accept undiscovered operations',
+    target: 'contract',
+    routed: true,
+    anchor: 'discovered.has(`${namespace}__${args?.tool}`) && value?.success === true',
+    replacement: 'value?.success === true',
+  },
+  {
+    name: 'routed evidence ignores semantic tool failures',
+    target: 'contract',
+    routed: true,
+    anchor: "value.success === false || value.ok === false || value.error",
+    replacement: 'false',
+  },
+  {
+    name: 'routed prose leaks before concrete evidence',
+    target: 'loop',
+    routed: true,
+    anchor: "&& (toolRequirement.mode !== 'required' || requiredToolSatisfied)",
+    replacement: '&& true',
+  },
+  {
+    name: 'routed schema disclosure ends the required read instead of allowing a later round',
+    target: 'loop',
+    routed: true,
+    anchor: "&& toolRequirement.capability !== 'routed-read'",
+    replacement: '&& true',
+  },
 ];
 
-function run(env = {}) {
-  return spawnSync(process.execPath, [suite], {
+function run(env = {}, targetSuite = suite) {
+  return spawnSync(process.execPath, [targetSuite], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, ...env },
@@ -121,6 +160,9 @@ try {
   const baseline = run();
   assert.strictEqual(baseline.status, 0,
     `baseline must be green before mutation results mean anything:\n${baseline.stdout}\n${baseline.stderr}`);
+  const routedBaseline = run({}, routedSuite);
+  assert.strictEqual(routedBaseline.status, 0,
+    `routed baseline must be green:\n${routedBaseline.stdout}\n${routedBaseline.stderr}`);
 
   let caught = 0;
   for (const mutation of mutations) {
@@ -131,13 +173,20 @@ try {
     assert.notStrictEqual(mutant, original, `mutation must change source: ${mutation.name}`);
     const mutantPath = path.join(tempDir, `${mutation.target}-${caught}.js`);
     fs.writeFileSync(mutantPath, mutant);
-    const result = run(mutation.target === 'contract'
-      ? { MCP_TELEMETRY_CONTRACT_SRC: mutantPath }
+    const env = mutation.target === 'contract'
+      ? { MCP_TELEMETRY_CONTRACT_SRC: mutantPath, ROUTED_READ_CONTRACT_SRC: mutantPath }
       : mutation.target === 'loop'
-        ? { MCP_TOOL_LOOP_SRC: mutantPath }
+        ? { MCP_TOOL_LOOP_SRC: mutantPath, ROUTED_READ_LOOP_SRC: mutantPath }
         : mutation.target === 'server'
-          ? { MCP_SERVER_SRC: mutantPath }
-          : { MCP_APP_SRC: mutantPath });
+          ? { MCP_SERVER_SRC: mutantPath, ROUTED_READ_SERVER_SRC: mutantPath }
+          : { MCP_APP_SRC: mutantPath, ROUTED_READ_APP_SRC: mutantPath };
+    const selectedSuite = mutation.routed ? routedSuite : suite;
+    // Prove the temporary module can actually load before counting a mutant.
+    fs.writeFileSync(mutantPath, original);
+    const control = run(env, selectedSuite);
+    assert.strictEqual(control.status, 0, `temporary baseline failed: ${mutation.name}\n${control.stdout}\n${control.stderr}`);
+    fs.writeFileSync(mutantPath, mutant);
+    const result = run(env, selectedSuite);
     assert.notStrictEqual(result.status, 0,
       `MUST-FAIL CONTROL missed: ${mutation.name}\n${result.stdout}\n${result.stderr}`);
     caught += 1;

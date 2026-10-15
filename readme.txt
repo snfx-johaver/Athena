@@ -1870,6 +1870,12 @@ snfx-online/
                              The route classifier offers each selectable tool by exact name only
                              and maps the chosen name onto its capability profiles; unknown or
                              ungranted names route to the agent. Includes must-fail controls
+    routed-capability-evidence.js
+                             Routed private reads restrict streamed answers until concrete
+                             authorized read evidence arrives. Disclosure and documentation
+                             do not count; web grounding fails closed. The marker adds no grant
+                             or hidden session state. A stale client dropping both route and
+                             marker retains ordinary direct Chat behavior
     mcp-web-grounding-isolation.js
                              Web-search context is tagged at the message boundary and
                              denied private MCP catalogue discovery, HEARTH dispatch and

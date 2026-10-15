@@ -270,6 +270,7 @@ const {
   catalogueSatisfiesRequirement,
   connectorRequirementProfiles,
   connectorTelemetryToolRequirement,
+  routedReadToolRequirement,
   publicUnavailableReason,
   unavailableTelemetryFrames,
 } = require('./lib/mcpTelemetryContract');
@@ -7182,7 +7183,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     routingReason = 'admin-default';
   }
 
-  const directToolRequirement = connectorTelemetryToolRequirement(latestUserText);
+  const connectorRequirement = connectorTelemetryToolRequirement(latestUserText);
+  const directToolRequirement = connectorRequirement.mode === 'required'
+    ? connectorRequirement
+    : (routedReadToolRequirement(req.body) || connectorRequirement);
   let requiredTelemetryPreflight = null;
   if (directToolRequirement.mode === 'required') {
     const settings = readJSON('settings.json');
@@ -7469,7 +7473,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         ? requiredTelemetryPreflight.catalogue
         : filterMcpCatalogue(rawCatalogue, requestedProfiles);
       const compactable = catalogue.ok
-        && toolRequirement.mode !== 'required'
+        && (toolRequirement.mode !== 'required' || toolRequirement.capability === 'routed-read')
         && !requiredHomeAssistantAction;
       const directPayload = compactable ? buildDirectToolPayload(catalogue.tools) : null;
       const tools = directPayload
@@ -7557,6 +7561,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           maxIterations: MCP_MAX_TOOL_ITERATIONS,
           requiredHomeAssistantAction,
           toolRequirement,
+          evidenceTools: catalogue.tools,
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };

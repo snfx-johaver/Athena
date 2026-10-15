@@ -1,0 +1,293 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const contract = require(process.env.ROUTED_READ_CONTRACT_SRC || '../lib/mcpTelemetryContract');
+const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
+const { buildDirectToolPayload } = require('../lib/mcpClient');
+const { runOpenAiToolLoop, MCP_MAX_TOOL_ITERATIONS } =
+  require(process.env.ROUTED_READ_LOOP_SRC || '../lib/mcpToolLoop');
+const { resolveMcpTrustBoundary } = require('../lib/mcpTrustBoundary');
+const { routedReadToolRequirement, createRoutedReadEvidence } = contract;
+
+const server = fs.readFileSync(process.env.ROUTED_READ_SERVER_SRC || path.join(__dirname, '..', 'server.js'), 'utf8');
+const app = fs.readFileSync(process.env.ROUTED_READ_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+let passed = 0;
+async function check(name, test) {
+  await test();
+  passed++;
+  console.log('  ok ' + name);
+}
+
+const schema = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] };
+const tools = [
+  'network__unifi_tool_index', 'network__unifi_execute', 'network__unifi_get_client_details',
+  'network__get_documentation', 'protect__protect_get_camera', 'media__get_library',
+  'media__refresh_library', 'github__create_issue',
+].map(name => ({ name, inputSchema: schema }));
+const catalogue = {
+  ok: true, tools, routes: Object.fromEntries(tools.map(tool => [tool.name, { url: 'http://offline.invalid' }])),
+};
+const body = {
+  requireCapabilityEvidence: true, mcp: true, capabilityProfiles: ['network-read'],
+};
+const requirement = routedReadToolRequirement(body);
+const success = data => ({ ok: true, isError: false, text: JSON.stringify(data) });
+const discoveredRead = {
+  tools: [{ name: 'unifi_get_network_health', annotations: { readOnlyHint: true, destructiveHint: false } }],
+};
+const call = (name, args = {}) => ({ name, args });
+function stream(text, calls = []) {
+  const delta = {
+    content: text,
+    ...(calls.length ? { tool_calls: calls.map((entry, index) => ({
+      index, id: 'call-' + index, function: { name: entry.name, arguments: JSON.stringify(entry.args) },
+    })) } : {}),
+  };
+  return (async function* chunks() {
+    yield 'data: ' + JSON.stringify({
+      choices: [{ delta, finish_reason: calls.length ? 'tool_calls' : 'stop' }],
+    }) + '\n\ndata: [DONE]\n\n';
+  })();
+}
+async function drive(rounds, responses, options = {}) {
+  const scoped = filterMcpCatalogue(catalogue, options.profiles || ['network-read']);
+  const payload = buildDirectToolPayload(scoped.tools);
+  const frames = [], executed = [], requests = [];
+  const outcome = await runOpenAiToolLoop({
+    messages: [{ role: 'user', content: 'Read private integration health' }],
+    tools: payload.tools,
+    deferredSchemas: options.noDeferral ? null : payload.deferred,
+    evidenceTools: scoped.tools,
+    routes: scoped.routes,
+    toolRequirement: options.optional ? { mode: 'optional' } : requirement,
+    maxIterations: options.maxIterations || MCP_MAX_TOOL_ITERATIONS,
+    requestUpstream: async request => {
+      requests.push(request);
+      assert.ok(requests.length <= rounds.length, 'unexpected upstream round');
+      const round = rounds[requests.length - 1];
+      return { ok: true, chunks: stream(round.text || '', round.calls || []) };
+    },
+    callTool: async (_server, name, args) => {
+      assert.ok(!frames.some(frame => frame.includes('UNSUPPORTED')), 'prose leaked before evidence');
+      executed.push({ name, args });
+      return responses[executed.length - 1];
+    },
+    write: frame => frames.push(frame),
+    logger: { log() {}, warn() {}, error() {} },
+  });
+  return { outcome, frames, executed, requests };
+}
+
+async function main() {
+  await check('marker absent leaves ordinary direct Chat unchanged', async () => {
+    assert.strictEqual(routedReadToolRequirement({}), null);
+    const result = await drive([{ text: 'Ordinary answer' }], [], { optional: true });
+    assert.strictEqual(result.outcome.reason, 'complete');
+    assert.ok(result.frames.join('').includes('Ordinary answer'));
+  });
+  await check('unknown, unavailable and action profiles cannot acquire a grant', () => {
+    for (const profiles of [[], ['unknown'], ['coding'], ['home-control'], ['network-read', 'unknown']]) {
+      const required = routedReadToolRequirement({ ...body, capabilityProfiles: profiles });
+      assert.deepStrictEqual(required.profiles, []);
+      assert.deepStrictEqual(filterMcpCatalogue(catalogue, required.profiles).tools, []);
+    }
+    assert.deepStrictEqual(routedReadToolRequirement({ ...body, mcp: false }).profiles, []);
+    const scoped = filterMcpCatalogue(catalogue, requirement.profiles);
+    assert.ok(scoped.tools.every(tool => tool.name.startsWith('network__')));
+    assert.ok(!scoped.routes.github__create_issue && !scoped.routes.media__get_library);
+    const mixed = routedReadToolRequirement({ ...body, capabilityProfiles: ['web-research', 'network-read'] });
+    assert.deepStrictEqual(mixed.profiles, ['web-research', 'network-read']);
+    assert.deepStrictEqual(mixed.namespaces, ['network']);
+  });
+  await check('successful documentation and disclosure are not private read evidence', async () => {
+    const evidence = createRoutedReadEvidence(tools);
+    assert.strictEqual(evidence.observe('network__get_documentation', {},
+      success({ documentation: 'Health is good' })), false);
+    const result = await drive([
+      { text: 'UNSUPPORTED', calls: [call('network__get_documentation')] },
+      { text: 'UNSUPPORTED', calls: [call('network__get_documentation', { name: 'health' })] },
+      { text: 'UNSUPPORTED' },
+    ], [success({ documentation: 'Health is good' })]);
+    assert.strictEqual(result.outcome.ok, false);
+    assert.strictEqual(result.outcome.reason, 'required_tool_failed');
+    assert.strictEqual(result.executed.length, 1);
+    assert.strictEqual(result.frames.length, 0);
+  });
+  await check('failed, semantic-error and null reads cannot release model prose', async () => {
+    for (const response of [
+      { ok: false, isError: true, text: 'Read failed' },
+      success({ success: false }), success({ ok: false }), success({ error: 'Unavailable' }),
+      success({ requires_confirmation: true }), success(null),
+      { ok: true, text: '(tool returned no content)' },
+    ]) {
+      assert.strictEqual(createRoutedReadEvidence(tools)
+        .observe('network__unifi_get_client_details', {}, response), false);
+      const result = await drive([
+        { calls: [call('network__unifi_get_client_details')] }, { text: 'UNSUPPORTED' },
+      ], [response], { noDeferral: true });
+      assert.strictEqual(result.outcome.ok, false);
+      assert.deepStrictEqual(result.frames, []);
+    }
+  });
+  await check('a concrete sibling read in the selected capability suffices', async () => {
+    const result = await drive([
+      { text: 'UNSUPPORTED', calls: [call('network__unifi_get_client_details')] },
+      { text: 'Source: network__unifi_get_client_details; checked client only.' },
+    ], [success({ client: { connected: true } })], { noDeferral: true });
+    assert.strictEqual(result.outcome.reason, 'complete');
+    assert.ok(result.frames.join('').includes('checked client only'));
+    assert.ok(!result.frames.join('').includes('UNSUPPORTED'));
+  });
+  await check('discovery and schema deferral complete in the unchanged five-round budget', async () => {
+    const result = await drive([
+      { text: 'UNSUPPORTED', calls: [call('network__unifi_tool_index')] },
+      { calls: [call('network__unifi_tool_index', { name: 'health' })] },
+      { calls: [call('network__unifi_execute')] },
+      { calls: [call('network__unifi_execute', { tool: 'unifi_get_network_health', arguments: {} })] },
+      { text: 'Source: unifi_get_network_health. Returned WAN status ok.' },
+    ], [success(discoveredRead), success({ success: true, health_summary: [{ subsystem: 'wan', status: 'ok' }] })]);
+    assert.strictEqual(MCP_MAX_TOOL_ITERATIONS, 5);
+    assert.strictEqual(result.outcome.reason, 'complete');
+    assert.strictEqual(result.requests.length, 5);
+    assert.deepStrictEqual(result.executed.map(entry => entry.name),
+      ['network__unifi_tool_index', 'network__unifi_execute']);
+    assert.ok(!result.frames.join('').includes('UNSUPPORTED'));
+  });
+  await check('index-only reads cannot bypass the iteration cap or reach no-tool synthesis', async () => {
+    const result = await drive(Array.from({ length: 5 }, () => ({
+      calls: [call('network__unifi_tool_index')],
+    })), Array.from({ length: 5 }, () => success(discoveredRead)));
+    assert.strictEqual(result.outcome.reason, 'required_tool_not_used');
+    assert.strictEqual(result.requests.length, 5);
+    assert.strictEqual(result.frames.length, 0);
+  });
+  await check('wrapper evidence requires discovered read-only metadata and successful data', () => {
+    for (const descriptor of [
+      { name: 'unifi_get_network_health' },
+      { name: 'unifi_get_network_health', annotations: { readOnlyHint: false } },
+      { name: 'unifi_get_network_health', annotations: { readOnlyHint: true, destructiveHint: true } },
+    ]) {
+      const evidence = createRoutedReadEvidence(tools);
+      assert.strictEqual(evidence.observe('network__unifi_tool_index', {}, success({ tools: [descriptor] })), false);
+      assert.strictEqual(evidence.observe('network__unifi_execute', { tool: descriptor.name }, success({ success: true, data: {} })), false);
+    }
+    const evidence = createRoutedReadEvidence(tools);
+    evidence.observe('network__unifi_tool_index', {}, success(discoveredRead));
+    for (const data of [{ success: false }, { success: true }, { success: true, error: 'Denied' }]) {
+      assert.strictEqual(evidence.observe('network__unifi_execute', { tool: 'unifi_get_network_health' }, success(data)), false);
+    }
+    assert.strictEqual(evidence.observe('network__unifi_execute', { tool: 'unifi_get_network_health' },
+      success({ success: true, health_summary: [{ status: 'ok' }] })), true);
+    assert.strictEqual(evidence.observe('media__refresh_library', {}, success({ done: true })), false);
+  });
+  await check('real preflight rejects web grounding and invalid grants, preserving valid profile scope', async () => {
+    const start = server.indexOf('  const connectorRequirement = connectorTelemetryToolRequirement(latestUserText);');
+    const end = server.indexOf('\n  const providerSettings', start);
+    assert.ok(start > 0 && end > start);
+    for (const requestBody of [
+      { ...body, webSearch: true },
+      { ...body, capabilityProfiles: ['coding'] },
+      { ...body, capabilityProfiles: ['network-read', 'unknown'] },
+      body,
+    ]) {
+      const frames = [];
+      let lookups = 0;
+      const context = {
+        ...contract,
+        req: { body: requestBody },
+        latestUserText: 'Read the current UniFi Network health using the read-only integration.',
+        provider: 'local',
+        mcpBoundary: resolveMcpTrustBoundary({ webSearch: requestBody.webSearch === true, messages: [] }),
+        res: { setHeader() {}, write: frame => frames.push(frame), end: () => 'unverified' },
+        readJSON: () => ({ integrations: {} }),
+        isMcpEnabledFor: () => true,
+        resolveMcpTimeoutMs: () => 1000,
+        resolveMcpServers: () => [],
+        listMcpToolsCached: async () => { lookups++; return catalogue; },
+        bindClientAbandonment: () => () => {},
+        filterMcpCatalogue,
+        AbortController,
+      };
+      const outcome = await vm.runInNewContext('(async () => {' + server.slice(start, end)
+        + '\nreturn {directToolRequirement, requiredTelemetryPreflight}; })()', context);
+      if (requestBody === body) {
+        assert.strictEqual(frames.length, 0);
+        assert.deepStrictEqual(Array.from(outcome.directToolRequirement.namespaces), ['network']);
+        assert.deepStrictEqual(
+          Array.from(outcome.requiredTelemetryPreflight.catalogue.tools, tool => tool.name),
+          filterMcpCatalogue(catalogue, ['network-read']).tools.map(tool => tool.name),
+        );
+      } else {
+        assert.strictEqual(outcome, 'unverified');
+        assert.ok(frames.join('').includes('No live health, status, or completed read'));
+      }
+      if (requestBody.webSearch) assert.strictEqual(lookups, 0);
+    }
+  });
+  await check('shipped client marker restricts only routed private MCP turns, not HEARTH actions', () => {
+    const match = app.match(/requireCapabilityEvidence: ([^]*?),\n\s*\}\),/);
+    assert.ok(match);
+    for (const [route, expected] of [
+      [null, false],
+      [{ route: 'mcp', capabilityProfiles: ['network-read'] }, true],
+      [{ route: 'mcp', capabilityProfiles: ['web-research'] }, false],
+      [{ route: 'homeassistant', capabilityProfiles: ['home-read'] }, false],
+      [{ route: 'homeassistant', capabilityProfiles: ['home-control'] }, false],
+      [{ route: 'mcp', capabilityProfiles: ['home-control'] }, false],
+    ]) {
+      assert.strictEqual(vm.runInNewContext(match[1], {
+        routedMcpTurn: route, routedProfiles: route && route.capabilityProfiles,
+      }), expected);
+    }
+    assert.match(server, /evidenceTools: catalogue\.tools/);
+    assert.match(server, /toolRequirement\.capability === 'routed-read'/);
+  });
+  await check('actual spoken dispatch preserves private routes, while public search remains public', async () => {
+    const voice = fs.readFileSync(
+      path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'), 'utf8',
+    );
+    const start = voice.indexOf("      const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;");
+    const endText = '}, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });';
+    const end = voice.indexOf(endText, start);
+    assert.ok(start > 0 && end > start);
+    for (const [routedTurn, search, marker] of [
+      [{ route: 'mcp', provider: 'local', capabilityProfiles: ['network-read'] }, false, true],
+      [{ route: 'mcp', provider: 'local', capabilityProfiles: ['media-read'] }, false, true],
+      [{ route: 'mcp', provider: 'local', capabilityProfiles: ['protect-read'] }, false, true],
+      [{ route: 'homeassistant', provider: 'openclaw', capabilityProfiles: ['home-control'] }, false, false],
+      [{ route: 'mcp', provider: 'local', capabilityProfiles: ['web-research'] }, true, false],
+      [null, true, false],
+    ]) {
+      let requestBody, requestPath;
+      const controller = {
+        resolveTurnRoute: async () => routedTurn,
+        onRequestPath: path => { requestPath = path; },
+        _setStates() {},
+        chatHistory: [],
+        config: { CHAT_ENDPOINT: '/api/ai/chat', CHAT_MODEL: 'test-model' },
+        isMcpEnabled: () => false,
+        _fetchWithRetry: async (_url, options) => { requestBody = JSON.parse(options.body); },
+      };
+      const fn = vm.runInNewContext('(async function () {' + voice.slice(start, end + endText.length) + '})', {
+        window: { SNFXFrostChatRouteSelection: { mode: 'direct' },
+          SNFXFrostSearchEnabled: true, SNFXShouldUseWebSearch: () => true },
+        userText: 'Read current private integration health',
+        interrupted: () => false, chatAbort: null, explicitVoiceChatProvider: () => 'local',
+        CHAT_TIMEOUT_MS: 1000, Intl,
+      });
+      await fn.call(controller);
+      assert.strictEqual(requestBody.webSearch, search);
+      assert.strictEqual(requestBody.requireCapabilityEvidence, marker);
+      assert.strictEqual(requestPath, search ? 'search' : 'direct-chat');
+      if (routedTurn) {
+        assert.strictEqual(requestBody.provider, routedTurn.provider);
+        assert.deepStrictEqual(requestBody.capabilityProfiles, routedTurn.capabilityProfiles);
+      }
+    }
+  });
+  console.log(`\n${passed} passed, 0 failed`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
