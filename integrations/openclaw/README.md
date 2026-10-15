@@ -1,5 +1,18 @@
 # OpenClaw deployment integration
 
+## Frost selectable Nemotron
+
+Set `NEMOTRON_BASE_URL` on the SNFX server to the deployed vLLM HTTP origin
+(an optional `/v1` suffix is accepted). Frost's local model catalogue adds
+`nemotron` only when that endpoint advertises it. Selecting it routes ordinary
+chat, streaming voice chat and MCP chat calls to vLLM without forwarding the
+Ollama API key. Other models keep their existing endpoint and default.
+Nemotron requests disable thinking and reserve at most 1024 output tokens;
+vLLM enforces its deployed 8192-token context ceiling. Oversized requests fail
+explicitly; this direct route does not install experimental OpenClaw compaction
+or exact-token adapters. An unavailable selected Nemotron never silently routes
+to an Ollama model.
+
 ## Isolated Talk evaluation
 
 `isolated-talk-profile.cjs` builds configuration only; it does not write or apply

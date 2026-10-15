@@ -65,6 +65,7 @@ const {
   resolveReasoningEffort,
   buildLocalChatBody,
   stripReasoningEffort,
+  localChatEndpoint,
 } = require('./lib/aiChatOptions');
 const {
   normalizeLocalModelCatalogue,
@@ -6382,7 +6383,16 @@ async function loadLocalChatModels(signal, options = {}) {
 async function resolveRequestChatModel(provider, requestedModel, integrations, signal) {
   let availableLocalModels;
   if (provider === 'local') {
-    const catalogue = await loadLocalChatModels(signal);
+    const requestedNemotron = requestedModel === 'nemotron'
+      || (!requestedModel && integrations.localaiChatModel === 'nemotron');
+    if (requestedNemotron && !process.env.NEMOTRON_BASE_URL) {
+      return { ok: false, status: 424, provider, model: 'nemotron', reason: 'model_unavailable' };
+    }
+    const endpoint = localChatEndpoint(requestedNemotron ? 'nemotron' : '', {
+      baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
+      nemotronUrl: process.env.NEMOTRON_BASE_URL,
+    });
+    const catalogue = await loadLocalChatModels(signal, endpoint);
     if (!catalogue.ok) {
       return {
         ok: false,
@@ -6392,6 +6402,9 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
       };
     }
     availableLocalModels = catalogue.models;
+    if (requestedNemotron && !availableLocalModels.includes('nemotron')) {
+      return { ok: false, status: 424, provider, model: 'nemotron', reason: 'model_unavailable' };
+    }
   }
   return selectChatModel({
     provider,
@@ -6442,6 +6455,19 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     const catalogue = normalizeLocalModelCatalogue(data, isChatCapableModelId);
     if (!catalogue.ok) {
       return res.status(502).json({ error: `Cannot read ${getAiProviderName()} model catalogue` });
+    }
+    let extraEntries = [];
+    if (process.env.NEMOTRON_BASE_URL) {
+      const endpoint = localChatEndpoint('nemotron', { nemotronUrl: process.env.NEMOTRON_BASE_URL });
+      const extra = await loadLocalChatModels(req.signal, endpoint);
+      if (extra.ok && extra.models.includes('nemotron')) {
+        extraEntries = [{ id: 'nemotron', name: 'Nemotron', owned_by: 'vllm' }];
+      } else {
+        console.error('[AI] Nemotron model catalogue unavailable:', extra.reason || extra.status);
+      }
+    }
+    if (process.env.NEMOTRON_BASE_URL) {
+      catalogue.entries = catalogue.entries.filter(model => model.id !== 'nemotron').concat(extraEntries);
     }
     res.json({
       ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
@@ -6552,9 +6578,10 @@ async function mcpUpstreamRequest(provider, options) {
   }
 
   // Local: Ollama.
-  const LOCALAI_BASE = getLocalAIBase();
-  const LOCALAI_API_KEY = getLocalAIKey();
   const localModel = model || 'qwen3:8b';
+  const { baseUrl: LOCALAI_BASE, apiKey: LOCALAI_API_KEY } = localChatEndpoint(localModel, {
+    baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(), nemotronUrl: process.env.NEMOTRON_BASE_URL,
+  });
   const chatBody = withTools(buildLocalChatBody({
     model: localModel,
     messages,
@@ -6574,7 +6601,7 @@ async function mcpUpstreamRequest(provider, options) {
   // Same single retry the non-MCP local branch performs: an Ollama build older
   // than 0.33 may reject `reasoning_effort` outright, and losing the whole turn
   // over a latency optimisation is the wrong trade.
-  if (resp.status === 400) {
+  if (resp.status === 400 && localModel !== 'nemotron') {
     resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
       ...init,
       body: JSON.stringify(stripReasoningEffort(chatBody)),
@@ -7857,9 +7884,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else {
       // Local: Ollama
-      const LOCALAI_BASE = getLocalAIBase();
-      const LOCALAI_API_KEY = getLocalAIKey();
       const localModel = model || 'qwen3:8b';
+      const { baseUrl: LOCALAI_BASE, apiKey: LOCALAI_API_KEY } = localChatEndpoint(localModel, {
+        baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(), nemotronUrl: process.env.NEMOTRON_BASE_URL,
+      });
       res.setHeader('X-SNFX-AI-Label', localModel);
       // Reasoning is disabled by default. See lib/aiChatOptions.js for the
       // measurements: it costs ~1.9 s of silence before the first spoken word
@@ -7884,7 +7912,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // should ignore an unknown field, but if one is strict enough to reject
       // the call outright we would be trading the whole chat feature for a
       // latency optimisation. Retry once without it instead of failing.
-      if (resp.status === 400) {
+      if (resp.status === 400 && localModel !== 'nemotron') {
         resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
           ...localInit,
           body: JSON.stringify(stripReasoningEffort(chatBody)),
