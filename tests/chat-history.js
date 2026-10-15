@@ -224,6 +224,61 @@ async function testClearAndCancelControls() {
   await persistContext.persist('user', 'New chat after clearing', {});
   assert.strictEqual(writes, 2, 'A genuinely new turn must still create and persist normally');
 
+  await testSaveFailureWarnings(app);
+
+  async function testSaveFailureWarnings(app) {
+    const persist = app.match(/^      function persistDurableMessage\([^]*?^      \}/m)[0];
+    for (const outcome of ['401', 'network', 'success', 'new-chat', 'cleared']) {
+      const warnings = [];
+      const calls = [];
+      const logs = [];
+      let releaseSave;
+      const context = {
+        Promise, String, encodeURIComponent,
+        console: { warn: (...args) => logs.push(args) },
+        historyClearing: false, historyClearGeneration: 1, browserConversationGeneration: 1,
+        historyWriteChain: Promise.resolve(), historyReady: Promise.resolve(),
+        currentConversationTitle: 'Synthetic', currentConversationId: 'synthetic',
+        ensureConversation: async () => 'synthetic',
+        historyHeaders: () => ({}), refreshConversationList: async () => [],
+        document: { createElement: () => ({ attributes: {}, setAttribute(key, value) { this.attributes[key] = value; } }) },
+        messagesEl: {
+          querySelector: () => warnings[0] || null,
+          appendChild: node => warnings.push(node),
+        },
+        window: { snfxCsrfFetch: async (url, options) => {
+          calls.push([url, options]);
+          if (outcome === 'network') throw new Error('Connection lost');
+          if (outcome === 'new-chat' || outcome === 'cleared') {
+            await new Promise(resolve => { releaseSave = resolve; });
+          }
+          return { ok: outcome === 'success', status: outcome === 'success' ? 201 : 401, json: async () => ({}) };
+        } },
+      };
+      vm.runInNewContext(`${persist}\nthis.persist = persistDurableMessage;`, context);
+      const saving = context.persist('assistant', 'Synthetic answer', {});
+      if (outcome === 'new-chat' || outcome === 'cleared') {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(typeof releaseSave, 'function', 'Control must reach the in-flight save');
+        if (outcome === 'new-chat') context.browserConversationGeneration += 1;
+        else { context.historyClearGeneration += 1; context.historyClearing = true; }
+        releaseSave();
+      }
+      await saving;
+      assert.strictEqual(calls.length, 1, 'Failed saves must not replay automatically');
+      assert.strictEqual(logs.length, outcome === 'success' ? 0 : 1);
+      assert.strictEqual(warnings.length, outcome === '401' || outcome === 'network' ? 1 : 0,
+        'Only the affected current chat should display a failed-save warning');
+      if (warnings.length) {
+        assert.match(warnings[0].textContent, /could not be saved.*Keep a copy/);
+        assert.strictEqual(warnings[0].attributes.role, 'alert');
+        assert.strictEqual(warnings[0].attributes['data-frost-history-write-error'], '');
+        await context.persist('assistant', 'Another synthetic answer', {});
+        assert.strictEqual(warnings.length, 1, 'Repeated failures must not flood the transcript');
+      }
+    }
+  }
+
   const cancelSource = app.match(/^      function createAgentTaskCancelControl\([^]*?^      \}/m)[0];
   const csrfStart = app.indexOf('  (function initCsrfRuntime() {');
   const csrfEnd = app.indexOf('\n  // ---- LOGIN MODAL', csrfStart);

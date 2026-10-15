@@ -12,6 +12,9 @@ social media scheduling, and a YouTube downloader sub-app.
 Domain: snfx.nl
 Environment: Node.js on Alpine Linux (Docker), reverse proxied via Synology NAS
 
+Frost shows an in-chat warning when a message cannot be saved. Keep a copy
+before leaving that chat; failed saves are not automatically replayed.
+
 DEVELOPER VALIDATION
 --------------------
 Before a PR: npm run ci:fast (Node >=24.20.0).

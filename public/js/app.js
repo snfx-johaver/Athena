@@ -9339,6 +9339,7 @@
 
       function persistDurableMessage(role, content, metadata, conversationGeneration) {
         var clearGeneration = historyClearGeneration;
+        var warningConversationGeneration = browserConversationGeneration;
         if (historyClearing) return historyWriteChain;
         var clean = String(content || '').trim();
         if (!clean) return historyWriteChain;
@@ -9366,6 +9367,16 @@
           return refreshConversationList(currentConversationId);
         }).catch(function(error) {
           console.warn('[Frost] Chat history write failed:', error.message);
+          if (clearGeneration !== historyClearGeneration || historyClearing
+              || warningConversationGeneration !== browserConversationGeneration) return;
+          if (!messagesEl.querySelector('[data-frost-history-write-error]')) {
+            var warning = document.createElement('div');
+            warning.className = 'frost-msg frost-msg-assistant';
+            warning.setAttribute('data-frost-history-write-error', '');
+            warning.setAttribute('role', 'alert');
+            warning.textContent = 'A message could not be saved. Keep a copy before leaving this chat.';
+            messagesEl.appendChild(warning);
+          }
         });
         return historyWriteChain;
       }
