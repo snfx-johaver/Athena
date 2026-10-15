@@ -7532,6 +7532,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           messages: withMcpToolInstructions(modelMessages, {
             userName: resolveMcpUserName(req.session && req.session.username, int),
             toolRequirement,
+            deferredTools: !!(directPayload && directPayload.deferred.size),
           }),
           tools,
           deferredSchemas: directPayload ? directPayload.deferred : null,

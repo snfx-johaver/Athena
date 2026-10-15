@@ -52,9 +52,9 @@ const names = (list) => list.map((t) => t.function.name).sort();
 console.log('\nDirect Chat tool payload\n');
 
 // --- size -------------------------------------------------------------------
-const full = JSON.stringify(tools.map(toOpenAiTool)).length;
+const full = Buffer.byteLength(JSON.stringify(tools.map(toOpenAiTool)), 'utf8');
 const built = buildDirectToolPayload(tools);
-const small = JSON.stringify(built.tools).length;
+const small = Buffer.byteLength(JSON.stringify(built.tools), 'utf8');
 ok(small < full * 0.25, 'the payload is under a quarter of the full serialisation', `${small} vs ${full}`);
 
 // --- nothing is dropped, whatever the turn says -----------------------------
@@ -189,6 +189,17 @@ async function drive(script, { payload, routes, history = [] }) {
   const disclosure = r.sent[1].messages.find((m) => m.role === 'tool');
   ok(disclosure && /NOT run/.test(disclosure.content) && /"enum":\["fast","full"\]/.test(disclosure.content),
     'the first call returns the full definition to the model instead of running');
+  const toolOf = (round, name) => r.sent[round].tools.find((t) => t.function.name === name).function;
+  ok(JSON.stringify(toolOf(0, 'network__heavy_0').parameters) === '{"type":"object","properties":{}}'
+    && JSON.stringify(toolOf(1, 'network__heavy_0').parameters) === JSON.stringify(built.deferred.get('network__heavy_0').parameters)
+    && JSON.stringify(toolOf(1, 'network__heavy_0').parameters.required) === '["start","end"]',
+  'after disclosure the NEXT model round offers that tool with its full definition');
+  ok(JSON.stringify(toolOf(1, 'network__heavy_1').parameters) === '{"type":"object","properties":{}}'
+    && JSON.stringify(toolOf(1, 'media__heavy_0').parameters) === '{"type":"object","properties":{}}',
+  'every other tool is still a name-only stub on that round');
+  ok(r.sent[0].tools !== r.sent[1].tools && JSON.stringify(r.sent[0].tools.map((t) => t.function.name)) === JSON.stringify(r.sent[1].tools.map((t) => t.function.name)),
+    'promotion replaces the definition in place: same tools, same order');
+  ok(Object.keys(toolOf(1, 'ollama__list_models')).join() === 'name,parameters', 'an undisclosed tool is not promoted');
   ok(r.sent.length === 3 && r.sent.every((s) => s.tools.length === tools.length),
     'the full tool list is offered on every round');
   ok(r.outcome && r.outcome.ok === true && r.outcome.reason === 'complete', 'the loop ends complete after disclosure and execution', JSON.stringify(r.outcome));
@@ -200,6 +211,26 @@ async function drive(script, { payload, routes, history = [] }) {
   ok(r.executed.length === 1 && r.sent.length === 3 && r.outcome.reason === 'complete',
     'two same-name calls in one batch both disclose; only the later round executes (once)', JSON.stringify({ n: r.executed.length, sent: r.sent.length, o: r.outcome }));
 
+  // the instruction teaching the disclosure protocol appears only on deferred turns
+  const { withMcpToolInstructions, MCP_DEFERRED_TOOL_INSTRUCTIONS } = require('../lib/mcpToolLoop');
+  const plain = withMcpToolInstructions([{ role: 'user', content: 'hi' }], {});
+  const deferredTurn = withMcpToolInstructions([{ role: 'user', content: 'hi' }], { deferredTools: true });
+  ok(!plain[0].content.includes(MCP_DEFERRED_TOOL_INSTRUCTIONS) && deferredTurn[0].content.includes(MCP_DEFERRED_TOOL_INSTRUCTIONS)
+    && /\{\}/.test(MCP_DEFERRED_TOOL_INSTRUCTIONS) && /not run/.test(MCP_DEFERRED_TOOL_INSTRUCTIONS),
+  'the call-with-{} disclosure instruction is added only on deferred turns');
+  ok(/deferredTools: !!\(directPayload && directPayload\.deferred\.size\)/.test(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8')),
+    'server.js passes deferredTools only when something was deferred');
+
+  // a model that discloses forever is still stopped by the unchanged iteration cap
+  const { MCP_MAX_TOOL_ITERATIONS } = require('../lib/mcpToolLoop');
+  r = await drive([toolCallStream('network__heavy_0', '{}', 'c1'), toolCallStream('network__heavy_1', '{}', 'c2')], { payload: buildDirectToolPayload(tools), routes });
+  ok(r.executed.length === MCP_MAX_TOOL_ITERATIONS - 2
+    && r.executed.every((e) => e.name === 'network__heavy_1')
+    && r.sent.length === MCP_MAX_TOOL_ITERATIONS + 1
+    && r.sent.at(-1).tools === null
+    && r.outcome.ok === false && r.outcome.reason === 'max_iterations'
+    && r.outcome.iterations === MCP_MAX_TOOL_ITERATIONS,
+    'each name runs only after its own disclosure round, and the loop still stops at the iteration cap', JSON.stringify({ n: r.executed.length, sent: r.sent.length, o: r.outcome }));
   // a no-argument tool is called immediately, no extra round
   r = await drive([toolCallStream('ollama__list_models', '{}', 'c1'), textStream('ok')], { payload: buildDirectToolPayload(tools), routes });
   ok(r.executed.length === 1 && r.sent.length === 2, 'a no-argument tool runs on its first call');
