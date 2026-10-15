@@ -311,6 +311,44 @@ check('handoff prompt uses server-derived bounded grants without creating dispat
   assert.match(prompt, /report blocked with handoffs:\[\]/);
 });
 
+check('handoff serialization shares repeated scope losslessly without altering stored grants', () => {
+  const execution = normaliseExecutionRequest('frost', 'openclaw', {
+    operation: 'turn.resolve', approvalMode: 'prepare',
+  }).execution;
+  const objective = 'LONG_OBJECTIVE_CANARY '.repeat(200);
+  const grants = Array.from({ length: 14 }, (_, index) => ({
+    id: `grant-${index}`, agentId: `agent-${index}`, operation: 'brief.prepare',
+    runtimeId: 'openclaw', approvalMode: 'observe', objective,
+    contextRefs: [], constraints: ['Read only. Never send or mutate.'],
+  }));
+  const original = structuredClone(grants);
+  const task = { agent_id: 'frost', runtime_id: 'openclaw', objective,
+    repository_context: { execution: { ...execution, handoffGrants: grants } } };
+  const encoded = () => {
+    const line = executionPrompt(task).split('\n')
+      .find(value => value.startsWith('Server-authorized bounded handoff grants: '));
+    return JSON.parse(line.slice('Server-authorized bounded handoff grants: '.length));
+  };
+  const compressed = encoded();
+  assert.deepStrictEqual(compressed.grants.map(grant => ({ ...compressed.shared, ...grant })), grants);
+  assert.deepStrictEqual(grants, original, 'prompt compression must not mutate persisted authority');
+  assert.ok(JSON.stringify(compressed).length < JSON.stringify(grants).length / 4,
+    'repeated long objectives must not multiply by the grant count');
+  assert.ok(compressed.grants.every(grant => grant.id && grant.agentId && grant.operation));
+
+  grants[0].objective = 'Different exact objective';
+  grants[1].constraints = ['A stricter distinct boundary'];
+  grants[2].contextRefs = ['distinct-reference'];
+  grants[3].deadline = 'specific-deadline';
+  const mixed = encoded();
+  assert.deepStrictEqual(mixed.grants.map(grant => ({ ...mixed.shared, ...grant })), grants,
+    'distinct scope and optional fields must survive, never inherit a different grant scope');
+  assert.strictEqual(Object.hasOwn(mixed.shared, 'objective'), false);
+  assert.strictEqual(Object.hasOwn(mixed.shared, 'constraints'), false);
+  assert.strictEqual(Object.hasOwn(mixed.shared, 'contextRefs'), false);
+  assert.strictEqual(Object.hasOwn(mixed.shared, 'deadline'), false);
+});
+
 check('server receipt serialization promotes no objective, context, grants, or client authority', () => {
   const execution = normaliseExecutionRequest('sentinel', 'openclaw', {
     operation: 'permission.review', approvalMode: 'observe',

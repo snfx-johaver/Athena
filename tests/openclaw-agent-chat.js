@@ -1870,6 +1870,47 @@ async function httpTurnFixture(options = {}) {
     assert.match(result.summary, /before producing a result/i);
   });
 
+  await check('native context overflow is explicit without exposing terminal text', async () => {
+    for (const terminal of [
+      { status: 'error', error: 'Context overflow: prompt too large for the model. private diagnostic' },
+      { status: 'error', error: 'failed', terminalReply: {
+        disposition: 'visible', text: 'Context overflow: prompt too large for the model. private diagnostic',
+      } },
+    ]) {
+      const result = await runOpenclawAgentTurn({
+        env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+        messages: [{ role: 'user', content: 'Hello' }],
+        sessionId: 'context-overflow',
+        clientPackages: fakePackages({ terminal }),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-context-'))),
+      });
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.code, 'context_overflow');
+      assert.strictEqual(result.reason, 'context_overflow');
+      assert.match(result.summary, /assembled OpenClaw prompt exceeds/);
+      assert.match(result.summary, /new conversation may not fix/);
+      assert.doesNotMatch(JSON.stringify(result), /private diagnostic/);
+    }
+  });
+
+  await check('unrelated or suppressed terminal text does not claim context overflow', async () => {
+    for (const terminalReply of [
+      { disposition: 'visible', text: 'A tool quoted Context overflow: as an example.' },
+      { disposition: 'suppressed', text: 'Context overflow: not visible' },
+    ]) {
+      const result = await runOpenclawAgentTurn({
+        env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+        messages: [{ role: 'user', content: 'Hello' }],
+        sessionId: 'unrelated-error',
+        clientPackages: fakePackages({ terminal: { status: 'error', error: 'failed', terminalReply } }),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-context-control-'))),
+      });
+      assert.strictEqual(result.code, 'gateway_error');
+    }
+  });
+
   await check('model unavailability fails early with model attribution', async () => {
     const result = await runOpenclawAgentTurn({
       env: {

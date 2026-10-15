@@ -36,6 +36,10 @@ change the separate SNFX Direct/local and Scout/work-agent configurations.
 Explicit native Copilot selections remain available. The Nemotron deployment
 retains its real 8192-token window; changing defaults does not make oversized
 canonical agent prompts fit or install experimental compaction repairs.
+Native terminal context-overflow failures are surfaced as `context_overflow`
+with a bounded explanation, not a generic Gateway error or a claim that a new
+conversation necessarily fixes oversized runtime guidance. Raw provider
+diagnostics are not copied into the user-visible result.
 
 Automatic durable Frost roots use the shared, tools-denied `turn.resolve`
 contract for text and voice. Its validated receipt chooses a contextual
@@ -47,6 +51,10 @@ same-domain grants, specialist policies, approvals and child-result aggregation.
 Explicit `task.route` operations still require a specialist handoff and cannot
 complete as conversation. Missing or contradictory decisions fail visibly;
 specialist failures are never converted into guessed conversational answers.
+Repeated handoff scope is serialized once in a `shared` object alongside the
+exact grant entries. Each entry inherits those identical fields; distinct
+objectives, constraints and references remain explicit. Stored grants and
+Agent Fabric's exact selection/authority checks are unchanged.
 
 Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
 the account, open GitHub device authorization, reconnect or disconnect selected
