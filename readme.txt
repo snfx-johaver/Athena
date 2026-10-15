@@ -1860,6 +1860,12 @@ snfx-online/
                              configured machine. Plus: one dead hub never takes a working
                              one with it, and a duplicate tool name is dropped and
                              reported rather than silently routed to whichever came first
+    direct-chat-tool-payload.js
+                             Direct Chat sends every granted MCP tool, in a compact form
+                             that defers heavy schemas to first use, so a cold CPU prefill
+                             stays under the proxy limit; the grant is never narrowed by
+                             wording, language or history, and a deferred call is
+                             disclosed unexecuted. Includes must-fail controls
     mcp-web-grounding-isolation.js
                              Web-search context is tagged at the message boundary and
                              denied private MCP catalogue discovery, HEARTH dispatch and

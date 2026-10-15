@@ -170,6 +170,7 @@ const {
   listTools: listMcpTools,
   listToolsCached: listMcpToolsCached,
   toOpenAiTool: toOpenAiMcpTool,
+  buildDirectToolPayload,
 } = require('./lib/mcpClient');
 const { resolveMcpTrustBoundary } = require('./lib/mcpTrustBoundary');
 const { createFrostActionSourceHandler } = require('./lib/frostActionSource');
@@ -7466,7 +7467,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       const catalogue = requiredTelemetryPreflight
         ? requiredTelemetryPreflight.catalogue
         : filterMcpCatalogue(rawCatalogue, requestedProfiles);
-      const tools = catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null;
+      const compactable = catalogue.ok
+        && toolRequirement.mode !== 'required'
+        && !requiredHomeAssistantAction;
+      const directPayload = compactable ? buildDirectToolPayload(catalogue.tools) : null;
+      const tools = directPayload
+        ? directPayload.tools
+        : (catalogue.ok ? catalogue.tools.map(toOpenAiMcpTool) : null);
       if (!rawCatalogue.ok) {
         console.error('[MCP] tool catalogue unavailable:', JSON.stringify(rawCatalogue.errors).slice(0, 300));
       } else if (!catalogue.ok) {
@@ -7527,6 +7534,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
             toolRequirement,
           }),
           tools,
+          deferredSchemas: directPayload ? directPayload.deferred : null,
           routes: catalogue.routes,
           requestUpstream,
           write,
