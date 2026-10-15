@@ -225,6 +225,12 @@ async function testClearAndCancelControls() {
   assert.strictEqual(writes, 2, 'A genuinely new turn must still create and persist normally');
 
   await testSaveFailureWarnings(app);
+  const misleadingSaveWarning = app.replace(
+    "warning.textContent = 'A message could not be saved. Keep a copy before leaving this chat.';",
+    "warning.textContent = 'Saved';"
+  );
+  assert.notStrictEqual(misleadingSaveWarning, app, 'Warning mutation must change the actual source');
+  await assert.rejects(testSaveFailureWarnings(misleadingSaveWarning), /could not be saved/);
 
   async function testSaveFailureWarnings(app) {
     const persist = app.match(/^      function persistDurableMessage\([^]*?^      \}/m)[0];
