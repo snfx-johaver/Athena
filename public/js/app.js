@@ -10205,6 +10205,12 @@
         if (interactionMode === 'agent' && isExplicitAgentDelegation(text)) {
           return Promise.resolve(null);
         }
+        if (interactionMode === 'agent' && currentProvider === 'openclaw'
+            && currentModel.indexOf('/') !== -1
+            && !requiredConnectorTelemetryLabel(text)
+            && !isExplicitHomeAssistantControlRequest(text)) {
+          return Promise.resolve(null);
+        }
         var provider = resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
         var requiredTelemetryLabel = requiredConnectorTelemetryLabel(text);

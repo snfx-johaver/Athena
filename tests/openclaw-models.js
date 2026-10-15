@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { loadOpenclawModels, modelRoute, normalizeModels } = require('../lib/openclawModels');
 
 const row = {
@@ -80,6 +81,40 @@ const row = {
   assert.match(app, /api\/ai\/models\?provider=openclaw/);
   assert.match(app, /taskModel \? \{ model: taskModel \}/);
   assert.match(app, /modelSelect\.hidden = interactionMode === 'agent' && currentProvider !== 'openclaw'/);
+  const routeStart = app.indexOf('function resolveMcpTurnRoute(');
+  const routeEnd = app.indexOf('function renderRequiredTelemetryUnavailable(', routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart);
+  const routeSource = app.slice(routeStart, routeEnd);
+  for (const fixture of [
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', calls: 0 },
+    { mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron', calls: 0 },
+    { mode: 'agent', provider: 'openclaw', model: '', calls: 1 },
+    { mode: 'direct', provider: 'local', model: 'qwen3:8b', calls: 1 },
+    { mode: 'agent', provider: 'copilot', model: '', calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', telemetry: true, calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', homeControl: true, calls: 1 },
+  ]) {
+    let calls = 0;
+    const route = await vm.runInNewContext(routeSource + '; resolveMcpTurnRoute("fixture")', {
+      window: { FrostPersona: { simpleCommandKind: () => null } },
+      interactionMode: fixture.mode, currentProvider: fixture.provider, currentModel: fixture.model,
+      lastDirectModel: 'qwen3:8b',
+      isExplicitAgentDelegation: () => false,
+      requiredConnectorTelemetryLabel: () => fixture.telemetry ? 'WhatsApp' : '',
+      isExplicitHomeAssistantControlRequest: () => Boolean(fixture.homeControl),
+      resolveMcpRoutingProvider: () => 'local',
+      isMcpRoutingFailure: () => false,
+      AbortController, setTimeout, clearTimeout,
+      fetch: async (_url, request) => {
+        calls++;
+        assert.equal(JSON.parse(request.body).model,
+          fixture.mode === 'agent' ? 'qwen3:8b' : fixture.model);
+        return { ok: true, json: async () => ({ route: 'mcp', capabilityProfiles: ['fixture'] }) };
+      },
+    });
+    assert.equal(calls, fixture.calls, JSON.stringify(fixture));
+    assert.equal(route === null, fixture.calls === 0);
+  }
   assert.match(server, /validateModel: validateOpenclawModel/);
   assert.match(server, /modelVisibility\.privacyLabel = 'Copilot cloud via OpenClaw'/);
   assert.match(server, /copilotAuthManager\.cancelOwner\(req\.sessionID\)/);

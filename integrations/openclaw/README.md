@@ -25,6 +25,9 @@ tasks; they do not replace global OpenClaw model settings. Copilot selections
 are labelled as cloud execution. Spoken turns carry the same selected model.
 Specialist handoffs retain their own configured models rather than rewriting
 every agent's model policy.
+Ordinary turns with an explicit native model use OpenClaw's own orchestration,
+without requiring the unrelated Direct/local routing model. Explicit Home
+Assistant controls and required connector telemetry keep their existing checks.
 
 Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
 the account, open GitHub device authorization, reconnect or disconnect selected
