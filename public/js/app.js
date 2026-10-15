@@ -11120,7 +11120,7 @@
             if (route && (route.route === 'homeassistant'
                 || (route.route === 'mcp' && Array.isArray(route.capabilityProfiles)
                   && route.capabilityProfiles.some(function(profile) {
-                    return profile === 'communications-read' || profile === 'whatsapp-message-read';
+                    return profile !== 'web-research' && profile !== 'conversation-basic';
                   })))) {
               pendingMcpTurnRoute = route;
               publishRequestPath('direct-chat', text, 'text', {

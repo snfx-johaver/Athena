@@ -599,25 +599,39 @@ async function main() {
       { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['communications-read'] }, chats: 1, searches: 0, failures: 0 },
       { route: { route: 'homeassistant', provider: 'openclaw', capabilityProfiles: ['home-control'] }, chats: 1, searches: 0, failures: 0 },
       { route: { requiredTelemetryUnavailable: true, capability: 'message-read', provider: 'local' }, chats: 0, searches: 0, failures: 1 },
-      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['media-read'] }, chats: 0, searches: 1, failures: 0 },
+      ...['network-read', 'media-read', 'protect-read', 'infrastructure-read', 'home-read', 'home-control']
+        .map(profile => ({
+          route: { route: 'mcp', provider: 'local', capabilityProfiles: [profile] },
+          chats: 1, searches: 0, failures: 0,
+        })),
+      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['web-research'] }, chats: 0, searches: 1, failures: 0 },
+      { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['web-research', 'network-read'] }, chats: 1, searches: 0, failures: 0 },
+      { route: { route: 'routing-error', error: 'Routing unavailable' }, chats: 0, searches: 0, failures: 1 },
+      { route: null, chats: 0, searches: 1, failures: 0 },
     ]) {
       const calls = { chats: 0, searches: 0, failures: 0 };
       const context = {
-        text: 'Read my WhatsApp messages', userHistoryEntry: {},
+        text: 'Read the current UniFi Network health using the read-only integration. Report actual health and its source; do not change anything.',
+        userHistoryEntry: {},
         clearGeneration: 0, historyClearGeneration: 0, isStreaming: false,
         sendBtn: { disabled: true }, pendingMcpTurnRoute: null, isMcpEnabled: false,
         resolveMcpTurnRoute: async () => fixture.route,
-        isMcpRoutingFailure: () => false,
+        isMcpRoutingFailure: route => route && route.route === 'routing-error',
         publishRequestPath() {},
         renderRequiredTelemetryUnavailable: () => { calls.failures += 1; },
-        surfaceMcpRoutingFailure: () => { throw new Error('Unexpected routing failure'); },
+        surfaceMcpRoutingFailure: () => { calls.failures += 1; context.sendBtn.disabled = false; },
         doChat: () => { calls.chats += 1; },
         doSearchThenChat: () => { calls.searches += 1; },
       };
       vm.runInNewContext(block[1], context);
       await new Promise(resolve => setImmediate(resolve));
       assert.deepStrictEqual(calls, { chats: fixture.chats, searches: fixture.searches, failures: fixture.failures });
-      if (fixture.chats) assert.strictEqual(context.pendingMcpTurnRoute, fixture.route);
+      if (fixture.chats) {
+        assert.strictEqual(context.pendingMcpTurnRoute, fixture.route);
+        assert.deepStrictEqual(context.pendingMcpTurnRoute.capabilityProfiles, fixture.route.capabilityProfiles);
+      } else {
+        assert.strictEqual(context.pendingMcpTurnRoute, null);
+      }
       if (fixture.failures) assert.strictEqual(context.sendBtn.disabled, false);
     }
   });
