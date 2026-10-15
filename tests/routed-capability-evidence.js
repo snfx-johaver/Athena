@@ -7,7 +7,7 @@ const vm = require('vm');
 const contract = require(process.env.ROUTED_READ_CONTRACT_SRC || '../lib/mcpTelemetryContract');
 const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
 const { buildDirectToolPayload } = require('../lib/mcpClient');
-const { runOpenAiToolLoop, MCP_MAX_TOOL_ITERATIONS } =
+const { runOpenAiToolLoop, executeToolCalls, MCP_MAX_TOOL_ITERATIONS } =
   require(process.env.ROUTED_READ_LOOP_SRC || '../lib/mcpToolLoop');
 const { resolveMcpTrustBoundary } = require('../lib/mcpTrustBoundary');
 const { routedReadToolRequirement, createRoutedReadEvidence } = contract;
@@ -68,6 +68,7 @@ async function drive(rounds, responses, options = {}) {
     routes: scoped.routes,
     toolRequirement: options.optional ? { mode: 'optional' } : requirement,
     maxIterations: options.maxIterations || MCP_MAX_TOOL_ITERATIONS,
+    timeoutMs: 1000,
     requestUpstream: async request => {
       requests.push(request);
       assert.ok(requests.length <= rounds.length, 'unexpected upstream round');
@@ -160,6 +161,87 @@ async function main() {
     assert.deepStrictEqual(result.executed.map(entry => entry.name),
       ['network__unifi_tool_index', 'network__unifi_execute']);
     assert.ok(!result.frames.join('').includes('UNSUPPORTED'));
+  });
+  await check('invalid live index categories recover through bounded search, not an unfiltered dump', async () => {
+    for (const name of ['network__unifi_tool_index', 'protect__protect_tool_index']) {
+      const calls = [], logs = [];
+      const args = { category: 'health', include_schemas: true, name: null };
+      const response = success({ tools: [], count: 0, categories: ['network', 'system'] });
+      const found = success(discoveredRead);
+      const results = await executeToolCalls([{ id: 'index', name, arguments: JSON.stringify(args) }], {
+        routes: { [name]: { url: 'http://offline.invalid' } }, timeoutMs: 1000,
+        callTool: async (_server, tool, toolArgs, options) => {
+          calls.push({ tool, toolArgs, options });
+          return calls.length === 1 ? response : found;
+        },
+        logger: { log: line => logs.push(line), warn: line => logs.push(line) },
+      });
+      assert.strictEqual(calls.length, 2);
+      assert.deepStrictEqual(calls[1].toolArgs, { ...args, category: null, search: 'health' });
+      assert.ok(calls.every(entry => entry.tool === name));
+      assert.ok(calls[1].options.timeoutMs <= 1000);
+      assert.strictEqual(results[0].content, found.text);
+      assert.ok(logs.some(line => line.includes('index category recovery') && line.includes('"search":"health"')));
+    }
+  });
+  await check('metadata recovery preserves valid emptiness, failures, search, grants and its single deadline', async () => {
+    const name = 'network__unifi_tool_index';
+    const empty = success({ tools: [], categories: ['network', 'system'] });
+    for (const fixture of [
+      { name, response: success({ tools: [], categories: ['health'] }) },
+      { name, response: { ok: false, text: 'Unavailable' } },
+      { name, response: success({ tools: [] }) },
+      { name, response: { ok: true, text: 'not JSON' } },
+      { name: 'network__read_health', response: empty },
+      { name, response: empty, slow: true },
+      { name, response: empty, ungranted: true },
+    ]) {
+      let calls = 0;
+      await executeToolCalls([{ id: 'index', name: fixture.name, arguments: '{"category":"health"}' }], {
+        routes: fixture.ungranted ? {} : { [fixture.name]: { url: 'http://offline.invalid' } },
+        timeoutMs: fixture.slow ? 1 : 1000,
+        callTool: async () => {
+          calls++;
+          if (fixture.slow) await new Promise(resolve => setTimeout(resolve, 10));
+          return fixture.response;
+        },
+        logger: { log() {}, warn() {} },
+      });
+      assert.strictEqual(calls, fixture.ungranted ? 0 : 1);
+    }
+    const seen = [];
+    const results = await executeToolCalls([{
+      id: 'index', name, arguments: '{"category":"health","search":"specific query","include_schemas":true}',
+    }], {
+      routes: { [name]: { url: 'http://offline.invalid' } }, timeoutMs: 1000,
+      callTool: async (_server, _name, args) => {
+        seen.push(args);
+        return seen.length === 1 ? empty : { ok: false, text: 'Recovery transport failed' };
+      },
+      logger: { log() {}, warn() {} },
+    });
+    assert.strictEqual(seen.length, 2);
+    assert.strictEqual(seen[1].search, 'specific query');
+    assert.strictEqual(results[0].content, 'Recovery transport failed');
+  });
+  await check('invalid category recovery still reaches concrete read and synthesis within five model rounds', async () => {
+    const result = await drive([
+      { calls: [call('network__unifi_tool_index')] },
+      { calls: [call('network__unifi_tool_index', { category: 'health', include_schemas: true })] },
+      { calls: [call('network__unifi_execute')] },
+      { calls: [call('network__unifi_execute', { tool: 'unifi_get_network_health', arguments: {} })] },
+      { text: 'Verified source: unifi_get_network_health, returned WAN status ok.' },
+    ], [
+      success({ tools: [], count: 0, categories: ['network', 'system'] }),
+      success(discoveredRead),
+      success({ success: true, data: { health_summary: [{ subsystem: 'wan', status: 'ok' }] } }),
+    ]);
+    assert.strictEqual(result.outcome.reason, 'complete');
+    assert.strictEqual(result.requests.length, 5);
+    assert.deepStrictEqual(result.executed.map(entry => entry.name),
+      ['network__unifi_tool_index', 'network__unifi_tool_index', 'network__unifi_execute']);
+    assert.strictEqual(result.executed[1].args.category, null);
+    assert.strictEqual(result.executed[1].args.search, 'health');
   });
   await check('index-only reads cannot bypass the iteration cap or reach no-tool synthesis', async () => {
     const result = await drive(Array.from({ length: 5 }, () => ({

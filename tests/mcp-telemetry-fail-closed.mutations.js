@@ -151,6 +151,13 @@ const mutations = [
     anchor: "&& toolRequirement.capability !== 'routed-read'",
     replacement: '&& true',
   },
+  {
+    name: 'an invalid index category is mistaken for an unavailable read capability',
+    target: 'loop',
+    routed: true,
+    anchor: 'if (recoveryArgs) {',
+    replacement: 'if (false) {',
+  },
 ];
 
 function run(env = {}, targetSuite = suite) {

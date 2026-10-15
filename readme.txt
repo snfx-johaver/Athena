@@ -1876,6 +1876,8 @@ snfx-online/
                              do not count; web grounding fails closed. The marker adds no grant
                              or hidden session state. A stale client dropping both route and
                              marker retains ordinary direct Chat behavior
+                             UniFi index categories absent from returned metadata get one
+                             bounded search retry, without an unfiltered catalogue dump
     mcp-web-grounding-isolation.js
                              Web-search context is tagged at the message boundary and
                              denied private MCP catalogue discovery, HEARTH dispatch and
