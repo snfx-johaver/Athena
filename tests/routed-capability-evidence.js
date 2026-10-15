@@ -36,7 +36,11 @@ const body = {
 const requirement = routedReadToolRequirement(body);
 const success = data => ({ ok: true, isError: false, text: JSON.stringify(data) });
 const discoveredRead = {
-  tools: [{ name: 'unifi_get_network_health', annotations: { readOnlyHint: true, destructiveHint: false } }],
+  tools: [{
+    name: 'unifi_get_network_health', annotations: { readOnlyHint: true, destructiveHint: false },
+    schema: { input: { type: 'object', properties: {} },
+      output: { type: 'object', properties: { error: { type: 'string' }, success: { type: 'boolean' } } } },
+  }],
 };
 const call = (name, args = {}) => ({ name, args });
 function stream(text, calls = []) {
@@ -120,7 +124,8 @@ async function main() {
     for (const response of [
       { ok: false, isError: true, text: 'Read failed' },
       success({ success: false }), success({ ok: false }), success({ error: 'Unavailable' }),
-      success({ requires_confirmation: true }), success(null),
+      success({ requires_confirmation: true }), success(null), success(''), success('   '),
+      success({ success: true, data: null }),
       { ok: true, text: '(tool returned no content)' },
     ]) {
       assert.strictEqual(createRoutedReadEvidence(tools)
@@ -176,11 +181,23 @@ async function main() {
     }
     const evidence = createRoutedReadEvidence(tools);
     evidence.observe('network__unifi_tool_index', {}, success(discoveredRead));
-    for (const data of [{ success: false }, { success: true }, { success: true, error: 'Denied' }]) {
+    for (const data of [
+      { success: false }, { success: true }, { success: true, error: 'Denied' },
+      { success: true, data: null }, { success: true, data: undefined },
+      { success: true, metadata: 'docs' }, { success: true, data: '' },
+      { success: true, data: { success: false, data: [] } },
+      { success: true, data: { result: { error: 'Read failed' } } },
+      { success: true, data: { ok: false } },
+      { success: true, data: { requires_confirmation: true } },
+    ]) {
       assert.strictEqual(evidence.observe('network__unifi_execute', { tool: 'unifi_get_network_health' }, success(data)), false);
     }
+    for (const data of [0, false, [], { count: 0 }, { state: false }, { status: 'error' }]) {
+      assert.strictEqual(evidence.observe('network__unifi_execute', { tool: 'unifi_get_network_health' },
+        success({ success: true, data })), true);
+    }
     assert.strictEqual(evidence.observe('network__unifi_execute', { tool: 'unifi_get_network_health' },
-      success({ success: true, health_summary: [{ status: 'ok' }] })), true);
+      success({ success: true, health_summary: [{ subsystem: 'wan', status: 'ok' }] })), true);
     assert.strictEqual(evidence.observe('media__refresh_library', {}, success({ done: true })), false);
   });
   await check('real preflight rejects web grounding and invalid grants, preserving valid profile scope', async () => {

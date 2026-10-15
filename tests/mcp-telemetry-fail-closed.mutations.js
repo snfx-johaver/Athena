@@ -120,8 +120,8 @@ const mutations = [
     name: 'routed wrapper reads accept undiscovered operations',
     target: 'contract',
     routed: true,
-    anchor: 'discovered.has(`${namespace}__${args?.tool}`) && value?.success === true',
-    replacement: 'value?.success === true',
+    anchor: 'discovered.has(`${namespace}__${args?.tool}`) && wrapperReadPayload(value, args?.tool)',
+    replacement: 'wrapperReadPayload(value, args?.tool)',
   },
   {
     name: 'routed evidence ignores semantic tool failures',
@@ -129,6 +129,13 @@ const mutations = [
     routed: true,
     anchor: "value.success === false || value.ok === false || value.error",
     replacement: 'false',
+  },
+  {
+    name: 'routed wrappers accept arbitrary metadata instead of the successful payload',
+    target: 'contract',
+    routed: true,
+    anchor: "if (hasReadPayload(value.data)) return true;",
+    replacement: "if (Object.keys(value).some(key => key !== 'success')) return true;",
   },
   {
     name: 'routed prose leaks before concrete evidence',
