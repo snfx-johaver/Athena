@@ -33,6 +33,46 @@ function check(name, fn) {
 
 console.log('\nagent execution contracts\n');
 
+check('shared turn resolution admits conversation, handoff and blocked outcomes without weakening explicit routing', () => {
+  const execution = normaliseExecutionRequest('main', 'openclaw', {
+    operation: 'turn.resolve', approvalMode: 'prepare',
+  }).execution;
+  assert.ok(execution);
+  assert.equal(execution.resultSchema, 'turn-resolution-v1');
+  const task = { agent_id: 'main', runtime_id: 'openclaw', objective: 'Reply with an answer.',
+    repository_context: { execution } };
+  assert.match(executionPrompt(task), /not its opening verb/);
+  assert.match(executionPrompt(task), /explicit request to delegate/);
+  assert.match(executionReceiptPolicy(task), /"resolution":"answer\|handoff\|blocked"/);
+  const receipt = {
+    schemaVersion: 1, operation: 'turn.resolve', status: 'completed', resolution: 'answer',
+    summary: 'First line.\n\nSecond line.', evidence: [], changes: [], validation: [], handoffs: [], errors: [],
+  };
+  const parse = overrides => parseExecutionResult(
+    'Ignore this untrusted visible preamble.\nSNFX_EXECUTION_RECEIPT\n'
+      + JSON.stringify({ ...receipt, ...overrides }), execution,
+  );
+  const answer = parse({});
+  assert.equal(answer.receipt.valid, true);
+  assert.equal(answer.text, receipt.summary);
+  assert.equal(answer.receipt.summary, receipt.summary);
+  assert.equal(validateExecutionGrounding(answer, execution, []).receipt.valid, true);
+  assert.equal(validateExecutionGrounding(answer, execution, [{
+    toolName: 'private__read', action: 'tool.action.finished', status: 'succeeded',
+  }]).receipt.valid, false);
+  assert.equal(parse({ resolution: 'handoff', handoffs: [{ grantId: 'sentinel:boundary.audit' }] }).receipt.valid, true);
+  assert.equal(parse({ resolution: 'blocked', status: 'blocked' }).receipt.valid, true);
+  for (const bad of [
+    { resolution: undefined }, { resolution: 'guess' }, { resolution: 'handoff' },
+    { resolution: 'blocked' }, { status: 'blocked' }, { summary: '' },
+    { summary: 'x'.repeat(4001) }, { evidence: ['invented live check'] },
+    { changes: ['sent a message'] }, { validation: ['unverified'] }, { errors: ['failed'] },
+    { handoffs: [{ grantId: 'sentinel:boundary.audit' }] }, { approved: true },
+  ]) assert.equal(parse(bad).receipt.valid, false, JSON.stringify(bad));
+  assert.equal(operationFor('sentinel', 'openclaw', 'turn.resolve'), null);
+  assert.equal(operationFor('main', 'scout', 'turn.resolve'), null);
+});
+
 check('every canonical Council agent has a bounded execution contract', () => {
   const canonical = [
     'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',

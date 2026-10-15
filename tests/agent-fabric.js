@@ -307,7 +307,7 @@ function memoryRepository() {
     assert.strictEqual(defaultTask.task.repository_context.chatModel, undefined);
   });
 
-  await check('canonical Frost roots default to bounded routing without overriding explicit or child execution', async () => {
+  await check('canonical Frost roots default to shared turn resolution without overriding explicit or child execution', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({
       repository,
@@ -322,7 +322,7 @@ function memoryRepository() {
       const created = await service.createTask({ agentId, objective: 'Inspect readiness' }, 'owner');
       assert.strictEqual(created.ok, true);
       const stored = repository.tasks.get(created.task.id);
-      assert.strictEqual(stored.repository_context.execution.operation, 'task.route');
+      assert.strictEqual(stored.repository_context.execution.operation, 'turn.resolve');
       assert.strictEqual(stored.repository_context.execution.approvalMode, 'prepare');
       assert.ok(stored.repository_context.execution.handoffGrants.length > 0);
       await service.executeTask(stored.id);
@@ -1501,6 +1501,102 @@ function memoryRepository() {
     assert.deepStrictEqual(shared.task.repository_context.execution.handoffGrants, []);
   });
 
+  await check('shared turn resolution completes a conversation without queuing a specialist', async () => {
+    const fixture = handoffFixture();
+    fixture.adapter.startTask = async task => ({
+      ok: true, observedToolSources: [],
+      receipt: {
+        valid: true, status: 'completed', operation: task.repository_context.execution.operation,
+        resolution: 'answer', summary: 'FROST_CONVERSATION_READY', evidence: [], changes: [],
+        validation: [], handoffs: [], errors: [],
+      },
+    });
+    const root = (await fixture.create({ execution: null, objective: 'Reply with FROST_CONVERSATION_READY' })).task;
+    assert.equal(root.repository_context.execution.operation, 'turn.resolve');
+    await fixture.service.executeTask(root.id);
+    const completed = await fixture.repository.getTask(root.id);
+    assert.equal(completed.status, 'completed');
+    assert.equal(completed.result_summary, 'FROST_CONVERSATION_READY');
+    assert.equal((await fixture.repository.listChildren(root.id)).length, 0);
+    assert.deepEqual(fixture.queue, [root.id]);
+  });
+
+  await check('shared turn resolution uses the same bounded handoff and specialist failure propagation', async () => {
+    const fixture = handoffFixture(undefined, 'blocked');
+    const start = fixture.adapter.startTask;
+    fixture.adapter.startTask = async task => {
+      const result = await start(task);
+      if (!task.parent_task_id) result.receipt.resolution = 'handoff';
+      return result;
+    };
+    const root = (await fixture.create({ execution: null })).task;
+    await fixture.service.executeTask(root.id);
+    assert.equal((await fixture.repository.getTask(root.id)).status, 'delegated');
+    const children = await fixture.repository.listChildren(root.id);
+    assert.equal(children.length, 1);
+    assert.equal(children[0].agent_id, 'sentinel');
+    await fixture.service.executeTask(children[0].id);
+    assert.equal((await fixture.repository.getTask(root.id)).status, 'failed');
+  });
+
+  await check('shared turn resolution rejects contradictory receipts and observed tools without child effects', async () => {
+    for (const patch of [
+      { resolution: undefined },
+      { resolution: 'handoff' },
+      { resolution: 'blocked' },
+      { status: 'blocked' },
+      { handoffs: [{ grantId: 'sentinel:boundary.audit' }] },
+      { changes: ['Claimed write'] },
+      { evidence: ['Claimed observation'] },
+      { validation: ['Claimed verification'] },
+      { errors: ['Failure'] },
+    ]) {
+      const fixture = handoffFixture();
+      fixture.adapter.startTask = async task => ({
+        ok: true, observedToolSources: [],
+        receipt: {
+          valid: true, operation: task.repository_context.execution.operation,
+          status: 'completed', resolution: 'answer', summary: 'Answer.',
+          evidence: [], changes: [], validation: [], handoffs: [], errors: [], ...patch,
+        },
+      });
+      const root = (await fixture.create({ execution: null })).task;
+      await fixture.service.executeTask(root.id);
+      assert.equal((await fixture.repository.getTask(root.id)).status, 'failed');
+      assert.equal(fixture.repository.tasks.size, 1);
+    }
+    const fixture = handoffFixture();
+    fixture.adapter.startTask = async () => ({
+      ok: true, observedToolSources: [{ toolName: 'private__read' }],
+      receipt: {
+        valid: true, status: 'completed', resolution: 'answer', summary: 'Answer.',
+        evidence: [], changes: [], validation: [], handoffs: [], errors: [],
+      },
+    });
+    const root = (await fixture.create({ execution: null })).task;
+    await fixture.service.executeTask(root.id);
+    assert.equal((await fixture.repository.getTask(root.id)).status, 'failed');
+    assert.equal(fixture.repository.tasks.size, 1);
+  });
+
+  await check('shared turn resolution preserves a blocked limitation as failure', async () => {
+    const fixture = handoffFixture();
+    fixture.adapter.startTask = async () => ({
+      ok: true, receipt: {
+        valid: true, status: 'blocked', resolution: 'blocked',
+        summary: 'The required authority is unavailable.',
+        evidence: [], changes: [], validation: [], handoffs: [], errors: [],
+      },
+    });
+    const root = (await fixture.create({ execution: null })).task;
+    await fixture.service.executeTask(root.id);
+    const failed = await fixture.repository.getTask(root.id);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error_code, 'execution_blocked');
+    assert.equal(failed.result_summary, 'The required authority is unavailable.');
+    assert.equal(fixture.repository.tasks.size, 1);
+  });
+
   await check('a receipt dispatches a real child and aggregates only the durable specialist result', async () => {
     const fixture = handoffFixture();
     const root = (await fixture.create()).task;
@@ -1562,15 +1658,25 @@ function memoryRepository() {
     ['fanout overflow', Array.from({ length: 4 }, () => ({ grantId: 'sentinel:boundary.audit' }))],
     ['string metadata', ['sentinel']],
   ]) {
-    await check(`${name} is a must-fail handoff control with no child effect`, async () => {
+    for (const operation of ['task.route', 'turn.resolve']) {
+    await check(`${operation} ${name} is a must-fail handoff control with no child effect`, async () => {
       const fixture = handoffFixture(selections);
-      const root = (await fixture.create()).task;
+      const start = fixture.adapter.startTask;
+      fixture.adapter.startTask = async task => {
+        const result = await start(task);
+        if (operation === 'turn.resolve') result.receipt.resolution = 'handoff';
+        return result;
+      };
+      const root = (await fixture.create({
+        execution: { operation, approvalMode: 'prepare' },
+      })).task;
       await fixture.service.executeTask(root.id);
       assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
       assert.strictEqual(fixture.repository.tasks.size, 1);
       assert.strictEqual(fixture.repository.handoffs.length, 0);
       assert.deepStrictEqual(fixture.starts, [root.id]);
     });
+    }
   }
 
   await check('claimed execution cannot replay concurrently or after service restart', async () => {

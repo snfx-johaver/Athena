@@ -59,6 +59,7 @@
       "decisionBoundary": "May coordinate and summarize. It may not silently absorb a specialist domain or bypass an approval gate.",
       "runtimes": ["openclaw"],
       "operations": {
+        "turn.resolve": { "capability": "task.update", "approval": "prepare", "resultSchema": "turn-resolution-v1", "runtimes": ["openclaw"] },
         "task.route": { "capability": "task.update", "approval": "prepare" },
         "result.summarize": { "capability": "draft.create", "approval": "observe" }
       },

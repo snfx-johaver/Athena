@@ -29,6 +29,17 @@ Ordinary turns with an explicit native model use OpenClaw's own orchestration,
 without requiring the unrelated Direct/local routing model. Explicit Home
 Assistant controls and required connector telemetry keep their existing checks.
 
+Automatic durable Frost roots use the shared, tools-denied `turn.resolve`
+contract for text and voice. Its validated receipt chooses a contextual
+conversation answer, a server-granted specialist handoff, or an explicit
+blocked result. This is an orchestration decision, not an opening-verb
+allowlist or a prompt-specific exception. Conversation answers cannot carry
+tool evidence, changes or handoffs; delegated work still uses the existing
+same-domain grants, specialist policies, approvals and child-result aggregation.
+Explicit `task.route` operations still require a specialist handoff and cannot
+complete as conversation. Missing or contradictory decisions fail visibly;
+specialist failures are never converted into guessed conversational answers.
+
 Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
 the account, open GitHub device authorization, reconnect or disconnect selected
 profiles. The existing paired SNFX server identity needs `operator.admin` for

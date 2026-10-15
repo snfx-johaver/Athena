@@ -51,10 +51,15 @@ retain their exact transport schema without attribution prose.
 ## Widget controls and layout
 
 Canonical OpenClaw Frost roots (`main`, `frost`, `fast`) without an explicit
-execution use `task.route` in prepare mode.
+execution use `turn.resolve` in prepare mode, shared by text and voice.
+Its closed receipt selects `answer`, `handoff`, or `blocked` from the whole
+objective rather than an opening-verb allowlist. Context-only conversation can
+complete at the root with its full answer; it cannot claim tools, live checks,
+mutations or specialist execution. Invalid or contradictory decisions fail.
+Explicit `task.route` executions remain handoff-only.
 Routing roots receive a signed, lifecycle-bound empty tool cap through full-overlay
-CAS and independent effective-tool readback. They select supplied grants only;
-specialists execute separately. A completed routing receipt with no child or
+CAS and independent effective-tool readback. Handoffs select supplied grants only;
+specialists execute separately. A completed handoff receipt with no child or
 with mutation claims fails rather than simulating a handoff.
 Explicit "Frost, hand off..." and "Ask Frost to..." requests retain Frost as
 the root owner and bypass direct MCP/web routing; mentioning a specialist in

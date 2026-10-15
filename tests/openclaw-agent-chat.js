@@ -778,11 +778,13 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(conflict.clients[0].calls.some(call => call.method === 'agent'), false);
   });
 
-  await check('routing roots commit a signed full-CAS empty tool cap and admit an actual receipt-producing model run', async () => {
+  for (const operation of ['task.route', 'turn.resolve']) {
+  await check(`${operation} roots commit a signed full-CAS empty tool cap and admit an actual receipt-producing model run`, async () => {
     const deviceId = 'a'.repeat(64);
     const owner = { deviceId, sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
     const receipt = {
-      schemaVersion: 1, status: 'completed', operation: 'task.route', summary: 'Routing prepared.',
+      schemaVersion: 1, status: 'completed', operation, summary: 'Routing prepared.',
+      ...(operation === 'turn.resolve' ? { resolution: 'handoff' } : {}),
       evidence: [], changes: [], validation: [],
       handoffs: [{ grantId: 'sentinel:boundary.audit' }], errors: [],
     };
@@ -804,7 +806,7 @@ async function httpTurnFixture(options = {}) {
       agent_id: 'main', runtime_id: 'openclaw', correlation_id: 'routing-tool-free',
       objective: 'Hand off a read-only boundary review to Sentinel.',
       repository_context: { execution: {
-        operation: 'task.route', capability: 'task.update', approvalMode: 'prepare',
+        operation, capability: 'task.update', approvalMode: 'prepare',
         requireReceipt: true, timeoutMs: null, allowedTools: [], forbiddenTools: [],
         handoffGrants: [{ id: 'sentinel:boundary.audit', agentId: 'sentinel',
           runtimeId: 'openclaw', operation: 'boundary.audit', approvalMode: 'observe',
@@ -830,6 +832,7 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /"exec"|"web_search"/);
     assert.match(scenario.agentParams.message, /do not call tools/i);
   });
+  }
 
   await check('specialist serialization is actually dispatched as system policy without promoting user authority', async () => {
     const execution = normaliseExecutionRequest('sentinel', 'openclaw', {
