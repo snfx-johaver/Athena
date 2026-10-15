@@ -171,6 +171,7 @@ const {
   listToolsCached: listMcpToolsCached,
   toOpenAiTool: toOpenAiMcpTool,
   buildDirectToolPayload,
+  toRoutingOpenAiTool,
 } = require('./lib/mcpClient');
 const { resolveMcpTrustBoundary } = require('./lib/mcpTrustBoundary');
 const { createFrostActionSourceHandler } = require('./lib/frostActionSource');
@@ -6675,9 +6676,9 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
     messages: [
       {
         role: 'system',
-        content: 'Route one Frost request using the live MCP tool definitions. '
+        content: 'Route one Frost request. The MCP tools are listed by name only. '
           + 'If an MCP tool can satisfy the request, call exactly the final effect or read tool that best represents '
-          + 'the requested outcome, with plausible arguments, but do not execute it and do not claim success. '
+          + 'the requested outcome, with {} as arguments, but do not execute it and do not claim success. '
           + 'For a state-changing request, choose the mutation tool rather than a prerequisite search tool. '
           + 'For a room, area, group, or multiple entities, choose the bulk service mutation tool rather than '
           + 'a single-entity action tool. '
@@ -6685,7 +6686,7 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
       },
       { role: 'user', content: text },
     ],
-    tools: routingTools.map(toOpenAiMcpTool),
+    tools: routingTools.map(toRoutingOpenAiTool),
     model,
     int,
     signal,

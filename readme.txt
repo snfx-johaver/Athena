@@ -1866,6 +1866,10 @@ snfx-online/
                              the grant is never narrowed by
                              wording, language or history, and a deferred call is
                              disclosed unexecuted. Includes must-fail controls
+    route-classifier-payload.js
+                             The route classifier offers each selectable tool by exact name only
+                             and maps the chosen name onto its capability profiles; unknown or
+                             ungranted names route to the agent. Includes must-fail controls
     mcp-web-grounding-isolation.js
                              Web-search context is tagged at the message boundary and
                              denied private MCP catalogue discovery, HEARTH dispatch and
