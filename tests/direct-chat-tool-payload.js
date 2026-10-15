@@ -77,6 +77,54 @@ ok(JSON.stringify(compact.properties.mode.enum) === JSON.stringify(['fast', 'ful
 ok(!('title' in compact) && compact.properties.start.description.length <= 80,
   'only prose is trimmed');
 
+// --- semantic preservation: literal data and name maps are never rewritten ---
+const longText = 'x'.repeat(200);
+const literalSchema = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  title: 'drop me',
+  properties: {
+    title: { type: 'string', title: 'drop', description: longText },
+    mode: { enum: [{ title: 'keep', description: longText, examples: [1] }, 'plain'], default: { title: 'keep', description: longText } },
+    fixed: { const: { examples: [1, 2], description: longText } },
+    nested: { type: 'object', properties: { examples: { type: 'array', items: { type: 'string', title: 'drop' } } }, required: ['examples'] },
+  },
+  patternProperties: { '^x-': { type: 'string', title: 'drop' } },
+  $defs: { title: { type: 'integer', examples: [3] } },
+  dependentSchemas: { title: { required: ['mode'] } },
+  required: ['title'],
+};
+const compactLit = toCompactOpenAiTool({ name: 'a__b', description: 'd', inputSchema: JSON.parse(JSON.stringify(literalSchema)) }).function.parameters;
+ok(JSON.stringify(compactLit.properties.mode.enum) === JSON.stringify(literalSchema.properties.mode.enum)
+  && JSON.stringify(compactLit.properties.mode.default) === JSON.stringify(literalSchema.properties.mode.default)
+  && JSON.stringify(compactLit.properties.fixed.const) === JSON.stringify(literalSchema.properties.fixed.const),
+'enum, default and const literals are byte-identical after compaction');
+ok('title' in compactLit.properties && 'title' in compactLit.$defs && 'title' in compactLit.dependentSchemas
+  && 'examples' in compactLit.properties.nested.properties && compactLit.required[0] === 'title',
+'a property, $defs entry or dependent schema NAMED title/examples is kept');
+ok(!('title' in compactLit.properties.title) && !('title' in compactLit) && !('examples' in compactLit.$defs.title)
+  && !('title' in compactLit.patternProperties['^x-']) && !('title' in compactLit.properties.nested.properties.examples.items),
+'annotation keywords are dropped at schema positions, including nested items and pattern schemas');
+ok(compactLit.$schema === literalSchema.$schema, 'the $schema dialect is preserved');
+ok(JSON.stringify(compactLit.required) === JSON.stringify(literalSchema.required)
+  && JSON.stringify(compactLit.dependentSchemas.title.required) === '["mode"]',
+'required lists are untouched');
+{
+  const mutated = JSON.parse(JSON.stringify(literalSchema.properties.mode.enum));
+  mutated[0].title = undefined;
+  ok(JSON.stringify(mutated) !== JSON.stringify(compactLit.properties.mode.enum),
+    'control: a compactor that recursed into enum literals would be detected');
+}
+
+// --- the threshold counts UTF-8 bytes, not UTF-16 units ----------------------
+const cjk = { type: 'object', properties: { q: { type: 'string', enum: ['\u4e2d'.repeat(40)] } } };
+const cjkParams = toCompactOpenAiTool({ name: 'a__cjk', description: 'd', inputSchema: cjk }).function.parameters;
+const units = JSON.stringify(cjkParams).length;
+const bytes = Buffer.byteLength(JSON.stringify(cjkParams), 'utf8');
+ok(bytes > units, 'fixture: the CJK schema is larger in bytes than in UTF-16 units');
+const threshold = Math.floor((units + bytes) / 2);
+ok(buildDirectToolPayload([{ name: 'a__cjk', description: 'd', inputSchema: cjk }], { stubParamBytes: threshold }).deferred.has('a__cjk'),
+  'a schema over the byte threshold but under the unit threshold is deferred');
 // --- stubs keep names and required; full schema is held for disclosure -------
 const stub = built.tools.find((t) => t.function.name === 'network__heavy_0').function.parameters;
 ok(Object.keys(stub.properties).length === 5 && JSON.stringify(stub.required) === JSON.stringify(['start', 'end']),
@@ -116,7 +164,7 @@ async function drive(script, { payload, routes, history = [] }) {
   const executed = [];
   const sent = [];
   let n = 0;
-  await runOpenAiToolLoop({
+  const outcome = await runOpenAiToolLoop({
     messages: [...history, { role: 'user', content: 'Controleer mijn wifi' }],
     tools: payload.tools,
     deferredSchemas: payload.deferred,
@@ -131,7 +179,7 @@ async function drive(script, { payload, routes, history = [] }) {
     callTool: async (server, name, args) => { executed.push({ name, args }); return { ok: true, isError: false, text: 'done' }; },
     logger: silent,
   });
-  return { executed, sent };
+  return { executed, sent, outcome };
 }
 
 (async () => {
@@ -148,6 +196,14 @@ async function drive(script, { payload, routes, history = [] }) {
     'the first call returns the full definition to the model instead of running');
   ok(r.sent.length === 3 && r.sent.every((s) => s.tools.length === tools.length),
     'the full tool list is offered on every round');
+  ok(r.outcome && r.outcome.ok === true && r.outcome.reason === 'complete', 'the loop ends complete after disclosure and execution', JSON.stringify(r.outcome));
+
+  // two same-name calls in ONE batch: disclose only, never execute before the model has seen the schema
+  const twoCalls = ['c1', 'c2'].map((id, i) => `{\"id\":\"${id}\",\"index\":${i},\"type\":\"function\",\"function\":{\"name\":\"network__heavy_0\",\"arguments\":${JSON.stringify(args)}}}`).join(',');
+  const batch = `data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"tool_calls\":[${twoCalls}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n`;
+  r = await drive([batch, toolCallStream('network__heavy_0', args, 'c3'), textStream('klaar')], { payload: buildDirectToolPayload(tools), routes });
+  ok(r.executed.length === 1 && r.sent.length === 3 && r.outcome.reason === 'complete',
+    'two same-name calls in one batch both disclose; only the later round executes (once)', JSON.stringify({ n: r.executed.length, sent: r.sent.length, o: r.outcome }));
 
   // a small tool is called immediately, no extra round
   r = await drive([toolCallStream('network__small_0', '{"name":"a"}', 'c1'), textStream('ok')], { payload: buildDirectToolPayload(tools), routes });

@@ -1862,8 +1862,8 @@ snfx-online/
                              reported rather than silently routed to whichever came first
     direct-chat-tool-payload.js
                              Direct Chat sends every granted MCP tool, in a compact form
-                             that defers heavy schemas to first use, so a cold CPU prefill
-                             stays under the proxy limit; the grant is never narrowed by
+                             that defers heavy schemas to first use, shrinking the prompt;
+                             the grant is never narrowed by
                              wording, language or history, and a deferred call is
                              disclosed unexecuted. Includes must-fail controls
     mcp-web-grounding-isolation.js
