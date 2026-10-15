@@ -78,7 +78,6 @@ const {
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
 const { transcriptionLanguage } = require('./lib/transcriptionLanguage');
-const { copilotChatConfig, loadCopilotChatModels } = require('./lib/copilotChat');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
 const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
@@ -6101,7 +6100,7 @@ function getHermesChatConfig() {
 // provider-switch feature. Client input is validated against this fixed list
 // ONLY — never against whatever happens to be configured, so an invalid guess
 // cannot be used to fingerprint which providers hold credentials.
-const CHAT_PROVIDERS = ['local', 'openai', 'anthropic', 'hermes', 'openclaw', 'github-copilot'];
+const CHAT_PROVIDERS = ['local', 'openai', 'anthropic', 'hermes', 'openclaw'];
 const VOICE_CHAT_PROVIDERS = [...CHAT_PROVIDERS, 'openclaw-talk'];
 
 function setExecutionVisibilityHeaders(res, metadata) {
@@ -6124,7 +6123,6 @@ function isChatProviderUsable(providerId, int) {
     case 'anthropic': return Boolean(getAnthropicKey());
     case 'hermes': return getHermesChatConfig().configured && Boolean(getHermesChatConfig().apiKey);
     case 'openclaw': return int.openclawEnabled === true && Boolean(getGatewayEnv().OPENCLAW_GATEWAY_URL);
-    case 'github-copilot': return copilotChatConfig().configured;
     default: return false;
   }
 }
@@ -6383,14 +6381,6 @@ async function loadLocalChatModels(signal, options = {}) {
 }
 
 async function resolveRequestChatModel(provider, requestedModel, integrations, signal) {
-  if (provider === 'github-copilot') {
-    const catalogue = await loadCopilotChatModels({ signal });
-    if (!catalogue.ok) return { ok: false, status: 424, provider, reason: catalogue.reason };
-    if (!catalogue.models.includes(requestedModel)) {
-      return { ok: false, status: 422, provider, reason: 'model_unavailable' };
-    }
-    return { ok: true, model: requestedModel, source: 'request', reconciled: false };
-  }
   let availableLocalModels;
   if (provider === 'local') {
     const requestedNemotron = requestedModel === 'nemotron'
@@ -6478,11 +6468,6 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     }
     if (process.env.NEMOTRON_BASE_URL) {
       catalogue.entries = catalogue.entries.filter(model => model.id !== 'nemotron').concat(extraEntries);
-    }
-    if (copilotChatConfig().configured) {
-      const copilot = await loadCopilotChatModels();
-      if (copilot.ok) catalogue.entries.push(...copilot.entries);
-      else console.error('[AI] Copilot model catalogue unavailable:', copilot.reason);
     }
     res.json({
       ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
@@ -7578,26 +7563,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   try {
-    if (provider === 'github-copilot') {
-      const config = copilotChatConfig();
-      const resp = await fetch(config.baseUrl + '/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
-        body: JSON.stringify({ model, messages: modelMessages, stream: true }),
-        signal: chatRequestSignal,
-      });
-      if (!resp.ok || !hasReadableAiResponseBody(resp)) {
-        console.error('[AI] Copilot chat failed:', resp.status);
-        return res.status(502).json({ error: 'Copilot chat is unavailable', provider, reason: 'upstream_error' });
-      }
-      res.setHeader('X-SNFX-AI-Label', `GitHub Copilot / ${model}`);
-      startStreamingAiResponse(res);
-      await relayOpenAiCompatibleStream({
-        body: resp.body, destination: res, provider, serviceName: 'GitHub Copilot',
-        signal: chatRequestSignal, isCancelled: () => chatRequestAbort.signal.aborted || res.destroyed,
-      });
-      if (!chatRequestAbort.signal.aborted && !res.writableEnded) res.end();
-    } else if (provider === 'openai') {
+    if (provider === 'openai') {
       const apiKey = getOpenAIKey();
       const settings = readJSON('settings.json');
       const int = settings.integrations || {};

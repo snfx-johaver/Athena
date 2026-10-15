@@ -13,18 +13,6 @@ explicitly; this direct route does not install experimental OpenClaw compaction
 or exact-token adapters. An unavailable selected Nemotron never silently routes
 to an Ollama model.
 
-## Frost selectable Copilot subscription models
-
-The separate `integrations/copilot-chat` adapter uses the supported GitHub
-Copilot SDK with explicitly configured server-side subscription authentication.
-Set `COPILOT_CHAT_URL` and its private `COPILOT_CHAT_API_TOKEN` on SNFX only
-after the adapter is authenticated. Frost adds only models returned by that
-adapter's live catalogue. Selecting `copilot/<model>` selects the distinct
-`github-copilot` direct provider, labelled as cloud execution, not Local or
-the existing Copilot work-agent runtime. Direct Copilot chat has no MCP tools,
-device access or execution grants. Missing authentication/catalogues fail
-explicitly; no GitHub Models API or Ollama fallback is substituted.
-
 ## Isolated Talk evaluation
 
 `isolated-talk-profile.cjs` builds configuration only; it does not write or apply

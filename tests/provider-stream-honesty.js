@@ -535,20 +535,20 @@ async function check(name, fn) {
     assert.match(outcome.destination.output, /data: \[DONE\]\n\n$/);
   });
 
-  await check('all five direct provider branches use the semantic relay contract', async () => {
+  await check('all four direct provider branches use the semantic relay contract', async () => {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     const routeStart = server.indexOf("app.post('/api/ai/chat'");
     const routeEnd = server.indexOf("app.post('/api/ai/tts'", routeStart);
     assert.ok(routeStart >= 0 && routeEnd > routeStart, 'chat route must be extractable');
     const route = server.slice(routeStart, routeEnd);
-    assert.strictEqual((route.match(/await relayOpenAiCompatibleStream\(\{/g) || []).length, 4);
+    assert.strictEqual((route.match(/await relayOpenAiCompatibleStream\(\{/g) || []).length, 3);
     assert.strictEqual((route.match(/await relayAnthropicStream\(\{/g) || []).length, 1);
     assert.doesNotMatch(route, /pumpAnthropic|function pumpHermes/);
     assert.match(route, /const chatRequestAbort = new AbortController\(\);/);
     assert.match(route, /bindClientAbandonment\(req, res, chatRequestAbort\)/);
     assert.match(route, /const chatRequestSignal = AbortSignal\.any\(/);
-    assert.strictEqual((route.match(/signal: chatRequestSignal/g) || []).length, 8);
-    assert.strictEqual((route.match(/hasReadableAiResponseBody\(resp\)/g) || []).length, 5);
+    assert.strictEqual((route.match(/signal: chatRequestSignal/g) || []).length, 6);
+    assert.strictEqual((route.match(/hasReadableAiResponseBody\(resp\)/g) || []).length, 4);
     assert.ok(
       route.indexOf('const chatRequestSignal = AbortSignal.any(')
         < route.indexOf('await resolveRequestChatModel('),
@@ -560,7 +560,6 @@ async function check(name, fn) {
       'Home Assistant classification must preserve the request deadline and add its narrower server deadline',
     );
     for (const marker of [
-      "if (provider === 'github-copilot')",
       "if (provider === 'openai')",
       "} else if (provider === 'anthropic')",
       "} else if (provider === 'hermes')",

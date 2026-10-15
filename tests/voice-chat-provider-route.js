@@ -310,8 +310,7 @@ console.log('\n3. X-SNFX-AI-Label reports the provider ACTUALLY used');
 // spent trusting a label that was reporting the wrong backend.
 
 {
-  const tryStart = SERVER_JS.indexOf("    if (provider === 'github-copilot') {");
-  ok(tryStart !== -1, 'the direct provider dispatch must be found');
+  const tryStart = SERVER_JS.indexOf("    if (provider === 'openai') {");
   const region = SERVER_JS.slice(tryStart, tryStart + 40000);
   const labels = (region.match(/res\.setHeader\('X-SNFX-AI-Label'/g) || []).length;
   ok(labels >= 6,

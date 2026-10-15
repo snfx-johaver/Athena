@@ -2719,8 +2719,7 @@ export class VoiceController {
         headers: { 'Content-Type': 'application/json' },
         ...(chatAbort ? { signal: chatAbort.signal } : {}),
         body: JSON.stringify({
-          model: route && route.mode === 'direct' && route.provider === requestProvider
-            && typeof route.model === 'string' && route.model ? route.model : this.config.CHAT_MODEL,
+          model: this.config.CHAT_MODEL,
           messages,
           // Keep the voice surface as the fallback when no live picker route
           // is available, while an explicit picker provider wins immediately.

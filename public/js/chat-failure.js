@@ -28,7 +28,6 @@
   // needs them and the picker needs them, and two copies of a label map is how
   // the two surfaces start calling the same backend different things.
   var PROVIDER_LABELS = {
-    'github-copilot': '\u{1F419} GitHub Copilot',
     local: '\u{1F3E0} Local',
     openai: '\u{1F7E2} OpenAI',
     anthropic: '\u{1F7E3} Anthropic',
