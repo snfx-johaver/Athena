@@ -10206,7 +10206,6 @@
           return Promise.resolve(null);
         }
         if (interactionMode === 'agent' && currentProvider === 'openclaw'
-            && currentModel.indexOf('/') !== -1
             && !requiredConnectorTelemetryLabel(text)
             && !isExplicitHomeAssistantControlRequest(text)) {
           return Promise.resolve(null);

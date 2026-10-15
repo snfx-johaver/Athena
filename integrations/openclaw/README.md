@@ -25,9 +25,17 @@ tasks; they do not replace global OpenClaw model settings. Copilot selections
 are labelled as cloud execution. Spoken turns carry the same selected model.
 Specialist handoffs retain their own configured models rather than rewriting
 every agent's model policy.
-Ordinary turns with an explicit native model use OpenClaw's own orchestration,
+Ordinary native turns, including **OpenClaw default**, use OpenClaw's own orchestration,
 without requiring the unrelated Direct/local routing model. Explicit Home
 Assistant controls and required connector telemetry keep their existing checks.
+
+The deployed native OpenClaw default is `vllm/nemotron` for every configured
+agent, with no automatic model fallback. Qwen is removed from OpenClaw's
+configured provider catalogue; this does not delete Ollama model files or
+change the separate SNFX Direct/local and Scout/work-agent configurations.
+Explicit native Copilot selections remain available. The Nemotron deployment
+retains its real 8192-token window; changing defaults does not make oversized
+canonical agent prompts fit or install experimental compaction repairs.
 
 Automatic durable Frost roots use the shared, tools-denied `turn.resolve`
 contract for text and voice. Its validated receipt chooses a contextual

@@ -88,11 +88,13 @@ const row = {
   for (const fixture of [
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', calls: 0 },
     { mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron', calls: 0 },
-    { mode: 'agent', provider: 'openclaw', model: '', calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: '', calls: 0 },
     { mode: 'direct', provider: 'local', model: 'qwen3:8b', calls: 1 },
     { mode: 'agent', provider: 'copilot', model: '', calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', telemetry: true, calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', homeControl: true, calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: '', telemetry: true, calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: '', homeControl: true, calls: 1 },
   ]) {
     let calls = 0;
     const route = await vm.runInNewContext(routeSource + '; resolveMcpTurnRoute("fixture")', {
