@@ -12,6 +12,8 @@ environment's public npm mirror; the resolved URLs are recorded in the lock.
 Do not omit optional dependencies: they supply the platform runtime.
 The Docker image also installs official `@github/copilot@1.0.98` solely to
 provide the interactive login command.
+The image installs system CA certificates for the native CLI's HTTPS login;
+Node's bundled trust store alone is not sufficient.
 
 ## Authentication: choose explicitly
 
