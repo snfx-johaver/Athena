@@ -275,6 +275,38 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('native model selection is admitted before persistence and forged repository overrides are removed', async () => {
+    const repository = memoryRepository();
+    const validations = [];
+    const service = createAgentFabric({
+      repository,
+      adapters: new Map([['openclaw', { capabilities: { supportsApprovals: true } }]]),
+      validateModel: async (model, agent) => {
+        validations.push({ model, agent });
+        return model === 'github-copilot/gpt-5-mini'
+          ? { ok: true } : { ok: false, status: 422, error: 'Unavailable model' };
+      },
+    });
+    service.setDispatcher({ enqueue: async () => {} });
+    const created = await service.createTask({
+      objective: 'Explain a musical scale', model: 'github-copilot/gpt-5-mini',
+      repositoryContext: { chatModel: 'forged-model' },
+    }, 'owner');
+    assert.strictEqual(created.ok, true);
+    assert.strictEqual(created.task.repository_context.chatModel, 'github-copilot/gpt-5-mini');
+    assert.deepStrictEqual(validations, [{ model: 'github-copilot/gpt-5-mini', agent: 'main' }]);
+    const before = repository.tasks.size;
+    const rejected = await service.createTask({
+      objective: 'Explain a musical scale', model: 'unknown/model',
+    }, 'owner');
+    assert.strictEqual(rejected.status, 422);
+    assert.strictEqual(repository.tasks.size, before, 'unavailable models must not create or queue tasks');
+    const defaultTask = await service.createTask({
+      objective: 'Explain a musical scale', repositoryContext: { chatModel: 'forged-model' },
+    }, 'owner');
+    assert.strictEqual(defaultTask.task.repository_context.chatModel, undefined);
+  });
+
   await check('canonical Frost roots default to bounded routing without overriding explicit or child execution', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({

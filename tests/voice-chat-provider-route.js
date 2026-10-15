@@ -258,8 +258,9 @@ ok(/provider === 'openclaw-talk'/.test(SERVER_JS)
   'the Talk provider streams Gateway deltas into the existing SSE voice path');
 
 {
-  const talkStart = SERVER_JS.indexOf("provider === 'openclaw-talk'");
-  const talkEnd = SERVER_JS.indexOf("provider === 'openclaw'", talkStart);
+  const talkStart = SERVER_JS.indexOf("else if (provider === 'openclaw-talk')");
+  const talkEnd = SERVER_JS.indexOf("else if (provider === 'openclaw')", talkStart);
+  ok(talkStart !== -1 && talkEnd > talkStart, 'Talk lifecycle checks inspect the actual dispatch branch');
   const talkBranch = SERVER_JS.slice(talkStart, talkEnd);
   ok(/res\.on\('close'/.test(talkBranch)
     && /if \(!res\.writableEnded\) talkAbort\.abort\(\)/.test(talkBranch)
@@ -514,7 +515,7 @@ ok(/surface: 'voice'/.test(VC_JS),
   'without this the server cannot route the turn and the change is inert');
 
 ok(/explicitVoiceChatProvider\(window\)/.test(VC_JS)
-  && /requestProvider = routedTurn && routedTurn\.provider[^]*?: explicitProvider/.test(VC_JS)
+  && /requestProvider = routedOverride[^]*?: explicitProvider/.test(VC_JS)
   && /\.\.\.\(requestProvider \? \{ provider: requestProvider \} : \{\}\)/.test(VC_JS),
   'VoiceController preserves explicit non-OpenClaw picker providers',
   'OpenClaw must defer to the independent Talk route while Local/OpenAI remain explicit');
@@ -570,6 +571,9 @@ eq(selectedVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'invalid', provi
   'invalid published state cannot override the Admin voice route');
 eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' } }), '',
   'Agent / OpenClaw defers voice transport to the configured OpenClaw Talk route');
+eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: {
+  mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini',
+} }), 'openclaw-talk', 'an explicit native model selects the OpenClaw voice route instead of the local default');
 eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'local' } }), 'local',
   'Direct / Local remains an explicit spoken provider');
 eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provider: 'openai' } }), 'openai',

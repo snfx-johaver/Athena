@@ -8229,6 +8229,10 @@
       // default, so a fast startup turn cannot resurrect a retired client
       // default from the old LocalAI deployment.
       var currentModel = '';
+      var lastDirectModel = '';
+      var selectedOpenclawModel = '';
+      var openclawModelEntries = [];
+      var openclawModelError = '';
       var configuredChatModel = '';
       var availableChatModels = [];
       var modelSelectionTouched = false;
@@ -8301,6 +8305,7 @@
         var route = Object.freeze({
           mode: interactionMode,
           provider: currentProvider,
+          model: currentModel,
         });
         window.SNFXFrostChatRouteSelection = route;
         window.dispatchEvent(new CustomEvent('snfx-frost-route', { detail: route }));
@@ -8351,7 +8356,9 @@
         }
         providerSelect.disabled = !current;
         modeSelect.value = interactionMode;
-        modelSelect.hidden = interactionMode === 'agent';
+        modelSelect.hidden = interactionMode === 'agent' && currentProvider !== 'openclaw';
+        reconcileChatModelState();
+        renderChatModelOptions();
         if (frostRenderSearchToggle) frostRenderSearchToggle();
         if (frostSyncMcpToggle) frostSyncMcpToggle();
         else if (frostRenderMcpToggle) frostRenderMcpToggle();
@@ -8390,13 +8397,76 @@
       }
 
       function reconcileChatModelState() {
+        if (interactionMode === 'agent') {
+          currentModel = currentProvider === 'openclaw' ? selectedOpenclawModel : '';
+          if (modelSelect) modelSelect.value = currentModel;
+          publishFrostChatRoute();
+          return;
+        }
         currentModel = resolveChatModelState(
-          currentModel,
+          lastDirectModel || currentModel,
           configuredChatModel,
           availableChatModels,
           modelSelectionTouched
         );
+        lastDirectModel = currentModel;
         if (modelSelect) modelSelect.value = currentModel;
+        publishFrostChatRoute();
+      }
+
+      function renderChatModelOptions() {
+        if (!modelSelect) return;
+        modelSelect.replaceChildren();
+        if (interactionMode === 'agent') {
+          var defaultOption = document.createElement('option');
+          defaultOption.value = '';
+          defaultOption.textContent = openclawModelError
+            ? 'OpenClaw default (catalogue unavailable)' : 'OpenClaw default';
+          modelSelect.appendChild(defaultOption);
+          openclawModelEntries.forEach(function(entry) {
+            var option = document.createElement('option');
+            option.value = entry.id;
+            option.textContent = entry.name + (entry.dataBoundary === 'cloud' ? ' (Cloud)' : '');
+            option.title = entry.id;
+            modelSelect.appendChild(option);
+          });
+          if (selectedOpenclawModel && !openclawModelEntries.some(function(entry) {
+            return entry.id === selectedOpenclawModel;
+          })) {
+            var unavailableOption = document.createElement('option');
+            unavailableOption.value = selectedOpenclawModel;
+            unavailableOption.textContent = selectedOpenclawModel + ' (unavailable)';
+            unavailableOption.disabled = true;
+            modelSelect.appendChild(unavailableOption);
+          }
+        } else {
+          availableChatModels.forEach(function(id) {
+            var option = document.createElement('option');
+            option.value = id;
+            option.textContent = id.length > 20 ? id.slice(0, 20) + '…' : id;
+            option.title = id;
+            modelSelect.appendChild(option);
+          });
+        }
+        modelSelect.value = currentModel;
+        modelSelect.title = openclawModelError && interactionMode === 'agent'
+          ? openclawModelError : 'Select a model';
+      }
+
+      function loadOpenclawModelOptions() {
+        return fetch('/api/ai/models?provider=openclaw', { cache: 'no-store' }).then(function(response) {
+          if (!response.ok) throw new Error('OpenClaw model catalogue is unavailable. Check Admin > Integrations.');
+          return response.json();
+        }).then(function(data) {
+          if (!Array.isArray(data.data)) throw new Error('OpenClaw returned an invalid model catalogue.');
+          openclawModelEntries = data.data;
+          openclawModelError = '';
+          renderChatModelOptions();
+        }).catch(function(error) {
+          openclawModelError = error.message;
+          console.error('[Frost] OpenClaw model discovery failed:', error.message);
+          renderChatModelOptions();
+        });
       }
 
       // Load configured default chat model from integrations
@@ -8409,6 +8479,7 @@
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
         openclawConfigured = configured.indexOf('openclaw') !== -1;
+        if (openclawConfigured) loadOpenclawModelOptions();
         browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
@@ -9422,21 +9493,21 @@
           var chatModels = data.data.filter(function(m) {
             return isChatCapableModelId(m && m.id);
           });
-          chatModels.forEach(function(m) {
-            var opt = document.createElement('option');
-            opt.value = m.id;
-            opt.textContent = m.id.length > 20 ? m.id.slice(0, 20) + '…' : m.id;
-            if (m.id === currentModel) opt.selected = true;
-            modelSelect.appendChild(opt);
-          });
           availableChatModels = chatModels.map(function(m) { return m.id; });
           reconcileChatModelState();
+          renderChatModelOptions();
         }
       }).catch(function() {});
 
       modelSelect.addEventListener('change', function() {
         modelSelectionTouched = true;
         currentModel = modelSelect.value;
+        if (interactionMode === 'agent' && currentProvider === 'openclaw') {
+          selectedOpenclawModel = currentModel;
+        } else {
+          lastDirectModel = currentModel;
+        }
+        publishFrostChatRoute();
       });
       capabilitySelect.addEventListener('change', function() {
         selectedCapabilityProfile = capabilitySelect.value;
@@ -10146,7 +10217,7 @@
           body: JSON.stringify({
             text: text,
             provider: provider,
-            model: currentModel,
+            model: interactionMode === 'agent' ? lastDirectModel : currentModel,
           }),
         }).then(function(response) {
           return response.json().catch(function() { return {}; }).then(function(body) {
@@ -11124,6 +11195,7 @@
           return conversationGeneration === browserConversationGeneration && !turn.interrupted;
         };
         var taskRuntime = runtimeId || currentProvider;
+        var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         if (taskRuntime === 'openclaw' && !openclawConfigured) {
           appendMessage('assistant', 'Specialist delegation is unavailable because the OpenClaw runtime is not configured.');
           return Promise.resolve(null);
@@ -11205,6 +11277,7 @@
         var requestedAgent = resolveAgentTaskOwner(objective);
         var taskExecution = agentTaskVisibility({
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
+          repository_context: { chatModel: taskModel },
         }, true);
         var taskMessage = appendMessage('assistant', 'Requesting delegated task...', taskExecution);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
@@ -11234,6 +11307,7 @@
               correlationId: conversationId,
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
+              ...(taskModel ? { model: taskModel } : {}),
               allowedCapabilityProfiles: taskRuntime === 'copilot'
                 ? ['conversation-basic', 'web-research', 'coding']
                 : ['conversation-basic', 'web-research'],
@@ -11734,12 +11808,15 @@
 
       function agentTaskVisibility(task, requested) {
         var runtimeId = task.runtime_id || '';
+        var selectedModel = task.repository_context && task.repository_context.chatModel || '';
+        var cloudModel = runtimeId === 'openclaw' && selectedModel.indexOf('github-copilot/') === 0;
         return {
           runtimeId: runtimeId,
           agentId: task.agent_id || '',
           executionClass: 'agent-runtime',
-          dataBoundary: runtimeId === 'copilot' ? 'cloud' : 'runtime',
-          privacyLabel: runtimeId === 'copilot' ? 'Cloud work agent' : 'Agent runtime',
+          dataBoundary: runtimeId === 'copilot' || cloudModel ? 'cloud' : 'runtime',
+          privacyLabel: runtimeId === 'copilot' ? 'Cloud work agent'
+            : cloudModel ? 'Copilot cloud via OpenClaw' : 'Agent runtime',
           routingReason: 'agent-task',
           requested: requested === true,
         };

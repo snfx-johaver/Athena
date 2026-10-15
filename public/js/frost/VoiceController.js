@@ -56,6 +56,10 @@ export function selectedVoiceChatProvider(root) {
 
 export function explicitVoiceChatProvider(root) {
   const selected = selectedVoiceChatProvider(root);
+  const route = root && root.SNFXFrostChatRouteSelection;
+  if (selected === 'openclaw' && route && typeof route.model === 'string' && route.model.includes('/')) {
+    return 'openclaw-talk';
+  }
   // The OpenClaw picker selects the assistant, not the transport. Let the
   // independently configured voice route choose OpenClaw Talk instead of
   // forcing the slower completed-turn OpenClaw path.
@@ -2706,7 +2710,8 @@ export class VoiceController {
       const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
         ? routedTurn.capabilityProfiles
         : null;
-      const requestProvider = routedTurn && routedTurn.provider
+      const routedOverride = routedTurn && routedTurn.provider && routedTurn.route !== 'agent';
+      const requestProvider = routedOverride
         ? routedTurn.provider
         : explicitProvider;
       const webSearchRequested = typeof window !== 'undefined'
@@ -2719,7 +2724,8 @@ export class VoiceController {
         headers: { 'Content-Type': 'application/json' },
         ...(chatAbort ? { signal: chatAbort.signal } : {}),
         body: JSON.stringify({
-          model: this.config.CHAT_MODEL,
+          model: route && typeof route.model === 'string' && !routedOverride
+            ? route.model : this.config.CHAT_MODEL,
           messages,
           // Keep the voice surface as the fallback when no live picker route
           // is available, while an explicit picker provider wins immediately.

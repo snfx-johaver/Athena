@@ -55,6 +55,9 @@ test('paired connector verifies actual hello scopes, refuses new identity and us
     { method: 'wizard.next', params: { sessionId: 'test' }, options: { timeoutMs: 5000 } });
   await connection.stop();
   assert.equal(client.stops, 1);
+  const readConnection = await connectGateway({ ...config, admin: false }, dependencies);
+  assert.deepEqual(client.options.scopes, ['operator.read']);
+  await readConnection.stop();
   hello = { auth: { scopes: [] }, features: { methods } };
   await assert.rejects(connectGateway(config, dependencies), /operator.read/);
   assert.equal(client.stops, 1);

@@ -336,12 +336,13 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
   assert.ok(requestBody, 'durable task request body must be readable');
   const payload = Function('taskRuntime', 'requestedAgent', 'objective',
-    'contextualObjective', 'conversationId', `return (${requestBody[1]});`)(
+    'contextualObjective', 'conversationId', 'taskModel', `return (${requestBody[1]});`)(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
-    'Inspect memory hygiene', 'conversation-1',
+    'Inspect memory hygiene', 'conversation-1', 'github-copilot/gpt-5-mini',
   );
   assert.strictEqual(payload.runtimeId, 'openclaw');
   assert.strictEqual(payload.agentId, 'keeper');
+  assert.strictEqual(payload.model, 'github-copilot/gpt-5-mini');
   assert.deepStrictEqual(payload.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
   const searchSource = app.match(/function shouldUseWebSearch\(text\) \{[\s\S]*?\n      \}/)[0];
   const search = vm.runInNewContext(`${searchSource}\nshouldUseWebSearch`);

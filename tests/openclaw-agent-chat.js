@@ -318,6 +318,7 @@ async function httpTurnFixture(options = {}) {
       return () => { unbound = true; unbind(); };
     },
     getGatewayEnv: () => ({}),
+    model: options.model || '',
     modelMessages: [{ role: 'user', content: 'what ios the time' }],
     pkg: { version: 'fixture' },
     setInterval(fn, ms) {
@@ -406,6 +407,22 @@ async function httpTurnFixture(options = {}) {
       ...extra,
     };
   }
+
+  await check('explicit native model is carried per request without changing session or gateway defaults', async () => {
+    const scenario = {};
+    const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+      model: 'github-copilot/gpt-5-mini',
+    }));
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(scenario.agentParams.model, 'github-copilot/gpt-5-mini');
+    assert(scenario.clients[0].options.scopes.includes('operator.admin'),
+      'native per-request model overrides require an authorized admin scope');
+    assert(!scenario.clients[0].calls.some(call => ['config.patch', 'sessions.patch'].includes(call.method)));
+    const ordinary = {};
+    await runOpenclawAgentTurn(optionsFor(ordinary));
+    assert(!Object.hasOwn(ordinary.agentParams, 'model'));
+    assert(!ordinary.clients[0].options.scopes.includes('operator.admin'));
+  });
 
   await check('fresh sessions are prepared without a turn before exact-session preflight, with no permission or tool override', async () => {
     const scenario = { missingSession: true };
@@ -1217,13 +1234,15 @@ async function httpTurnFixture(options = {}) {
       const base = optionsFor(scenario);
       const adapter = createOpenClawRuntimeAdapter(base);
       const result = await adapter.startTask({
-        id: 'task', agent_id: 'grid', objective: 'Inspect readiness', repository_context: {},
+        id: 'task', agent_id: 'grid', objective: 'Inspect readiness',
+        repository_context: { chatModel: 'github-copilot/gpt-5-mini' },
       });
 
       assert.strictEqual(result.ok, status === 'fulfilled');
       if (status === 'fulfilled') assert.strictEqual(result.text, 'Observed result\n\n- Evidence');
       else assert.strictEqual(result.code, status === 'invalid' ? 'invalid_task_outcome' : `task_${status}`);
       assert.match(scenario.agentParams.extraSystemPrompt, /fulfilled means/);
+      assert.strictEqual(scenario.agentParams.model, 'github-copilot/gpt-5-mini');
     }
   });
 

@@ -116,6 +116,8 @@ const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const { simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
+const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/openclawModels');
+const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const {
   failedRouteResponse: sentinelLinkedinFailedRouteResponse,
   responseMetadata: sentinelLinkedinResponseMetadata,
@@ -301,6 +303,7 @@ const agentFabricRepository = createAgentFabricRepository({
 });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
+  validateModel: validateOpenclawModel,
   adapters: createRuntimeAdapters({
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
@@ -310,6 +313,14 @@ const agentFabricService = createAgentFabric({
   dataDir: DATA_DIR,
   clientVersion: pkg.version,
   env: process.env,
+});
+const copilotAuthManager = createCopilotAuthManager({
+  connect: ({ admin = true } = {}) => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version, admin,
+  }),
+  agentId: 'main',
+  uiUrl: process.env.OPENCLAW_CONTROL_UI_URL || '',
+  onError: ({ code }) => logger.warn('app', 'Copilot account management failed', { code }),
 });
 const agentDispatcher = createAgentDispatcher({
   connection: resolveJobConnection(loadSocialSettings(), process.env),
@@ -1219,6 +1230,13 @@ function verifyCsrf(req, res, next) {
   }
   next();
 }
+
+app.use('/api/admin/openclaw/copilot', createCopilotAuthRouter({
+  manager: copilotAuthManager,
+  requireAuth,
+  verifyCsrfUnsafe,
+  onError: ({ code }) => logger.warn('app', 'Copilot account request failed', { code }),
+}));
 
 function frostInteractiveAuth(req, res, next) {
   // The board publisher is intentionally machine-to-machine and authenticates
@@ -4363,13 +4381,18 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
   });
 });
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', async (req, res) => {
   const user = req.session.username || 'unknown';
   console.log(`[AUTH] Logout request from: ${user}, session authenticated: ${req.session.authenticated}`);
   // Clear auth data before destroy to prevent race with session auto-save
   req.session.authenticated = false;
   req.session.username = null;
   req.session.userId = null;
+  try {
+    await copilotAuthManager.cancelOwner(req.sessionID);
+  } catch (error) {
+    logger.warn('app', 'Copilot sign-in cancellation on logout failed', { message: error.message });
+  }
   req.session.save((saveErr) => {
     if (saveErr) console.error('Session save before destroy failed:', saveErr.message);
     req.session.destroy((err) => {
@@ -6381,6 +6404,13 @@ async function loadLocalChatModels(signal, options = {}) {
 }
 
 async function resolveRequestChatModel(provider, requestedModel, integrations, signal) {
+  if ((provider === 'openclaw' || provider === 'openclaw-talk')
+      && typeof requestedModel === 'string' && requestedModel.includes('/')) {
+    const admission = await validateOpenclawModel(requestedModel, 'main', signal);
+    return admission.ok
+      ? { ok: true, model: requestedModel, source: 'request', reconciled: false }
+      : { ...admission, provider };
+  }
   let availableLocalModels;
   if (provider === 'local') {
     const requestedNemotron = requestedModel === 'nemotron'
@@ -6415,15 +6445,32 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
   });
 }
 
+async function validateOpenclawModel(model, agentId = 'main', signal) {
+  try {
+    openclawModelRoute(model);
+  } catch {
+    return { ok: false, status: 422, error: 'Select an available OpenClaw model', reason: 'model_unavailable' };
+  }
+  try {
+    const models = await loadOpenclawModels({ env: getGatewayEnv(), agentId, signal });
+    return models.some(entry => entry.id === model)
+      ? { ok: true }
+      : { ok: false, status: 422, error: 'The selected OpenClaw model is unavailable', reason: 'model_unavailable' };
+  } catch (error) {
+    console.error('[OpenClaw] Model catalogue unavailable:', error.message);
+    return { ok: false, status: 503, error: 'OpenClaw model catalogue is unavailable', reason: 'model_catalog_unavailable' };
+  }
+}
+
 function sendChatModelSelectionError(res, selection) {
   const status = selection.status || 502;
-  const error = selection.reason === 'model_not_chat_capable'
+  const error = selection.error || (selection.reason === 'model_not_chat_capable'
     ? 'The selected model does not support chat completions'
     : selection.reason === 'model_unavailable'
       ? 'The configured local chat model is not installed'
       : selection.reason === 'model_catalog_timeout'
         ? 'The local model catalogue timed out'
-        : 'The local model catalogue is unavailable';
+        : 'The local model catalogue is unavailable');
   return res.status(status).json({
     error,
     provider: selection.provider,
@@ -6441,6 +6488,15 @@ function setChatModelSelectionHeaders(res, selection) {
 }
 
 app.get('/api/ai/models', requireAuth, async (req, res) => {
+  if (req.query.provider === 'openclaw') {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      return res.json({ data: await loadOpenclawModels({ env: getGatewayEnv() }) });
+    } catch (error) {
+      console.error('[OpenClaw] Model discovery failed:', error.message);
+      return res.status(503).json({ error: 'OpenClaw model catalogue is unavailable' });
+    }
+  }
   try {
     const LOCALAI_BASE = getLocalAIBase();
     const LOCALAI_API_KEY = getLocalAIKey();
@@ -7183,7 +7239,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   model = selection.model;
   setChatModelSelectionHeaders(res, selection);
 
-  setExecutionVisibilityHeaders(res, executionVisibility(provider, routingReason));
+  const modelVisibility = executionVisibility(provider, routingReason);
+  if ((provider === 'openclaw' || provider === 'openclaw-talk') && model.startsWith('github-copilot/')) {
+    modelVisibility.dataBoundary = 'cloud';
+    modelVisibility.privacyLabel = 'Copilot cloud via OpenClaw';
+  }
+  setExecutionVisibilityHeaders(res, modelVisibility);
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
@@ -7731,8 +7792,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keepalive.unref?.();
       let result;
       try {
-        result = await runOpenclawTalkTurn({
+        result = await (model ? runOpenclawAgentTurn : runOpenclawTalkTurn)({
           env: getGatewayEnv(),
+          model,
           messages: modelMessages,
           sessionId: req.sessionID,
           clientVersion: pkg.version,
@@ -7825,6 +7887,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       try {
         result = await runOpenclawAgentTurn({
           env: getGatewayEnv(),
+          model,
           messages: modelMessages,
           sessionId: req.sessionID,
           clientVersion: pkg.version,
@@ -9169,6 +9232,7 @@ initData().then(async () => {
       hooks: [
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
+        { name: 'copilotAuth', fn: () => copilotAuthManager.stop() },
         { name: 'logger', fn: () => logger.shutdown() },
         { name: 'dal', fn: () => dal.close() },
       ],

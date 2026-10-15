@@ -286,6 +286,21 @@ function extractFunction(source, name) {
   }
   return '';
 }
+const selectionErrorSource = extractFunction(server, 'sendChatModelSelectionError');
+assert.ok(selectionErrorSource);
+const sendSelectionError = new Function(`${selectionErrorSource}; return sendChatModelSelectionError;`)();
+const selectionResponse = {
+  status(code) { this.statusCode = code; return this; },
+  json(body) { this.body = body; return this; },
+};
+sendSelectionError(selectionResponse, {
+  status: 422, provider: 'openclaw', reason: 'model_unavailable',
+  error: 'The selected OpenClaw model is unavailable',
+});
+assert.equal(selectionResponse.statusCode, 422);
+assert.equal(selectionResponse.body.error, 'The selected OpenClaw model is unavailable');
+sendSelectionError(selectionResponse, { status: 424, provider: 'local', reason: 'model_unavailable' });
+assert.equal(selectionResponse.body.error, 'The configured local chat model is not installed');
 const resolveChatModelStateSource = extractFunction(app, 'resolveChatModelState');
 assert.ok(resolveChatModelStateSource);
 const resolveChatModelState = new Function(
@@ -368,16 +383,25 @@ async function runAtomicityControls() {
   assert.ok(resolverSource);
   const routeCalls = [];
   let liveModels = ['nemotron'];
+  let nativeAdmission = { ok: true };
   const runtime = { env: { NEMOTRON_BASE_URL: 'http://vllm:8000' } };
   const resolveModel = new Function(
     'process', 'localChatEndpoint', 'getLocalAIBase', 'getLocalAIKey',
-    'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId',
+    'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId', 'validateOpenclawModel',
     `return async ${resolverSource};`
   )(runtime, localChatEndpoint, () => 'http://ollama:11434', () => 'ollama-key',
     async (signal, options) => {
       routeCalls.push(options);
       return { ok: true, models: liveModels };
-    }, selectChatModel, isChatCapable);
+    }, selectChatModel, isChatCapable, async () => nativeAdmission);
+  const nativeModel = await resolveModel('openclaw', 'github-copilot/gpt-5-mini', integrations);
+  assert.strictEqual(nativeModel.model, 'github-copilot/gpt-5-mini');
+  assert.strictEqual(nativeModel.reconciled, false);
+  nativeAdmission = { ok: false, status: 503, reason: 'model_catalog_unavailable' };
+  assert.strictEqual((await resolveModel('openclaw-talk', 'github-copilot/gpt-5-mini', integrations)).status, 503);
+  nativeAdmission = { ok: false, status: 422, reason: 'model_unavailable' };
+  assert.strictEqual((await resolveModel('openclaw', 'unknown/model', integrations)).status, 422);
+  assert.strictEqual((await resolveModel('openclaw', '', integrations)).model, '');
   const selectedNemotron = await resolveModel('local', 'nemotron', integrations);
   assert.strictEqual(selectedNemotron.model, 'nemotron');
   assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });

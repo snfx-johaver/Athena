@@ -13,6 +13,28 @@ explicitly; this direct route does not install experimental OpenClaw compaction
 or exact-token adapters. An unavailable selected Nemotron never silently routes
 to an Ollama model.
 
+## Native OpenClaw model selection and Copilot account
+
+Frost's **Agent > OpenClaw** model picker uses the authenticated Gateway's
+`models.list` catalogue, not the separate Copilot work-agent harness. Only
+available text models using OpenClaw's native runtime are selectable. This
+includes `github-copilot/*` subscription models and configured local models.
+Leaving **OpenClaw default** selected preserves existing agent defaults.
+Explicit selections travel on each `agent` request and are saved on durable
+tasks; they do not replace global OpenClaw model settings. Copilot selections
+are labelled as cloud execution. Spoken turns carry the same selected model.
+Specialist handoffs retain their own configured models rather than rewriting
+every agent's model policy.
+
+Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
+the account, open GitHub device authorization, reconnect or disconnect selected
+profiles. The existing paired SNFX server identity needs `operator.admin` for
+account mutations and explicit model overrides; OpenClaw pairing approval is
+required, not bypassed. No separate SDK sidecar, GitHub Models API key or
+desktop credential transfer is needed. See
+[`docs/openclaw-gateway.md`](../../docs/openclaw-gateway.md) for the bounded
+native account wizard and deployment controls.
+
 ## Isolated Talk evaluation
 
 `isolated-talk-profile.cjs` builds configuration only; it does not write or apply
