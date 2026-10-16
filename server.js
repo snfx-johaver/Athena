@@ -1201,6 +1201,19 @@ app.get('/apps/tubeqr', (req, res) => {
 // share one definition; only the rejection response differs. ---
 const requireAuth = sessionGuard.requireAuth;
 const requireAuthOrRedirect = sessionGuard.requireAuthOrRedirect;
+const requireChatMessageSaveAuth = sessionGuard.createSessionGuard(
+  sessionGuard.rejectJson,
+  (req, verdict) => {
+    logger.security('warn', 'Rejected chat message save authentication', {
+      requestId: req.id,
+      verdict,
+      sessionCookiePresent: sessionGuard.requestHasCookie(req, '__snfx_sid'),
+      sessionObjectPresent: Boolean(req.session),
+      sessionAuthenticated: Boolean(req.session && req.session.authenticated),
+      sessionCreatedAtPresent: Boolean(req.session && req.session.createdAt),
+    });
+  },
+);
 
 app.get('/frost', requireAuthOrRedirect, (req, res) => {
   sendNoIndexHtml(res, path.join(__dirname, 'public', 'frost', 'index.html'));
@@ -1261,6 +1274,9 @@ function frostInteractiveAuth(req, res, next) {
     || /^\/actions\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/(?:source|prepare)$/i.test(req.path)
   );
   if (machineRoute) return next();
+  if (sessionGuard.isChatMessageSavePost(req)) {
+    return requireChatMessageSaveAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
+  }
   return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
 }
 
