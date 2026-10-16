@@ -9340,6 +9340,7 @@
       function persistDurableMessage(role, content, metadata, conversationGeneration) {
         var clearGeneration = historyClearGeneration;
         var warningConversationGeneration = browserConversationGeneration;
+        var messageSaved = false;
         if (historyClearing) return historyWriteChain;
         var clean = String(content || '').trim();
         if (!clean) return historyWriteChain;
@@ -9359,7 +9360,10 @@
             body: JSON.stringify({ role: role, content: clean, metadata: metadata || {} }),
           }).then(function(response) {
             if (!response.ok) throw new Error('Conversation message could not be saved');
-            return response.json();
+            return response.json().then(function(payload) {
+              messageSaved = true;
+              return payload;
+            });
           });
         }).then(function() {
           if (clearGeneration !== historyClearGeneration) return null;
@@ -9367,7 +9371,7 @@
           return refreshConversationList(currentConversationId);
         }).catch(function(error) {
           console.warn('[Frost] Chat history write failed:', error.message);
-          if (clearGeneration !== historyClearGeneration || historyClearing
+          if (messageSaved || clearGeneration !== historyClearGeneration || historyClearing
               || warningConversationGeneration !== browserConversationGeneration) return;
           if (!messagesEl.querySelector('[data-frost-history-write-error]')) {
             var warning = document.createElement('div');

@@ -231,10 +231,13 @@ async function testClearAndCancelControls() {
   );
   assert.notStrictEqual(misleadingSaveWarning, app, 'Warning mutation must change the actual source');
   await assert.rejects(testSaveFailureWarnings(misleadingSaveWarning), /could not be saved/);
+  const refreshClaimsSaveFailure = app.replace('if (messageSaved || clearGeneration', 'if (clearGeneration');
+  assert.notStrictEqual(refreshClaimsSaveFailure, app, 'Save-stage mutation must change the actual source');
+  await assert.rejects(testSaveFailureWarnings(refreshClaimsSaveFailure), /Only the affected current chat/);
 
   async function testSaveFailureWarnings(app) {
     const persist = app.match(/^      function persistDurableMessage\([^]*?^      \}/m)[0];
-    for (const outcome of ['401', 'network', 'success', 'new-chat', 'cleared']) {
+    for (const outcome of ['401', 'network', 'success', 'refresh-failed', 'new-chat', 'cleared']) {
       const warnings = [];
       const calls = [];
       const logs = [];
@@ -246,7 +249,10 @@ async function testClearAndCancelControls() {
         historyWriteChain: Promise.resolve(), historyReady: Promise.resolve(),
         currentConversationTitle: 'Synthetic', currentConversationId: 'synthetic',
         ensureConversation: async () => 'synthetic',
-        historyHeaders: () => ({}), refreshConversationList: async () => [],
+        historyHeaders: () => ({}), refreshConversationList: async () => {
+          if (outcome === 'refresh-failed') throw new Error('List refresh failed after save');
+          return [];
+        },
         document: { createElement: () => ({ attributes: {}, setAttribute(key, value) { this.attributes[key] = value; } }) },
         messagesEl: {
           querySelector: () => warnings[0] || null,
@@ -258,7 +264,8 @@ async function testClearAndCancelControls() {
           if (outcome === 'new-chat' || outcome === 'cleared') {
             await new Promise(resolve => { releaseSave = resolve; });
           }
-          return { ok: outcome === 'success', status: outcome === 'success' ? 201 : 401, json: async () => ({}) };
+          const saved = outcome === 'success' || outcome === 'refresh-failed';
+          return { ok: saved, status: saved ? 201 : 401, json: async () => ({}) };
         } },
       };
       vm.runInNewContext(`${persist}\nthis.persist = persistDurableMessage;`, context);
