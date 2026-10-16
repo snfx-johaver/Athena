@@ -1882,7 +1882,9 @@ snfx-online/
     routed-capability-evidence.js
                              Routed private reads restrict streamed answers until concrete
                              authorized read evidence arrives. Disclosure and documentation
-                             do not count; web grounding fails closed. The marker adds no grant
+                             do not count. Round diagnostics exclude prose, arguments and
+                             ungranted model names; they distinguish discovery from execution.
+                             Web grounding fails closed. The marker adds no grant
                              or hidden session state. A stale client dropping both route and
                              marker retains ordinary direct Chat behavior
                              UniFi index categories absent from returned metadata get one

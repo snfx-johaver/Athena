@@ -43,7 +43,7 @@ const discoveredRead = {
   }],
 };
 const call = (name, args = {}) => ({ name, args });
-function stream(text, calls = []) {
+function stream(text, calls = [], finishReason = calls.length ? 'tool_calls' : 'stop') {
   const delta = {
     content: text,
     ...(calls.length ? { tool_calls: calls.map((entry, index) => ({
@@ -52,14 +52,14 @@ function stream(text, calls = []) {
   };
   return (async function* chunks() {
     yield 'data: ' + JSON.stringify({
-      choices: [{ delta, finish_reason: calls.length ? 'tool_calls' : 'stop' }],
+      choices: [{ delta, finish_reason: finishReason }],
     }) + '\n\ndata: [DONE]\n\n';
   })();
 }
 async function drive(rounds, responses, options = {}) {
   const scoped = filterMcpCatalogue(catalogue, options.profiles || ['network-read']);
   const payload = buildDirectToolPayload(scoped.tools);
-  const frames = [], executed = [], requests = [];
+  const frames = [], executed = [], requests = [], logs = [];
   const outcome = await runOpenAiToolLoop({
     messages: [{ role: 'user', content: 'Read private integration health' }],
     tools: payload.tools,
@@ -73,7 +73,7 @@ async function drive(rounds, responses, options = {}) {
       requests.push(request);
       assert.ok(requests.length <= rounds.length, 'unexpected upstream round');
       const round = rounds[requests.length - 1];
-      return { ok: true, chunks: stream(round.text || '', round.calls || []) };
+      return { ok: true, chunks: stream(round.text || '', round.calls || [], round.finishReason) };
     },
     callTool: async (_server, name, args) => {
       assert.ok(!frames.some(frame => frame.includes('UNSUPPORTED')), 'prose leaked before evidence');
@@ -81,12 +81,41 @@ async function drive(rounds, responses, options = {}) {
       return responses[executed.length - 1];
     },
     write: frame => frames.push(frame),
-    logger: { log() {}, warn() {}, error() {} },
+    logger: { log: line => logs.push(line), warn() {}, error() {} },
   });
-  return { outcome, frames, executed, requests };
+  return { outcome, frames, executed, requests, logs };
 }
 
 async function main() {
+  await check('routed round diagnostics distinguish discovery from stopped native calls without exposing content or arguments', async () => {
+    const secret = 'SYNTHETIC_PRIVATE_CONTENT_DO_NOT_LOG';
+    const result = await drive([
+      { calls: [call('network__unifi_tool_index')] },
+      { calls: [call('network__unifi_tool_index', { search: 'health' })] },
+      { text: secret, calls: [call('network__unifi_execute', { private: secret }),
+        call(secret, { private: secret })], finishReason: 'stop' },
+    ], [success(discoveredRead)]);
+    const rounds = result.logs.filter(line => line.startsWith('[MCP] routed read round: '))
+      .map(line => JSON.parse(line.slice('[MCP] routed read round: '.length)));
+    assert.strictEqual(rounds.length, 3);
+    assert.deepStrictEqual(rounds.map(round => round.iteration), [1, 2, 3]);
+    assert.strictEqual(rounds[0].wantsTools, true);
+    assert.ok(rounds[1].deferredNames.includes('network__unifi_execute'));
+    assert.ok(!rounds[1].deferredNames.includes('network__unifi_tool_index'));
+    assert.strictEqual(rounds[2].finishReason, 'stop');
+    assert.strictEqual(rounds[2].nativeCallCount, 2);
+    assert.deepStrictEqual(rounds[2].grantedCallNames, ['network__unifi_execute']);
+    assert.strictEqual(rounds[2].ungrantedCallCount, 1);
+    assert.strictEqual(rounds[2].wantsTools, false);
+    assert.strictEqual(rounds[2].hasContent, true);
+    assert.ok(rounds.every(round => round.evidenceSatisfied === false));
+    assert.ok(!result.logs.join('\n').includes(secret));
+    assert.strictEqual(result.executed.length, 1, 'no stopped call or schema disclosure executes');
+    assert.strictEqual(result.outcome.reason, 'required_tool_failed');
+    assert.deepStrictEqual(result.frames, []);
+    const ordinary = await drive([{ text: 'ordinary' }], [], { optional: true });
+    assert.ok(!ordinary.logs.some(line => line.includes('routed read round')));
+  });
   await check('marker absent leaves ordinary direct Chat unchanged', async () => {
     assert.strictEqual(routedReadToolRequirement({}), null);
     const result = await drive([{ text: 'Ordinary answer' }], [], { optional: true });

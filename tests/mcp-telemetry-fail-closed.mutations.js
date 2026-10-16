@@ -152,6 +152,20 @@ const mutations = [
     replacement: '&& true',
   },
   {
+    name: 'routed round diagnostics omit stopped native calls',
+    target: 'loop',
+    routed: true,
+    anchor: 'nativeCallCount: nativeCalls.length,',
+    replacement: 'nativeCallCount: wantsTools ? nativeCalls.length : 0,',
+  },
+  {
+    name: 'routed round diagnostics expose an ungranted model name',
+    target: 'loop',
+    routed: true,
+    anchor: 'nativeCalls.map(call => call.name).filter(grantedName)',
+    replacement: 'nativeCalls.map(call => call.name)',
+  },
+  {
     name: 'an invalid index category is mistaken for an unavailable read capability',
     target: 'loop',
     routed: true,

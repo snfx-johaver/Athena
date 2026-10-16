@@ -7583,6 +7583,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       console.error('[MCP] chat tool loop failed:', JSON.stringify({
         provider,
         reason: result.reason || 'upstream_error',
+        iterations: result.iterations || 0,
         error: result.error || null,
       }).slice(0, 500));
       if (toolRequirement.mode === 'required' && !res.writableEnded) {
