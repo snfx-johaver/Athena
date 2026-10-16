@@ -118,7 +118,8 @@ SERVER STARTUP SEQUENCE (server.js)
 MIDDLEWARE STACK
 ----------------
 - helmet()            CSP headers, HSTS, clickjacking protection
-- compression()       gzip responses
+- compression()       gzip/Brotli responses, excluding text/event-stream so SSE
+                      frames reach clients without compressor buffering
 - express.json()      JSON body parsing (5MB limit)
 - express.urlencoded  Form data parsing (1MB limit)
 - cookieParser()      Cookie parsing
@@ -1481,6 +1482,8 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     provider-stream-honesty.js Shared content, terminal, error, cancellation and backpressure contracts
+    sse-compression.js       Real loopback HTTP delivers tiny SSE frames before stream end;
+                             JSON/text compression and no-transform opt-out remain unchanged
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
     home-assistant-openclaw.js HEARTH-only HA routing, receipts, ambiguity and verification contracts
     openclaw-copilot-runtime.js

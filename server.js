@@ -422,8 +422,13 @@ const architectureRefreshLimiter = architectureService.createRefreshLimiter(rate
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 
-// --- PERFORMANCE: Gzip/Brotli compression for all responses ---
-app.use(compression());
+// SSE frames must reach the socket without waiting for compressor buffers.
+app.use(compression({
+  filter(req, res) {
+    const type = String(res.getHeader('Content-Type') || '').split(';', 1)[0].trim().toLowerCase();
+    return type !== 'text/event-stream' && compression.filter(req, res);
+  },
+}));
 
 // ---- HELPERS ----
 // --- PERFORMANCE: In-memory cache for JSON data (avoids repeated disk reads) ---
