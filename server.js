@@ -1124,6 +1124,10 @@ app.use(express.static(path.join(__dirname, 'public'), {
   redirect: false,
   // --- SECURITY: Serve uploaded SVGs as plain data, not executable ---
   setHeaders: (res, filePath) => {
+    if (path.extname(filePath).toLowerCase() === '.html') {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+    }
     const isUpload = filePath.includes(`${path.sep}uploads${path.sep}`);
     // --- SECURITY: An uploaded SVG navigated to directly is a document, and
     // inline <script> inside it runs in this origin. nosniff does not stop that.
