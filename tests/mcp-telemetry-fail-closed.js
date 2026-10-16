@@ -544,14 +544,14 @@ async function main() {
     const routeModelSelection = classifier.indexOf('resolveRequestChatModel');
     assert.ok(routeRequirement > 0 && routeModelSelection > routeRequirement);
     assert.match(classifier, /toolRequirement\.mode === 'required'[^]*?connectorRequirementProfiles\(toolRequirement\)[^]*?return res\.json\(\{[^]*?route: 'mcp'/);
-    const requirement = route.indexOf('connectorTelemetryToolRequirement(latestUserText)');
+    const requirement = route.indexOf('connectorTelemetryToolRequirement(');
     const modelSelection = route.indexOf('resolveRequestChatModel');
     const siteRag = route.indexOf('withSiteRag');
     const unavailable = route.indexOf("toolRequirement.mode === 'required'");
     const loop = route.indexOf('runOpenAiToolLoop');
     assert.ok(requirement > 0 && modelSelection > requirement && siteRag > modelSelection);
     assert.match(route, /directToolRequirement\.mode === 'required'[^]*?connectorRequirementProfiles\(directToolRequirement\)[^]*?requiredTelemetryPreflight/);
-    assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext/);
+    assert.match(route, /directToolRequirement\.mode === 'required'\s*\|\|\s*mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext/);
     assert.match(route, /req\.body\.mcp === true \|\| directToolRequirement\.mode === 'required'/);
     assert.match(route, /directToolRequirement\.mode === 'required'\s*\?\s*connectorRequirementProfiles\(directToolRequirement\)/);
     assert.ok(unavailable > requirement && loop > unavailable);
@@ -592,7 +592,7 @@ async function main() {
     const source = fs.readFileSync(
       process.env.MCP_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8',
     );
-    const block = source.match(/\} else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{([^]*?)^        \} else \{/m);
+    const block = source.match(/\} else if \(\(isSearchEnabled \|\| shouldUseWebSearch\(text\)\)\s*&& !window\.FrostSourcePolicy\.sourceRequestPolicy\(text\)\.researchDenied\) \{([^]*?)^        \} else \{/m);
     assert.ok(block, 'the live Search-enabled dispatch must be extractable');
     for (const fixture of [
       { route: { route: 'mcp', provider: 'local', capabilityProfiles: ['whatsapp-message-read'] }, chats: 1, searches: 0, failures: 0 },

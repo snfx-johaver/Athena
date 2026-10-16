@@ -82,7 +82,7 @@ const mutations = [
   {
     name: 'direct chat performs model selection before required telemetry preflight',
     target: 'server',
-    anchor: 'const connectorRequirement = connectorTelemetryToolRequirement(latestUserText);',
+    anchor: "const connectorRequirement = connectorTelemetryToolRequirement(\n    mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);",
     replacement: "const connectorRequirement = { mode: 'optional', namespaces: [], evidence: null };",
   },
   {

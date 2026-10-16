@@ -1360,6 +1360,7 @@ snfx-online/
         Frost.js              Frost UI controller
         chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
+        sourcePolicy.js       Shared current-turn public-source restriction and research intent
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
@@ -1873,6 +1874,11 @@ snfx-online/
                              The route classifier offers each selectable tool by exact name only
                              and maps the chosen name onto its capability profiles; unknown or
                              ungranted names route to the agent. Includes must-fail controls
+    public-source-routing.js
+                             Positive public research takes precedence over private routing;
+                             current-user restrictions independently deny private MCP, HEARTH,
+                             boards and RAG. Public-only without research grants no Search.
+                             Includes quoted/supplied/negated controls and typed/spoken dispatch.
     routed-capability-evidence.js
                              Routed private reads restrict streamed answers until concrete
                              authorized read evidence arrives. Disclosure and documentation

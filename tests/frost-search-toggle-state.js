@@ -215,7 +215,7 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
   const classifier = /function shouldUseWebSearch\(text\) \{[^]*?^      \}/m.exec(APP_JS);
   ok(classifier !== null, 'the automatic web-search classifier is present');
   if (classifier) {
-    const context = {};
+    const context = { window: { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') } };
     require('vm').runInNewContext(classifier[0] + '\nthis.classify = shouldUseWebSearch;', context);
     eq(context.classify('Explain dependency injection'), false,
       'ordinary timeless questions do not invoke SearXNG');

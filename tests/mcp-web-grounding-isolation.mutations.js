@@ -13,9 +13,18 @@ const needle = 'if (input.webSearch === true) {';
 assert.ok(source.includes(needle), 'negative control anchor must exist');
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-mcp-boundary-'));
-const mutantPath = path.join(tempDir, 'mcpTrustBoundary.js');
+const mutantPath = path.join(tempDir, 'lib', 'mcpTrustBoundary.js');
+fs.mkdirSync(path.dirname(mutantPath), { recursive: true });
+const sharedPath = path.join(tempDir, 'public', 'js', 'frost', 'sourcePolicy.js');
+fs.mkdirSync(path.dirname(sharedPath), { recursive: true });
+fs.copyFileSync(path.join(root, 'public', 'js', 'frost', 'sourcePolicy.js'), sharedPath);
 
 try {
+  fs.writeFileSync(mutantPath, source);
+  const baseline = spawnSync(process.execPath, [path.join(__dirname, 'mcp-web-grounding-isolation.js')], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, MCP_BOUNDARY_SRC: mutantPath },
+  });
+  assert.strictEqual(baseline.status, 0, `temporary module baseline failed:\n${baseline.stdout}\n${baseline.stderr}`);
   fs.writeFileSync(mutantPath, source.replace(needle, 'if (false) {'));
   const result = spawnSync(process.execPath, [path.join(__dirname, 'mcp-web-grounding-isolation.js')], {
     cwd: root,

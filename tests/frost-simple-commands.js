@@ -25,7 +25,7 @@ function clientFunction(name, source = app) {
 
 function client(query, mode, provider, source = app) {
   const calls = [];
-  const window = { FrostPersona: persona };
+  const window = { FrostPersona: persona, FrostSourcePolicy: require('../public/js/frost/sourcePolicy') };
   const context = {
     window, Promise,
     historyClearGeneration: 1, historyClearing: false,
@@ -170,7 +170,8 @@ function serverContext() {
       await run.window._frostTryAgentTask('Ask GRID to tell me the time');
       assert.deepEqual(run.calls, [['task']]);
     }
-    const context = { window: { FrostPersona: persona }, Promise };
+    const context = { window: { FrostPersona: persona,
+      FrostSourcePolicy: require('../public/js/frost/sourcePolicy') }, Promise };
     vm.runInNewContext(clientFunction('resolveMcpTurnRoute') + '\nthis.resolve = resolveMcpTurnRoute;', context);
     assert.equal(await context.resolve('Hey,Frost'), null);
   });

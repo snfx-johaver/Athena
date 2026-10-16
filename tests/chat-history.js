@@ -499,7 +499,8 @@ function testLateRouting(app) {
       const dispatches = [];
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
-        window: { FrostPersona: { simpleCommandKind: () => null } },
+        window: { FrostPersona: { simpleCommandKind: () => null },
+          FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
         inputEl: { value: 'Look up information', style: {} }, sendBtn: {},
         currentProvider: 'copilot', interactionMode: mode, chatHistory: [],
         appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},

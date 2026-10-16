@@ -77,7 +77,7 @@ function extractFunction(name, dependencies = {}) {
   const pattern = new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`);
   const match = app.match(pattern);
   assert.ok(match, `${name} should remain extractable`);
-  const context = { ...dependencies };
+  const context = { window: { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') }, ...dependencies };
   vm.runInNewContext(`${match[0]}\nthis.extracted = ${name};`, context);
   return context.extracted;
 }

@@ -6848,6 +6848,8 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const mcpBoundary = resolveMcpTrustBoundary({
     webSearch: req.body && req.body.webSearch === true,
     messages: [{
+      role: 'user',
+      content: text,
       grounding: req.body && Object.prototype.hasOwnProperty.call(req.body, 'grounding')
         ? req.body.grounding
         : undefined,
@@ -6858,6 +6860,9 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
   const unbindClientAbandonment = bindClientAbandonment(req, res, abort);
   const routeSignal = AbortSignal.any([abort.signal, AbortSignal.timeout(25_000)]);
   try {
+    if (mcpBoundary.reason === 'public-source-request') {
+      return res.json({ route: 'agent', capabilityProfiles: [], trustBoundary: mcpBoundary.trust });
+    }
     const toolRequirement = connectorTelemetryToolRequirement(text);
     if (toolRequirement.mode === 'required') {
       if (!mcpBoundary.privateMcpAllowed || !isMcpEnabledFor(provider, int)) {
@@ -7183,7 +7188,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     routingReason = 'admin-default';
   }
 
-  const connectorRequirement = connectorTelemetryToolRequirement(latestUserText);
+  const connectorRequirement = connectorTelemetryToolRequirement(
+    mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);
   const directToolRequirement = connectorRequirement.mode === 'required'
     ? connectorRequirement
     : (routedReadToolRequirement(req.body) || connectorRequirement);
@@ -7255,6 +7261,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     ? req.body.capabilityProfiles
     : [];
   const homeAssistantClassification = latestUserText.trim()
+    && mcpBoundary.reason !== 'public-source-request'
     ? await classifyHomeAssistantTurn(
       provider,
       model,
@@ -7396,7 +7403,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   if (directToolRequirement.mode !== 'required'
-      && req.body.webSearch === true
+      && req.body.webSearch === true && mcpBoundary.webSearchAllowed !== false
       && latestUserText) {
     const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query: latestUserText });
     if (stopIfChatRequestEnded()) return undefined;
@@ -7417,10 +7424,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   const boardMessages = directToolRequirement.mode === 'required'
+    || mcpBoundary.reason === 'public-source-request'
     ? clean
     : await withAgentBoardContext(clean, req, res);
   if (stopIfChatRequestEnded()) return undefined;
   const modelMessages = directToolRequirement.mode === 'required'
+    || mcpBoundary.reason === 'public-source-request'
     ? boardMessages
     : await withSiteRag(boardMessages, req, res);
   if (stopIfChatRequestEnded()) return undefined;

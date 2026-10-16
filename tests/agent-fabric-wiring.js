@@ -258,7 +258,8 @@ check('explicit specialist delegation retains its owner before model routing or 
   const resolveOwner = Function('text', 'explicitAgentTaskId', extract('resolveAgentTaskOwner'));
   const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation', 'window',
     extract('resolveMcpTurnRoute'));
-  const personaWindow = { FrostPersona: require('../public/js/frost/persona') };
+  const personaWindow = { FrostPersona: require('../public/js/frost/persona'),
+    FrostSourcePolicy: require('../public/js/frost/sourcePolicy') };
   for (const id of [
     'nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator',
     'grid', 'hearth', 'aureus', 'pulse', 'envoy',
@@ -324,7 +325,8 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       const context = {
         historyClearGeneration: 0,
         historyClearing: false,
-        window: { FrostPersona: require('../public/js/frost/persona') },
+        window: { FrostPersona: require('../public/js/frost/persona'),
+          FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
         inputEl: { value: text, style: {} },
         sendBtn: { disabled: false },
         isStreaming: false,
@@ -369,7 +371,9 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.strictEqual(root.execution.operation, 'task.route');
   assert.strictEqual(root.execution.approvalMode, 'prepare');
   const searchSource = app.match(/function shouldUseWebSearch\(text\) \{[\s\S]*?\n      \}/)[0];
-  const search = vm.runInNewContext(`${searchSource}\nshouldUseWebSearch`);
+  const search = vm.runInNewContext(`${searchSource}\nshouldUseWebSearch`, {
+    window: { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
+  });
   assert.strictEqual(search('Show current GRID runtime health'), false);
   assert.strictEqual(search('Summarize HUB training and person KPI overview'), false);
   assert.strictEqual(search('Search the web for official GRID software documentation'), true);

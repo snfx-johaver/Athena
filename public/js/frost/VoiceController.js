@@ -2629,7 +2629,8 @@ export class VoiceController {
     const pendingTurn = this.beginPendingModelTurn(() => { if (chatAbort) chatAbort.abort(); });
     const interrupted = () => pendingTurn.interrupted || (chatAbort && chatAbort.signal.aborted);
     try {
-      const widgetTask = this.tryWidgetTask(userText);
+      const sourcePolicy = window.FrostSourcePolicy.sourceRequestPolicy(userText);
+      const widgetTask = sourcePolicy.publicOnly ? null : this.tryWidgetTask(userText);
       if (widgetTask) {
         await widgetTask;
         if (interrupted()) return;
@@ -2643,7 +2644,7 @@ export class VoiceController {
         this.resumeListening();
         return;
       }
-      const browserTask = this.tryBrowserTask(userText);
+      const browserTask = sourcePolicy.publicOnly ? null : this.tryBrowserTask(userText);
       if (browserTask) {
         this._setState('isProcessing', true);
         const browserResult = await browserTask;
@@ -2659,7 +2660,8 @@ export class VoiceController {
         this.resumeListening();
         return;
       }
-      const agentTask = this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
+      const agentTask = sourcePolicy.publicOnly ? null
+        : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
       if (agentTask) {
         this._setState('isProcessing', true);
         await agentTask;
@@ -2676,7 +2678,7 @@ export class VoiceController {
         return;
       }
       const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;
-      const routedTurn = typeof this.resolveTurnRoute === 'function'
+      const routedTurn = !sourcePolicy.publicOnly && typeof this.resolveTurnRoute === 'function'
         ? await this.resolveTurnRoute(userText)
         : null;
       if (interrupted()) return;
@@ -2694,7 +2696,7 @@ export class VoiceController {
       const privateRoutedTurn = !!(routedTurn && (routedTurn.route === 'homeassistant'
         || (routedTurn.route === 'mcp' && routedProfiles && routedProfiles.some(profile =>
           profile !== 'web-research' && profile !== 'conversation-basic'))));
-      const shouldSearch = !privateRoutedTurn && route && route.mode !== 'agent'
+      const shouldSearch = !sourcePolicy.researchDenied && !privateRoutedTurn && route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'
         && window.SNFXShouldUseWebSearch(userText);
@@ -2717,7 +2719,7 @@ export class VoiceController {
       const requestProvider = routedOverride
         ? routedTurn.provider
         : explicitProvider;
-      const webSearchRequested = !privateRoutedTurn && typeof window !== 'undefined'
+      const webSearchRequested = !sourcePolicy.researchDenied && !privateRoutedTurn && typeof window !== 'undefined'
         && (window.SNFXFrostSearchEnabled === true
           || (typeof window.SNFXShouldUseWebSearch === 'function'
             && window.SNFXShouldUseWebSearch(userText)));

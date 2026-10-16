@@ -283,7 +283,7 @@ async function main() {
     assert.strictEqual(evidence.observe('media__refresh_library', {}, success({ done: true })), false);
   });
   await check('real preflight rejects web grounding and invalid grants, preserving valid profile scope', async () => {
-    const start = server.indexOf('  const connectorRequirement = connectorTelemetryToolRequirement(latestUserText);');
+    const start = server.indexOf('  const connectorRequirement = connectorTelemetryToolRequirement(');
     const end = server.indexOf('\n  const providerSettings', start);
     assert.ok(start > 0 && end > start);
     for (const requestBody of [
@@ -372,8 +372,10 @@ async function main() {
       };
       const fn = vm.runInNewContext('(async function () {' + voice.slice(start, end + endText.length) + '})', {
         window: { SNFXFrostChatRouteSelection: { mode: 'direct' },
-          SNFXFrostSearchEnabled: true, SNFXShouldUseWebSearch: () => true },
+          SNFXFrostSearchEnabled: true, SNFXShouldUseWebSearch: () => true,
+          FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
         userText: 'Read current private integration health',
+        sourcePolicy: require('../public/js/frost/sourcePolicy').sourceRequestPolicy('Read current private integration health'),
         interrupted: () => false, chatAbort: null, explicitVoiceChatProvider: () => 'local',
         CHAT_TIMEOUT_MS: 1000, Intl,
       });

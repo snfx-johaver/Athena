@@ -21,6 +21,7 @@ try {
   fs.writeFileSync(path.join(tempDir, 'run.mjs'), `
     import assert from 'node:assert';
     import { VoiceController } from './VoiceController.js';
+    import './sourcePolicy.js';
 
     let processor;
     const sent = [];
@@ -44,6 +45,7 @@ try {
       release() {},
     };
     globalThis.window = {
+      FrostSourcePolicy: globalThis.FrostSourcePolicy,
       location: { protocol: 'https:', host: 'example.test' },
       FrostAudioHub: { sharedAudioHub: hub },
       _frostSetListening() {},
@@ -808,7 +810,8 @@ async function appPendingControls(source) {
 
 async function runAppControls() {
   const routeContext = {
-    window: { FrostPersona: { simpleCommandKind: () => '' } },
+    window: { FrostPersona: { simpleCommandKind: () => '' },
+      FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
     interactionMode: 'direct', currentModel: 'existing-model',
     resolveMcpRoutingProvider: () => 'local', isExplicitAgentDelegation: () => false,
     AbortController, setTimeout: () => 1, clearTimeout() {},

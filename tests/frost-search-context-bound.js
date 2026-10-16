@@ -184,7 +184,10 @@ function converse(turns, searchEveryNth) {
     isStreaming: false,
     historyClearGeneration: 0,
     historyClearing: false,
-    window: { FrostPersona: require('../public/js/frost/persona') },
+    window: {
+      FrostPersona: require('../public/js/frost/persona'),
+      FrostSourcePolicy: require('../public/js/frost/sourcePolicy'),
+    },
     chatInFlight: false,
     isSearchEnabled: false,
     browserWorkerCutoverEnabled: false,

@@ -20,8 +20,11 @@ const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const delegationHelpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
   .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
 const persona = require('../public/js/frost/persona');
+const sourcePolicy = require('../public/js/frost/sourcePolicy');
 const personaPrelude = 'globalThis.window = globalThis.window || {}; '
-  + `window.FrostPersona = { simpleCommandKind: ${persona.simpleCommandKind.toString()} };\n`;
+  + `window.FrostPersona = { simpleCommandKind: ${persona.simpleCommandKind.toString()} };\n`
+  + fs.readFileSync(path.join(root, 'public/js/frost/sourcePolicy.js'), 'utf8')
+  + '\nwindow.FrostSourcePolicy = globalThis.FrostSourcePolicy;\n';
 const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
@@ -161,7 +164,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         doSearchThenChat: value => calls.push(['search', value]),
         doChat: () => calls.push(['chat']),
       });
-      assert.deepStrictEqual(calls, browser ? [['browser', text]] : search ? [['search', text]] : [['chat']]);
+      const publicResearch = text === 'Search the web for recent AI news';
+      assert.deepStrictEqual(calls, browser ? [['browser', text]] : search || publicResearch ? [['search', text]] : [['chat']]);
     }
   }
   for (const [text, expected] of [
@@ -368,7 +372,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
   assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitAgentDelegation\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text', 'openclaw'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
-  assert.match(app, /else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
+  assert.match(app, /else if \(\(isSearchEnabled \|\| shouldUseWebSearch\(text\)\)[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
   assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
 });
 
@@ -1010,7 +1014,8 @@ async function checkVoiceDispatch() {
     };
     const context = {
       controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
+      window: { FrostSourcePolicy: sourcePolicy,
+        FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
       startBrowserTask: async () => { calls.push('browser'); },
@@ -1046,7 +1051,7 @@ async function checkVoiceDispatch() {
       controller._doChat = ({${method[0]}})._doChat;
     `, {
       controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: {},
+      window: { FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
     });
@@ -1085,7 +1090,7 @@ async function checkVoiceDispatch() {
       controller._doChat = ({${method[0]}})._doChat;
     `, {
       controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: {},
+      window: { FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {},
       voiceChatFailureMessage: error => error.message,
@@ -1130,7 +1135,8 @@ async function checkVoiceDispatch() {
       controller._doChat = ({${method[0]}})._doChat;
     `, {
       controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
+      window: { FrostSourcePolicy: sourcePolicy,
+        FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => 'local',
       recordVoiceActivity() {},
       voiceChatFailureMessage: error => error.message,
@@ -1165,7 +1171,7 @@ async function checkVoiceDispatch() {
       onError(message) { throw new Error(message); },
     });
     vm.runInNewContext(`controller._doChat = ({${method[0]}})._doChat;`, {
-      controller, console, AbortController, CHAT_TIMEOUT_MS: 1000, window: {},
+      controller, console, AbortController, CHAT_TIMEOUT_MS: 1000, window: { FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
     });

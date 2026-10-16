@@ -10135,6 +10135,10 @@
       function shouldUseWebSearch(text) {
         var value = String(text || '').trim();
         if (!value) return false;
+        var sources = window.FrostSourcePolicy.sourceRequestPolicy(value);
+        if (sources.researchDenied) return false;
+        if (sources.publicOnly) return sources.research;
+        value = sources.requestText;
         if (/\b(search|look up|find online|browse the web|on the web|online|google)\b/i.test(value)) return true;
         if (/\b(home assistant|plex|kometa|openclaw|mcp)\b/i.test(value)
             || /\b(?:my|our|the|all)\s+agents?\b/i.test(value)
@@ -10223,6 +10227,7 @@
         });
       }
       function resolveMcpTurnRoute(text) {
+        if (window.FrostSourcePolicy.sourceRequestPolicy(text).publicOnly) return Promise.resolve(null);
         if (window.FrostPersona.simpleCommandKind(text)) return Promise.resolve(null);
         if (interactionMode === 'agent' && isExplicitAgentDelegation(text)) {
           return Promise.resolve(null);
@@ -10982,11 +10987,12 @@
         var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
         if (!text || isStreaming || historyClearing) return;
-        var widgetResult = globalThis.window && globalThis.window.SNFXHandleWidgetCommand
+        var publicSources = window.FrostSourcePolicy.sourceRequestPolicy(text);
+        var widgetResult = !publicSources.publicOnly && globalThis.window && globalThis.window.SNFXHandleWidgetCommand
           ? globalThis.window.SNFXHandleWidgetCommand(text)
           : null;
         var widgetHandled = !!(widgetResult && widgetResult.handled);
-        if (!widgetHandled && globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
+        if (!publicSources.publicOnly && !widgetHandled && globalThis.window && typeof globalThis.window.dispatchEvent === 'function'
             && typeof globalThis.CustomEvent === 'function') {
           var widgetContextDetail = { text: text };
           var widgetContextEvent = new globalThis.CustomEvent(
@@ -11041,6 +11047,14 @@
           userHistoryEntry.channel = 'direct';
           publishRequestPath('direct-chat', text, 'text', { mcp: false });
           doChat();
+        } else if (publicSources.publicOnly) {
+          userHistoryEntry.channel = 'direct';
+          if ((isSearchEnabled || publicSources.research) && !publicSources.researchDenied) {
+            doSearchThenChat(text);
+          } else {
+            publishRequestPath('direct-chat', text, 'text', { mcp: false });
+            doChat();
+          }
         } else if (activeBrowserTask && isBrowserFollowUp(text)
             && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
               || !isExplicitBrowserTask(text))) {
@@ -11112,7 +11126,8 @@
           userHistoryEntry.channel = 'direct';
           publishRequestPath('agent-status', text, 'text', { mcp: false });
           doChat();
-        } else if (isSearchEnabled || shouldUseWebSearch(text)) {
+        } else if ((isSearchEnabled || shouldUseWebSearch(text))
+            && !window.FrostSourcePolicy.sourceRequestPolicy(text).researchDenied) {
           userHistoryEntry.channel = 'direct';
           isStreaming = true;
           sendBtn.disabled = true;
