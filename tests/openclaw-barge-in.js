@@ -129,6 +129,62 @@ try {
     await Promise.resolve();
     assert.deepStrictEqual(armedWith, { bargeIn: true });
 
+    const originalRecorderHub = window.FrostAudioHub.sharedAudioHub;
+    const originalMediaRecorder = globalThis.MediaRecorder;
+    for (const failure of [
+      { stage: 'analyser', name: 'TypeError', permission: 'granted', message: /Voice recording could not start/ },
+      { stage: 'recorder', name: 'NotSupportedError', permission: 'granted', message: /Voice recording could not start/ },
+      { stage: 'recorder', name: 'NotAllowedError', permission: 'granted', message: /Voice recording could not start/ },
+      { stage: 'recorder', name: 'SecurityError', permission: 'granted', message: /Voice recording could not start/ },
+      { stage: 'acquire', name: 'NotAllowedError', permission: 'denied', message: /Mic access denied/ },
+      { stage: 'acquire', name: 'SecurityError', permission: 'denied', message: /Mic access denied/ },
+      { stage: 'acquire', name: 'NotReadableError', permission: 'unavailable', message: /Microphone unavailable/ },
+      { stage: 'acquire', name: 'TypeError', permission: 'unavailable', message: /Microphone unavailable/ },
+    ]) {
+      const errors = [];
+      const released = [];
+      let resumed = 0;
+      const recording = new VoiceController({}, {
+        onStateChange() {},
+        onError: message => errors.push(message),
+      });
+      recording.muted = false;
+      recording.micPermission = 'unknown';
+      recording.resumeListening = () => { resumed += 1; };
+      const injected = () => { throw Object.assign(new Error('synthetic ' + failure.stage), { name: failure.name }); };
+      window.FrostAudioHub.sharedAudioHub = {
+        async acquire() {
+          if (failure.stage === 'acquire') injected();
+          return {
+            stream: {},
+            source: { connect() {} },
+            context: {
+              createAnalyser() {
+                if (failure.stage === 'analyser') injected();
+                return {};
+              },
+            },
+          };
+        },
+        trackNode() {},
+        release(id) { released.push(id); },
+      };
+      globalThis.MediaRecorder = class {
+        constructor() { injected(); }
+      };
+      await recording.startRecording();
+      assert.strictEqual(recording.micPermission, failure.permission, failure.stage + ':' + failure.name);
+      assert.strictEqual(errors.length, 1, 'Every failure stays visible');
+      assert.match(errors[0], failure.message);
+      assert.strictEqual(recording.isRecording, false, 'Failure clears recorder state');
+      assert.strictEqual(recording.muted, false, 'Failure does not change opted-in mute preference');
+      assert.strictEqual(resumed, 1, 'Existing trigger-resume policy is preserved');
+      assert.deepStrictEqual(released, failure.stage === 'acquire' ? [] : ['recorder'],
+        'A successfully acquired recorder claim is released on setup failure');
+    }
+    window.FrostAudioHub.sharedAudioHub = originalRecorderHub;
+    globalThis.MediaRecorder = originalMediaRecorder;
+
     const realNow = Date.now;
     const realInterval = globalThis.setInterval;
     const realClearInterval = globalThis.clearInterval;

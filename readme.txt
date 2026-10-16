@@ -1489,7 +1489,8 @@ snfx-online/
     openclaw-copilot-runtime.js
                               Copilot harness routing, installer and contract checks
     openclaw-local-voice.js   Local XTTS adapter output and failure contract
-    openclaw-barge-in.js      Sustained-speech interruption and microphone frame forwarding
+    openclaw-barge-in.js      Sustained-speech interruption, microphone frame forwarding,
+                             and acquisition-versus-recorder error attribution
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
     openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
     openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback

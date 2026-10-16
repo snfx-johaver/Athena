@@ -1830,6 +1830,7 @@ export class VoiceController {
   async startRecording(options = {}) {
     if (this.isRecording) return;
     const bargeInMode = options.bargeIn === true;
+    let acquiringMicrophone = false;
 
     try {
       this._pauseTriggerSources();
@@ -1840,7 +1841,9 @@ export class VoiceController {
       // hub reuses that exact stream instead of opening a second one, which is
       // what used to leave the browser's recording indicator lit afterwards.
       const hub = getAudioHub();
+      acquiringMicrophone = true;
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
+      acquiringMicrophone = false;
       if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn))) {
         hub.release(RECORDER_CONSUMER_ID);
         this._setState('isRecording', false);
@@ -2164,23 +2167,15 @@ export class VoiceController {
       );
     } catch (err) {
       console.error('[Frost] Mic error:', err.name, err.message);
-      // Record WHY, not just that we stopped.
-      //
-      // `micPermission` exists because the header's Mic meter was reporting
-      // `idle` while permission was denied and two getUserMedia calls had just
-      // been rejected. `idle` was derived from `isRecording === false` -- an
-      // answer to "are we recording right now" presented as an answer to "can
-      // we record at all". A claim wider than its measurement, in the surface
-      // built specifically to report this one thing.
-      //
-      // Only NotAllowedError/SecurityError mean denied. A device that is busy,
-      // absent or broken is a different failure and must not be labelled a
-      // permission problem -- that would send the user to a settings page that
-      // is already correct.
-      // Classification lives in micPermissionFromError so that this path -- which
-      // reached the device and failed -- and noteMicFailure -- which may never
-      // have touched it -- cannot drift into disagreeing about the same error.
-      this._setState('micPermission', micPermissionFromError(err));      this.onError('Mic access denied — check browser permissions.');
+      // Recorder/setup failures after acquisition say nothing about permission.
+      if (acquiringMicrophone) {
+        this._setState('micPermission', micPermissionFromError(err));
+        this.onError(this.micPermission === 'denied'
+          ? 'Mic access denied — check browser permissions.'
+          : 'Microphone unavailable — check the recording device.');
+      } else {
+        this.onError('Voice recording could not start. Try again.');
+      }
       this._cleanupRecording();
       this.resumeListening();
     }
