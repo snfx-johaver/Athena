@@ -1889,6 +1889,9 @@ snfx-online/
                              marker retains ordinary direct Chat behavior
                              UniFi index categories absent from returned metadata get one
                              bounded search retry, without an unfiltered catalogue dump
+    mcp-request-lifecycle.js  Actual Chat MCP source carries the existing request deadline and
+                             abandonment into MCP RPC; cancelled batches and rounds cannot replay.
+                             Normal completion and Network/Protect namespace isolation controls
     mcp-web-grounding-isolation.js
                              Web-search context is tagged at the message boundary and
                              denied private MCP catalogue discovery, HEARTH dispatch and

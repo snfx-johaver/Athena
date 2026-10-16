@@ -338,6 +338,9 @@ async function main() {
         bindClientAbandonment: () => () => {},
         filterMcpCatalogue,
         AbortController,
+        AbortSignal,
+        chatRequestSignal: new AbortController().signal,
+        stopIfChatRequestEnded: () => false,
       };
       const outcome = await vm.runInNewContext('(async () => {' + server.slice(start, end)
         + '\nreturn {directToolRequirement, requiredTelemetryPreflight}; })()', context);

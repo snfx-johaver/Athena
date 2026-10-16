@@ -7218,12 +7218,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     try {
       rawCatalogue = await listMcpToolsCached(servers, {
         timeoutMs,
-        signal: abort.signal,
+        signal: AbortSignal.any([chatRequestSignal, abort.signal]),
       });
     } finally {
       unbindClientAbandonment();
     }
     if (abort.signal.aborted || res.destroyed) return undefined;
+    if (stopIfChatRequestEnded()) return undefined;
     const catalogue = filterMcpCatalogue(rawCatalogue, connectorRequirementProfiles(directToolRequirement));
     if (!catalogue.ok
         || !catalogueSatisfiesRequirement(catalogue, directToolRequirement)) {
@@ -7463,11 +7464,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Optional augmentation can continue without a catalogue and say so.
       // Live telemetry cannot: a model-only answer about current connector
       // state is not degraded telemetry, it is an unsupported assertion.
+      const mcpSignal = AbortSignal.any([chatRequestSignal, abort.signal]);
       const rawCatalogue = requiredTelemetryPreflight
         ? requiredTelemetryPreflight.rawCatalogue
         : await listMcpToolsCached(servers, {
           timeoutMs,
-          signal: abort.signal,
+          signal: mcpSignal,
         });
       const requestedProfiles = directToolRequirement.mode === 'required'
         ? connectorRequirementProfiles(directToolRequirement)
@@ -7511,8 +7513,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         res.write(text);
       };
 
-      if (abort.signal.aborted || res.destroyed) {
+      if (mcpSignal.aborted || res.destroyed) {
         unbindClientAbandonment();
+        if (stopIfChatRequestEnded() && !res.destroyed && !res.writableEnded) res.end();
         return;
       }
       if (toolRequirement.mode === 'required'
@@ -7528,7 +7531,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let prefaced = false;
       const requestUpstream = async ({ messages: turnMessages, tools: turnTools }) => {
         const upstream = await mcpUpstreamRequest(provider, {
-          messages: turnMessages, tools: turnTools, model, int, signal: abort.signal,
+          messages: turnMessages, tools: turnTools, model, int, signal: mcpSignal,
         });
         if (upstream.ok && !prefaced) {
           prefaced = true;
@@ -7554,6 +7557,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           requestUpstream,
           write,
           callTool: callMcpTool,
+          signal: mcpSignal,
           onToolCalls(calls) {
             const nodes = [...new Set(calls.map(call => {
               const namespace = String(call && call.name || '').split('__')[0].toLowerCase();
@@ -7579,6 +7583,14 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
 
       if (abort.signal.aborted || res.destroyed) return;
+      if (stopIfChatRequestEnded()) {
+        if (!res.writableEnded) {
+          write(`data: ${JSON.stringify({ error: 'AI service timed out', provider, reason: 'timeout' })}\n\n`);
+          write('data: [DONE]\n\n');
+          res.end();
+        }
+        return;
+      }
       if (result.ok) return res.end();
       console.error('[MCP] chat tool loop failed:', JSON.stringify({
         provider,
@@ -7614,7 +7626,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
             tools: null,
             model,
             int,
-            signal: abort.signal,
+            signal: mcpSignal,
           });
           if (fallback.ok) {
             res.setHeader('X-SNFX-AI-Label', fallback.label);
