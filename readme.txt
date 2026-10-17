@@ -1901,6 +1901,8 @@ snfx-online/
                              bounded search retry, without an unfiltered catalogue dump
     mcp-request-lifecycle.js  Actual Chat MCP source carries the existing request deadline and
                              abandonment into MCP RPC; cancelled batches and rounds cannot replay.
+                             Local fetch headers/body and downstream close/finish are correlated
+                             with bounded metadata; privacy, failure, and abort controls.
                              Normal completion and Network/Protect namespace isolation controls
     mcp-web-grounding-isolation.js
                              Web-search context is tagged at the message boundary, kept

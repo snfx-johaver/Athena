@@ -6591,18 +6591,76 @@ app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
  * mode -- can be driven by a fake transport in tests without a network. This
  * function is the only place the two meet.
  */
-function mcpUpstreamChunks(resp) {
+function logMcpLocalLifecycle(requestId, requestIndex, attempt, event, details = {}) {
+  const safeRequestId = typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(requestId)
+    ? requestId : null;
+  const safeIndex = Number.isSafeInteger(requestIndex) && requestIndex > 0 ? requestIndex : null;
+  const safeAttempt = Number.isSafeInteger(attempt) && attempt > 0 ? attempt : null;
+  console.log('[MCP] local transport: ' + JSON.stringify({
+    requestId: safeRequestId,
+    requestIndex: safeIndex,
+    attempt: safeAttempt,
+    event,
+    at: new Date().toISOString(),
+    ...(Number.isFinite(details.elapsedMs) ? { elapsedMs: Math.max(0, Math.round(details.elapsedMs)) } : {}),
+    ...(Number.isInteger(details.status) && details.status >= 100 && details.status <= 599
+      ? { status: details.status } : {}),
+    ...(typeof details.outcome === 'string' ? { outcome: details.outcome } : {}),
+  }));
+}
+
+function bindMcpDownstreamLifecycle(res, requestId) {
+  let settled = false;
+  const settle = (outcome) => {
+    if (settled) return;
+    settled = true;
+    res.removeListener('finish', onFinish);
+    res.removeListener('close', onClose);
+    console.log('[MCP] downstream transport: ' + JSON.stringify({
+      requestId: typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(requestId)
+        ? requestId : null,
+      outcome,
+      status: Number.isInteger(res.statusCode) && res.statusCode >= 100 && res.statusCode <= 599
+        ? res.statusCode : null,
+      headersSent: res.headersSent === true,
+      at: new Date().toISOString(),
+    }));
+  };
+  const onFinish = () => settle('finished');
+  const onClose = () => settle(res.writableFinished ? 'closed_after_finish' : 'closed_before_finish');
+  res.once('finish', onFinish);
+  res.once('close', onClose);
+  if (res.destroyed) onClose();
+}
+
+function mcpUpstreamChunks(resp, lifecycle) {
   return (async function* stream() {
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
+    let reader;
+    let terminal = false;
     try {
+      if (!resp.body || typeof resp.body.getReader !== 'function') {
+        throw new TypeError('Upstream response body is unavailable');
+      }
+      reader = resp.body.getReader();
+      const decoder = new TextDecoder();
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          terminal = true;
+          lifecycle?.('body_complete');
+          break;
+        }
         yield decoder.decode(value, { stream: true });
       }
+    } catch (error) {
+      terminal = true;
+      lifecycle?.('body_error', error && error.name === 'AbortError' ? 'aborted' : 'error');
+      throw error;
     } finally {
-      try { reader.cancel(); } catch (e) { /* already closed */ }
+      if (!terminal) lifecycle?.('body_cancel', 'cancelled');
+      if (reader) {
+        try { reader.cancel(); } catch (e) { /* already closed */ }
+      }
     }
   })();
 }
@@ -6621,7 +6679,10 @@ function mcpUpstreamChunks(resp) {
  * is a strictly worse prompt than not mentioning tools at all.
  */
 async function mcpUpstreamRequest(provider, options) {
-  const { messages, tools, model, int, signal, routingOnly = false, requestId } = options;
+  const {
+    messages, tools, model, int, signal, routingOnly = false, requestId,
+    requestIndex = null,
+  } = options;
   const withTools = (body) => ({
     ...body,
     ...(routingOnly ? { max_tokens: 256 } : {}),
@@ -6681,24 +6742,59 @@ async function mcpUpstreamRequest(provider, options) {
     body: JSON.stringify(chatBody),
     signal,
   };
-  let resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', init);
+  let attemptStarted = Date.now();
+  let attempt = 1;
+  const lifecycle = (event, outcome) => logMcpLocalLifecycle(
+    requestId, requestIndex, attempt, event, {
+      elapsedMs: Date.now() - attemptStarted,
+      ...(Number.isInteger(outcome) ? { status: outcome } : {}),
+      ...(typeof outcome === 'string'
+        ? { outcome: event === 'body_error' && signal && signal.aborted ? 'aborted' : outcome }
+        : {}),
+    },
+  );
+  lifecycle('fetch_start');
+  let resp;
+  try {
+    resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', init);
+  } catch (error) {
+    lifecycle('fetch_error', signal && signal.aborted ? 'aborted' : 'error');
+    throw error;
+  }
+  lifecycle('headers', resp.status);
   // Same single retry the non-MCP local branch performs: an Ollama build older
   // than 0.33 may reject `reasoning_effort` outright, and losing the whole turn
   // over a latency optimisation is the wrong trade.
   const strippedReasoningEffort = resp.status === 400 && localModel !== 'nemotron';
   if (strippedReasoningEffort) {
-    resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
-      ...init,
-      body: JSON.stringify(stripReasoningEffort(chatBody)),
-    });
+    lifecycle('body_not_read', 'http_error');
+    attempt += 1;
+    attemptStarted = Date.now();
+    lifecycle('fetch_start');
+    try {
+      resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
+        ...init,
+        body: JSON.stringify(stripReasoningEffort(chatBody)),
+      });
+    } catch (error) {
+      lifecycle('fetch_error', signal && signal.aborted ? 'aborted' : 'error');
+      throw error;
+    }
+    lifecycle('headers', resp.status);
   }
+  if (!resp.ok) lifecycle('body_not_read', 'http_error');
   console.log('[MCP] local request options: ' + JSON.stringify({
     requestId: requestId || null,
     routingOnly,
     reasoningEffort: strippedReasoningEffort ? null : (chatBody.reasoning_effort ?? null),
     strippedReasoningEffort,
   }));
-  return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: localModel };
+  return {
+    ok: resp.ok,
+    status: resp.status,
+    chunks: resp.ok ? mcpUpstreamChunks(resp, lifecycle) : null,
+    label: localModel,
+  };
 }
 
 async function classifyMcpTurn(provider, model, text, int, catalogue, signal, options = {}) {
@@ -7006,6 +7102,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const chatRequestStartedAt = Date.now();
   const chatRequestAbort = new AbortController();
   const unbindChatRequestAbandonment = bindClientAbandonment(req, res, chatRequestAbort);
+  bindMcpDownstreamLifecycle(res, req.id);
   const chatRequestSignal = AbortSignal.any([
     chatRequestAbort.signal,
     AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS),
@@ -7560,9 +7657,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       }
 
       let prefaced = false;
+      let localRequestIndex = 0;
       const requestUpstream = async ({ messages: turnMessages, tools: turnTools }) => {
+        localRequestIndex += 1;
         const upstream = await mcpUpstreamRequest(provider, {
-          messages: turnMessages, tools: turnTools, model, int, signal: mcpSignal, requestId: req.id,
+          messages: turnMessages, tools: turnTools, model, int, signal: mcpSignal,
+          requestId: req.id, requestIndex: localRequestIndex,
         });
         if (upstream.ok && !prefaced) {
           prefaced = true;
@@ -7662,6 +7762,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
             int,
             signal: mcpSignal,
             requestId: req.id,
+            requestIndex: ++localRequestIndex,
           });
           if (fallback.ok) {
             res.setHeader('X-SNFX-AI-Label', fallback.label);

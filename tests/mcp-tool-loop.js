@@ -240,12 +240,16 @@ function harness(responses, options = {}) {
     'round diagnostics retain bounded protocol metadata, not prompt/reasoning/output or arbitrary key names');
 
     const server = sourceAtRef('server.js');
+    const lifecycleStart = server.indexOf('function logMcpLocalLifecycle(');
     const builderStart = server.indexOf('async function mcpUpstreamRequest(');
     const builderEnd = server.indexOf('\nasync function classifyMcpTurn(', builderStart);
-    if (builderStart < 0 || builderEnd <= builderStart) throw new Error('actual upstream builder anchors missing');
+    const lifecycleEnd = server.indexOf('/**\n * One upstream chat request', lifecycleStart);
+    if (lifecycleStart < 0 || lifecycleEnd <= lifecycleStart
+        || builderStart < 0 || builderEnd <= builderStart) throw new Error('actual upstream builder anchors missing');
     const requests = [], optionLogs = [];
     let status = 200;
-    const buildRequest = vm.runInNewContext(server.slice(builderStart, builderEnd) + '\nmcpUpstreamRequest', {
+    const buildRequest = vm.runInNewContext(
+      server.slice(lifecycleStart, lifecycleEnd) + server.slice(builderStart, builderEnd) + '\nmcpUpstreamRequest', {
       ...require('../lib/aiChatOptions'), process: { env: {} },
       getLocalAIBase: () => 'http://offline.invalid', getLocalAIKey: () => '',
       getReasoningEffort: () => 'high', mcpUpstreamChunks: () => null,
@@ -269,7 +273,9 @@ function harness(responses, options = {}) {
       && requests[1].max_tokens === undefined && requests[1].reasoning_effort === 'high'
       && requests.length === 4 && !('reasoning_effort' in requests[3]),
     'actual local builder keeps configured synthesis options and the existing single 400 fallback unchanged');
-    const optionMetadata = optionLogs.map(value => JSON.parse(value.slice('[MCP] local request options: '.length)));
+    const optionMetadata = optionLogs
+      .filter(value => value.startsWith('[MCP] local request options: '))
+      .map(value => JSON.parse(value.slice('[MCP] local request options: '.length)));
     ok(optionMetadata.length === 3 && optionMetadata[0].routingOnly
       && optionMetadata[1].reasoningEffort === 'high' && optionMetadata[2].strippedReasoningEffort
       && optionMetadata[2].reasoningEffort === null

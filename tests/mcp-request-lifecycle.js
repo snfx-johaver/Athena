@@ -43,6 +43,31 @@ function section(source, start, end) {
   assert.ok(a >= 0 && b > a, 'actual source anchors must exist');
   return source.slice(a, b);
 }
+function lifecycleHarness(source = server, fetchImpl = async () => {
+  throw new Error('unexpected fetch');
+}, overrides = {}) {
+  const logs = [];
+  const helpers = section(source, 'function logMcpLocalLifecycle(', '/**\n * One upstream chat request');
+  const upstream = section(source, 'async function mcpUpstreamRequest(', '\nasync function classifyMcpTurn');
+  const functions = vm.runInNewContext(helpers + '\n' + upstream
+    + '\n({ logMcpLocalLifecycle, bindMcpDownstreamLifecycle, mcpUpstreamRequest })', {
+    ...require('../lib/aiChatOptions'),
+    fetch: fetchImpl,
+    getLocalAIBase: () => 'http://offline.invalid',
+    getLocalAIKey: () => '',
+    getReasoningEffort: () => 'none',
+    mcpUpstreamChunks() { throw new Error('stub should not replace source parser'); },
+    console: { log: line => logs.push(line) },
+    process: { env: {} },
+    TextDecoder,
+    ...overrides,
+  });
+  return { ...functions, logs };
+}
+function lifecycleRecords(logs, prefix = '[MCP] local transport: ') {
+  return logs.filter(line => line.startsWith(prefix))
+    .map(line => JSON.parse(line.slice(prefix.length)));
+}
 let passed = 0, failed = 0;
 async function check(name, fn) {
   try { await fn(); passed++; console.log('  ok ' + name); }
@@ -82,6 +107,7 @@ async function routeCase(trigger) {
     buildDirectToolPayload: client.buildDirectToolPayload,
     toOpenAiMcpTool: client.toOpenAiTool,
     bindClientAbandonment, AbortController, AbortSignal, console: silent,
+    bindMcpDownstreamLifecycle: lifecycleHarness().bindMcpDownstreamLifecycle,
     stopIfChatRequestEnded() {
       if (!deadline.signal.aborted) return false;
       if (!res.headersSent) res.status(504).json({ error: 'AI service timed out', reason: 'timeout' });
@@ -149,6 +175,226 @@ async function routeCase(trigger) {
 }
 
 async function main() {
+  await check('direct Chat response lifecycle is wired at the handler boundary (MUST-FAIL removal)', () => {
+    const chatStart = server.indexOf("app.post('/api/ai/chat'");
+    const nextRoute = server.indexOf("\napp.post('/api/ai/", chatStart + 1);
+    assert.ok(chatStart >= 0 && nextRoute > chatStart, 'actual direct Chat handler anchors must exist');
+    const handler = server.slice(chatStart, nextRoute);
+    const binding = 'bindMcpDownstreamLifecycle(res, req.id);';
+    assert.ok(handler.includes(binding), 'direct Chat must correlate downstream lifecycle with its request id');
+    assert.ok(!server.slice(0, chatStart).includes(binding),
+      'the observer must not be accidentally wired only to an unrelated route');
+    const mutant = handler.replace(binding, '');
+    assert.notStrictEqual(mutant, handler, 'observer-removal mutation anchor is active');
+    assert.throws(() => assert.ok(mutant.includes(binding)), assert.AssertionError,
+      'observer-removal mutant must violate the route wiring assertion');
+  });
+  await check('local MCP fetch and body lifecycle logs bounded request-correlated outcomes only', async () => {
+    const payload = new TextEncoder().encode('synthetic SSE frame');
+    const harness = lifecycleHarness(server, async (_url, init) => {
+      assert.strictEqual(init.signal, requestSignal, 'the existing cancellation signal is forwarded unchanged');
+      return {
+        ok: true, status: 200,
+        body: { getReader: () => ({
+          async read() { return { done: false, value: payload }; },
+          async cancel() {},
+        }) },
+      };
+    }, {
+      getLocalAIKey: () => 'PRIVATE_CREDENTIAL',
+      getLocalAIBase: () => 'http://PRIVATE_URL_TOKEN@offline.invalid/private',
+    });
+    const controller = new AbortController();
+    const requestSignal = controller.signal;
+    const upstream = await harness.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [{ role: 'user', content: 'PRIVATE_PROMPT PRIVATE_ARGUMENT' }],
+      int: {}, signal: requestSignal, requestId: 'request-123', requestIndex: 3,
+    });
+    const iterator = upstream.chunks[Symbol.asyncIterator]();
+    await iterator.next();
+    await iterator.return();
+    const records = lifecycleRecords(harness.logs);
+    assert.deepStrictEqual(records.map(record => record.event),
+      ['fetch_start', 'headers', 'body_cancel']);
+    assert.ok(records.every(record => record.requestId === 'request-123' && record.requestIndex === 3
+      && record.at && Number.isFinite(Date.parse(record.at))));
+    const allowedFields = new Set([
+      'requestId', 'requestIndex', 'attempt', 'event', 'at', 'elapsedMs', 'status', 'outcome',
+    ]);
+    assert.ok(records.every(record => Object.keys(record).every(key => allowedFields.has(key))));
+    assert.strictEqual(records[1].status, 200);
+    assert.strictEqual(records[2].outcome, 'cancelled');
+    assert.ok(!/PRIVATE_(?:PROMPT|ARGUMENT|CREDENTIAL|URL_TOKEN)/.test(harness.logs.join('')));
+
+    let reads = 0;
+    const completed = lifecycleHarness(server, async () => ({
+      ok: true, status: 200, body: { getReader: () => ({
+        async read() {
+          reads += 1;
+          return reads === 1
+            ? { done: false, value: payload }
+            : { done: true, value: undefined };
+        },
+        async cancel() {},
+      }) },
+    }));
+    const completeResponse = await completed.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, requestId: 'request-complete', requestIndex: 4,
+    });
+    for await (const _ of completeResponse.chunks) { /* drain the synthetic body */ }
+    assert.deepStrictEqual(lifecycleRecords(completed.logs).map(record => record.event),
+      ['fetch_start', 'headers', 'body_complete']);
+    passed++;
+    console.log('  ok local fetch/body completion and cancellation carry request correlation without prompt payload');
+  });
+  await check('local MCP logs distinguish fetch rejection, headers, body read error and cancellation without error text', async () => {
+    const fetchFailure = lifecycleHarness(server, async () => { throw new Error('PRIVATE_FETCH_ERROR'); });
+    await assert.rejects(() => fetchFailure.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, requestId: 'fetch-fail', requestIndex: 1,
+    }));
+    const fetchRecords = lifecycleRecords(fetchFailure.logs);
+    assert.deepStrictEqual(fetchRecords.map(record => record.event), ['fetch_start', 'fetch_error']);
+    assert.strictEqual(fetchRecords[1].outcome, 'error');
+    assert.ok(!fetchFailure.logs.join('').includes('PRIVATE_FETCH_ERROR'));
+
+    const controller = new AbortController();
+    let fetchEntered;
+    const fetchStarted = new Promise(resolve => { fetchEntered = resolve; });
+    const abortedFetch = lifecycleHarness(server, async (_url, init) => {
+      assert.strictEqual(init.signal, controller.signal);
+      fetchEntered();
+      return new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => {
+        reject(Object.assign(new Error('PRIVATE_ABORT_DETAIL'), { name: 'AbortError' }));
+      }, { once: true }));
+    });
+    const abortRequest = abortedFetch.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, signal: controller.signal,
+      requestId: 'fetch-abort', requestIndex: 2,
+    });
+    await fetchStarted;
+    controller.abort();
+    await assert.rejects(() => abortRequest);
+    assert.strictEqual(lifecycleRecords(abortedFetch.logs)[1].outcome, 'aborted');
+    assert.ok(!abortedFetch.logs.join('').includes('PRIVATE_ABORT_DETAIL'));
+
+    const bodyFailure = lifecycleHarness(server, async () => ({
+      ok: true, status: 200, body: { getReader: () => ({
+        async read() { throw new Error('PRIVATE_BODY_ERROR'); },
+        async cancel() {},
+      }) },
+    }));
+    const response = await bodyFailure.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, requestId: 'body-fail', requestIndex: 4,
+    });
+    await assert.rejects(async () => { for await (const _ of response.chunks) { /* no payload */ } });
+    const bodyRecords = lifecycleRecords(bodyFailure.logs);
+    assert.deepStrictEqual(bodyRecords.map(record => record.event), ['fetch_start', 'headers', 'body_error']);
+    assert.strictEqual(bodyRecords[2].outcome, 'error');
+    assert.ok(!bodyFailure.logs.join('').includes('PRIVATE_BODY_ERROR'));
+
+    const rejectedHttp = lifecycleHarness(server, async () => ({
+      ok: false, status: 503, body: null,
+    }));
+    const rejectedResponse = await rejectedHttp.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, requestId: 'http-fail', requestIndex: 5,
+    });
+    assert.strictEqual(rejectedResponse.ok, false);
+    assert.deepStrictEqual(lifecycleRecords(rejectedHttp.logs).map(record => record.event),
+      ['fetch_start', 'headers', 'body_not_read']);
+    assert.strictEqual(lifecycleRecords(rejectedHttp.logs)[1].status, 503);
+    assert.strictEqual(lifecycleRecords(rejectedHttp.logs)[2].outcome, 'http_error');
+
+    const retryStatuses = [400, 200];
+    const compatibilityRetry = lifecycleHarness(server, async () => {
+      const status = retryStatuses.shift();
+      return status === 400
+        ? { ok: false, status, body: null }
+        : { ok: true, status, body: { getReader: () => ({
+          async read() { return { done: true }; }, async cancel() {},
+        }) } };
+    });
+    const retryResponse = await compatibilityRetry.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, requestId: 'retry', requestIndex: 7,
+    });
+    assert.strictEqual(retryResponse.ok, true);
+    for await (const _ of retryResponse.chunks) { /* drain the retried response */ }
+    const retryRecords = lifecycleRecords(compatibilityRetry.logs);
+    assert.deepStrictEqual(retryRecords.map(record => [record.attempt, record.event]), [
+      [1, 'fetch_start'], [1, 'headers'], [1, 'body_not_read'],
+      [2, 'fetch_start'], [2, 'headers'], [2, 'body_complete'],
+    ]);
+
+    const missingBody = lifecycleHarness(server, async () => ({ ok: true, status: 200, body: null }));
+    const missingBodyResponse = await missingBody.mcpUpstreamRequest('local', {
+      model: 'qwen3:8b', messages: [], int: {}, requestId: 'missing-body', requestIndex: 6,
+    });
+    await assert.rejects(async () => { for await (const _ of missingBodyResponse.chunks) { /* no payload */ } });
+    assert.deepStrictEqual(lifecycleRecords(missingBody.logs).map(record => record.event),
+      ['fetch_start', 'headers', 'body_error']);
+    assert.strictEqual(lifecycleRecords(missingBody.logs)[2].outcome, 'error');
+    passed++;
+    console.log('  ok HTTP/fetch/body failures and cancellation are typed without arbitrary error messages');
+  });
+  await check('downstream response reports exactly one finish-or-close classification', async () => {
+    const harness = lifecycleHarness();
+    const completed = Object.assign(new EventEmitter(), {
+      statusCode: 200, headersSent: true, writableFinished: true,
+    });
+    harness.bindMcpDownstreamLifecycle(completed, 'response-finished');
+    completed.emit('finish');
+    completed.emit('close');
+    const closed = Object.assign(new EventEmitter(), {
+      statusCode: 200, headersSent: true, writableFinished: false,
+    });
+    harness.bindMcpDownstreamLifecycle(closed, 'response-closed');
+    closed.emit('close');
+    closed.emit('finish');
+    const records = harness.logs.filter(line => line.startsWith('[MCP] downstream transport: '))
+      .map(line => JSON.parse(line.slice('[MCP] downstream transport: '.length)));
+    assert.deepStrictEqual(records.map(record => [record.requestId, record.outcome]), [
+      ['response-finished', 'finished'], ['response-closed', 'closed_before_finish'],
+    ]);
+    assert.ok(records.every(record => record.at && Number.isFinite(Date.parse(record.at))));
+    passed++;
+    console.log('  ok downstream close and finish are correlated, classified and terminally deduplicated');
+  });
+  await check('MUST-FAIL controls detect removed request correlation and sensitive lifecycle details', async () => {
+    const helperEnd = '/**\n * One upstream chat request';
+    const originalHelpers = section(server, 'function logMcpLocalLifecycle(', helperEnd);
+    const mutations = [
+      {
+        name: 'dropped request id',
+        source: originalHelpers.replace('requestId: safeRequestId,', 'requestId: null,'),
+        details: {},
+        assertion(record, output) {
+          assert.strictEqual(record.requestId, 'must-correlate');
+          assert.ok(!output.includes('PRIVATE_DETAIL'));
+        },
+      },
+      {
+        name: 'raw error message',
+        source: originalHelpers.replace('event,\n    at:', 'event,\n    message: details.message,\n    at:'),
+        details: { message: 'PRIVATE_DETAIL' },
+        assertion(record, output) {
+          assert.strictEqual(record.requestId, 'must-correlate');
+          assert.ok(!output.includes('PRIVATE_DETAIL'));
+        },
+      },
+    ];
+    for (const mutation of mutations) {
+      assert.notStrictEqual(mutation.source, originalHelpers, `${mutation.name} mutation anchor is active`);
+      const logs = [];
+      const mutant = vm.runInNewContext(mutation.source + '\nlogMcpLocalLifecycle', {
+        console: { log: line => logs.push(line) }, Date,
+      });
+      mutant('must-correlate', 1, 1, 'fetch_error', mutation.details);
+      const record = lifecycleRecords(logs)[0];
+      assert.throws(() => mutation.assertion(record, logs.join('')), assert.AssertionError,
+        `${mutation.name} mutant must violate the production assertion`);
+    }
+    passed++;
+    console.log('  ok MUST-FAIL mutants prove correlation and privacy assertions reject regressions');
+  });
   await check('actual deployed classifier maps Protect and Network names to their own profiles, not prompt keywords', async () => {
     const source = section(server, 'async function classifyMcpTurn(', '\nasync function classifyHomeAssistantTurn');
     for (const [name, expected] of [[names[0], 'network-read'], [names[1], 'protect-read']]) {

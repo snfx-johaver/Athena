@@ -904,7 +904,9 @@ async function executionControls() {
   const upstreamSource = server.match(/async function mcpUpstreamRequest[\s\S]*?\n\}\n\nasync function classifyMcpTurn/);
   assert.ok(upstreamSource);
   const requests = [];
-  const { buildLocalChatBody, stripReasoningEffort } = require('../lib/aiChatOptions');
+  const {
+    buildLocalChatBody, stripReasoningEffort, localChatEndpoint,
+  } = require('../lib/aiChatOptions');
   const upstream = vm.runInNewContext(
     upstreamSource[0].slice(0, upstreamSource[0].lastIndexOf('\n\nasync function'))
       + '\nmcpUpstreamRequest',
@@ -914,11 +916,15 @@ async function executionControls() {
         return { ok: true, status: 200 };
       },
       mcpUpstreamChunks: () => null,
+      logMcpLocalLifecycle() {},
       buildLocalChatBody,
       stripReasoningEffort,
+      localChatEndpoint,
       getLocalAIBase: () => 'http://offline.invalid',
       getLocalAIKey: () => '',
       getReasoningEffort: () => 'high',
+      console: { log() {} },
+      process: { env: {} },
     },
   );
   await upstream('local', { messages: [], tools: [], int: {}, routingOnly: true });
