@@ -2399,6 +2399,7 @@ export class VoiceController {
   }
 
   _cleanupRecording() {
+    this._httpBargeInMonitor = false;
     this._setState('isRecording', false);
     this._stopSttStream();
     if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }

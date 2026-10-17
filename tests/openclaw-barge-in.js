@@ -136,11 +136,12 @@ try {
       { stage: 'recorder', name: 'NotSupportedError', permission: 'granted', message: /Voice recording could not start/ },
       { stage: 'recorder', name: 'NotAllowedError', permission: 'granted', message: /Voice recording could not start/ },
       { stage: 'recorder', name: 'SecurityError', permission: 'granted', message: /Voice recording could not start/ },
+      { stage: 'start', name: 'NotSupportedError', permission: 'granted', message: /Voice recording could not start/ },
       { stage: 'acquire', name: 'NotAllowedError', permission: 'denied', message: /Mic access denied/ },
       { stage: 'acquire', name: 'SecurityError', permission: 'denied', message: /Mic access denied/ },
       { stage: 'acquire', name: 'NotReadableError', permission: 'unavailable', message: /Microphone unavailable/ },
       { stage: 'acquire', name: 'TypeError', permission: 'unavailable', message: /Microphone unavailable/ },
-    ]) {
+    ].flatMap(failure => [false, true].map(bargeIn => ({ ...failure, bargeIn })))) {
       const errors = [];
       const released = [];
       let resumed = 0;
@@ -150,6 +151,7 @@ try {
       });
       recording.muted = false;
       recording.micPermission = 'unknown';
+      recording._pendingModelTurn = { interrupted: false };
       recording.resumeListening = () => { resumed += 1; };
       const injected = () => { throw Object.assign(new Error('synthetic ' + failure.stage), { name: failure.name }); };
       window.FrostAudioHub.sharedAudioHub = {
@@ -170,13 +172,23 @@ try {
         release(id) { released.push(id); },
       };
       globalThis.MediaRecorder = class {
-        constructor() { injected(); }
+        constructor() {
+          this.state = 'inactive';
+          if (failure.stage === 'recorder') injected();
+        }
+        start() {
+          if (failure.stage === 'start') injected();
+        }
       };
-      await recording.startRecording();
+      await recording.startRecording({ bargeIn: failure.bargeIn });
       assert.strictEqual(recording.micPermission, failure.permission, failure.stage + ':' + failure.name);
       assert.strictEqual(errors.length, 1, 'Every failure stays visible');
       assert.match(errors[0], failure.message);
       assert.strictEqual(recording.isRecording, false, 'Failure clears recorder state');
+      assert.strictEqual(Boolean(recording._httpBargeInMonitor), false,
+        'Failed recorder start must not leave a phantom barge-in monitor');
+      assert.strictEqual(recording._pendingModelTurn.interrupted, false,
+        'Optional recorder failure must not cancel the typed model turn');
       assert.strictEqual(recording.muted, false, 'Failure does not change opted-in mute preference');
       assert.strictEqual(resumed, 1, 'Existing trigger-resume policy is preserved');
       assert.deepStrictEqual(released, failure.stage === 'acquire' ? [] : ['recorder'],
