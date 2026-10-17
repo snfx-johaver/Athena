@@ -6,7 +6,10 @@ import { dirname } from "node:path";
 
 const require = createRequire(import.meta.url);
 const contractCatalog = require("./agent-execution-contracts.json");
-const { actionInput, validateSource } = require("../../../lib/envoyDraftContract");
+const {
+  actionInput, validateSource, ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+  projectIsolatedEmptyOutputDiagnostics,
+} = require("../../../lib/envoyDraftContract");
 const {
   channelStatusSchema,
   normalizeStatusChannels,
@@ -449,10 +452,17 @@ export function createActionConsumer({
     const terminal = response.body?.action;
     if (action.capability === "linkedin.scheduler.draft" && terminal?.id === action.id
         && ["cancelled", "blocked"].includes(terminal.status)) {
+      const failureDiagnostics = result.status === "blocked"
+        ? projectIsolatedEmptyOutputDiagnostics({
+          code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+          ...result.failure_diagnostics,
+        })
+        : null;
       const final = {
         id: action.id, status: "blocked", operation: "linkedin.draft",
         summary: terminal.receipt?.summary || terminal.error || `SNFX ended this request as ${terminal.status}.`,
         server_status: terminal.status,
+        ...(failureDiagnostics ? { failure_diagnostics: failureDiagnostics } : {}),
       };
       await persistSpool(spoolPath, final);
       spool.set(action.id, final);
@@ -550,8 +560,16 @@ export function createActionConsumer({
             });
             await sourceRead();
           } catch (error) {
+            const diagnostics = error?.code === ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE
+              && error.failureDiagnostics && typeof error.failureDiagnostics === "object"
+              ? projectIsolatedEmptyOutputDiagnostics({
+                code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+                ...error.failureDiagnostics,
+              })
+              : null;
             result = { status: "blocked", operation: "linkedin.draft",
-              summary: error.message, errors: ["envoy_draft_preparation_blocked"] };
+              summary: error.message, errors: ["envoy_draft_preparation_blocked"],
+              ...(diagnostics ? { failure_diagnostics: diagnostics } : {}) };
           } finally {
             clearInterval(monitor);
             activeDrafts.delete(controller);

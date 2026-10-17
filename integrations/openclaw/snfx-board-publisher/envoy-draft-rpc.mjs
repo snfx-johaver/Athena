@@ -3,9 +3,29 @@ import { createRequire } from "node:module";
 import { loadSpool, persistSpool } from "./action-consumer.mjs";
 
 const require = createRequire(import.meta.url);
-const { validateSource, validateDraftReceipt } = require("../../../lib/envoyDraftContract");
+const {
+  validateSource, validateDraftReceipt, ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+  projectIsolatedEmptyOutputDiagnostics,
+} = require("../../../lib/envoyDraftContract");
 export const DRAFT_METHOD = "snfx.envoyDraft.prepare";
 const MAX_RESPONSE_BYTES = 65536;
+
+function isolatedEmptyOutputDiagnostics(error) {
+  let current = error;
+  for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
+    if (current.name === "IsolatedCompletionError"
+        && current.code === "output-rejected"
+        && current.message === "Isolated completion returned empty output."
+        && current.diagnostics && typeof current.diagnostics === "object") {
+      return projectIsolatedEmptyOutputDiagnostics({
+        code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+        ...current.diagnostics,
+      });
+    }
+    current = current.cause;
+  }
+  return null;
+}
 
 async function boundedResponse(response, signal) {
   const reader = response.body?.getReader();
@@ -149,12 +169,20 @@ export function createDraftRpc({
       authority();
       respond(true, record);
     } catch (error) {
+      const diagnostics = isolatedEmptyOutputDiagnostics(error);
       if (record && controller && record.status !== "completed") {
-        record = { ...record, ...blocked(error.message) };
+        record = { ...record, ...blocked(error.message),
+          ...(diagnostics ? { failure_diagnostics: diagnostics } : {}) };
         await persistSpool(spoolPath, record);
         records.set(record.id, record);
       }
-      respond(false, undefined, { code: "UNAVAILABLE", message: error.message });
+      respond(false, undefined, {
+        code: "UNAVAILABLE",
+        message: error.message,
+        ...(diagnostics ? {
+          details: { code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE, ...diagnostics },
+        } : {}),
+      });
     } finally {
       clearInterval(monitor);
       clearInterval(authorityMonitor);
@@ -189,6 +217,20 @@ export function createDraftBridgeAdapter({ endpoint, token, verifyBeforeAck, fet
     });
     if (!response.ok) throw new Error(`Authenticated ENVOY draft bridge rejected execution (HTTP ${response.status})`);
     const body = await boundedResponse(response, bounded);
+    if (body && typeof body === "object" && !Array.isArray(body)
+        && Object.keys(body).length === 1 && body.error
+        && typeof body.error === "object" && !Array.isArray(body.error)
+        && Object.keys(body.error).length === 3
+        && body.error.code === "envoy_draft_transport_failed"
+        && body.error.message === "Authenticated ENVOY draft execution is unavailable") {
+      const diagnostics = projectIsolatedEmptyOutputDiagnostics(body.error.details);
+      if (diagnostics) {
+        const error = new Error("Isolated completion returned empty output.");
+        error.code = ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE;
+        error.failureDiagnostics = diagnostics;
+        throw error;
+      }
+    }
     if (!body || typeof body !== "object" || Array.isArray(body)
         || Object.keys(body).length !== 1 || !body.result
         || !["completed", "blocked"].includes(body.result.status)

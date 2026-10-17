@@ -11,7 +11,10 @@ const { PGlite } = require('@electric-sql/pglite');
 const { buildAction, BOARD_SLUG } = require('../lib/sentinelLinkedinDraft');
 const { currentActionSource } = require('../lib/frostActionSource');
 const { createFrostActionStore } = require('../lib/frostActionStore');
-const { publicPreviewAction } = require('../lib/envoyDraftContract');
+const {
+  publicPreviewAction, ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+  projectIsolatedEmptyOutputDiagnostics,
+} = require('../lib/envoyDraftContract');
 const frostActions = require('../lib/frostActions');
 const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const root = path.join(__dirname, '..');
@@ -40,6 +43,30 @@ function claimed(prepared, id = '12345678-1234-4234-9234-123456789abc') {
 }
 
 async function main() {
+  const safeDiagnostics = {
+    code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+    stopReason: 'length',
+    textBlockCount: 1,
+    textUtf16Units: 0,
+    thinkingBlockCount: 1,
+    thinkingUtf16Units: 6,
+    usage: { input: 17, output: 1600 },
+  };
+  const projectedDiagnostics = {
+    stopReason: 'length', textBlockCount: 1, textUtf16Units: 0,
+    thinkingBlockCount: 1, thinkingUtf16Units: 6,
+    usage: { input: 17, output: 1600 },
+  };
+  assert.deepEqual(projectIsolatedEmptyOutputDiagnostics(safeDiagnostics), projectedDiagnostics);
+  assert.equal(projectIsolatedEmptyOutputDiagnostics({
+    ...safeDiagnostics, prompt: 'private prompt must be rejected',
+  }), null, 'unknown fields cannot enter a persisted diagnostic');
+  assert.equal(projectIsolatedEmptyOutputDiagnostics({
+    ...safeDiagnostics, thinkingUtf16Units: Number.MAX_SAFE_INTEGER,
+  }), null, 'unbounded diagnostic counts are rejected');
+  assert.equal(projectIsolatedEmptyOutputDiagnostics({
+    ...safeDiagnostics, usage: { input: 'unknown' },
+  }), null, 'unknown token values are not projected as measurements');
   const dalSource = fs.readFileSync(path.join(root, 'migrate', 'dal.js'), 'utf8');
   const upsertSource = dalSource.match(/  async upsertBoard\(board\) \{[\s\S]*?\n  \},/);
   assert.ok(upsertSource, 'extract the actual board persistence method');
@@ -443,6 +470,7 @@ async function main() {
     const spoolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-envoy-draft-'));
     let adapterCalls = 0;
     let ackLost = false;
+    let forceEmptyOutput = false;
     let acknowledgedId;
     let cancelBeforeAck = false;
     const errors = [];
@@ -450,6 +478,19 @@ async function main() {
     bridgeConfig.plugins.entries['snfx-board-publisher'].config = { trustedSNFXDeviceId: 'd'.repeat(64) };
     const contextualRuntime = { ...runtime, config: { current: () => bridgeConfig }, llm: { async complete(message) {
       adapterCalls++;
+      if (forceEmptyOutput) {
+        const nativeError = Object.assign(
+          new Error('Isolated completion returned empty output.'),
+          { name: 'IsolatedCompletionError', code: 'output-rejected', diagnostics: {
+            stopReason: 'length', textBlockCount: 1, textUtf16Units: 0,
+            thinkingBlockCount: 1, thinkingUtf16Units: 6,
+            usage: { input: 17, output: 1600 },
+          } },
+        );
+        throw Object.assign(new Error('Isolated completion returned empty output.', {
+          cause: nativeError,
+        }), { code: 'LLM_COMPLETION_OUTPUT_REJECTED' });
+      }
       const requested = JSON.parse(message.messages[0].content).result_schema;
       return { ...completion, text: JSON.stringify({
         ...JSON.parse(completion.text), action_id: requested.action_id,
@@ -490,7 +531,11 @@ async function main() {
           signal: request.signal, hasCurrentClientAuthority: () => !request.signal.aborted,
           respond: (ok, result, error) => { reply = { ok, result, error }; },
         });
-        if (!reply.ok) return Response.json({ error: reply.error.message }, { status: 503 });
+        if (!reply.ok) return Response.json({ error: {
+          code: 'envoy_draft_transport_failed',
+          message: 'Authenticated ENVOY draft execution is unavailable',
+          ...(reply.error.details ? { details: reply.error.details } : {}),
+        } });
         response = { result: reply.result };
       } else if (operation === 'ack') {
         if (cancelBeforeAck) await store.cancel(parts.at(-2), 'fixture-owner');
@@ -547,6 +592,27 @@ async function main() {
       assert.equal((await store.getForOwner(acknowledgedId, 'fixture-owner')).status, 'blocked');
       assert.equal(errors.length, 1);
       assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 2);
+      const callsBeforeEmptyOutput = adapterCalls;
+      forceEmptyOutput = true;
+      const failedAction = await queued('empty-output-diagnostic');
+      await consumer.start();
+      consumer.stop();
+      forceEmptyOutput = false;
+      assert.equal(adapterCalls, callsBeforeEmptyOutput + 1, 'an empty output gets no inference retry');
+      assert.equal((await store.getForOwner(failedAction.id, 'fixture-owner')).status, 'blocked');
+      assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 2,
+        'diagnostic-only failures never create a scheduler row');
+      const spoolRecords = fs.readFileSync(options.spoolPath, 'utf8').trim().split('\n').map(JSON.parse);
+      const failedRecord = spoolRecords.findLast(record => record.id === failedAction.id);
+      assert.deepEqual(failedRecord.failure_diagnostics, projectedDiagnostics);
+      assert.equal(JSON.stringify(failedRecord).includes('hidden'), false,
+        'durable diagnostics contain no thinking or prompt text');
+      assert.equal((await store.getForOwner(failedAction.id, 'fixture-owner')).receipt.failure_diagnostics,
+        undefined, 'diagnostics stay out of the scheduler receipt');
+      const nativeRecords = fs.readFileSync(path.join(spoolDir, 'rpc-receipts.jsonl'), 'utf8')
+        .trim().split('\n').map(JSON.parse);
+      const nativeFailure = nativeRecords.findLast(record => record.id === failedAction.id);
+      assert.deepEqual(nativeFailure.failure_diagnostics, projectedDiagnostics);
       fs.appendFileSync(options.spoolPath, '{planted corrupt record}\n');
       await assert.rejects(createActionConsumer(options).start(), /JSON/);
       console.log('ENVOY actual consumer/adapter/store: wire schema, lost ACK, restart replay and corrupt-spool fail-closed controls passed.');

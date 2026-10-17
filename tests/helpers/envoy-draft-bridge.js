@@ -10,6 +10,10 @@ const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const { prepareClaimedDraft, createDraftBridgeHandler } = require('../../lib/openclawDraftBridge');
 const { createFrostActionSourceHandler } = require('../../lib/frostActionSource');
+const {
+  ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+  projectIsolatedEmptyOutputDiagnostics,
+} = require('../../lib/envoyDraftContract');
 
 async function testHeartbeatTransport({ owned, result, worker, createDraftBridgeAdapter }) {
   const action = { ...owned, claimed_by: worker };
@@ -419,6 +423,60 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     await authorizedRoute({ frostActionRuntime: 'openclaw', params: { id: params.action_id },
       body: { worker_id: worker } }, res);
     assert.equal(dispatches, 1, 'actual source reconstruction precedes authenticated dispatch');
+    const diagnosticDetails = {
+      code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+      stopReason: 'length',
+      textBlockCount: 1,
+      textUtf16Units: 0,
+      thinkingBlockCount: 1,
+      thinkingUtf16Units: 6,
+      usage: { input: 17, output: 1600 },
+    };
+    const failureLogs = [];
+    const diagnosticRoute = createDraftBridgeHandler({
+      env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: 'true' },
+      store: { getClaimedSource: async () => owned },
+      workerIdFor: value => value,
+      logger: { error: (...args) => failureLogs.push(args) },
+      prepare: async () => {
+        throw Object.assign(new Error('provider diagnostic fixture'), { details: diagnosticDetails });
+      },
+    });
+    await diagnosticRoute({ frostActionRuntime: 'openclaw', params: { id: params.action_id },
+      body: { worker_id: worker } }, res);
+    const projected = projectIsolatedEmptyOutputDiagnostics(diagnosticDetails);
+    assert.deepEqual(res.body.error.details, diagnosticDetails);
+    assert.deepEqual(failureLogs[0][2].failure_diagnostics, projected);
+    const diagnosticAdapter = createDraftBridgeAdapter({
+      endpoint: 'https://snfx.example/api/frost/actions', token: 'fixture',
+      verifyBeforeAck: adapter.verifyBeforeAck,
+      fetchImpl: async () => Response.json({ error: {
+        code: 'envoy_draft_transport_failed',
+        message: 'Authenticated ENVOY draft execution is unavailable',
+        details: diagnosticDetails,
+      } }),
+    });
+    const diagnosticError = await diagnosticAdapter({
+      action: { ...source.action, claimed_by: worker },
+      workerId: worker,
+      signal: new AbortController().signal,
+    }).catch(error => error);
+    assert.equal(diagnosticError.code, ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE);
+    assert.deepEqual(diagnosticError.failureDiagnostics, projected);
+    const malformedAdapter = createDraftBridgeAdapter({
+      endpoint: 'https://snfx.example/api/frost/actions', token: 'fixture',
+      verifyBeforeAck: adapter.verifyBeforeAck,
+      fetchImpl: async () => Response.json({ error: {
+        code: 'envoy_draft_transport_failed',
+        message: 'Authenticated ENVOY draft execution is unavailable',
+        details: { ...diagnosticDetails, hiddenText: 'must not propagate' },
+      } }),
+    });
+    await assert.rejects(malformedAdapter({
+      action: { ...source.action, claimed_by: worker },
+      workerId: worker,
+      signal: new AbortController().signal,
+    }), /no durable outcome/);
     for (const flag of [undefined, 'false', 'TRUE', '1', true, 'invalid']) {
       const unavailable = createDraftBridgeHandler({
         env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: flag },
