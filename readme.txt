@@ -1861,7 +1861,11 @@ snfx-online/
                              reached visibly in-stream rather than silently, a hub that
                              dies mid-turn leaves the answer readable, a tool error is
                              rendered back to the model instead of thrown, and a tool the
-                             model invented is refused by name
+                             model invented is refused by name. Post-tool and budget
+                             synthesis preserve message.content, reject truncated streams
+                             and propagate explicit errors without replaying tools.
+                             Metadata-only round logs distinguish reasoning-only output
+                             from empty, incomplete or failed output; not proof of health
     mcp-provider-gating.js    Tools attach only where BOTH gates agree -- the admin flag
                              for the ACTIVE provider and an explicit mcp:true for this
                              turn -- asserted out of server.js, because a missing

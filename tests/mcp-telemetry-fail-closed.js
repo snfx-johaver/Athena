@@ -388,6 +388,7 @@ async function main() {
           yield requests === 1
             ? 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"help","function":{"name":"whatsapp__get_tool_info","arguments":"{\\"tool_name\\":\\"list_messages\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n'
             : 'data: {"choices":[{"delta":{"content":"Your latest message says hello."},"finish_reason":"stop"}]}\n\n';
+          yield 'data: [DONE]\n\n';
         }()),
       }),
       callTool: async () => ({ ok: true, isError: false, text: 'Documentation only; no messages.' }),
@@ -463,6 +464,7 @@ async function main() {
             ok: true,
             chunks: (async function* chunks() {
               yield `data: ${JSON.stringify({ choices: [{ delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\n`;
+              yield 'data: [DONE]\n\n';
             }()),
           };
         },

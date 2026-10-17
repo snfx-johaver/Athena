@@ -20,7 +20,7 @@ const originals = {
   app: fs.readFileSync(appPath, 'utf8'),
 };
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-mcp-telemetry-mutants-'));
-for (const name of ['capabilityProfiles.js', 'mcpTelemetryContract.js', 'mcpToolLoop.js']) {
+for (const name of ['capabilityProfiles.js', 'mcpTelemetryContract.js', 'mcpToolLoop.js', 'aiStreamRelay.js']) {
   fs.copyFileSync(path.join(root, 'lib', name), path.join(tempDir, name));
 }
 

@@ -6621,7 +6621,7 @@ function mcpUpstreamChunks(resp) {
  * is a strictly worse prompt than not mentioning tools at all.
  */
 async function mcpUpstreamRequest(provider, options) {
-  const { messages, tools, model, int, signal, routingOnly = false } = options;
+  const { messages, tools, model, int, signal, routingOnly = false, requestId } = options;
   const withTools = (body) => ({
     ...body,
     ...(routingOnly ? { max_tokens: 256 } : {}),
@@ -6685,12 +6685,19 @@ async function mcpUpstreamRequest(provider, options) {
   // Same single retry the non-MCP local branch performs: an Ollama build older
   // than 0.33 may reject `reasoning_effort` outright, and losing the whole turn
   // over a latency optimisation is the wrong trade.
-  if (resp.status === 400 && localModel !== 'nemotron') {
+  const strippedReasoningEffort = resp.status === 400 && localModel !== 'nemotron';
+  if (strippedReasoningEffort) {
     resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
       ...init,
       body: JSON.stringify(stripReasoningEffort(chatBody)),
     });
   }
+  console.log('[MCP] local request options: ' + JSON.stringify({
+    requestId: requestId || null,
+    routingOnly,
+    reasoningEffort: strippedReasoningEffort ? null : (chatBody.reasoning_effort ?? null),
+    strippedReasoningEffort,
+  }));
   return { ok: resp.ok, status: resp.status, chunks: resp.ok ? mcpUpstreamChunks(resp) : null, label: localModel };
 }
 
@@ -7555,7 +7562,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       let prefaced = false;
       const requestUpstream = async ({ messages: turnMessages, tools: turnTools }) => {
         const upstream = await mcpUpstreamRequest(provider, {
-          messages: turnMessages, tools: turnTools, model, int, signal: mcpSignal,
+          messages: turnMessages, tools: turnTools, model, int, signal: mcpSignal, requestId: req.id,
         });
         if (upstream.ok && !prefaced) {
           prefaced = true;
@@ -7579,6 +7586,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           deferredSchemas: directPayload ? directPayload.deferred : null,
           routes: catalogue.routes,
           requestUpstream,
+          requestId: req.id,
           write,
           callTool: callMcpTool,
           signal: mcpSignal,
@@ -7634,8 +7642,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // Nothing was streamed, so an honest status is still available. Live
       // telemetry terminates here; only optional augmentation may retry the
       // same selected provider without tools.
+      const terminalModelFailure = result.streamFailed === true
+        || ['empty_response', 'unexpected_tool_call', 'max_iterations'].includes(result.reason);
       if (!started && !res.writableEnded) {
-        if (['empty_response', 'unexpected_tool_call', 'max_iterations'].includes(result.reason)) {
+        if (terminalModelFailure) {
           return res.status(502).json({
             error: result.reason === 'max_iterations'
               ? 'The tool limit was reached without a verified answer'
@@ -7651,6 +7661,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
             model,
             int,
             signal: mcpSignal,
+            requestId: req.id,
           });
           if (fallback.ok) {
             res.setHeader('X-SNFX-AI-Label', fallback.label);
@@ -7665,7 +7676,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         return res.status(502).json({ error: 'AI service temporarily unavailable', provider, reason: result.reason || 'upstream_error' });
       }
       if (!res.writableEnded) {
-        if (['empty_response', 'unexpected_tool_call', 'max_iterations'].includes(result.reason)) {
+        if (terminalModelFailure) {
           write(`data: ${JSON.stringify({
             error: result.reason === 'max_iterations'
               ? 'The tool limit was reached without a verified answer'

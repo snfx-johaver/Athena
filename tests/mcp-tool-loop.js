@@ -39,6 +39,20 @@
 //
 // Run: node tests/mcp-tool-loop.js
 
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const Module = require('module');
+const { execFileSync } = require('child_process');
+const { createChatStreamParser } = require('../public/js/frost/chatStream');
+const root = path.join(__dirname, '..');
+const sourceAtRef = file => process.env.MCP_TOOL_LOOP_REF
+  ? execFileSync('git', ['show', `${process.env.MCP_TOOL_LOOP_REF}:${file}`], { cwd: root, encoding: 'utf8' })
+  : fs.readFileSync(path.join(root, file), 'utf8');
+const loopModule = new Module(path.join(root, 'lib', 'mcpToolLoop.js'), module);
+loopModule.filename = path.join(root, 'lib', 'mcpToolLoop.js');
+loopModule.paths = Module._nodeModulePaths(path.join(root, 'lib'));
+loopModule._compile(sourceAtRef('lib/mcpToolLoop.js'), loopModule.filename);
 const {
   MCP_MAX_TOOL_ITERATIONS,
   MCP_TOOL_INSTRUCTIONS,
@@ -47,7 +61,7 @@ const {
   resolveMcpUserName,
   runOpenAiToolLoop,
   withMcpToolInstructions,
-} = require('../lib/mcpToolLoop');
+} = loopModule.exports;
 
 let pass = 0, fail = 0;
 function ok(cond, name, detail) {
@@ -118,6 +132,37 @@ function upstreamOk(body) {
   return { ok: true, status: 200, label: 'test', chunks: (async function* () { yield body; })() };
 }
 
+function completionEvent(delta, finishReason = null, message) {
+  return 'data: ' + JSON.stringify({
+    choices: [{ index: 0, delta, finish_reason: finishReason, ...(message ? { message } : {}) }],
+  }) + '\n\n';
+}
+
+async function projectFailure(result, started) {
+  const server = sourceAtRef('server.js');
+  const start = server.indexOf('      if (result.ok) return res.end();');
+  const end = server.indexOf('\n    }\n  }\n\n  try {', start);
+  if (start < 0 || end <= start) throw new Error('actual MCP failure projection anchors missing');
+  const frames = [];
+  let retries = 0;
+  const res = {
+    writableEnded: false, setHeader() {},
+    end() { this.writableEnded = true; },
+    status(value) { this.statusCode = value; return this; },
+    json(value) { this.jsonBody = value; this.end(); },
+  };
+  await vm.runInNewContext('(async () => {' + server.slice(start, end) + '})()', {
+    result, started, res, toolRequirement: { mode: 'optional' }, provider: 'local',
+    console: silent, write: frame => frames.push(frame), modelMessages: [], model: 'offline',
+    int: {}, mcpSignal: new AbortController().signal, mcpContentChunk: text => text,
+    mcpUpstreamRequest: async () => {
+      retries++;
+      return { ok: true, chunks: (async function* () { yield textStream('UNEXPECTED_RETRY'); })() };
+    },
+  });
+  return { res, frames, retries };
+}
+
 // A recorder for everything the loop writes to the client, plus the messages it
 // sent upstream on each pass.
 function harness(responses, options = {}) {
@@ -161,6 +206,157 @@ function harness(responses, options = {}) {
 // "Which version of Home Assistant am I running?" -> homeassistant__get_version
 // -> "2026.9.2" -> finish_reason stop -> a prose answer naming the version.
 (async () => {
+  {
+    const afterTool = body => harness([
+      upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+      upstreamOk(body),
+    ]);
+    const message = afterTool(completionEvent(undefined, 'stop', { content: 'Measured version 2026.9.2.' })
+      + 'data: [DONE]\n\n');
+    ok((await message.run()).ok && message.text() === 'Measured version 2026.9.2.',
+      'CONTRACT: post-tool message.content is preserved rather than mislabeled empty');
+    const both = afterTool(completionEvent({ content: 'Measured version.' })
+      + completionEvent(undefined, 'stop', { content: 'Measured version.' }) + 'data: [DONE]\n\n');
+    ok((await both.run()).ok && both.text() === 'Measured version.',
+      'final message.content cannot duplicate already streamed deltas');
+
+    const logs = [];
+    const reasoning = afterTool(completionEvent({
+      reasoning: 'PRIVATE_REASONING', reasoning_content: 'PRIVATE_REASONING',
+      PRIVATE_KEY: 'PRIVATE_VALUE',
+    }, 'stop') + 'data: [DONE]\n\n');
+    const reasoned = await reasoning.run({
+      requestId: 'synthetic-request',
+      logger: { log: value => logs.push(value), warn() {}, error() {} },
+    });
+    ok(!reasoned.ok && reasoned.reason === 'empty_response' && reasoning.upstreamCalls() === 2
+      && reasoning.text() === '',
+    'CONTRACT: reasoning-only synthesis stays empty without exposing reasoning or retrying tools');
+    const metadata = logs.filter(value => value.startsWith('[MCP] stream round: '))
+      .map(value => JSON.parse(value.slice('[MCP] stream round: '.length))).at(-1);
+    ok(metadata?.hasReasoning && !metadata.hasContent && metadata.sawDone
+      && metadata.finishReason === 'stop' && metadata.requestId === 'synthetic-request'
+      && metadata.deltaKeys.includes('other') && !logs.join('').includes('PRIVATE_'),
+    'round diagnostics retain bounded protocol metadata, not prompt/reasoning/output or arbitrary key names');
+
+    const server = sourceAtRef('server.js');
+    const builderStart = server.indexOf('async function mcpUpstreamRequest(');
+    const builderEnd = server.indexOf('\nasync function classifyMcpTurn(', builderStart);
+    if (builderStart < 0 || builderEnd <= builderStart) throw new Error('actual upstream builder anchors missing');
+    const requests = [], optionLogs = [];
+    let status = 200;
+    const buildRequest = vm.runInNewContext(server.slice(builderStart, builderEnd) + '\nmcpUpstreamRequest', {
+      ...require('../lib/aiChatOptions'), process: { env: {} },
+      getLocalAIBase: () => 'http://offline.invalid', getLocalAIKey: () => '',
+      getReasoningEffort: () => 'high', mcpUpstreamChunks: () => null,
+      console: { log: value => optionLogs.push(value) },
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(init.body));
+        const response = { ok: status === 200, status };
+        status = 200;
+        return response;
+      },
+    });
+    for (const routingOnly of [true, false]) {
+      await buildRequest('local', {
+        model: 'qwen3:8b', routingOnly, int: {}, messages: [{ role: 'user', content: 'PRIVATE_PROMPT' }],
+        requestId: 'synthetic-request',
+      });
+    }
+    status = 400;
+    await buildRequest('local', { model: 'qwen3:8b', int: {}, messages: [], requestId: 'synthetic-request' });
+    ok(requests[0].max_tokens === 256 && requests[0].reasoning_effort === 'none'
+      && requests[1].max_tokens === undefined && requests[1].reasoning_effort === 'high'
+      && requests.length === 4 && !('reasoning_effort' in requests[3]),
+    'actual local builder keeps configured synthesis options and the existing single 400 fallback unchanged');
+    const optionMetadata = optionLogs.map(value => JSON.parse(value.slice('[MCP] local request options: '.length)));
+    ok(optionMetadata.length === 3 && optionMetadata[0].routingOnly
+      && optionMetadata[1].reasoningEffort === 'high' && optionMetadata[2].strippedReasoningEffort
+      && optionMetadata[2].reasoningEffort === null
+      && optionMetadata.every(value => value.requestId === 'synthetic-request')
+      && !optionLogs.join('').includes('PRIVATE_'),
+    'actual local builder logs only effective option metadata and whether 400 stripped reasoning effort');
+
+    const failures = [
+      ['upstream-error', 'data: {"error":{"message":"PRIVATE_UPSTREAM_ERROR"}}\n\ndata: [DONE]\n\n', 'upstream_error'],
+      ['visible-length', completionEvent({ content: 'Incomplete answer' }, 'length') + 'data: [DONE]\n\n', 'incomplete_stream'],
+      ['reasoning-length', completionEvent({ reasoning: 'PRIVATE_REASONING' }, 'length') + 'data: [DONE]\n\n', 'incomplete_stream'],
+      ['missing-stop', completionEvent({ content: 'Incomplete answer' }) + 'data: [DONE]\n\n', 'incomplete_stream'],
+      ['missing-DONE', completionEvent({ content: 'Incomplete answer' }, 'stop'), 'incomplete_stream'],
+      ['malformed', 'data: {broken}\n\n', 'malformed_stream'],
+      ['error-after-partial', completionEvent({ content: 'Partial answer' })
+        + 'data: {"error":{"message":"PRIVATE_UPSTREAM_ERROR"}}\n\n', 'upstream_error'],
+    ];
+    for (const [name, stream, reason] of failures) {
+      const failed = afterTool(stream);
+      const roundLogs = [];
+      const result = await failed.run({ logger: { log: value => roundLogs.push(value), warn() {}, error() {} } });
+      const observed = roundLogs.filter(value => value.startsWith('[MCP] stream round: '))
+        .map(value => JSON.parse(value.slice('[MCP] stream round: '.length))).at(-1);
+      ok(!result.ok && result.reason === reason && result.streamFailed === true
+        && failed.upstreamCalls() === 2 && !failed.written.some(frame => frame.includes('"finish_reason":"stop"'))
+        && !failed.written.join('').includes('PRIVATE_'),
+      `CONTRACT: ${name} cannot become empty/success or replay tools`, JSON.stringify(result));
+      ok(observed?.sawDone === stream.includes('[DONE]')
+        && observed.errorPresent === stream.includes('"error"')
+        && observed.hasDeltaContent === stream.includes('"content"')
+        && !roundLogs.join('').includes('PRIVATE_'),
+      `round diagnostics accurately retain ${name} DONE/error presence even after failure`);
+      for (const started of [false, true]) {
+        const projected = await projectFailure(result, started);
+        let streamError;
+        if (started) {
+          const parser = createChatStreamParser({ onDelta() {} });
+          try { parser.push(new TextEncoder().encode(projected.frames.join(''))); }
+          catch (error) { streamError = error; }
+        }
+        ok(projected.retries === 0 && projected.res.writableEnded
+          && (started
+            ? streamError?.reason === reason
+            : projected.res.statusCode === 502 && projected.res.jsonBody.reason === reason),
+        `CONTRACT: ${name} ${started ? 'streamed' : 'unstarted'} projection stays a terminal error without fallback`);
+      }
+    }
+
+    const budgetMessage = harness([
+      upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+      upstreamOk(completionEvent(undefined, 'stop', { content: 'Measured budget summary.' }) + 'data: [DONE]\n\n'),
+    ]);
+    ok((await budgetMessage.run({ maxIterations: 1 })).ok && budgetMessage.text().includes('Measured budget summary.'),
+      'budget synthesis accepts the same valid message.content contract');
+    for (const [name, stream, reason] of failures) {
+      const budget = afterTool(stream);
+      const result = await budget.run({ maxIterations: 1 });
+      ok(!result.ok && result.reason === reason && budget.upstreamCalls() === 2 && budget.text() === '',
+        `budget synthesis rejects ${name} before publishing its buffered answer`, JSON.stringify(result));
+    }
+    const noFinishTool = harness([
+      upstreamOk(completionEvent({ tool_calls: [{
+        id: 'call_1', index: 0, function: { name: 'homeassistant__get_version', arguments: '{}' },
+      }] })),
+      upstreamOk(textStream('Measured version.')),
+    ]);
+    ok((await noFinishTool.run()).ok && noFinishTool.upstreamCalls() === 2,
+      'legacy tool-call deltas without a finish reason still execute normally');
+    let executed = 0;
+    const fragmented = completionEvent({ reasoning: 'PRIVATE_REASONING', tool_calls: [{
+      id: 'call_1', index: 0, function: { name: 'homeassistant__get_version', arguments: '{' },
+    }] }) + completionEvent({ tool_calls: [{ index: 0, function: { arguments: '}' } }] }, 'tool_calls')
+      + 'data: [DONE]\n\n';
+    const chunked = harness([{
+      ok: true, status: 200, chunks: (async function* () { for (const byte of fragmented) yield byte; })(),
+    }, upstreamOk(textStream('Measured version.'))], {
+      callTool: async (_server, name, args) => {
+        if (name !== 'homeassistant__get_version' || JSON.stringify(args) !== '{}') {
+          throw new Error('fragmented tool call changed');
+        }
+        executed++;
+        return { ok: true, text: '2026.9.2' };
+      },
+    });
+    ok((await chunked.run()).ok && executed === 1 && chunked.text() === 'Measured version.',
+      'actual loop preserves fragmented tool calls across single-character chunks and never renders reasoning');
+  }
   {
     const repair = harness([
       () => upstreamOk(textStream('')),
