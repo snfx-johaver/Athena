@@ -138,7 +138,12 @@ function makeEl() {
 // opts.throwOnce     : only throw the first time (doChatInner)
 function run(opts) {
   const o = opts || {};
-  const state = { dispatches: 0, surfaced: null, chatHistory: [], errorBubbles: [] };
+  const state = {
+    dispatches: 0,
+    surfaced: null,
+    chatHistory: [{ role: 'user', content: 'q' }],
+    errorBubbles: [],
+  };
   const searchDiv = makeEl();
 
   const results = [{ title: 't', url: 'https://e.test', content: 'c' }];
@@ -219,6 +224,9 @@ function run(opts) {
       chatInFlight: vm.runInContext('chatInFlight', sandbox),
       sendDisabled: vm.runInContext('sendBtn.disabled', sandbox),
       historyLen: state.chatHistory.length,
+      searchRole: state.chatHistory.find(message => message.searchContext)?.role || null,
+      searchIndex: state.chatHistory.findIndex(message => message.searchContext),
+      latestUserIndex: state.chatHistory.map(message => message.role).lastIndexOf('user'),
     }));
 }
 
@@ -232,8 +240,13 @@ const SEARCH_FAILED = 'Search failed';
     const r = await run({ searchOutcome: 'ok' });
     eq(r.dispatches, 1, 'happy path dispatches the chat turn exactly once',
       'the whole point of the search path is that it ends in one chat turn');
-    ok(r.historyLen === 1, 'the search context was pushed into chatHistory',
+    ok(r.historyLen === 2, 'the search context was added alongside the user turn',
       'the results were fetched and rendered but never reached the model');
+    eq(r.searchRole, 'user', 'search snippets use an unprivileged message role',
+      'third-party text must not be placed in a system message');
+    ok(r.searchIndex >= 0 && r.searchIndex < r.latestUserIndex,
+      'the actual question remains the latest user message',
+      'search excerpts must precede, not replace or follow, the user question');
   }
 
   {

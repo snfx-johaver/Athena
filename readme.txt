@@ -1897,13 +1897,13 @@ snfx-online/
                              abandonment into MCP RPC; cancelled batches and rounds cannot replay.
                              Normal completion and Network/Protect namespace isolation controls
     mcp-web-grounding-isolation.js
-                             Web-search context is tagged at the message boundary and
-                             denied private MCP catalogue discovery, HEARTH dispatch and
-                             tool-loop execution before untrusted snippets reach a model
+                             Web-search context is tagged at the message boundary, kept
+                             below system-policy priority and denied private MCP catalogue
+                             discovery, HEARTH dispatch and tool-loop execution
     mcp-web-grounding-isolation.mutations.js
-                             Must-fail control: disables the server-owned web-search deny
-                             branch in a temporary module and proves the regression suite
-                             kills that mutant
+                             Must-fail controls: disable the server-owned web-search deny
+                             branch and promote snippets to system role in temporary copies;
+                             both regressions are detected
     shortlink-slug-safety.js  The short-link slug and destination-URL validators: the
                              reserved list is DERIVED from public/ plus the real root
                              route table (asserted non-vacuous before any membership

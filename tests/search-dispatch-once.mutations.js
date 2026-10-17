@@ -128,6 +128,20 @@ const MUTANTS = [
     from: '          searchDiv.textContent = searchFailureSurface(err);\n',
     to: '',
   },
+  {
+    name: 'promote third-party search snippets to system role',
+    why: 'untrusted search content must not outrank system source policy',
+    from: "var msg = { role: 'user', content: fullContent, searchContext: true };",
+    to: "var msg = { role: 'system', content: fullContent, searchContext: true };",
+  },
+  {
+    name: 'place search snippets after the current user question',
+    why: 'the actual user request must remain the latest user message',
+    from: 'chatHistory.splice(latestUserIndex < 0 ? chatHistory.length : latestUserIndex,\n'
+        + '                0, contextMessage);',
+    to: 'chatHistory.splice(latestUserIndex < 0 ? chatHistory.length : latestUserIndex + 1,\n'
+        + '                0, contextMessage);',
+  },
 ];
 
 // ---------------------------------------------------------------------------
