@@ -1490,7 +1490,7 @@ snfx-online/
                               Copilot harness routing, installer and contract checks
     openclaw-local-voice.js   Local XTTS adapter output and failure contract
     openclaw-barge-in.js      Sustained-speech interruption, microphone frame forwarding,
-                             and acquisition-versus-recorder error attribution
+                             acquisition-versus-recorder error attribution and failed-start cleanup
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
     openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
     openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback
@@ -1883,7 +1883,8 @@ snfx-online/
                              Positive public research takes precedence over private routing;
                              current-user restrictions independently deny private MCP, HEARTH,
                              boards and RAG. Public-only without research grants no Search.
-                             Includes quoted/supplied/negated controls and typed/spoken dispatch.
+                             Includes quoted/supplied/negated controls, typed/spoken dispatch
+                             and a fresh request path for each public search turn.
     routed-capability-evidence.js
                              Routed private reads restrict streamed answers until concrete
                              authorized read evidence arrives. Disclosure and documentation

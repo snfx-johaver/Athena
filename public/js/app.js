@@ -11050,6 +11050,7 @@
         } else if (publicSources.publicOnly) {
           userHistoryEntry.channel = 'direct';
           if ((isSearchEnabled || publicSources.research) && !publicSources.researchDenied) {
+            publishRequestPath('search', text, 'text', { mcp: false });
             doSearchThenChat(text);
           } else {
             publishRequestPath('direct-chat', text, 'text', { mcp: false });

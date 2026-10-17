@@ -154,12 +154,19 @@ async function main() {
       ['Do not access private sources. Do not search the web. Explain dependency injection.', true, 'chat'],
     ]) {
       let route;
+      const publications = [];
       vm.runInNewContext(body, {
         text, isSearchEnabled: toggle, window: browser, userHistoryEntry: {},
         publicSources: policy.sourceRequestPolicy(text),
-        doSearchThenChat: () => { route = 'search'; }, doChat: () => { route = 'chat'; }, publishRequestPath() {},
+        doSearchThenChat: () => { route = 'search'; }, doChat: () => { route = 'chat'; },
+        publishRequestPath: (...args) => { publications.push(args); },
       });
       assert.strictEqual(route, expected, text);
+      assert.strictEqual(publications.length, 1, 'each public turn owns a fresh request path: ' + text);
+      assert.strictEqual(publications[0][0], expected === 'search' ? 'search' : 'direct-chat');
+      assert.strictEqual(publications[0][1], text);
+      assert.strictEqual(publications[0][2], 'text');
+      assert.strictEqual(publications[0][3].mcp, false, 'public search must not advertise private MCP routing');
     }
     assert.match(sources.app, /var widgetResult = !publicSources\.publicOnly &&/);
     assert.match(sources.app, /if \(!publicSources\.publicOnly && !widgetHandled &&/);
@@ -267,6 +274,7 @@ async function main() {
     ['boundary', "message.role === 'user'", "message.role !== 'system'"],
     ['boundary', 'if (sources.publicOnly)', 'if (false)'],
     ['app', 'if (sources.publicOnly) return sources.research;', 'if (sources.publicOnly) return true;'],
+    ['app', "            publishRequestPath('search', text, 'text', { mcp: false });", ''],
     ['server', "&& mcpBoundary.reason !== 'public-source-request'", '&& true'],
     ['server', "&& mcpBoundary.webSearchAllowed !== false", '&& true'],
     ['server', "|| mcpBoundary.reason === 'public-source-request'", '|| false'],
