@@ -78,6 +78,7 @@ function serverContext() {
     CHAT_PROVIDERS: ['local', 'openclaw'], DIRECT_CHAT_TIMEOUT_MS: 90_000,
     ...persona, buildClockContext, currentTimeAnswer,
     bindClientAbandonment: () => () => {},
+    bindMcpDownstreamLifecycle: () => {},
     resolveMcpTrustBoundary: () => ({ trust: 'private', privateMcpAllowed: true }),
     responsePolicyMessage: () => ({ role: 'system', content: 'Response policy' }),
     responsibilitySummary: () => null,
