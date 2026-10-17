@@ -1658,7 +1658,8 @@ snfx-online/
     frost-visual-states.js    Every state is producible, styled and scoped
     frost-classic-script-scope.js  Classic scripts share one scope and must not collide
     frost-markdown-escaping.js  Chat markdown escapes HTML and allow-lists link schemes
-    frost-error-honesty.js    A refusal is never reported as an outage
+    frost-error-honesty.js    A refusal is never reported as an outage; streamed OpenClaw
+                              context overflow stays distinct from network, auth and timeout
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     frost-weather.js          Weather settings, forecast route, and command-centre widget
@@ -1960,7 +1961,8 @@ snfx-online/
                              the option surfaces in the admin Integrations panel, that
                              X-SNFX-AI-Label stays distinct per arm, and that one
                              shared renderer (public/js/chat-failure.js) serves both
-                             surfaces so a 401 stops being spoken as "Chat failed"
+                             surfaces so a 401 stops being spoken as "Chat failed" and
+                             OpenClaw context overflow is not mislabeled as no connection
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-endpointing-window.js  The end-of-utterance wait is an admin setting with a
                              derived range, and is proven HONOURED by executing

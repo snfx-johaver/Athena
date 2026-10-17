@@ -59,6 +59,12 @@
         ? ' returned an empty response.'
         : ' ended the response before it completed.') + ' Try again shortly.';
     }
+    if (reason === 'context_overflow') {
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      return 'Sorry, ' + service + ' could not fit the request and required runtime guidance '
+        + 'within the selected model context window. Try a shorter request; if the problem '
+        + 'persists, ask an administrator to review the runtime guidance.';
+    }
     var timedOut = ['timeout', 'model_timeout', 'tool_timeout', 'synthesis_timeout'].indexOf(reason) !== -1;
     if (timedOut || reason === 'upstream_error' || reason === 'malformed_stream') {
       const service = provider ? providerProse(provider) : 'The selected model service';
