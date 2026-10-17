@@ -6,8 +6,8 @@ import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=10';
 import { createAgentTaskFlow } from './agentTaskFlow.js?v=1';
-import { VoiceController } from './VoiceController.js?v=81';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=13';
+import { VoiceController } from './VoiceController.js?v=82';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=14';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
 // ---- FROST VOICE INTEGRATION ----
