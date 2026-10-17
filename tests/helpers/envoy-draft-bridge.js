@@ -340,6 +340,45 @@ module.exports = async function testDraftBridge({ source, row, config, completio
       assert.equal((await invoke(create(suffix))).payload.status, 'blocked');
       assert.equal(models, count, 'a native provenance rejection cannot retry inference');
     }
+    const nativeDiagnosticError = () => Object.assign(
+      new Error('native message is not used for classification'),
+      {
+        name: 'IsolatedCompletionError',
+        code: 'output-rejected',
+        diagnostics: {
+          stopReason: 'length',
+          textBlockCount: 1,
+          textUtf16Units: 0,
+          thinkingBlockCount: 1,
+          thinkingUtf16Units: 6,
+          usage: { input: 17, output: 1600 },
+        },
+      },
+    );
+    for (const [suffix, error] of [
+      ['wrong-wrapper', Object.assign(new Error('unrelated wrapper'), {
+        name: 'LlmCompleteError', code: 'LLM_COMPLETION_FAILED', cause: nativeDiagnosticError(),
+      })],
+      ['nested-native-error', Object.assign(new Error('outer wrapper'), {
+        name: 'LlmCompleteError', code: 'LLM_COMPLETION_OUTPUT_REJECTED',
+        cause: Object.assign(new Error('intermediate wrapper'), { cause: nativeDiagnosticError() }),
+      })],
+      ['name-code-message-only', Object.assign(new Error('unrelated outer text'), {
+        name: 'LlmCompleteError', code: 'LLM_COMPLETION_OUTPUT_REJECTED',
+        cause: Object.assign(new Error('Isolated completion returned empty output.'), {
+          name: 'IsolatedCompletionError', code: 'output-rejected',
+        }),
+      })],
+    ]) {
+      runtime.llm.complete = async () => { models++; throw error; };
+      const response = await invoke(create(suffix));
+      assert.equal(response.ok, false);
+      assert.equal(response.error.details, undefined,
+        `${suffix} must not be attributed to the native empty-output producer`);
+      const records = fs.readFileSync(path.join(folder, `${suffix}.jsonl`), 'utf8')
+        .trim().split('\n').map(JSON.parse);
+      assert.equal(records.at(-1).failure_diagnostics, undefined);
+    }
     fs.writeFileSync(path.join(folder, 'corrupt.jsonl'), '{invalid\n');
     const beforeCorrupt = models;
     assert.equal((await invoke(create('corrupt'))).ok, false);

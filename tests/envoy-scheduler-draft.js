@@ -489,7 +489,7 @@ async function main() {
         );
         throw Object.assign(new Error('Isolated completion returned empty output.', {
           cause: nativeError,
-        }), { code: 'LLM_COMPLETION_OUTPUT_REJECTED' });
+        }), { name: 'LlmCompleteError', code: 'LLM_COMPLETION_OUTPUT_REJECTED' });
       }
       const requested = JSON.parse(message.messages[0].content).result_schema;
       return { ...completion, text: JSON.stringify({

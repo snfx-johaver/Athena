@@ -11,20 +11,18 @@ export const DRAFT_METHOD = "snfx.envoyDraft.prepare";
 const MAX_RESPONSE_BYTES = 65536;
 
 function isolatedEmptyOutputDiagnostics(error) {
-  let current = error;
-  for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
-    if (current.name === "IsolatedCompletionError"
-        && current.code === "output-rejected"
-        && current.message === "Isolated completion returned empty output."
-        && current.diagnostics && typeof current.diagnostics === "object") {
-      return projectIsolatedEmptyOutputDiagnostics({
-        code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
-        ...current.diagnostics,
-      });
-    }
-    current = current.cause;
+  const cause = error?.cause;
+  if (error?.name !== "LlmCompleteError"
+      || error.code !== "LLM_COMPLETION_OUTPUT_REJECTED"
+      || cause?.name !== "IsolatedCompletionError"
+      || cause.code !== "output-rejected"
+      || !cause.diagnostics || typeof cause.diagnostics !== "object") {
+    return null;
   }
-  return null;
+  return projectIsolatedEmptyOutputDiagnostics({
+    code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+    ...cause.diagnostics,
+  });
 }
 
 async function boundedResponse(response, signal) {
