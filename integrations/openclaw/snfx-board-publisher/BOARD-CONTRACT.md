@@ -183,18 +183,23 @@ exactly six fields and only actual returned public links. Changed admission,
 guidance, source, expiry, cancellation or tool-bearing output fails closed.
 There is no broad retry or fallback to an ordinary agent turn.
 
-The isolated completion explicitly requests the documented `reasoning: "off"`
-control for this bounded six-field JSON task, retaining the same 1,600-token
-hint, Qwen27 model and 90-second native deadline. The host's native Ollama
-embedded-agent wrapper maps that control to `think=false`, but this is not the
-isolated simple-completion execution path. The earlier claim that this mapping
-proved the isolated request's wire control is superseded by the findings below.
+The isolated completion uses the current configured `vllm/nemotron` ENVOY model,
+an exact singleton plugin model policy and a 1,024-token request ceiling. Its
+existing native 32K context configuration is not changed by the plugin. The
+documented `reasoning: "off"` request and 90-second native deadline remain;
+the plugin does not bypass the native isolated runtime or select a model/auth
+override. Admission and saved-draft provenance reject the former Qwen model
+and widened policies. This alignment does not prove a successful live draft.
 No provider internals are called by the plugin. Empty visible output remains
 blocked, and hidden thinking is never promoted to a preview. A measured native
 empty-output rejection does not establish reasoning-token exhaustion without
 actual token/finish metadata.
 
-#### Measured native blocker and corrected execution-path evidence
+#### Historical Qwen blocker and corrected execution-path evidence
+
+The following records the former Ollama/Qwen deployment, not the current
+Nemotron provider's wire behavior. Historical receipts and the separate preview
+cron are unchanged; this saved-draft model migration does not replay them.
 
 Four coordinated live UI actions failed without scheduler persistence:
 `25f3d043-8edf-4d28-8b56-4c20e05589be` (inactive Gateway caller),
@@ -332,10 +337,13 @@ The new `runtime.llm.complete` caller is isolated in the ENVOY adapter and
 accepts neither arbitrary agent IDs nor model/auth overrides. Required
 plugin-wide policy is exactly
 `llm.allowAgentIdOverride=true` and
-`llm.allowedCompletionModels=["ollama/qwen3.6:27b"]` on
+`llm.allowedCompletionModels=["vllm/nemotron"]` on
 `plugins.entries.snfx-board-publisher`. The configured ENVOY primary model must
-match; actual execution must be Ollama/Qwen27/ENVOY and
-`owner={kind:"harness",id:"openclaw"}`. Preserve all other policy/configuration.
+match; actual execution must be vLLM/Nemotron/ENVOY and
+`owner={kind:"harness",id:"openclaw"}`. Replace the old singleton model allowance;
+do not append a second model or change the configured agent, provider, 32K
+context, 1,024-token native limit or any other policy/configuration. Deploy the
+matching saved-draft contract and plugin package before enabling readiness.
 
 Before each live mutation/model invocation obtain a fresh complete sequential
 sessions inventory followed by owner-idle status, with no active runs/work,

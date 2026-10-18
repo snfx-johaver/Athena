@@ -112,16 +112,16 @@ async function main() {
   const source = currentActionSource(action, { runtime: 'openclaw', workerId: action.claimed_by });
   assert.ok(source, 'actual source contract must admit the new direct action');
   const config = {
-    agents: { entries: { envoy: { model: 'ollama/qwen3.6:27b' } } },
+    agents: { entries: { envoy: { model: 'vllm/nemotron' } } },
     plugins: { entries: { 'snfx-board-publisher': { llm: {
-      allowAgentIdOverride: true, allowedCompletionModels: ['ollama/qwen3.6:27b'],
+      allowAgentIdOverride: true, allowedCompletionModels: ['vllm/nemotron'],
     } } } },
   };
   const completion = {
     text: JSON.stringify({ action_id: action.id, board_checksum: action.board_checksum,
       fingerprint: action.action_payload.fingerprint, title: 'Public data',
       final_preview: 'Public data foundations. draft-marker-123', sources: ['https://example.org/report'] }),
-    agentId: 'envoy', provider: 'ollama', model: 'qwen3.6:27b',
+    agentId: 'envoy', provider: 'vllm', model: 'nemotron',
     execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'openclaw' } },
   };
   await require('./helpers/envoy-draft-bridge')({ source, row: action, config, completion, createEnvoyDraftAdapter });
@@ -143,7 +143,7 @@ async function main() {
       assert.equal(input.agentId, 'envoy');
       assert.equal(input.execution.mode, 'isolated-agent-runtime');
       assert.equal(input.execution.timeoutMs, 90000);
-      assert.equal(input.maxTokens, 1600);
+      assert.equal(input.maxTokens, 1024);
       assert.equal(input.reasoning, 'off');
       assert.equal(input.messages.length, 1);
       assert.equal(input.messages[0].role, 'user');
@@ -163,7 +163,7 @@ async function main() {
   const execute = createEnvoyDraftAdapter({ runtime, read });
   const input = { action, source, assertCurrent: async () => { currentCalls++; } };
   const result = await execute(input);
-  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: 'ollama/qwen3.6:27b' }] } };
+  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'vllm/nemotron' } }] } };
   assert.equal((await createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => legacyConfig } }, read,
   })(input)).status, 'completed');
@@ -177,13 +177,30 @@ async function main() {
   assert.ok(reads >= 8 && searches === 2 && models === 2 && currentCalls >= 8);
   for (const patch of [
     { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
-    { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'ollama' } } },
+    { provider: 'ollama', model: 'qwen3.6:27b' },
+    { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'vllm' } } },
     { execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'other' } } },
     { toolCalls: [{ name: 'send' }] }, { tool_calls: [{ name: 'publish' }] },
     { content: [{ type: 'toolCall' }] },
   ]) {
     const bad = { ...runtime, llm: { complete: async () => ({ ...completion, ...patch }) } };
     await assert.rejects(createEnvoyDraftAdapter({ runtime: bad, read })(input), /provenance/);
+  }
+  for (const [model, allowedCompletionModels] of [
+    ['ollama/qwen3.6:27b', ['ollama/qwen3.6:27b']],
+    ['vllm/nemotron', ['ollama/qwen3.6:27b']],
+    ['vllm/nemotron', ['vllm/nemotron', 'ollama/qwen3.6:27b']],
+    ['vllm/other', ['vllm/other']],
+  ]) {
+    const denied = structuredClone(config);
+    denied.agents.entries.envoy.model = model;
+    denied.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = allowedCompletionModels;
+    const before = [reads, searches, models];
+    await assert.rejects(createEnvoyDraftAdapter({
+      runtime: { ...runtime, config: { current: () => denied } }, read,
+    })(input), /admission/);
+    assert.deepEqual([reads, searches, models], before,
+      'old, different and widened model policies fail before guidance, search or completion');
   }
   for (const patch of [
     { sources: ['https://example.org/unreturned'] }, { sources: ['https://127.0.0.1/private'] },
@@ -428,6 +445,13 @@ async function main() {
           final_preview: result.final_preview, title: result.title },
         schedulerDraft: { content: result.final_preview, title: result.title } };
     }
+    const oldModelAck = ackFor(running);
+    oldModelAck.receipt.draft_binding = { ...oldModelAck.receipt.draft_binding,
+      provider: 'ollama', model: 'qwen3.6:27b' };
+    await assert.rejects(store.acknowledge(oldModelAck), /source-bound/);
+    assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 0,
+      'retired model provenance cannot create a new scheduler draft');
+    assert.equal((await store.getForOwner(running.id, 'fixture-owner')).status, 'running');
     const [saved, duplicate] = await Promise.all([
       store.acknowledge(ackFor(running)), store.acknowledge(ackFor(running)),
     ]);

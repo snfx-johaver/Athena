@@ -194,7 +194,7 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     llm: { async complete(request) {
       models++;
       assert.equal(request.reasoning, 'off');
-      assert.equal(request.maxTokens, 1600);
+      assert.equal(request.maxTokens, 1024);
       assert.equal(request.execution.timeoutMs, 90000);
       assert.equal(scope.getStore()?.current, true, 'completion must not inherit a dead service/reload caller');
       modelStarted?.();

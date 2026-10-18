@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const { MODEL, validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
+const { PROVIDER, MODEL, validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
 const { publicUrl } = require("../../../lib/envoyPreviewResult");
 const VOICE_PATH = "/home/node/.openclaw/frostvault/40-Resources/frost-governance/frost-personality-and-voice.md";
 const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
@@ -17,10 +17,10 @@ function admission(config) {
   const agent = named || legacy;
   const model = typeof agent?.model === "string" ? agent.model : agent?.model?.primary;
   const policy = config?.plugins?.entries?.["snfx-board-publisher"]?.llm;
-  if (model !== `ollama/${MODEL}` || policy?.allowAgentIdOverride !== true
+  if (model !== `${PROVIDER}/${MODEL}` || policy?.allowAgentIdOverride !== true
       || !Array.isArray(policy.allowedCompletionModels)
       || policy.allowedCompletionModels.length !== 1
-      || policy.allowedCompletionModels[0] !== `ollama/${MODEL}`) {
+      || policy.allowedCompletionModels[0] !== `${PROVIDER}/${MODEL}`) {
     throw new Error("ENVOY local isolated-completion admission is unavailable");
   }
   return JSON.stringify({ model, policy });
@@ -89,7 +89,7 @@ export function createEnvoyDraftAdapter({
         purpose: "snfx-private-unscheduled-linkedin-draft",
         execution: { mode: "isolated-agent-runtime", timeoutMs: 90000 },
         signal: boundedSignal,
-        maxTokens: 1600,
+        maxTokens: 1024,
         reasoning: "off",
         systemPrompt: [
           "You are ENVOY preparing one private, unscheduled LinkedIn draft.",
@@ -114,7 +114,7 @@ export function createEnvoyDraftAdapter({
         }],
       }));
       await current();
-      if (completion?.agentId !== "envoy" || completion.provider !== "ollama"
+      if (completion?.agentId !== "envoy" || completion.provider !== PROVIDER
           || completion.model !== MODEL || completion.execution?.mode !== "isolated-agent-runtime"
           || completion.execution.owner?.kind !== "harness" || completion.execution.owner?.id !== "openclaw"
           || completion.toolCalls?.length || completion.tool_calls?.length
