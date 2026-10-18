@@ -83,6 +83,10 @@ closed. Search/describe/call wrappers never prove an effect: deferred audit
 receipts must match an observed concrete tool call, still within the original
 cap. This requires the corresponding native event repair; prospective
 `tools.effective` inventory alone is not an attestation.
+The SNFX Gateway client advertises `tool-events` to receive authoritative tool
+starts and results; presentation-only item frames cannot replace them. Audit
+matching accepts the observed call's exact ID or its native `sha256:` digest,
+while retaining the exact run and tool-name checks.
 
 `OPENCLAW_ROOT_JSON_SCHEMA_ENABLED=true` opts default/Nemotron `task.route` and
 `turn.resolve` roots into a per-request native `responseFormat` JSON schema.

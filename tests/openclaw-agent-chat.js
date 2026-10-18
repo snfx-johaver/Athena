@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -454,8 +455,10 @@ async function httpTurnFixture(options = {}) {
       }));
       return { result, scenario };
     };
-    for (const id of [target.id, target.name]) {
-      const { result } = await run([
+    for (const [id, hashedAuditId] of [[target.id, false], [target.name, false], [target.id, true]]) {
+      const auditId = value => hashedAuditId
+        ? `sha256:${crypto.createHash('sha256').update(value).digest('hex')}` : value;
+      const { result, scenario } = await run([
         surface(), tool('tool_search', 2, { query: 'web' }),
         tool('tool_describe', 3, { id }), call(4, id), nested(5, target.name, 'call-4'),
         { stream: 'tool', seq: 6, envelope: { sessionId: 'prepared-session' },
@@ -465,12 +468,19 @@ async function httpTurnFixture(options = {}) {
         { stream: 'tool', seq: 7, envelope: { sessionId: 'prepared-session' },
           data: { phase: 'result', name: 'tool_call', toolCallId: 'call-4' } },
         retired(8),
-      ], {}, ['call-5', 'unobserved'].map(toolCallId => ({
-        kind: 'tool_action', runId: 'active', toolName: target.name, toolCallId,
+      ], {}, ['call-5', 'unobserved'].map(value => ({
+        kind: 'tool_action', runId: 'active', toolName: target.name, toolCallId: auditId(value),
         action: 'tool.action.finished', status: 'succeeded',
-      })));
+      })).concat([
+        { kind: 'tool_action', runId: 'foreign-run', toolName: target.name,
+          toolCallId: auditId('call-5'), action: 'tool.action.finished', status: 'succeeded' },
+        { kind: 'tool_action', runId: 'active', toolName: 'read',
+          toolCallId: auditId('call-5'), action: 'tool.action.finished', status: 'succeeded' },
+      ]));
       assert.strictEqual(result.ok, true, `${id}: ${JSON.stringify(result)}`);
-      assert.deepStrictEqual(result.toolEvents.map(event => event.toolCallId), ['call-5'],
+      assert.deepStrictEqual(scenario.clients[0].options.caps, ['tool-events'],
+        'native authoritative tool streams require the opt-in capability');
+      assert.deepStrictEqual(result.toolEvents.map(event => event.toolCallId), [auditId('call-5')],
         'only a streamed concrete target with matching audit proves execution');
       assert.strictEqual(result.observedToolSources[0].toolName, 'web_search');
     }
