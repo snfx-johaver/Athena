@@ -478,6 +478,24 @@ async function httpTurnFixture(options = {}) {
       const noSurface = await run([tool('tool_search', 1, actual)]);
       assert.strictEqual(noSurface.result.ok, false);
       assert.strictEqual(noSurface.result.code, 'tool_policy_violation');
+      const diag = noSurface.result.diagnostic;
+      assert.strictEqual(diag.reason, 'control_without_valid_surface');
+      assert.strictEqual(diag.tool, 'tool_search');
+      assert.strictEqual(diag.surfaceSeen, false);
+      assert.strictEqual(diag.exactPolicySet, true);
+      assert.strictEqual(diag.argsIsObject, true);
+      const badRun = await run([surface(1, { runId: 'other' }), tool('tool_search', 2, actual)]);
+      assert.strictEqual(badRun.result.diagnostic.reason, 'surface_run_id');
+      assert.strictEqual(badRun.result.diagnostic.stream, 'tool_surface');
+      const unowned = await run([surface(), tool('tool_search', 2, actual)], {}, [], false);
+      assert.strictEqual(unowned.result.ok, false);
+      for (const d of [diag, badRun.result.diagnostic]) {
+        assert.deepStrictEqual(Object.keys(d).sort(), [
+          'argsIsObject', 'exactPolicySet', 'lastSeq', 'phase', 'reason', 'seq', 'sessionIdMatches',
+          'sessionKeyPresent', 'stream', 'surfaceActive', 'surfaceSeen', 'tool']);
+        assert.ok(!JSON.stringify(d).includes('web_search'), 'no query or catalog content');
+      }
+      assert.strictEqual(ok.result.diagnostic, undefined, 'success carries no diagnostic');
     }
     for (const events of [
       [call()],
