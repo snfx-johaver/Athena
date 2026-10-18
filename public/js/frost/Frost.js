@@ -6,7 +6,7 @@ import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=10';
 import { createAgentTaskFlow } from './agentTaskFlow.js?v=1';
-import { VoiceController } from './VoiceController.js?v=82';
+import { VoiceController } from './VoiceController.js?v=83';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=14';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -5143,7 +5143,7 @@ async function setupVoice() {
         .replace(/#{1,6}\s*/g, '')
         .trim();
       if (clean) {
-        voiceController.speak(clean);
+        voiceController.speak(clean, { voiceInput: false });
       }
     } else {
       voiceTriggered = false;

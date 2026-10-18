@@ -59,6 +59,14 @@ to reproduce, trivial to prevent.
 
 ## How a voice turn moves through it
 
+Typing or sending text is not a voice interaction. Direct Chat, Agent tasks,
+search and follow-ups do not start microphone capture or re-arm listening,
+even when the microphone preference is enabled. Playback of a typed answer
+also leaves microphone ownership alone, including on playback failure.
+Existing user-enabled listening is not silently muted, and stored preferences
+and browser permissions are unchanged. Explicit microphone and spoken turns
+retain transcription, spoken interruption and their normal listening lifecycle.
+
 ```mermaid
 sequenceDiagram
     autonumber

@@ -2181,9 +2181,10 @@ export class VoiceController {
     }
   }
 
-  beginPendingModelTurn(cancel) {
+  beginPendingModelTurn(cancel, { voiceInput = false } = {}) {
+    // An enabled trigger is not consent to turn a typed request into voice input.
     const trigger = this.activeTrigger();
-    const armed = !this.muted
+    const armed = voiceInput && !this.muted
       && (this.conversationActive || this.isListening || this.isRecording
         || (trigger && trigger.running === true));
     const turn = {
@@ -2622,7 +2623,7 @@ export class VoiceController {
     let speech = null;
     const chatAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this._activeChatAbort = chatAbort;
-    const pendingTurn = this.beginPendingModelTurn(() => { if (chatAbort) chatAbort.abort(); });
+    const pendingTurn = this.beginPendingModelTurn(() => { if (chatAbort) chatAbort.abort(); }, { voiceInput: true });
     const interrupted = () => pendingTurn.interrupted || (chatAbort && chatAbort.signal.aborted);
     try {
       const sourcePolicy = window.FrostSourcePolicy.sourceRequestPolicy(userText);
@@ -3280,7 +3281,7 @@ export class VoiceController {
     }
   }
 
-  async speak(text, { syncText } = {}) {
+  async speak(text, { syncText, voiceInput = true } = {}) {
     if (!text) return;
 
     // Emoji are removed for SPEECH ONLY. `syncText` -- the transcript copy --
@@ -3303,7 +3304,7 @@ export class VoiceController {
       // conversation.
       console.log('[Frost] TTS skipped: nothing speakable after emoji removal');
       if (syncText) this.onResponse(syncText);
-      this._afterSpeaking();
+      if (voiceInput) this._afterSpeaking();
       return;
     }
 
@@ -3313,7 +3314,7 @@ export class VoiceController {
       // Pause BOTH trigger sources. Paired with the site in
       // _speakChunked(); see _pauseTriggerSources() for why they must not
       // drift apart.
-      this._pauseTriggerSources();
+      if (voiceInput) this._pauseTriggerSources();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
       console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
@@ -3350,7 +3351,7 @@ export class VoiceController {
       audio.volume = 1.0;
       this.currentAudio = audio;
       this._httpBargeInDetected = false;
-      this._armHttpBargeIn();
+      if (voiceInput) this._armHttpBargeIn();
 
       // Start word-by-word text reveal synced to audio duration
       let revealTimer = null;
@@ -3402,24 +3403,24 @@ export class VoiceController {
       this.currentAudio = null;
       this._resolveCurrentAudio = null;
       if (this._httpBargeInDetected) return;
-      this._cancelHttpBargeInMonitor();
+      if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
 
       // After speaking, resume listening for next turn
-      if (!this._continueConversation(400, true)) {
+      if (voiceInput && !this._continueConversation(400, true)) {
         this.resumeListening();
       }
     } catch (err) {
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;
       this._resolveCurrentAudio = null;
-      this._cancelHttpBargeInMonitor();
+      if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
       this.onError('Voice response failed. Please try again.');
       // A failed TTS turn is not a usable turn. If synthesis keeps failing, the
       // loop must not spin on the microphone forever waiting for a reply the
       // owner never heard a prompt for.
-      if (!this._continueConversation(400, false)) {
+      if (voiceInput && !this._continueConversation(400, false)) {
         this.resumeListening();
       }
     }

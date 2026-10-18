@@ -100,7 +100,7 @@ function lift(name, signature) {
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
 const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
 const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
-const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal)');
+const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
 // The search fetch is wrapped in a deadline, so the helper that wraps it is
 // part of the path under test and is lifted too rather than faked. Faking it
 // would put a stub between this suite and the dispatch it counts, and the

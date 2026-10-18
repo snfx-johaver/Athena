@@ -11272,7 +11272,7 @@
             'Agent task interruption requested. Effects already executed may not be reversible.');
           if (createdTask) requestInterruptedTaskCancellation(createdTask);
           finishVoiceTask();
-        }, signal);
+        }, signal, surface === 'voice');
         function updateInterruptedTaskMessage(text) {
           cancellationMessage.textContent = text;
           appendExecutionVisibility(cancellationMessage, taskExecution);
@@ -12293,7 +12293,7 @@
       var chatInFlight = false;
       var activeClientTurn = null;
 
-      function beginClientTurn(cancel, signal) {
+      function beginClientTurn(cancel, signal, voiceInput) {
         var turn = { interrupted: false, voice: null, signal: signal };
         turn.interrupt = function() {
           if (turn.interrupted) return;
@@ -12303,7 +12303,7 @@
         activeClientTurn = turn;
         var voice = window.Frost && window.Frost.voiceController;
         if (voice && typeof voice.beginPendingModelTurn === 'function') {
-          turn.voice = voice.beginPendingModelTurn(turn.interrupt);
+          turn.voice = voice.beginPendingModelTurn(turn.interrupt, { voiceInput: voiceInput === true });
         }
         if (signal) {
           signal.addEventListener('abort', turn.interrupt, { once: true });

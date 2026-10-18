@@ -296,6 +296,58 @@ try {
     ]);
     assert.strictEqual(playback.currentAudio, null);
 
+    for (const muted of [false, true]) {
+      for (const active of [false, true]) {
+        const textErrors = [];
+        const textVoice = new VoiceController({}, {
+          onStateChange() {}, onError: message => textErrors.push(message),
+        });
+        textVoice.muted = muted;
+        textVoice.isListening = true;
+        textVoice.conversationActive = active;
+        textVoice.preListener = { running: true, pause() { throw new Error('typed speech paused the trigger'); } };
+        let acquisitions = 0;
+        let resumed = 0;
+        const previousHub = window.FrostAudioHub.sharedAudioHub;
+        window.FrostAudioHub.sharedAudioHub = {
+          async acquire() { acquisitions += 1; throw new Error('typed microphone acquisition'); },
+        };
+        textVoice.resumeListening = () => { resumed += 1; };
+        textVoice._continueConversation = () => {
+          throw new Error('typed speech continued the voice conversation');
+        };
+        textVoice._speechText = () => ({
+          sanitizeForSpeech: text => text,
+          hasSpeakableText: text => text !== 'emoji-only',
+        });
+        textVoice._noteTtsEngine = () => {};
+        textVoice._fetchWithRetry = async () => ({
+          ok: true, headers: new Headers({ 'Content-Type': 'audio/wav' }),
+          blob: async () => new Blob(['audio']),
+        });
+        for (const explicitOption of [undefined, { voiceInput: false }]) {
+          const typedTurn = textVoice.beginPendingModelTurn(() => {}, explicitOption);
+          assert(!textVoice._pendingModelTurn, 'typed turn must not acquire voice ownership');
+          typedTurn.finish();
+        }
+        const textSpeech = textVoice.speak('A typed answer.', { voiceInput: false });
+        for (let index = 0; index < 10; index += 1) await Promise.resolve();
+        assert(textVoice.currentAudio, 'typed answer playback remains available without microphone');
+        textVoice.currentAudio.onended();
+        await textSpeech;
+        await textVoice.speak('emoji-only', { voiceInput: false });
+        textVoice._fetchWithRetry = async () => { throw new Error('synthetic typed TTS failure'); };
+        await textVoice.speak('Failed typed playback.', { voiceInput: false });
+        assert.strictEqual(textErrors.length, 1, 'typed TTS failure remains visible');
+        assert.strictEqual(acquisitions, 0, 'typed lifecycle must never acquire the microphone');
+        assert.strictEqual(resumed, 0, 'typed terminal paths must never resume microphone listening');
+        assert.strictEqual(textVoice.isRecording, false);
+        assert.strictEqual(textVoice.muted, muted, 'typed use must preserve microphone preference');
+        assert.strictEqual(textVoice.preListener.running, true, 'typed use must not alter an existing trigger');
+        window.FrostAudioHub.sharedAudioHub = previousHub;
+      }
+    }
+
     const standalone = new VoiceController({}, { onStateChange() {} });
     let standaloneArmed = 0;
     let continued = 0;
@@ -395,12 +447,12 @@ try {
     let pendingArm;
     pendingVoice.startRecording = async (options) => { pendingArm = options; };
     pendingVoice.resumeListening = async () => {};
-    const typedPending = pendingVoice.beginPendingModelTurn(() => { pendingCancelled += 1; });
+    const typedPending = pendingVoice.beginPendingModelTurn(() => { pendingCancelled += 1; }, { voiceInput: true });
     assert.deepStrictEqual(pendingArm, { bargeIn: true },
-      'an armed typed model run must listen before the first token');
+      'an explicit voice model run must listen before the first token');
     pendingVoice._interruptHttpSpeech();
     assert.strictEqual(pendingCancelled, 1);
-    const nextPending = pendingVoice.beginPendingModelTurn(() => {});
+    const nextPending = pendingVoice.beginPendingModelTurn(() => {}, { voiceInput: true });
     typedPending.finish();
     assert.strictEqual(pendingVoice._pendingModelTurn, nextPending,
       'late old cleanup must not release the new pending turn');
@@ -408,8 +460,8 @@ try {
     nextPending.finish();
     pendingVoice.muted = true;
     pendingArm = null;
-    const mutedPending = pendingVoice.beginPendingModelTurn(() => {});
-    assert.strictEqual(pendingArm, null, 'typed model runs must never acquire a muted microphone');
+    const mutedPending = pendingVoice.beginPendingModelTurn(() => {}, { voiceInput: true });
+    assert.strictEqual(pendingArm, null, 'voice model runs must never acquire a muted microphone');
     mutedPending.finish();
 
     let resolveModel;
@@ -432,7 +484,7 @@ try {
     assert(requestSignal && !requestSignal.aborted, 'the pending model control must reach fetch');
     modelVoice._interruptHttpSpeech();
     assert.strictEqual(requestSignal.aborted, true, 'speech onset must abort the pending model request');
-    const replacementPending = modelVoice.beginPendingModelTurn(() => {});
+    const replacementPending = modelVoice.beginPendingModelTurn(() => {}, { voiceInput: true });
     resolveModel({ headers: new Headers(), ok: true });
     await pendingChat;
     assert.strictEqual(responses, 0, 'late pending-model output must not reach the replacement turn');
@@ -450,7 +502,7 @@ try {
     const agentChat = modelVoice._doChat('An explicit delegated request.');
     assert(agentSignal && !agentSignal.aborted, 'voice delegation must receive its turn signal');
     modelVoice._interruptHttpSpeech();
-    const newerPending = modelVoice.beginPendingModelTurn(() => {});
+    const newerPending = modelVoice.beginPendingModelTurn(() => {}, { voiceInput: true });
     finishAgent();
     await agentChat;
     assert(agentSignal.aborted, 'voice delegated interruption must reach the app lifecycle signal');
@@ -524,7 +576,7 @@ try {
       globalThis.clearInterval = () => {};
       globalThis.setTimeout = () => 2;
       globalThis.clearTimeout = () => {};
-      const longRun = waiting.beginPendingModelTurn(() => { onsetCancellations += 1; });
+      const longRun = waiting.beginPendingModelTurn(() => { onsetCancellations += 1; }, { voiceInput: true });
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
       assert(waiting.mediaRecorder, 'pending model must acquire the real recorder path');
       for (let index = 0; index < 40; index += 1) { now += 50; poll(); }
@@ -537,7 +589,7 @@ try {
       assert.strictEqual(waiting.isRecording, true, 'the next utterance must retain its recorder');
       waiting._stopRecorder('teardown');
       await stoppedRecording;
-      const mutedDuringRun = waiting.beginPendingModelTurn(() => { onsetCancellations += 1; });
+      const mutedDuringRun = waiting.beginPendingModelTurn(() => { onsetCancellations += 1; }, { voiceInput: true });
       for (let index = 0; index < 10; index += 1) await Promise.resolve();
       waiting.muted = true;
       poll();
@@ -564,7 +616,7 @@ try {
     let releasedClaims = 0;
     hub.acquire = async () => new Promise(resolve => { completeAcquire = resolve; });
     hub.release = () => { releasedClaims += 1; };
-    const completedBeforeMic = acquisitionVoice.beginPendingModelTurn(() => {});
+    const completedBeforeMic = acquisitionVoice.beginPendingModelTurn(() => {}, { voiceInput: true });
     assert(completeAcquire, 'acquisition-race control must be waiting on the hub');
     completedBeforeMic.finish();
     completeAcquire({ context: { createAnalyser() { throw new Error('stale claim used'); } } });
@@ -580,6 +632,14 @@ try {
   const controllerPath = path.join(tempDir, 'VoiceController.js');
   const source = fs.readFileSync(controllerPath, 'utf8');
   const mutations = [
+    ['typed microphone boundary', 'const armed = voiceInput && !this.muted',
+      'const armed = !this.muted', 'typed turn must not acquire voice ownership'],
+    ['typed speech rearm', 'if (voiceInput && !this._continueConversation(400, true))',
+      'if (!this._continueConversation(400, true))', 'typed speech continued the voice conversation'],
+    ['typed speech failure rearm', 'if (voiceInput && !this._continueConversation(400, false))',
+      'if (!this._continueConversation(400, false))', 'typed speech continued the voice conversation'],
+    ['typed emoji rearm', 'if (voiceInput) this._afterSpeaking();',
+      'this._afterSpeaking();', 'typed speech continued the voice conversation'],
     ['container header', 'preRoll.push(e.data);',
       'preRoll.push(e.data); if (preRoll.length > 4) preRoll.shift();',
       'barge-in must retain the original WebM container header'],
@@ -587,7 +647,7 @@ try {
       'this._convertToWav(audioBlob)', 'monitor audio must be trimmed'],
     ['playback settlement', 'this._resolveCurrentAudio = resolve;',
       '/* cancellation settlement removed */', 'interrupted playback never settled'],
-    ['standalone monitor', 'this._httpBargeInDetected = false;\n      this._armHttpBargeIn();',
+    ['standalone monitor', 'this._httpBargeInDetected = false;\n      if (voiceInput) this._armHttpBargeIn();',
       'this._httpBargeInDetected = false;', 'standalone speech must also support HTTP barge-in'],
     ['turn ownership', 'if (this._activeSpeech !== pipeline) return;',
       '/* ownership guard removed */', 'a cancelled old response must not clear'],
@@ -595,16 +655,16 @@ try {
       "if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');",
       '/* visible failure removed */', 'streamed synthesis failure must be visible'],
     ['visible standalone failure', "this.onError('Voice response failed. Please try again.');",
-      '/* visible standalone failure removed */', 'standalone synthesis failure must be visible'],
+      '/* visible standalone failure removed */', 'typed TTS failure remains visible'],
     ['unsafe decode fallback',
       "if (tailMs !== null) throw new Error('Could not decode interruption audio', { cause: err });",
       '/* interruption decode failure hidden */', 'Missing expected rejection'],
     ['pending model monitor', 'if (this.muted || (!this.isSpeaking && !this._pendingModelTurn))',
       'if (this.muted || !this.isSpeaking)', 'long first-token delay must not stop'],
-    ['armed typed monitor', 'this.conversationActive || this.isListening || this.isRecording',
-      'this.conversationActive || this.isRecording', 'an armed typed model run must listen'],
+    ['armed voice monitor', 'this.conversationActive || this.isListening || this.isRecording',
+      'this.conversationActive || this.isRecording', 'an explicit voice model run must listen'],
     ['pending model ownership', 'if (this._pendingModelTurn !== turn) return;',
-      '/* pending ownership removed */', 'late old cleanup must not release'],
+      '/* pending ownership removed */', 'typed terminal paths must never resume microphone listening'],
     ['transcription ownership', 'if (this._activeTranscription === transcription)',
       'if (true)', 'old model finally must not clear'],
     ['pending acquisition race', 'if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))',
@@ -632,6 +692,19 @@ try {
 }
 
 const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+const frostSource = fs.readFileSync(path.join(sourceDir, 'Frost.js'), 'utf8');
+const responseHandler = frostSource.match(/document\.addEventListener\('frost-response', \(e\) => \{[\s\S]*?\n  \}\);/);
+assert(responseHandler, 'actual typed response handler must be exercised');
+let typedResponse;
+const spokenOptions = [];
+vm.runInNewContext(responseHandler[0], {
+  document: { addEventListener(_name, callback) { typedResponse = callback; } },
+  voiceController: { conversationActive: false, speak(text, options) { spokenOptions.push({ text, options }); } },
+  voiceTriggered: false,
+});
+typedResponse({ detail: { text: '**Typed answer**' } });
+assert.strictEqual(spokenOptions[0].options.voiceInput, false,
+  'actual typed completion must choose playback without microphone ownership');
 
 function appHarness(source, cancellationFails = false) {
   const agentStart = source.indexOf('      function doAgentTask(');
@@ -649,8 +722,8 @@ function appHarness(source, cancellationFails = false) {
     return { textContent: '', innerHTML: '', appendChild() {}, append() {}, replaceChildren() {} };
   }
   const voice = {
-    beginPendingModelTurn(cancel) {
-      const turn = { cancel, finished: false, finish(options) {
+    beginPendingModelTurn(cancel, inputOptions) {
+      const turn = { cancel, inputOptions, finished: false, finish(options) {
         this.finished = true; this.options = options;
       } };
       voiceTurns.push(turn);
@@ -744,8 +817,8 @@ async function appPendingControls(source) {
   assert.strictEqual(ordinary.sandbox.chatHistory.length, 2,
     'uninterrupted typed model must preserve its actual response');
   assert.strictEqual(ordinary.sandbox.chatInFlight, false);
-  assert.strictEqual(ordinary.voiceTurns[0].options.keepMonitor, true,
-    'typed response must hand the pending microphone to immediate speech, not stop it');
+  assert.strictEqual(ordinary.voiceTurns[0].inputOptions.voiceInput, false,
+    'typed response must not own a microphone monitor');
 
   const typed = appHarness(source);
   const oldRequest = typed.sandbox.doChat();
@@ -771,6 +844,8 @@ async function appPendingControls(source) {
   for (const cancellationFails of [false, true]) {
     const delegated = appHarness(source, cancellationFails);
     const creation = delegated.sandbox.doAgentTask('Research a topic.', 'voice', 'openclaw');
+    assert.strictEqual(delegated.voiceTurns[0].inputOptions.voiceInput, true,
+      'explicit voice delegation must retain spoken interruption');
     await settle();
     assert.strictEqual(delegated.requests.length, 1, 'agent control must dispatch one durable task');
     assert.strictEqual(delegated.requests[0].options.signal, undefined,
@@ -808,6 +883,8 @@ async function appPendingControls(source) {
 
   const activeAgent = appHarness(source);
   const created = activeAgent.sandbox.doAgentTask('Research a topic.', 'text', 'openclaw');
+  assert.strictEqual(activeAgent.voiceTurns[0].inputOptions.voiceInput, false,
+    'typed Agent task must not own a microphone monitor');
   await settle();
   activeAgent.requests[0].resolve({ ok: true,
     json: async () => ({ task: { id: 'active-task', status: 'queued' } }) });

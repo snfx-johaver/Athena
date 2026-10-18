@@ -1184,7 +1184,7 @@ async function checkVoiceDispatch() {
       assert.ok(agentSignal instanceof AbortSignal, 'agent dispatch must receive its actual abort signal');
       assert.strictEqual(agentSignal.aborted, true, 'voice interruption must propagate to the agent hook');
     }
-    const replacement = controller.beginPendingModelTurn(() => {});
+    const replacement = controller.beginPendingModelTurn(() => {}, { voiceInput: true });
     resolveTask({});
     await pending;
     assert.deepStrictEqual(calls, [route], 'late task completion must not dispatch chat or resume old listening');
