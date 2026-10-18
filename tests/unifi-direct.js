@@ -284,6 +284,7 @@ async function main() {
     assert.match(writes.messages[1].content, /unifi_protect__read: operation is one of health, cameras/);
     assert.match(observed.messages[1].content, /"operation"/);
     assert.match(observed.messages[1].content, /evidence must list "tool:<exact tool name>"/);
+    assert.match(observed.messages[1].content, /earlier turns are stale: read each needed operation in this turn/);
     assert.match(observed.messages[1].content, /unifi_network__read: operation is one of health, devices, clients, networks/);
     const pluginOps = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi', 'client.mjs'), 'utf8');
     for (const [domain, ops] of Object.entries(require('../lib/unifiOpenclaw').UNIFI_OPERATIONS)) {
