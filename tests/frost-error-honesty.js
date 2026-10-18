@@ -439,7 +439,7 @@ if (!process.env.FROST_ERROR_HONESTY_CHILD) {
         'MUST-FAIL control: removing context-overflow mapping restores the wrong network error and fails',
         mutant.status !== 0
           && /OpenClaw context overflow has a dedicated failure message/.test(output)
-          && /couldn't reach the server/i.test(output),
+          && /couldn't reach the server|reason: context_overflow/i.test(output),
         `mutant exit ${mutant.status}; expected the context-overflow assertion to fail:\n${output}`
       );
     } finally {

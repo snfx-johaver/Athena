@@ -11710,8 +11710,8 @@
       // the same message from the same status/reason/provider. This logic used
       // to live here, which is precisely why voice had one sentence for every
       // failure while text had six.
-      function chatFailureMessage(status, reason, provider) {
-        return window.SNFXChatFailure.chatFailureMessage(status, reason, provider, false);
+      function chatFailureMessage(status, reason, provider, detail) {
+        return window.SNFXChatFailure.chatFailureMessage(status, reason, provider, false, detail);
       }
       // The activity rail's data source.
       //
@@ -12610,8 +12610,17 @@
               clearInterval(streamPulse);
               if (turn.interrupted || clearGeneration !== historyClearGeneration) return;
               var reason = error && error.reason;
-              msgDiv.textContent = chatFailureMessage(undefined, reason,
-                executionVisibility && executionVisibility.runtimeId || currentProvider);
+              var failureText = chatFailureMessage(undefined, reason,
+                executionVisibility && executionVisibility.runtimeId || currentProvider,
+                error && error.reason ? error.message : undefined);
+              msgDiv.textContent = failureText;
+              chatHistory.push({ role: 'assistant', content: failureText, channel: 'direct' });
+              persistDurableMessage('assistant', failureText, {
+                mode: 'direct',
+                provider: executionVisibility && executionVisibility.runtimeId || currentProvider,
+                failed: true,
+                failureReason: reason || 'stream_failed',
+              });
               if (executionVisibility) executionVisibility.failed = true;
               appendExecutionVisibility(msgDiv, executionVisibility);
               updateRequestPath('failed', { failureReason: reason || 'stream_failed' });

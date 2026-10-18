@@ -170,6 +170,32 @@ async function main() {
     assert.ok(!/grant/i.test(match[0]), 'no grant expansion in the client router');
   });
 
+  await test('Actual UniFi SSE error event renders the server reason and is persisted, not "couldn\'t reach the server"', async () => {
+    const { createChatStreamParser } = require('../public/js/frost/chatStream.js');
+    const { chatFailureMessage } = require('../public/js/chat-failure.js');
+    const sse = 'data: ' + JSON.stringify({ error: 'Direct UniFi result could not be verified',
+      provider: 'openclaw', reason: 'capability_policy_unavailable', receipt: null }) + '\n\ndata: [DONE]\n\n';
+    let caught;
+    try {
+      createChatStreamParser({ provider: 'openclaw', onDelta() {} }).push(sse);
+    } catch (error) { caught = error; }
+    assert.ok(caught, 'error event throws');
+    assert.equal(caught.reason, 'capability_policy_unavailable');
+    const message = chatFailureMessage(undefined, caught.reason, caught.provider, false, caught.message);
+    assert.doesNotMatch(message, /reach the server/);
+    assert.match(message, /Direct UniFi result could not be verified/);
+    assert.match(message, /capability_policy_unavailable/);
+    assert.match(chatFailureMessage(undefined, null, null, false), /couldn't reach the server/);
+    assert.match(chatFailureMessage(undefined, 'timeout', 'openclaw', false), /timed out/);
+    assert.match(chatFailureMessage(401, 'capability_policy_unavailable', 'openclaw', false), /session expired/);
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const catchStart = app.indexOf("var failureText = chatFailureMessage(undefined, reason,");
+    assert.ok(catchStart > 0, 'stream failure builds a truthful message');
+    const block = app.slice(catchStart, catchStart + 900);
+    assert.match(block, /persistDurableMessage\('assistant', failureText/);
+    assert.match(block, /failed: true/);
+  });
+
   await test('Credential loader accepts only a scoped service file and never treats missing secrets as configured', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-unifi-credentials-'));
     const file = path.join(dir, 'test.json');
@@ -229,8 +255,15 @@ async function main() {
     } });
     assert.deepEqual(writes.allowedTools, ['unifi_protect__read']);
     assert.deepEqual(writes.requiredToolPrefixes, ['unifi_protect__']);
-    assert.match(writes.messages[1].content, /Operation: change.prepare/);
-    assert.match(writes.messages[1].content, /no mutation tool authority/);
+    assert.match(writes.messages[2].content, /Operation: change.prepare/);
+    assert.match(writes.messages[2].content, /no mutation tool authority/);
+    assert.match(writes.messages[1].content, /unifi_protect__read: operation is one of health, cameras/);
+    assert.match(observed.messages[1].content, /"operation"/);
+    assert.match(observed.messages[1].content, /unifi_network__read: operation is one of health, devices, clients, networks/);
+    const pluginOps = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi', 'client.mjs'), 'utf8');
+    for (const [domain, ops] of Object.entries(require('../lib/unifiOpenclaw').UNIFI_OPERATIONS)) {
+      assert.ok(pluginOps.includes(`${domain}: Object.freeze([${ops.map(o => `'${o}'`).join(', ')}])`), domain);
+    }
     for (const objective of ['Check Unify health', 'Check Dreamwall health']) {
       let called = false;
       await runUnifiTurn({ text: objective, sessionId: 'test', run: async options => {

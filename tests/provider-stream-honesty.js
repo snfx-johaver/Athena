@@ -547,7 +547,7 @@ async function check(name, fn) {
     assert.match(route, /const chatRequestAbort = new AbortController\(\);/);
     assert.match(route, /bindClientAbandonment\(req, res, chatRequestAbort\)/);
     assert.match(route, /const chatRequestSignal = AbortSignal\.any\(/);
-    assert.strictEqual((route.match(/signal: chatRequestSignal/g) || []).length, 6);
+    assert.strictEqual((route.match(/signal: chatRequestSignal/g) || []).length, 7);
     assert.strictEqual((route.match(/hasReadableAiResponseBody\(resp\)/g) || []).length, 4);
     assert.ok(
       route.indexOf('const chatRequestSignal = AbortSignal.any(')

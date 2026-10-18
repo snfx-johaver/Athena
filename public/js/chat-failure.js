@@ -52,7 +52,7 @@
   // another provider below" names a control that is not on screen during a
   // spoken turn, and telling someone to click something they cannot see is its
   // own small dishonesty. If that ever stops being true, delete the flag.
-  function chatFailureMessage(status, reason, provider, spoken) {
+  function chatFailureMessage(status, reason, provider, spoken, detail) {
     if (reason === 'empty_response' || reason === 'incomplete_stream') {
       const service = provider ? providerProse(provider) : 'The selected model service';
       return 'Sorry, ' + service + (reason === 'empty_response'
@@ -104,6 +104,13 @@
     }
     if (status) {
       return 'Sorry, the chat request failed (error ' + status + ').';
+    }
+    // A stream error event carries the server's own machine reason. Showing it
+    // is more honest than claiming the server was unreachable when it answered.
+    if (typeof reason === 'string' && /^[a-z0-9_]{3,64}$/.test(reason)) {
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      const note = typeof detail === 'string' && detail.trim() ? ' ' + detail.trim().replace(/[.]*$/, '.') : '';
+      return 'Sorry, ' + service + ' could not complete that request.' + note + ' (reason: ' + reason + ')';
     }
     // No status at all means fetch itself rejected, so no response ever
     // arrived. From here that is indistinguishable between a dead server and a
