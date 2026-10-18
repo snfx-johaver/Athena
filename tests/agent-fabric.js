@@ -1501,6 +1501,87 @@ function memoryRepository() {
     assert.deepStrictEqual(shared.task.repository_context.execution.handoffGrants, []);
   });
 
+  for (const operation of ['task.route', 'turn.resolve']) {
+    for (const name of ['implementation.plan', 'prototype.validate']) {
+      await check(`${operation} delegates fresh bounded FORGE ${name} without another approval`, async () => {
+        const fixture = handoffFixture([{ grantId: `forge:${name}` }]);
+        const start = fixture.adapter.startTask;
+        fixture.adapter.startTask = async (task, context) => {
+          const result = await start(task, context);
+          if (operation === 'turn.resolve' && !task.parent_task_id) result.receipt.resolution = 'handoff';
+          return result;
+        };
+        const root = (await fixture.create({
+          objective: 'Prepare an implementation plan and non-mutating validation of the supplied private brief.',
+          execution: { operation, approvalMode: 'prepare', constraints: ['No file writes or external effects.'] },
+        })).task;
+        const grants = root.repository_context.execution.handoffGrants;
+        assert.deepStrictEqual(grants.filter(grant => grant.agentId === 'forge').map(grant => grant.id),
+          ['forge:implementation.plan', 'forge:prototype.validate']);
+        assert.ok(!grants.some(grant => ['grid', 'curator', 'aureus', 'pulse'].includes(grant.agentId)));
+        await fixture.service.executeTask(root.id);
+        const [child] = await fixture.repository.listChildren(root.id);
+        assert.ok(child, 'positive control: the exact FORGE grant must dispatch a durable child');
+        assert.strictEqual(child.agent_id, 'forge');
+        assert.strictEqual(child.runtime_id, root.runtime_id);
+        assert.strictEqual(child.sensitivity, 'private');
+        assert.strictEqual(child.objective, root.objective);
+        assert.deepStrictEqual(child.capability_profiles, root.capability_profiles);
+        assert.strictEqual(child.repository_context.execution.operation, name);
+        assert.strictEqual(child.repository_context.execution.approved, false);
+        assert.ok(child.repository_context.execution.constraints.includes('No file writes or external effects.'));
+        assert.deepStrictEqual(child.repository_context.execution.contextRefs, []);
+        assert.deepStrictEqual(child.repository_context.execution.handoffGrants, []);
+        assert.deepStrictEqual(fixture.queue, [root.id, child.id]);
+        await fixture.service.executeTask(child.id);
+        assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'completed');
+        assert.strictEqual(fixture.repository.approvals.size, 0);
+      });
+    }
+  }
+
+  await check('new FORGE eligibility never retrofits a previously frozen root', async () => {
+    const fixture = handoffFixture([{ grantId: 'forge:implementation.plan' }]);
+    const root = (await fixture.create()).task;
+    root.repository_context.execution.handoffGrants = root.repository_context.execution.handoffGrants
+      .filter(grant => grant.agentId !== 'forge');
+    const frozen = JSON.stringify(root.repository_context.execution.handoffGrants);
+    await fixture.service.executeTask(root.id);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).error_code, 'handoff_invalid');
+    assert.strictEqual(JSON.stringify(root.repository_context.execution.handoffGrants), frozen);
+    assert.strictEqual((await fixture.repository.listChildren(root.id)).length, 0);
+    assert.deepStrictEqual(fixture.queue, [root.id]);
+  });
+
+  await check('FORGE bounded child cannot claim mutations or escalate to an approval', async () => {
+    for (const attempt of ['mutation', 'approval']) {
+      const fixture = handoffFixture([{ grantId: 'forge:implementation.plan' }]);
+      const root = (await fixture.create()).task;
+      await fixture.service.executeTask(root.id);
+      const [child] = await fixture.repository.listChildren(root.id);
+      let decision;
+      fixture.adapter.startTask = async (task, context) => {
+        if (attempt === 'approval') {
+          context.registerApprovalResolver(async (_approval, value) => { decision = value; });
+          await context.onLifecycleEvent({
+            type: 'approval.requested', sourceKind: 'runtime', sourceId: 'forge-write',
+            approvalPolicy: { required: true }, safeSummary: 'Write a repository file',
+          });
+        }
+        return { ok: true, receipt: {
+          valid: true, status: 'completed', operation: task.repository_context.execution.operation,
+          summary: 'Claimed implementation.', evidence: [], validation: [], handoffs: [], errors: [],
+          changes: attempt === 'mutation' ? ['Repository file changed'] : [],
+        } };
+      };
+      await fixture.service.executeTask(child.id);
+      assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'failed');
+      assert.strictEqual(fixture.repository.approvals.size, 0);
+      if (attempt === 'approval') assert.strictEqual(decision, 'rejected');
+      else assert.strictEqual((await fixture.repository.getTask(child.id)).error_code, 'handoff_invalid');
+    }
+  });
+
   await check('shared turn resolution completes a conversation without queuing a specialist', async () => {
     const fixture = handoffFixture();
     fixture.adapter.startTask = async task => ({
@@ -1652,6 +1733,11 @@ function memoryRepository() {
   for (const [name, selections] of [
     ['undeclared target', [{ grantId: 'aureus:market.quote' }]],
     ['execute escalation', [{ grantId: 'hearth:home.control' }]],
+    ['FORGE file mutation', [{ grantId: 'forge:code.change' }]],
+    ['FORGE GitHub mutation', [{ grantId: 'forge:github.write' }]],
+    ['FORGE new tool authority', [{ grantId: 'forge:implementation.plan', allowedTools: ['exec'] }]],
+    ['FORGE cross-runtime transfer', [{ grantId: 'forge:implementation.plan', runtimeId: 'copilot' }]],
+    ['FORGE objective override', [{ grantId: 'forge:implementation.plan', objective: 'Deploy elsewhere' }]],
     ['runtime or scope override', [{ grantId: 'sentinel:boundary.audit', runtimeId: 'copilot' }]],
     ['duplicate receipt', [{ grantId: 'sentinel:boundary.audit' }, { grantId: 'sentinel:boundary.audit' }]],
     ['duplicate specialist', [{ grantId: 'sentinel:boundary.audit' }, { grantId: 'sentinel:permission.review' }]],

@@ -72,6 +72,15 @@ Closed status, message-preview, memory-hygiene and public-protocol operations
 produce no grants. Handoff children cannot perform external effects or write
 durable memory; those actions require a separate authorized approval path.
 
+Frost may delegate appropriate private engineering planning and non-mutating
+validation to FORGE without per-delegation confirmation. Fresh root tasks derive
+`forge:implementation.plan` and `forge:prototype.validate` through the existing
+read/preview filter. This does not add other specialist edges or grant file,
+GitHub, deployment, external-effect, credential, tool or export authority.
+Previously frozen task grants are not expanded or replayed; a fresh task is
+required. Separately authorized private implementation/shipping keeps its
+existing execution path and approval boundaries.
+
 A routing receipt is not specialist completion. The parent remains delegated
 until durable children settle; failed, blocked, queue or persistence outcomes
 fail the parent. Cancellation cascades and stays requested until confirmed.

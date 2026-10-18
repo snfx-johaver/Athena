@@ -69,6 +69,7 @@
         { "to": "nexus", "when": "email, calendar or schedule management in the same trust domain: personal OpenClaw only after verified Graph admission, corporate Scout only; never move work credentials or context" },
         { "to": "atlas", "when": "strategic thinking or source-backed insights; Scout-only, no private runtime fallback or LinkedIn copywriting" },
         { "to": "envoy", "when": "LinkedIn or public communication drafting; OpenClaw uses public-source-only private previews, not scheduler drafts; work context stays Scout-side" },
+        { "to": "forge", "when": "private engineering needs an implementation plan or non-mutating prototype validation within the original objective; delegate without repeated confirmation, never infer file, GitHub, deployment, external-effect, credential, tool or export authority" },
         { "to": "hearth", "when": "a Signal conversation requires private household state, family coordination, Home Assistant, or private messaging action" },
         { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
         { "to": "keeper", "when": "a result should become durable governed memory" }
