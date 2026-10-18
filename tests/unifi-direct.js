@@ -251,11 +251,12 @@ async function main() {
         run: async () => ({ ok: true, text: textOut, toolEvents: [event] }) });
       const noEvidence = await run('WAN ok.\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify(bare));
       assert.equal(noEvidence.reason, 'missing_grounding_tool_receipt', 'valid receipt without tool evidence is not "missing"');
-      const crlf = await run('WAN ok.\r\nSNFX_EXECUTION_RECEIPT\r\n' + JSON.stringify(receipt));
+      assert.equal((await run('WAN ok.\r\nSNFX_EXECUTION_RECEIPT\r\n' + JSON.stringify(receipt))).ok, true, 'CRLF framing is normalized');
+      const crlf = await run('WAN ok. SNFX_EXECUTION_RECEIPT\n' + JSON.stringify(receipt));
       assert.equal(crlf.ok, false);
       assert.equal(crlf.reason, 'unifi_receipt_missing');
       assert.deepEqual([crlf.diagnostic.markerFound, crlf.diagnostic.charBeforeMarker, crlf.diagnostic.charAfterMarker],
-        [true, 10, 13], 'diagnostic pinpoints marker framing without leaking text');
+        [true, 32, 10], 'diagnostic pinpoints marker framing without leaking text');
       assert.ok(!JSON.stringify(crlf.diagnostic).includes('WAN'));
     }
     assert.equal((await execute([{ ...event, toolName: 'network__unifi_tool_index' }])).ok, false);
@@ -272,6 +273,7 @@ async function main() {
     assert.match(writes.messages[2].content, /no mutation tool authority/);
     assert.match(writes.messages[1].content, /unifi_protect__read: operation is one of health, cameras/);
     assert.match(observed.messages[1].content, /"operation"/);
+    assert.match(observed.messages[1].content, /evidence must list "tool:<exact tool name>"/);
     assert.match(observed.messages[1].content, /unifi_network__read: operation is one of health, devices, clients, networks/);
     const pluginOps = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi', 'client.mjs'), 'utf8');
     for (const [domain, ops] of Object.entries(require('../lib/unifiOpenclaw').UNIFI_OPERATIONS)) {
