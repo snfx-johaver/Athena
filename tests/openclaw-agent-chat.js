@@ -272,8 +272,11 @@ function fakePackages(scenario = {}) {
         return { ok: true };
       }
       if (method === 'chat.history') {
+        const afterMessages = typeof scenario.afterMessages === 'function'
+          ? scenario.afterMessages(params)
+          : scenario.afterMessages;
         return {
-          messages: scenario.afterMessages || [
+          messages: afterMessages || [
             {
               role: 'assistant',
               content: [{ type: 'text', text: 'OPENCLAW_CHAT_OK' }],
@@ -2088,13 +2091,91 @@ async function httpTurnFixture(options = {}) {
           },
           afterMessages: [
             { role: 'assistant', content: 'AGENT_OK', __openclaw: { seq: 2 } },
-            { role: 'assistant', content: 'Stale Home Assistant result', __openclaw: { seq: 3 } },
+            { role: 'assistant', content: 'Stale Home Assistant result',
+              __openclaw: { seq: 3, runId: 'previous-run' } },
           ],
         }),
         deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-correlated-'))),
       });
       assert.strictEqual(result.ok, true);
       assert.strictEqual(result.text, 'AGENT_OK');
+    });
+    await check('history fallback rejects a sole assistant explicitly bound to another run', async () => {
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Create a three-step status badge plan.' }],
+        sessionId: 'forge-session',
+        clientPackages: fakePackages({
+          terminal: {
+            status: 'ok',
+            terminalReply: { disposition: 'suppressed', text: 'Hidden terminal reply' },
+          },
+          afterMessages: [
+            {
+              role: 'assistant',
+              content: 'Three checks passed successfully; a fourth check was not executed.',
+              __openclaw: { seq: 5, runId: 'previous-main-run' },
+            },
+          ],
+        }),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-stale-run-'))),
+      });
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.reason, 'empty_response');
+    });
+    await check('history fallback accepts a sole uncorrelated legacy assistant message', async () => {
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Reply with exactly LEGACY_OK.' }],
+        sessionId: 'legacy-session',
+        clientPackages: fakePackages({
+          terminal: { status: 'ok', terminalReply: { disposition: 'suppressed' } },
+          afterMessages: [
+            { role: 'assistant', content: 'LEGACY_OK', __openclaw: { seq: 2 } },
+          ],
+        }),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-legacy-run-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.text, 'LEGACY_OK');
+    });
+    await check('history fallback selects an assistant explicitly correlated to the active run', async () => {
+      const scenario = {
+        terminal: { status: 'ok', terminalReply: { disposition: 'suppressed' } },
+        beforeMessages: [
+          { role: 'assistant', content: 'Earlier message', __openclaw: { seq: 4 } },
+        ],
+      };
+      scenario.afterMessages = () => [
+        {
+          role: 'assistant',
+          content: 'Three checks passed successfully; a fourth check was not executed.',
+          __openclaw: { seq: 5, runId: 'previous-main-run' },
+        },
+        {
+          role: 'assistant',
+          content: 'FORGE_PLAN_OK',
+          __openclaw: { seq: 6, runId: scenario.agentParams.idempotencyKey },
+        },
+      ];
+      const result = await runOpenclawAgentTurn({
+        env: {
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+        },
+        messages: [{ role: 'user', content: 'Create a three-step status badge plan.' }],
+        sessionId: 'forge-correlated-session',
+        clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-matching-run-'))),
+      });
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.text, 'FORGE_PLAN_OK');
     });
     const result = await runOpenclawAgentTurn({
       env: {
