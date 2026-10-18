@@ -1131,6 +1131,30 @@ async function httpTurnFixture(options = {}) {
       'must-fail control reproduces receipt omission when the serialization policy is only user content');
   });
 
+  await check('real runUnifiTurn dispatches BOTH system policies in the outbound extraSystemPrompt', async () => {
+    const { runUnifiTurn } = require('../lib/unifiOpenclaw');
+    const owner = { deviceId: 'a'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
+    const scenario = {
+      snapshotOwner: owner, patchOwner: owner,
+      effectiveTools: { agentId: 'grid', groups: [{ tools: [{ id: 'unifi_network__read' }] }] },
+      terminal: { status: 'ok', terminalReply: { disposition: 'visible', text: 'no receipt' } },
+    };
+    const result = await runUnifiTurn({
+      text: 'Using GRID direct UniFi Network integration, report health', sessionId: 'unifi-assembly',
+      run: options => runOpenclawAgentTurn(optionsFor(scenario, {
+        ...options, deviceStore: { loadOrCreateDeviceIdentity: () => ({ deviceId: owner.deviceId }) },
+      })),
+    });
+    assert.ok(scenario.agentParams, `agent RPC was dispatched: ${JSON.stringify(result)}`);
+    const prompt = scenario.agentParams.extraSystemPrompt;
+    const receiptAt = prompt.indexOf('SNFX_EXECUTION_RECEIPT');
+    const contractAt = prompt.indexOf('UniFi read tool contract');
+    assert.ok(receiptAt >= 0 && contractAt > receiptAt, 'receipt policy then UniFi contract, both present');
+    assert.match(prompt, /unifi_network__read: operation is one of/);
+    assert.match(prompt, /evidence must list "tool:<exact tool name>"/);
+    assert.match(prompt, /Verified effective tools[^]*unifi_network__read/);
+  });
+
   await check('explicit tool-free routing fails closed on ownership, readback or unexpected tool execution', async () => {
     const deviceId = 'a'.repeat(64);
     const owner = { deviceId, sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
