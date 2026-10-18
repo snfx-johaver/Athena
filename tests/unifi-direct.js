@@ -252,6 +252,16 @@ async function main() {
       const noEvidence = await run('WAN ok.\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify(bare));
       assert.equal(noEvidence.reason, 'missing_grounding_tool_receipt', 'valid receipt without tool evidence is not "missing"');
       assert.equal((await run('WAN ok.\r\nSNFX_EXECUTION_RECEIPT\r\n' + JSON.stringify(receipt))).ok, true, 'CRLF framing is normalized');
+      assert.equal((await run('WAN ok.\n\nSNFX_EXECUTION_RECEIPT  \n' + JSON.stringify(receipt))).ok, true, 'trailing spaces after the marker are tolerated (measured native framing)');
+      const json = JSON.stringify(receipt);
+      for (const [label, body] of [
+        ['fenced marker', 'WAN ok.\n```\nSNFX_EXECUTION_RECEIPT\n' + json + '\n```'],
+        ['trailing junk', 'WAN ok.\nSNFX_EXECUTION_RECEIPT\n' + json + '\nextra'],
+        ['prose around marker', 'WAN ok. see SNFX_EXECUTION_RECEIPT\n' + json],
+      ]) assert.equal((await run(body)).ok, false, label + ' is not salvaged');
+      assert.equal((await run('WAN ok.\r\n  SNFX_EXECUTION_RECEIPT \t\r\n' + json)).ok, true, 'horizontal whitespace + CRLF');
+      assert.equal((await run('x\nSNFX_EXECUTION_RECEIPT\n{"bad":1}\nSNFX_EXECUTION_RECEIPT\n' + json)).ok, true, 'last marker wins');
+      assert.equal((await run('x\nSNFX_EXECUTION_RECEIPT\n' + json + '\nSNFX_EXECUTION_RECEIPT\n{"bad":1}')).ok, false, 'last marker must carry valid JSON');
       const crlf = await run('WAN ok. SNFX_EXECUTION_RECEIPT\n' + JSON.stringify(receipt));
       assert.equal(crlf.ok, false);
       assert.equal(crlf.reason, 'unifi_receipt_missing');
