@@ -216,6 +216,8 @@ async function main() {
     assert.equal((await execute([event])).ok, true);
     assert.equal(observed.agentId, 'grid');
     assert.deepEqual(observed.allowedTools, ['unifi_network__read']);
+    assert.deepEqual(observed.requiredToolPrefixes, ['unifi_network__']);
+    for (const prefix of observed.requiredToolPrefixes) assert.match(prefix, /^[a-zA-Z0-9_.-]+__$/);
     assert.equal((await execute([])).ok, false);
     assert.equal((await execute([{ ...event, toolName: 'network__unifi_tool_index' }])).ok, false);
     assert.equal((await runUnifiTurn({ text: 'Check UniFi Network and Protect health', sessionId: 'test',
@@ -226,6 +228,7 @@ async function main() {
       return { ok: false, reason: 'blocked' };
     } });
     assert.deepEqual(writes.allowedTools, ['unifi_protect__read']);
+    assert.deepEqual(writes.requiredToolPrefixes, ['unifi_protect__']);
     assert.match(writes.messages[1].content, /Operation: change.prepare/);
     assert.match(writes.messages[1].content, /no mutation tool authority/);
     for (const objective of ['Check Unify health', 'Check Dreamwall health']) {
