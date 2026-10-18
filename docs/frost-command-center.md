@@ -92,6 +92,16 @@ An unsuccessful transcription HTTP response is a visible transcription failure,
 not an empty utterance. It follows the existing listening recovery path without
 counting a backend failure as one of the conversation's silent turns.
 
+Batch transcription responses carry the middleware-generated UUID as
+`requestId` and `X-SNFX-STT-Request-ID`. The same ID is forwarded to the STT
+service and retained in the existing voice-turn log, so each HTTP attempt can
+be correlated without recording additional audio or transcript content.
+The separately qualified local STT handler logs actual input, retained and
+removed durations with that ID and the requested VAD flag only after batch
+response construction completes; exceptions produce an error outcome instead.
+These durations do not identify the sound source or prove human speech, and
+decoded transcript segments must not be interpreted as VAD regions.
+
 ```mermaid
 sequenceDiagram
     autonumber

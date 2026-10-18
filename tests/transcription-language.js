@@ -31,10 +31,14 @@ const routeEnd = server.indexOf('// Wake word telemetry', routeStart);
 assert.ok(routeStart >= 0 && routeEnd > routeStart, 'actual batch handler must be found');
 const handlerSource = server.slice(routeStart, routeEnd);
 
-async function requestBatch(source, route, language, filtered = false) {
+async function requestBatch(source, route, language, filtered = false, failure = null) {
   let handler;
   let upstream;
   let response;
+  const requestId = 'b4e8a955-a6d3-4df7-ae1a-d2fcbdb87ad3';
+  const headers = {};
+  const rows = [];
+  let status = 200;
   const audio = Buffer.from('offline-audio-fixture');
   vm.runInNewContext(source, {
     app: { post(_path, _limiter, _auth, fn) { handler = fn; } },
@@ -46,10 +50,11 @@ async function requestBatch(source, route, language, filtered = false) {
     getOpenAIKey: () => '',
     Buffer,
     console: { log() {}, warn() {}, error() {} },
-    logger: { info() {} },
+    logger: { info(category, event, row) { rows.push({ category, event, row }); } },
     fetch: async (_url, options) => {
       upstream = options;
-      return { ok: true, json: async () => filtered
+      if (failure === 'network') throw new Error('offline connection failure');
+      return { ok: failure !== 'upstream', status: 500, json: async () => filtered
         ? { text: '', segments: [] }
         : { text: 'Quiet multilingual speech.', segments: [
           { no_speech_prob: 0.01, avg_logprob: -0.2 },
@@ -57,14 +62,33 @@ async function requestBatch(source, route, language, filtered = false) {
     },
   });
   const res = {
-    status(code) { throw new Error('Unexpected HTTP ' + code); },
+    setHeader(name, value) { headers[name] = value; },
+    status(code) { status = code; return this; },
     json(value) { response = value; },
   };
-  await handler({ body: { audio: audio.toString('base64'), language, source: 'frost-voice' } }, res);
+  await handler({
+    id: requestId,
+    headers: { 'x-snfx-stt-request-id': 'INVALID\r\nINJECTED' },
+    body: { audio: audio.toString('base64'), language, source: 'frost-voice' },
+  }, res);
   assert.ok(upstream, 'actual handler must reach mock upstream');
   assert.ok(upstream.body.includes(audio), 'audio bytes must remain unchanged');
   assert.match(upstream.body.toString(), /name="response_format"\r\n\r\nverbose_json\r\n/);
   assert.doesNotMatch(upstream.body.toString(), /name="(?:prompt|prefix|hotwords|task)"/);
+  assert.equal(upstream.headers['X-SNFX-STT-Request-ID'], requestId, 'forward only middleware-owned ID');
+  assert.equal(headers['X-SNFX-STT-Request-ID'], requestId);
+  assert.equal(response.requestId, requestId);
+  assert.equal(status, failure ? 502 : 200);
+  assert.equal(rows.length, 1, 'one terminal correlation row');
+  assert.equal(rows[0].row.requestId, requestId);
+  if (failure) {
+    assert.equal(rows[0].event, 'whisper-request');
+    assert.deepEqual(Object.keys(rows[0].row).sort(), ['outcome', 'requestId', 'status']);
+    assert.equal(rows[0].row.outcome, 'error');
+    assert.equal(response.text, undefined);
+  } else {
+    assert.equal(rows[0].event, 'whisper-turn');
+  }
   return { body: upstream.body.toString(), response };
 }
 
@@ -83,6 +107,8 @@ async function checkBatchVad(source) {
   const silence = await requestBatch(source, 'local', 'auto', true);
   assert.equal(silence.response.text, '');
   assert.equal(silence.response.filtered, 'empty');
+  await requestBatch(source, 'local', 'auto', false, 'upstream');
+  await requestBatch(source, 'local', 'auto', false, 'network');
 }
 
 (async () => {
@@ -90,5 +116,8 @@ async function checkBatchVad(source) {
   const mutation = handlerSource.replace('name="vad_filter"', 'name="disabled_vad_filter"');
   assert.notEqual(mutation, handlerSource, 'mutation must alter the actual field');
   await assert.rejects(checkBatchVad(mutation), /local batch must explicitly enable VAD/);
+  const uncorrelated = handlerSource.replace("'X-SNFX-STT-Request-ID': requestId,", '');
+  assert.notEqual(uncorrelated, handlerSource);
+  await assert.rejects(checkBatchVad(uncorrelated), /forward only middleware-owned ID/);
   console.log('Batch STT: actual local multipart VAD, cloud isolation, language/audio preservation, empty result and must-fail control passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

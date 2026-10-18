@@ -8269,13 +8269,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
 app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) => {
+  const requestId = req.id;
+  res.setHeader('X-SNFX-STT-Request-ID', requestId);
   const { audio, model, language } = req.body;
-  if (!audio) return res.status(400).json({ error: 'Missing audio data' });
+  if (!audio) return res.status(400).json({ error: 'Missing audio data', requestId });
   let lang;
   try {
     lang = transcriptionLanguage(language);
   } catch (error) {
-    return res.status(400).json({ error: error.message });
+    return res.status(400).json({ error: error.message, requestId });
   }
 
   try {
@@ -8338,6 +8340,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       headers: {
         'Content-Type': `multipart/form-data; boundary=${boundary}`,
         'Content-Length': body.length.toString(),
+        'X-SNFX-STT-Request-ID': requestId,
         ...authHeaders,
       },
       body: body,
@@ -8345,8 +8348,9 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
 
     const data = await aiRes.json();
     if (!aiRes.ok) {
+      logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status: 502 });
       console.log('[AI] Whisper error:', data.error || aiRes.status);
-      return res.status(502).json({ error: 'Transcription failed' });
+      return res.status(502).json({ error: 'Transcription failed', requestId });
     }
 
     // The silence gate lives HERE, on the server, and not in either client.
@@ -8397,6 +8401,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     const turnSource = sanitiseTurnSource(req.body.source);
 
     const turnRow = {
+      requestId,
       source: turnSource,
       verdict: verdict.keep ? 'keep' : verdict.reason,
       chars: String(verdict.text || '').length,
@@ -8440,7 +8445,8 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // acoustics survive. (The earlier figure quoted here was 351, taken from a
     // sample rather than from the bound -- the worst case is the verdict
     // carrying the most evidence, with the longest source label and 120
-    // four-byte codepoints of text, not the row that happened to be to hand.)
+    // four-byte codepoints of text, not the row that happened to be to hand.
+    // The fixed-size UUID correlation field adds 51 bytes to that bound.)
     //
     // No new exposure class: every field here is already written to a log the
     // admin can read. What changes is that it survives a container recreate.
@@ -8475,6 +8481,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     }
 
     res.json({
+      requestId,
       text: verdict.text,
       // Reported so a client can show why a turn produced nothing, and so this
       // is observable in the browser rather than only in a server log.
@@ -8482,8 +8489,9 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       filtered: verdict.keep ? null : verdict.reason,
     });
   } catch (e) {
+    logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status: 502 });
     console.error('[AI] Whisper proxy error:', e.message);
-    res.status(502).json({ error: 'Cannot reach STT service' });
+    res.status(502).json({ error: 'Cannot reach STT service', requestId });
   }
 });
 
