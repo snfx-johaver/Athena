@@ -8389,9 +8389,13 @@
       }
 
       function resolveChatModelState(current, configured, available, touched) {
-        if (!available.length) return current;
+        available = available.filter(function(id) { return !/(?:^|\/)qwen/i.test(id); });
+        if (/(?:^|\/)qwen/i.test(configured) || !configured) configured = 'nemotron';
+        if (/(?:^|\/)qwen/i.test(current)) current = '';
+        if (!available.length) return configured;
         if (touched && available.indexOf(current) !== -1) return current;
         if (available.indexOf(configured) !== -1) return configured;
+        if (configured === 'nemotron') return configured;
         if (available.indexOf(current) !== -1) return current;
         return available[0] || '';
       }
@@ -8447,6 +8451,13 @@
             option.title = id;
             modelSelect.appendChild(option);
           });
+          if (currentModel && availableChatModels.indexOf(currentModel) === -1) {
+            var missingLocalOption = document.createElement('option');
+            missingLocalOption.value = currentModel;
+            missingLocalOption.textContent = currentModel + ' (unavailable)';
+            missingLocalOption.disabled = true;
+            modelSelect.appendChild(missingLocalOption);
+          }
         }
         modelSelect.value = currentModel;
         modelSelect.title = openclawModelError && interactionMode === 'agent'
@@ -9506,7 +9517,7 @@
       fetch('/api/ai/models').then(function(r) { return r.json(); }).then(function(data) {
         if (data && data.data) {
           var chatModels = data.data.filter(function(m) {
-            return isChatCapableModelId(m && m.id);
+            return isChatCapableModelId(m && m.id) && !/(?:^|\/)qwen/i.test(m.id);
           });
           availableChatModels = chatModels.map(function(m) { return m.id; });
           reconcileChatModelState();

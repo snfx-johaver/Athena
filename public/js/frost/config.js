@@ -24,7 +24,7 @@ export const VOICE_CONFIG = {
   TTS_ENDPOINT: '/api/ai/tts',
 
   // Model selection
-  CHAT_MODEL: 'qwen3:8b',
+  CHAT_MODEL: 'nemotron',
   WHISPER_MODEL: 'Systran/faster-whisper-large-v3',
   WHISPER_LANGUAGE: 'auto',
   TTS_MODEL: 'tts-1',

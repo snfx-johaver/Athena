@@ -57,6 +57,17 @@ level reported from two different places (which `AudioHub.js` turned up). A
 and its symptom is the interface stuck full-screen after a turn ends — painful
 to reproduce, trivial to prevent.
 
+## Local chat model selection
+
+Frost Chat defaults to `nemotron`. Saved Qwen chat defaults and stale Qwen chat
+requests migrate to the configured supported local model; Qwen choices are
+retired from the local Chat picker only. Explicit supported non-Qwen selections,
+cloud/native catalogues and the separate Qwen writing assistant are unchanged.
+Nemotron requires `NEMOTRON_BASE_URL` and a live catalogue advertising `nemotron`.
+An unavailable default is labelled unavailable, and requests fail explicitly;
+neither an installed Qwen model nor another provider silently replaces it.
+The Ollama keep-warm loop skips Nemotron, which runs on the separate vLLM service.
+
 ## How a voice turn moves through it
 
 Typing or sending text is not a voice interaction. Direct Chat, Agent tasks,

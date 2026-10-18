@@ -68,6 +68,8 @@ const {
   localChatEndpoint,
 } = require('./lib/aiChatOptions');
 const {
+  configuredModel,
+  isRetiredLocalChatModel,
   normalizeLocalModelCatalogue,
   selectChatModel,
   validateLocalChatModelUpdate,
@@ -2804,7 +2806,7 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
       checkedAt: Date.now(),
       source: 'Effective SNFX getters (stored settings, environment and application defaults)',
       providers: {
-        local: provider('local', int.localaiChatModel || 'qwen3:8b'),
+        local: provider('local', configuredModel('local', int)),
         openai: provider('openai', int.openaiModel || 'gpt-4o'),
         anthropic: provider('anthropic', int.anthropicModel || 'claude-sonnet-4-20250514'),
         hermes: provider('hermes', 'hermes-agent'),
@@ -5615,14 +5617,21 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   // other persistent/runtime side effect. A rejected combined save must not
   // partially apply unrelated integration settings.
   if ('localaiChatModel' in body) {
+    updated.localaiChatModel = configuredModel('local', updated);
     const admission = await validateLocalChatModelUpdate({
       requestedModel: updated.localaiChatModel,
       integrations: updated,
       isChatCapable: isChatCapableModelId,
-      loadCatalogue: () => loadLocalChatModels(undefined, {
-        baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
-        apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
-      }),
+      loadCatalogue: () => {
+        if (updated.localaiChatModel === 'nemotron' && !process.env.NEMOTRON_BASE_URL) {
+          return Promise.resolve({ ok: false, reason: 'model_catalog_unavailable' });
+        }
+        return loadLocalChatModels(undefined, localChatEndpoint(updated.localaiChatModel, {
+          baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
+          apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
+          nemotronUrl: process.env.NEMOTRON_BASE_URL,
+        }));
+      },
     });
     if (!admission.ok) {
       return res.status(admission.status).json({
@@ -6063,7 +6072,8 @@ const modelWarmer = createModelWarmer({
   getBaseUrl: getLocalAIBase,
   getModel: () => {
     const settings = readJSON('settings.json');
-    return (settings.integrations && settings.integrations.localaiChatModel) || 'qwen3:8b';
+    const model = configuredModel('local', settings.integrations);
+    return model === 'nemotron' ? '' : model;
   },
   getApiKey: getLocalAIKey,
   onResult: (r) => {
@@ -6282,7 +6292,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
   const int = settings.integrations || {};
   res.json({
     pipelineModel: int.localaiPipelineModel || 'AIpipeline',
-    chatModel: int.localaiChatModel || 'qwen3:8b',
+    chatModel: configuredModel('local', int),
     whisperModel: int.localaiWhisperModel || 'Systran/faster-whisper-large-v3',
     ttsModel: int.localaiTtsModel || 'tts-1',
     vadModel: int.localaiVadModel || 'silero-vad-ggml',
@@ -6442,8 +6452,8 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
   }
   let availableLocalModels;
   if (provider === 'local') {
-    const requestedNemotron = requestedModel === 'nemotron'
-      || (!requestedModel && integrations.localaiChatModel === 'nemotron');
+    const requestedLocalModel = isRetiredLocalChatModel(requestedModel) ? '' : requestedModel;
+    const requestedNemotron = (requestedLocalModel || configuredModel('local', integrations)) === 'nemotron';
     if (requestedNemotron && !process.env.NEMOTRON_BASE_URL) {
       return { ok: false, status: 424, provider, model: 'nemotron', reason: 'model_unavailable' };
     }
@@ -6556,7 +6566,7 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     }
     res.json({
       ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
-      data: catalogue.entries.filter(model => isChatCapableModelId(model.id)),
+      data: catalogue.entries.filter(model => isChatCapableModelId(model.id) && !isRetiredLocalChatModel(model.id)),
     });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });
@@ -6724,7 +6734,7 @@ async function mcpUpstreamRequest(provider, options) {
   }
 
   // Local: Ollama.
-  const localModel = model || 'qwen3:8b';
+  const localModel = model || configuredModel('local');
   const { baseUrl: LOCALAI_BASE, apiKey: LOCALAI_API_KEY } = localChatEndpoint(localModel, {
     baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(), nemotronUrl: process.env.NEMOTRON_BASE_URL,
   });
@@ -8189,7 +8199,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else {
       // Local: Ollama
-      const localModel = model || 'qwen3:8b';
+      const localModel = model || configuredModel('local');
       const { baseUrl: LOCALAI_BASE, apiKey: LOCALAI_API_KEY } = localChatEndpoint(localModel, {
         baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(), nemotronUrl: process.env.NEMOTRON_BASE_URL,
       });
