@@ -80,6 +80,7 @@ function serverContext() {
     bindClientAbandonment: () => () => {},
     bindMcpDownstreamLifecycle: () => {},
     resolveMcpTrustBoundary: () => ({ trust: 'private', privateMcpAllowed: true }),
+    unifiRouteDecision: () => null, runUnifiTurn: async () => { throw new Error('unexpected UniFi turn'); },
     responsePolicyMessage: () => ({ role: 'system', content: 'Response policy' }),
     responsibilitySummary: () => null,
     setSiteRagHeaders: (res, value) => res.setHeader('X-SNFX-RAG', value),

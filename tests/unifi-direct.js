@@ -114,6 +114,62 @@ async function main() {
     assert.throws(() => patchConfig(original, { ...options, origin: 'http://console.invalid' }), /HTTPS/);
   });
 
+  await test('Plugin allowlist: absent stays unrestricted, explicit is extended without dropping plugins', () => {
+    const base = { agents: { list: [{ id: 'grid', tools: { allow: [] } }] } };
+    const options = { pluginPath: path.resolve('integrations', 'openclaw', 'snfx-unifi'), origin: 'https://console.invalid' };
+    const absent = patchConfig({ ...base, plugins: { entries: { other: { enabled: true } } } }, options);
+    assert.equal(absent.plugins.allow, undefined);
+    assert.equal(absent.plugins.entries.other.enabled, true);
+    assert.equal(absent.plugins.entries['snfx-unifi'].enabled, true);
+    const explicit = patchConfig({ ...base, plugins: { allow: ['other', 'another'] } }, options);
+    assert.deepEqual(explicit.plugins.allow, ['other', 'another', 'snfx-unifi']);
+    assert.deepEqual(patchConfig(explicit, options).plugins.allow, explicit.plugins.allow);
+    assert.throws(() => patchConfig({ ...base, plugins: { $include: './plugins.json5' } }, options), /\$include/);
+  });
+
+  await test('Agent-mode OpenClaw UniFi turns reach the direct route instead of the Frost agent task', async () => {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const match = app.match(/function resolveMcpTurnRoute\(text\) \{[^]*?\n      \}/);
+    assert.ok(match, 'actual client router exists');
+    const calls = [];
+    const context = {
+      window: { FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) },
+        FrostPersona: { simpleCommandKind: () => null } },
+      interactionMode: 'agent', currentProvider: 'openclaw', currentModel: 'm', lastDirectModel: 'm',
+      isExplicitAgentDelegation: () => false,
+      requiredConnectorTelemetryLabel: () => '',
+      isExplicitHomeAssistantControlRequest: () => false,
+      resolveMcpRoutingProvider: () => '',
+      isMcpRoutingFailure: (r) => !!(r && r.route === 'routing-error'),
+      requiredConnectorTelemetryCapability: () => '',
+      fetch: async (url, init) => {
+        calls.push({ url, body: JSON.parse(init.body) });
+        return { ok: true, json: async () => ({ route: 'unifi', provider: 'openclaw', agentId: 'grid' }) };
+      },
+      AbortController, setTimeout, clearTimeout, Promise,
+    };
+    const resolve = vm.runInNewContext(`${match[0]}\nresolveMcpTurnRoute;`, context);
+    const route = await resolve("Using GRID's direct UniFi Network integration, report the current Network health summary.");
+    assert.equal(route.route, 'unifi');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, '/api/ai/route');
+    assert.equal(calls[0].body.provider, 'openclaw');
+    assert.equal(await resolve('Summarise my open tasks'), null);
+    assert.equal(calls.length, 1);
+    assert.equal(await resolve('Turn off the office lights'), null, 'generic agent task stays a task');
+    context.isExplicitAgentDelegation = () => true;
+    assert.equal(await resolve('Ask GRID to check UniFi'), null, 'explicit delegation unchanged');
+    assert.equal(calls.length, 1);
+    context.isExplicitAgentDelegation = () => false;
+    context.isExplicitHomeAssistantControlRequest = () => true;
+    context.resolveMcpRoutingProvider = () => 'openclaw';
+    context.fetch = async () => ({ ok: true, json: async () => ({ route: 'homeassistant', capabilityProfiles: ['home-control'] }) });
+    assert.equal((await resolve('Turn off the office lights')).route, 'homeassistant');
+    context.fetch = async () => ({ ok: false, status: 424, json: async () => ({ error: 'unavailable' }) });
+    assert.equal((await resolve('Check UniFi status')).route, 'routing-error', 'unavailable route surfaces, not a task');
+    assert.ok(!/grant/i.test(match[0]), 'no grant expansion in the client router');
+  });
+
   await test('Credential loader accepts only a scoped service file and never treats missing secrets as configured', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-unifi-credentials-'));
     const file = path.join(dir, 'test.json');

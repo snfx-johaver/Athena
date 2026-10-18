@@ -98,7 +98,8 @@ const row = {
   ]) {
     let calls = 0;
     const route = await vm.runInNewContext(routeSource + '; resolveMcpTurnRoute("fixture")', {
-      window: { FrostPersona: { simpleCommandKind: () => null } },
+      window: { FrostPersona: { simpleCommandKind: () => null },
+        FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) } },
       interactionMode: fixture.mode, currentProvider: fixture.provider, currentModel: fixture.model,
       lastDirectModel: 'qwen3:8b',
       isExplicitAgentDelegation: () => false,

@@ -10232,12 +10232,14 @@
         if (interactionMode === 'agent' && isExplicitAgentDelegation(text)) {
           return Promise.resolve(null);
         }
+        var unifiRequest = /\b(?:unifi|unify|dream\s*wall)\b|\bunifi_(?:network|protect)__/i.test(String(text || ''));
         if (interactionMode === 'agent' && currentProvider === 'openclaw'
+            && !unifiRequest
             && !requiredConnectorTelemetryLabel(text)
             && !isExplicitHomeAssistantControlRequest(text)) {
           return Promise.resolve(null);
         }
-        var provider = resolveMcpRoutingProvider();
+        var provider = unifiRequest ? 'openclaw' : resolveMcpRoutingProvider();
         if (!provider) return Promise.resolve(null);
         var requiredTelemetryLabel = requiredConnectorTelemetryLabel(text);
         var controller = new AbortController();
@@ -10275,6 +10277,7 @@
         }).then(function(route) {
           if (route && route.requiredTelemetryUnavailable === true) return route;
           if (isMcpRoutingFailure(route)) return route;
+          if (route && route.route === 'unifi' && route.agentId === 'grid') return route;
           if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
               || !Array.isArray(route.capabilityProfiles)
               || !route.capabilityProfiles.length) return null;
