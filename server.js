@@ -253,6 +253,7 @@ const { installShutdownHandlers } = require('./lib/gracefulShutdown');
 const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotIntegrationSettings');
 const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
 const { createRuntimeAdapters } = require('./lib/agentRuntimeAdapters');
+const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter } = require('./lib/agentRouter');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
@@ -7031,6 +7032,8 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
           )),
       });
     }
+    const unifiDecision = mcpBoundary.privateMcpAllowed && unifiRouteDecision(text);
+    if (unifiDecision) return res.json(unifiDecision);
     const selection = await resolveRequestChatModel(
       provider,
       requestedModel,
@@ -7323,7 +7326,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     ? connectorRequirement
     : (routedReadToolRequirement(req.body) || connectorRequirement);
   let requiredTelemetryPreflight = null;
-  if (directToolRequirement.mode === 'required') {
+  if (directToolRequirement.mode === 'required'
+      && !(mcpBoundary.privateMcpAllowed && unifiRouteDecision(latestUserText))) {
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
     const unavailable = (catalogue) => {
@@ -7370,6 +7374,54 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
   const providerSettings = readJSON('settings.json');
   const providerIntegrations = providerSettings.integrations || {};
+  const unifiDecision = mcpBoundary.privateMcpAllowed && unifiRouteDecision(latestUserText);
+  if (unifiDecision) {
+    setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'unifi-direct'));
+    res.setHeader('X-SNFX-AI-Label', 'OpenClaw / GRID');
+    res.setHeader('X-SNFX-AI-Mode', 'unifi');
+    if (!isChatProviderUsable('openclaw', providerIntegrations)) {
+      return res.status(503).json({ error: 'Direct UniFi integration is unavailable', reason: 'not_configured' });
+    }
+    startStreamingAiResponse(res);
+    const keepalive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(': keepalive\n\n');
+        res.flush?.();
+      }
+    }, 4000);
+    keepalive.unref?.();
+    try {
+      const result = await runUnifiTurn({
+        text: latestUserText, sessionId: req.sessionID, run: runOpenclawAgentTurn,
+        env: getGatewayEnv(), clientVersion: pkg.version, signal: chatRequestSignal,
+      });
+      if (res.destroyed || res.writableEnded) return undefined;
+      if (chatRequestSignal.aborted) {
+        res.write(`data: ${JSON.stringify({ error: 'Direct UniFi execution timed out',
+          provider: 'openclaw', reason: 'timeout', receipt: null })}\n\n`);
+      } else if (!result.ok) {
+        res.write(`data: ${JSON.stringify({ error: 'Direct UniFi result could not be verified',
+          provider: 'openclaw', reason: result.reason, receipt: null })}\n\n`);
+      } else {
+        res.write(`data: ${JSON.stringify({ snfx: { unifi: { agentId: 'grid',
+          source: 'unifi-direct', receipt: result.receipt } } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: result.text } }] })}\n\n`);
+      }
+    } catch (error) {
+      console.error('[UniFi] Direct GRID execution failed:', error && error.message);
+      if (!res.destroyed && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ error: 'Direct UniFi execution failed',
+          provider: 'openclaw', reason: 'upstream_error', receipt: null })}\n\n`);
+      }
+    } finally {
+      clearInterval(keepalive);
+    }
+    if (!res.destroyed && !res.writableEnded) {
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }
+    return undefined;
+  }
   const selection = await resolveRequestChatModel(
     provider,
     requestedModel,

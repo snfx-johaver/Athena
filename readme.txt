@@ -1124,6 +1124,11 @@ snfx-online/
       safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
       readonly-health-facade.mjs Fixed Network/Protect aggregate reads with runtime schema checks
       configure-readonly-health.js Additive exact health grants and executable MCP readback
+      configure-unifi-direct.mjs  Verified direct UniFi cutover and exact GRID-only grants
+      snfx-unifi/
+        index.mjs             Native GRID Network and Protect API tools
+        client.mjs            Pinned HTTPS, scoped credentials and bounded read projections
+        openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       contracts/
@@ -1245,6 +1250,7 @@ snfx-online/
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
+    unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
     openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
@@ -1498,6 +1504,7 @@ snfx-online/
     openclaw-mcp-catalogue.mutations.js launch/config/endpoint leak must-fail controls
     openclaw-grid-tools.js   Exact read-only Network/Protect grants from the safe catalogue
     openclaw-readonly-health.js Fixed health reads, schema drift, mutation denial and additive migration
+    unifi-direct.js          Direct API projections, pinned TLS, GRID grants and read/write evidence boundaries
     grid-operational-prompts.js Fifty-prompt Network/Protect routing and receipt-grounding streak
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure

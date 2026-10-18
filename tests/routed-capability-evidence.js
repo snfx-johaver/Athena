@@ -57,7 +57,10 @@ function stream(text, calls = [], finishReason = calls.length ? 'tool_calls' : '
   })();
 }
 async function drive(rounds, responses, options = {}) {
-  const scoped = filterMcpCatalogue(catalogue, options.profiles || ['network-read']);
+  // Legacy wrapper fixtures test the pure evidence barrier, not a live grant.
+  const fixtureTools = catalogue.tools.filter(tool => tool.name.startsWith('network__'));
+  const scoped = { tools: fixtureTools,
+    routes: Object.fromEntries(fixtureTools.map(tool => [tool.name, catalogue.routes[tool.name]])) };
   const payload = buildDirectToolPayload(scoped.tools);
   const frames = [], executed = [], requests = [], logs = [];
   const outcome = await runOpenAiToolLoop({
@@ -130,7 +133,8 @@ async function main() {
     }
     assert.deepStrictEqual(routedReadToolRequirement({ ...body, mcp: false }).profiles, []);
     const scoped = filterMcpCatalogue(catalogue, requirement.profiles);
-    assert.ok(scoped.tools.every(tool => tool.name.startsWith('network__')));
+    assert.deepStrictEqual(scoped.tools, []);
+    assert.strictEqual(scoped.ok, false);
     assert.ok(!scoped.routes.github__create_issue && !scoped.routes.media__get_library);
     const mixed = routedReadToolRequirement({ ...body, capabilityProfiles: ['web-research', 'network-read'] });
     assert.deepStrictEqual(mixed.profiles, ['web-research', 'network-read']);
@@ -311,7 +315,7 @@ async function main() {
       success({ success: true, health_summary: [{ subsystem: 'wan', status: 'ok' }] })), true);
     assert.strictEqual(evidence.observe('media__refresh_library', {}, success({ done: true })), false);
   });
-  await check('real preflight rejects web grounding and invalid grants, preserving valid profile scope', async () => {
+  await check('real legacy preflight rejects web grounding, invalid grants and retired UniFi grants', async () => {
     const start = server.indexOf('  const connectorRequirement = connectorTelemetryToolRequirement(');
     const end = server.indexOf('\n  const providerSettings', start);
     assert.ok(start > 0 && end > start);
@@ -326,7 +330,8 @@ async function main() {
       const context = {
         ...contract,
         req: { body: requestBody },
-        latestUserText: 'Read the current UniFi Network health using the read-only integration.',
+        latestUserText: 'Read the current private integration health.',
+        unifiRouteDecision: require('../lib/unifiOpenclaw').unifiRouteDecision,
         provider: 'local',
         mcpBoundary: resolveMcpTrustBoundary({ webSearch: requestBody.webSearch === true, messages: [] }),
         res: { setHeader() {}, write: frame => frames.push(frame), end: () => 'unverified' },
@@ -344,17 +349,8 @@ async function main() {
       };
       const outcome = await vm.runInNewContext('(async () => {' + server.slice(start, end)
         + '\nreturn {directToolRequirement, requiredTelemetryPreflight}; })()', context);
-      if (requestBody === body) {
-        assert.strictEqual(frames.length, 0);
-        assert.deepStrictEqual(Array.from(outcome.directToolRequirement.namespaces), ['network']);
-        assert.deepStrictEqual(
-          Array.from(outcome.requiredTelemetryPreflight.catalogue.tools, tool => tool.name),
-          filterMcpCatalogue(catalogue, ['network-read']).tools.map(tool => tool.name),
-        );
-      } else {
-        assert.strictEqual(outcome, 'unverified');
-        assert.ok(frames.join('').includes('No live health, status, or completed read'));
-      }
+      assert.strictEqual(outcome, 'unverified');
+      assert.ok(frames.join('').includes('No live health, status, or completed read'));
       if (requestBody.webSearch) assert.strictEqual(lookups, 0);
     }
   });

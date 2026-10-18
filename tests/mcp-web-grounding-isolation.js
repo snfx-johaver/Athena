@@ -83,7 +83,7 @@ check('chat classifies HA before web search while aggregate private tools still 
   const boundaryStart = server.indexOf('resolveMcpTrustBoundary({', chatStart);
   const homeAssistantStart = server.indexOf('if (homeAssistantDecision)', chatStart);
   const requiredTelemetryStart = server.indexOf(
-    "if (directToolRequirement.mode === 'required')",
+    "if (directToolRequirement.mode === 'required'",
     chatStart,
   );
   const catalogueStart = server.indexOf(

@@ -655,9 +655,13 @@ async function main() {
     const ids = new Set(nodes.map(node => node.id));
     assert.strictEqual(ids.size, nodes.length);
     assert.ok(edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
-    const upstreams = ['postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp', 'network', 'protect'];
+    const upstreams = ['postgres', 'ollama', 'homeassistant', 'media', 'signal', 'whatsapp'];
     for (const upstream of upstreams) {
       assert.ok(edges.some(edge => edge.from === 'hub' && edge.to === upstream + '-tool'));
+    }
+    for (const domain of ['network', 'protect']) {
+      assert.ok(edges.some(edge => edge.from === 'gateway' && edge.to === domain + '-tool'));
+      assert.ok(!edges.some(edge => edge.from === 'hub' && edge.to === domain + '-tool'));
     }
     assert.ok(!nodes.some(node => node.id === 'searxng-tool'));
     assert.ok(edges.some(edge => edge.label.includes('/api/ai/openclaw/realtime')));
@@ -823,7 +827,7 @@ async function main() {
     const graph = snap.system;
     assert.strictEqual(graph.nodes.find(node => node.id === 'homeassistant-tool').registryListed, false);
     assert.strictEqual(snap.nodes['system-homeassistant-tool'].state, 'unknown');
-    assert.strictEqual(snap.nodes['system-protect'].state, 'unknown');
+    assert.strictEqual(snap.nodes[graph.nodes.find(node => node.id === 'protect').binding].state, 'unknown');
     const extra = graph.nodes.find(node => node.upstream === 'extra-reader');
     assert.ok(extra.registryDiscovered);
     assert.strictEqual(snap.nodes[extra.binding].source, 'http');
@@ -871,7 +875,7 @@ async function main() {
     const ids = new Set(graph.nodes.map(node => node.id));
     const containers = graph.nodes.map(node => node.container).filter(Boolean);
     assert.strictEqual(ids.size, graph.nodes.length);
-    assert.strictEqual(new Set(containers).size, 46);
+    assert.strictEqual(new Set(containers).size, 44);
     assert.strictEqual(graph.layers.length, 12);
     assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
     for (const node of graph.nodes) {
@@ -1196,7 +1200,8 @@ async function main() {
     };
     const binding = id => graph.nodes.find(node => node.id === id).binding;
     assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('grafana')].state, 'live');
-    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('network-tool')].state, 'down');
+    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('network-tool')].state, 'unknown');
+    assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('network-tool')].reason, 'direct-api-on-demand');
     assert.strictEqual(topology.describeSnapshot(snap).nodes[binding('xtts')].state, 'unknown');
     assert.doesNotMatch(JSON.stringify(topology.describeSnapshot(snap)), /SENSITIVE_PROBE_SENTINEL/);
     assert.strictEqual(Object.hasOwn(topology.describeSnapshot(snap).probes.grafana.detail, 'password'), false);

@@ -447,11 +447,10 @@ check('broad direct defaults do not make an ordinary MCP turn a HEARTH turn', ()
   const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_DEFAULTS);
   assert.deepStrictEqual(
     filtered.tools.map((tool) => tool.name),
-    ['media__recent_movies', 'network__list_clients'],
+    ['media__recent_movies'],
   );
   assert.deepStrictEqual(Object.keys(filtered.routes), [
     'media__recent_movies',
-    'network__list_clients',
   ]);
 });
 

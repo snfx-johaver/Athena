@@ -149,7 +149,7 @@ check('SENTINEL integration audits require the owning namespace rather than unre
   const result = executionRequestForTask('sentinel', 'openclaw', 'Inspect UniFi Protect readiness');
   assert.ifError(result.error);
   assert.strictEqual(result.execution.operation, 'boundary.audit');
-  assert.deepStrictEqual(result.execution.grounding.allowedToolPrefixes, ['protect__', 'protect_read__']);
+  assert.deepStrictEqual(result.execution.grounding.allowedToolPrefixes, ['unifi_protect__']);
   const unrelated = executionRequestForTask('sentinel', 'openclaw', 'Review authorization boundaries');
   assert.strictEqual(unrelated.execution, null, 'general security questions are not forced into a specific integration');
 });
@@ -234,7 +234,7 @@ check('GRID Network and Protect tasks receive separate trusted read grounding', 
     null,
   ).execution;
   assert.strictEqual(network.operation, 'infrastructure.inspect');
-  assert.deepStrictEqual(network.grounding.allowedToolPrefixes, ['network__', 'network_read__']);
+  assert.deepStrictEqual(network.grounding.allowedToolPrefixes, ['unifi_network__']);
   for (const objective of [
     'Report current Network health. Do not change settings or restart devices.',
     "Inspect Network health; don't modify settings and enable features.",
@@ -263,7 +263,7 @@ check('GRID Network and Protect tasks receive separate trusted read grounding', 
     null,
   ).execution;
   assert.strictEqual(protect.operation, 'infrastructure.inspect');
-  assert.deepStrictEqual(protect.grounding.allowedToolPrefixes, ['protect__', 'protect_read__']);
+  assert.deepStrictEqual(protect.grounding.allowedToolPrefixes, ['unifi_protect__']);
 
   const preview = executionRequestForTask(
     'grid',
@@ -446,7 +446,7 @@ check('GRID execution prompt names the owning namespace and forbids invented mut
     objective: 'Explain the Protect approval boundary before a configuration change.',
     repository_context: { execution },
   });
-  assert.match(prompt, /Allowed owning tool prefixes: \["protect__","protect_read__"\]/);
+  assert.match(prompt, /Allowed owning tool prefixes: \["unifi_protect__"\]/);
   assert.match(prompt, /PostgreSQL, media, shell/);
   assert.match(prompt, /grants no mutation tool authority/);
   assert.match(prompt, /Never invent shell commands, approval tokens/);
@@ -633,7 +633,7 @@ check('GRID read receipts require a matching successful owning tool event', () =
         status: 'completed',
         operation: 'infrastructure.inspect',
         summary: 'Network is ready.',
-        evidence: ['tool:network__readiness'],
+        evidence: ['tool:unifi_network__read'],
         changes: [],
         validation: ['readiness receipt checked'],
         handoffs: [],
@@ -642,7 +642,7 @@ check('GRID read receipts require a matching successful owning tool event', () =
     execution.operation,
   );
   assert.strictEqual(validateExecutionGrounding(parsed, execution, [{
-    toolName: 'network__readiness',
+    toolName: 'unifi_network__read',
     action: 'tool.action.finished',
     status: 'succeeded',
   }]).receipt.valid, true);
@@ -652,7 +652,7 @@ check('GRID read receipts require a matching successful owning tool event', () =
     status: 'succeeded',
   }]).receipt.error, 'missing_grounding_tool_receipt');
   assert.strictEqual(validateExecutionGrounding(parsed, execution, [{
-    toolName: 'protect__readiness',
+    toolName: 'unifi_protect__read',
     action: 'tool.action.finished',
     status: 'succeeded',
   }]).receipt.error, 'missing_grounding_tool_receipt');
@@ -706,14 +706,14 @@ check('GRID preview rejects fabricated commands, tokens, roles, receipts, and su
     status: 'completed',
     operation: 'change.prepare',
     summary: 'Preview prepared from the Protect schema.',
-    evidence: ['tool:protect__readiness'],
+    evidence: ['tool:unifi_protect__read'],
     changes: [],
     validation: ['schema inspected'],
     handoffs: [],
     errors: [],
   };
   const events = [{
-    toolName: 'protect__readiness',
+    toolName: 'unifi_protect__read',
     action: 'tool.action.finished',
     status: 'succeeded',
   }];

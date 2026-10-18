@@ -1,0 +1,114 @@
+# Direct UniFi integration
+
+## Ownership and scope
+
+The replacement path is:
+
+`Frost -> authenticated SNFX route -> OpenClaw GRID -> Dream Wall HTTPS API`
+
+The native `snfx-unifi` plugin owns `unifi_network__read` and
+`unifi_protect__read`. Neither tool calls the MCP hub or dedicated MCP proxies.
+Network supports health, device inventory, client inventory and network
+inventory; Protect supports recorder health and camera status. Responses are
+bounded field projections, not raw console payloads. Credentials, cookies,
+stream URLs, camera images, recordings, WLAN passphrases and VPN keys are not
+returned.
+
+This is a **read/status-first stage**, not complete device-control coverage.
+Existing GRID requests could inspect or prepare changes, but had no verified
+UniFi mutation grant. That boundary remains: change requests become previews;
+these tools never issue an API mutation. The only POST is session
+authentication at `/api/auth/login`. Adding execution later requires an exact
+approved effect, target binding, and independent post-change verification,
+not a generic arbitrary-method or arbitrary-path API tool.
+
+SNFX recognizes named UniFi/Dream Wall requests on the server, including stale
+clients that omitted profiles, and pins them to GRID before the Home Assistant
+classifier, MCP catalogue, site context or selected-model lookup. Public-source
+and untrusted web-grounding requests cannot cross this private boundary.
+The text and voice surfaces suppress web search for the dedicated route.
+Successful reads require the existing structured execution receipt plus a
+successful native tool audit event for every requested integration. Discovery,
+another namespace or an HTTP 200 alone cannot satisfy the gate.
+
+## Provisioning and cutover
+
+1. Install the complete `integrations/openclaw/snfx-unifi/` directory in the
+   persistent native plugin directory. No native OpenClaw source patch or SDK
+   dependency installation is needed.
+2. Provision an HTTPS **origin**, site and normal CA trust or an
+   administrator-verified SHA-256 certificate pin. A pin is checked on the TLS
+   socket before any HTTP headers or credentials are sent. Mismatched or expired
+   pinned certificates fail closed. Never inherit `VERIFY_SSL=false` or set
+   `NODE_TLS_REJECT_UNAUTHORIZED=0`.
+3. Reuse the protected `UNIFI_NETWORK_USERNAME`, `UNIFI_NETWORK_PASSWORD`,
+   `UNIFI_PROTECT_USERNAME`, `UNIFI_PROTECT_PASSWORD` runtime bindings. Optional
+   `credentialFiles.network` and `.protect` may point to read-only mounted,
+   **per-service** existing proxy configuration files, each containing only that
+   service's credential environment. Never mount a shared hub configuration or
+   unrelated credentials into the plugin. No secret values belong in plugin
+   configuration, commands, receipts or source control.
+4. Run the cutover helper in the runtime with the same secret bindings and
+   filesystem view:
+
+   ```sh
+   node configure-unifi-direct.mjs \
+     --config /home/node/.openclaw/openclaw.json \
+     --plugin-path /home/node/.openclaw/extensions/snfx-unifi \
+     --origin https://CONSOLE \
+     --certificate-sha256 ADMINISTRATOR_VERIFIED_SHA256 \
+     --site default --verify-reads
+   ```
+
+   Add `--network-credentials-file /run/secrets/unifi-network.json` and/or
+   `--protect-credentials-file /run/secrets/unifi-protect.json` only when those
+   scoped read-only bindings are provisioned. System CA trust needs no pin
+   argument. `--write` performs the same direct reads first, backs up the
+   existing protected config, enables the plugin, gives only GRID the two exact
+   tools, denies them to other agents, removes the four legacy native MCP server
+   entries and preserves unrelated MCP integrations. Output is a bounded summary,
+   never the full configuration. Keep backups in the existing protected boundary.
+5. Validate native config, then restart only in the coordinated runtime window.
+   Inspect GRID's effective tool inventory and perform authenticated read-only
+   GRID/SNFX acceptance. Do not run model canaries concurrently with another
+   runtime investigation.
+6. Only after the installed tools and UI/backend receipts work, remove `network`
+   and `protect` from the **aggregate hub's** upstream configuration and verify
+   that unrelated hub integrations still work. Deploy SNFX's matching route and
+   catalogue filters together; those filters deny any residual legacy UniFi
+   tools even if an obsolete hub still advertises them.
+
+The helper does not edit Docker mounts, hub configuration, agent workspace
+guidance or production containers. Those are separate coordinated deployment
+operations, not implicit effects of a local verification command.
+
+## Evidence and release gate
+
+On 2026-10-18, authenticated direct API probes using the administrator-approved
+console pin observed Network WAN/LAN/WLAN/VPN/WWW `ok`, 10 network devices,
+55 clients and six networks. Protect reported six of six cameras connected and
+the recorder not updating. These are dated transport observations, **not**
+evidence that a deployed GRID UI turn has fulfilled the request.
+
+Protect's live bootstrap schema has `nvr.upSince` (epoch milliseconds), not an
+`uptime` field. The client validates it and derives recorder uptime seconds.
+The Network API requires `meta.rc: "ok"` and validated subsystem statuses.
+
+Offline controls exercise actual TLS with a generated local self-signed
+certificate: ordinary untrusted TLS and an incorrect pin must fail with zero
+HTTP requests received; only the correct pin permits a request. Other controls
+cover failed authentication, session expiry, response schema rejection, secret
+projection, exact ownership, duplicate-hub exclusion, missing evidence and
+mutation-preview limits.
+
+Deployment is not accepted until native effective inventory, successful tool
+audit, authenticated SNFX result and hub retirement are observed. API probe
+success must not be described as completed migration.
+
+## Rollback
+
+Restore the protected native config backup and former hub upstreams, then
+deploy the matching prior SNFX build. Do not enable both paths. The retained
+legacy facade and configuration scripts are rollback references only.
+Preserve the direct plugin and protected rollback artifacts until rollback is
+no longer needed; never recover by globally disabling TLS or granting a wildcard.

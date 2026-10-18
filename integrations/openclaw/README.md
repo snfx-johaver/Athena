@@ -1,5 +1,18 @@
 # OpenClaw deployment integration
 
+## Direct UniFi ownership
+
+`snfx-unifi/` implements native GRID-owned Network and Protect API reads.
+Unlike the former `readonly-health-facade.mjs`, it never discovers or executes
+an MCP tool. `configure-unifi-direct.mjs` verifies authenticated direct health
+reads before writing the exact agent/plugin cutover. The old facade installers
+are legacy rollback tooling, not a second execution route.
+
+See [UniFi direct migration](../../docs/unifi-direct-integration.md) for
+provisioning, trust, staged scope, acceptance and rollback. Do not remove live
+hub upstreams merely because an API probe succeeds: first verify the installed
+GRID tools and the authenticated SNFX result path.
+
 ## Frost selectable Nemotron
 
 Set `NEMOTRON_BASE_URL` on the SNFX server to the deployed vLLM HTTP origin

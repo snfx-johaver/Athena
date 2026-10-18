@@ -33,7 +33,7 @@ const catalogue = {
     { name: 'network__get_health', description: 'Read UniFi Network health. ' + 'long '.repeat(80), inputSchema: bigSchema },
     { name: 'network__list_clients', description: 'List clients', inputSchema: bigSchema },
     { name: 'protect__list_cameras', description: 'List cameras', inputSchema: { type: 'object', properties: {} } },
-    { name: 'media__search_movies', description: 'Search', inputSchema: bigSchema },
+    { name: 'media__search_movies', description: 'Search media. ' + 'long '.repeat(80), inputSchema: bigSchema },
     { name: 'signal__status', description: 'Signal status', inputSchema: { type: 'object', properties: {} } },
     { name: 'github__create_issue', description: 'Outside the selectable set', inputSchema: bigSchema },
   ],
@@ -72,11 +72,11 @@ function build(upstreamImpl, overrides = {}) {
 
   // the classifier request carries every selectable tool by exact name, no schema/description
   {
-    const { fn, sent } = build(() => chunksOf(streamOf('network__get_health')));
-    const decision = await fn('local', 'qwen3:8b', 'Read UniFi health', {}, catalogue, new AbortController().signal);
+    const { fn, sent } = build(() => chunksOf(streamOf('media__search_movies')));
+    const decision = await fn('local', 'qwen3:8b', 'Search media', {}, catalogue, new AbortController().signal);
     const tools = sent[0].tools;
     const names = tools.map((t) => t.function.name);
-    ok(JSON.stringify(names) === JSON.stringify(['network__get_health', 'network__list_clients', 'protect__list_cameras', 'media__search_movies', 'signal__status']),
+    ok(JSON.stringify(names) === JSON.stringify(['media__search_movies', 'signal__status']),
       'every selectable tool is offered, by exact name, and ungranted tools are not', names.join(','));
     ok(tools.every((t) => t.function.description === undefined
         && JSON.stringify(t.function.parameters) === '{"type":"object","properties":{}}'),
@@ -84,8 +84,8 @@ function build(upstreamImpl, overrides = {}) {
     const full = Buffer.byteLength(JSON.stringify(filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE).tools.map(toOpenAiTool)), 'utf8');
     const stub = Buffer.byteLength(JSON.stringify(tools), 'utf8');
     ok(stub < full / 4, 'routing payload is a fraction of the full definitions', stub + ' vs ' + full);
-    ok(decision.route === 'mcp' && decision.capabilityProfiles.join() === 'network-read'
-        && decision.toolNames.join() === 'network__get_health',
+    ok(decision.route === 'mcp' && decision.capabilityProfiles.join() === 'media-read'
+        && decision.toolNames.join() === 'media__search_movies',
       'the chosen name still maps onto its capability profile', JSON.stringify(decision));
     ok(/name only/.test(sent[0].messages[0].content) && /\{\}/.test(sent[0].messages[0].content),
       'the instruction says tools are name-only and to call with {}');
@@ -97,6 +97,8 @@ function build(upstreamImpl, overrides = {}) {
     const cases = [
       ['unknown tool name', streamOf('made_up__tool'), 'agent'],
       ['tool outside the selectable set', streamOf('github__create_issue'), 'agent'],
+      ['retired UniFi Network hub tool', streamOf('network__get_health'), 'agent'],
+      ['retired UniFi Protect hub tool', streamOf('protect__list_cameras'), 'agent'],
       ['no tool call', 'data: {"choices":[{"delta":{"content":"NO_MCP_TOOL"}}]}\n\ndata: [DONE]\n\n', 'agent'],
     ];
     for (const [label, body, route] of cases) {
@@ -111,14 +113,14 @@ function build(upstreamImpl, overrides = {}) {
 
   // several selections keep every profile
   {
-    const { fn } = build(() => chunksOf(streamOf('network__list_clients', 'protect__list_cameras')));
+    const { fn } = build(() => chunksOf(streamOf('media__search_movies', 'signal__status')));
     const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
-    ok(d.capabilityProfiles.slice().sort().join() === 'network-read,protect-read', 'multiple chosen tools keep each profile', JSON.stringify(d));
+    ok(d.capabilityProfiles.slice().sort().join() === 'communications-read,media-read', 'multiple chosen tools keep each profile', JSON.stringify(d));
   }
 
   // negative control: the old full-definition serialisation is detected by the size check
   {
-    const { fn, sent } = build(() => chunksOf(streamOf('network__get_health')), { toRoutingOpenAiTool: toOpenAiTool });
+    const { fn, sent } = build(() => chunksOf(streamOf('media__search_movies')), { toRoutingOpenAiTool: toOpenAiTool });
     await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
     const stub = Buffer.byteLength(JSON.stringify(sent[0].tools), 'utf8');
     const full = Buffer.byteLength(JSON.stringify(filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE).tools.map(toOpenAiTool)), 'utf8');

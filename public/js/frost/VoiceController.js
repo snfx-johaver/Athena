@@ -2690,7 +2690,7 @@ export class VoiceController {
       const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
         ? routedTurn.capabilityProfiles
         : null;
-      const privateRoutedTurn = !!(routedTurn && (routedTurn.route === 'homeassistant'
+      const privateRoutedTurn = !!(routedTurn && (routedTurn.route === 'homeassistant' || routedTurn.route === 'unifi'
         || (routedTurn.route === 'mcp' && routedProfiles && routedProfiles.some(profile =>
           profile !== 'web-research' && profile !== 'conversation-basic'))));
       const shouldSearch = !sourcePolicy.researchDenied && !privateRoutedTurn && route && route.mode !== 'agent'

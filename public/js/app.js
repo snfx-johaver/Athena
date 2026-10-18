@@ -11148,7 +11148,7 @@
               surfaceMcpRoutingFailure(route);
               return;
             }
-            if (route && (route.route === 'homeassistant'
+            if (route && (route.route === 'homeassistant' || route.route === 'unifi'
                 || (route.route === 'mcp' && Array.isArray(route.capabilityProfiles)
                   && route.capabilityProfiles.some(function(profile) {
                     return profile !== 'web-research' && profile !== 'conversation-basic';
