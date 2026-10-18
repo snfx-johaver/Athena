@@ -7396,6 +7396,17 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         env: getGatewayEnv(), clientVersion: pkg.version, signal: chatRequestSignal,
       });
       if (res.destroyed || res.writableEnded) return undefined;
+      if (result && result.probeStats) {
+        const stats = {};
+        for (const key of ['controlStarts', 'concreteStarts', 'argsObjectStarts', 'duplicateStartsSuppressed',
+          'itemFramesIgnored', 'maxIdenticalProbeCount', 'distinctProbeKeys']) {
+          stats[key] = Number.isSafeInteger(result.probeStats[key]) ? result.probeStats[key] : null;
+        }
+        console.info('[UniFi] Probe stats:', JSON.stringify({
+          requestId: typeof req.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(req.id) ? req.id : null,
+          ok: result.ok === true, ...stats,
+        }));
+      }
       if (chatRequestSignal.aborted) {
         res.write(`data: ${JSON.stringify({ error: 'Direct UniFi execution timed out',
           provider: 'openclaw', reason: 'timeout', receipt: null })}\n\n`);

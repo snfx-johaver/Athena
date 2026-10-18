@@ -536,6 +536,13 @@ async function httpTurnFixture(options = {}) {
       const repeated = await run([surface(), call(2), nested(3, target.name, 'call-2'),
         call(4), nested(5, target.name, 'call-4'), call(6), nested(7, target.name, 'call-6'), retired(8)]);
       assert.strictEqual(repeated.result.code, 'repeated_tool_probe', 'third identical wrapper stops the run');
+      assert.strictEqual(repeated.result.probeStats.maxIdenticalProbeCount, 3);
+      assert.strictEqual(concreteItemFirst.result.probeStats.itemFramesIgnored, 1);
+      assert.strictEqual(concreteItemFirst.result.probeStats.concreteStarts, 1);
+      assert.strictEqual(concreteItemFirst.result.probeStats.controlStarts, 1);
+      assert.strictEqual(concreteItemFirst.result.probeStats.argsObjectStarts, 2);
+      assert.strictEqual(concreteItemFirst.result.probeStats.distinctProbeKeys, 2);
+      assert.ok(!JSON.stringify(concreteItemFirst.result.probeStats).includes('web_search'));
       const missingIdentity = await run([surface(), { stream: 'tool', seq: 2, envelope: {},
         data: { phase: 'start', name: 'tool_describe', toolCallId: 'call-2' } }]);
       assert.strictEqual(missingIdentity.result.diagnostic.reason, 'control_session_id');
