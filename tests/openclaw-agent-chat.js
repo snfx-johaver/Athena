@@ -518,6 +518,24 @@ async function httpTurnFixture(options = {}) {
         data: { phase: 'result', name: 'tool_describe', toolCallId: 'call-3' } }]);
       assert.strictEqual(forged.result.ok, false, 'item start cannot stand in for an authoritative start');
       assert.strictEqual(forged.result.diagnostic.reason, 'result_without_control_start');
+      const concreteItemFirst = await run([surface(), call(2), {
+        stream: 'item', seq: 3, envelope: {}, data: { phase: 'start', name: target.name,
+          toolCallId: 'call-5', parentToolCallId: 'call-2' } },
+      nested(5, target.name, 'call-2'),
+      { stream: 'tool', seq: 6, envelope: { sessionId: 'prepared-session' },
+        data: { phase: 'result', name: target.name, toolCallId: 'call-5', parentToolCallId: 'call-2' } },
+      retired(7)]);
+      assert.strictEqual(concreteItemFirst.result.ok, true,
+        `concrete item presentation must not consume the authoritative start: ${JSON.stringify(concreteItemFirst.result)}`);
+      const itemOnly = await run([surface(), call(2), {
+        stream: 'item', seq: 3, envelope: {}, data: { phase: 'start', name: target.name,
+          toolCallId: 'call-5', parentToolCallId: 'call-2' } },
+      { stream: 'tool', seq: 4, envelope: { sessionId: 'prepared-session' },
+        data: { phase: 'result', name: target.name, toolCallId: 'call-5', parentToolCallId: 'call-2' } }]);
+      assert.strictEqual(itemOnly.result.ok, false, 'item-only start cannot authorize a concrete result');
+      const repeated = await run([surface(), call(2), nested(3, target.name, 'call-2'),
+        call(4), nested(5, target.name, 'call-4'), call(6), nested(7, target.name, 'call-6'), retired(8)]);
+      assert.strictEqual(repeated.result.code, 'repeated_tool_probe', 'third identical wrapper stops the run');
       const missingIdentity = await run([surface(), { stream: 'tool', seq: 2, envelope: {},
         data: { phase: 'start', name: 'tool_describe', toolCallId: 'call-2' } }]);
       assert.strictEqual(missingIdentity.result.diagnostic.reason, 'control_session_id');
