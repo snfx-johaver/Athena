@@ -126,6 +126,17 @@ a real voice.
 
 ### HTTP voice interruption
 
+Continuous HTTP listening rejects a measured room-floor clip before transcription:
+at least ten 50ms analyser polls, zero above-threshold frames, and a peak of
+0 or 1 on the byte-waveform scale. Four false turns on 2026-10-18 had this
+shape; the intended sentence had peak 128 and 42 above-threshold frames.
+Missing or contradictory measurements do not count as silence. Peaks above 1
+retain transcription, including quiet speech below the endpointing threshold.
+Rejection clears the provisional transcript and rearms through the existing
+conversation idle bounds; continuous listening and barge-in remain available.
+This narrow guard is not speaker identification or a general background/echo
+filter. Real-device quiet Dutch/English speech and playback still need acceptance.
+
 The default HTTP voice path supports barge-in during both streaming answers and
 standalone speech. It uses the shared microphone and the existing bounded
 three-poll onset detector; it does not change the chat, STT or TTS provider.

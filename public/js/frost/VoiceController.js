@@ -2,7 +2,7 @@ import { VOICE_CONFIG } from './config.js?v=14';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
 import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=10';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
-import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
+import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=3';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -2013,7 +2013,8 @@ export class VoiceController {
       // never be attributed to this one.
       this._turnEnd = null;
 
-      // Client-side acoustics, measured and reported, deliberately NOT gated.
+      // Client-side acoustics, measured and reported. The near-silent floor
+      // is rejected before transcription; these are not far-field speech gates.
       //
       // The reported far-field case -- a smart speaker three metres away, whose
       // announcement was transcribed as the owner's speech and answered -- is
@@ -2419,6 +2420,16 @@ export class VoiceController {
   }
 
   async _transcribeAudio(audioBlob) {
+    if (isMeasuredRoomFloor(this._turnAcoustics)) {
+      console.log('[Frost] No speech detected: measured-room-floor',
+        JSON.stringify({ client: this._turnAcoustics }));
+      recordVoiceActivity('transcribe', 'Transcribe', 'no speech detected', null, false);
+      this._turnAcoustics = null;
+      this.onTranscript('');
+      if (!this._continueConversation(300, false)) this.resumeListening();
+      return;
+    }
+
     if (audioBlob.size < 5000) {
       console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping transcription');
       // Counts as an unusable turn. This is the branch a silent room takes, so

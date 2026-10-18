@@ -19,8 +19,8 @@
  *      the "success-shaped null" this release has now hit repeatedly.
  *   2. They VARY with the property they claim to measure -- a quiet, dark
  *      source must not produce the same reading as a loud, bright one.
- *   3. Nothing gates on them. The moment a threshold appears here without a
- *      corpus behind it, this release has repeated its own worst mistake.
+ *   3. No far-field admission threshold is invented. The measured near-silent
+ *      room-floor exception is covered by tests/openclaw-barge-in.js.
  *
  * The third is the one that matters most. Two thresholds have already been
  * falsified in this release by measuring the real service; there is no corpus
@@ -215,13 +215,12 @@ check('tilt returns null rather than Infinity on silence', function () {
 });
 
 // ---------------------------------------------------------------------------
-// 3. Nothing gates on it
+// 3. No unmeasured far-field gate
 // ---------------------------------------------------------------------------
 
-check('the measurement is reported, not enforced', function () {
-  // The whole point. Two thresholds in this release were falsified by measuring
-  // the real service; there is no corpus of this room yet, so any comparison
-  // against these numbers would be a bound with nothing behind it.
+check('far-field levels are not used as a speech gate', function () {
+  // The 2026-10-18 incident supports a peak-1 room-floor exception, not a
+  // threshold separating quiet nearby speech from distant speech.
   const gates = [
     /if\s*\([^)]*acoustics\.(peak|meanLevel|tilt)\s*[<>]/,
     /if\s*\([^)]*_turnAcoustics\.(peak|meanLevel|tilt)\s*[<>]/,
@@ -233,6 +232,8 @@ check('the measurement is reported, not enforced', function () {
       'corpus exists to justify that threshold, cite it here and update this ' +
       'check deliberately -- do not delete it');
   }
+  assert.ok(/isMeasuredRoomFloor\(this\._turnAcoustics\)/.test(src),
+    'the separately tested measured-room-floor exception must remain wired');
 });
 
 check('both accepted and rejected turns are logged', function () {
@@ -307,7 +308,7 @@ function acousticsPayloadExpression() {
   // Anchor on the CONSTRUCTING assignment. The `= null` resets share the
   // identifier, and a check that matched those would pass while the payload it
   // names had been deleted -- the failure this file already found in itself.
-  const at = src.search(/this\._turnAcoustics\s*=\s*(?!null)/);
+  const at = src.search(/this\._turnAcoustics\s*=\s*acoustics\.polls/);
   assert.ok(at > -1, 'cannot locate the acoustics payload assignment');
   const end = src.indexOf(';', src.indexOf('durationMs', at));
   assert.ok(end > at, 'cannot locate the end of the acoustics payload');

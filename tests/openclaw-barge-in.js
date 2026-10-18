@@ -21,6 +21,7 @@ try {
   fs.writeFileSync(path.join(tempDir, 'run.mjs'), `
     import assert from 'node:assert';
     import { VoiceController } from './VoiceController.js';
+    import { isMeasuredRoomFloor } from './voiceTranscript.js';
     import './sourcePolicy.js';
 
     let processor;
@@ -536,6 +537,61 @@ try {
     assert.deepStrictEqual(revealOrder, ['execution', 'text'],
       'voice response must expose execution before its first text delta');
 
+    const roomFloor = { peak: 1, polls: 50, loudFrames: 0, threshold: 10 };
+    assert(isMeasuredRoomFloor(roomFloor), 'measured false-turn floor must be recognized');
+    assert(isMeasuredRoomFloor({ ...roomFloor, peak: 0 }), 'digital silence must be recognized');
+    for (const invalid of [
+      null, {}, { ...roomFloor, polls: 0 }, { ...roomFloor, polls: 9 },
+      { ...roomFloor, polls: 1001 }, { ...roomFloor, polls: 10.5 },
+      { ...roomFloor, peak: NaN }, { ...roomFloor, peak: -1 },
+      { ...roomFloor, peak: '1' }, { ...roomFloor, threshold: 1 },
+      { ...roomFloor, loudFrames: 1 },
+    ]) assert(!isMeasuredRoomFloor(invalid), 'incomplete or contradictory evidence is not silence');
+
+    const quietTranscripts = [];
+    const quietVoice = new VoiceController({}, {
+      onStateChange() {}, onTranscript: text => quietTranscripts.push(text),
+    });
+    quietVoice.conversationActive = true;
+    quietVoice.beginConversation();
+    let rearmed = 0;
+    const savedTimeout = globalThis.setTimeout;
+    quietVoice.startRecording = () => { rearmed += 1; };
+    let quietRequests = 0;
+    let quietChats = 0;
+    quietVoice._blobToBase64 = async () => '';
+    quietVoice._fetchWithRetry = async () => {
+      quietRequests += 1;
+      return { json: async () => ({ text: 'A quiet genuine utterance.' }) };
+    };
+    quietVoice._doChat = async () => { quietChats += 1; };
+    quietVoice._turnAcoustics = roomFloor;
+    try {
+      globalThis.setTimeout = callback => { callback(); return 1; };
+      await quietVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+    } finally {
+      globalThis.setTimeout = savedTimeout;
+    }
+    assert.strictEqual(quietRequests, 0, 'room floor must not reach the recognizer');
+    assert.strictEqual(quietChats, 0, 'room floor must not dispatch a model turn');
+    assert.deepStrictEqual(quietTranscripts, [''], 'room floor must not appear as user words');
+    assert.strictEqual(quietVoice._turnAcoustics, null, 'room-floor measurement must not leak to next turn');
+    assert.strictEqual(rearmed, 1, 'room-floor rejection must rearm continuous listening');
+    assert.strictEqual(quietVoice.conversationActive, true);
+    assert.strictEqual(quietVoice._unusableTurns, 1, 'rejected silence must retain existing idle bounds');
+    for (const acoustics of [
+      { ...roomFloor, peak: 2 }, { ...roomFloor, peak: 9 },
+      { ...roomFloor, peak: 17, loudFrames: 1 },
+      { peak: 128, loudFrames: 42, polls: 109, threshold: 10 },
+      null,
+    ]) {
+      assert(!isMeasuredRoomFloor(acoustics), 'quiet speech must not use the endpointing threshold as a gate');
+      quietVoice._turnAcoustics = acoustics;
+      await quietVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+    }
+    assert.strictEqual(quietRequests, 5, 'quiet and unmeasured clips must retain transcription');
+    assert.strictEqual(quietChats, 5, 'quiet speech must retain automatic conversation dispatch');
+
     const transcriptionVoice = new VoiceController({}, { onStateChange() {} });
     transcriptionVoice.conversationActive = true;
     transcriptionVoice.resumeListening = async () => {};
@@ -632,6 +688,8 @@ try {
   const controllerPath = path.join(tempDir, 'VoiceController.js');
   const source = fs.readFileSync(controllerPath, 'utf8');
   const mutations = [
+    ['room-floor admission', 'if (isMeasuredRoomFloor(this._turnAcoustics))',
+      'if (false)', 'room floor must not reach the recognizer'],
     ['typed microphone boundary', 'const armed = voiceInput && !this.muted',
       'const armed = !this.muted', 'typed turn must not acquire voice ownership'],
     ['typed speech rearm', 'if (voiceInput && !this._continueConversation(400, true))',
