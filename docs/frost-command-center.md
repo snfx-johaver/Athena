@@ -77,6 +77,10 @@ identification or proof of echo suppression: quiet speech, humming rejection
 and interruption during playback still require qualification on the actual
 microphone and STT service.
 
+An unsuccessful transcription HTTP response is a visible transcription failure,
+not an empty utterance. It follows the existing listening recovery path without
+counting a backend failure as one of the conversation's silent turns.
+
 ```mermaid
 sequenceDiagram
     autonumber

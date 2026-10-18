@@ -562,7 +562,7 @@ try {
     quietVoice._blobToBase64 = async () => '';
     quietVoice._fetchWithRetry = async () => {
       quietRequests += 1;
-      return { json: async () => ({ text: 'A quiet genuine utterance.' }) };
+      return { ok: true, json: async () => ({ text: 'A quiet genuine utterance.' }) };
     };
     quietVoice._doChat = async () => { quietChats += 1; };
     quietVoice._turnAcoustics = roomFloor;
@@ -601,7 +601,7 @@ try {
     let transcriptionRequests = 0;
     transcriptionVoice._fetchWithRetry = async () => {
       transcriptionRequests += 1;
-      if (transcriptionRequests === 1) return { json: async () => ({ text: 'A first utterance.' }) };
+      if (transcriptionRequests === 1) return { ok: true, json: async () => ({ text: 'A first utterance.' }) };
       return new Promise(resolve => { finishNextTranscription = resolve; });
     };
     transcriptionVoice._doChat = async () => new Promise(resolve => { finishOldModel = resolve; });
@@ -615,9 +615,61 @@ try {
     assert.strictEqual(transcriptionVoice.isTranscribing, true,
       'old model finally must not clear the replacement transcription');
     transcriptionVoice.conversationActive = false;
-    finishNextTranscription({ json: async () => ({ text: '' }) });
+    finishNextTranscription({ ok: true, json: async () => ({ text: '' }) });
     await nextTranscription;
     assert.strictEqual(transcriptionVoice.isTranscribing, false);
+
+    for (const status of [200, 502]) {
+      const errors = [];
+      const transcripts = [];
+      const httpVoice = new VoiceController({}, {
+        onStateChange() {},
+        onError: error => errors.push(error),
+        onTranscript: text => transcripts.push(text),
+      });
+      httpVoice.beginConversation();
+      httpVoice._unusableTurns = 1;
+      httpVoice._blobToBase64 = async () => '';
+      let jsonReads = 0;
+      let resumes = 0;
+      let captures = 0;
+      let chats = 0;
+      httpVoice.resumeListening = () => { resumes += 1; };
+      httpVoice.startRecording = () => { captures += 1; };
+      httpVoice._doChat = async () => { chats += 1; };
+      httpVoice._fetchWithRetry = async () => ({
+        ok: status === 200,
+        status,
+        json: async () => { jsonReads += 1; return status === 200
+          ? { text: '', filtered: 'empty' } : { error: 'Transcription failed' }; },
+      });
+      try {
+        globalThis.setTimeout = callback => { callback(); return 1; };
+        await httpVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+      } finally {
+        globalThis.setTimeout = savedTimeout;
+      }
+      assert.strictEqual(chats, 0, 'empty or failed STT must not dispatch a model');
+      assert.strictEqual(httpVoice.isTranscribing, false, 'HTTP terminal must clear transcription state');
+      assert.strictEqual(httpVoice.isProcessing, false);
+      assert.strictEqual(httpVoice._activeTranscription, null);
+      assert.strictEqual(httpVoice.conversationActive, true, 'HTTP recovery must preserve continuous conversation');
+      if (status === 502) {
+        assert.deepStrictEqual(errors, ['Transcription failed.'], 'non-OK STT must surface a visible failure');
+        assert.deepStrictEqual(transcripts, [], 'non-OK STT is not a successful empty transcript');
+        assert.strictEqual(jsonReads, 0, 'failed response must not enter successful transcript parsing');
+        assert.strictEqual(httpVoice._unusableTurns, 1, 'backend error must not consume the silent-turn allowance');
+        assert.strictEqual(resumes, 1, 'backend error must use existing listening recovery');
+        assert.strictEqual(captures, 0, 'backend error must not pretend a completed silent voice turn');
+      } else {
+        assert.deepStrictEqual(errors, [], 'genuine empty 200 is not an error');
+        assert.deepStrictEqual(transcripts, ['']);
+        assert.strictEqual(jsonReads, 1);
+        assert.strictEqual(httpVoice._unusableTurns, 2, 'genuine silence must retain existing idle limits');
+        assert.strictEqual(captures, 1, 'empty VAD result must rearm continuous capture');
+        assert.strictEqual(resumes, 0);
+      }
+    }
 
     amplitude = 0;
     now = 10000;
@@ -688,6 +740,8 @@ try {
   const controllerPath = path.join(tempDir, 'VoiceController.js');
   const source = fs.readFileSync(controllerPath, 'utf8');
   const mutations = [
+    ['transcription HTTP error', "if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);",
+      '', 'non-OK STT must surface a visible failure'],
     ['room-floor admission', 'if (isMeasuredRoomFloor(this._turnAcoustics))',
       'if (false)', 'room floor must not reach the recognizer'],
     ['typed microphone boundary', 'const armed = voiceInput && !this.muted',

@@ -2488,6 +2488,7 @@ export class VoiceController {
         }),
       }, { timeoutMs: 15000, maxRetries: 2 });
 
+      if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);
       const data = await res.json();
       const rawText = (data.text || '').trim();
       const text = normalizeVoiceTranscript(rawText);
