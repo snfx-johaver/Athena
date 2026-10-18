@@ -491,9 +491,12 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(unowned.result.ok, false);
       for (const d of [diag, badRun.result.diagnostic]) {
         assert.deepStrictEqual(Object.keys(d).sort(), [
-          'argsIsObject', 'exactPolicySet', 'lastSeq', 'phase', 'reason', 'seq', 'sessionIdMatches',
-          'sessionKeyPresent', 'stream', 'surfaceActive', 'surfaceSeen', 'tool']);
+          'argsIsObject', 'exactPolicySet', 'lastSeq', 'phase', 'reason', 'runId', 'seq', 'sessionId',
+          'sessionIdMatches', 'sessionKeyPresent', 'stream', 'surfaceActive', 'surfaceSeen', 'tool']);
         assert.ok(!JSON.stringify(d).includes('web_search'), 'no query or catalog content');
+        for (const k of ['runId', 'sessionId']) {
+          assert.ok(d[k] === null || /^[0-9a-f-]{36}$/.test(d[k]), 'ids are null or UUIDs');
+        }
       }
       assert.strictEqual(ok.result.diagnostic, undefined, 'success carries no diagnostic');
     }

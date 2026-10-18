@@ -7401,7 +7401,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           provider: 'openclaw', reason: 'timeout', receipt: null })}\n\n`);
       } else if (!result.ok) {
         if (result.diagnostic) {
-          console.warn('[UniFi] Tool policy diagnostic:', JSON.stringify(result.diagnostic));
+          console.warn('[UniFi] Tool policy diagnostic:', JSON.stringify({
+            requestId: typeof req.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(req.id) ? req.id : null,
+            ...result.diagnostic,
+          }));
         }
         res.write(`data: ${JSON.stringify({ error: 'Direct UniFi result could not be verified',
           provider: 'openclaw', reason: result.reason, receipt: null })}\n\n`);
