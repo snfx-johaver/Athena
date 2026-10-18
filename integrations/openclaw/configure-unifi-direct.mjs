@@ -68,6 +68,9 @@ export function patchConfig(config, { pluginPath, origin, certificateSha256, sit
   if (result.tools.allow) result.tools.allow = [...withoutUnifi(result.tools.allow), ...TOOLS];
   if (result.tools.alsoAllow) result.tools.alsoAllow = withoutUnifi(result.tools.alsoAllow);
   result.tools.deny = [...new Set([...(result.tools.deny || []).filter(name => !TOOLS.includes(name)), ...RETIRED_TOOLS])];
+  if (result.plugins?.$include !== undefined) {
+    throw new Error('plugins is supplied by $include; its allowlist must be extended in the included file');
+  }
   result.plugins ||= {};
   result.plugins.load ||= {};
   result.plugins.load.paths = [...new Set([...(result.plugins.load.paths || []), pluginPath])];
