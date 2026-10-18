@@ -499,6 +499,28 @@ async function httpTurnFixture(options = {}) {
         }
       }
       assert.strictEqual(ok.result.diagnostic, undefined, 'success carries no diagnostic');
+      const item = (seq, phase, name = 'tool_describe') => ({
+        stream: 'item', seq, envelope: {}, data: { phase, name, toolCallId: `call-${seq + 1}` },
+      });
+      const describe = { id: target.name };
+      const withItems = await run([surface(), item(2, 'start'), tool('tool_describe', 3, describe),
+        item(4, 'end'), { stream: 'tool', seq: 5, envelope: { sessionId: 'prepared-session' },
+          data: { phase: 'result', name: 'tool_describe', toolCallId: 'call-3' } }, retired(6)]);
+      assert.strictEqual(withItems.result.ok, true, `item presentation ignored: ${JSON.stringify(withItems.result)}`);
+      assert.deepStrictEqual(withItems.result.toolEvents, [], 'presentation never counts as a target effect');
+      const sameSeq = await run([surface(), { ...item(2, 'start'), data: { phase: 'start', name: 'tool_describe',
+        toolCallId: 'call-2' } }, tool('tool_describe', 2, describe),
+        { stream: 'tool', seq: 3, envelope: { sessionId: 'prepared-session' },
+          data: { phase: 'result', name: 'tool_describe', toolCallId: 'call-2' } }, retired(4)]);
+      assert.strictEqual(sameSeq.result.ok, true, 'item frame does not poison the authoritative start');
+      const forged = await run([surface(), item(2, 'start'), { stream: 'tool', seq: 3,
+        envelope: { sessionId: 'prepared-session' },
+        data: { phase: 'result', name: 'tool_describe', toolCallId: 'call-3' } }]);
+      assert.strictEqual(forged.result.ok, false, 'item start cannot stand in for an authoritative start');
+      assert.strictEqual(forged.result.diagnostic.reason, 'result_without_control_start');
+      const missingIdentity = await run([surface(), { stream: 'tool', seq: 2, envelope: {},
+        data: { phase: 'start', name: 'tool_describe', toolCallId: 'call-2' } }]);
+      assert.strictEqual(missingIdentity.result.diagnostic.reason, 'control_session_id');
     }
     for (const events of [
       [call()],
