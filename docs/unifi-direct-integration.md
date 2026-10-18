@@ -105,6 +105,30 @@ Deployment is not accepted until native effective inventory, successful tool
 audit, authenticated SNFX result and hub retirement are observed. API probe
 success must not be described as completed migration.
 
+## Completed cutover
+
+On 2026-10-18, the user confirmed the deployed UniFi integration worked and
+authorized retirement of its aggregate-hub path. The native direct Network read
+had a successful retained tool audit; SNFX's missing `tool-events` subscription
+and raw-versus-hashed audit call identity mismatch were repaired in `d68742ac`
+and integrated in `4be90fbe`. User functional confirmation was accepted without
+another model acceptance run.
+
+At 21:38:48 UTC, the deployment owner removed only the aggregate hub's `network`
+and `protect` upstreams. Service/catalogue readback found zero legacy UniFi
+tools; all five unrelated upstreams remained ready with their 66 tools exactly
+preserved. The hub stayed healthy, native configuration and includes were
+unchanged, and direct GRID ownership remained intact. Dedicated proxy services,
+secrets, history and rollback assets were retained. No model calls or device
+changes were made during retirement.
+
+The protected hub backup is
+`/mnt/user/appdata/mcp-hub/retirement-unifi-20261018-2137-reconciled/hub.before.private.json`.
+The resulting hub configuration SHA-256 is
+`cb8e5eef1525e4caa5f9625f2c5f11b699ccced3c15b5b9274f554d0ac7579a8`.
+This completes the read/status-first migration described above, not an
+expansion of mutation authority.
+
 ## Rollback
 
 Restore the protected native config backup and former hub upstreams, then
