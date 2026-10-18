@@ -471,6 +471,14 @@ async function httpTurnFixture(options = {}) {
         'only a streamed concrete target with matching audit proves execution');
       assert.strictEqual(result.observedToolSources[0].toolName, 'web_search');
     }
+    {
+      const actual = { queries: [{ query: 'web_search', limit: 8 }] };
+      const ok = await run([surface(), tool('tool_search', 2, actual), retired(3)]);
+      assert.strictEqual(ok.result.ok, true, `pinned discovery args shape: ${JSON.stringify(ok.result)}`);
+      const noSurface = await run([tool('tool_search', 1, actual)]);
+      assert.strictEqual(noSurface.result.ok, false);
+      assert.strictEqual(noSurface.result.code, 'tool_policy_violation');
+    }
     for (const events of [
       [call()],
       [surface(), call(2, 'exec')],
