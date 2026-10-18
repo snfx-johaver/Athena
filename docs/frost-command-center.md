@@ -67,6 +67,16 @@ Existing user-enabled listening is not silently muted, and stored preferences
 and browser permissions are unchanged. Explicit microphone and spoken turns
 retain transcription, spoken interruption and their normal listening lifecycle.
 
+The local batch transcription proxy explicitly enables the STT service's speech
+VAD (`vad_filter=true`); that HTTP service otherwise defaults it off. Browser
+amplitude checks still determine when a recording ends, not whether it contains
+speech. This leaves automatic language detection, microphone ownership and
+spoken interruption unchanged, and adds no client amplitude or word filter.
+OpenAI requests do not receive the local-only option. VAD is not speaker
+identification or proof of echo suppression: quiet speech, humming rejection
+and interruption during playback still require qualification on the actual
+microphone and STT service.
+
 ```mermaid
 sequenceDiagram
     autonumber

@@ -8310,6 +8310,12 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       // Faster-Whisper's OpenAI-compatible endpoint both return per-segment
       // `no_speech_prob` and `avg_logprob` under verbose_json.
       `--${boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\nverbose_json\r\n`,
+      // The local HTTP handler defaults VAD off; amplitude endpointing in the
+      // browser is not speech detection. Keep this backend-specific field out
+      // of OpenAI requests and retain the local model's own VAD defaults.
+      ...(sttRoute === 'local'
+        ? [`--${boundary}\r\nContent-Disposition: form-data; name="vad_filter"\r\n\r\ntrue\r\n`]
+        : []),
       `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
     ];
 
