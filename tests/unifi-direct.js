@@ -245,6 +245,19 @@ async function main() {
     assert.deepEqual(observed.requiredToolPrefixes, ['unifi_network__']);
     for (const prefix of observed.requiredToolPrefixes) assert.match(prefix, /^[a-zA-Z0-9_.-]+__$/);
     assert.equal((await execute([])).ok, false);
+    {
+      const bare = { ...receipt, evidence: [] };
+      const run = async textOut => runUnifiTurn({ text, sessionId: 'test',
+        run: async () => ({ ok: true, text: textOut, toolEvents: [event] }) });
+      const noEvidence = await run('WAN ok.\nSNFX_EXECUTION_RECEIPT\n' + JSON.stringify(bare));
+      assert.equal(noEvidence.reason, 'missing_grounding_tool_receipt', 'valid receipt without tool evidence is not "missing"');
+      const crlf = await run('WAN ok.\r\nSNFX_EXECUTION_RECEIPT\r\n' + JSON.stringify(receipt));
+      assert.equal(crlf.ok, false);
+      assert.equal(crlf.reason, 'unifi_receipt_missing');
+      assert.deepEqual([crlf.diagnostic.markerFound, crlf.diagnostic.charBeforeMarker, crlf.diagnostic.charAfterMarker],
+        [true, 10, 13], 'diagnostic pinpoints marker framing without leaking text');
+      assert.ok(!JSON.stringify(crlf.diagnostic).includes('WAN'));
+    }
     assert.equal((await execute([{ ...event, toolName: 'network__unifi_tool_index' }])).ok, false);
     assert.equal((await runUnifiTurn({ text: 'Check UniFi Network and Protect health', sessionId: 'test',
       run: async () => ({ ok: true, text: output, toolEvents: [event] }) })).ok, false);
