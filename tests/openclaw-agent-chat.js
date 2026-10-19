@@ -2137,6 +2137,31 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(result.ok, false);
       assert.strictEqual(result.reason, 'empty_response');
     });
+    await check('a terminal receipt explicitly bound to another run is never used as the current result', async () => {
+      const stale = 'Three checks passed successfully; a fourth check was not executed.';
+      for (const terminal of [
+        { runId: 'previous-main-run', status: 'ok', terminalReply: { disposition: 'visible', text: stale } },
+        { runId: 'previous-main-run', status: 'ok', terminalReply: { disposition: 'suppressed' } },
+      ]) {
+        const scenario = {
+          terminal,
+          afterMessages: [{ role: 'assistant', content: stale, __openclaw: { seq: 5 } }],
+        };
+        const result = await runOpenclawAgentTurn({
+          env: {
+            OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+            OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+          },
+          messages: [{ role: 'user', content: 'Create a three-step status badge plan.' }],
+          sessionId: 'forge-session',
+          clientPackages: fakePackages(scenario),
+          deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-stale-terminal-'))),
+        });
+        assert.strictEqual(result.ok, false);
+        assert.notStrictEqual(result.text, stale);
+        assert.strictEqual(result.code, 'run_result_mismatch');
+      }
+    });
     await check('history fallback accepts a sole uncorrelated legacy assistant message', async () => {
       const result = await runOpenclawAgentTurn({
         env: {
