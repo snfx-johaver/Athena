@@ -105,18 +105,24 @@ function buildRuntimeBoards(source, measuredAt) {
   }
   let blocked = 0;
   let pending = 0;
+  let unknownState = 0;
+  // trackedDownloadState is optional upstream: an omitted state is an unknown, not a failed read.
+  const omittedState = value => value === undefined || value === null
+    || (typeof value === 'string' && !value.trim());
   const queuesAvailable = ['radarr', 'sonarr'].every(key => Array.isArray(source.downloads?.[key])
-    && source.downloads[key].every(entry => entry && typeof entry.trackedDownloadState === 'string'
-      && entry.trackedDownloadState.trim()));
+    && source.downloads[key].every(entry => entry && typeof entry === 'object' && !Array.isArray(entry)
+      && (omittedState(entry.trackedDownloadState) || typeof entry.trackedDownloadState === 'string')));
   if (queuesAvailable) {
     const seen = new Set();
     for (const service of ['radarr', 'sonarr']) {
-      for (const entry of source.downloads[service]) {
-        const state = String(entry.trackedDownloadState || '');
+      for (const [index, entry] of source.downloads[service].entries()) {
+        const known = !omittedState(entry.trackedDownloadState);
+        const state = known ? entry.trackedDownloadState.trim() : '';
         const title = String(entry.title || '').trim().slice(0, 160);
-        const key = `${service}:${title}`;
+        const key = title ? `${service}:${title}` : `${service}:#${index}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        if (!known) unknownState += 1;
         if (state === 'importPending') pending += 1;
         if (state === 'importBlocked' || entry.errorMessage) {
           blocked += 1;
@@ -127,13 +133,23 @@ function buildRuntimeBoards(source, measuredAt) {
         }
       }
     }
-    mediaKpis.push(metric('blocked-imports-sample', 'Blocked imports (up to 15 per service)', blocked, sourceTime('downloads')));
-    mediaKpis.push(metric('pending-imports-sample', 'Awaiting import (up to 15 per service)', pending, sourceTime('downloads')));
+    const bound = unknownState > 0 ? 'At least ' : '';
+    mediaKpis.push(metric('blocked-imports-sample', `${bound}blocked imports (up to 15 per service)`, blocked, sourceTime('downloads')));
+    mediaKpis.push(metric('pending-imports-sample', `${bound}awaiting import (up to 15 per service)`, pending, sourceTime('downloads')));
+    if (unknownState > 0) {
+      mediaKpis.push(metric('unknown-state-imports-sample', 'Queue entries without a reported state (up to 15 per service)',
+        unknownState, sourceTime('downloads')));
+      mediaItems.push(item('downloads-unknown-state', `${unknownState} queue ${unknownState === 1 ? 'entry has' : 'entries have'} no reported import state`,
+        'Their state is unknown, so they are not counted as pending or blocked unless the queue reported an error. Check Radarr and Sonarr directly.',
+        { priority: 'low' }));
+    }
   } else mediaItems.push(item('downloads-unavailable', 'Download queues could not be read',
     'Check Radarr and Sonarr before retrying any request.'));
   mediaSections.push(section('downloads', 'Download queues', 'media__get_download_status',
     queuesAvailable,
-    'Both queue samples were read (up to 15 per service); an empty sample means no entries were returned, not full-library completion.',
+    unknownState > 0
+      ? `Both queue samples were read (up to 15 per service), but ${unknownState} entries reported no import state; pending and blocked counts are lower bounds. An empty sample is not full-library completeness.`
+      : 'Both queue samples were read (up to 15 per service); an empty sample means no entries were returned, not full-library completion.',
     'A Radarr or Sonarr queue sample is missing. Restore the existing source; do not retry or remove downloads blindly.'));
   const sessions = count(source.sessions?.activeSessions);
   if (sessions !== null) mediaKpis.push(metric('active-playback', 'Active playback sessions', sessions, sourceTime('sessions')));

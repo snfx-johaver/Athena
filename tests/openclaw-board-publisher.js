@@ -316,6 +316,39 @@ async function main() {
     { id: 'binary_sensor.all_smoke_sensors', label: 'Smoke', state: 'on', href: '/household' },
   ] } }, at)[2];
   assert.ok(activeAlert.metadata.executive.items.some(entry => entry.priority === 'critical' && /Smoke/.test(entry.title)));
+  const downloadsOf = downloads => {
+    const board = buildRuntimeBoards({ ...observed, downloads }, at)[0].metadata.executive;
+    return { board, section: board.source_sections.find(entry => entry.id === 'downloads') };
+  };
+  const mixed = downloadsOf({
+    radarr: [{ title: 'Known', trackedDownloadState: 'importBlocked' }],
+    sonarr: [{ title: 'No state' }, { title: 'Pending', trackedDownloadState: 'importPending' },
+      { title: 'Errored, no state', errorMessage: 'x' }],
+  });
+  assert.equal(mixed.section.state, 'available', 'One omitted optional state must not reject the whole queue');
+  assert.match(mixed.section.detail, /lower bounds/);
+  assert.equal(mixed.board.kpis.find(kpi => kpi.id === 'blocked-imports-sample').value, '2');
+  assert.equal(mixed.board.kpis.find(kpi => kpi.id === 'pending-imports-sample').value, '1');
+  assert.match(mixed.board.kpis.find(kpi => kpi.id === 'pending-imports-sample').label, /^At least/);
+  assert.equal(mixed.board.kpis.find(kpi => kpi.id === 'unknown-state-imports-sample').value, '2');
+  assert.ok(mixed.board.items.some(entry => entry.id === 'downloads-unknown-state'));
+  const allKnown = downloadsOf({ radarr: [{ title: 'A', trackedDownloadState: 'downloading' }], sonarr: [] });
+  assert.equal(allKnown.section.state, 'available');
+  assert.ok(!allKnown.board.kpis.some(kpi => kpi.id === 'unknown-state-imports-sample'));
+  assert.doesNotMatch(allKnown.board.kpis.find(kpi => kpi.id === 'pending-imports-sample').label, /^At least/);
+  const untitled = downloadsOf({ radarr: [{}, {}], sonarr: [] });
+  assert.equal(untitled.board.kpis.find(kpi => kpi.id === 'unknown-state-imports-sample').value, '2');
+  for (const bad of [
+    { radarr: [{ trackedDownloadState: 7 }], sonarr: [] },
+    { radarr: ['text'], sonarr: [] },
+    { radarr: [null], sonarr: [] },
+    { radarr: { error: 'backend failed' }, sonarr: [] },
+    { radarr: [] },
+  ]) {
+    const result = downloadsOf(bad);
+    assert.equal(result.section.state, 'unavailable', JSON.stringify(bad));
+    assert.ok(!result.board.kpis.some(kpi => /imports-sample/.test(kpi.id)));
+  }
   const old = '2026-10-11T10:00:00.000Z';
   const staleSource = buildRuntimeBoards({ ...observed, sourceTimes: { gateway: old } }, at)[1];
   assert.equal(staleSource.metadata.executive.source_sections.find(section => section.id === 'gateway').state, 'stale');
