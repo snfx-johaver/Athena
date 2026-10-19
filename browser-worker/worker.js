@@ -22,6 +22,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 const MAX_ACTIVE_JOBS = Math.max(1, Math.min(4, Number(process.env.BROWSER_MAX_ACTIVE_JOBS || 2)));
 const jobs = new Map();
 let browserPromise;
+const INTERACTIVE_SELECTOR = ':is(a, button, input, textarea, select, [role="button"], [contenteditable="true"]):visible';
 
 function json(res, status, body) {
   const payload = JSON.stringify(body);
@@ -99,10 +100,19 @@ async function getBrowser() {
 async function snapshot(job) {
   const page = job.page;
   const elements = [];
-  const locator = page.locator('a, button, input, textarea, select, [role="button"], [contenteditable="true"]');
-  const count = Math.min(await locator.count(), 80);
-  for (let index = 0; index < count; index += 1) {
-    const item = locator.nth(index);
+  const refs = new Map();
+  const locator = page.locator(INTERACTIVE_SELECTOR);
+  const candidates = await locator.evaluateAll((nodes) => nodes
+    .map((node, index) => ({
+      index,
+      modal: Boolean(node.closest('dialog[open], [role="dialog"], [aria-modal="true"]')),
+    }))
+    .sort((left, right) => Number(right.modal) - Number(left.modal) || left.index - right.index)
+    .slice(0, 80));
+  for (const { index } of candidates) {
+    const item = await locator.nth(index).elementHandle();
+    if (!item) continue;
+    let retained = false;
     try {
       if (!await item.isVisible()) continue;
       const data = await item.evaluate((node) => ({
@@ -113,14 +123,22 @@ async function snapshot(job) {
         href: node.href || '',
       }));
       const ref = `e${elements.length + 1}`;
-      elements.push({ ref, index, ...data });
+      const element = { ref, index, ...data };
+      elements.push(element);
+      refs.set(ref, { ...element, handle: item });
+      retained = true;
     } catch {
       // A detached element simply does not enter this snapshot.
+    } finally {
+      if (!retained) await item.dispose();
     }
   }
   const text = await page.locator('body').innerText({ timeout: 3000 }).catch(() => '');
   const image = await page.screenshot({ type: 'jpeg', quality: 62, fullPage: false });
-  job.refs = new Map(elements.map((element) => [element.ref, element]));
+  for (const element of job.refs.values()) {
+    if (element.handle) await element.handle.dispose();
+  }
+  job.refs = refs;
   job.url = page.url();
   job.screenshot = `data:image/jpeg;base64,${image.toString('base64')}`;
   return {
@@ -361,6 +379,9 @@ async function execute(job, action) {
   if (['click', 'type'].includes(action.type) && !element) {
     throw new Error('A current element reference is required');
   }
+  if (['click', 'type'].includes(action.type) && !element.handle) {
+    throw new Error('The selected element is no longer available');
+  }
   if (action.ref && !element) throw new Error('The selected element is no longer available');
   if (action.type === 'navigate') await assertSafeUrl(action.url);
   const classification = classifyAction(action, element);
@@ -387,11 +408,9 @@ async function execute(job, action) {
   if (action.type === 'navigate') {
     await page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   } else if (action.type === 'click') {
-    await page.locator('a, button, input, textarea, select, [role="button"], [contenteditable="true"]')
-      .nth(element.index).click({ timeout: 10_000 });
+    await element.handle.click({ timeout: 10_000 });
   } else if (action.type === 'type') {
-    await page.locator('a, button, input, textarea, select, [role="button"], [contenteditable="true"]')
-      .nth(element.index).fill(String(action.text || '').slice(0, 4000), { timeout: 10_000 });
+    await element.handle.fill(String(action.text || '').slice(0, 4000), { timeout: 10_000 });
   } else if (action.type === 'scroll') {
     await page.mouse.wheel(0, action.direction === 'up' ? -650 : 650);
   } else if (action.type === 'back') {

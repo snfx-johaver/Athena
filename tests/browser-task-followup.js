@@ -12,7 +12,7 @@ const {
 const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
 const worker = fs.readFileSync(path.join(__dirname, '..', 'browser-worker', 'worker.js'), 'utf8');
 
-function loadWorker() {
+function loadWorker(source = worker) {
   const timers = [];
   const effects = [];
   const policy = require('../browser-worker/policy');
@@ -43,7 +43,7 @@ function loadWorker() {
       return require(name);
     },
   };
-  vm.runInNewContext(`${worker}\nthis.api = { plan, execute, approval, manualAction, waitIfPaused, jobs, publicJob };`, context);
+  vm.runInNewContext(`${source}\nthis.api = { snapshot, plan, execute, approval, manualAction, waitIfPaused, jobs, publicJob };`, context);
   const job = {
     page: {
       goto: async url => effects.push(['navigate', url]),
@@ -51,6 +51,7 @@ function loadWorker() {
       locator: () => ({ nth: () => ({
         click: async () => effects.push(['click']),
         fill: async text => effects.push(['type', text]),
+        dispose: async () => {},
       }) }),
       goBack: async () => effects.push(['back']),
       mouse: { wheel: async (...args) => effects.push(['scroll', ...args]) },
@@ -59,6 +60,7 @@ function loadWorker() {
     events: [], refs: new Map([['e1', { index: 0, text: 'Read details' }]]),
     status: 'running', takeover: false, cancelled: false, controlVersion: 1, deadline: 10_000,
   };
+  job.refs.get('e1').handle = job.page.locator('').nth(0);
   return { context, timers, effects, job, api: context.api };
 }
 
@@ -71,6 +73,50 @@ async function check(label, fn) {
 
 (async () => {
   console.log('\nbrowser task follow-up lifecycle');
+
+  await check('snapshot bounds visible controls after prioritizing dialogs and executes the same referenced target', async () => {
+    for (const hidden of [true, false]) {
+      const { api, job, effects } = loadWorker();
+      const nodes = [
+        ...Array.from({ length: 80 }, () => ({
+          hidden, tagName: 'BUTTON', innerText: 'Background control',
+          closest: () => null, getAttribute: () => null,
+        })),
+        {
+          tagName: 'BUTTON', innerText: 'Accept fixture terms',
+          closest: () => ({}), getAttribute: () => null,
+        },
+      ];
+      job.page.locator = (selector) => {
+        if (selector === 'body') return { innerText: async () => 'Local consent fixture' };
+        const selected = selector.includes(':visible') ? nodes.filter(node => !node.hidden) : nodes;
+        return {
+          count: async () => selected.length,
+          evaluateAll: async fn => fn(selected),
+          nth: index => ({ elementHandle: async () => ({
+            isVisible: async () => !selected[index].hidden,
+            evaluate: async fn => fn(selected[index]),
+            click: async () => effects.push(['click', selected[index].innerText]),
+            dispose: async () => {},
+          }) }),
+        };
+      };
+      job.page.screenshot = async () => Buffer.from('fixture');
+      job.page.title = async () => 'Local consent fixture';
+      const observed = await api.snapshot(job);
+      assert.strictEqual(observed.elements[0].text, 'Accept fixture terms');
+      assert.strictEqual(observed.elements.length, hidden ? 1 : 80);
+      assert.strictEqual(observed.elements[0].index, hidden ? 0 : 80);
+      const pending = api.execute(job, { type: 'click', ref: observed.elements[0].ref });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(job.status, 'awaiting_approval');
+      assert.deepStrictEqual(effects, []);
+      job.page.locator = () => assert.fail('An approved target must not be resolved again by DOM index');
+      job.resolveApproval(true);
+      await pending;
+      assert.deepStrictEqual(effects, [['click', 'Accept fixture terms']]);
+    }
+  });
 
   await check('follow-up resumes the same browser job without creating replacement state', async () => {
     let resolved = 0;
@@ -535,7 +581,10 @@ async function check(label, fn) {
     const render = app.match(/^      function renderBrowserTask\(task\) \{[^]*?^      \}/m)[0];
     for (const fieldType of ['text', 'password']) {
       const { api, job, effects } = loadWorker();
-      job.refs.set('e1', { index: 0, tag: 'input', type: fieldType, label: 'Search Wikipedia' });
+      job.refs.set('e1', {
+        index: 0, tag: 'input', type: fieldType, label: 'Search Wikipedia',
+        handle: job.refs.get('e1').handle,
+      });
       job.url = 'https://example.com';
       const text = '<img src=x onerror=alert(1)>\n"SNFX audit" ' + 'x'.repeat(4100);
       const pending = api.execute(job, { type: 'type', ref: 'e1', text });

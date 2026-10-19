@@ -370,6 +370,9 @@ Curator and Grid use that same arrow without duplicate text buttons. Short metri
 labels and values share one row; longer readings and briefings retain wrapping.
 The browser-task launcher is a labelled 44px icon button with a brief soft animation,
 not a full-width text action. Reduced motion disables its animation.
+Browser snapshots include at most 80 visible interactive controls, prioritizing
+visible dialogs. Consequential clicks still require approval; references retain
+the observed DOM node so page reordering cannot redirect an approved action.
 Cards reuse the Command menu's role portraits, cropped to the character; uploaded
 agent portraits from the authenticated board catalogue take precedence. Compact
 headers keep portraits, names and reorder/minimize controls on one row. Cards use
