@@ -142,8 +142,25 @@ async function main() {
     const snapshot = buildHomeSnapshot(fixture(), { ...options, connected: false, reason: 'MCP unavailable' });
     assert.deepEqual(snapshot.badges, []);
     assert.equal(snapshot.checkedAt, null);
+    assert.deepEqual(snapshot.alertSignals, []);
     assert.equal(snapshot.security, null);
     assert.equal(snapshot.summary, 'MCP unavailable');
+  });
+  await check('inactive alert readings remain explicit even when their presentation badges are hidden', () => {
+    const states = fixture();
+    const ids = ['binary_sensor.all_smoke_sensors', 'binary_sensor.all_water_sensors',
+      'binary_sensor.all_doors', 'binary_sensor.all_windows'];
+    for (const id of ids) states.get(id).state = 'off';
+    const snapshot = buildHomeSnapshot(states, options);
+    assert.ok(ids.every(id => !badge(snapshot, id)));
+    assert.equal(snapshot.alertSignals.length, 4);
+    assert.ok(snapshot.alertSignals.every(signal => signal.state === 'off' && signal.checkedAt === options.checkedAt));
+    states.delete(ids[0]);
+    states.get(ids[1]).state = 'unknown';
+    const partial = buildHomeSnapshot(states, options);
+    assert.equal(partial.alertSignals[0].state, null);
+    assert.equal(partial.alertSignals[1].state, null);
+    assert.ok(!JSON.stringify(partial.alertSignals).includes('NEVER_EXPOSE'));
   });
   const states = fixture();
   const calls = [];

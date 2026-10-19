@@ -258,7 +258,7 @@ async function main() {
   assert.equal(jsonExecutive.metadata.executive.items[0].id, 'service-down');
   assert.equal(jsonExecutive.summary, 'Two services need attention');
 
-  const { buildRuntimeBoards, messagingStatus, publishBoards } = require('../integrations/openclaw/publish-runtime-boards');
+  const { buildRuntimeBoards, messagingStatus, publishBoards, settleSources, collectRuntimeSources } = require('../integrations/openclaw/publish-runtime-boards');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'),
     /^COPY integrations\/openclaw\/publish-runtime-boards\.js \.\/integrations\/openclaw\/publish-runtime-boards\.js$/m,
     'The actual production image must contain the scheduled board producer');
@@ -294,6 +294,111 @@ async function main() {
   assert.ok(unavailable.every(snapshot => snapshot.metadata.executive.items.length > 0));
   assert.ok(unavailable.every(snapshot => snapshot.metadata.executive.kpis.length === 0));
   assert.doesNotMatch(unavailable.map(snapshot => snapshot.summary).join('\n'), /healthy|no alerts|store is present/i);
+  assert.ok(unavailable.every(snapshot => snapshot.synopsis.status === 'grey'));
+  assert.ok(unavailable.every(snapshot => snapshot.summary.startsWith('Under construction:')));
+  assert.match(unavailable[1].body_md, /availability is unknown/);
+  assert.doesNotMatch(unavailable[1].body_md, /OpenClaw is not responding/);
+  const quiet = buildRuntimeBoards({
+    ...observed, library: { sections: [] }, downloads: { radarr: [], sonarr: [] },
+    movieSubtitles: { totalMissing: 0 }, episodeSubtitles: { totalMissing: 0 },
+    home: { connected: true, badges: [], alertSignals: [
+      'binary_sensor.all_smoke_sensors', 'binary_sensor.all_water_sensors',
+      'binary_sensor.all_doors', 'binary_sensor.all_windows',
+    ].map(id => ({ id, label: id, state: 'off' })) }, agentFailures: [],
+  }, at);
+  assert.ok(quiet[0].metadata.executive.source_sections.every(section => section.state === 'available'));
+  assert.ok(quiet[0].metadata.executive.kpis.every(kpi => kpi.value === '0'));
+  assert.ok(quiet[2].metadata.executive.source_sections.every(section => section.state === 'available'));
+  assert.doesNotMatch(quiet[2].summary, /Under construction/);
+  assert.equal(snapshots[2].metadata.executive.source_sections.filter(section => section.state === 'unavailable').length, 4,
+    'A connected home snapshot with no alert readings is not proof of clear sensors');
+  const activeAlert = buildRuntimeBoards({ ...observed, home: { connected: true, alertSignals: [
+    { id: 'binary_sensor.all_smoke_sensors', label: 'Smoke', state: 'on', href: '/household' },
+  ] } }, at)[2];
+  assert.ok(activeAlert.metadata.executive.items.some(entry => entry.priority === 'critical' && /Smoke/.test(entry.title)));
+  const old = '2026-10-11T10:00:00.000Z';
+  const staleSource = buildRuntimeBoards({ ...observed, sourceTimes: { gateway: old } }, at)[1];
+  assert.equal(staleSource.metadata.executive.source_sections.find(section => section.id === 'gateway').state, 'stale');
+  assert.equal(staleSource.metadata.executive.kpis.find(kpi => kpi.id === 'plugin-errors').measured_at, old);
+  const sourceErrors = [];
+  const settled = await settleSources({
+    library: async () => { throw new Error('SOURCE_FAILURE_CONTROL'); },
+    gateway: async () => ({ reachable: true, pluginErrors: 0 }),
+    home: async () => ({ connected: true, checkedAt: 'invalid-date' }),
+  }, message => sourceErrors.push(message));
+  assert.equal(settled.values.library, null);
+  assert.equal(settled.sourceStates.library.state, 'error');
+  assert.equal(settled.values.gateway.pluginErrors, 0);
+  assert.equal(settled.sourceStates.home.state, 'error');
+  assert.equal(sourceErrors.length, 2);
+  assert.ok(!JSON.stringify(settled).includes('SOURCE_FAILURE_CONTROL'));
+  const splitSources = buildRuntimeBoards({ ...settled.values, ...settled, sourceTimes: {} }, at);
+  assert.equal(splitSources[0].metadata.executive.source_sections.find(section => section.id === 'library').state, 'error');
+  assert.equal(splitSources[1].metadata.executive.source_sections.find(section => section.id === 'gateway').state, 'available');
+
+  const mcp = require('../lib/mcpClient');
+  const architecture = require('../lib/architectureStatus');
+  const gatewayApi = require('../lib/openclawGateway');
+  const gatewaySettings = require('../lib/gatewayIntegrationSettings');
+  const homeApi = require('../lib/homeAssistantWidget');
+  const dal = require('../migrate/dal');
+  const mocks = [
+    [mcp, 'listTools'], [mcp, 'callTool'], [architecture, 'probeMcpHub'],
+    [gatewayApi, 'getGatewayStatus'], [gatewaySettings, 'applyGatewayRuntimeEnv'],
+    [homeApi, 'loadHomeAssistantSnapshot'], [dal, 'getPool'],
+  ].map(([target, key]) => ({ target, key, original: target[key] }));
+  const consoleError = console.error;
+  try {
+    const calls = [];
+    const names = ['media__get_library', 'media__get_download_status', 'media__get_subtitle_status',
+      'media__get_active_sessions', 'whatsapp__get_connection_status'];
+    let readOnly = true, warnings = [];
+    mcp.listTools = async () => ({ tools: names.map(name => ({ name, annotations: { readOnlyHint: readOnly } })),
+      routes: Object.fromEntries(names.map(name => [name, {}])), warnings });
+    mcp.callTool = async (_route, name, args) => {
+      calls.push({ name, args });
+      const values = { media__get_library: observed.library, media__get_download_status: observed.downloads,
+        media__get_subtitle_status: { totalMissing: 0 }, media__get_active_sessions: { activeSessions: 0 } };
+      return { ok: true, text: name === 'whatsapp__get_connection_status'
+        ? 'Connected: Yes\nPending Approvals: 0' : JSON.stringify(values[name]) };
+    };
+    architecture.probeMcpHub = async () => observed.hub;
+    gatewayApi.getGatewayStatus = async () => observed.gateway;
+    gatewaySettings.applyGatewayRuntimeEnv = () => {};
+    homeApi.loadHomeAssistantSnapshot = async () => ({ connected: true, badges: [], alertSignals: [] });
+    dal.getPool = () => ({ query: async sql => ({ rows: sql.includes('to_regclass') ? [{ present: false }] : [] }) });
+    console.error = () => {};
+    const collected = await collectRuntimeSources({ integrations: {} }, {});
+    assert.equal(calls.length, 6);
+    assert.equal(collected.sessions.activeSessions, 0);
+    assert.equal(collected.memoryStorePresent, false);
+    assert.deepEqual(collected.sourceStates, {});
+    assert.ok(Date.parse(collected.sourceTimes.sessions) > 0);
+    for (const declaration of [false, undefined]) {
+      readOnly = declaration;
+      calls.length = 0;
+      const disabled = await collectRuntimeSources({ integrations: {} }, {});
+      assert.equal(calls.length, 0, 'Absent or negative read-only metadata cannot authorize source collection');
+      assert.equal(disabled.sourceStates.library.state, 'disabled');
+      assert.equal(disabled.gateway.reachable, true);
+    }
+    readOnly = true;
+    warnings = ['Duplicate tool "media__get_library" from other source was dropped'];
+    calls.length = 0;
+    const conflicted = await collectRuntimeSources({ integrations: {} }, {});
+    assert.equal(calls.length, 0);
+    assert.equal(conflicted.sourceStates.library.state, 'error');
+    warnings = [];
+    dal.getPool = () => ({ query: async () => { throw new Error('DATABASE_FAILURE_CONTROL'); } });
+    const independent = await collectRuntimeSources({ integrations: {} }, {});
+    assert.equal(independent.gateway.reachable, true);
+    assert.equal(independent.sourceStates.memory.state, 'error');
+    assert.equal(independent.sourceStates.agentFailures.state, 'error');
+    assert.equal(independent.sessions.activeSessions, 0);
+  } finally {
+    for (const { target, key, original } of mocks) target[key] = original;
+    console.error = consoleError;
+  }
   const fetchReceipt = value => async () => ({ ok: true, json: async () => value });
   const receipt = {
     accepted: 4, rejected: 0,

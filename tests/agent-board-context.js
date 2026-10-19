@@ -126,10 +126,14 @@ check('structured executive context replaces operational Markdown narration', ()
         priority: 'high',
       }],
       kpis: [],
+      source_sections: [{ id: 'read', label: 'Read source', source: 'Existing configured source',
+        state: 'error', detail: 'The source read failed; do not infer an all-clear.', observed_at: '' }],
     },
   }, 1200);
   assert.match(text, /Approve the renewal/);
   assert.doesNotMatch(text, /Bottom line|Today summary|acting agent/i);
+  assert.match(text, /source_sections/);
+  assert.match(text, /do not infer an all-clear/);
 
   const context = buildAgentBoardContext([{
     id: 4,

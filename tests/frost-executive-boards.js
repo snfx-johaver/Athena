@@ -183,6 +183,28 @@ check('rejects unknown fields, duplicate IDs, invalid URLs, dates, and unbounded
       ...executive().items[0], id: `item-${index}`,
     })),
   })).error, /at most 100/);
+  const section = { id: 'library', label: 'Plex inventory', source: 'media__get_library',
+    state: 'available', detail: '0 items returned from the checked library.', observed_at: '2026-10-09T11:59:00.000Z' };
+  const sources = normaliseExecutiveMetadata(executive({ source_sections: [section] }));
+  assert.ifError(sources.error);
+  assert.strictEqual(sources.executive.source_sections[0].state, 'available');
+  for (const mutation of [
+    { ...section, state: 'healthy' }, { ...section, observed_at: '' }, { ...section, detail: '' },
+    { ...section, observed_at: '2026-10-09T12:01:00.000Z' }, { ...section, secret: true },
+  ]) assert.ok(normaliseExecutiveMetadata(executive({ source_sections: [mutation] })).error);
+  assert.match(normaliseExecutiveMetadata(executive({ source_sections: [section, section] })).error, /Duplicate/);
+  assert.match(normaliseExecutiveMetadata(executive({ source_sections: null })).error, /at most 24/);
+  for (const state of ['disabled', 'error', 'unavailable']) {
+    assert.ifError(normaliseExecutiveMetadata(executive({
+      source_sections: [{ ...section, state, observed_at: '' }],
+    })).error);
+  }
+  const context = require('../lib/agentBoardContext').executiveBoardText({
+    executive: executive({
+      source_sections: [{ ...section, state: 'error', observed_at: '' }],
+    }),
+  }, 500);
+  assert.match(context, /"source_coverage":\{"available":0,"unavailable":0,"error":1/);
 });
 
 check('direct-link sanitizer permits only HTTP(S) and same-origin absolute paths', () => {
@@ -291,6 +313,24 @@ check('action-bound executive items without source URLs render a deep action lin
   assert.match(empty, /Under construction: executive summary/);
   assert.match(empty, /frostView=markdown/);
   assert.doesNotMatch(empty, /No action required|all systems operational/i);
+  const sourceBoard = { slug: 'partial', metadata: { executive: executive({
+    headline: 'Checked library', items: [], kpis: [],
+    stale_after: '2999-01-01T00:00:00.000Z',
+    source_sections: [
+      { label: 'Plex', source: 'media__get_library', state: 'available', detail: '0 items returned.', observed_at: '2026-10-09T12:00:00.000Z' },
+      { label: 'Subtitles', source: 'Bazarr', state: 'error', detail: 'Read failed; inspect existing connection.' },
+      { label: 'New requests', source: 'Seerr', state: 'disabled', detail: 'No read-only declaration.' },
+    ],
+  }) } };
+  const partialHtml = render(sourceBoard, { current: '' });
+  assert.match(partialHtml, /0 items returned/);
+  assert.match(partialHtml, /Source error/);
+  assert.match(partialHtml, /Disabled/);
+  assert.doesNotMatch(partialHtml, /Under construction \u2014 Checked library/);
+  sourceBoard.metadata.executive.source_sections[0].state = 'unavailable';
+  assert.match(render(sourceBoard, { current: '' }), /Under construction \u2014 Checked library/);
+  sourceBoard.metadata.executive.source_sections[0].state = 'stale';
+  assert.match(render(sourceBoard, { current: '' }), /Stale evidence/);
 });
 
 check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {

@@ -155,6 +155,27 @@ export function agentRows(key, data) {
     });
     return `${reports.length} published / ${fresh.length} current`;
   };
+  const coverage = runtime => {
+    if (!boards) return 'Unavailable: board read failed or has not completed';
+    const reports = boards.filter(board =>
+      (board.metadata?.action_runtime || board.metadata?.producer) === runtime);
+    if (!reports.length) return 'Under construction: no accepted report';
+    const unverified = reports.filter(board => !Array.isArray(board.metadata?.executive?.source_sections)
+      || !board.metadata.executive.source_sections.length).length;
+    const sections = reports.flatMap(board => {
+      const expiry = Date.parse(board.metadata?.executive?.stale_after);
+      return Array.isArray(board.metadata?.executive?.source_sections)
+        ? board.metadata.executive.source_sections.filter(section => section && typeof section === 'object')
+          .map(section => expiry <= Date.now() && section.state === 'available' ? { ...section, state: 'stale' } : section)
+        : [];
+    });
+    if (!sections.length) return 'Unverified: publisher source coverage not supplied';
+    const counts = Object.fromEntries(['available', 'unavailable', 'error', 'disabled', 'stale'].map(state =>
+      [state, sections.filter(section => section.state === state).length]));
+    const missing = [...Object.entries(counts).filter(([state, total]) => state !== 'available' && total)
+      .map(([state, total]) => `${total} ${state}`), ...(unverified ? [`${unverified} unverified reports`] : [])].join(' / ');
+    return `${counts.available}/${sections.length} sources current${missing ? '; ' + missing : ''}`;
+  };
   if (key === 'aureus') {
     const quote = Array.isArray(data.market?.quotes)
       ? data.market.quotes.find(item => item?.symbol === 'MSFT' && !item.error) : null;
@@ -212,6 +233,7 @@ export function agentRows(key, data) {
   }
   for (const runtime of runtimes.filter(runtime => ['scout', 'openclaw'].includes(runtime))) {
     rows.push([runtime === 'scout' ? 'Work boards' : 'Private boards', publication(runtime)]);
+    rows.push([runtime === 'scout' ? 'Work sources' : 'Private sources', coverage(runtime)]);
   }
   if (!runtimes.length) rows.push(['Board publication', boards
     ? boards.length ? `${boards.length} published; runtime coverage unverified`
@@ -260,7 +282,10 @@ const METRICS = {
 export function metricPresentation(label, value) {
   const text = String(value);
   const unavailable = /^(unavailable(?:\b.*)?|not configured|unknown|under construction:.*)$/i.test(text);
-  const partial = label !== 'Latest report' && (/ \(partial\)$/.test(text) || !unavailable && text.includes('Unavailable'));
+  const sourceCoverage = ['Work sources', 'Private sources'].includes(label);
+  const partial = label !== 'Latest report' && (/ \(partial\)$/.test(text)
+    || !unavailable && text.includes('Unavailable')
+    || sourceCoverage && (/^Unverified:/.test(text) || /; \d+ (?:unavailable|error|disabled|stale|unverified)/.test(text)));
   const compact = label === 'Latest report' && !unavailable ? text : text.replace(/Unavailable/g, '\u2014').replace(/Not configured/g, '\u2014')
     .replace(/None in latest 100 tasks/, 'No recent task').replace(/ \(partial\)/g, ' *')
     .replace(/ components$/, '').replace(/ recent requests$/, ' recent');

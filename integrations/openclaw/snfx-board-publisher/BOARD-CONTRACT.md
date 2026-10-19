@@ -106,6 +106,33 @@ Agent widgets show Work and Private publication counts separately where the
 configured runtime roster is available. A current publication timestamp is not
 proof of source completeness, working capabilities, permissions or agent health.
 
+### Source coverage
+
+Producers may declare up to 24 `metadata.executive.source_sections` entries.
+Each requires stable `id`, `label`, the actual configured `source`, `state` and
+a useful `detail` explaining the measured scope or the missing source and next
+check. States are `available`, `unavailable`, `error`, `disabled` and `stale`.
+`available` and `stale` require ISO `observed_at`; observations cannot be later
+than the board's `as_of`. Available means a source returned qualified data,
+not that a service is healthy or an operation is permitted. Successful empty
+queries and measured zeroes remain available with their checked scope explained.
+
+The four private runtime reports declare source coverage independently. Missing
+sections show Under construction; errors, disabled collection and stale evidence
+keep their distinct labels. Other measured sections and existing reports remain.
+Legacy producers without coverage remain readable but widget coverage is
+Unverified, never silently complete. Both board views and read-only chat context
+carry the source limitations.
+
+Runtime collection retains the catalogue integrity-warning veto and requires
+explicit `readOnlyHint: true` before invoking a tool. Missing/negative declarations
+are disabled, not permission to infer support. Independent source failures are
+logged and published as error sections rather than aborting unrelated results.
+Home alert coverage uses the existing read-only snapshot's four allowlisted
+`alertSignals`; filtered badge absence cannot establish an all-clear. The
+SNFX `frost_memory` table-presence query is only a structural database check,
+not evidence of authoritative OpenClaw or Scout memory health.
+
 The existing hourly private-stack snapshot runner uses
 `integrations/openclaw/publish-runtime-boards.js` inside the SNFX container.
 It reads the currently configured MCP routes and existing Home Assistant and

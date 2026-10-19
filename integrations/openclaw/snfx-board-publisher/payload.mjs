@@ -95,6 +95,7 @@ function executiveMetadata(value, occurredAt, succeeded, runId) {
     items,
     kpis,
     source_links: links,
+    ...(source.source_sections !== undefined ? { source_sections: source.source_sections } : {}),
     as_of: occurredAt,
     stale_after: source.stale_after || "",
   };

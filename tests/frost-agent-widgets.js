@@ -362,6 +362,16 @@ const snapshot = {
     assert.equal(metricPresentation('Private boards', 'Under construction: no accepted report').state, 'unavailable');
     assert.equal(metricPresentation('Work boards', 'Unavailable: board read failed or has not completed').state, 'unavailable');
     assert.match(metricPresentation('Available actions', 0).detail, /not runtime readiness or permission/);
+    const coverage = rows('curator', { boards: {
+      tabs: [{ key: 'curator', runtimes: ['openclaw'] }],
+      boards: [{ agent_key: 'curator', metadata: { producer: 'openclaw', executive: {
+        stale_after: new Date(now + 60000).toISOString(),
+        source_sections: [{ state: 'available' }, { state: 'error' }, { state: 'disabled' }, { state: 'stale' }],
+      } } }, { agent_key: 'curator', metadata: { producer: 'openclaw' } }],
+    } });
+    assert.equal(coverage['Private sources'], '1/4 sources current; 1 error / 1 disabled / 1 stale / 1 unverified reports');
+    assert.equal(metricPresentation('Private sources', coverage['Private sources']).state, 'partial');
+    assert.equal(metricPresentation('Work sources', 'Unverified: publisher source coverage not supplied').state, 'partial');
   });
   await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
     const result = rows('keeper', {

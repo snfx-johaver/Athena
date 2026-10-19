@@ -1733,6 +1733,8 @@
           unit: '', status: 'neutral', url: '', measured_at: '',
         })),
       source_links: structured && Array.isArray(structured.source_links) ? structured.source_links : [],
+      source_sections: structured && Array.isArray(structured.source_sections)
+        ? structured.source_sections.filter(section => section && typeof section === 'object').slice(0, 24) : [],
       as_of: asOf,
       stale_after: structured && structured.stale_after
         || (activity && Number.isFinite(Date.parse(asOf))
@@ -1746,6 +1748,8 @@
     const stale = executive.stale_after && new Date(executive.stale_after).getTime() < Date.now();
     const active = executive.items.filter(item => !['done', 'dismissed'].includes(item.status));
     const results = executive.items.filter(item => item.status === 'done').slice(0, 3);
+    const construction = executive.source_sections.length > 0
+      && !executive.source_sections.some(section => ['available', 'stale'].includes(section.state));
     const counts = {
       actions: active.filter(item => item.type === 'task').length,
       overdue: active.filter(item => item.status === 'overdue' ||
@@ -1801,22 +1805,35 @@
       return url ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' +
         escapeHtml(link.label) + '</a>' : '';
     }).filter(Boolean);
+    const sourceHtml = executive.source_sections.length
+      ? '<section class="fcc-exec-section"><h4>Source coverage</h4><div class="fcc-exec-items">' +
+        executive.source_sections.map(section => {
+          const state = stale && section.state === 'available' ? 'stale' : section.state;
+          const label = { available: 'Available', stale: 'Stale evidence', error: 'Under construction \u00b7 Source error',
+            disabled: 'Under construction \u00b7 Disabled', unavailable: 'Under construction \u00b7 Source unavailable' }[state] || 'Unknown';
+          return '<article class="fcc-exec-item"><h5>' + escapeHtml(section.label) + '</h5>' +
+            '<p><strong>' + escapeHtml(label) + '</strong></p><p>' + escapeHtml(section.detail) + '</p>' +
+            '<p>Source: ' + escapeHtml(section.source) + '</p>' +
+            (section.observed_at ? '<p>Observed: ' + escapeHtml(frostFormatExecutiveDate(section.observed_at)) + '</p>' : '') +
+            '</article>';
+        }).join('') + '</div></section>' : '';
     return '<div class="fcc-exec-view">' +
       '<header class="fcc-exec-header">' +
         '<div><p class="fcc-exec-eyebrow">Decision Surface</p><h4>' +
+          (construction && !/^Under construction\b/i.test(executive.headline) ? 'Under construction \u2014 ' : '') +
           escapeHtml(executive.headline || (active.length ? 'Attention required' : 'Latest findings')) +
           '</h4></div>' +
         '<div class="fcc-exec-freshness' + (stale ? ' is-stale' : '') + '">' +
           (stale ? 'Stale \u00b7 ' : 'As of ') + escapeHtml(frostFormatExecutiveDate(executive.as_of) || 'Unknown') +
         '</div>' +
       '</header>' +
-      countHtml + itemHtml + kpiHtml +
+      countHtml + itemHtml + kpiHtml + sourceHtml +
       (results.length ? '<section class="fcc-exec-section"><h4>Latest results</h4>' +
         results.map(item => '<article class="fcc-exec-item"><h5>' + escapeHtml(item.title) + '</h5>' +
           (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') + '</article>').join('') +
         '</section>' : '') +
       (links.length ? '<nav class="fcc-exec-links" aria-label="Board sources">' + links.join('') + '</nav>' : '') +
-      (!active.length && !executive.kpis.length && !results.length
+      (!active.length && !executive.kpis.length && !results.length && !executive.source_sections.length
         ? '<div class="fcc-exec-empty"><strong>Under construction: executive summary</strong>' +
           '<p>No source-backed executive findings or measured KPIs have been supplied. This is not an all-clear.</p>' +
           '<p>Existing report content is retained in Markdown. The owning publisher must provide structured findings or verified measurements.</p>' +
