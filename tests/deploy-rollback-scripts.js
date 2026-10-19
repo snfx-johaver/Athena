@@ -166,7 +166,7 @@ check('deploy resolves sidecar containers from Compose service IDs',
   'container_name is not the runtime identity after every Compose replacement');
 
 check('sidecar IDs are resolved after Compose starts the services',
-  deploy.indexOf('docker compose up -d --build')
+  deploy.indexOf('\nstart_deploy_services\n')
     < deploy.indexOf('compose_container_id "$BROWSER_SERVICE"'),
   'resolving before up can observe a stale container from the previous release');
 
@@ -235,7 +235,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 112;
+const BASH_BLOCK_CHECKS = 132;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -456,6 +456,63 @@ if (bash.status === 0) {
   }
 
   // ---- Compose sidecar identity and health ------------------------------
+  const startFn = deploy.match(/^start_deploy_services\(\) \{[\s\S]*?^\}/m)?.[0];
+  const scopeConfig = deploy.match(/^DEPLOY_SCOPE="\$\{DEPLOY_SCOPE:-app\}"[\s\S]*?^esac/m)?.[0];
+  check('app-only default and explicit stack scope are extractable', Boolean(startFn && scopeConfig));
+  check('the actual deployment invokes the scoped starter once',
+    (deploy.match(/^start_deploy_services$/gm) || []).length === 1);
+  check('app-only deployment cannot silently rotate the shared worker token',
+    /if ! grep -qE '\^BROWSER_WORKER_TOKEN=[\s\S]*?\[ "\$DEPLOY_SCOPE" = stack \] \|\|[\s\S]*?die[\s\S]*?BROWSER_WORKER_TOKEN="\$\(od/.test(deploy));
+  if (startFn && scopeConfig) {
+    function runScope({ scope = '', fail = '', source = startFn } = {}) {
+      return spawnSync('bash', ['-c',
+        'set -u\n'
+        + 'die() { printf "STOPPED: %s\\n" "$*" >&2; exit 1; }\n'
+        + 'CONTAINER=snfx-online; BROWSER_SERVICE=browser-worker; UNRAID_METRICS_SERVICE=unraid-metrics; KOMETA_RUNNER_SERVICE=kometa-runner\n'
+        + 'compose_container_id() { printf "RESOLVE:%s\\n" "$1"; [ "$FAIL" != "missing-$1" ] || die "missing $1"; COMPOSE_CONTAINER_ID="$1-id"; }\n'
+        + 'worker_is_healthy() { printf "HEALTH:%s\\n" "$2"; [ "$FAIL" != "unhealthy-$2" ] || die "unhealthy $2"; }\n'
+        + 'docker() { if [ "$1" = inspect ]; then [ "$FAIL" != inspect ] || return 42; '
+        + 'if [ "$FAIL" = stopped ]; then printf false; else printf true; fi; '
+        + 'else printf "COMMAND"; printf " <%s>" "$@"; printf "\\n"; [ "$FAIL" != build ]; fi; }\n'
+        + scopeConfig + '\n' + source + '\nstart_deploy_services\n',
+      ], { encoding: 'utf8', env: { ...process.env, DEPLOY_SCOPE: scope, FAIL: fail } });
+    }
+    const appCommand = 'COMMAND <compose> <up> <-d> <--build> <--no-deps> <snfx-online>';
+    const app = runScope();
+    check('default app deployment builds and starts only the app without dependencies',
+      app.status === 0 && app.stdout.trim().endsWith(appCommand)
+        && (app.stdout.match(/COMMAND/g) || []).length === 1);
+    check('all dependency identities and readiness are checked before app cutover',
+      ['redis', 'browser-worker', 'unraid-metrics', 'kometa-runner']
+        .every(service => app.stdout.includes('RESOLVE:' + service))
+        && ['redis', 'browser-worker', 'unraid-metrics']
+          .every(service => app.stdout.indexOf('HEALTH:' + service) < app.stdout.indexOf('COMMAND')));
+    const stack = runScope({ scope: 'stack' });
+    check('explicit stack bootstrap retains app and independent worker startup',
+      stack.status === 0
+        && stack.stdout.trim() === 'COMMAND <compose> <up> <-d> <--build> <snfx-online> <kometa-runner> <browser-worker> <unraid-metrics>');
+    for (const fail of ['missing-redis', 'missing-browser-worker', 'missing-unraid-metrics', 'missing-kometa-runner',
+      'unhealthy-redis', 'unhealthy-browser-worker', 'unhealthy-unraid-metrics', 'inspect', 'stopped']) {
+      const result = runScope({ fail });
+      check('MUST-FAIL: app cutover refuses dependency failure ' + fail,
+        result.status !== 0 && !result.stdout.includes('COMMAND'));
+    }
+    for (const scope of ['app', 'stack']) {
+      const result = runScope({ scope, fail: 'build' });
+      check('MUST-FAIL: ' + scope + ' build failure cannot report success',
+        result.status !== 0 && /build or start failed/.test(result.stderr));
+    }
+    const invalid = runScope({ scope: 'typo' });
+    check('MUST-FAIL: unknown deployment scope cannot select full-stack startup',
+      invalid.status !== 0 && !invalid.stdout.includes('COMMAND'));
+    const withoutIsolation = runScope({ source: startFn.replace(' --no-deps', '') });
+    check('planted missing no-deps changes the actual command and is detected',
+      withoutIsolation.status === 0 && !withoutIsolation.stdout.trim().endsWith(appCommand));
+    const withoutGuard = runScope({ fail: 'unhealthy-browser-worker',
+      source: startFn.replace('worker_is_healthy "$dependency_id" "$service"', ': "$dependency_id" "$service"') });
+    check('planted removed readiness guard admits an unhealthy dependency and is detected',
+      withoutGuard.status === 0 && withoutGuard.stdout.includes(appCommand));
+  }
   //
   // Runtime names are not identities. The Unraid host has produced names such
   // as `2edecb8f6279_snfx-unraid-metrics`, so drive the shipped Compose lookup

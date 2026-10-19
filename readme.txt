@@ -983,6 +983,17 @@ VERIFYING A DEPLOY
 
     docker exec snfx-online sh -c 'test -w /app/data && test -w /app/public/uploads && echo OK'
 
+  Normal payload deployments default to DEPLOY_SCOPE=app: existing Redis and
+  private workers must pass readiness checks, then only snfx-online is rebuilt
+  with --no-deps. Independent worker images/configuration are not reconciled.
+  A missing dependency stops the app cutover; it is not silently bootstrapped.
+  For a first installation or an intentional coordinated stack update, use:
+
+    DEPLOY_SCOPE=stack bash scripts/deploy-snfx-5.0.sh /tmp/snfx-payload.tar
+
+  That explicit scope builds/starts the app and workers, including Compose
+  dependencies. Worker-only updates remain the worker deployment owner's job.
+
   Back up before extracting -- and do NOT hand-roll a `tar -czf` to do it.
   There is one command, it runs on the NAS, and it takes no payload:
 
