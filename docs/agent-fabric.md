@@ -24,19 +24,29 @@ Voice delegation keeps its abort owner alive until the durable task reaches a
 terminal state or the voice turn is interrupted, not merely until task creation
 is accepted. Interruption requests cancellation of that exact durable task and
 continues reconciling its authoritative terminal state.
+That voice turn is the sole microphone/abort owner; its delegated Agent task
+does not replace it with another pending-model monitor. Terminal success,
+failure and creation errors release the waiting state and use the existing
+bounded conversation continuation, rather than only resuming a wake-word
+listener that remains paused during an active conversation. Interrupted or
+superseded turns never rearm or clear a newer turn.
 The Chat / Agent segmented control sits at the top of the chat panel. Its
 buttons drive the existing mode selector, so routing, conversation restore,
 provider settings and permissions have the same source of truth. Arrow keys,
 Home and End switch modes. The active indicator slides and a brief particle
 burst marks a change; reduced-motion preferences disable those effects.
 
-Exact greetings, self-introductions and current-time questions use the same
-bounded site-service route in Chat and Agent mode, including the voice task
+Exact greetings, self-introductions, current-time and local-weather questions
+use the same bounded site-service route in Chat and Agent mode, including the voice task
 hook. They do not start durable tasks, run a model routing classifier or grant
 tools. Greetings and introductions come from the public Frost persona and are
 labeled `snfx-persona`, not as successful model completions. Time still comes
-from the request-scoped server clock and validated browser time zone. Quoted,
-negated, combined, tool-status and explicit delegation requests are not simple
+from the request-scoped server clock and validated browser time zone.
+Weather comes from the configured server-side Open-Meteo provider and location,
+not from the widget DOM, a guessed model answer or a new native tool grant.
+Cached fallback readings are explicitly labeled; disabled or unavailable
+weather returns an explicit failure without falling through to a model.
+Quoted, negated, combined, tool-status and explicit delegation requests are not simple
 commands; they retain their existing runtime, evidence and approval contracts.
 Provider failures and malformed task fulfillment receipts remain failures.
 
@@ -592,6 +602,13 @@ conversation creation finish before deletion; older browser, Agent, Direct and
 Talk responses cannot recreate the cleared history. Other users' chats, Agent
 tasks and audit records remain intact. Clearing history does not cancel
 external actions or stop an already submitted task.
+
+The Agent Tasks widget's **Clear finished task history** control is separate:
+it saves account-scoped terminal-task revision dismissals in this browser,
+immediately hides those outcomes, then refreshes server state. It does not
+delete durable tasks or audit records, cancel active tasks, or hide pending
+approvals. A changed terminal revision or a new outcome remains visible.
+A failed refresh is reported without undoing an already-saved dismissal.
 
 Active Agent chat receipts and the Agent Tasks widget have a separate
 **Cancel task** control, so tasks remain cancellable after clearing chats. After

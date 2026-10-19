@@ -9470,7 +9470,7 @@
               inputEl.value = '';
               inputEl.style.height = 'auto';
               renderConversationList([]);
-              renderEmptyConversation('Chat history cleared. Start a fresh chat. Existing tasks remain active until cancelled separately.');
+              renderEmptyConversation('Chat history cleared. Start a fresh chat. Task history is separate: use the clear-finished-history control in Agent tasks to hide finished outcomes. Active tasks remain until cancelled separately; audit records are retained.');
               setHistoryDrawer(false);
               historyStatus.hidden = true;
               hideTyping();
@@ -11274,9 +11274,9 @@
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
           settleVoiceTask = resolve;
         }) : null;
-        function finishVoiceTask() {
+        function finishVoiceTask(result) {
           if (!settleVoiceTask) return;
-          settleVoiceTask();
+          settleVoiceTask(result || null);
           settleVoiceTask = null;
         }
         var turn = beginClientTurn(function() {
@@ -11596,7 +11596,7 @@
                 }
               } finally {
                 if (clearGeneration === historyClearGeneration) endChatTurn(turn);
-                finishVoiceTask();
+                finishVoiceTask(latest);
               }
             },
           }).start();
@@ -12317,7 +12317,8 @@
         };
         activeClientTurn = turn;
         var voice = window.Frost && window.Frost.voiceController;
-        if (voice && typeof voice.beginPendingModelTurn === 'function') {
+        // A supplied signal belongs to the VoiceController turn already monitoring this request.
+        if (!signal && voice && typeof voice.beginPendingModelTurn === 'function') {
           turn.voice = voice.beginPendingModelTurn(turn.interrupt, { voiceInput: voiceInput === true });
         }
         if (signal) {

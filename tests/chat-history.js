@@ -408,6 +408,7 @@ async function testVoiceAgentLifetime(app) {
       showTyping() {}, hideTyping() {}, appendExecutionVisibility() {},
       agentTaskVisibility: () => ({ agentId: 'main' }), delegatedAgentLabel: () => 'Frost',
       resolveAgentTaskOwner: () => ({ id: 'main' }),
+      explicitAgentTaskExecution: () => null,
       publishRequestPath: () => ({ id: 'request' }), updateRequestPath() {},
       formatMarkdown: value => value, createAgentTaskCancelControl: node,
       persistDurableMessage() {},
@@ -465,6 +466,7 @@ async function testVoiceAgentLifetime(app) {
 async function testAgentWidgetCancellation() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
   const refresh = frost.match(/^    async function refreshAgentTasks\(\) \{[^]*?^    \}/m)[0];
+  const render = frost.match(/^    function renderAgentTasks\(allTasks, scope\) \{[^]*?^    \}/m)[0];
   const helpers = ['taskAttentionGroup', 'taskStatusTone', 'limitAgentTaskGroups', 'terminalTaskSignature']
     .map(name => frost.match(new RegExp(`^    function ${name}\\([^]*?^    \\}`, 'm'))[0]).join('\n');
   const taskIds = [];
@@ -485,7 +487,7 @@ async function testAgentWidgetCancellation() {
       taskIds.push(task.id); return node();
     } },
   };
-  vm.runInNewContext(`${helpers}\n${refresh}\nthis.refresh = refreshAgentTasks;`, context);
+  vm.runInNewContext(`${helpers}\n${render}\n${refresh}\nthis.refresh = refreshAgentTasks;`, context);
   await context.refresh();
   assert.deepStrictEqual(taskIds.sort(), ['cancellation_requested', 'queued', 'running', 'waiting_for_approval'],
     'Actual Agent widget must offer shared task cancellation for active states, never terminal states');

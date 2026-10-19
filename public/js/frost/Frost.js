@@ -6,7 +6,7 @@ import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=10';
 import { createAgentTaskFlow } from './agentTaskFlow.js?v=1';
-import { VoiceController } from './VoiceController.js?v=87';
+import { VoiceController } from './VoiceController.js?v=88';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -1230,6 +1230,7 @@ async function setupVoice() {
           }
         });
         localStorage.setItem('frost-task-history-v1:' + scope, JSON.stringify([...hidden]));
+        renderAgentTasks(agentTasksSnapshot, scope);
         await refreshAgentTasks();
       } catch (error) {
         console.warn('[Frost] Task-widget history could not be hidden:', error);
@@ -1326,15 +1327,8 @@ async function setupVoice() {
       }
     }
 
-    async function refreshAgentTasks() {
-      const generation = ++agentTasksGeneration;
-      const scope = layoutStore.accountScope;
-      try {
-        const response = await fetch('/api/frost/tasks?limit=20', { cache: 'no-store' });
-        if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
-        const payload = await response.json();
-        if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
-        const allTasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+    function renderAgentTasks(allTasks, scope) {
+      if (scope === layoutStore.accountScope) {
         const hidden = hiddenAgentTaskSignatures(scope);
         agentTaskFlow.update(allTasks, hidden);
         const tasks = allTasks.filter(task => !hidden.has(terminalTaskSignature(task)));
@@ -1446,6 +1440,18 @@ async function setupVoice() {
           agentTasksList.appendChild(item);
           });
         });
+      }
+    }
+
+    async function refreshAgentTasks() {
+      const generation = ++agentTasksGeneration;
+      const scope = layoutStore.accountScope;
+      try {
+        const response = await fetch('/api/frost/tasks?limit=20', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
+        const payload = await response.json();
+        if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
+        renderAgentTasks(Array.isArray(payload.tasks) ? payload.tasks : [], scope);
       } catch (error) {
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
         agentTaskFlow.unavailable();

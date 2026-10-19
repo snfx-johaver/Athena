@@ -38,6 +38,9 @@
     const englishTime = /^(?:frost[, ]+)?(?:what(?:'s| is) (?:the )?(?:current |local )?time(?: (?:now|right now))?|what time is it(?: (?:now|right now))?|tell me (?:the )?(?:current |local )?time)[?.!]*$/i;
     const dutchTime = /^(?:frost[, ]+)?(?:hoe laat is het(?: nu)?|wat is de tijd)[?.!]*$/i;
     if (englishTime.test(text) || dutchTime.test(text)) return 'time';
+    const englishWeather = /^(?:frost[, ]+)?(?:(?:what(?:'s| is)|how(?:'s| is)) (?:the )?(?:weather|weather outside|forecast)(?: like)?(?: (?:today|now|right now))?|tell me about (?:the )?weather(?: today)?)[?.!]*$/i;
+    const dutchWeather = /^(?:frost[, ]+)?(?:wat is het weer(?: vandaag| nu)?|hoe is het weer(?: vandaag| nu)?|vertel me (?:over )?het weer(?: vandaag)?)[?.!]*$/i;
+    if (englishWeather.test(text) || dutchWeather.test(text)) return 'weather';
     if (/^(?:hey|hello|hi|good morning|good afternoon|good evening|hallo|hoi)(?:[,\s]+frost)?[.!?]*$/i.test(text)) return 'greeting';
     if (/^(?:frost[,\s]+)?(?:tell me (?:something )?about yourself|who are you|what are you|introduce yourself|vertel me over jezelf|wie ben je)[.!?]*$/i.test(text)) return 'identity';
     return null;

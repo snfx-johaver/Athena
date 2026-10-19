@@ -2642,7 +2642,7 @@ export class VoiceController {
       const widgetTask = sourcePolicy.publicOnly ? null : this.tryWidgetTask(userText);
       if (widgetTask) {
         await widgetTask;
-        if (interrupted()) return;
+        if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         recordVoiceActivity(
           'widget',
           'Widget command',
@@ -2650,14 +2650,14 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           true,
         );
-        this.resumeListening();
+        if (!this._continueConversation(400, true)) this.resumeListening();
         return;
       }
       const browserTask = sourcePolicy.publicOnly ? null : this.tryBrowserTask(userText);
       if (browserTask) {
         this._setState('isProcessing', true);
         const browserResult = await browserTask;
-        if (interrupted()) return;
+        if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         this._setState('isProcessing', false);
         recordVoiceActivity(
           'browser',
@@ -2666,14 +2666,14 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           browserResult !== null,
         );
-        this.resumeListening();
+        if (!this._continueConversation(400, browserResult !== null)) this.resumeListening();
         return;
       }
       const agentTask = sourcePolicy.publicOnly ? null
         : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
       if (agentTask) {
         this._setState('isProcessing', true);
-        await agentTask;
+        const agentResult = await agentTask;
         if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         this._setState('isProcessing', false);
         recordVoiceActivity(
@@ -2681,9 +2681,9 @@ export class VoiceController {
           'Agent task',
           userText,
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
-          true,
+          agentResult?.status === 'completed',
         );
-        this.resumeListening();
+        if (!this._continueConversation(400, agentResult?.status === 'completed')) this.resumeListening();
         return;
       }
       const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;
@@ -2848,7 +2848,7 @@ export class VoiceController {
       // returning to listening.
       await speech.finish();
     } catch (err) {
-      if (interrupted()) {
+      if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) {
         this._interruptedChatAbort = null;
         return;
       }
@@ -2879,7 +2879,7 @@ export class VoiceController {
         isSpeaking: false,
       });
       this._activeSpeech = null;
-      this.resumeListening();
+      if (!this._continueConversation(400, false)) this.resumeListening();
     } finally {
       if (this._activeChatAbort === chatAbort) this._activeChatAbort = null;
       pendingTurn.finish();

@@ -247,7 +247,7 @@ async function main() {
         task,
         turn: { interrupted: false },
         endChatTurn() { unlocked++; },
-        finishVoiceTask() { voiceSettled++; },
+        finishVoiceTask(latest) { voiceSettled++; assert.equal(latest.status, status); },
       };
       const onTerminal = vm.runInNewContext(`(function(latest) { ${handler[1]} })`, context);
       create({
@@ -300,6 +300,7 @@ async function main() {
           ? new Promise(resolve => { resolveHistory = resolve; }) : Promise.resolve(),
         showTyping() {}, hideTyping() {},
         resolveAgentTaskOwner: () => ({ id: 'grid', name: 'GRID' }),
+        explicitAgentTaskExecution: () => null,
         publishRequestPath: () => ({ id: 'old-request' }),
         updateRequestPath() {},
         formatMarkdown: value => value,
@@ -453,6 +454,98 @@ async function main() {
     }
   }
 
+  {
+    const voiceSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+    const doChat = voiceSource.slice(voiceSource.indexOf('  async _doChat(userText) {'),
+      voiceSource.indexOf('\n  // ---- HTTP TTS (for greeting and fallback)'));
+    assert(doChat.startsWith('  async _doChat'));
+    for (const [kind, status] of [
+      ...['completed', 'failed', 'cancelled', 'error', 'interrupted', 'superseded', 'superseded-error', 'inactive']
+        .map(status => ['agent', status]),
+      ['widget', 'completed'], ['widget', 'superseded'],
+      ['browser', 'completed'], ['browser', 'failed'], ['browser', 'superseded'],
+    ]) {
+      let settle;
+      const completion = new Promise((resolve, reject) => { settle = status.endsWith('error') ? reject : resolve; });
+      let followed = 0;
+      let resumed = 0;
+      let finished = 0;
+      let onError = 0;
+      const pending = { interrupted: false, finish() {
+        if (voice._pendingModelTurn === this) {
+          voice._pendingModelTurn = null;
+          voice.isProcessing = false;
+        }
+        finished++;
+      } };
+      const context = {
+        window: { FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) } },
+        AbortController, console: { error() {} }, recordVoiceActivity() {},
+        voiceChatFailureMessage: error => error.message,
+      };
+      const method = vm.runInNewContext('({' + doChat + '})._doChat', context);
+      const voice = {
+        config: {}, _pendingModelTurn: null,
+        beginPendingModelTurn() { this._pendingModelTurn = pending; this.isProcessing = true; return pending; },
+        tryWidgetTask: () => kind === 'widget' ? completion : null,
+        tryBrowserTask: () => kind === 'browser' ? completion : null,
+        tryAgentTask: () => kind === 'agent' ? completion : null,
+        _setState(key, value) { this[key] = value; },
+        _setStates(values) { Object.assign(this, values); },
+        _continueConversation(delay, usable) {
+          assert.equal(delay, 400);
+          assert.equal(usable, status === 'completed');
+          followed++;
+          return status !== 'inactive';
+        },
+        resumeListening() { resumed++; },
+        onError() { onError++; },
+      };
+      const result = method.call(voice, 'What is the weather today?');
+      assert.equal(voice.isProcessing, true);
+      if (status === 'interrupted') pending.interrupted = true;
+      if (status.startsWith('superseded')) voice._pendingModelTurn = { interrupted: false };
+      if (status.endsWith('error')) settle(new Error('synthetic task creation failure'));
+      else settle(kind === 'browser' && status === 'failed' ? null : { status });
+      await result;
+      assert.equal(voice.isProcessing, status.startsWith('superseded'), status + ' does not clear a newer waiting state');
+      assert.equal(followed, status === 'interrupted' || status.startsWith('superseded') ? 0 : 1,
+        status + ' reopens only its own bounded conversation recorder');
+      assert.equal(resumed, status === 'inactive' ? 1 : 0, 'only inactive conversations return to the wake-word trigger');
+      assert.equal(finished, 1);
+      assert.equal(onError, status === 'error' ? 1 : 0);
+    }
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const begin = app.match(/function beginClientTurn\(cancel, signal, voiceInput\) \{[\s\S]*?\n      \}/);
+    const end = app.match(/function endChatTurn\(turn, keepMonitor\) \{[\s\S]*?\n      \}/);
+    assert(begin && end);
+    let monitors = 0;
+    let monitorFinishes = 0;
+    let cancellations = 0;
+    const context = {
+      activeClientTurn: null, chatInFlight: true, isStreaming: true, sendBtn: { disabled: true },
+      window: { Frost: { voiceController: { beginPendingModelTurn() {
+        monitors++;
+        return { finish() { monitorFinishes++; } };
+      } } } },
+    };
+    vm.runInNewContext(begin[0] + '\n' + end[0], context);
+    const abort = new AbortController();
+    const delegated = context.beginClientTurn(() => { cancellations++; }, abort.signal, true);
+    assert.equal(monitors, 0, 'voice delegation must not overwrite the existing outer voice owner');
+    abort.abort();
+    assert.equal(cancellations, 1, 'the existing signal still interrupts delegated work exactly once');
+    assert.equal(delegated.interrupted, true);
+    context.endChatTurn(delegated);
+    const typed = context.beginClientTurn(() => {}, null, false);
+    assert.equal(monitors, 1, 'typed requests retain their own existing monitor lifecycle');
+    context.endChatTurn(delegated);
+    assert.equal(context.activeClientTurn, typed, 'late old cleanup cannot clear a newer task');
+    context.endChatTurn(typed);
+    assert.equal(monitorFinishes, 1);
+    assert.equal(context.chatInFlight, false);
+    assert.equal(context.sendBtn.disabled, false);
+  }
   console.log('Agent task recovery: error recovery, healthy-stream watchdog and terminal races passed');
 }
 

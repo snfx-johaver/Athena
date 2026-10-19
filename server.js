@@ -7262,6 +7262,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const latestUserText = latestUserIndex < 0 ? '' : clean[latestUserIndex + 1].content;
   if (!conversationOnly && /\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i.test(latestUserText)) {
     try {
+      if (stopIfChatRequestEnded()) return undefined;
       const weather = await loadWeatherForecast(req.ip);
       if (stopIfChatRequestEnded()) return undefined;
       if (weather.enabled !== false && weather.current) {
@@ -7295,8 +7296,17 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         };
         clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex + 1, 0, weatherContext);
       }
-    } catch {
+      if (simpleCommandKind(latestUserText) === 'weather') {
+        return res.status(503).json({ error: 'Current weather is unavailable from the configured weather service.',
+          reason: 'weather_unavailable' });
+      }
+    } catch (error) {
       res.setHeader('X-SNFX-Weather', 'unavailable');
+      if (simpleCommandKind(latestUserText) === 'weather') {
+        console.warn('[Weather] Chat reading unavailable:', error.message);
+        return res.status(503).json({ error: 'Current weather is unavailable from the configured weather service.',
+          reason: 'weather_unavailable' });
+      }
     }
   }
 

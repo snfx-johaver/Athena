@@ -67,7 +67,7 @@ function taskWidgetHarness(source, storage = new Map()) {
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
     console: { warn() {} },
     statusDot: () => new TaskElement('span'),
-    approvalEnvelopeFromTask: () => ({ summary: 'Approval', actions: [] }),
+    approvalEnvelopeFromTask: () => ({ summary: 'Approval', actions: [], preview: {} }),
     appendApprovalPreview() {},
     window: { _frostCreateAgentTaskCancelControl: () => new TaskElement('button') },
     tasks: [], requests, storage,
@@ -82,12 +82,13 @@ function taskWidgetHarness(source, storage = new Map()) {
   const start = source.indexOf('    const AGENT_TASK_ENTRY_LIMIT = 12;');
   const end = source.indexOf('    function approvalEnvelopeFromTask(', start);
   const refresh = source.match(/    async function refreshAgentTasks\(\) \{[\s\S]*?\n    \}/);
+  const render = source.match(/    function renderAgentTasks\(allTasks, scope\) \{[\s\S]*?\n    \}/);
   const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
   assert(start >= 0 && end > start && refresh && reset, 'actual task widget functions must be extracted');
   vm.createContext(sandbox);
   vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^export /gm, ''), sandbox);
   sandbox.agentTaskFlow = sandbox.createAgentTaskFlow({ document: sandbox.document });
-  vm.runInContext(source.slice(start, end) + refresh[0] + reset[0], sandbox);
+  vm.runInContext(source.slice(start, end) + (render ? render[0] : '') + refresh[0] + reset[0], sandbox);
   return sandbox;
 }
 
@@ -626,6 +627,43 @@ const snapshot = {
     });
     await check('actual Agent Tasks attention and clear preserve audit, active work, future outcomes and account scope', async () => {
       await taskHistoryControls(read('public/js/frost/Frost.js'));
+    });
+    await check('clearing task history hides cached outcomes even when refresh fails, retaining active work and approvals', async () => {
+      const source = read('public/js/frost/Frost.js');
+      const widget = taskWidgetHarness(source);
+      widget.tasks = [
+        { id: 'done', title: 'Old finished task', status: 'completed', updated_at: '2026-10-11T21:00:00Z' },
+        { id: 'active', agent_id: 'main', title: 'Active task', status: 'running', children: [
+          { id: 'child', parent_task_id: 'active', agent_id: 'keeper', status: 'completed',
+            updated_at: '2026-10-11T21:00:00Z' },
+        ] },
+        { id: 'approval', title: 'Pending approval', status: 'completed', pending_approval_id: 'approval-id',
+          updated_at: '2026-10-11T21:00:00Z' },
+      ];
+      await widget.refreshAgentTasks();
+      assert.match(widget.agentTasksList.text, /Old finished task/);
+      assert.match(widget.agentTaskFlow.element.text, /Completed/);
+      const pending = [];
+      widget.fetch = () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+      const staleRefresh = widget.refreshAgentTasks();
+      const clearing = widget.clearAgentTaskHistory();
+      assert.doesNotMatch(widget.agentTasksList.text, /Old finished task/);
+      assert.doesNotMatch(widget.agentTaskFlow.element.text, /Completed/);
+      assert.match(widget.agentTasksList.text, /Active task/);
+      assert.match(widget.agentTasksList.text, /Pending approval/);
+      assert.equal(pending.length, 2);
+      pending[1].reject(new Error('synthetic offline refresh'));
+      await clearing;
+      pending[0].resolve({ ok: true, json: async () => ({ tasks: widget.tasks }) });
+      await staleRefresh;
+      assert.doesNotMatch(widget.agentTasksList.text, /Old finished task/);
+      assert.match(widget.agentTasksList.text, /Pending approval/);
+      assert.match(widget.agentTasksSummary.textContent, /Refresh failed.*synthetic offline refresh/);
+      const reloaded = taskWidgetHarness(source, widget.storage);
+      reloaded.tasks = widget.tasks;
+      await reloaded.refreshAgentTasks();
+      assert.doesNotMatch(reloaded.agentTasksList.text, /Old finished task/);
+      assert.match(reloaded.agentTasksList.text, /Pending approval/);
     });
     await check('task history storage failures and auth races cannot masquerade as successful clears', async () => {
       const source = read('public/js/frost/Frost.js');

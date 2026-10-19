@@ -107,6 +107,7 @@ function serverContext() {
       ['greeting', ['Hey,Frost', 'Hey, Frost', 'Hello!', 'Good evening, Frost.', 'Hoi Frost']],
       ['identity', ['Tell me about yourself', 'Tell me something about yourself', 'Who are you?', 'Frost, introduce yourself.', 'Wie ben je?']],
       ['time', ['What is the time?', "What's the current time?", 'Hoe laat is het?']],
+      ['weather', ['What is the weather today?', "What's the weather like?", 'Hoe is het weer vandaag?']],
     ]) {
       for (const query of queries) {
         assert.equal(persona.simpleCommandKind(query), kind, query);
@@ -123,6 +124,8 @@ function serverContext() {
       'Do not tell me about yourself', 'Translate "Who are you?"', '"Hey, Frost"',
       'Ask GRID to tell me the time', 'What is the time in Tokyo?',
       'What is the time and weather?', 'What is the time of my meeting?', '', null, {},
+      'What is the weather in Tokyo?', 'What is the weather and my calendar?', "What's the water today?",
+      'Ask FORGE for the weather', 'Translate "What is the weather today?"',
     ]) {
       assert.equal(persona.simpleCommandKind(query), null, String(query));
       assert.equal(persona.simpleReply(query), null, String(query));
@@ -150,7 +153,7 @@ function serverContext() {
   await check('typed simple commands reach chat once in either mode, without tasks or search classifiers', () => {
     for (const mode of ['agent', 'direct']) {
       for (const provider of ['openclaw', 'local', '']) {
-        for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?']) {
+        for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?', 'What is the weather today?']) {
           const run = client(query, mode, provider);
           run.context.send();
           assert.deepEqual(run.calls.filter(call => ['chat', 'task', 'classifier'].includes(call[0])), [['chat']]);
@@ -165,7 +168,7 @@ function serverContext() {
   await check('voice task hook leaves simple commands to chat and explicit delegation unchanged', async () => {
     for (const provider of ['openclaw', 'local']) {
       const run = client('', 'agent', provider);
-      for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?']) {
+      for (const query of ['Hey,Frost', 'Tell me about yourself', 'Tell me something about yourself', 'What is the time?', 'What is the weather today?']) {
         assert.equal(await run.window._frostTryAgentTask(query), null);
       }
       assert.equal(run.calls.length, 0);
@@ -235,10 +238,72 @@ function serverContext() {
     assert.equal(res.body.route, 'site-service');
     assert.equal(res.body.capabilityProfiles.length, 0);
     assert.deepEqual(context.effects, []);
+    const weather = response();
+    await handler({ body: { text: 'What is the weather today?', provider: 'openclaw' } }, weather);
+    assert.equal(weather.body.route, 'site-service');
+    assert.deepEqual(context.effects, []);
     const combined = response();
     await handler({ body: { text: 'Hey Frost, check my lights', provider: 'openclaw' } }, combined);
     assert.equal(combined.statusCode, 424);
     assert.deepEqual(context.effects, ['settings']);
+  });
+
+  await check('weather goes through the actual site provider in both modes, not a model grant or stale widget', async () => {
+    const { currentWeatherAnswer } = require('../lib/weather');
+    for (const providerState of ['live', 'cached', 'disabled', 'missing', 'error', 'cancelled', 'cancelled-during']) {
+      const context = serverContext();
+      const reading = { enabled: true, location: 'Configured test location', stale: providerState === 'cached',
+        current: { temperatureC: 12, condition: 'Overcast', apparentC: 10, humidityPercent: 80, windKmh: 8 } };
+      let reads = 0;
+      let ended = false;
+      context.currentWeatherAnswer = currentWeatherAnswer;
+      context.loadWeatherForecast = async () => {
+        reads++;
+        if (providerState === 'error') throw new Error('synthetic provider unavailable');
+        if (providerState === 'cancelled') ended = true;
+        if (providerState === 'cancelled-during') res.destroyed = true;
+        return providerState === 'disabled' ? { enabled: false }
+          : providerState === 'missing' ? { enabled: true } : reading;
+      };
+      context.bindClientAbandonment = (_req, _res, abort) => {
+        if (providerState === 'cancelled') abort.abort();
+        return () => {};
+      };
+      const handler = routeHandler('/api/ai/chat', context);
+      const res = response();
+      // stopIfChatRequestEnded uses the request's actual abort and response state.
+      if (providerState === 'cancelled') res.destroyed = true;
+      await handler({ ip: 'offline-test', body: {
+        provider: 'openclaw', model: 'unavailable-model', mcp: true, surface: 'voice',
+        messages: [{ role: 'user', content: 'What is the weather today?' }],
+      } }, res);
+      assert.deepEqual(context.effects, [], 'weather must not select a model or inspect MCP grants');
+      if (providerState.startsWith('cancelled')) {
+        assert.equal(res.frames.length, 0);
+        assert.equal(ended, false);
+        assert.equal(reads, providerState === 'cancelled' ? 0 : 1);
+        continue;
+      }
+      assert.equal(reads, 1);
+      if (['disabled', 'missing', 'error'].includes(providerState)) {
+        assert.equal(res.statusCode, 503);
+        assert.equal(res.body.reason, 'weather_unavailable');
+        assert.equal(res.frames.length, 0);
+      } else {
+        assert.equal(res.execution.runtimeId, 'snfx-weather');
+        assert.equal(res.frames.at(-1), 'data: [DONE]\n\n');
+        const text = JSON.parse(res.frames[0].slice(6)).choices[0].delta.content;
+        assert.match(text, /Configured test location.*12/);
+        assert.equal(text.includes('(cached)'), providerState === 'cached');
+      }
+    }
+    const oldClassifier = { ...persona, simpleCommandKind: text =>
+      persona.simpleCommandKind(text) === 'weather' ? null : persona.simpleCommandKind(text) };
+    const run = client('What is the weather today?', 'agent', 'openclaw');
+    run.window.FrostPersona = oldClassifier;
+    run.context.send();
+    await Promise.resolve();
+    assert(run.calls.some(call => call[0] === 'task'), 'pre-fix weather really entered Agent Fabric');
   });
 
   await check('non-simple requests still report configuration and model timeout failures without fake success', async () => {
