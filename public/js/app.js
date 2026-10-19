@@ -1457,7 +1457,9 @@
       const action = frostBoardActionStatus(source.slug, item.id);
       return { board: source, item, action, disposition: frostBoardActionDisposition(action) };
     }));
-    if (!classified.length) return '<p class="fcc-exec-empty">No open actions.</p>';
+    if (!classified.length) return '<div class="fcc-exec-empty"><strong>Under construction: action integration</strong>' +
+      '<p>No source-bound actions have been published for this board. This is not evidence that no work is outstanding.</p>' +
+      '<p>Review the report in Markdown; the owning publisher must supply supported, approval-gated actions before controls can appear.</p></div>';
     const runtime = frostBoardActionRuntime(board);
     const open = classified.filter(entry => entry.disposition.state === 'open' ||
       (hub || entry.item.capability === 'linkedin.scheduler.draft') && entry.disposition.state === 'pending');
@@ -1815,7 +1817,10 @@
         '</section>' : '') +
       (links.length ? '<nav class="fcc-exec-links" aria-label="Board sources">' + links.join('') + '</nav>' : '') +
       (!active.length && !executive.kpis.length && !results.length
-        ? '<p class="fcc-exec-empty">No open actions, decisions, blockers, risks, or measured KPIs.</p>' : '') +
+        ? '<div class="fcc-exec-empty"><strong>Under construction: executive summary</strong>' +
+          '<p>No source-backed executive findings or measured KPIs have been supplied. This is not an all-clear.</p>' +
+          '<p>Existing report content is retained in Markdown. The owning publisher must provide structured findings or verified measurements.</p>' +
+          '<a href="' + escapeHtml(frostBoardViewUrl(board, 'markdown')) + '">Read available report</a></div>' : '') +
     '</div>';
   }
 
@@ -1831,6 +1836,9 @@
         ? frostHubTeamView(board, report) : frostBoardActionControls(board)
         : view === 'history' && !report.history
           ? '<p class="fcc-exec-empty">No previous reports.</p>'
+          : !String((view === 'history' ? report.history : report.current) || '').trim()
+            ? '<div class="fcc-exec-empty"><strong>Under construction: source report</strong>' +
+              '<p>The publisher has not supplied report content. Check the owning Scout or OpenClaw source and the last publication receipt.</p></div>'
           : frostEmployeeReport(view === 'history' ? report.history : report.current,
             board.body_html || '', frostState.employeeViews[view] || '', view === 'history',
             board.metadata && board.metadata.report_people);
@@ -1915,7 +1923,12 @@
       '</p>' +
       (boards.length
         ? frostCardGroups(boards)
-        : '<p class="fcc-role-empty">Nothing published here yet.</p>') +
+        : '<div class="fcc-role-empty"><strong>Under construction</strong><p>' +
+          escapeHtml(label) + ': no report has been published for this agent.</p>' +
+          '<p>' + (data.ingestConfigured
+            ? 'Site ingest is configured, but this does not verify the publisher. Check the source, its approved publisher and the last accepted receipt.'
+            : 'Site board ingest is not configured. The owner must restore the existing authenticated publisher connection.') +
+          ' Work and private sources must remain separate.</p></div>') +
     '</section>';
   }
 
@@ -1930,9 +1943,9 @@
     if (!boards.length) {
       return '<div class="fcc-empty">' +
         '<h3>' + escapeHtml(tab.name) + '</h3>' +
-        '<p>No boards published here yet.</p>' +
+        '<p><strong>Under construction</strong></p><p>No boards published here yet.</p>' +
         (data.ingestConfigured
-          ? '<p class="fcc-empty-hint">Waiting on the next push from Frost.</p>'
+          ? '<p class="fcc-empty-hint">Missing source: an accepted report from this agent\u2019s approved Scout or OpenClaw publisher. Site ingest is configured; publisher connectivity and source coverage are not verified. Check its source and last publication receipt.</p>'
           : '<p class="fcc-empty-hint">Ingest is not configured — set FROST_INGEST_TOKEN to enable pushes.</p>') +
       '</div>';
     }

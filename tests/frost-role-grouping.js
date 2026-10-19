@@ -191,6 +191,12 @@ check('dual-runtime agents render Work and Private sections from board metadata'
   assert.match(html, /keeper scout report/);
   assert.match(html, /keeper openclaw report/);
   assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'));
+  for (const [key] of agents) {
+    const empty = F.frostRenderIndex(key, { ...data, boards: [], ingestConfigured: true });
+    assert.match(empty, /Under construction/, key);
+    assert.match(empty, /publisher/, key);
+    assert.doesNotMatch(empty, /Waiting on the next push|Nothing published here yet/, key);
+  }
 });
 
 check('the boards API data source includes agent runtimes', () => {

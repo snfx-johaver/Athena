@@ -339,6 +339,29 @@ const snapshot = {
     assert.equal(rows('keeper', data)['Recent task'], 'running');
     assert.equal(rows('keeper', {})['Briefings'], 'Unavailable');
     assert.equal(rows('keeper', { boards: { boards: [] } })['Briefings'], 0);
+    assert.match(rows('keeper', { boards: { boards: [] } })['Board publication'], /Under construction/);
+    assert.match(rows('keeper', {})['Board publication'], /Unavailable/);
+  });
+  await check('all council widgets distinguish per-domain publication from source coverage and permissions', () => {
+    for (const key of CATALOG.filter(item => item.agentKey).map(item => item.agentKey)) {
+      const empty = rows(key, { boards: { boards: [], tabs: [{ key, runtimes: ['scout', 'openclaw'] }] } });
+      assert.match(empty['Work boards'], /Under construction/);
+      assert.match(empty['Private boards'], /Under construction/);
+      const result = rows(key, { boards: { tabs: [{ key, runtimes: ['scout', 'openclaw'] }],
+        boards: [
+          { agent_key: key, metadata: { producer: 'scout', executive: {
+            as_of: new Date(now - 1000).toISOString(), stale_after: new Date(now + 60000).toISOString(),
+          } } },
+          { agent_key: key, metadata: { producer: 'openclaw', executive: {
+            as_of: new Date(now - 2000).toISOString(), stale_after: new Date(now - 1000).toISOString(),
+          } } },
+        ] } });
+      assert.equal(result['Work boards'], '1 published / 1 current');
+      assert.equal(result['Private boards'], '1 published / 0 current');
+    }
+    assert.equal(metricPresentation('Private boards', 'Under construction: no accepted report').state, 'unavailable');
+    assert.equal(metricPresentation('Work boards', 'Unavailable: board read failed or has not completed').state, 'unavailable');
+    assert.match(metricPresentation('Available actions', 0).detail, /not runtime readiness or permission/);
   });
   await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
     const result = rows('keeper', {

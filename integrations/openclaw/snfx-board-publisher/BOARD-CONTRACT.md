@@ -80,7 +80,8 @@ must not copy operational narration into executive fields.
 - Use stable IDs for the same real item across refreshes. Never add a date,
   sequence number, or run ID to an item's identity.
 - Publish only measured counts and KPIs. Omit unknown values rather than
-  estimating them.
+  estimating them. Numeric zero is a valid measured value and is retained as
+  `"0"` by both the runtime payload and site ingest.
 - Put tasks, issues, blockers, risks, decisions, and approvals in
   `executive.items`; put complete explanatory prose only in `body_md`.
 - Use `action_id` only when a matching `action_items[].id` exists.
@@ -96,6 +97,14 @@ must not copy operational narration into executive fields.
 Legacy Markdown-only boards remain accepted. Their Executive tab derives only
 conservative numeric or actionable signals and never treats process narration
 as an executive update.
+
+Missing board publication, empty executive summaries, absent report bodies and
+undeclared action integrations show **Under construction** with the missing
+source or next ownership check. Existing useful Markdown and history remain
+accessible. No declared actions is not an assertion that no work is outstanding.
+Agent widgets show Work and Private publication counts separately where the
+configured runtime roster is available. A current publication timestamp is not
+proof of source completeness, working capabilities, permissions or agent health.
 
 The existing hourly private-stack snapshot runner uses
 `integrations/openclaw/publish-runtime-boards.js` inside the SNFX container.

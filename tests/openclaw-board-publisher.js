@@ -139,6 +139,12 @@ async function main() {
   assert.strictEqual(board.metadata.executive.schema_version, 1);
   assert.strictEqual(board.metadata.executive.as_of.length > 0, true);
   assert.strictEqual(board.synopsis.status, 'blue');
+  const numericZero = boardPayload({
+    agentId: 'grid', context: {},
+    event: { success: true, messages: [{ role: 'assistant', content: 'Measured no errors.' }],
+      board: { executive: { kpis: [{ id: 'errors', label: 'Errors', value: 0 }] } } },
+  });
+  assert.strictEqual(numericZero.metadata.executive.kpis[0].value, '0');
   assert.match(board.body_md, /Plan my day/);
   assert.match(board.body_md, /Done\./);
 

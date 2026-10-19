@@ -160,6 +160,11 @@ check('accepts bounded executive items, KPIs, dates, links, and action bindings'
   assert.strictEqual(result.executive.items[0].owner, 'Joris');
   assert.strictEqual(result.executive.kpis[0].value, '4');
   assert.strictEqual(result.executive.source_links[0].type, 'issue');
+  const zero = normaliseExecutiveMetadata(executive({
+    kpis: [{ id: 'zero', label: 'Open commitments', value: 0 }],
+  }));
+  assert.ifError(zero.error);
+  assert.strictEqual(zero.executive.kpis[0].value, '0');
 });
 
 check('rejects unknown fields, duplicate IDs, invalid URLs, dates, and unbounded arrays', () => {
@@ -195,7 +200,8 @@ check('process narration is explicitly excluded from executive derivation', () =
   ]) assert.strictEqual(isProcessNarration(text), true, text);
   assert.strictEqual(isProcessNarration('Approve the renewal by Friday'), false);
   assert.match(app, /frostIsProcessNarration/);
-  assert.match(app, /No open actions, decisions, blockers, risks, or measured KPIs/);
+  assert.match(app, /Under construction: executive summary/);
+  assert.match(app, /This is not an all-clear/);
   assert.doesNotMatch(app, /Open the current report for source detail/);
 });
 
@@ -279,6 +285,12 @@ check('action-bound executive items without source URLs render a deep action lin
   assert.match(resultHtml, /7\/7 upstreams ready/);
   assert.doesNotMatch(resultHtml, /Needs Attention|Inspect now/,
     'Available inspection commands must not masquerade as open obligations');
+  const empty = render({ slug: 'empty', metadata: { executive: executive({
+    headline: '', items: [], kpis: [], source_links: [],
+  }) } }, { current: '' });
+  assert.match(empty, /Under construction: executive summary/);
+  assert.match(empty, /frostView=markdown/);
+  assert.doesNotMatch(empty, /No action required|all systems operational/i);
 });
 
 check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {

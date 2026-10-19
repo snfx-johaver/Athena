@@ -135,6 +135,26 @@ export function agentRows(key, data) {
     && Array.isArray(profile.execution.operations)
     && Array.isArray(profile.execution.handoffs)
     ? profile.execution : null;
+  const tab = Array.isArray(data.boards?.tabs)
+    ? data.boards.tabs.find(item => canonicalAgentKey(item?.key) === key) : null;
+  const declaredRuntimes = execution?.runtimes || tab?.runtimes;
+  const runtimes = Array.isArray(declaredRuntimes) ? declaredRuntimes : [];
+  const publication = runtime => {
+    if (!boards) return 'Unavailable: board read failed or has not completed';
+    const reports = boards.filter(board => {
+      const producer = board.metadata?.action_runtime || board.metadata?.producer;
+      return runtime === 'openclaw' ? producer === 'openclaw' : producer === 'scout';
+    });
+    if (!reports.length) return 'Under construction: no accepted report';
+    const now = Date.now();
+    const fresh = reports.filter(board => {
+      const updated = Date.parse(board.metadata?.executive?.as_of || board.published_at || board.updated_at);
+      const expiry = Date.parse(board.metadata?.executive?.stale_after)
+        || updated + 7 * 24 * 60 * 60 * 1000;
+      return Number.isFinite(updated) && updated <= now && expiry > now;
+    });
+    return `${reports.length} published / ${fresh.length} current`;
+  };
   if (key === 'aureus') {
     const quote = Array.isArray(data.market?.quotes)
       ? data.market.quotes.find(item => item?.symbol === 'MSFT' && !item.error) : null;
@@ -190,6 +210,13 @@ export function agentRows(key, data) {
       ? gateway.agents.find(item => canonicalAgentKey(item?.id) === key) : null;
     rows.push(['Sessions', number(agent?.sessionCount) ?? 'Unavailable']);
   }
+  for (const runtime of runtimes.filter(runtime => ['scout', 'openclaw'].includes(runtime))) {
+    rows.push([runtime === 'scout' ? 'Work boards' : 'Private boards', publication(runtime)]);
+  }
+  if (!runtimes.length) rows.push(['Board publication', boards
+    ? boards.length ? `${boards.length} published; runtime coverage unverified`
+      : 'Under construction: no accepted report'
+    : 'Unavailable: board read failed or has not completed']);
   return rows;
 }
 
@@ -227,12 +254,12 @@ const METRICS = {
   'Quote time': ['clock', 'Quote time'],
   Runtime: ['activity', 'Runtime'], Operations: ['check', 'Bounded operations'],
   'Approval gate': ['shield', 'Approval gate'], Handoffs: ['branch', 'Handoffs'],
-  'Available actions': ['activity', 'Available actions'],
+  'Available actions': ['activity', 'Declared actions'],
 };
 
 export function metricPresentation(label, value) {
   const text = String(value);
-  const unavailable = /^(unavailable|not configured|unknown)$/i.test(text);
+  const unavailable = /^(unavailable(?:\b.*)?|not configured|unknown|under construction:.*)$/i.test(text);
   const partial = label !== 'Latest report' && (/ \(partial\)$/.test(text) || !unavailable && text.includes('Unavailable'));
   const compact = label === 'Latest report' && !unavailable ? text : text.replace(/Unavailable/g, '\u2014').replace(/Not configured/g, '\u2014')
     .replace(/None in latest 100 tasks/, 'No recent task').replace(/ \(partial\)/g, ' *')
@@ -255,7 +282,7 @@ export function metricPresentation(label, value) {
     icon: definition[0], label: definition[1], value: compact,
     tone,
     inline: label !== 'Latest report' && compact.length <= 12,
-    detail: `${label}: ${text}${label === 'Recent task' ? ' (latest 100 tasks)' : ''}`,
+    detail: `${label}: ${text}${label === 'Recent task' ? ' (latest 100 tasks)' : ''}${label === 'Available actions' ? '; declarations are not runtime readiness or permission' : ''}`,
     state: partial ? 'partial' : unavailable ? 'unavailable' : label === 'Recent task' && text === 'running' ? 'running' : 'measured',
   };
 }

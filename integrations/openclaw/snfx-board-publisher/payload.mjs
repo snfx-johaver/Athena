@@ -74,7 +74,7 @@ function executiveMetadata(value, occurredAt, succeeded, runId) {
   const kpis = Array.isArray(source.kpis) ? source.kpis.slice(0, 24).map(raw => {
     const id = stableId(raw?.id);
     const label = String(raw?.label || "").replace(/\s+/g, " ").trim().slice(0, 160);
-    const value = String(raw?.value || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const value = String(raw?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
     const status = String(raw?.status || "neutral").toLowerCase();
     const url = safeUrl(raw?.url);
     if (!id || !label || !value || !KPI_STATUSES.has(status) || raw?.url && !url) return null;
