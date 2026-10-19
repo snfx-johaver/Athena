@@ -372,6 +372,12 @@ const snapshot = {
     assert.equal(coverage['Private sources'], '1/4 sources current; 1 error / 1 disabled / 1 stale / 1 unverified reports');
     assert.equal(metricPresentation('Private sources', coverage['Private sources']).state, 'partial');
     assert.equal(metricPresentation('Work sources', 'Unverified: publisher source coverage not supplied').state, 'partial');
+    const statusOnlyWork = rows('aureus', {
+      agents: { agents: [{ id: 'aureus', execution: { runtimes: ['openclaw'], operations: [], handoffs: [] } }] },
+      boards: { tabs: [{ key: 'aureus', runtimes: ['scout', 'openclaw'] }], boards: [] },
+    });
+    assert.match(statusOnlyWork['Work boards'], /Under construction/);
+    assert.equal(statusOnlyWork.Runtime, 'Private');
   });
   await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
     const result = rows('keeper', {

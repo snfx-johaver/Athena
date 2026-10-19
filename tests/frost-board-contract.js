@@ -726,6 +726,40 @@ check('MUST-FAIL CONTROL: the token-material scan detects a leak', () => {
 
 // ---------------------------------------------------------------------------
 
+check('real PostgreSQL preserves producer boards, active declarations and source dates on schema replay', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  try {
+    await db.exec(schemaSql);
+    const before = (await db.query("SELECT updated_at FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0];
+    await db.exec(schemaSql);
+    const after = (await db.query("SELECT updated_at FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0];
+    assert.strictEqual(new Date(after.updated_at).toISOString(), new Date(before.updated_at).toISOString());
+    const aureus = (await db.query("SELECT runtimes FROM frost_agents WHERE key = 'aureus'")).rows[0];
+    assert.deepStrictEqual(aureus.runtimes, ['scout', 'openclaw']);
+    assert.strictEqual(require('../lib/agentExecutionContracts').contractFor('aureus', 'scout'), null,
+      'Publication domain metadata must not grant Scout execution permission');
+    await db.exec("UPDATE frost_boards SET source_path = 'openclaw:pulse', summary = 'VERIFIED_LIVE_SOURCE_CONTROL', body_md = 'Measured source content' WHERE slug = 'pulse-mandate'");
+    await db.exec("UPDATE frost_boards SET metadata = metadata || '{\"action_items\":[{\"id\":\"ACTIVE_DECLARATION_CONTROL\"}]}'::jsonb WHERE slug = 'envoy-linkedin-prompt-drafts'");
+    await db.exec(schemaSql);
+    assert.strictEqual((await db.query("SELECT summary FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0].summary,
+      'VERIFIED_LIVE_SOURCE_CONTROL');
+    assert.strictEqual((await db.query("SELECT metadata FROM frost_boards WHERE slug = 'envoy-linkedin-prompt-drafts'")).rows[0].metadata.action_items[0].id,
+      'ACTIVE_DECLARATION_CONTROL');
+    const guard = /WHERE frost_boards\.source_path = EXCLUDED\.source_path[\s\S]*?EXCLUDED\.synopsis, EXCLUDED\.metadata\);/;
+    const oldOverwrite = schemaSql.replace(guard, ';');
+    assert.notStrictEqual(oldOverwrite, schemaSql, 'the destructive seed-overwrite mutation must apply');
+    await db.exec(oldOverwrite);
+    assert.notStrictEqual((await db.query("SELECT summary FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0].summary,
+      'VERIFIED_LIVE_SOURCE_CONTROL', 'The planted old overwrite must destroy the control source');
+    assert.strictEqual((await db.query("SELECT metadata FROM frost_boards WHERE slug = 'envoy-linkedin-prompt-drafts'")).rows[0].metadata.action_items,
+      undefined, 'The planted old overwrite must destroy the active declaration control');
+  } finally {
+    await db.close();
+  }
+});
+
 // MUST-FAIL CONTROL for the harness itself. Runs LAST so its failure is
 // visible, and asserts that a failing async check is actually counted -- the
 // harness's original inline `fn()` would have reported this as ok.

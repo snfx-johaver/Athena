@@ -938,8 +938,11 @@
     const syn = board.synopsis;
     if (!syn || typeof syn !== 'object') return '';
 
-    const status = FROST_STATUS_WORD[syn.status] ? syn.status : '';
-    const headline = String(syn.headline || '');
+    const profile = board.metadata && board.metadata.profile_board === true;
+    const status = profile ? 'grey' : FROST_STATUS_WORD[syn.status] ? syn.status : '';
+    const headline = profile && !/^Under construction\b/i.test(syn.headline || '')
+      ? 'Under construction: measured board data. ' + String(syn.headline || '')
+      : String(syn.headline || '');
     const items = Array.isArray(syn.items) ? syn.items.filter(Boolean) : [];
     if (!status && !headline && !items.length) return '';
 
@@ -976,6 +979,7 @@
   function frostWorstStatus(boards) {
     let worst = '';
     boards.forEach(b => {
+      if (b.metadata && b.metadata.profile_board === true) return;
       const s = b.synopsis && b.synopsis.status;
       if (!s || !FROST_STATUS_RANK[s]) return;
       if (!worst || FROST_STATUS_RANK[s] > FROST_STATUS_RANK[worst]) worst = s;
@@ -1678,10 +1682,12 @@
   function frostExecutiveData(board, report) {
     const raw = board && board.metadata && board.metadata.executive;
     const structured = raw && raw.schema_version === 1 ? raw : null;
+    const profile = board.metadata && board.metadata.profile_board === true;
     const actionItems = frostBoardActionItems(board);
     const items = structured && Array.isArray(structured.items) ? structured.items.slice() : [];
     const bound = new Set(items.map(item => item.action_id).filter(Boolean));
     actionItems.forEach(item => {
+      if (profile) return;
       if (bound.has(item.id)) return;
       if (structured && board.metadata.producer === 'openclaw') return;
       const disposition = frostBoardActionDisposition(frostBoardActionStatus(board.slug, item.id));
@@ -1699,7 +1705,7 @@
         action_id: item.id,
       });
     });
-    if (!structured && board.synopsis && !board.synopsis.derived) {
+    if (!structured && !profile && board.synopsis && !board.synopsis.derived) {
       (board.synopsis.items || []).filter(item => !frostIsProcessNarration(item)).slice(0, 5)
         .forEach((title, index) => items.push({
           id: 'legacy:' + index, type: 'issue', title, detail: '', status: 'open',
@@ -1728,7 +1734,7 @@
       headline: structured && !frostIsProcessNarration(structured.headline) ? structured.headline : '',
       items: items.filter(item => !frostIsProcessNarration(item.title) && !frostIsProcessNarration(item.detail)),
       kpis: structured && Array.isArray(structured.kpis)
-        ? structured.kpis : frostExecutiveMetrics(report.current).map((metric, index) => ({
+        ? structured.kpis : (profile ? [] : frostExecutiveMetrics(report.current)).map((metric, index) => ({
           id: 'legacy-kpi:' + index, label: metric.label, value: metric.value,
           unit: '', status: 'neutral', url: '', measured_at: '',
         })),

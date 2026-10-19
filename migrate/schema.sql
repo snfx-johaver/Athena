@@ -359,6 +359,7 @@ ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_status_check
 
 -- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
 -- and tool availability are metadata; neither is encoded in the agent name.
+-- This roster describes publication domains, not execution permission.
 INSERT INTO frost_agents
   (key, role_key, name, tagline, accent_color, image_url, sort_order, runtimes, tools)
 VALUES
@@ -381,11 +382,11 @@ VALUES
   ('hearth',   'hearth',   'HEARTH',   'Family, household and private messaging', '#fd79a8', '/images/frost/hearth-tab.png', 9,
     '["openclaw"]', '["Home Assistant","Family and household state"]'),
   ('aureus',   'aureus',   'AUREUS',   'Protect the base, then compound asymmetric upside', '#d7a93b', '/images/frost/aureus-tab.png', 10,
-    '["openclaw"]', '["ABN-AMRO","Creditcards","Fidelity"]'),
+    '["scout","openclaw"]', '["Private financial sources (verification required)","Work AI-spend status only (protected data unavailable)"]'),
   ('pulse',    'pulse',    'PULSE',    'Sustainable health, performance and longevity', '#e14f9a', '/images/frost/pulse-tab.png', 11,
     '["openclaw"]', '["Home Assistant health/environment sensors","Wearable data (TBD)","Google Health"]'),
   ('envoy',    'envoy',    'ENVOY',    'LinkedIn drafting, public communication and genuine relationships', '#6d8de8', '/images/frost/envoy-tab.png', 12,
-    '["scout","openclaw"]', '["Microsoft 365 People","Outlook","Teams","LinkedIn/public research"]')
+    '["scout","openclaw"]', '["Work M365 relationship observation only","Private LinkedIn/public research (verification required)"]')
 ON CONFLICT (key) DO UPDATE SET
   role_key = COALESCE(NULLIF(frost_agents.role_key, ''), EXCLUDED.role_key),
   name = EXCLUDED.name,
@@ -431,40 +432,41 @@ VALUES
    '{"status":"blue","headline":"Private unscheduled scheduler drafts.","items":["ENVOY isolated OpenClaw lifecycle","Saved row readback required; no publish or schedule"]}',
    '{"producer":"snfx","action_runtime":"openclaw","trust_domain":"private","prompt_route":"sentinel-linkedin-draft"}'),
   ('atlas-linkedin-prompt-drafts', 'atlas', 'ATLAS LinkedIn prompt drafts',
-   'Authorized reversible LinkedIn draft requests routed from direct SENTINEL prompts.',
-   E'# ATLAS LinkedIn prompt drafts\n\nDirect SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.',
-   '<h1>ATLAS LinkedIn prompt drafts</h1><p>Direct SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.</p>',
+   'Historical Scout draft-request context; new LinkedIn preparation belongs to private ENVOY.',
+   E'# ATLAS LinkedIn prompt drafts\n\nThis board preserves historical Scout draft-request context. New owner-authorized LinkedIn draft requests belong to private ENVOY with public sources only. Historical work requests and their action history are not transferred, replayed or automatically completed. Publishing, sending and scheduling remain prohibited.',
+   '<h1>ATLAS LinkedIn prompt drafts</h1><p>Historical Scout draft-request context is retained. New LinkedIn preparation belongs to private ENVOY using public sources only. Existing work requests and action history are not transferred, replayed or automatically completed. No publishing, sending or scheduling authority.</p>',
    'private', 'system:sentinel-linkedin-route', 'LinkedIn drafts', FALSE, 20,
-   '{"status":"blue","headline":"Local draft preparation only.","items":["ATLAS-owned Scout lifecycle","No publish or schedule authority"]}',
+   '{"status":"grey","headline":"Historical work requests retained; no automatic replay.","items":["New requests use private ENVOY","No publish or schedule authority"]}',
    '{"producer":"snfx","action_runtime":"scout","trust_domain":"work","prompt_route":"sentinel-linkedin-draft"}'),
   ('aureus-mandate', 'aureus', 'Aureus mandate',
    'Wealth and capital strategy focused on protecting the base before compounding upside.',
    E'# Aureus\n\nAureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.\n\nDeclared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.',
    '<h1>Aureus</h1><p>Aureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.</p><p>Declared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.</p>',
    'private', 'system:council-roster', 'Mandate', TRUE, 0,
-   '{"status":"blue","headline":"Protect the base, then pursue asymmetric upside.","items":["Assets, liabilities and cash flow","Investment risk and opportunity"]}',
+   '{"status":"grey","headline":"Under construction: verified wealth and risk sources.","items":["Role mandate, not account or portfolio evidence","Work AI Spend stays in its separate status-only lane"]}',
    '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
   ('pulse-mandate', 'pulse', 'Pulse mandate',
    'Health, performance and longevity guidance grounded in sustainable habits and professional medical boundaries.',
    E'# Pulse\n\nPulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.\n\nHome Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.',
    '<h1>Pulse</h1><p>Pulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.</p><p>Home Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.</p>',
    'private', 'system:council-roster', 'Mandate', TRUE, 0,
-   '{"status":"blue","headline":"Optimize sustainable performance, not short-term extremes.","items":["Health, sleep and recovery","Nutrition, fitness and longevity"]}',
+   '{"status":"grey","headline":"Under construction: measured wellbeing trends.","items":["Role mandate, not measured wellbeing data","Wearable and other source availability unverified"]}',
    '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
   ('envoy-work-mandate', 'envoy', 'Envoy work mandate',
-   'LinkedIn/public drafting and professional relationship preparation.',
-   E'# Envoy — Work\n\nEnvoy owns LinkedIn/public communication drafting in Joris''s voice, with source-backed insights from ATLAS. It prepares professional follow-ups and introductions. Email/calendar actions remain NEXUS-owned within the work trust domain.\n\nDeclared work sources: Microsoft 365 People, Outlook, Teams and approved public research. Connector availability requires verification. No publishing or automatic sends.',
-   '<h1>Envoy — Work</h1><p>Envoy owns LinkedIn/public communication drafting in Joris&#39;s voice, with source-backed insights from ATLAS. It prepares professional follow-ups and introductions. Email/calendar actions remain NEXUS-owned within the work trust domain.</p><p>Declared work sources: Microsoft 365 People, Outlook, Teams and approved public research. Connector availability requires verification. No publishing or automatic sends.</p>',
+   'Work relationship observation only; private ENVOY owns LinkedIn activity.',
+   E'# Envoy — Work\n\nThe Scout lane observes permitted work relationships and interactions only. All LinkedIn activity, public-source drafting and private relationship preparation belong to private OpenClaw ENVOY. Work sources and credentials are not exported to that lane. Email/calendar actions remain NEXUS-owned within their existing trust domain.\n\nDeclared observation sources: approved Microsoft 365 People, Outlook and Teams context, where access is verified. This role mandate contains no measured connection, engagement or event data. No publishing, sending, scheduling or new permission is granted.',
+   '<h1>Envoy — Work</h1><p>Scout observes permitted work relationships and interactions only. Private OpenClaw ENVOY owns all LinkedIn activity and private relationship preparation. Work context and credentials are not exported; email/calendar remains NEXUS-owned in the same trust domain.</p><p>Approved M365 observation requires verified access. Measured connections, engagement and events are unavailable in this role mandate. No publishing, sending, scheduling or new permission.</p>',
    'private', 'system:council-roster', 'Mandate', TRUE, 0,
-   '{"status":"blue","headline":"Turn professional context into genuine long-term relationships.","items":["Reconnect and follow up","Prepare introductions and meetings"]}',
+   '{"status":"grey","headline":"Under construction: verified work relationship observations.","items":["Scout observation only","All LinkedIn activity remains private ENVOY"]}',
    '{"producer":"scout","action_runtime":"scout","trust_domain":"work","profile_board":true}'),
   ('envoy-private-mandate', 'envoy', 'Envoy private mandate',
    'Public-source-only draft previews and private relationship preparation.',
    E'# Envoy — Private\n\nEnvoy prepares public-source-only LinkedIn previews and private relationship follow-up. Supported envoy-linkedin skill installation and model visibility were verified on 2026-10-11 at 23:48 Europe/Amsterdam; no draft or delivery was tested. The intended Wednesday08:30 replacement remains held until live Scout producer disablement and replacement delivery are confirmed. Recheck current skill eligibility before use. The OpenClaw vault mount remains read-only; no work queue or credentials are copied. Email/calendar actions remain NEXUS-owned in the same trust domain.\n\nPrivate and work sources remain separate. A private preview is not a saved scheduler draft or a public post.',
    '<h1>Envoy — Private</h1><p>Envoy prepares public-source-only LinkedIn previews and private relationship follow-up. Skill installation/model visibility measured 2026-10-11 23:48 Europe/Amsterdam; no draft/delivery test. The intended Wednesday08:30 replacement remains held until live Scout producer disablement and replacement delivery are confirmed. The OpenClaw vault mount remains read-only; no work queue or credentials are copied. Email/calendar actions remain NEXUS-owned in the same trust domain.</p><p>Private and work sources remain separate. A private preview is not a saved scheduler draft or a public post.</p>',
    'private', 'system:council-roster', 'Mandate', TRUE, 1,
-   '{"status":"blue","headline":"Maintain private relationship context with clear trust boundaries.","items":["Track commitments","Surface meaningful reconnections"]}',
+   '{"status":"grey","headline":"Under construction: measured private relationship and event sources.","items":["Role mandate, not connection or event evidence","Draft readiness requires an actual transport receipt"]}',
    '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}')
+-- Schema replay must not overwrite producer content/actions or refresh unchanged reports.
 ON CONFLICT (slug) DO UPDATE SET
   agent_key = EXCLUDED.agent_key,
   title = EXCLUDED.title,
@@ -478,7 +480,17 @@ ON CONFLICT (slug) DO UPDATE SET
   sort_order = EXCLUDED.sort_order,
   synopsis = EXCLUDED.synopsis,
   metadata = EXCLUDED.metadata,
-  updated_at = NOW();
+  updated_at = NOW()
+WHERE frost_boards.source_path = EXCLUDED.source_path
+  AND NOT (COALESCE(frost_boards.metadata, '{}'::jsonb) ? 'action_items')
+  AND ROW(frost_boards.agent_key, frost_boards.title, frost_boards.summary,
+    frost_boards.body_md, frost_boards.body_html, frost_boards.visibility,
+    frost_boards.category, frost_boards.pinned, frost_boards.sort_order,
+    frost_boards.synopsis, frost_boards.metadata)
+  IS DISTINCT FROM ROW(EXCLUDED.agent_key, EXCLUDED.title, EXCLUDED.summary,
+    EXCLUDED.body_md, EXCLUDED.body_html, EXCLUDED.visibility,
+    EXCLUDED.category, EXCLUDED.pinned, EXCLUDED.sort_order,
+    EXCLUDED.synopsis, EXCLUDED.metadata);
 CREATE TABLE IF NOT EXISTS frost_widget_layouts (
   owner_id    VARCHAR(255) PRIMARY KEY,
   revision    INTEGER NOT NULL CHECK (revision > 0),

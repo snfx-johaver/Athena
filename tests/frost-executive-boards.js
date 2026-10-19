@@ -331,6 +331,15 @@ check('action-bound executive items without source URLs render a deep action lin
   assert.match(render(sourceBoard, { current: '' }), /Under construction \u2014 Checked library/);
   sourceBoard.metadata.executive.source_sections[0].state = 'stale';
   assert.match(render(sourceBoard, { current: '' }), /Stale evidence/);
+  const profile = render({
+    slug: 'pulse-mandate', metadata: {
+      profile_board: true,
+      action_items: [{ id: 'inspect', label: 'Inspect available wellbeing data', capability: 'health.read' }],
+    },
+    synopsis: { status: 'blue', items: ['Health, sleep and recovery'] },
+  }, { current: '<p>12 declared tools; role goal, not a measurement.</p>' });
+  assert.match(profile, /Under construction: executive summary/);
+  assert.doesNotMatch(profile, /Needs Attention|Inspect available wellbeing data|Health, sleep and recovery/);
 });
 
 check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {

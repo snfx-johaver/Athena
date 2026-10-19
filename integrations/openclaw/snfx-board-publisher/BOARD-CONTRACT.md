@@ -133,6 +133,19 @@ Home alert coverage uses the existing read-only snapshot's four allowlisted
 SNFX `frost_memory` table-presence query is only a structural database check,
 not evidence of authoritative OpenClaw or Scout memory health.
 
+The site roster's `runtimes` describes publication domains, not executable
+capabilities. AUREUS includes the canonical Scout **status-only** Work AI-spend
+lane separately from private OpenClaw; its execution contract is unchanged.
+ENVOY's Scout mandate is work-relationship observation only. New LinkedIn
+preparation stays private; historical Scout draft requests remain intact and
+are not transferred or replayed.
+
+System role/mandate cards are not measured reports. They cannot contribute an
+OK verdict, turn declared inspection controls into obligations or derive KPIs
+from role descriptions. Their useful documentation remains in Markdown.
+Schema replay updates changed system-owned seeds only: it preserves other
+producer sources, existing action declarations and unchanged source dates.
+
 The existing hourly private-stack snapshot runner uses
 `integrations/openclaw/publish-runtime-boards.js` inside the SNFX container.
 It reads the currently configured MCP routes and existing Home Assistant and

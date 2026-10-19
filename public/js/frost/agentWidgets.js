@@ -137,8 +137,10 @@ export function agentRows(key, data) {
     ? profile.execution : null;
   const tab = Array.isArray(data.boards?.tabs)
     ? data.boards.tabs.find(item => canonicalAgentKey(item?.key) === key) : null;
-  const declaredRuntimes = execution?.runtimes || tab?.runtimes;
-  const runtimes = Array.isArray(declaredRuntimes) ? declaredRuntimes : [];
+  const runtimes = [...new Set([
+    ...(Array.isArray(tab?.runtimes) ? tab.runtimes : []),
+    ...(execution?.runtimes || []),
+  ])];
   const publication = runtime => {
     if (!boards) return 'Unavailable: board read failed or has not completed';
     const reports = boards.filter(board => {

@@ -89,7 +89,7 @@ const poll = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 const exportedFunctions = [
   'frostTabOf', 'frostBoardsFor', 'frostRoleTabs', 'frostBoardsForRole',
   'frostResolveTab', 'frostRenderIndex', 'frostRenderOverview',
-  'frostBadge',
+  'frostBadge', 'frostSynopsis', 'frostWorstStatus',
 ];
 // eslint-disable-next-line no-new-func
 const F = new Function('document', 'window',
@@ -106,7 +106,7 @@ const agents = [
   ['curator', ['openclaw']],
   ['grid', ['openclaw']],
   ['hearth', ['openclaw']],
-  ['aureus', ['openclaw']],
+  ['aureus', ['scout', 'openclaw']],
   ['pulse', ['openclaw']],
   ['envoy', ['scout', 'openclaw']],
 ];
@@ -304,9 +304,13 @@ check('shared board grids fill their available domain or single-runtime column',
 });
 
 check('single-runtime agents do not grow an invented empty section', () => {
-  const html = F.frostRenderIndex('aureus', data);
+  const html = F.frostRenderIndex('curator', data);
   assert.doesNotMatch(html, /fcc-role-columns/);
-  assert.match(html, /aureus openclaw report/);
+  assert.match(html, /CURATOR/);
+  const aureus = F.frostRenderIndex('aureus', data);
+  assert.match(aureus, /WORK \(Scout\)/);
+  assert.match(aureus, /PRIVATE \(OpenClaw\)/);
+  assert.match(aureus, /aureus openclaw report/);
 });
 
 check('legacy private keys remain navigable during migration', () => {
@@ -332,6 +336,11 @@ check('schema contains only canonical agent names and all new agents', () => {
   for (const key of ['aureus', 'pulse', 'envoy']) {
     assert.match(seed, new RegExp(`\\('${key}'`));
   }
+  const profile = board('pulse', 'openclaw', 'mandate');
+  profile.metadata.profile_board = true;
+  assert.match(F.frostSynopsis(profile, true), /Under construction/);
+  assert.match(F.frostSynopsis(profile, true), /data-tone="unknown"/);
+  assert.strictEqual(F.frostWorstStatus([profile]), '');
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
