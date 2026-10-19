@@ -124,7 +124,8 @@ export function agentRows(key, data) {
   }
   const boards = records(data.boards?.boards, 'agent_key')
     ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
-  const latest = boards?.slice().sort((a, b) =>
+  const publishedReports = boards?.filter(board => board.metadata?.profile_board !== true);
+  const latest = publishedReports?.slice().sort((a, b) =>
     (Date.parse(b.published_at || b.updated_at) || 0) - (Date.parse(a.published_at || a.updated_at) || 0))[0];
   const tasks = records(data.tasks?.tasks, 'agent_id')
     ? data.tasks.tasks.filter(task => canonicalAgentKey(task.agent_id) === key) : null;
@@ -143,7 +144,7 @@ export function agentRows(key, data) {
   ])];
   const publication = runtime => {
     if (!boards) return 'Unavailable: board read failed or has not completed';
-    const reports = boards.filter(board => {
+    const reports = publishedReports.filter(board => {
       const producer = board.metadata?.action_runtime || board.metadata?.producer;
       return runtime === 'openclaw' ? producer === 'openclaw' : producer === 'scout';
     });
@@ -159,7 +160,7 @@ export function agentRows(key, data) {
   };
   const coverage = runtime => {
     if (!boards) return 'Unavailable: board read failed or has not completed';
-    const reports = boards.filter(board =>
+    const reports = publishedReports.filter(board =>
       (board.metadata?.action_runtime || board.metadata?.producer) === runtime);
     if (!reports.length) return 'Under construction: no accepted report';
     const unverified = reports.filter(board => !Array.isArray(board.metadata?.executive?.source_sections)
@@ -218,13 +219,16 @@ export function agentRows(key, data) {
       ['Handoffs', count(execution.handoffs.length, 'defined')],
     );
   }
-  rows.push(['Briefings', boards ? boards.length : 'Unavailable']);
+  rows.push(['Briefings', publishedReports ? publishedReports.length : 'Unavailable']);
+  if (boards && boards.length > publishedReports.length) {
+    rows.push(['Role guides', `${boards.length - publishedReports.length} reference only`]);
+  }
   rows.push(['Available actions', boards
     ? boards.reduce((total, board) => total + (Array.isArray(board.metadata?.action_items) ? board.metadata.action_items.length : 0), 0)
     : 'Unavailable']);
   rows.push(['Latest report', latest
     ? String(latest.synopsis?.headline || latest.title || 'Untitled').slice(0, 140)
-    : boards ? 'None published' : 'Unavailable']);
+    : boards ? 'Under construction: no accepted report' : 'Unavailable']);
   if (latest) rows.push(['Report dated', latest.published_at || latest.updated_at || 'Unknown']);
   rows.push(['Recent task', tasks ? tasks.length ? tasks[0].status || 'Unavailable' : 'None in latest 100 tasks' : 'Unavailable']);
   if (OPENCLAW_AGENTS.has(key)) {
@@ -238,7 +242,7 @@ export function agentRows(key, data) {
     rows.push([runtime === 'scout' ? 'Work sources' : 'Private sources', coverage(runtime)]);
   }
   if (!runtimes.length) rows.push(['Board publication', boards
-    ? boards.length ? `${boards.length} published; runtime coverage unverified`
+    ? publishedReports.length ? `${publishedReports.length} published; runtime coverage unverified`
       : 'Under construction: no accepted report'
     : 'Unavailable: board read failed or has not completed']);
   return rows;

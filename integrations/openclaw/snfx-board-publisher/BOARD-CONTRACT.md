@@ -145,6 +145,8 @@ OK verdict, turn declared inspection controls into obligations or derive KPIs
 from role descriptions. Their useful documentation remains in Markdown.
 Schema replay updates changed system-owned seeds only: it preserves other
 producer sources, existing action declarations and unchanged source dates.
+Widgets retain those cards as reference-only role guides, not published/current
+reports or source coverage. A newer mandate cannot hide an older actual report.
 
 The existing hourly private-stack snapshot runner uses
 `integrations/openclaw/publish-runtime-boards.js` inside the SNFX container.

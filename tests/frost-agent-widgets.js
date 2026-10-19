@@ -358,6 +358,24 @@ const snapshot = {
         ] } });
       assert.equal(result['Work boards'], '1 published / 1 current');
       assert.equal(result['Private boards'], '1 published / 0 current');
+      const profileBoard = { agent_key: key, title: 'Role description, not a report',
+        updated_at: new Date(now).toISOString(),
+        metadata: { profile_board: true, producer: 'scout' } };
+      const profileOnly = rows(key, { boards: {
+        tabs: [{ key, runtimes: ['scout'] }], boards: [profileBoard],
+      } });
+      assert.match(profileOnly['Work boards'], /Under construction/);
+      assert.match(profileOnly['Work sources'], /Under construction/);
+      assert.match(profileOnly['Latest report'], /Under construction/);
+      assert.equal(profileOnly.Briefings, 0);
+      assert.equal(profileOnly['Role guides'], '1 reference only');
+      const mixed = rows(key, { boards: { boards: [profileBoard,
+        { agent_key: key, title: 'Measured older report',
+          updated_at: new Date(now - 1000).toISOString(), metadata: { producer: 'scout' } },
+      ] } });
+      assert.equal(mixed.Briefings, 1);
+      assert.equal(mixed['Latest report'], 'Measured older report');
+      assert.equal(mixed['Board publication'], '1 published; runtime coverage unverified');
     }
     assert.equal(metricPresentation('Private boards', 'Under construction: no accepted report').state, 'unavailable');
     assert.equal(metricPresentation('Work boards', 'Unavailable: board read failed or has not completed').state, 'unavailable');
