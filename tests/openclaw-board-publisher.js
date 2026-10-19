@@ -337,6 +337,40 @@ async function main() {
   assert.equal(splitSources[1].metadata.executive.source_sections.find(section => section.id === 'gateway').state, 'available');
 
   const mcp = require('../lib/mcpClient');
+  const declaration = { name: 'media__get_library', inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true } };
+  let discoveryResult = { tools: [declaration] };
+  const discoveryOptions = {
+    requireComplete: true,
+    fetchImpl: async (_url, request) => {
+      assert.equal(JSON.parse(request.body).method, 'tools/list', 'Discovery must not execute an operation');
+      return { ok: true, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: discoveryResult }) };
+    },
+  };
+  const discoveryServers = [{ enabled: true, name: 'fixture', url: 'http://fixture.invalid/mcp' }];
+  const completeDiscovery = await mcp.listTools(discoveryServers, discoveryOptions);
+  assert.equal(completeDiscovery.ok, true);
+  assert.deepEqual(completeDiscovery.errors, []);
+  for (const invalid of [
+    { tools: [declaration], nextCursor: 'UNREAD_SECOND_PAGE_CONTROL' },
+    { tools: [declaration], nextCursor: null },
+    { tools: {} },
+    { tools: [{ ...declaration, inputSchema: { type: 'array' } }] },
+    { tools: [{ ...declaration, inputSchema: { type: 'object', properties: [] } }] },
+    { tools: [{ ...declaration, annotations: { readOnlyHint: 'true' } }] },
+    { tools: [{ ...declaration, annotations: { readOnlyHint: true, destructiveHint: true } }] },
+    { tools: [declaration, { inputSchema: { type: 'object' } }] },
+  ]) {
+    discoveryResult = invalid;
+    const strict = await mcp.listTools(discoveryServers, discoveryOptions);
+    assert.equal(strict.ok, false);
+    assert.equal(strict.tools.length, 0);
+    assert.equal(strict.errors[0].reason, 'bad_body');
+  }
+  discoveryResult = { tools: [declaration], nextCursor: 'UNREAD_SECOND_PAGE_CONTROL' };
+  const legacyDiscovery = await mcp.listTools(discoveryServers, { ...discoveryOptions, requireComplete: false });
+  assert.equal(legacyDiscovery.ok, true, 'Opt-in strict publisher admission must not change interactive clients');
+  assert.equal(legacyDiscovery.tools.length, 1, 'The pagination failing control must contain an otherwise usable first page');
   const architecture = require('../lib/architectureStatus');
   const gatewayApi = require('../lib/openclawGateway');
   const gatewaySettings = require('../lib/gatewayIntegrationSettings');
@@ -352,9 +386,12 @@ async function main() {
     const calls = [];
     const names = ['media__get_library', 'media__get_download_status', 'media__get_subtitle_status',
       'media__get_active_sessions', 'whatsapp__get_connection_status'];
-    let readOnly = true, warnings = [];
-    mcp.listTools = async () => ({ tools: names.map(name => ({ name, annotations: { readOnlyHint: readOnly } })),
-      routes: Object.fromEntries(names.map(name => [name, {}])), warnings });
+    let readOnly = true, warnings = [], errors = [], catalogueOk = true;
+    mcp.listTools = async (_servers, options) => {
+      assert.equal(options.requireComplete, true, 'Automatic collection must require complete discovery');
+      return { ok: catalogueOk, tools: names.map(name => ({ name, annotations: { readOnlyHint: readOnly } })),
+        routes: Object.fromEntries(names.map(name => [name, {}])), warnings, errors };
+    };
     mcp.callTool = async (_route, name, args) => {
       calls.push({ name, args });
       const values = { media__get_library: observed.library, media__get_download_status: observed.downloads,
@@ -389,6 +426,22 @@ async function main() {
     assert.equal(calls.length, 0);
     assert.equal(conflicted.sourceStates.library.state, 'error');
     warnings = [];
+    for (const discovery of [
+      { ok: false, errors: [] },
+      { ok: true, errors: [{ reason: 'http_error' }] },
+      { ok: true, errors: [{ reason: 'bad_body' }] },
+      { ok: true, errors: undefined },
+    ]) {
+      catalogueOk = discovery.ok;
+      errors = discovery.errors;
+      calls.length = 0;
+      const incomplete = await collectRuntimeSources({ integrations: {} }, {});
+      assert.equal(calls.length, 0, 'Failed/partial discovery cannot authorize calls to otherwise advertised tools');
+      assert.equal(incomplete.sourceStates.library.state, 'error');
+      assert.equal(incomplete.gateway.reachable, true, 'Independent non-catalogue evidence remains usable');
+    }
+    catalogueOk = true;
+    errors = [];
     dal.getPool = () => ({ query: async () => { throw new Error('DATABASE_FAILURE_CONTROL'); } });
     const independent = await collectRuntimeSources({ integrations: {} }, {});
     assert.equal(independent.gateway.reachable, true);

@@ -148,6 +148,13 @@ producer sources, existing action declarations and unchanged source dates.
 Widgets retain those cards as reference-only role guides, not published/current
 reports or source coverage. A newer mandate cannot hide an older actual report.
 
+Automatic runtime-board discovery requires a complete valid tool catalogue.
+Any server discovery error or identity warning blocks catalogue-backed reads,
+including when another server returned usable tools. Unconsumed pagination
+cursors, malformed declarations and non-boolean read-only annotations are source
+errors, not permission or an empty result. General interactive discovery keeps
+its existing partial-catalogue behavior; the publisher opts into strict mode.
+
 The existing hourly private-stack snapshot runner uses
 `integrations/openclaw/publish-runtime-boards.js` inside the SNFX container.
 It reads the currently configured MCP routes and existing Home Assistant and

@@ -301,7 +301,7 @@ async function collectRuntimeSources(settings, env) {
   const { decrypt } = require('../../social/crypto');
   const dal = require('../../migrate/dal');
   const servers = resolveServers(settings.integrations || {});
-  const inventory = await settleSources({ catalogue: () => listTools(servers, { timeoutMs: 5000 }) },
+  const inventory = await settleSources({ catalogue: () => listTools(servers, { timeoutMs: 5000, requireComplete: true }) },
     message => console.error(message));
   const catalogue = inventory.values.catalogue || { tools: [], routes: {}, warnings: [] };
   const sourceStates = {};
@@ -315,10 +315,14 @@ async function collectRuntimeSources(settings, env) {
     if (inventory.sourceStates.catalogue) {
       return unavailable(id, 'error', 'The configured tool catalogue read failed. Restore that connection before retrying this source.');
     }
+    if (catalogue.ok !== true || !Array.isArray(catalogue.errors) || catalogue.errors.length
+        || !Array.isArray(catalogue.warnings) || catalogue.warnings.length) {
+      return unavailable(id, 'error', 'Tool discovery is failed, incomplete or ambiguous. Restore a complete valid catalogue before automatic collection; no tool has been called.');
+    }
     if (!matches.length) {
       return unavailable(id, 'unavailable', 'The required read tool is missing from the configured catalogue. Verify this existing source without adding permissions.');
     }
-    if (matches.length !== 1 || catalogue.warnings.length) {
+    if (matches.length !== 1) {
       return unavailable(id, 'error', 'Tool identity is ambiguous or the catalogue reports integrity warnings. Automatic collection is blocked until the existing catalogue is qualified.');
     }
     if (matches[0].annotations?.readOnlyHint !== true) {
