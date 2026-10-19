@@ -82,7 +82,7 @@ const mutations = [
   {
     name: 'direct chat performs model selection before required telemetry preflight',
     target: 'server',
-    anchor: "const connectorRequirement = connectorTelemetryToolRequirement(\n    mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);",
+    anchor: "const connectorRequirement = connectorTelemetryToolRequirement(\n    conversationOnly || mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);",
     replacement: "const connectorRequirement = { mode: 'optional', namespaces: [], evidence: null };",
   },
   {
@@ -120,8 +120,8 @@ const mutations = [
     name: 'routed wrapper reads accept undiscovered operations',
     target: 'contract',
     routed: true,
-    anchor: 'discovered.has(`${namespace}__${args?.tool}`) && wrapperReadPayload(value, args?.tool)',
-    replacement: 'wrapperReadPayload(value, args?.tool)',
+    anchor: 'return discovered.has(`${namespace}__${args?.tool}`);',
+    replacement: 'return true;',
   },
   {
     name: 'routed evidence ignores semantic tool failures',

@@ -99,7 +99,7 @@ check('chat classifies HA before web search while aggregate private tools still 
 
 check('private execution paths require the server boundary', () => {
   assert.match(server,
-    /const homeAssistantClassification = latestUserText\.trim\(\)\s*&& mcpBoundary\.reason !== 'public-source-request'[^]*?classifyHomeAssistantTurn\(/);
+    /const homeAssistantClassification = !conversationOnly && latestUserText\.trim\(\)\s*&& mcpBoundary\.reason !== 'public-source-request'[^]*?classifyHomeAssistantTurn\(/);
   assert.match(server, /if \(homeAssistantDecision\)/);
   assert.match(server, /res\.setHeader\('X-SNFX-MCP-Boundary', 'private'\)/);
   assert.match(server, /if \(mcpBoundary\.privateMcpAllowed && mcpRequested\)/);

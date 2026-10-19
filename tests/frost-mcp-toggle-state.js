@@ -251,7 +251,7 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   ok(body !== null, 'found the chat request body');
   const BODY = body ? body[1] : '';
   ok(/mcp: requestMcpEnabled/.test(BODY)
-      && /var requestMcpEnabled = !!\(routedMcpTurn \|\| isHomeControlRequest\) \|\| isMcpEnabled/.test(APP_JS),
+      && /var requestMcpEnabled = routedMcpTurn && routedMcpTurn\.route === 'conversation'\s*\? false : !!\(routedMcpTurn \|\| isHomeControlRequest\) \|\| isMcpEnabled/.test(APP_JS),
     'the chat request sends the effective per-turn MCP state, not a constant',
     'ordinary turns must still follow the visible toggle; only a validated\n      '
     + 'live-catalogue MCP route or Home Assistant control route may arm MCP for that explicit command');

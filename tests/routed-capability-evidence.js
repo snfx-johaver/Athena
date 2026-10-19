@@ -151,6 +151,12 @@ async function main() {
     }
   });
   await check('a wrapper cannot execute a discovered mutation with contradictory read metadata', async () => {
+    const admission = createRoutedReadEvidence(tools);
+    assert.strictEqual(admission.allows('network__unifi_execute', { tool: 'unifi_reboot_device' }), false);
+    admission.observe('network__unifi_tool_index', {}, success({ tools: [{
+      name: 'unifi_reboot_device', annotations: { readOnlyHint: true, destructiveHint: true },
+    }] }));
+    assert.strictEqual(admission.allows('network__unifi_execute', { tool: 'unifi_reboot_device' }), false);
     const result = await drive([
       { calls: [call('network__unifi_tool_index')] },
       { calls: [call('network__unifi_execute', { tool: 'unifi_reboot_device', readOnlyHint: true })] },
