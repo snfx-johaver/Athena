@@ -313,6 +313,7 @@ async function httpTurnFixture(options = {}) {
   let settled;
   const finished = new Promise(resolve => { settled = resolve; });
   const dependencies = {
+    conversationOnly: options.conversationOnly === true,
     routeSentinelLinkedinDraftSafely: async () => null,
     latestUserText: 'what ios the time',
     setExecutionVisibilityHeaders: () => {},
@@ -2840,6 +2841,17 @@ async function httpTurnFixture(options = {}) {
     assert.match(outcome.transportError.message, /proxy idle timeout/);
     assert.strictEqual(outcome.cancelled, true);
     assert.doesNotMatch(outcome.output, /measured reply|\[DONE\]/);
+  });
+
+  await check('conversation dispatch is tool-free and isolated without requiring an execution receipt', async () => {
+    const outcome = await httpTurnFixture({ conversationOnly: true, sessionId: 'conversation-owner' });
+    assert.strictEqual(outcome.transportError, undefined);
+    assert.strictEqual(outcome.calls.length, 1);
+    assert.strictEqual(outcome.calls[0].toolPolicy, 'none');
+    assert.strictEqual(outcome.calls[0].preflightTools, true);
+    assert.strictEqual(outcome.calls[0].sessionId, 'conversation-owner:conversation:v1');
+    assert.match(outcome.output, /measured reply/);
+    assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
   });
 
   for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {

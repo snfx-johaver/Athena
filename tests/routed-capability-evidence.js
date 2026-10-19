@@ -10,7 +10,7 @@ const { buildDirectToolPayload } = require('../lib/mcpClient');
 const { runOpenAiToolLoop, executeToolCalls, MCP_MAX_TOOL_ITERATIONS } =
   require(process.env.ROUTED_READ_LOOP_SRC || '../lib/mcpToolLoop');
 const { resolveMcpTrustBoundary } = require('../lib/mcpTrustBoundary');
-const { routedReadToolRequirement, createRoutedReadEvidence } = contract;
+const { routedReadToolRequirement, createRoutedReadEvidence, readOnlyNamespacesForProfiles } = contract;
 
 const server = fs.readFileSync(process.env.ROUTED_READ_SERVER_SRC || path.join(__dirname, '..', 'server.js'), 'utf8');
 const app = fs.readFileSync(process.env.ROUTED_READ_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
@@ -26,7 +26,8 @@ const tools = [
   'network__unifi_tool_index', 'network__unifi_execute', 'network__unifi_get_client_details',
   'network__get_documentation', 'protect__protect_get_camera', 'media__get_library',
   'media__refresh_library', 'github__create_issue',
-].map(name => ({ name, inputSchema: schema }));
+].map(name => ({ name, inputSchema: schema,
+  ...(name === 'network__get_documentation' ? { annotations: { readOnlyHint: true } } : {}) }));
 const catalogue = {
   ok: true, tools, routes: Object.fromEntries(tools.map(tool => [tool.name, { url: 'http://offline.invalid' }])),
 };
@@ -58,9 +59,11 @@ function stream(text, calls = [], finishReason = calls.length ? 'tool_calls' : '
 }
 async function drive(rounds, responses, options = {}) {
   // Legacy wrapper fixtures test the pure evidence barrier, not a live grant.
-  const fixtureTools = catalogue.tools.filter(tool => tool.name.startsWith('network__'));
+  const fixtureTools = options.fixtureTools
+    || catalogue.tools.filter(tool => tool.name.startsWith('network__'));
   const scoped = { tools: fixtureTools,
-    routes: Object.fromEntries(fixtureTools.map(tool => [tool.name, catalogue.routes[tool.name]])) };
+    routes: Object.fromEntries(fixtureTools.map(tool =>
+      [tool.name, catalogue.routes[tool.name] || { url: 'http://offline.invalid' }])) };
   const payload = buildDirectToolPayload(scoped.tools);
   const frames = [], executed = [], requests = [], logs = [];
   const outcome = await runOpenAiToolLoop({
@@ -68,8 +71,9 @@ async function drive(rounds, responses, options = {}) {
     tools: payload.tools,
     deferredSchemas: options.noDeferral ? null : payload.deferred,
     evidenceTools: scoped.tools,
+    readOnlyNamespaces: options.readOnlyNamespaces,
     routes: scoped.routes,
-    toolRequirement: options.optional ? { mode: 'optional' } : requirement,
+    toolRequirement: options.optional ? { mode: 'optional' } : options.toolRequirement || requirement,
     maxIterations: options.maxIterations || MCP_MAX_TOOL_ITERATIONS,
     timeoutMs: 1000,
     requestUpstream: async request => {
@@ -90,6 +94,74 @@ async function drive(rounds, responses, options = {}) {
 }
 
 async function main() {
+  await check('server-derived read profiles still deny writes when the client omits its evidence marker', async () => {
+    const namespaces = readOnlyNamespacesForProfiles(['media-read', 'web-research', 'unknown']);
+    assert.deepStrictEqual(namespaces, ['media']);
+    assert.ok(server.includes('readOnlyNamespaces: readOnlyNamespacesForProfiles(catalogue.grantedProfiles)'));
+    const result = await drive([
+      { calls: [call('media__delete_movie', { readOnlyHint: true })] },
+      { text: 'The tool was blocked.' },
+    ], [success({ synthetic_effect: true })], { optional: true, noDeferral: true, readOnlyNamespaces: namespaces,
+      fixtureTools: [{ name: 'media__delete_movie', inputSchema: schema }] });
+    assert.strictEqual(result.outcome.ok, true, 'a truthful optional no-effect explanation can finish');
+    assert.deepStrictEqual(result.executed, [], 'omitting the client evidence marker admitted a mutation');
+    assert.ok(result.requests[1].messages.some(message =>
+      message.role === 'tool' && message.content.includes('read-only capability policy')));
+  });
+  await check('automatic read admission blocks mutations before execute, regardless of namespace or model hints', async () => {
+    const mediaRequirement = routedReadToolRequirement({
+      ...body, capabilityProfiles: ['media-read'],
+    });
+    for (const descriptor of [
+      { name: 'media__delete_movie' },
+      { name: 'media__get_library', annotations: { readOnlyHint: true, destructiveHint: true } },
+      { name: 'media__get_library', annotations: { readOnlyHint: false } },
+      { name: 'media__unknown_tool',
+        inputSchema: { ...schema, annotations: { readOnlyHint: true } } },
+    ]) {
+      const fixtureTools = [{ ...descriptor, inputSchema: descriptor.inputSchema || schema }];
+      const result = await drive([
+        { calls: [call(descriptor.name, { readOnlyHint: true, annotations: { readOnlyHint: true } })] },
+        { text: 'UNSUPPORTED' },
+      ], [success({ synthetic_effect: true })], { fixtureTools, toolRequirement: mediaRequirement, noDeferral: true });
+      assert.strictEqual(result.outcome.ok, false, descriptor.name);
+      assert.deepStrictEqual(result.executed, [], 'mutation reached underlying execute: ' + descriptor.name);
+      assert.deepStrictEqual(result.frames, []);
+    }
+    const unadmitted = await drive([
+      { calls: [call('media__get_active_sessions')] }, { text: 'UNSUPPORTED' },
+    ], [], { fixtureTools: [{ name: 'media__get_library', inputSchema: schema }],
+      toolRequirement: mediaRequirement, noDeferral: true });
+    assert.strictEqual(unadmitted.outcome.ok, false);
+    assert.deepStrictEqual(unadmitted.executed, []);
+  });
+  await check('registered read metadata and known unannotated concrete reads still execute', async () => {
+    for (const descriptor of [
+      { name: 'media__get_library' },
+      { name: 'media__current_metrics', annotations: { readOnlyHint: true } },
+    ]) {
+      const result = await drive([
+        { calls: [call(descriptor.name)] }, { text: 'Verified private read.' },
+      ], [success({ items: [1] })], {
+        fixtureTools: [{ ...descriptor, inputSchema: schema }], noDeferral: true,
+        toolRequirement: routedReadToolRequirement({ ...body, capabilityProfiles: ['media-read'] }),
+      });
+      assert.strictEqual(result.outcome.ok, true);
+      assert.deepStrictEqual(result.executed.map(entry => entry.name), [descriptor.name]);
+    }
+  });
+  await check('a wrapper cannot execute a discovered mutation with contradictory read metadata', async () => {
+    const result = await drive([
+      { calls: [call('network__unifi_tool_index')] },
+      { calls: [call('network__unifi_execute', { tool: 'unifi_reboot_device', readOnlyHint: true })] },
+      { text: 'UNSUPPORTED' },
+    ], [success({ tools: [{
+      name: 'unifi_reboot_device', annotations: { readOnlyHint: true, destructiveHint: true },
+    }] }), success({ synthetic_effect: true })], { noDeferral: true });
+    assert.strictEqual(result.outcome.ok, false);
+    assert.deepStrictEqual(result.executed.map(entry => entry.name), ['network__unifi_tool_index']);
+    assert.deepStrictEqual(result.frames, []);
+  });
   await check('routed round diagnostics distinguish discovery from stopped native calls without exposing content or arguments', async () => {
     const secret = 'SYNTHETIC_PRIVATE_CONTENT_DO_NOT_LOG';
     const result = await drive([
@@ -329,6 +401,7 @@ async function main() {
       let lookups = 0;
       const context = {
         ...contract,
+        conversationOnly: false,
         req: { body: requestBody },
         latestUserText: 'Read the current private integration health.',
         unifiRouteDecision: require('../lib/unifiOpenclaw').unifiRouteDecision,
@@ -385,6 +458,7 @@ async function main() {
       [{ route: 'mcp', provider: 'local', capabilityProfiles: ['media-read'] }, false, true],
       [{ route: 'mcp', provider: 'local', capabilityProfiles: ['protect-read'] }, false, true],
       [{ route: 'homeassistant', provider: 'openclaw', capabilityProfiles: ['home-control'] }, false, false],
+      [{ route: 'conversation', provider: 'local', capabilityProfiles: [] }, false, false],
       [{ route: 'mcp', provider: 'local', capabilityProfiles: ['web-research'] }, true, false],
       [null, true, false],
     ]) {
@@ -399,12 +473,12 @@ async function main() {
         _fetchWithRetry: async (_url, options) => { requestBody = JSON.parse(options.body); },
       };
       const fn = vm.runInNewContext('(async function () {' + voice.slice(start, end + endText.length) + '})', {
-        window: { SNFXFrostChatRouteSelection: { mode: 'direct' },
+        window: { SNFXFrostChatRouteSelection: { mode: 'direct', model: 'selected-native-model' },
           SNFXFrostSearchEnabled: true, SNFXShouldUseWebSearch: () => true,
           FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
         userText: 'Read current private integration health',
         sourcePolicy: require('../public/js/frost/sourcePolicy').sourceRequestPolicy('Read current private integration health'),
-        interrupted: () => false, chatAbort: null, explicitVoiceChatProvider: () => 'local',
+        interrupted: () => false, chatAbort: null, explicitVoiceChatProvider: () => 'openclaw',
         CHAT_TIMEOUT_MS: 1000, Intl,
       });
       await fn.call(controller);
@@ -412,8 +486,13 @@ async function main() {
       assert.strictEqual(requestBody.requireCapabilityEvidence, marker);
       assert.strictEqual(requestPath, search ? 'search' : 'direct-chat');
       if (routedTurn) {
-        assert.strictEqual(requestBody.provider, routedTurn.provider);
+        assert.strictEqual(requestBody.provider, routedTurn.route === 'conversation' ? 'openclaw' : routedTurn.provider);
         assert.deepStrictEqual(requestBody.capabilityProfiles, routedTurn.capabilityProfiles);
+      }
+      if (routedTurn?.route === 'conversation') {
+        assert.strictEqual(requestBody.conversationOnly, true);
+        assert.strictEqual(requestBody.mcp, false);
+        assert.strictEqual(requestBody.model, 'selected-native-model');
       }
     }
   });

@@ -10,6 +10,7 @@ const vm = require('vm');
 const { filterMcpCatalogue, DIRECT_TOOL_SELECTABLE } = require('../lib/capabilityProfiles');
 const { toOpenAiTool, toRoutingOpenAiTool } = require('../lib/mcpClient');
 const { createSseLineReader, createToolCallAccumulator } = require('../lib/mcpToolLoop');
+const { isConcreteReadTool } = require('../lib/mcpTelemetryContract');
 
 let passed = 0;
 let failed = 0;
@@ -34,7 +35,10 @@ const catalogue = {
     { name: 'network__list_clients', description: 'List clients', inputSchema: bigSchema },
     { name: 'protect__list_cameras', description: 'List cameras', inputSchema: { type: 'object', properties: {} } },
     { name: 'media__search_movies', description: 'Search media. ' + 'long '.repeat(80), inputSchema: bigSchema },
-    { name: 'signal__status', description: 'Signal status', inputSchema: { type: 'object', properties: {} } },
+    { name: 'signal__status', annotations: { readOnlyHint: true },
+      description: 'Signal status', inputSchema: { type: 'object', properties: {} } },
+    { name: 'media__delete_movie', annotations: { readOnlyHint: true, destructiveHint: true }, inputSchema: bigSchema },
+    { name: 'media__unknown_tool', inputSchema: bigSchema },
     { name: 'github__create_issue', description: 'Outside the selectable set', inputSchema: bigSchema },
   ],
   routes: {},
@@ -53,6 +57,7 @@ function build(upstreamImpl, overrides = {}) {
     server.slice(start, end) + '\nclassifyMcpTurn',
     {
       filterMcpCatalogue,
+      isConcreteReadTool,
       DIRECT_TOOL_SELECTABLE,
       toOpenAiMcpTool: toOpenAiTool,
       toRoutingOpenAiTool: toRouting,
@@ -95,20 +100,40 @@ function build(upstreamImpl, overrides = {}) {
   // outcomes that must not widen the grant
   {
     const cases = [
-      ['unknown tool name', streamOf('made_up__tool'), 'agent'],
-      ['tool outside the selectable set', streamOf('github__create_issue'), 'agent'],
-      ['retired UniFi Network hub tool', streamOf('network__get_health'), 'agent'],
-      ['retired UniFi Protect hub tool', streamOf('protect__list_cameras'), 'agent'],
-      ['no tool call', 'data: {"choices":[{"delta":{"content":"NO_MCP_TOOL"}}]}\n\ndata: [DONE]\n\n', 'agent'],
+      ['unknown tool name', streamOf('made_up__tool'), 'routing-error'],
+      ['tool outside the selectable set', streamOf('github__create_issue'), 'routing-error'],
+      ['conflicting mutation metadata', streamOf('media__delete_movie'), 'routing-error'],
+      ['unknown read surface', streamOf('media__unknown_tool'), 'routing-error'],
+      ['retired UniFi Network hub tool', streamOf('network__get_health'), 'routing-error'],
+      ['retired UniFi Protect hub tool', streamOf('protect__list_cameras'), 'routing-error'],
+      ['unsupported action', 'data: {"choices":[{"delta":{"content":"NO_MCP_TOOL"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', 'agent'],
+      ['ordinary conversation', 'data: {"choices":[{"delta":{"content":"CONVERSATION"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', 'conversation'],
+      ['truncated conversation', 'data: {"choices":[{"delta":{"content":"CONVERSATION"}}]}\n\n', 'routing-error'],
+      ['unknown intent', 'data: {"choices":[{"delta":{"content":"SURE"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', 'routing-error'],
+      ['malformed stream', 'data: {broken}\n\ndata: [DONE]\n\n', 'routing-error'],
     ];
     for (const [label, body, route] of cases) {
       const { fn } = build(() => chunksOf(body));
       const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
-      ok(d.route === route && d.capabilityProfiles.length === 0, 'classifier ' + label + ' routes to the agent with no profiles', JSON.stringify(d));
+      ok(d.route === route && (!d.capabilityProfiles || d.capabilityProfiles.length === 0),
+        'classifier ' + label + ' has explicit safe routing and no grant', JSON.stringify(d));
     }
     const { fn } = build(() => ({ ok: false, chunks: null }));
     const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
-    ok(d.route === 'agent' && d.capabilityProfiles.length === 0, 'upstream failure still falls back to the agent');
+    ok(d.route === 'routing-error' && d.reason === 'intent_classifier_unavailable',
+      'upstream failure is explicit rather than a conversational fallback');
+  }
+
+  {
+    const { fn, sent } = build(() => chunksOf(
+      'data: {"choices":[{"delta":{"content":"CONVERSATION"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    ));
+    const decision = await fn('local', 'offline-model', 'Leg kort uit wat zwaartekracht is.', {},
+      { ok: true, tools: [], routes: {} }, new AbortController().signal);
+    ok(decision.route === 'conversation' && !decision.capabilityProfiles.length,
+      'ordinary Dutch conversation is classified without any installed integration tool');
+    ok(sent[0].tools.length === 0 && /delegated assignment/.test(sent[0].messages[0].content),
+      'empty catalog still distinguishes conversation from real work without granting authority');
   }
 
   // several selections keep every profile
@@ -131,6 +156,58 @@ function build(upstreamImpl, overrides = {}) {
   // server wiring is the helper, not the full serialiser
   ok(/tools: routingTools\.map\(toRoutingOpenAiTool\)/.test(server) && !/tools: routingTools\.map\(toOpenAiMcpTool\)/.test(server),
     'server routes through toRoutingOpenAiTool');
+
+  {
+    const policyStart = server.indexOf('  const conversationOnly = req.body.conversationOnly === true;');
+    const policyEnd = server.indexOf('  const exactPersonaAnswer', policyStart);
+    assert.ok(policyStart > 0 && policyEnd > policyStart);
+    const policy = server.slice(policyStart, policyEnd);
+    for (const extra of [{ mcp: true }, { webSearch: true }, { capabilityProfiles: ['home-control'] },
+      { requireCapabilityEvidence: true }]) {
+      const response = { status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return body; } };
+      vm.runInNewContext(`(() => { ${policy} })()`, {
+        req: { body: { conversationOnly: true, ...extra } }, res: response,
+      });
+      ok(response.code === 400 && response.body.reason === 'conversation_tool_conflict',
+        'malicious conversation/tool combination is rejected before execution: ' + JSON.stringify(extra));
+    }
+    const nativeStart = server.indexOf("} else if (provider === 'openclaw') {");
+    const native = server.slice(nativeStart);
+    const call = native.match(/result = await runOpenclawAgentTurn\((\{[\s\S]*?\n        \})\);/);
+    assert.ok(call, 'native chat call options found');
+    const options = vm.runInNewContext(`(${call[1]})`, {
+      conversationOnly: true, req: { sessionID: 'owner-session' }, getGatewayEnv: () => ({}),
+      model: '', modelMessages: [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }],
+      pkg: { version: 'offline' }, openclawAbort: new AbortController(),
+    });
+    ok(options.toolPolicy === 'none' && options.preflightTools === true
+      && options.sessionId === 'owner-session:conversation:v1',
+    'real native conversation dispatch enforces server-owned tools-denied admission in an isolated session');
+    ok(/const unifiDecision = !conversationOnly/.test(server)
+      && /const homeAssistantClassification = !conversationOnly/.test(server)
+      && /const sentinelLinkedin = !conversationOnly/.test(server),
+    'conversation-only requests cannot enter competing private integration paths');
+
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const bodyStart = app.indexOf('        var routedMcpTurn = pendingMcpTurnRoute;');
+    const bodyEnd = app.indexOf('\n        .then(function(response)', bodyStart);
+    assert.ok(bodyStart > 0 && bodyEnd > bodyStart);
+    let body;
+    vm.runInNewContext(`(() => { ${app.slice(bodyStart, bodyEnd)}; })()`, {
+      pendingMcpTurnRoute: { route: 'conversation', provider: 'local', capabilityProfiles: [] },
+      latestUserMessage: 'Leg kort uit wat zwaartekracht is.',
+      isExplicitHomeAssistantControlRequest: () => false, resolveHomeAssistantControlProvider: () => '',
+      currentProvider: 'openclaw', isMcpEnabled: true, directCapabilityDefaults: [],
+      chatModel: 'selected-native-model', controller: { signal: undefined },
+      chatHistory: [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }],
+      window: {}, Intl,
+      fetch: (_url, options) => { body = JSON.parse(options.body); },
+    });
+    ok(body.conversationOnly === true && body.mcp === false && !body.capabilityProfiles.length
+      && body.provider === 'openclaw' && body.model === 'selected-native-model',
+    'actual text conversation payload denies tools and preserves the selected native assistant/model');
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

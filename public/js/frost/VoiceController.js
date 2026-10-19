@@ -2702,10 +2702,11 @@ export class VoiceController {
       const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
         ? routedTurn.capabilityProfiles
         : null;
+      const conversationOnly = !!(routedTurn && routedTurn.route === 'conversation');
       const privateRoutedTurn = !!(routedTurn && (routedTurn.route === 'homeassistant' || routedTurn.route === 'unifi'
         || (routedTurn.route === 'mcp' && routedProfiles && routedProfiles.some(profile =>
           profile !== 'web-research' && profile !== 'conversation-basic'))));
-      const shouldSearch = !sourcePolicy.researchDenied && !privateRoutedTurn && route && route.mode !== 'agent'
+      const shouldSearch = !conversationOnly && !sourcePolicy.researchDenied && !privateRoutedTurn && route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'
         && window.SNFXShouldUseWebSearch(userText);
@@ -2724,11 +2725,12 @@ export class VoiceController {
       const explicitProvider = typeof window !== 'undefined'
         ? explicitVoiceChatProvider(window)
         : '';
-      const routedOverride = routedTurn && routedTurn.provider && routedTurn.route !== 'agent';
+      const routedOverride = routedTurn && routedTurn.provider
+        && routedTurn.route !== 'agent' && !conversationOnly;
       const requestProvider = routedOverride
         ? routedTurn.provider
         : explicitProvider;
-      const webSearchRequested = !sourcePolicy.researchDenied && !privateRoutedTurn && typeof window !== 'undefined'
+      const webSearchRequested = !conversationOnly && !sourcePolicy.researchDenied && !privateRoutedTurn && typeof window !== 'undefined'
         && (window.SNFXFrostSearchEnabled === true
           || (typeof window.SNFXShouldUseWebSearch === 'function'
             && window.SNFXShouldUseWebSearch(userText)));
@@ -2745,7 +2747,8 @@ export class VoiceController {
           // is available, while an explicit picker provider wins immediately.
           surface: 'voice',
           ...(requestProvider ? { provider: requestProvider } : {}),
-          mcp: !!routedTurn || this.isMcpEnabled() === true,
+          mcp: !conversationOnly && (!!routedTurn || this.isMcpEnabled() === true),
+          conversationOnly,
           ...(routedProfiles ? { capabilityProfiles: routedProfiles } : {}),
           requireCapabilityEvidence: !!(privateRoutedTurn && routedTurn.route === 'mcp'
             && routedProfiles.indexOf('home-control') === -1),

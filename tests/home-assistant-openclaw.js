@@ -10,6 +10,7 @@ const {
   HOME_ASSISTANT_RECEIPT_MARKER,
   HOME_ASSISTANT_ROUTE_TOOL_NAME,
   HOME_ASSISTANT_ROUTE_TOOL,
+  HOME_ASSISTANT_READ_TOOLS,
   createHomeAssistantClassifierCallAccumulator,
   hasHomeAssistantProfile,
   homeAssistantContext,
@@ -19,7 +20,10 @@ const {
   homeAssistantRouteDecision,
   homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
+  homeAssistantRuntimePolicy,
+  homeAssistantSessionId,
   parseHomeAssistantReceipt,
+  validateHomeAssistantExecution,
   shouldClassifyHomeAssistantTurn,
   storeHomeAssistantContext,
 } = require('../lib/homeAssistantOpenclaw');
@@ -80,7 +84,52 @@ function validReceipt(overrides = {}) {
   };
 }
 
+function readReceipt() {
+  return validReceipt({
+    status: 'read_only',
+    intent: { operation: 'read', property: 'state' },
+    progress: [{ stage: 'resolve', status: 'completed' }],
+    results: [{
+      entityId: 'light.office_desk',
+      requested: { property: 'state' },
+      after: { property: 'state', value: 'on' },
+      status: 'observed',
+    }],
+    summary: 'One office light is on.',
+  });
+}
+
 console.log('Authoritative OpenClaw Home Assistant routing\n');
+
+check('home read admission excludes mutations and isolates read/control and legacy sessions', () => {
+  const policy = homeAssistantRuntimePolicy();
+  assert.strictEqual(policy.preflightTools, true);
+  assert.strictEqual(policy.collectToolAudit, true);
+  assert.deepStrictEqual(policy.allowedTools, HOME_ASSISTANT_READ_TOOLS);
+  assert.deepStrictEqual(policy.requiredToolPrefixes, ['homeassistant__']);
+  assert.ok(policy.allowedTools.includes('homeassistant__ha_get_state'));
+  assert.ok(!policy.allowedTools.some(name => /call_service|bulk_control|eval_template|config_|[*]/.test(name)));
+  assert.notStrictEqual(homeAssistantSessionId('private', false), 'private');
+  assert.notStrictEqual(homeAssistantSessionId('private', false), homeAssistantSessionId('private', true));
+  assert.notStrictEqual(homeAssistantSessionId('private', false), homeAssistantSessionId('other', false));
+});
+
+check('read outcomes need successful owning tool evidence and cannot smuggle control receipts', () => {
+  const parsed = parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(readReceipt())}`);
+  assert.strictEqual(parsed.ok, true);
+  const event = { toolName: 'homeassistant__ha_get_state', action: 'tool.action.finished', status: 'succeeded' };
+  assert.strictEqual(validateHomeAssistantExecution(parsed, { toolEvents: [event] }).ok, true);
+  for (const toolEvents of [[], [{ ...event, status: 'failed' }], [{ ...event, toolName: 'web_search' }],
+    [{ ...event, toolName: 'homeassistant__ha_call_service' }], [{ ...event, action: 'tool.action.started' }]]) {
+    assert.strictEqual(validateHomeAssistantExecution(parsed, { toolEvents }).reason, 'missing_homeassistant_tool_evidence');
+  }
+  const control = parseHomeAssistantReceipt(`${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(validReceipt())}`);
+  assert.strictEqual(validateHomeAssistantExecution(control, { toolEvents: [event] }).reason,
+    'homeassistant_control_not_authorized');
+  assert.strictEqual(validateHomeAssistantExecution({
+    ok: true, receipt: { intent: { operation: 'read' }, status: 'failed' },
+  }).reason, 'homeassistant_execution_failed');
+});
 
 check('HA eligibility excludes unrelated work but includes devices and contextual follow-ups', () => {
   for (const prompt of [
@@ -840,7 +889,7 @@ check('server routes HA before board and site context are loaded', () => {
   const boardContext = server.indexOf('const boardMessages = directToolRequirement');
   assert.ok(profileRoute > 0 && profileRoute < boardContext);
   assert.match(server, /const homeAssistantClassification = await classifyHomeAssistantTurn\(/);
-  assert.match(server, /const homeAssistantClassification = latestUserText\.trim\(\)[^]*?classifyHomeAssistantTurn\(/);
+  assert.match(server, /const homeAssistantClassification = !conversationOnly && latestUserText\.trim\(\)[^]*?classifyHomeAssistantTurn\(/);
   assert.match(server, /Home Assistant routing classifier is unavailable/);
   assert.match(
     server,
@@ -926,8 +975,8 @@ async function executionControls() {
       process: { env: {} },
     },
   );
-  await upstream('local', { messages: [], tools: [], int: {}, routingOnly: true });
-  await upstream('local', { messages: [], tools: [], int: {} });
+  await upstream('local', { messages: [], tools: [], int: {}, model: 'test-model', routingOnly: true });
+  await upstream('local', { messages: [], tools: [], int: {}, model: 'test-model' });
   assert.strictEqual(requests[0].max_tokens, 256);
   assert.strictEqual(requests[0].reasoning_effort, 'none');
   assert.strictEqual(requests[1].max_tokens, undefined);
@@ -940,7 +989,7 @@ async function executionControls() {
   assert.ok(branchStart > 0 && branchEnd > branchStart);
   const branch = server.slice(branchStart, branchEnd);
   const { createChatStreamParser } = require('../public/js/frost/ChatStream');
-  for (const scenario of ['verified', 'invalid-receipt', 'upstream-failure', 'throw']) {
+  for (const scenario of ['verified', 'missing-evidence', 'write-receipt', 'invalid-receipt', 'upstream-failure', 'throw', 'control-unavailable']) {
     const headers = new Map();
     const frames = [];
     let headersSent = false;
@@ -952,11 +1001,14 @@ async function executionControls() {
       },
       write(frame) { frames.push(frame); },
       end() { this.writableEnded = true; },
+      status(code) { this.statusCode = code; return this; },
+      json(value) { this.body = value; this.writableEnded = true; },
     };
     const sandbox = {
       AbortController, AbortSignal,
       chatRequestSignal: new AbortController().signal,
-      homeAssistantDecision: { capabilityProfiles: ['home-read'] },
+      homeAssistantDecision: { capabilityProfiles: scenario === 'control-unavailable'
+        ? ['home-read', 'home-control'] : ['home-read'] },
       res: response,
       req: { session: { save: callback => callback() }, sessionID: 'test' },
       latestUserText: 'Read office lights',
@@ -970,6 +1022,9 @@ async function executionControls() {
       clearInterval: () => { cleared = true; },
       getGatewayEnv: () => ({}),
       homeAssistantSystemPrompt: () => 'test',
+      homeAssistantRuntimePolicy,
+      homeAssistantSessionId,
+      validateHomeAssistantExecution,
       responsePolicyMessage: require('../lib/aiResponsePolicy').responsePolicyMessage,
       homeAssistantContext: () => null,
       HOME_ASSISTANT_AGENT_ID,
@@ -983,6 +1038,11 @@ async function executionControls() {
         assert.strictEqual(headers.get('X-SNFX-Runtime-Id'), 'openclaw');
         assert.strictEqual(headersSent, true);
         assert.strictEqual(options.agentId, 'hearth');
+        assert.strictEqual(options.preflightTools, true);
+        assert.strictEqual(options.collectToolAudit, true);
+        assert.deepStrictEqual(options.allowedTools, HOME_ASSISTANT_READ_TOOLS);
+        assert.strictEqual(options.sessionId, homeAssistantSessionId('test', false));
+        assert.notStrictEqual(scenario, 'control-unavailable', 'unbounded control cannot reach inference');
         assert.match(options.messages[0].content, /^SNFX RESPONSE AND SOURCE POLICY:/);
         assert.ok(options.signal instanceof AbortSignal);
         if (scenario === 'throw') throw new Error('upstream failed');
@@ -991,12 +1051,22 @@ async function executionControls() {
           reason: 'agent_failed',
           text: scenario === 'invalid-receipt'
             ? 'Done, trust me.'
-            : `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(validReceipt())}`,
+            : `${HOME_ASSISTANT_RECEIPT_MARKER}\n${JSON.stringify(scenario === 'write-receipt'
+              ? validReceipt() : readReceipt())}`,
+          toolEvents: scenario === 'missing-evidence' ? [] : [{
+            toolName: 'homeassistant__ha_get_state', action: 'tool.action.finished', status: 'succeeded',
+          }],
           timings: { connectMs: 1, agentRunMs: 2 },
         };
       },
     };
     await vm.runInNewContext(`(async () => { ${branch} })()`, sandbox);
+    if (scenario === 'control-unavailable') {
+      assert.strictEqual(response.statusCode, 503);
+      assert.strictEqual(response.body.reason, 'homeassistant_control_policy_unavailable');
+      assert.strictEqual(headersSent, false);
+      continue;
+    }
     assert.strictEqual(cleared, true, 'heartbeat must be cleaned up');
     assert.strictEqual(response.writableEnded, true, 'every connected response must terminate');
     let answer = '';

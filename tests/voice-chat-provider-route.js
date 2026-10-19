@@ -486,8 +486,7 @@ console.log('\n7. the voice client');
 {
   const transcriptSandbox = {};
   vm.runInNewContext(
-    VOICE_TRANSCRIPT_JS.replace('export function normalizeVoiceTranscript',
-      'function normalizeVoiceTranscript')
+    VOICE_TRANSCRIPT_JS.replace(/^export (?=function )/gm, '')
       + '\nthis.normalizeVoiceTranscript = normalizeVoiceTranscript;',
     transcriptSandbox,
   );
@@ -529,8 +528,8 @@ ok(/timeoutMs:\s*CHAT_TIMEOUT_MS,\s*maxRetries:\s*1,\s*retryOnTimeout:\s*false/.
   'spoken agent turns dispatch exactly once',
   'a disconnected response is not proof the tool-capable agent request never reached OpenClaw');
 
-ok(/mcp: !!routedTurn \|\| this\.isMcpEnabled\(\) === true/.test(VC_JS),
-  'VoiceController sends the live MCP toggle state on spoken turns',
+ok(/mcp: !conversationOnly && \(!!routedTurn \|\| this\.isMcpEnabled\(\) === true\)/.test(VC_JS),
+  'VoiceController sends the live MCP toggle except on tools-denied conversation turns',
   'without this Tools can visibly be ON while the voice request silently\n      '
   + 'takes the plain-model path');
 

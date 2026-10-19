@@ -537,7 +537,7 @@ function memoryRepository() {
     await service.executeTask(created.task.id);
     const task = await repository.getTask(created.task.id);
     assert.strictEqual(task.status, 'failed');
-    assert.strictEqual(task.error_code, 'non_result_acknowledgement');
+    assert.strictEqual(task.error_code, 'missing_execution_receipt');
     assert.strictEqual(repository.artifacts.length, 0);
     assert.strictEqual(repository.events.at(-1).event_type, 'task.failed');
   });
@@ -1518,7 +1518,7 @@ function memoryRepository() {
         const grants = root.repository_context.execution.handoffGrants;
         assert.deepStrictEqual(grants.filter(grant => grant.agentId === 'forge').map(grant => grant.id),
           ['forge:implementation.plan', 'forge:prototype.validate']);
-        assert.ok(!grants.some(grant => ['grid', 'curator', 'aureus', 'pulse'].includes(grant.agentId)));
+        assert.ok(!grants.some(grant => ['curator', 'aureus', 'pulse'].includes(grant.agentId)));
         await fixture.service.executeTask(root.id);
         const [child] = await fixture.repository.listChildren(root.id);
         assert.ok(child, 'positive control: the exact FORGE grant must dispatch a durable child');
@@ -1539,6 +1539,26 @@ function memoryRepository() {
       });
     }
   }
+
+  await check('Frost routes a network read to GRID with grounding and no mutation authority', async () => {
+    const fixture = handoffFixture([{ grantId: 'grid:infrastructure.inspect' }]);
+    const root = (await fixture.create({
+      objective: 'Ask Grid what my network status is.',
+    })).task;
+    const grant = root.repository_context.execution.handoffGrants
+      .find(item => item.id === 'grid:infrastructure.inspect');
+    assert.ok(grant, 'The registered read owner must be reachable');
+    assert.strictEqual(grant.approvalMode, 'observe');
+    assert.ok(!root.repository_context.execution.handoffGrants.some(item => item.id === 'grid:service.change'));
+    await fixture.service.executeTask(root.id);
+    const [child] = await fixture.repository.listChildren(root.id);
+    assert.strictEqual(child.agent_id, 'grid');
+    assert.strictEqual(child.objective, root.objective);
+    assert.deepStrictEqual(child.repository_context.execution.grounding.allowedToolPrefixes, ['unifi_network__']);
+    assert.strictEqual(child.repository_context.execution.grounding.mutationAuthority, false);
+    assert.strictEqual((await fixture.repository.getTask(root.id)).status, 'delegated',
+      'Routing alone must not claim specialist fulfillment');
+  });
 
   await check('new FORGE eligibility never retrofits a previously frozen root', async () => {
     const fixture = handoffFixture([{ grantId: 'forge:implementation.plan' }]);

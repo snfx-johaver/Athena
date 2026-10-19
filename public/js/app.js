@@ -9943,7 +9943,7 @@
 
       function explicitAgentTaskId(text) {
         if (/^\s*(?:hey\s+)?frost\s*[,!:]\s*(?:please\s+)?(?:hand\s+off|handoff|delegate)\b/i.test(String(text || ''))) return 'main';
-        var match = /\b(?:ask|have|instruct|delegate\s+to)\s+(?:the\s+)?(frost|nexus|hub|atlas|sentinel|forge|keeper|curator|grid|hearth|heart|aureus|pulse|envoy)(?:\s+agent)?\s+to\b/i.exec(String(text || ''));
+        var match = /^\s*(?:(?:hey\s+)?frost[,!:\s]+)?(?:(?:please|kindly)\s+|(?:can|could|would)\s+you\s+)?(?:ask|have|instruct|delegate\s+to)\s+(?:the\s+)?(frost|nexus|hub|atlas|sentinel|forge|keeper|curator|grid|hearth|heart|aureus|pulse|envoy)(?:\s+agent)?(?:\s+(?:to|what|how|whether|if|why|when|where)\b|\s*[:,])/i.exec(String(text || ''));
         var id = match ? match[1].toLowerCase() : '';
         return id === 'heart' ? 'hearth' : id === 'frost' ? 'main' : id;
       }
@@ -10238,20 +10238,18 @@
         });
       }
       function resolveMcpTurnRoute(text) {
-        if (window.FrostSourcePolicy.sourceRequestPolicy(text).publicOnly) return Promise.resolve(null);
+        var sourceRequest = window.FrostSourcePolicy.sourceRequestPolicy(text);
+        if (sourceRequest.publicOnly) {
+          return Promise.resolve(interactionMode === 'agent' ? { route: 'agent' } : null);
+        }
         if (window.FrostPersona.simpleCommandKind(text)) return Promise.resolve(null);
         if (interactionMode === 'agent' && isExplicitAgentDelegation(text)) {
           return Promise.resolve(null);
         }
-        var unifiRequest = /\b(?:unifi|unify|dream\s*wall)\b|\bunifi_(?:network|protect)__/i.test(String(text || ''));
-        if (interactionMode === 'agent' && currentProvider === 'openclaw'
-            && !unifiRequest
-            && !requiredConnectorTelemetryLabel(text)
-            && !isExplicitHomeAssistantControlRequest(text)) {
-          return Promise.resolve(null);
-        }
+        var unifiRequest = /\b(?:unifi|unify|dream\s*wall)\b|\bunifi_(?:network|protect)__/i.test(sourceRequest.requestText)
+          || /\b(?:my|our)\s+network\b/i.test(sourceRequest.requestText);
         var provider = unifiRequest ? 'openclaw' : resolveMcpRoutingProvider();
-        if (!provider) return Promise.resolve(null);
+        if (!provider) return Promise.resolve(interactionMode === 'agent' ? { route: 'agent' } : null);
         var requiredTelemetryLabel = requiredConnectorTelemetryLabel(text);
         var controller = new AbortController();
         var timeout = setTimeout(function() { controller.abort(); }, 65000);
@@ -10288,6 +10286,7 @@
         }).then(function(route) {
           if (route && route.requiredTelemetryUnavailable === true) return route;
           if (isMcpRoutingFailure(route)) return route;
+          if (route && ['agent', 'conversation'].indexOf(route.route) !== -1) return route;
           if (route && route.route === 'unifi' && route.agentId === 'grid') return route;
           if (!route || ['mcp', 'homeassistant'].indexOf(route.route) === -1
               || !Array.isArray(route.capabilityProfiles)
@@ -10939,7 +10938,7 @@
         if (interactionMode !== 'agent'
             || window.FrostPersona.simpleCommandKind(text)
             || (isExplicitHomeAssistantControlRequest(text) && !isExplicitAgentDelegation(text))
-            || (currentProvider === 'openclaw' && isAgentInformationRequest(text))) return null;
+            || isAgentStatusRequest(text)) return null;
         return resolveMcpTurnRoute(text).then(function(route) {
           if (clearGeneration !== historyClearGeneration || (signal && signal.aborted)) return null;
           if (route && route.requiredTelemetryUnavailable === true) {
@@ -10952,25 +10951,27 @@
             error.reason = route.reason;
             throw error;
           }
-          if (route) {
-            var routedLast = chatHistory[chatHistory.length - 1];
-            if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
-              chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+          if (!route || route.route === 'agent') {
+            var lastTask = chatHistory[chatHistory.length - 1];
+            if (!lastTask || lastTask.role !== 'user' || lastTask.content !== text) {
+              chatHistory.push({ role: 'user', content: text, channel: 'agent' });
             } else {
-              routedLast.channel = 'direct';
+              lastTask.channel = 'agent';
             }
-            pendingMcpTurnRoute = route;
-            publishRequestPath('direct-chat', text, 'voice', {
-              mcp: true,
-              runtimeId: route.provider,
-            });
-            return doChat(signal);
+            return doAgentTask(text, 'voice', null, signal);
           }
-          var last = chatHistory[chatHistory.length - 1];
-          if (!last || last.role !== 'user' || last.content !== text) {
-            chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          var routedLast = chatHistory[chatHistory.length - 1];
+          if (!routedLast || routedLast.role !== 'user' || routedLast.content !== text) {
+            chatHistory.push({ role: 'user', content: text, channel: 'direct' });
+          } else {
+            routedLast.channel = 'direct';
           }
-          return doAgentTask(text, 'voice', null, signal);
+          pendingMcpTurnRoute = route;
+          publishRequestPath('direct-chat', text, 'voice', {
+            mcp: route.route !== 'conversation',
+            runtimeId: route.route === 'conversation' ? currentProvider : route.provider,
+          });
+          return doChat(signal);
         });
       };
 
@@ -11102,8 +11103,7 @@
             runtimeId: homeControlProvider,
           });
           doChat();
-        } else if (interactionMode === 'agent'
-            && (currentProvider !== 'openclaw' || !isAgentInformationRequest(text))) {
+        } else if (interactionMode === 'agent' && !isAgentStatusRequest(text)) {
           isStreaming = true;
           sendBtn.disabled = true;
           resolveMcpTurnRoute(text).then(function(route) {
@@ -11123,19 +11123,20 @@
               surfaceMcpRoutingFailure(route);
               return;
             }
-            if (route) {
-              userHistoryEntry.channel = 'direct';
-              pendingMcpTurnRoute = route;
-              publishRequestPath('direct-chat', text, 'text', {
-                mcp: true,
-                runtimeId: route.provider,
-              });
-              doChat();
+            if (!route || route.route === 'agent') {
+              sendBtn.disabled = false;
+              userHistoryEntry.channel = 'agent';
+              doAgentTask(text, 'text');
               return;
             }
             sendBtn.disabled = false;
-            userHistoryEntry.channel = 'agent';
-            doAgentTask(text, 'text');
+            userHistoryEntry.channel = 'direct';
+            pendingMcpTurnRoute = route;
+            publishRequestPath('direct-chat', text, 'text', {
+              mcp: route.route !== 'conversation',
+              runtimeId: route.route === 'conversation' ? currentProvider : route.provider,
+            });
+            doChat();
           });
         } else if (isAgentStatusRequest(text)) {
           userHistoryEntry.channel = 'direct';
@@ -12412,10 +12413,12 @@
         var homeControlProvider = isHomeControlRequest
           ? resolveHomeAssistantControlProvider()
           : '';
-        var requestProvider = (routedMcpTurn && routedMcpTurn.provider)
+        var requestProvider = (routedMcpTurn && routedMcpTurn.route === 'conversation'
+          ? currentProvider : routedMcpTurn && routedMcpTurn.provider)
           || homeControlProvider
           || currentProvider;
-        var requestMcpEnabled = !!(routedMcpTurn || isHomeControlRequest) || isMcpEnabled;
+        var requestMcpEnabled = routedMcpTurn && routedMcpTurn.route === 'conversation'
+          ? false : !!(routedMcpTurn || isHomeControlRequest) || isMcpEnabled;
         var turnCapabilityProfiles;
         if (routedProfiles) {
           turnCapabilityProfiles = routedProfiles.slice();
@@ -12455,6 +12458,7 @@
             mcp: requestMcpEnabled,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
             capabilityProfiles: turnCapabilityProfiles,
+            conversationOnly: !!(routedMcpTurn && routedMcpTurn.route === 'conversation'),
             requireCapabilityEvidence: !!(routedMcpTurn && routedMcpTurn.route === 'mcp'
               && routedProfiles && routedProfiles.some(function(profile) {
                 return ['web-research', 'conversation-basic'].indexOf(profile) === -1;

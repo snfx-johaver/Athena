@@ -138,7 +138,10 @@ const {
   homeAssistantRouteDecision,
   homeAssistantRoutingSystemPrompt,
   homeAssistantSystemPrompt,
+  homeAssistantRuntimePolicy,
+  homeAssistantSessionId,
   parseHomeAssistantReceipt,
+  validateHomeAssistantExecution,
   shouldClassifyHomeAssistantTurn,
   storeHomeAssistantContext,
 } = require('./lib/homeAssistantOpenclaw');
@@ -274,6 +277,8 @@ const {
   connectorRequirementProfiles,
   connectorTelemetryToolRequirement,
   routedReadToolRequirement,
+  isConcreteReadTool,
+  readOnlyNamespacesForProfiles,
   publicUnavailableReason,
   unavailableTelemetryFrames,
 } = require('./lib/mcpTelemetryContract');
@@ -6810,19 +6815,21 @@ async function mcpUpstreamRequest(provider, options) {
 
 async function classifyMcpTurn(provider, model, text, int, catalogue, signal, options = {}) {
   const filtered = filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE, options);
-  if (!filtered.ok) return { route: 'agent', capabilityProfiles: [] };
-  const routingTools = filtered.tools.filter(tool => tool.name !== 'homeassistant__entity_action');
+  if (!catalogue.ok) return { route: 'routing-error', reason: 'intent_catalogue_unavailable',
+    error: 'Request routing tools are unavailable. Nothing was executed.' };
+  const routingTools = filtered.tools.filter(isConcreteReadTool);
+  const routingNames = new Set(routingTools.map(tool => tool.name));
   const upstream = await mcpUpstreamRequest(provider, {
     messages: [
       {
         role: 'system',
         content: 'Route one Frost request. The MCP tools are listed by name only. '
-          + 'If an MCP tool can satisfy the request, call exactly the final effect or read tool that best represents '
+          + 'If an MCP read tool can satisfy the request, call exactly the read tool that best represents '
           + 'the requested outcome, with {} as arguments, but do not execute it and do not claim success. '
-          + 'For a state-changing request, choose the mutation tool rather than a prerequisite search tool. '
-          + 'For a room, area, group, or multiple entities, choose the bulk service mutation tool rather than '
-          + 'a single-entity action tool. '
-          + 'If no MCP tool applies, answer exactly NO_MCP_TOOL.',
+          + 'For any state-changing request, answer exactly NO_MCP_TOOL; never substitute a prerequisite read. '
+          + 'For ordinary conversation, explanations, calculations or rewriting answerable entirely from supplied text, answer exactly CONVERSATION. '
+          + 'Never classify an actual action, delegated assignment, current private-state question, or live research request as conversation. '
+          + 'If no MCP tool applies to that work, answer exactly NO_MCP_TOOL.',
       },
       { role: 'user', content: text },
     ],
@@ -6833,20 +6840,37 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
     routingOnly: true,
   });
   if (!upstream.ok || !upstream.chunks) {
-    return { route: 'agent', capabilityProfiles: [] };
+    return { route: 'routing-error', reason: 'intent_classifier_unavailable',
+      error: 'Request routing is unavailable. Nothing was executed.' };
   }
 
   const reader = createSseLineReader();
   const calls = createToolCallAccumulator();
+  let answer = '';
+  let sawDone = false;
+  let finishReason = null;
+  let malformed = false;
   const ingest = (payload) => {
-    if (!payload || payload === '[DONE]') return;
+    if (!payload) return;
+    if (payload === '[DONE]') { sawDone = true; return; }
+    if (sawDone) malformed = true;
     let parsed;
     try {
       parsed = JSON.parse(payload);
     } catch {
+      malformed = true;
       return;
     }
-    const delta = parsed.choices && parsed.choices[0] && parsed.choices[0].delta;
+    const choice = parsed.choices && parsed.choices[0];
+    if (choice && choice.finish_reason) {
+      if (finishReason && finishReason !== choice.finish_reason) malformed = true;
+      finishReason = choice.finish_reason;
+    }
+    const delta = choice && choice.delta;
+    if (delta && typeof delta.content === 'string') {
+      if (answer.length + delta.content.length > 100) malformed = true;
+      else answer += delta.content;
+    }
     if (delta && delta.tool_calls) calls.ingest(delta.tool_calls);
   };
   for await (const chunk of upstream.chunks) {
@@ -6856,8 +6880,22 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
 
   const selected = calls.calls()
     .map(call => call.name)
-    .filter(name => filtered.routes && filtered.routes[name]);
-  if (!selected.length) return { route: 'agent', capabilityProfiles: [] };
+    .filter(name => routingNames.has(name) && filtered.routes?.[name]);
+  if (malformed || !sawDone || !['stop', 'tool_calls'].includes(finishReason)
+      || calls.calls().some(call => !routingNames.has(call.name) || !filtered.routes?.[call.name])
+      || selected.length && (finishReason !== 'tool_calls' || answer.trim())
+      || !selected.length && finishReason !== 'stop') {
+    return { route: 'routing-error', reason: 'invalid_intent_classification',
+      error: 'The request could not be classified safely. Nothing was executed.' };
+  }
+  if (!selected.length) {
+    if (answer.trim() === 'CONVERSATION') {
+      return { route: 'conversation', capabilityProfiles: [] };
+    }
+    if (answer.trim() === 'NO_MCP_TOOL') return { route: 'agent', capabilityProfiles: [] };
+    return { route: 'routing-error', reason: 'invalid_intent_classification',
+      error: 'The request could not be classified safely. Nothing was executed.' };
+  }
 
   const profiles = new Set();
   for (const toolName of selected) {
@@ -6867,11 +6905,6 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
         profiles.add(profile);
         break;
       }
-    }
-    if (toolName === 'homeassistant__entity_action'
-        || toolName === 'homeassistant__call_service_tool') {
-      profiles.add('home-read');
-      profiles.add('home-control');
     }
   }
   return {
@@ -7081,7 +7114,10 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     if (!isMcpEnabledFor(provider, int)) {
-      return res.json({ route: 'agent', capabilityProfiles: [] });
+      const decision = await classifyMcpTurn(provider, model, text, int,
+        { ok: true, tools: [], routes: {} }, classifierSignal);
+      routeSignal.throwIfAborted();
+      return res.status(decision.route === 'routing-error' ? 503 : 200).json({ ...decision, provider });
     }
     const catalogue = await listMcpToolsCached(resolveMcpServers(int), {
       timeoutMs,
@@ -7097,7 +7133,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       routeSignal,
     );
     routeSignal.throwIfAborted();
-    return res.json({ ...decision, provider });
+    return res.status(decision.route === 'routing-error' ? 503 : 200).json({ ...decision, provider });
   } catch (error) {
     if (abort.signal.aborted || res.destroyed) return undefined;
     console.error('[MCP] route classification failed:', error && error.message);
@@ -7151,6 +7187,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     .find(message => message.role === 'user')?.content || ''));
   const responsibilityQuery = [...clean].reverse()
     .find(message => message.role === 'user')?.content || '';
+  const conversationOnly = req.body.conversationOnly === true;
+  if (conversationOnly && (req.body.mcp === true || req.body.webSearch === true
+      || req.body.requireCapabilityEvidence === true
+      || Array.isArray(req.body.capabilityProfiles) && req.body.capabilityProfiles.length)) {
+    return res.status(400).json({
+      error: 'Conversation-only requests cannot request integration tools or capability evidence',
+      reason: 'conversation_tool_conflict',
+    });
+  }
   const exactPersonaAnswer = simpleReply(responsibilityQuery);
   if (exactPersonaAnswer) {
     res.setHeader('X-SNFX-AI-Label', 'Frost / Public persona');
@@ -7215,7 +7260,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   clean.splice(latestUserIndex < 0 ? clean.length : latestUserIndex, 0, clock.message);
 
   const latestUserText = latestUserIndex < 0 ? '' : clean[latestUserIndex + 1].content;
-  if (/\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i.test(latestUserText)) {
+  if (!conversationOnly && /\b(weather|forecast|temperature outside|weer|weersverwachting)\b/i.test(latestUserText)) {
     try {
       const weather = await loadWeatherForecast(req.ip);
       if (stopIfChatRequestEnded()) return undefined;
@@ -7331,7 +7376,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
 
   const connectorRequirement = connectorTelemetryToolRequirement(
-    mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);
+    conversationOnly || mcpBoundary.reason === 'public-source-request' ? '' : latestUserText);
   const directToolRequirement = connectorRequirement.mode === 'required'
     ? connectorRequirement
     : (routedReadToolRequirement(req.body) || connectorRequirement);
@@ -7384,7 +7429,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
   const providerSettings = readJSON('settings.json');
   const providerIntegrations = providerSettings.integrations || {};
-  const unifiDecision = mcpBoundary.privateMcpAllowed && unifiRouteDecision(latestUserText);
+  const unifiDecision = !conversationOnly && mcpBoundary.privateMcpAllowed && unifiRouteDecision(latestUserText);
   if (unifiDecision) {
     setExecutionVisibilityHeaders(res, executionVisibility('openclaw', 'unifi-direct'));
     res.setHeader('X-SNFX-AI-Label', 'OpenClaw / GRID');
@@ -7469,7 +7514,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const requestedProfiles = Array.isArray(req.body.capabilityProfiles)
     ? req.body.capabilityProfiles
     : [];
-  const homeAssistantClassification = latestUserText.trim()
+  const homeAssistantClassification = !conversationOnly && latestUserText.trim()
     && mcpBoundary.reason !== 'public-source-request'
     ? await classifyHomeAssistantTurn(
       provider,
@@ -7508,6 +7553,13 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       });
     }
     const allowControl = homeAssistantDecision.capabilityProfiles.includes('home-control');
+    if (allowControl) {
+      return res.status(503).json({
+        error: 'Home Assistant controls require a bounded routine-control runtime policy',
+        provider: 'openclaw',
+        reason: 'homeassistant_control_policy_unavailable',
+      });
+    }
     const openclawStartedAt = Date.now();
     const openclawAbort = new AbortController();
     const unbindClientAbandonment = bindClientAbandonment(req, res, openclawAbort);
@@ -7531,6 +7583,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     try {
       result = await runOpenclawAgentTurn({
         env: getGatewayEnv(),
+        ...homeAssistantRuntimePolicy(),
         messages: [
           {
             role: 'system',
@@ -7541,7 +7594,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           },
           { role: 'user', content: latestUserText },
         ],
-        sessionId: req.sessionID,
+        sessionId: homeAssistantSessionId(req.sessionID, allowControl),
         clientVersion: pkg.version,
         signal: openclawSignal,
         agentId: HOME_ASSISTANT_AGENT_ID,
@@ -7574,7 +7627,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (!result.ok) {
       return failHomeAssistant('Authoritative Home Assistant execution failed', result.reason);
     }
-    const parsed = parseHomeAssistantReceipt(result.text);
+    const parsed = validateHomeAssistantExecution(parseHomeAssistantReceipt(result.text), {
+      allowControl, toolEvents: result.toolEvents,
+    });
     if (!parsed.ok) {
       console.error('[Home Assistant] OpenClaw returned no valid execution receipt:', parsed.reason);
       return failHomeAssistant('Home Assistant result could not be verified', parsed.reason);
@@ -7786,6 +7841,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           requiredHomeAssistantAction,
           toolRequirement,
           evidenceTools: catalogue.tools,
+          readOnlyNamespaces: readOnlyNamespacesForProfiles(catalogue.grantedProfiles),
         });
       } catch (e) {
         result = { ok: false, reason: 'exception', error: (e && e.message) || 'tool loop failed' };
@@ -8044,11 +8100,12 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keepalive.unref?.();
       let result;
       try {
-        result = await (model ? runOpenclawAgentTurn : runOpenclawTalkTurn)({
+        result = await (model || conversationOnly ? runOpenclawAgentTurn : runOpenclawTalkTurn)({
           env: getGatewayEnv(),
           model,
           messages: modelMessages,
-          sessionId: req.sessionID,
+          sessionId: conversationOnly ? `${req.sessionID}:conversation:v1` : req.sessionID,
+          ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
           clientVersion: pkg.version,
           signal: talkAbort.signal,
           onDelta: emitDelta,
@@ -8092,7 +8149,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
     } else if (provider === 'openclaw') {
       res.setHeader('X-SNFX-AI-Label', 'OpenClaw / Frost');
-      const sentinelLinkedin = await routeSentinelLinkedinDraftSafely(latestUserText, req);
+      const sentinelLinkedin = !conversationOnly && await routeSentinelLinkedinDraftSafely(latestUserText, req);
       if (sentinelLinkedin) {
         res.setHeader('X-SNFX-AI-Label', 'SENTINEL to ENVOY / LinkedIn draft');
         setExecutionVisibilityHeaders(res, {
@@ -8141,7 +8198,9 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           env: getGatewayEnv(),
           model,
           messages: modelMessages,
-          sessionId: req.sessionID,
+          sessionId: conversationOnly
+            ? `${req.sessionID}:conversation:v1` : req.sessionID,
+          ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
           clientVersion: pkg.version,
           signal: openclawAbort.signal,
         });

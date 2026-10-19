@@ -34,6 +34,34 @@ function check(name, fn) {
 
 console.log('\nagent execution contracts\n');
 
+check('HEARTH explicit household reads get exact observed read authority, never service authority', () => {
+  const { HOME_ASSISTANT_READ_TOOLS } = require('../lib/homeAssistantOpenclaw');
+  for (const objective of ['Ask HEARTH how many lights are on in my house.', 'Read the office light state.']) {
+    const result = executionRequestForTask('hearth', 'openclaw', objective, null);
+    assert.ok(!result.error, result.error);
+    const execution = result.execution;
+    assert.strictEqual(execution.operation, 'home.inspect');
+    assert.strictEqual(execution.approvalMode, 'observe');
+    assert.deepStrictEqual(execution.allowedTools, HOME_ASSISTANT_READ_TOOLS);
+    const parsed = { text: 'One light is on.', receipt: {
+      valid: true, status: 'completed', evidence: ['tool:homeassistant__ha_get_state'], changes: [],
+    } };
+    const event = { toolName: 'homeassistant__ha_get_state', action: 'tool.action.finished', status: 'succeeded' };
+    assert.strictEqual(validateExecutionGrounding(parsed, execution, [event]).receipt.valid, true);
+    for (const toolEvents of [[], [{ ...event, status: 'failed' }], [{ ...event, toolName: 'web_search' }],
+      [{ ...event, toolName: 'homeassistant__ha_call_service' }]]) {
+      assert.strictEqual(validateExecutionGrounding(parsed, execution, toolEvents).receipt.valid, false);
+    }
+    assert.strictEqual(validateExecutionGrounding({
+      ...parsed, receipt: { ...parsed.receipt, changes: ['turned off light'] },
+    }, execution, [event]).receipt.valid, false);
+    assert.match(executionPrompt({
+      agent_id: 'hearth', runtime_id: 'openclaw', objective, repository_context: { execution },
+    }), /successful current-turn tool name/);
+  }
+  assert.strictEqual(executionRequestForTask('hearth', 'openclaw', 'Turn off the office lights.', null).execution, null);
+});
+
 check('opt-in root JSON schema freezes grants and strict whole-response parsing without marker salvage', () => {
   for (const operation of ['task.route', 'turn.resolve']) {
     const execution = {

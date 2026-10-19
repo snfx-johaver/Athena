@@ -66,11 +66,12 @@
       "tools": { "openclaw": ["knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["execution-contract", "weather"] },
       "handoffs": [
+        { "to": "grid", "when": "private infrastructure and current UniFi Network or Protect status need read-only diagnostics; no configuration, restart, shell or security changes" },
         { "to": "nexus", "when": "email, calendar or schedule management in the same trust domain: personal OpenClaw only after verified Graph admission, corporate Scout only; never move work credentials or context" },
         { "to": "atlas", "when": "strategic thinking or source-backed insights; Scout-only, no private runtime fallback or LinkedIn copywriting" },
         { "to": "envoy", "when": "LinkedIn or public communication drafting; OpenClaw uses public-source-only private previews, not scheduler drafts; work context stays Scout-side" },
         { "to": "forge", "when": "private engineering needs an implementation plan or non-mutating prototype validation within the original objective; delegate without repeated confirmation, never infer file, GitHub, deployment, external-effect, credential, tool or export authority" },
-        { "to": "hearth", "when": "a Signal conversation requires private household state, family coordination, Home Assistant, or private messaging action" },
+        { "to": "hearth", "when": "private household state, family coordination, Home Assistant, or private messaging needs its registered owner; reads do not require an extra approval" },
         { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
         { "to": "keeper", "when": "a result should become durable governed memory" }
       ]
@@ -259,7 +260,7 @@
     },
     "hearth": {
       "mandate": "Operate private household state, Home Assistant, family coordination, and private messaging.",
-      "decisionBoundary": "Private household and family scope. Email, calendar and schedule management belong to NEXUS. Device changes and outbound household messages require exact target/action approval; safety and security actions escalate to SENTINEL.",
+      "decisionBoundary": "Private household and family scope. Email, calendar and schedule management belong to NEXUS. Read automatically within existing authenticated access. Explicitly requested ordinary reversible lights and media controls need no redundant approval only through a verified argument-bounded routine-control runtime policy; an unavailable policy grants no mutation authority. Destructive, security-sensitive and external-send actions require exact target/action confirmation; safety and security actions escalate to SENTINEL. Preserve explicit no-write and user limits.",
       "runtimes": ["openclaw"],
       "operations": {
         "home.inspect": { "capability": "home.read", "approval": "observe" },

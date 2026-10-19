@@ -23,8 +23,8 @@ const contract = require('../lib/mcpTelemetryContract');
 const client = require('../lib/mcpClient');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const silent = { log() {}, warn() {}, error() {} };
-const prompt = 'Read current UniFi Protect system health. Give only measured health and source, without changing cameras or settings.';
-const names = ['network__unifi_get_incident_evidence', 'protect__protect_get_camera'];
+const prompt = 'Read the current media library. Give only measured data and source, without changing the library.';
+const names = ['postgres__list_schemas', 'media__get_library'];
 const catalogue = {
   ok: true,
   tools: names.map(name => ({ name, inputSchema: { type: 'object', properties: {} } })),
@@ -76,7 +76,7 @@ async function check(name, fn) {
 
 async function routeCase(trigger) {
   const req = Object.assign(new EventEmitter(), {
-    body: { mcp: true, capabilityProfiles: ['protect-read'] }, session: {}, aborted: false,
+    body: { mcp: true, capabilityProfiles: ['media-read'] }, session: {}, aborted: false,
   });
   const frames = [];
   const res = Object.assign(new EventEmitter(), {
@@ -93,7 +93,7 @@ async function routeCase(trigger) {
   const ready = new Promise(resolve => { entered = resolve; });
   const source = section(server, '  const mcpRequested =', '\n  try {\n    if (provider === \'openai\')');
   const requirement = contract.routedReadToolRequirement({
-    mcp: true, requireCapabilityEvidence: true, capabilityProfiles: ['protect-read'],
+    mcp: true, requireCapabilityEvidence: true, capabilityProfiles: ['media-read'],
   });
   const context = {
     ...profiles, ...contract, ...loop,
@@ -395,23 +395,23 @@ async function main() {
     passed++;
     console.log('  ok MUST-FAIL mutants prove correlation and privacy assertions reject regressions');
   });
-  await check('actual deployed classifier maps Protect and Network names to their own profiles, not prompt keywords', async () => {
+  await check('actual deployed classifier maps media and database reads to their own profiles, not prompt keywords', async () => {
     const source = section(server, 'async function classifyMcpTurn(', '\nasync function classifyHomeAssistantTurn');
-    for (const [name, expected] of [[names[0], 'network-read'], [names[1], 'protect-read']]) {
+    for (const [name, expected] of [[names[0], 'infrastructure-read'], [names[1], 'media-read']]) {
       const classify = vm.runInNewContext(source + '\nclassifyMcpTurn', {
-        ...profiles, ...loop, toRoutingOpenAiTool: client.toRoutingOpenAiTool,
+        ...profiles, ...contract, ...loop, toRoutingOpenAiTool: client.toRoutingOpenAiTool,
         mcpUpstreamRequest: async () => ({ ok: true, chunks: chunks('', name) }),
       });
       const decision = await classify('local', 'test', prompt, {}, catalogue, new AbortController().signal);
       assert.strictEqual(Array.from(decision.capabilityProfiles).join(), expected);
     }
-    const protect = profiles.filterMcpCatalogue(catalogue, ['protect-read']);
-    assert.deepStrictEqual(protect.tools.map(tool => tool.name), [names[1]]);
-    assert.strictEqual(contract.createRoutedReadEvidence(protect.tools).observe(names[0], {},
-      { ok: true, text: '{"measured":true}' }), false, 'a Network read outside Protect cannot qualify');
+    const media = profiles.filterMcpCatalogue(catalogue, ['media-read']);
+    assert.deepStrictEqual(media.tools.map(tool => tool.name), [names[1]]);
+    assert.strictEqual(contract.createRoutedReadEvidence(media.tools).observe(names[0], {},
+      { ok: true, text: '{"measured":true}' }), false, 'a database read outside Media cannot qualify');
     assert.deepStrictEqual(
       contract.routedReadToolRequirement({ mcp: true, requireCapabilityEvidence: true,
-        capabilityProfiles: ['protect-read'] }).namespaces, ['protect']);
+        capabilityProfiles: ['media-read'] }).namespaces, ['media']);
   });
   for (const trigger of ['deadline', 'response-close', 'request-aborted', 'healthy']) {
     await check('actual Chat MCP branch propagates ' + trigger + ' to real RPC without replay', () => routeCase(trigger));
@@ -426,9 +426,9 @@ async function main() {
       status(value) { status = value; return this; }, json(value) { assert.strictEqual(value.reason, 'timeout'); },
     };
     await vm.runInNewContext('(async () => {' + source + '})()', {
-      ...contract, ...profiles, AbortController, AbortSignal,
-      latestUserText: prompt, mcpBoundary: { privateMcpAllowed: true },
-      req: { body: { mcp: true, requireCapabilityEvidence: true, capabilityProfiles: ['protect-read'] } },
+      ...contract, ...profiles, ...require('../lib/unifiOpenclaw'), AbortController, AbortSignal,
+      latestUserText: prompt, conversationOnly: false, mcpBoundary: { privateMcpAllowed: true },
+      req: { body: { mcp: true, requireCapabilityEvidence: true, capabilityProfiles: ['media-read'] } },
       res, provider: 'local', readJSON: () => ({ integrations: {} }),
       isMcpEnabledFor: () => true, resolveMcpTimeoutMs: () => 2000, resolveMcpServers: () => [],
       bindClientAbandonment: () => () => {}, chatRequestSignal: deadline.signal,
@@ -555,4 +555,12 @@ async function main() {
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const completionDeadline = setTimeout(() => {
+  console.error('FAIL request lifecycle suite did not settle within its bounded deadline');
+  process.exitCode = 1;
+}, 30000);
+main().then(() => clearTimeout(completionDeadline), error => {
+  clearTimeout(completionDeadline);
+  console.error(error);
+  process.exitCode = 1;
+});

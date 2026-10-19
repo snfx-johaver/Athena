@@ -84,8 +84,8 @@ check('structured execution is enforced at both runtime and board boundaries', (
   const adapters = read('lib/agentRuntimeAdapters.js');
   const actions = read('lib/frostActions.js');
   const consumer = read('integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
-  assert.ok(adapters.includes('executionPrompt(task)'));
-  assert.ok(adapters.includes('parseExecutionResult(result.text, execution)'));
+  assert.ok(adapters.includes('executionPrompt(task, serialization)'));
+  assert.ok(adapters.includes('parseExecutionResult(result.text, execution, serialization)'));
   assert.ok(actions.includes('item.target && item.target.operation'));
   assert.ok(consumer.includes('requestedOperation'));
   assert.ok(consumer.includes('id === requestedOperation'));
@@ -320,8 +320,12 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
   for (const mode of ['direct', 'agent']) {
     for (const surface of ['text', 'voice']) {
+      for (const text of [
+        'Ask KEEPER to inspect memory hygiene using aggregate counts only.',
+        'Ask Grid what my network status is.',
+        'Ask HEARTH how many lights are on in my house.',
+      ]) {
       const calls = [];
-      const text = 'Ask KEEPER to inspect memory hygiene using aggregate counts only.';
       const context = {
         historyClearGeneration: 0,
         historyClearing: false,
@@ -347,12 +351,27 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       assert.strictEqual(context.currentProvider, providerBefore);
       assert.strictEqual(context.currentModel, 'qwen3:8b');
       assert.strictEqual(context.chatHistory[0].channel, 'agent');
+      }
     }
   }
   assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
   const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
   assert.ok(requestBody, 'durable task request body must be readable');
   const explicitExecution = vm.runInNewContext(`${helpers}\nexplicitAgentTaskExecution`);
+  const explicitOwner = vm.runInNewContext(`${helpers}\nexplicitAgentTaskId`);
+  for (const [text, expected] of [
+    ['Ask Grid what my network status is.', 'grid'],
+    ['Ask HEARTH how many lights are on in my house.', 'hearth'],
+    ['Please ask Heart whether my office lights are on.', 'hearth'],
+    ['Could you ask GRID to inspect my network?', 'grid'],
+    ['Do not ask GRID what my network status is.', ''],
+    ['Explain the phrase "Ask GRID what my network status is".', ''],
+    ['"Ask HEARTH how many lights are on".', ''],
+    ['GRID is mentioned in this supplied example.', ''],
+    ['Vertel me een grap.', ''],
+  ]) {
+    assert.strictEqual(explicitOwner(text), expected, text);
+  }
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
     `return (${requestBody[1]});`);
@@ -388,8 +407,62 @@ check('Copilot UI wording keeps Scout compatibility inputs server-side', () => {
   assert.ok(settings.includes('integrations.scoutToken'));
 });
 
-if (failed) {
-  console.error(`\n${failed} failed, ${passed} passed`);
-  process.exit(1);
+async function conversationRoutingControls() {
+  const vm = require('node:vm');
+  const app = read('public/js/app.js');
+  const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest']
+    .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
+  for (const mode of ['direct', 'agent']) {
+    for (const surface of ['text', 'voice']) {
+      for (const text of ['Vertel me een grap.', 'Goedemorgen Frost.', 'Leg kort uit wat zwaartekracht is.',
+        'how many lights are on in my house', 'Perform an unsupported infrastructure operation.']) {
+        const calls = [];
+        const work = text.startsWith('Perform');
+        const context = {
+          historyClearGeneration: 0, historyClearing: false,
+          window: { FrostPersona: require('../public/js/frost/persona'),
+            FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
+          inputEl: { value: text, style: {} }, sendBtn: { disabled: false },
+          isStreaming: false, currentProvider: 'openclaw', interactionMode: mode,
+          chatHistory: [], activeBrowserTask: null, isMcpEnabled: false, isSearchEnabled: false,
+          appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
+          isExplicitBrowserTask: () => false, isBrowserFollowUp: () => false,
+          isExplicitHomeAssistantControlRequest: () => false,
+          isAgentStatusRequest: () => false, shouldUseWebSearch: () => false,
+          publishRequestPath() {},
+          resolveMcpTurnRoute: async () => work ? { route: 'agent' }
+            : text.includes('lights') ? { route: 'homeassistant', capabilityProfiles: ['home-read'] }
+            : { route: 'conversation', capabilityProfiles: [] },
+          isMcpRoutingFailure: () => false,
+          doAgentTask: () => { calls.push('task'); return Promise.resolve(); },
+          doChat: () => { calls.push('chat'); return Promise.resolve(); },
+        };
+        vm.runInNewContext(`${helpers}\n${surface === 'text' ? send : voice}`, context);
+        if (surface === 'text') context.sendMessage();
+        else {
+          const routed = context.window._frostTryAgentTask(text);
+          if (routed) await routed;
+          else await context.doChat();
+        }
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepStrictEqual(calls, [work && mode === 'agent' ? 'task' : 'chat'], `${mode}/${surface}: ${text}`);
+      }
+    }
+  }
+  passed++;
+  console.log('  ok  text/voice conversation avoids receipt tasks, home reads retain their owner, unsupported Agent work stays a task');
 }
-console.log(`\n${passed} passed`);
+
+conversationRoutingControls().then(() => {
+  if (failed) {
+    console.error(`\n${failed} failed, ${passed} passed`);
+    process.exitCode = 1;
+  } else {
+    console.log(`\n${passed} passed`);
+  }
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

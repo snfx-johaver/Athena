@@ -38,9 +38,11 @@ tasks; they do not replace global OpenClaw model settings. Copilot selections
 are labelled as cloud execution. Spoken turns carry the same selected model.
 Specialist handoffs retain their own configured models rather than rewriting
 every agent's model policy.
-Ordinary native turns, including **OpenClaw default**, use OpenClaw's own orchestration,
-without requiring the unrelated Direct/local routing model. Explicit Home
-Assistant controls and required connector telemetry keep their existing checks.
+Native work, including **OpenClaw default**, uses OpenClaw's own orchestration.
+The non-executing intent classifier can use the configured local routing model
+for providers without a routing interface; it never replaces the selected
+answer model. Explicit Home Assistant controls and required connector telemetry
+keep their existing checks.
 
 The deployed native OpenClaw default is `vllm/nemotron` for every configured
 agent, with no automatic model fallback. Qwen is removed from OpenClaw's
@@ -54,7 +56,23 @@ with a bounded explanation, not a generic Gateway error or a claim that a new
 conversation necessarily fixes oversized runtime guidance. Raw provider
 diagnostics are not copied into the user-visible result.
 
-Automatic durable Frost roots use the shared, tools-denied `turn.resolve`
+Ordinary conversation in Agent mode uses the existing intent classifier's
+explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
+keep the selected assistant/model. The server rejects conflicting integration
+requests and dispatches native conversation with a verified empty tool policy
+in a separate session. A malformed classifier result fails visibly; an actual
+action, unsupported capability or delegated assignment is not conversation.
+Classification selects a route, never grants tool or mutation authority.
+Automatic aggregate reads admit only concrete tools from the registered
+catalogue: the existing known-read allowlist or registered read-only metadata.
+Destructive metadata overrides a read-only hint. The tool loop enforces that
+surface before the underlying call, not only when checking later evidence;
+request/model hints and a `*-read` namespace cannot authorize a mutation.
+Unknown tools and state-changing work stay outside this automatic read route.
+Read-profile enforcement comes from server-normalized grants, so removing the
+client's evidence marker does not restore write access to a read namespace.
+
+Actual durable Frost roots use the shared, tools-denied `turn.resolve`
 contract for text and voice. Its validated receipt chooses a contextual
 conversation answer, a server-granted specialist handoff, or an explicit
 blocked result. This is an orchestration decision, not an opening-verb
@@ -72,6 +90,34 @@ Repeated handoff scope is serialized once in a `shared` object alongside the
 exact grant entries. Each entry inherits those identical fields; distinct
 objectives, constraints and references remain explicit. Stored grants and
 Agent Fabric's exact selection/authority checks are unchanged.
+
+Explicit owner requests accept natural question wording, including
+"Ask GRID what my network status is" and "Ask HEARTH how many lights are on".
+Negated commands and quoted mentions do not create explicit delegation.
+Household network reads also reach the dedicated GRID route without requiring
+the UniFi vendor name. Frost has a same-domain GRID read/preview handoff;
+this does not authorize configuration, restarts or shell commands.
+
+Home Assistant reads use the same exact native read-tool allowlist for direct
+HEARTH chat and `home.inspect` tasks. Admission intersects the installed tool
+inventory and any existing restriction; it does not grant absent capabilities.
+Fresh policy-scoped sessions are prepared through the supported native owner
+creation path, not by adopting legacy unsigned sessions. Deferred discovery
+still needs the device/run/session-bound native surface attestation below.
+A completed read requires a successful current-turn owning tool event and the
+appropriate structured result. A read route cannot return a control receipt,
+and a completed `home.inspect` task cannot claim mutations. Routing completion
+is never a substitute for child fulfillment; failed history remains intact.
+
+Automatic routine controls require independently qualified argument-level
+runtime enforcement. Generic `ha_call_service` and `ha_bulk_control` also reach
+security-sensitive domains and are not themselves routine-control grants.
+Until that bounded native guard is installed and integrated, direct controls
+fail explicitly with `homeassistant_control_policy_unavailable` before a model
+call. This read/conversation repair does not claim that control support is
+complete, change approval ownership, or validate by actuating real devices.
+Destructive, security-sensitive and external-send operations retain their
+confirmation boundaries; explicit no-write/user restrictions still apply.
 
 Bounded specialists accept native structured Tool Search controls only after a
 version-1 `tool_surface` event binds the actual catalog to the dispatched run,

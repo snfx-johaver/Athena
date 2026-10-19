@@ -50,7 +50,7 @@ function lift(name) {
 }
 const search = vm.runInNewContext(lift('shouldUseWebSearch') + '\nshouldUseWebSearch;', { window: browser });
 const resolver = vm.runInNewContext(lift('resolveMcpTurnRoute') + '\nresolveMcpTurnRoute;', {
-  window: browser, Promise,
+  window: browser, Promise, interactionMode: 'direct',
 });
 function fragment(source, start, end) {
   const first = source.indexOf(start);
@@ -174,7 +174,7 @@ async function main() {
   await check('server independently skips HEARTH, board and private RAG, while Search still needs explicit authorization', async () => {
     const contextSource = fragment(sources.server, "  if (directToolRequirement.mode !== 'required'\n      && req.body.webSearch",
       '  // ---- MCP TOOL PATH ----');
-    const haSource = fragment(sources.server, '  const homeAssistantClassification = latestUserText.trim()',
+    const haSource = fragment(sources.server, '  const homeAssistantClassification = !conversationOnly && latestUserText.trim()',
       '\n  if (stopIfChatRequestEnded())');
     const connectorSource = fragment(sources.server, '  const connectorRequirement = connectorTelemetryToolRequirement(',
       '\n  const directToolRequirement');
@@ -189,7 +189,7 @@ async function main() {
       const forbidden = () => { assert.fail('private source must not run'); };
       const result = await vm.runInNewContext('(async () => {' + haSource + '\n' + connectorSource + '\n'
         + contextSource + '\nreturn { modelMessages, homeAssistantClassification }; })()', {
-        req: { body: { mcp: true, webSearch: allowed } }, res: { setHeader() {} },
+        req: { body: { mcp: true, webSearch: allowed } }, res: { setHeader() {} }, conversationOnly: false,
         latestUserText: text, latestUserIndex: 0, mcpBoundary: boundary, clean,
         provider: 'local', model: 'test', providerIntegrations: {},
         homeAssistantContext: () => ({}), AbortSignal,

@@ -22,6 +22,20 @@ async function main() {
     console.log(`  passed: ${name}`);
   }
   const health = { meta: { rc: 'ok' }, data: [{ subsystem: 'wan', status: 'ok', num_gw: 1 }] };
+  await test('household network reads do not require vendor-specific words', () => {
+    for (const text of ['What is my network status?', 'Ask Grid what my network status is.']) {
+      assert.deepEqual(unifiRouteDecision(text), {
+        route: 'unifi', provider: 'openclaw', agentId: 'grid',
+        capabilityProfiles: ['network-read'], toolNames: ['unifi_network__read'],
+      });
+    }
+    for (const text of ['Explain network status in general', 'Do not check my network status.',
+      'Use this hypothetical example of my network status', 'What is my professional network?',
+      '"Ask GRID what my network status is."', 'Do not ask GRID to check UniFi.',
+      'Restart my network and report its status.', 'Turn off my network clients that are connected.']) {
+      assert.equal(unifiRouteDecision(text), null, text);
+    }
+  });
   const protect = { nvr: { id: 'recorder', name: 'Console', upSince: Date.now() - 123000, isUpdating: false,
     accessKey: 'excluded' }, cameras: [{ id: 'camera', isConnected: false, name: 'Door',
     rtspUrl: 'excluded', credentials: 'excluded' }] };
@@ -133,7 +147,7 @@ async function main() {
     assert.ok(match, 'actual client router exists');
     const calls = [];
     const context = {
-      window: { FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) },
+      window: { FrostSourcePolicy: { sourceRequestPolicy: text => ({ publicOnly: false, requestText: text }) },
         FrostPersona: { simpleCommandKind: () => null } },
       interactionMode: 'agent', currentProvider: 'openclaw', currentModel: 'm', lastDirectModel: 'm',
       isExplicitAgentDelegation: () => false,
@@ -154,9 +168,9 @@ async function main() {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, '/api/ai/route');
     assert.equal(calls[0].body.provider, 'openclaw');
-    assert.equal(await resolve('Summarise my open tasks'), null);
+    assert.equal((await resolve('Summarise my open tasks')).route, 'agent');
     assert.equal(calls.length, 1);
-    assert.equal(await resolve('Turn off the office lights'), null, 'generic agent task stays a task');
+    assert.equal((await resolve('Turn off the office lights')).route, 'agent', 'generic agent task stays a task');
     context.isExplicitAgentDelegation = () => true;
     assert.equal(await resolve('Ask GRID to check UniFi'), null, 'explicit delegation unchanged');
     assert.equal(calls.length, 1);
@@ -304,7 +318,7 @@ async function main() {
   await test('Actual SNFX handler intercepts before model/HA/hub work and closes every terminal stream', async () => {
     const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     const chatStart = serverSource.indexOf("app.post('/api/ai/chat'");
-    const start = serverSource.indexOf('  const unifiDecision = mcpBoundary.privateMcpAllowed', chatStart);
+    const start = serverSource.indexOf('  const unifiDecision = !conversationOnly && mcpBoundary.privateMcpAllowed', chatStart);
     const end = serverSource.indexOf('  const selection = await resolveRequestChatModel(', start);
     assert.ok(chatStart > 0 && start > chatStart && end > start);
     const handlerSource = serverSource.slice(start, end);
@@ -320,6 +334,7 @@ async function main() {
       if (scenario === 'timeout') controller.abort();
       let calls = 0;
       const context = {
+        conversationOnly: false,
         mcpBoundary: { privateMcpAllowed: scenario !== 'untrusted' }, latestUserText: 'Check UniFi Network health',
         unifiRouteDecision, executionVisibility: () => ({}), setExecutionVisibilityHeaders() {},
         isChatProviderUsable: () => scenario !== 'unconfigured', providerIntegrations: {},
@@ -358,6 +373,7 @@ async function main() {
     for (const text of ['Check UniFi health', 'Check Unify Protect health', 'Check Dream Wall health']) {
       const result = await vm.runInNewContext(`(async () => { ${serverSource.slice(start, end)}
         return requiredTelemetryPreflight; })()`, {
+        conversationOnly: false,
         mcpBoundary: { privateMcpAllowed: true }, latestUserText: text, unifiRouteDecision,
         connectorTelemetryToolRequirement: () => ({ mode: 'optional' }),
         routedReadToolRequirement: () => ({ mode: 'required', profiles: ['network-read'] }),
