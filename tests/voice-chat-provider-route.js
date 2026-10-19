@@ -618,7 +618,7 @@ ok(/voiceChatFailureMessage\(err\)/.test(VC_JS),
     'a missing shared script degrades to a sentence rather than throwing',
     'a cache-busted deploy can briefly serve one file without the other, and\n      '
     + 'a missing error renderer must not become the error');
-  ok(/, true\)/.test(fn),
+  ok(/, true,/.test(fn),
     'the voice renderer passes spoken=true');
 }
 

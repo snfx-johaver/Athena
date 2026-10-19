@@ -6849,6 +6849,7 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
     int,
     signal,
     routingOnly: true,
+    requestId: options.requestId,
   });
   if (!upstream.ok || !upstream.chunks) {
     return { route: 'routing-error', reason: 'intent_classifier_unavailable',
@@ -6892,20 +6893,36 @@ async function classifyMcpTurn(provider, model, text, int, catalogue, signal, op
   const selected = calls.calls()
     .map(call => call.name)
     .filter(name => routingNames.has(name) && filtered.routes?.[name]);
+  const rejectClassification = () => {
+    console.warn('[MCP] route classification rejected:', JSON.stringify({
+      stage: 'intent-classifier',
+      requestId: typeof options.requestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(options.requestId)
+        ? options.requestId : null,
+      provider,
+      reason: 'invalid_intent_classification',
+      sawDone,
+      malformed,
+      finishReason: ['stop', 'tool_calls', 'length', 'content_filter'].includes(finishReason) ? finishReason : 'other',
+      callCount: calls.calls().length,
+      selectedCount: selected.length,
+      answerKind: answer.trim() === 'CONVERSATION' ? 'conversation'
+        : answer.trim() === 'NO_MCP_TOOL' ? 'no_mcp_tool' : answer.trim() ? 'other' : 'empty',
+    }));
+    return { route: 'routing-error', reason: 'invalid_intent_classification',
+      error: 'The request could not be classified safely. Nothing was executed.' };
+  };
   if (malformed || !sawDone || !['stop', 'tool_calls'].includes(finishReason)
       || calls.calls().some(call => !routingNames.has(call.name) || !filtered.routes?.[call.name])
       || selected.length && (finishReason !== 'tool_calls' || answer.trim())
       || !selected.length && finishReason !== 'stop') {
-    return { route: 'routing-error', reason: 'invalid_intent_classification',
-      error: 'The request could not be classified safely. Nothing was executed.' };
+    return rejectClassification();
   }
   if (!selected.length) {
     if (answer.trim() === 'CONVERSATION') {
       return { route: 'conversation', capabilityProfiles: [] };
     }
     if (answer.trim() === 'NO_MCP_TOOL') return { route: 'agent', capabilityProfiles: [] };
-    return { route: 'routing-error', reason: 'invalid_intent_classification',
-      error: 'The request could not be classified safely. Nothing was executed.' };
+    return rejectClassification();
   }
 
   const profiles = new Set();
@@ -7126,7 +7143,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
     }
     if (!isMcpEnabledFor(provider, int)) {
       const decision = await classifyMcpTurn(provider, model, text, int,
-        { ok: true, tools: [], routes: {} }, classifierSignal);
+        { ok: true, tools: [], routes: {} }, classifierSignal, { requestId: req.id });
       routeSignal.throwIfAborted();
       return res.status(decision.route === 'routing-error' ? 503 : 200).json({ ...decision, provider });
     }
@@ -7142,6 +7159,7 @@ app.post('/api/ai/route', aiLimiter, requireAuth, async (req, res) => {
       int,
       catalogue,
       routeSignal,
+      { requestId: req.id },
     );
     routeSignal.throwIfAborted();
     return res.status(decision.route === 'routing-error' ? 503 : 200).json({ ...decision, provider });

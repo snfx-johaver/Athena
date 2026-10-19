@@ -52,6 +52,7 @@ function streamOf(...names) {
 
 function build(upstreamImpl, overrides = {}) {
   const sent = [];
+  const diagnostics = [];
   const toRouting = overrides.toRoutingOpenAiTool || toRoutingOpenAiTool;
   const fn = vm.runInNewContext(
     server.slice(start, end) + '\nclassifyMcpTurn',
@@ -63,13 +64,14 @@ function build(upstreamImpl, overrides = {}) {
       toRoutingOpenAiTool: toRouting,
       createSseLineReader,
       createToolCallAccumulator,
+      console: { warn: (...args) => diagnostics.push(args) },
       mcpUpstreamRequest: async (_provider, options) => {
         sent.push(options);
         return upstreamImpl(options);
       },
     },
   );
-  return { fn, sent };
+  return { fn, sent, diagnostics };
 }
 
 (async () => {
@@ -113,10 +115,20 @@ function build(upstreamImpl, overrides = {}) {
       ['malformed stream', 'data: {broken}\n\ndata: [DONE]\n\n', 'routing-error'],
     ];
     for (const [label, body, route] of cases) {
-      const { fn } = build(() => chunksOf(body));
-      const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
+      const { fn, diagnostics } = build(() => chunksOf(body));
+      const d = await fn('local', 'qwen3:8b', 'private-request-control', {}, catalogue,
+        new AbortController().signal, { requestId: 'unsafe\nrequest-id' });
       ok(d.route === route && (!d.capabilityProfiles || d.capabilityProfiles.length === 0),
         'classifier ' + label + ' has explicit safe routing and no grant', JSON.stringify(d));
+      if (route === 'routing-error') {
+        const record = JSON.parse(diagnostics[0][1]);
+        ok(diagnostics.length === 1 && record.requestId === null
+          && !JSON.stringify(diagnostics).includes('private-request-control')
+          && !JSON.stringify(diagnostics).includes('unsafe')
+          && (label !== 'truncated conversation' || (!record.sawDone && record.finishReason === 'other'))
+          && (label !== 'malformed stream' || record.malformed),
+        'rejection shape is correlated without retaining private content or invalid IDs: ' + label);
+      }
     }
     const { fn } = build(() => ({ ok: false, chunks: null }));
     const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
@@ -134,6 +146,56 @@ function build(upstreamImpl, overrides = {}) {
       'ordinary Dutch conversation is classified without any installed integration tool');
     ok(sent[0].tools.length === 0 && /delegated assignment/.test(sent[0].messages[0].content),
       'empty catalog still distinguishes conversation from real work without granting authority');
+  }
+
+  {
+    const routeStart = server.indexOf("app.post('/api/ai/route'");
+    const routeEnd = server.indexOf('// Chat completions', routeStart);
+    assert.ok(routeStart > 0 && routeEnd > routeStart);
+    const requestText = 'Tell me in 3 sentences what a rainbow is';
+    for (const answer of ['CONVERSATION', 'CONVERSATION.']) {
+      const { fn, sent, diagnostics } = build(() => chunksOf(
+        'data: ' + JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }] })
+          + '\n\ndata: [DONE]\n\n'));
+      let handler;
+      let cleaned = 0;
+      vm.runInNewContext(server.slice(routeStart, routeEnd), {
+        app: { post: (_path, _limit, _auth, route) => { handler = route; } },
+        aiLimiter() {}, requireAuth() {}, CHAT_PROVIDERS: ['local'],
+        simpleCommandKind: () => null, readJSON: () => ({ integrations: {} }),
+        isChatProviderUsable: () => true,
+        resolveMcpTrustBoundary: () => ({ privateMcpAllowed: true, trust: 'private' }),
+        resolveMcpTimeoutMs: () => 1000, AbortController, AbortSignal,
+        bindClientAbandonment: () => () => { cleaned++; },
+        connectorTelemetryToolRequirement: () => ({ mode: 'none' }),
+        unifiRouteDecision: () => null,
+        resolveRequestChatModel: async () => ({ ok: true, model: 'nemotron' }),
+        setChatModelSelectionHeaders() {},
+        classifyHomeAssistantTurn: async () => ({ ok: true, decision: null }),
+        homeAssistantContext: () => null, isMcpEnabledFor: () => false,
+        classifyMcpTurn: fn,
+      });
+      const response = { code: 200, status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return body; } };
+      await handler({ id: 'rainbow-control', body: { text: requestText, provider: 'local' }, session: {} }, response);
+      ok(response.code === (answer === 'CONVERSATION' ? 200 : 503)
+        && response.body.route === (answer === 'CONVERSATION' ? 'conversation' : 'routing-error')
+        && !(response.body.capabilityProfiles || []).length && cleaned === 1,
+      'actual route admits only exact complete conversation classification, not a success fallback: ' + answer);
+      ok(sent.length === 1 && sent[0].messages[1].content === requestText
+        && sent[0].requestId === 'rainbow-control',
+      'actual route preserves the exact rainbow request and correlates classifier lifecycle');
+      if (answer !== 'CONVERSATION') {
+        const record = JSON.parse(diagnostics[0][1]);
+        ok(record.stage === 'intent-classifier' && record.requestId === 'rainbow-control'
+          && record.reason === 'invalid_intent_classification' && record.finishReason === 'stop'
+          && record.answerKind === 'other' && record.callCount === 0,
+        'rejection diagnostics distinguish complete but invalid classifier output from provider failure');
+        ok(!JSON.stringify(diagnostics).includes(requestText) && !JSON.stringify(diagnostics).includes(answer)
+          && !JSON.stringify(diagnostics).includes('messages'),
+        'bounded rejection diagnostics contain no prompt, answer text or tool payload');
+      } else ok(diagnostics.length === 0, 'valid conversation is not logged as a rejected turn');
+    }
   }
 
   // several selections keep every profile

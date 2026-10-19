@@ -372,7 +372,7 @@ function voiceChatFailureMessage(err) {
   const shared = (typeof window !== 'undefined' && window.SNFXChatFailure) || null;
   if (!shared) return 'Sorry, the chat request failed.';
   return shared.chatFailureMessage(
-    err && err.status, err && err.reason, err && err.provider, true);
+    err && err.status, err && err.reason, err && err.provider, true, err && err.detail, err && err.stage);
 }
 
 /**
@@ -2697,6 +2697,7 @@ export class VoiceController {
         );
         error.status = routedTurn.status;
         error.reason = routedTurn.reason;
+        error.stage = 'routing';
         throw error;
       }
       const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)

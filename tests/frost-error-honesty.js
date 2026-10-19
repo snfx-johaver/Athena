@@ -106,7 +106,7 @@ const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
   : serverSrc.slice(modelsEndpointStart, modelsEndpointEnd);
 check('the models endpoint filters by the same server-side capability classifier',
   /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)/.test(modelsEndpointSrc)
-    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/.test(modelsEndpointSrc));
+    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\) && !isRetiredLocalChatModel\(model\.id\)\)/.test(modelsEndpointSrc));
 const nonChatSelection = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
@@ -294,6 +294,17 @@ check(
 // the session. That is what is asserted now, plus the two things the old message
 // got wrong -- no vendor name, and no instruction to go start something.
 const chat502 = chatFailureMessage(502);
+for (const reason of ['invalid_intent_classification', 'routing_timeout', 'intent_catalogue_unavailable', undefined]) {
+  const routing = chatFailureMessage(503, reason, 'openclaw', true, undefined, 'routing');
+  check('routing failure does not blame the selected answer model: ' + reason,
+    /request routing/i.test(routing) && /nothing was executed/i.test(routing)
+      && !/selected model|OpenClaw|model service/i.test(routing)
+      && (reason ? routing.includes(reason) : routing.includes('503')), routing);
+}
+check('routing-stage authentication still names the session remedy',
+  /sign in/i.test(chatFailureMessage(401, undefined, 'openclaw', true, undefined, 'routing')));
+check('control: dropping routing stage recreates model misattribution',
+  /OpenClaw/.test(chatFailureMessage(503, 'invalid_intent_classification', 'openclaw', true)));
 check(
   'a genuine gateway failure points at the model service, not the session',
   /model service/i.test(chat502) && !/sign in/i.test(chat502),

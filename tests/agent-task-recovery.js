@@ -221,6 +221,48 @@ async function main() {
   }
 
   {
+    const voiceSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+    const doChat = voiceSource.slice(voiceSource.indexOf('  async _doChat(userText) {'),
+      voiceSource.indexOf('\n  // ---- HTTP TTS (for greeting and fallback)'));
+    assert(doChat.startsWith('  async _doChat'));
+    const voiceFailure = voiceSource.match(/function voiceChatFailureMessage\(err\) \{[\s\S]*?\n\}/);
+    assert(voiceFailure);
+    async function routingFailureControl(mutate = source => source) {
+      let answerRequests = 0;
+      let followed = 0;
+      let finished = 0;
+      const errors = [];
+      const context = {
+        window: {
+          FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) },
+          SNFXChatFailure: require('../public/js/chat-failure'),
+        },
+        AbortController, console: { error() {} }, recordVoiceActivity() {},
+      };
+      const method = vm.runInNewContext(voiceFailure[0] + '\n({' + mutate(doChat) + '})._doChat', context);
+      const pending = { interrupted: false, finish() { finished++; } };
+      const voice = {
+        config: {}, beginPendingModelTurn() { this._pendingModelTurn = pending; return pending; },
+        tryWidgetTask: () => null, tryBrowserTask: () => null, tryAgentTask: () => null,
+        resolveTurnRoute: async () => ({ route: 'routing-error', status: 503, reason: 'invalid_intent_classification' }),
+        _fetchWithRetry() { answerRequests++; throw new Error('answer must not be requested'); },
+        _setState(key, value) { this[key] = value; },
+        _setStates(values) { Object.assign(this, values); },
+        _continueConversation(delay, usable) { assert.equal(delay, 400); assert.equal(usable, false); followed++; return true; },
+        onError(message) { errors.push(message); },
+      };
+      await method.call(voice, 'Tell me in 3 sentences what a rainbow is');
+      assert.equal(answerRequests, 0);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /request routing.*nothing was executed/i);
+      assert.doesNotMatch(errors[0], /model service|OpenClaw/);
+      assert.equal(voice.isProcessing, false);
+      assert.equal(followed, 1);
+      assert.equal(finished, 1);
+    }
+    await routingFailureControl();
+    await assert.rejects(routingFailureControl(source => source.replace("error.stage = 'routing';", '')),
+      /request routing/, 'planted missing stage must reproduce the model-service misattribution');
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const handler = app.match(/onTerminal: function\(latest\) \{([\s\S]*?)\n            \},/);
     assert.ok(handler, 'real task completion renderer must be extractable');
