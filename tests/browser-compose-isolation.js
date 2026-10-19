@@ -25,6 +25,11 @@ assert.match(worker, /no-new-privileges:true/);
 assert.match(worker, /pids_limit:/);
 assert.match(worker, /BROWSER_MAX_STEPS=/);
 assert.match(worker, /BROWSER_TASK_DEADLINE_MS=/);
+assert.ok(worker.includes('BROWSER_LLM_BASE_URL=${BROWSER_LLM_BASE_URL:-${LOCALAI_BASE_URL:?'),
+  'the browser planner endpoint must be independently overridable');
+assert.ok(worker.includes('BROWSER_LLM_API_KEY=${BROWSER_LLM_API_KEY-${LOCALAI_API_KEY:-}}'),
+  'an explicitly blank browser planner key must not inherit a different service key');
+assert.match(worker, /BROWSER_LLM_MODEL=\$\{BROWSER_LLM_MODEL:-qwen3\.6:27b\}/);
 assert.match(worker, /BROWSER_WORKER_TOKEN=\$\{BROWSER_WORKER_TOKEN:\?/);
 assert.match(worker, /cap_drop:\s*\n\s+- ALL/);
 assert.match(worker, /cap_add:\s*\n\s+- NET_ADMIN[\s\S]*?\n\s+- SETPCAP\s*\n\s+- SETGID\s*\n\s+- SETUID/);

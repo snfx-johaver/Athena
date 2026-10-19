@@ -12,7 +12,7 @@ const {
 const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
 const worker = fs.readFileSync(path.join(__dirname, '..', 'browser-worker', 'worker.js'), 'utf8');
 
-function loadWorker(source = worker) {
+function loadWorker(env = {}) {
   const timers = [];
   const effects = [];
   const policy = require('../browser-worker/policy');
@@ -20,12 +20,16 @@ function loadWorker(source = worker) {
     console: { log() {} },
     URL, Map, Buffer, AbortController,
     Date: class extends Date { static now() { return 0; } },
-    process: { env: { BROWSER_LLM_BASE_URL: 'http://planner.invalid', BROWSER_WORKER_TOKEN: 'test-token' }, once() {} },
+    process: { env: {
+      BROWSER_LLM_BASE_URL: 'http://planner.invalid', BROWSER_WORKER_TOKEN: 'test-token', ...env,
+    }, once() {} },
     setTimeout(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; },
     clearTimeout(timer) { timer.cleared = true; },
     setInterval() { return { unref() {} }; },
-    fetch: async (_url, request) => {
+    fetch: async (url, request) => {
       context.request = JSON.parse(request.body);
+      context.requestUrl = url;
+      context.requestHeaders = request.headers;
       return { ok: true, json: async () => ({ choices: [{ message: context.message }] }) };
     },
     require(name) {
@@ -43,7 +47,7 @@ function loadWorker(source = worker) {
       return require(name);
     },
   };
-  vm.runInNewContext(`${source}\nthis.api = { snapshot, plan, execute, approval, manualAction, waitIfPaused, jobs, publicJob };`, context);
+  vm.runInNewContext(`${worker}\nthis.api = { snapshot, plan, execute, approval, manualAction, waitIfPaused, jobs, publicJob };`, context);
   const job = {
     page: {
       goto: async url => effects.push(['navigate', url]),
@@ -437,6 +441,10 @@ async function check(label, fn) {
       { tool_calls: [{ function: { name: 'navigate', arguments: '[]' } }] },
       { tool_calls: [{ function: { name: 'navigate', arguments: '{}' } }] },
       { tool_calls: [{ function: { name: 'finish', arguments: '{"summary":""}' } }] },
+      { tool_calls: [
+        { function: { name: 'click', arguments: '{"ref":"e1"}' } },
+        { function: { name: 'finish', arguments: '{"summary":"Ignored second action"}' } },
+      ] },
     ]) {
       context.message = message;
       await assert.rejects(api.plan({ prompt: 'Open example.com' }, {}), /Browser planner/);
@@ -455,6 +463,75 @@ async function check(label, fn) {
       name: 'type', arguments: '{"ref":"e1","text":""}',
     } }] };
     assert.strictEqual((await api.plan({ prompt: 'Clear the field' }, {})).text, '');
+  });
+
+  await check('Nemotron planner selects its explicit endpoint, non-thinking budget and independent authentication', async () => {
+    for (const [key, expected] of [[undefined, 'Bearer inherited'], ['', undefined], ['worker-key', 'Bearer worker-key']]) {
+      const env = {
+        BROWSER_LLM_BASE_URL: 'http://nemotron.invalid:18000/',
+        BROWSER_LLM_MODEL: 'nemotron', LOCALAI_API_KEY: 'inherited',
+        ...(key === undefined ? {} : { BROWSER_LLM_API_KEY: key }),
+      };
+      const { api, context, job } = loadWorker(env);
+      context.message = { tool_calls: [{ function: { name: 'click', arguments: '{"ref":"e1"}' } }] };
+      const action = await api.plan(job, { elements: [{ ref: 'e1', text: 'Accept fixture terms' }] });
+      assert.strictEqual(action.type, 'click');
+      assert.strictEqual(action.ref, 'e1');
+      assert.strictEqual(context.requestUrl, 'http://nemotron.invalid:18000/v1/chat/completions');
+      assert.strictEqual(context.requestHeaders.Authorization, expected);
+      assert.strictEqual(context.request.model, 'nemotron');
+      assert.strictEqual(context.request.max_tokens, 1024);
+      assert.strictEqual(context.request.stream, false);
+      assert.strictEqual(context.request.chat_template_kwargs.enable_thinking, false);
+      assert.strictEqual(context.request.top_k, 1);
+      assert.strictEqual(context.request.tool_choice, 'required');
+      assert.strictEqual(context.request.reasoning_effort, undefined);
+      assert.strictEqual(job.plannerController, null);
+    }
+  });
+
+  await check('HTTP planner errors and malformed JSON are explicit and never fall back to another model', async () => {
+    for (const response of [
+      { ok: false, status: 400 },
+      { ok: false, status: 503 },
+      { ok: true, json: async () => { throw new SyntaxError('invalid planner JSON'); } },
+    ]) {
+      const { api, context, job } = loadWorker({ BROWSER_LLM_MODEL: 'nemotron' });
+      let calls = 0;
+      context.fetch = async () => { calls += 1; return response; };
+      await assert.rejects(api.plan(job, {}), /Browser planner failed with HTTP|invalid planner JSON/);
+      assert.strictEqual(calls, 1);
+      assert.strictEqual(job.plannerController, null);
+      assert.deepStrictEqual(job.events, []);
+    }
+  });
+
+  await check('stopping an owned job aborts the actual in-flight planner without claiming timeout or success', async () => {
+    const { api, context, job, timers } = loadWorker({ BROWSER_LLM_MODEL: 'nemotron' });
+    let signal;
+    context.fetch = async (_url, request) => new Promise((_resolve, reject) => {
+      signal = request.signal;
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    api.jobs.set('abc-1', job);
+    const pending = api.plan(job, {});
+    const rejected = assert.rejects(pending, /Task stopped/);
+    assert.strictEqual(signal.aborted, false);
+    let status;
+    await context.handler({
+      url: '/jobs/abc-1/stop', method: 'POST',
+      headers: { authorization: 'Bearer test-token' },
+      async *[Symbol.asyncIterator]() {},
+    }, { writeHead(code) { status = code; }, end() {} });
+    await rejected;
+    assert.strictEqual(status, 200);
+    assert.strictEqual(signal.aborted, true);
+    assert.strictEqual(job.status, 'stopped');
+    assert.strictEqual(job.plannerController, null);
+    assert.strictEqual(timers[0].cleared, true);
+    assert.strictEqual(job.result, undefined);
+    context.fetch = () => assert.fail('A stopped task must not invoke the model');
+    await assert.rejects(api.plan(job, {}), /Task stopped/);
   });
 
   await check('actual worker executes safe navigation, link, back, scroll and wait in order', async () => {

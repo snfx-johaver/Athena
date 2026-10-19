@@ -373,6 +373,14 @@ not a full-width text action. Reduced motion disables its animation.
 Browser snapshots include at most 80 visible interactive controls, prioritizing
 visible dialogs. Consequential clicks still require approval; references retain
 the observed DOM node so page reordering cannot redirect an approved action.
+The isolated worker's BROWSER_LLM_BASE_URL and BROWSER_LLM_MODEL select its own
+OpenAI-compatible planner, independently of global LocalAI and native agent routing.
+The endpoint is an origin without /v1; unset endpoint/key inherit LocalAI, while
+an explicitly empty BROWSER_LLM_API_KEY omits authentication. The nemotron model
+uses the existing non-thinking request profile with a 1024-token output budget.
+Planner calls retain their 45-second bound, stop aborts in-flight planning, and
+responses must contain exactly one supported browser tool call, never prose-only
+success. Changing planners does not change website action approvals.
 Cards reuse the Command menu's role portraits, cropped to the character; uploaded
 agent portraits from the authenticated board catalogue take precedence. Compact
 headers keep portraits, names and reorder/minimize controls on one row. Cards use

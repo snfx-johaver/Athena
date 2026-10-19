@@ -14,7 +14,7 @@ const {
 const PORT = Number(process.env.PORT || 3210);
 const WORKER_TOKEN = String(process.env.BROWSER_WORKER_TOKEN || '');
 const LLM_BASE_URL = String(process.env.BROWSER_LLM_BASE_URL || '').replace(/\/+$/, '');
-const LLM_API_KEY = String(process.env.BROWSER_LLM_API_KEY || process.env.LOCALAI_API_KEY || '');
+const LLM_API_KEY = String(process.env.BROWSER_LLM_API_KEY ?? process.env.LOCALAI_API_KEY ?? '');
 const LLM_MODEL = String(process.env.BROWSER_LLM_MODEL || 'qwen3.6:27b');
 const MAX_STEPS = Math.max(5, Math.min(50, Number(process.env.BROWSER_MAX_STEPS || 30)));
 const TASK_DEADLINE_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_TASK_DEADLINE_MS || 600_000)));
@@ -222,6 +222,7 @@ const TOOLS = [
 
 async function plan(job, pageSnapshot) {
   if (!LLM_BASE_URL) throw new Error('Browser LLM is not configured');
+  if (job.cancelled) throw new Error('Task stopped');
   const events = job.events || [];
   const followupIndex = events.findLastIndex((event) => event.type === 'follow-up');
   const completedActions = events.slice(followupIndex + 1)
@@ -229,6 +230,7 @@ async function plan(job, pageSnapshot) {
     .slice(-8)
     .map((event) => ({ type: event.message, ...event.detail }));
   const controller = new AbortController();
+  job.plannerController = controller;
   const timer = setTimeout(() => controller.abort(), 45_000);
   try {
     const response = await fetch(`${LLM_BASE_URL}/v1/chat/completions`, {
@@ -269,6 +271,9 @@ async function plan(job, pageSnapshot) {
     if (!response.ok) throw new Error(`Browser planner failed with HTTP ${response.status}`);
     const payload = await response.json();
     const message = payload && payload.choices && payload.choices[0] && payload.choices[0].message;
+    if (message && Array.isArray(message.tool_calls) && message.tool_calls.length > 1) {
+      throw new Error('Browser planner returned multiple actions; exactly one action is required');
+    }
     const call = message && Array.isArray(message.tool_calls) && message.tool_calls[0];
     if (!call || !call.function || !call.function.name) {
       throw new Error('Browser planner did not return a browser action');
@@ -291,10 +296,12 @@ async function plan(job, pageSnapshot) {
     }
     return { ...args, type: call.function.name };
   } catch (error) {
+    if (job.cancelled) throw new Error('Task stopped');
     if (controller.signal.aborted) throw new Error('Browser planner timed out after 45 seconds');
     throw error;
   } finally {
     clearTimeout(timer);
+    if (job.plannerController === controller) job.plannerController = null;
   }
 }
 
@@ -605,6 +612,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && operation === 'stop') {
       job.cancelled = true;
+      if (job.plannerController) job.plannerController.abort();
       job.controlVersion += 1;
       if (job.resolveApproval) job.resolveApproval(false);
       if (job.resolveFollowup) job.resolveFollowup();
@@ -630,6 +638,7 @@ async function shutdown() {
   server.close();
   for (const job of jobs.values()) {
     job.cancelled = true;
+    if (job.plannerController) job.plannerController.abort();
     if (job.context) await job.context.close().catch(() => {});
   }
   if (browserPromise) {
