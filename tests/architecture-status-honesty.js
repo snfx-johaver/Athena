@@ -783,8 +783,9 @@ async function main() {
       assert.ok(graph.layers.some(layer => layer.id === node.layer));
       if (node.upstream) assert.strictEqual(node.layer, 'tools');
     }
-    assert.strictEqual(graph.nodes.filter(node => node.layer === 'providers').length, 5);
-    assert.strictEqual(graph.nodes.filter(node => node.layer === 'tools').length, 8);
+    assert.deepStrictEqual(graph.nodes.filter(node => node.layer === 'providers').map(node => node.id),
+      ['local', 'openai', 'anthropic', 'hermes', 'openclaw', 'native-main']);
+    assert.strictEqual(graph.nodes.filter(node => node.layer === 'tools').length, 9);
     assert.strictEqual(graph.nodes.find(node => node.id === 'whisper').layer, 'backends');
     assert.strictEqual(graph.nodes.find(node => node.id === 'grafana').layer, 'observability');
     assert.ok(!graph.edges.some(edge => edge.from === 'anthropic' && edge.to === 'policy'));
@@ -1248,13 +1249,13 @@ async function main() {
   });
   check('real authenticated topology route projects effective configuration without keys or URL secrets', () => {
     const source = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-    const start = source.indexOf("app.get('/api/architecture/topology'");
+    const start = source.indexOf('function architectureConfiguration()');
     const end = source.indexOf("app.get('/api/architecture/status'", start);
     assert.ok(start >= 0 && end > start);
     const secretUrl = 'http://user:SECRET@example.test/token-SECRET?key=SECRET';
     let payload;
     const auth = () => {};
-    vm.runInNewContext(source.slice(start, end), {
+    const context = {
       app: { get(route, middleware, handler) {
         assert.strictEqual(route, '/api/architecture/topology');
         assert.strictEqual(middleware, auth);
@@ -1284,13 +1285,15 @@ async function main() {
       curatorServices: { resolveServiceConfig: () => ({ url: secretUrl, apiKey: 'SECRET' }) },
       architectureTopology: topology, architectureHeaders() {},
       isChatProviderUsable: id => id === 'local',
+      configuredModel: require('../lib/chatModelSelection').configuredModel,
       isMcpEnabledFor: id => id === 'local',
       resolveMcpServers: () => [{ name: 'hub', enabled: true, url: secretUrl, token: 'SECRET' }],
       getFrostEnabled: () => true, getVoiceChatRoute: () => 'local',
       getSttRoute: () => 'local', getTtsRoute: () => 'coqui',
       loadSocialSettings: () => ({ embeddings: { enabled: true } }),
       pkg: { version: 'fixture' }, process: { version: 'v24.20.0', env: {} },
-    });
+    };
+    vm.runInNewContext(source.slice(start, end), context);
     assert.strictEqual(payload.configuration.providers.local.model, 'model-test');
     assert.strictEqual(payload.configuration.providers.local.websiteMcp, true);
     assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
@@ -1300,7 +1303,110 @@ async function main() {
       { name: 'OpenwebUI', origin: 'http://example.test', state: 'retired-reference' },
     ]);
     assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
+    assert.strictEqual(payload.configuration.voice.browserTalkEnabled, false);
+    assert.strictEqual(payload.configuration.localBackend, 'ollama');
+    for (const [enabled, env, expected] of [
+      [true, 'true', true], [false, 'true', false], [true, 'false', false], [true, '1', false],
+    ]) {
+      context.readJSON = () => ({ integrations: { openclawEnabled: enabled, localaiChatModel: 'nemotron' } });
+      context.process.env = { OPENCLAW_BROWSER_TALK_ENABLED: env, NEMOTRON_BASE_URL: secretUrl };
+      vm.runInNewContext(source.slice(start, end), context);
+      assert.strictEqual(payload.configuration.voice.browserTalkEnabled, expected);
+      assert.strictEqual(payload.configuration.localBackend, 'vllm');
+      assert.strictEqual(payload.configuration.origins.vllm, 'http://example.test');
+      assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
+    }
   });
+
+  check('both graphs project disabled relay, distinct model owners and pending HA without inventing health', () => {
+    const configuration = { checkedAt: Date.now(), localBackend: 'vllm',
+      origins: { vllm: 'http://model.invalid' }, voice: { browserTalkEnabled: false } };
+    const top = topology.getTopology({ configuration });
+    const snapshot = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
+      loki: { ok: true, containers: ['openclaw', 'snfx-online'], windowMs: 600000 } }, configuration);
+    for (const graph of [top.routing, top.system, snapshot.system]) {
+      const talk = graph.nodes.find(node => node.id === 'talk');
+      assert.strictEqual(talk.routeState, 'disabled');
+      assert.ok(graph.edges.filter(edge => edge.from === 'talk' || edge.to === 'talk')
+        .every(edge => edge.state === 'disabled'));
+      assert.strictEqual(graph.nodes.find(node => node.id === 'ha-control').routeState, 'standby');
+      assert.strictEqual(graph.nodes.find(node => node.id === 'browser-planner').routeState, 'unknown');
+      assert.ok(graph.nodes.some(node => node.id === 'native-state' && /native|runtime/i.test(node.detail)));
+      assert.ok(graph.nodes.some(node => node.id === 'vault' && /read-only/i.test(node.detail)));
+      const local = graph === top.routing ? 'local' : 'direct';
+      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'vllm').state, 'implemented');
+      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'ollama').state, 'standby');
+      assert.ok(!graph.edges.some(edge => edge.from === 'hub' && ['network-tool', 'protect-tool'].includes(edge.to)));
+      assert.ok(!graph.edges.some(edge => edge.from === 'gateway' && edge.to === 'hub'));
+      assert.ok(graph.edges.some(edge => edge.from === 'gateway' && edge.to === 'native-ha'));
+      assert.ok(!graph.edges.some(edge => edge.from === 'hub' && edge.to === 'native-ha'));
+    }
+    assert.strictEqual(snapshot.nodes['openclaw-talk-runtime'].state, 'disabled');
+    const enabled = topology.getTopology({ configuration: { ...configuration, voice: { browserTalkEnabled: true } } });
+    assert.strictEqual(enabled.routing.nodes.find(node => node.id === 'talk').routeState, 'implemented');
+    assert.strictEqual(topology.getTopology().routing.nodes.find(node => node.id === 'talk').routeState, 'unknown');
+    assert.strictEqual(top.routing.nodes.find(node => node.id === 'talk').routeState, 'disabled',
+      'projection must not mutate shared catalogue or previous response');
+    assert.strictEqual(topology.getTopology({ configuration: { ...configuration, origins: {} } })
+      .routing.edges.find(edge => edge.from === 'local' && edge.to === 'vllm').state, 'disabled');
+    assert.strictEqual(topology.getTopology({ configuration: { ...configuration, origins: {} } })
+      .routing.edges.find(edge => edge.from === 'gateway' && edge.to === 'vllm').state, 'implemented',
+    'SNFX endpoint configuration cannot disable the independently owned native provider');
+    assert.strictEqual(top.routing.edges.find(edge => edge.from === 'agent' && edge.to === 'scout').state, 'standby');
+    assert.strictEqual(top.routing.edges.find(edge => edge.from === 'scout' && edge.to === 'boards').state, 'implemented');
+  });
+
+  check('retired UniFi proxy logs and residual registry listings cannot restore active legacy paths', () => {
+    const described = topology.describeSnapshot({ checkedAt: Date.now(),
+      probes: { mcpHub: { state: 'live', detail: { upstreams: [
+        { name: 'network', state: 'ready', tools: 26 }, { name: 'protect', state: 'ready', tools: 20 },
+        { name: 'media', state: 'ready', tools: 12 },
+      ] } } },
+      loki: { ok: true, containers: ['mcp-proxy-network', 'mcp-proxy-protect',
+        'openclaw-capacity-guard-validation-20261018', 'openclaw-quality-validation-016c4d50',
+        'vllm-nemotron-test-original8k-20261018', 'new-service'], windowMs: 600000 },
+    });
+    assert.ok(!described.system.nodes.some(node => ['mcp-proxy-network', 'mcp-proxy-protect'].includes(node.container)));
+    assert.ok(described.system.nodes.some(node => node.container === 'new-service'));
+    assert.ok(!described.system.nodes.some(node => /validation-|original8k/.test(node.container || '')));
+    for (const domain of ['network', 'protect']) {
+      const retired = described.system.nodes.find(node => node.id === 'registry-' + domain);
+      assert.strictEqual(retired.routeState, 'disabled');
+      assert.strictEqual(described.nodes[retired.binding].state, 'disabled');
+      assert.strictEqual(described.system.edges.find(edge => edge.to === retired.id).state, 'disabled');
+      assert.strictEqual(described.live.upstreams.find(item => item.name === domain).retired, true);
+    }
+    assert.strictEqual(described.live.upstreams.find(item => item.name === 'media').retired, false);
+    control('retired proxy discovery would be caught', () =>
+      assert.ok(described.system.nodes.some(node => node.container === 'mcp-proxy-network')));
+  });
+
+  function assertDisabledRelayRenderer(mutate) {
+    const { api, element } = rendererHarness(mutate);
+    const state = api.initialState();
+    state.routing.scope = 'routing';
+    state.routing.mode = 'flat';
+    state.topology = topology.getTopology({ configuration: { checkedAt: Date.now(),
+      voice: { browserTalkEnabled: false } } });
+    state.status = { checkedAt: Date.now(), nodes: { 'openclaw-talk-runtime': { state: 'live', source: 'self' } } };
+    api.setState(state);
+    const talk = state.topology.routing.nodes.find(node => node.id === 'talk');
+    assert.strictEqual(api.routingEvidence(talk).state, 'disabled', 'process health must not override route enablement');
+    const svg = element('svg');
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg : element('control');
+    api.paintRouting({ querySelector: () => root });
+    const edges = [...svg.innerHTML.matchAll(/<g class="arch-routing-edge[^]*?<\/g>/g)].map(match => match[0]);
+    const talkEdges = edges.filter(edge => /data-routing-(?:from|to)="talk"/.test(edge));
+    assert.ok(talkEdges.length > 0);
+    assert.ok(talkEdges.every(edge => /disabled/.test(edge) && !/arch-routing-signal/.test(edge)));
+  }
+  check('disabled relay survives optimistic process evidence and has no available-route animation', () => assertDisabledRelayRenderer());
+  control('renderer dropping lifecycle override is rejected', () => assertDisabledRelayRenderer(source =>
+    source.replace("if (node.routeState &&", "if (false &&")));
+  control('renderer animating disabled paths is rejected', () => assertDisabledRelayRenderer(source =>
+    source.replace("const routeAvailable = !['disabled', 'standby', 'unknown'].includes(edge.state);", 'const routeAvailable = true;')));
 
   check('node inspector distinguishes configuration, measured protocol status and stale readings', () => {
     const { api } = rendererHarness();
@@ -1492,7 +1598,7 @@ async function main() {
     });
     assert.deepStrictEqual(d.nodes['openclaw-talk-runtime'], {
       state: 'unknown',
-      source: 'none',
+      source: 'configuration',
       reason: 'not-checked',
     });
     assert.deepStrictEqual(d.nodes['copilot-work-runtime'], {
@@ -1517,8 +1623,8 @@ async function main() {
       probes: {},
       loki: { ok: true, containers: ['openclaw'], windowMs: 600000 },
     });
-    assert.strictEqual(live.nodes['openclaw-talk-runtime'].state, 'live');
-    assert.strictEqual(live.nodes['openclaw-talk-runtime'].source, 'loki');
+    assert.strictEqual(live.nodes['openclaw-talk-runtime'].state, 'unknown');
+    assert.strictEqual(live.nodes['openclaw-talk-runtime'].source, 'configuration');
   });
 
   check('the cache age is carried on every described snapshot', () => {

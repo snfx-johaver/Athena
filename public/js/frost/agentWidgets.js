@@ -28,16 +28,20 @@ const OPENCLAW_AGENTS = new Set([
 
 export function systemMapSummary(snapshot, now = Date.now()) {
   if (!records(snapshot?.system?.nodes, 'id') || !snapshot.system.nodes.length) return null;
-  const counts = { healthy: 0, live: 0, degraded: 0, offline: 0, unknown: 0 };
+  const counts = { healthy: 0, live: 0, degraded: 0, offline: 0, unknown: 0, configured: 0, disabled: 0, pending: 0 };
   const problems = [];
   const fresh = typeof snapshot.checkedAt === 'number' && now - snapshot.checkedAt >= 0
     && now - snapshot.checkedAt < (number(snapshot.ttlMs) || 60000) && !snapshot.stale;
   const nodes = snapshot.system.nodes;
   for (const node of nodes) {
     const probe = node.probe && snapshot.probes?.[node.probe];
-    const evidence = probe || snapshot.nodes?.[node.binding];
+    const evidence = ['disabled', 'standby', 'unknown'].includes(node.routeState)
+      ? { state: node.routeState } : probe || snapshot.nodes?.[node.binding];
     let bucket = 'unknown';
-    if (fresh && evidence?.state === 'down') bucket = 'offline';
+    if (fresh && evidence?.state === 'disabled') bucket = 'disabled';
+    else if (fresh && evidence?.state === 'standby') bucket = 'pending';
+    else if (fresh && evidence?.state === 'implemented') bucket = 'configured';
+    else if (fresh && evidence?.state === 'down') bucket = 'offline';
     else if (fresh && evidence?.state === 'degraded') bucket = 'degraded';
     else if (fresh && evidence?.state === 'live') {
       bucket = probe && !probe.weak ? 'healthy' : 'live';
@@ -80,6 +84,8 @@ export function agentRows(key, data) {
         ['System map', count(map.total, 'components')],
         ['Healthy (probed)', map.counts.healthy], ['Live evidence only', map.counts.live],
         ['Degraded', map.counts.degraded], ['Offline', map.counts.offline],
+        ['Configured (not health)', map.counts.configured],
+        ['Disabled paths', map.counts.disabled], ['Pending / standby', map.counts.pending],
         [map.fresh ? 'Unknown / unmeasured' : 'Stale / unmeasured', map.counts.unknown],
       ] : [['System map', 'Unavailable']]));
     const system = data.architecture?.system || data.topology?.system;
@@ -97,7 +103,7 @@ export function agentRows(key, data) {
       ['MCP registry', number(live?.upstreamsReady) !== null && number(live?.upstreamsTotal) !== null
         ? `${live.upstreamsReady}/${live.upstreamsTotal} ready / ${count(live.toolsExposed, 'tools')}` : 'Unavailable'],
       ['Registered adapters', Array.isArray(live?.upstreams)
-        ? live.upstreams.map(upstream => `${upstream.name}: ${upstream.state}`).join(', ') || 'None reported' : 'Unavailable'],
+        ? live.upstreams.map(upstream => `${upstream.name}: ${upstream.retired ? 'retired reference (not an active route)' : upstream.state}`).join(', ') || 'None reported' : 'Unavailable'],
       ['Local models', Array.isArray(live?.models)
         ? live.models.map(model => model.name).join(', ') || 'None reported' : 'Unavailable'],
     );

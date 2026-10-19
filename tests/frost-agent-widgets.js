@@ -240,13 +240,37 @@ const snapshot = {
   await check('Grid measures actual component count and separates evidence from healthy', () => {
     const result = systemMapSummary(snapshot, now);
     assert.equal(result.total, 8);
-    assert.deepEqual(JSON.parse(JSON.stringify(result.counts)), { healthy: 1, live: 2, degraded: 1, offline: 1, unknown: 3 });
+    assert.deepEqual(JSON.parse(JSON.stringify(result.counts)), { healthy: 1, live: 2, degraded: 1, offline: 1, unknown: 2,
+      configured: 1, disabled: 0, pending: 0 });
     assert.equal(result.problems.length, 2);
   });
   await check('must-fail control catches treating missing telemetry as healthy', () => {
     const result = systemMapSummary(snapshot, now);
     result.counts.healthy += result.counts.unknown;
     assert.throws(() => assert.equal(result.counts.healthy, 1));
+  });
+  await check('Grid distinguishes disabled and pending routes from optimistic health and missing configuration', () => {
+    const value = { ...snapshot, system: { nodes: [
+      { id: 'talk', binding: 'relay', routeState: 'disabled' },
+      { id: 'ha-control', binding: 'bridge', routeState: 'standby' },
+      { id: 'planner', binding: 'planner', routeState: 'unknown' },
+      { id: 'configured', binding: 'configured' },
+    ] }, nodes: {
+      relay: { state: 'live', source: 'self' }, bridge: { state: 'live', source: 'loki' },
+      planner: { state: 'live', source: 'self' }, configured: { state: 'implemented', source: 'configuration' },
+    } };
+    const result = systemMapSummary(value, now);
+    assert.equal(result.counts.healthy, 0);
+    assert.equal(result.counts.live, 0);
+    assert.equal(result.counts.disabled, 1);
+    assert.equal(result.counts.pending, 1);
+    assert.equal(result.counts.configured, 1);
+    assert.equal(result.counts.unknown, 1);
+    assert.equal(systemMapSummary({ ...value, stale: true }, now).counts.unknown, 4);
+    assert.throws(() => assert.equal(result.counts.live, 3), 'planted process-health proxy must fail');
+    assert.match(rows('grid', { architecture: { ...value, live: {
+      upstreams: [{ name: 'network', state: 'ready', retired: true }],
+    } } })['Registered adapters'], /retired reference/);
   });
   await check('Grid reflects every stack domain, live registry and separate HA/resource adapters', () => {
     const system = require('../lib/architecture/system').buildSystem();

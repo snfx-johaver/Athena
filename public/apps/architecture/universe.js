@@ -215,10 +215,11 @@
         const a = points.get(edge.from), b = points.get(edge.to);
         if (!a?.visible || !b?.visible || (edge.kind === 'hosting' && !links.includes(edge))) continue;
         const relevant = links.includes(edge);
+        const routeAvailable = !['disabled', 'standby', 'unknown'].includes(edge.state);
         const curve = `M${a.x},${a.y} Q${(a.x + b.x) / 2 + (b.y - a.y) * .09},${(a.y + b.y) / 2 - (b.x - a.x) * .09} ${b.x},${b.y}`;
-        html += `<g class="au-link${relevant ? ' au-relevant' : ''}${focus && !relevant ? ' au-dim' : ''}">`
-          + `<path d="${curve}"/><title>${escape(edge.label)}</title>`
-          + (relevant ? `<path class="au-route-trace" d="${curve}"/>` : '') + '</g>';
+        html += `<g class="au-link${relevant ? ' au-relevant' : ''}${!routeAvailable || (focus && !relevant) ? ' au-dim' : ''}">`
+          + `<path d="${curve}"/><title>${escape(edge.label)} / ${escape(edge.state || 'implemented')}: ${escape(edge.reason || 'Not measured traffic')}</title>`
+          + (relevant && routeAvailable ? `<path class="au-route-trace" d="${curve}"/>` : '') + '</g>';
       }
       const occupied = [];
       const nodeMarkup = [];

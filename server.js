@@ -2791,7 +2791,7 @@ function architectureHeaders(res) {
   res.set('Vary', 'Cookie');
 }
 
-app.get('/api/architecture/topology', requireAuth, (req, res) => {
+function architectureConfiguration() {
   const settings = readJSON('settings.json');
   const int = settings.integrations || {};
   const endpoints = architecture.getEndpoints();
@@ -2803,11 +2803,7 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
     model,
     websiteMcp: isMcpEnabledFor(id, int),
   });
-  architectureHeaders(res);
-  res.json(architectureTopology.getTopology({
-    appVersion: pkg.version,
-    nodeVersion: process.version,
-    configuration: {
+  return {
       checkedAt: Date.now(),
       source: 'Effective SNFX getters (stored settings, environment and application defaults)',
       providers: {
@@ -2818,7 +2814,9 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
         openclaw: provider('openclaw', null),
       },
       origins: {
+        local: origin(configuredModel('local', int) === 'nemotron' ? process.env.NEMOTRON_BASE_URL : endpoints.ollamaUrl),
         ollama: origin(endpoints.ollamaUrl),
+        vllm: origin(process.env.NEMOTRON_BASE_URL),
         search: origin(endpoints.searxngUrl),
         whisper: origin(endpoints.sttUrl),
         xtts: origin(endpoints.xttsUrl),
@@ -2834,6 +2832,7 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
         homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
       },
       endpointSources: {
+        vllm: process.env.NEMOTRON_BASE_URL ? 'environment' : 'not configured',
         ollama: endpointEvidence.ollamaUrl.source,
         search: endpointEvidence.searxngUrl.source,
         whisper: endpointEvidence.sttUrl.source,
@@ -2849,29 +2848,41 @@ app.get('/api/architecture/topology', requireAuth, (req, res) => {
         origin: origin(server.url),
       })),
       hubCandidates: (endpoints.hubOrigins || []).map(origin).filter(Boolean),
+      localBackend: configuredModel('local', int) === 'nemotron' ? 'vllm' : 'ollama',
       links: readInfraLinks().links.filter(link => link.name && origin(link.url))
         .map(link => ({ name: link.name, origin: origin(link.url),
           state: /^(open ?web ?ui|mcpo)$/i.test(link.name.trim()) ? 'retired-reference' : 'configured' })),
-      voice: { enabled: getFrostEnabled(), chat: getVoiceChatRoute(), stt: getSttRoute(), tts: getTtsRoute() },
+      voice: {
+        enabled: getFrostEnabled(), chat: getVoiceChatRoute(), stt: getSttRoute(), tts: getTtsRoute(),
+        browserTalkEnabled: int.openclawEnabled === true && process.env.OPENCLAW_BROWSER_TALK_ENABLED === 'true',
+      },
       rag: {
         enabled: loadSocialSettings().embeddings?.enabled === true,
         source: 'blog posts only; visibility before ranking; bounded citations',
       },
-    },
+  };
+}
+
+app.get('/api/architecture/topology', requireAuth, (req, res) => {
+  architectureHeaders(res);
+  res.json(architectureTopology.getTopology({
+    appVersion: pkg.version,
+    nodeVersion: process.version,
+    configuration: architectureConfiguration(),
   }));
 });
 
 app.get('/api/architecture/status', requireAuth, async (req, res) => {
   const snapshot = await architecture.getSnapshot(false);
   architectureHeaders(res);
-  res.json(architectureTopology.describeSnapshot(snapshot));
+  res.json(architectureTopology.describeSnapshot(snapshot, architectureConfiguration()));
 });
 
 app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
   const snapshot = await architecture.getSnapshot(true);
   dal.audit.log(req.session.username, 'architecture.refresh', null, req.ip);
   architectureHeaders(res);
-  res.json(architectureTopology.describeSnapshot(snapshot));
+  res.json(architectureTopology.describeSnapshot(snapshot, architectureConfiguration()));
 });
 
 // Admin — flip visibility / remove a board.

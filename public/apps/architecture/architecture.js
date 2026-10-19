@@ -479,6 +479,8 @@
     if (node.id === 'talk') {
       add('Processing', 'Half-duplex turns; cancellation interrupts playback and processing');
       add('Acoustics', 'Real-device echo rejection is unmeasured');
+      add('Browser relay enabled', config?.voice?.browserTalkEnabled);
+      add('Session ownership', 'SNFX saved conversation and OpenClaw native session transcripts are separate stores');
     }
     if (['talk', 'xtts', 'whisper'].includes(node.id) && config?.voice) {
       add('Frost voice enabled', config.voice.enabled);
@@ -510,7 +512,11 @@
       add('Meaning', 'Log presence, not end-to-end service health; absence is unknown');
     }
     if (node.id === 'ollama') add('Available models', snapshot?.live?.models?.map(model => model.name).join(', '));
-    if (node.id === 'ollama') add('SNFX default model', config?.providers?.local?.model);
+    if (['ollama', 'vllm'].includes(node.id)) {
+      add('SNFX configured local model', config?.providers?.local?.model);
+      add('SNFX default backend', config?.localBackend);
+      add('Native / worker model selection', 'Separately owned; not inferred from the SNFX default or local inventory');
+    }
     if (node.id === 'xtts') add('Speakers', snapshot?.live?.speakers?.join(', '));
     const gateway = model.readings.gateway;
     if (['gateway', 'hermes-api'].includes(node.id)) {
@@ -606,6 +612,12 @@
         add('Run summary received', media?.checkedAt && new Date(media.checkedAt).toISOString());
       }
     }
+    if (node.routeState && (node.id === 'talk' || ['disabled', 'standby', 'unknown'].includes(node.routeState))) {
+      evidence = { state: node.routeState, source: 'configuration', reason: node.routeReason };
+      checkedAt = config?.checkedAt;
+    }
+    add('Route state', node.routeState);
+    add('Route boundary', node.routeReason);
     const expired = checkedAt && Date.now() - new Date(checkedAt).getTime() >= ttl;
     if (expired && !['static', 'self'].includes(evidence.source)) evidence = { ...evidence, state: 'stale' };
     add('Evidence', evidence.source + ' / ' + evidence.reason);
@@ -910,11 +922,12 @@
       const bend = Math.max(65, Math.abs(y2 - y1) * 0.45);
       const d = 'M' + a.x + ' ' + y1 + ' C' + a.x + ' ' + (y1 + down * bend)
         + ' ' + b.x + ' ' + (y2 - down * bend) + ' ' + b.x + ' ' + y2;
-      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active ? '' : ' is-muted')
+      const routeAvailable = !['disabled', 'standby', 'unknown'].includes(edge.state);
+      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active && routeAvailable ? '' : ' is-muted')
         + '" data-routing-from="' + esc(edge.from) + '" data-routing-to="' + esc(edge.to) + '">'
-        + '<title>' + esc(edge.label) + '</title>'
+        + '<title>' + esc(edge.label + ' / ' + (edge.state || 'implemented') + ': ' + (edge.reason || 'Not measured traffic')) + '</title>'
         + '<path class="arch-routing-track" d="' + d + '"/>'
-        + '<path class="arch-routing-signal" d="' + d + '"/>'
+        + (routeAvailable ? '<path class="arch-routing-signal" d="' + d + '"/>' : '')
         + '<path class="arch-routing-arrow" d="M' + (b.x - 4) + ' ' + (y2 - down * 8)
           + ' L' + b.x + ' ' + y2 + ' L' + (b.x + 4) + ' ' + (y2 - down * 8) + '"/>'
         + '</g>';
@@ -978,7 +991,8 @@
               + '" aria-label="' + esc(FACT_LABELS[key] || key) + '"></progress>' : '') + '</dd></div>').join('') + '</dl><h4>Connections</h4><ul>'
         + connections.map(edge => '<li><button type="button" data-routing-inspect="' + esc(edge.from) + '">'
           + esc(names.get(edge.from)) + '</button> → <button type="button" data-routing-inspect="' + esc(edge.to)
-          + '">' + esc(names.get(edge.to)) + '</button>: ' + esc(edge.label) + '</li>').join('') + '</ul>'
+          + '">' + esc(names.get(edge.to)) + '</button>: ' + esc(edge.label)
+          + ' / ' + esc(edge.state || 'implemented') + ': ' + esc(edge.reason || 'Not measured traffic') + '</li>').join('') + '</ul>'
       : '<p>Select a component to inspect its effective configuration, timestamped status and connections. '
         + 'Configured means enabled, logging means Loki saw logs, unknown means no health measurement. '
         + 'Animation is illustrative, not measured activity. Reduced-motion settings stop all line animations.</p>';
