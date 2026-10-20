@@ -1801,6 +1801,19 @@ async function httpTurnFixture(options = {}) {
       { events: [{ eventId: 'event-1', sequence: 1, sourceSequence: 1, redaction: 'full' }] }]) {
       assert.strictEqual(normalizeOpenclawToolAuditResult(value, identity).status, 'invalid');
     }
+    const legacyEvent = { kind: 'tool_action', runId: identity.runId, toolCallId: 'legacy-call',
+      toolName: 'read', action: 'tool.action.finished', status: 'succeeded' };
+    const legacyProjection = [{ toolName: 'read', toolCallId: 'legacy-call',
+      action: 'tool.action.finished', status: 'succeeded' }];
+    for (const invalidResponse of [
+      { events: [legacyEvent], nextCursor: null },
+      { events: [legacyEvent], agentId: 'foreign-agent' },
+    ]) {
+      const result = normalizeOpenclawToolAuditResult(invalidResponse, identity);
+      assert.strictEqual(result.status, 'invalid');
+      assert.deepStrictEqual(result.toolEvents, legacyProjection,
+        'invalid additive metadata must not alter the legacy same-run event projection');
+    }
     const page = normalizeOpenclawToolAuditResult({ events: [], nextCursor: 'private-cursor' }, identity);
     assert.strictEqual(page.status, 'pagination-incomplete');
     assert.strictEqual(page.reason, 'continuation_available');
