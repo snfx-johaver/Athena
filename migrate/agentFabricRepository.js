@@ -327,6 +327,61 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async settleNativeContinuation(taskId, runId, status, answer, continuation, cancellationRequested = false) {
+      if (!['completed', 'failed', 'cancelled'].includes(status)
+          || cancellationRequested && status !== 'cancelled'
+          || status === 'cancelled' && continuation?.status !== 'cancelled'
+          || status === 'completed' && (typeof answer !== 'string' || !answer.trim()
+            || continuation?.status !== 'visible' || !continuation.continuationRunId
+            || continuation.terminalReceipt?.runId !== continuation.continuationRunId
+            || continuation.terminalReply?.text !== answer)) {
+        throw new TypeError('Native continuation settlement requires an exact outcome and visible answer');
+      }
+      const summary = status === 'completed' ? answer : status === 'cancelled'
+        ? 'Native continuation was cancelled' : 'Native continuation or correlated child failed';
+      const errorCode = status === 'completed' ? null : `native_continuation_${status}`;
+      const { rows } = await pool.query(
+        `WITH candidate AS (
+           SELECT t.id, t.sensitivity, r.id AS run_id FROM frost_agent_tasks t
+           JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+           WHERE t.id = $1 AND t.status = $8
+             AND (t.error_code = 'native_continuation_unavailable'
+               OR $8 = 'cancellation_requested' AND t.error_code IN ('cancelled', 'cancellation_unconfirmed'))
+             AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+             AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND (r.status = 'running' AND r.completed_at IS NULL
+               OR $8 = 'cancellation_requested' AND r.status = 'failed' AND r.completed_at IS NOT NULL
+                 AND r.error_code IN ('cancelled', 'cancellation_unconfirmed'))
+             AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+           FOR UPDATE OF t, r
+         ), settled_run AS (
+           UPDATE frost_agent_runs r SET status = $3, result_summary = $4,
+             error_code = $5, completed_at = NOW()
+           FROM candidate c WHERE r.id = c.run_id RETURNING c.id
+         ), evidence AS (
+           INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata, sensitivity)
+           SELECT c.id, 'task.native_projection', 'Native continuation outcome verified',
+             jsonb_build_object('runId', c.run_id,
+               'nativeSubmission', jsonb_build_object('runId', $2::text, 'state', 'terminal'),
+               'continuation', $7::jsonb), c.sensitivity
+           FROM candidate c JOIN settled_run s ON s.id = c.id RETURNING task_id
+         )
+         UPDATE frost_agent_tasks t SET status = $3, result_summary = $4,
+           cancellation_state = CASE WHEN $3::varchar = 'cancelled'
+             THEN 'lifecycle_confirmed' ELSE t.cancellation_state END,
+           progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE t.progress END,
+           error_code = $5, current_activity = $6, completed_at = NOW(), updated_at = NOW()
+         FROM evidence e WHERE t.id = e.task_id AND t.status = $8
+         RETURNING ${taskProjection('t')}`,
+        [taskId, runId, status, summary, errorCode,
+          status === 'completed' ? 'Native continuation and correlated children settled' : summary,
+          JSON.stringify(continuation || { status: status === 'cancelled' ? 'cancelled' : 'failure' }),
+          cancellationRequested ? 'cancellation_requested' : 'running'],
+      );
+      return rows[0] || null;
+    },
+
     async settleNativeTask(taskId, runId, failed) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks

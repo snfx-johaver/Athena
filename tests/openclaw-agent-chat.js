@@ -14,6 +14,7 @@ const { chatFailureMessage } = require('../public/js/chat-failure');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
   require('../lib/agentExecutionContracts');
+const { nativeContinuation } = require('../lib/nativeAgentProjection');
 
 const {
   createDeviceStore,
@@ -124,6 +125,7 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'sessions.describe') {
         if (scenario.describeError) throw scenario.describeError;
+        if (typeof scenario.describeReceipt === 'function') return scenario.describeReceipt(params, this.calls);
         return scenario.describeReceipt || { session: {
           key: params.key, sessionId: 'prepared-session',
           lifecycleRevision: Object.hasOwn(scenario, 'snapshotRevision') ? scenario.snapshotRevision : 'revision-1',
@@ -2273,6 +2275,46 @@ async function httpTurnFixture(options = {}) {
       }
     });
 
+    await check('continuation cancellation requires durable terminal proof and a stable inactive requester', async () => {
+      const { readNativeCancellation } = require('../lib/nativeAgentProjection');
+      const runId = 'original-yielded-run';
+      const key = 'agent:main:continuation-cancel';
+      for (const mutation of ['none', 'ack-only', 'wrong-owner', 'active-root', 'rotated', 'no-capability']) {
+        let descriptions = 0;
+        const root = { key, agentId: 'main', sessionId: 'physical-root', lifecycleRevision: 'revision',
+          hasActiveRun: false, activeRunIds: [] };
+        const proof = { version: 1, status: 'cancelled', originalRunId: runId,
+          requester: { sessionKey: key, sessionId: root.sessionId, sessionLifecycleRevision: root.lifecycleRevision },
+          batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 1 },
+          continuationRunId: 'admitted-continuation',
+          cancellation: { requestedAt: 100, status: mutation === 'ack-only' ? 'requested' : 'terminal',
+            runId: mutation === 'wrong-owner' ? 'foreign-owner' : 'admitted-continuation',
+            terminalOutcome: 'completed', terminalAt: 101 } };
+        const request = async (method, params) => {
+          if (method === 'sessions.describe') {
+            descriptions++;
+            return { session: { ...root,
+              ...(mutation === 'active-root' ? { hasActiveRun: true, activeRunIds: ['new-owner'] } : {}),
+              ...(mutation === 'rotated' && descriptions > 4 ? { sessionId: 'rotated-root' } : {}) } };
+          }
+          if (method === 'agent.wait') return { runId, status: 'timeout', continuation: proof };
+          if (method === 'sessions.list') return { sessions: [], count: 0, totalCount: 0,
+            hasMore: false, nextOffset: null };
+          if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+            sessionKey: key, updatedAtMs: 1, approvals: [], truncated: false } };
+          throw Error(`Unexpected read ${method}: ${JSON.stringify(params)}`);
+        };
+        const result = await readNativeCancellation(request, key, 'main', [], runId, mutation !== 'no-capability');
+        assert.equal(result.cancellation.status, mutation === 'none' ? 'terminal' : 'unavailable', mutation);
+        if (mutation === 'none') {
+          assert.equal(result.cancellation.evidenceSource, 'durable-native-continuation');
+          assert.equal(result.cancellation.continuation.cancellation.terminalOutcome, 'completed');
+          assert.equal(result.cancellation.physicalQuiescence, false);
+          assert.equal(result.cancellation.outcome, undefined, 'no fabricated original RPC-abort outcome');
+        }
+      }
+    });
+
     await check('native snapshot uses actual paginated graph and pending native IDs without dispatch or borrowed fingerprints', async () => {
       const { readNativeProjection, resolveNativeApproval, abortNativeTurn } = require('../lib/nativeAgentProjection');
       const root = 'agent:main:native-fixture';
@@ -2921,6 +2963,293 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(result.stage, 'model');
       assert.match(result.summary, /gateway failed during model/i);
       assert.strictEqual(scenario.agentCalls.length, 1);
+    });
+
+    await check('durable continuation requires exact requester, batch and finalized receipt bindings', () => {
+      const binding = { runId: 'original-run', sessionKey: 'agent:main:fixture',
+        sessionId: 'physical-requester', sessionLifecycleRevision: 'birth-revision' };
+      const value = { runId: binding.runId, status: 'ok', yielded: true, continuation: {
+        version: 1, status: 'visible', originalRunId: binding.runId,
+        requester: { sessionKey: binding.sessionKey, sessionId: binding.sessionId,
+          sessionLifecycleRevision: binding.sessionLifecycleRevision },
+        batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 1 },
+        continuationRunId: 'admitted-successor',
+        lineage: [{ originalRunId: binding.runId, continuationRunId: 'admitted-successor',
+          batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 1 } }],
+        terminalReceipt: { runId: 'admitted-successor', sessionId: binding.sessionId,
+          terminalDisposition: 'visible' },
+        terminalReply: { disposition: 'visible', text: 'Bound final answer' },
+      } };
+      assert.equal(nativeContinuation(value, binding).status, 'visible');
+      const multiwave = structuredClone(value);
+      multiwave.continuation.continuationRunId = 'second-successor';
+      multiwave.continuation.terminalReceipt.runId = 'second-successor';
+      multiwave.continuation.lineage.push({ originalRunId: 'admitted-successor',
+        continuationRunId: 'second-successor',
+        batch: { runIds: ['second-child'], yieldGeneration: 2, attempt: 1 } });
+      assert.equal(nativeContinuation(multiwave, binding).status, 'visible');
+      for (const mutate of [
+        x => { x.continuation.lineage[1].originalRunId = 'unrelated-parent'; },
+        x => { x.continuation.lineage[1].continuationRunId = binding.runId; },
+        x => { x.continuation.lineage[1].batch.runIds = ['child-run']; },
+        x => { x.continuation.lineage[1].batch.runIds = ['admitted-successor']; },
+        x => { x.continuation.lineage[1].batch.runIds = ['second-successor']; },
+        x => { x.continuation.lineage[1].batch.attempt = 0; },
+      ]) {
+        const invalid = structuredClone(multiwave);
+        mutate(invalid);
+        assert.equal(nativeContinuation(invalid, binding).status, 'unavailable');
+      }
+      for (const mutate of [
+        x => { x.runId = 'other-original'; },
+        x => { x.continuation.originalRunId = 'other-original'; },
+        x => { x.continuation.version = 2; },
+        x => { x.continuation.requester.sessionKey = 'other-key'; },
+        x => { x.continuation.requester.sessionId = 'rotated-physical'; },
+        x => { x.continuation.requester.sessionLifecycleRevision = 'rotated-revision'; },
+        x => { delete x.continuation.batch; },
+        x => { x.continuation.batch.runIds = []; },
+        x => { x.continuation.batch.runIds = ['child-run', 'child-run']; },
+        x => { x.continuation.batch.yieldGeneration = -1; },
+        x => { x.continuation.batch.yieldGeneration = 0; },
+        x => { x.continuation.batch.attempt = 0; },
+        x => { x.continuation.batch.attempt = 0.5; },
+        x => { x.continuation.continuationRunId = binding.runId; },
+        x => { x.continuation.terminalReceipt.runId = 'foreign-successor'; },
+        x => { x.continuation.terminalReceipt.sessionId = 'foreign-physical'; },
+        x => { x.continuation.terminalReceipt.terminalDisposition = 'not-visible'; },
+        x => { x.continuation.terminalReply.disposition = 'empty'; },
+        x => { x.continuation.terminalReply.text = ' '; },
+        x => { x.continuation.cancellation = { status: 'requested', requestedAt: 100 }; },
+        x => { delete x.continuation.lineage; },
+        x => { x.continuation.lineage[0].originalRunId = 'foreign-original'; },
+        x => { x.continuation.lineage[0].continuationRunId = binding.runId; },
+        x => { x.continuation.lineage[0].batch.runIds = ['foreign-child']; },
+      ]) {
+        const invalid = structuredClone(value);
+        mutate(invalid);
+        assert.equal(nativeContinuation(invalid, binding).status, 'unavailable');
+      }
+      assert.equal(nativeContinuation(value, { ...binding, sessionLifecycleRevision: undefined }).status,
+        'unavailable');
+      for (const status of ['pending', 'unavailable', 'failure', 'cancelled']) {
+        const next = structuredClone(value);
+        next.continuation.status = status;
+        if (status === 'cancelled') next.continuation.cancellation = { requestedAt: 100,
+          status: 'terminal', runId: next.continuation.continuationRunId,
+          terminalOutcome: 'aborted', terminalAt: 101 };
+        assert.equal(nativeContinuation(next, binding).status, status);
+        assert.equal(nativeContinuation(next, binding).terminalReply, undefined);
+      }
+      assert.equal(nativeContinuation({ ...value, continuation: undefined }, binding).status, 'unavailable');
+      const cancelled = structuredClone(value);
+      cancelled.continuation.status = 'cancelled';
+      cancelled.continuation.cancellation = { requestedAt: 100, status: 'terminal',
+        runId: cancelled.continuation.continuationRunId, terminalOutcome: 'completed', terminalAt: 101 };
+      assert.equal(nativeContinuation(cancelled, binding).cancellation.terminalOutcome, 'completed');
+      for (const mutate of [
+        x => { delete x.continuation.cancellation; },
+        x => { x.continuation.cancellation.status = 'requested'; },
+        x => { x.continuation.cancellation.runId = 'different-owner'; },
+        x => { x.continuation.cancellation.terminalOutcome = 'acknowledged'; },
+        x => { x.continuation.cancellation.terminalAt = 99; },
+        x => { delete x.continuation.cancellation.terminalAt; },
+      ]) {
+        const invalid = structuredClone(cancelled);
+        mutate(invalid);
+        assert.equal(nativeContinuation(invalid, binding).status, 'unavailable');
+      }
+      delete cancelled.continuation.continuationRunId;
+      cancelled.continuation.cancellation = { requestedAt: 100, status: 'revoked-before-admission' };
+      assert.equal(nativeContinuation(cancelled, binding).status, 'cancelled');
+      cancelled.continuation.cancellation.runId = 'unexpected-admitted-owner';
+      assert.equal(nativeContinuation(cancelled, binding).status, 'unavailable');
+    });
+
+    await check('yielded native roots never consume latest history or become empty terminal failures', async () => {
+      const runId = crypto.randomUUID();
+      const scenario = {
+        terminal: { runId, status: 'ok', yielded: true,
+          terminalReply: { disposition: 'empty' } },
+        afterMessages: [{ role: 'assistant', content: 'Unrelated late answer', __openclaw: { seq: 5 } }],
+      };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, { reservedRunId: runId }));
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'native_continuation_unavailable');
+      assert.equal(result.nativeSubmission.state, 'yielded');
+      assert.equal(scenario.clients[0].calls.filter(x => x.method === 'chat.history').length, 1);
+      assert.equal(scenario.sessionAbortParams, undefined);
+    });
+
+    await check('multiwave continuations require every selected child edge and retain later-wave failure', () => {
+      const { nativeTurnState } = require('../lib/nativeAgentProjection');
+      const graph = { status: 'available', complete: true, nodes: [
+        { key: 'root' },
+        { key: 'first', parentSessionKey: 'root', spawnParentRunId: 'original',
+          subagentRunId: 'child-one', subagentExecutionStatus: 'terminal',
+          subagentRunOutcome: { status: 'ok', reason: 'subagent-complete' } },
+        { key: 'second', parentSessionKey: 'root', spawnParentRunId: 'continuation-one',
+          subagentRunId: 'child-two', subagentExecutionStatus: 'terminal',
+          subagentRunOutcome: { status: 'error', reason: 'subagent-error' } },
+      ] };
+      const continuation = { status: 'visible', lineage: [
+        { originalRunId: 'original', continuationRunId: 'continuation-one',
+          batch: { runIds: ['child-one'] } },
+        { originalRunId: 'continuation-one', continuationRunId: 'continuation-two',
+          batch: { runIds: ['child-two'] } },
+      ] };
+      assert.equal(nativeTurnState(graph, 'original', continuation).status, 'failed');
+      const missing = structuredClone(graph);
+      missing.nodes.pop();
+      assert.equal(nativeTurnState(missing, 'original', continuation).status, 'unavailable');
+      const wrongParent = structuredClone(graph);
+      wrongParent.nodes[2].spawnParentRunId = 'foreign-parent-run';
+      assert.equal(nativeTurnState(wrongParent, 'original', continuation).status, 'unavailable');
+      const active = structuredClone(graph);
+      active.nodes[2].subagentExecutionStatus = 'running';
+      assert.equal(nativeTurnState(active, 'original', continuation).status, 'active');
+      const settled = structuredClone(graph);
+      settled.nodes[2].subagentRunOutcome = { status: 'ok', reason: 'subagent-complete' };
+      assert.equal(nativeTurnState(settled, 'original', continuation).status, 'settled');
+    });
+
+    await check('yielded roots complete only from a current incarnation-bound native continuation', async () => {
+      for (const invalid of [false, true, 'expired-cache']) {
+        const runId = crypto.randomUUID();
+        const sessionKey = sessionKeyFor('continuation-fixture', 'grid');
+        const scenario = {
+          hello: {
+            type: 'hello-ok',
+            features: { capabilities: ['agents.durable_continuation.v1'] },
+          },
+          describeReceipt: { session: { key: sessionKey, sessionId: 'physical-requester',
+            lifecycleRevision: 'birth-revision' } },
+          terminal: { runId, status: invalid === 'expired-cache' ? 'timeout' : 'ok',
+            ...(invalid === 'expired-cache' ? {} : { yielded: true }), continuation: {
+            version: 1, status: 'visible', originalRunId: runId,
+            requester: { sessionKey, sessionId: invalid === true ? 'foreign-requester' : 'physical-requester',
+              sessionLifecycleRevision: 'birth-revision' },
+            batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 1 },
+            continuationRunId: 'admitted-successor',
+            lineage: [{ originalRunId: runId, continuationRunId: 'admitted-successor',
+              batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 1 } }],
+            terminalReceipt: { runId: 'admitted-successor', sessionId: 'physical-requester',
+              terminalDisposition: 'visible' },
+            terminalReply: { disposition: 'visible', text: 'Exactly bound continuation' },
+          } },
+        };
+        const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+          reservedRunId: runId, sessionId: 'continuation-fixture',
+        }));
+        assert.equal(result.ok, invalid !== true);
+        assert.equal(result.nativeSubmission.state, invalid === true ? 'yielded' : 'terminal');
+        if (invalid !== true) assert.equal(result.text, 'Exactly bound continuation');
+        assert.equal(scenario.agentCalls.length, 1);
+        assert.equal(scenario.clients[0].calls.filter(x => x.method === 'chat.history').length, 1);
+      }
+    });
+
+    await check('expired original cache with unavailable continuation preserves unknown outcome without replay or abort', async () => {
+      const runId = crypto.randomUUID();
+      const sessionId = 'expired-continuation-unavailable';
+      const sessionKey = sessionKeyFor(sessionId, 'grid');
+      const scenario = {
+        hello: { type: 'hello-ok', features: { capabilities: ['agents.durable_continuation.v1'] } },
+        describeReceipt: { session: { key: sessionKey, sessionId: 'physical-root',
+          lifecycleRevision: 'birth-revision' } },
+        terminal: { runId, status: 'timeout', continuation: {
+          version: 1, status: 'unavailable', originalRunId: runId, reason: 'not_retained',
+        } },
+      };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, { reservedRunId: runId, sessionId }));
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'native_continuation_unavailable');
+      assert.equal(result.continuationReason, 'root_and_continuation_not_retained');
+      assert.equal(result.nativeSubmission.state, 'submission_unknown');
+      assert.equal(scenario.agentCalls.length, 1);
+      assert.equal(scenario.clients[0].calls.filter(call => call.method === 'agent.wait').length, 1);
+      assert.equal(scenario.clients[0].calls.filter(call => call.method === 'chat.history').length, 1);
+      assert.equal(scenario.sessionAbortParams, undefined);
+    });
+
+    await check('continuation polling is bounded and never dispatches or guesses a successor', async () => {
+      for (const outcome of ['visible', 'failure', 'cancelled', 'unavailable', 'pending', 'rotated']) {
+        const runId = crypto.randomUUID();
+        const sessionId = `poll-${outcome}`;
+        const sessionKey = sessionKeyFor(sessionId, 'grid');
+        const receipt = status => ({ runId, status: 'ok', yielded: true, continuation: {
+          version: 1, status, originalRunId: runId,
+          requester: { sessionKey, sessionId: 'physical-root', sessionLifecycleRevision: 'birth-revision' },
+          batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: status === 'pending' ? 0 : 1 },
+          continuationRunId: 'admitted-successor',
+          lineage: [{ originalRunId: runId, continuationRunId: 'admitted-successor',
+            batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 1 } }],
+          terminalReceipt: { runId: 'admitted-successor', sessionId: 'physical-root',
+            terminalDisposition: 'visible' },
+          terminalReply: { disposition: 'visible', text: 'Bound completed answer' },
+          ...(status === 'cancelled' ? { cancellation: { requestedAt: 100, status: 'terminal',
+            runId: 'admitted-successor', terminalOutcome: 'aborted', terminalAt: 101 } } : {}),
+        } });
+        const scenario = {
+          clock: 0,
+          hello: { type: 'hello-ok', features: { capabilities: ['agents.durable_continuation.v1'] } },
+          waitResults: [receipt('pending'), receipt(outcome === 'rotated' ? 'visible' : outcome)],
+          describeReceipt: (_params, calls) => ({ session: { key: sessionKey,
+            sessionId: outcome === 'rotated'
+              && calls.filter(call => call.method === 'sessions.describe').length > 2
+              ? 'rotated-root' : 'physical-root', lifecycleRevision: 'birth-revision' } }),
+        };
+        const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+          reservedRunId: runId, sessionId, timeoutMs: 500, now: () => scenario.clock,
+          schedule(callback, delay) {
+            if (delay === 250) queueMicrotask(() => { scenario.clock += delay; callback(); });
+            return 1;
+          },
+          cancelSchedule() {},
+        }));
+        assert.equal(result.ok, outcome === 'visible', outcome);
+        assert.equal(result.nativeSubmission.state,
+          ['visible', 'failure'].includes(outcome) ? 'terminal' : 'yielded', outcome);
+        assert.equal(scenario.agentCalls.length, 1);
+        assert.equal(scenario.clients[0].calls.filter(call => call.method === 'agent.wait').length, 2);
+        assert.equal(scenario.clients[0].calls.filter(call => call.method === 'chat.history').length, 1);
+        assert.equal(scenario.sessionAbortParams, undefined);
+      }
+    });
+
+    await check('cancellation during continuation wait never accepts a late visible answer', async () => {
+      const controller = new AbortController();
+      const runId = crypto.randomUUID();
+      const sessionId = 'cancel-during-continuation';
+      const sessionKey = sessionKeyFor(sessionId, 'grid');
+      const scenario = {
+        hello: { type: 'hello-ok', features: { capabilities: ['agents.durable_continuation.v1'] } },
+        describeReceipt: { session: { key: sessionKey, sessionId: 'physical-root',
+          lifecycleRevision: 'birth-revision' } },
+        waitResults: [
+          { runId, status: 'ok', yielded: true, continuation: {
+            version: 1, status: 'pending', originalRunId: runId,
+            requester: { sessionKey, sessionId: 'physical-root', sessionLifecycleRevision: 'birth-revision' },
+            batch: { runIds: ['child-run'], yieldGeneration: 1, attempt: 0 },
+          } },
+          { runId, status: 'ok', yielded: true },
+        ],
+      };
+      const result = await runOpenclawAgentTurn(optionsFor(scenario, {
+        reservedRunId: runId, sessionId, signal: controller.signal,
+        schedule(callback, delay) {
+          if (delay === 250) queueMicrotask(() => controller.abort());
+          return 1;
+        },
+        cancelSchedule() {},
+      }));
+      assert.equal(result.ok, false);
+      assert.equal(result.cancellationState, 'unconfirmed',
+        'an acknowledged original abort plus cached yield is not continuation terminal evidence');
+      assert.equal(result.nativeSubmission.state, 'yielded');
+      assert.equal(scenario.sessionAbortParams.runId, runId);
+      assert.equal(scenario.agentCalls.length, 1);
+      assert.equal(scenario.clients[0].calls.filter(x => x.method === 'chat.history').length, 1);
     });
 
     await check('a visible terminal receipt is used when history has not persisted the reply', async () => {

@@ -99,6 +99,18 @@ function memoryRepository() {
       runs.set(run.id, run);
       return run;
     },
+    async settleNativeContinuation(taskId, runId, status, answer, _continuation, cancellationRequested = false) {
+      const task = tasks.get(taskId);
+      if (task.status !== (cancellationRequested ? 'cancellation_requested' : 'running')
+          || task.error_code !== 'native_continuation_unavailable'
+          || task.repository_context.nativeAgent.runId !== runId) return null;
+      const run = [...runs.values()].find(row => row.task_id === taskId);
+      if (!run || run.status !== 'running') return null;
+      await this.finishRun(run.id, status, answer, null);
+      return this.updateTask(taskId, { status, errorCode: null, resultSummary: answer,
+        ...(status === 'cancelled' ? { cancellationState: 'lifecycle_confirmed' } : {}),
+        currentActivity: 'Native continuation settled' });
+    },
     async settleNativeTask(taskId, runId, failed) {
       const task = tasks.get(taskId);
       if (task.status !== 'running' || !['native_delegation_unreconciled', 'native_root_failed_unreconciled'].includes(task.error_code)
@@ -423,6 +435,100 @@ function memoryRepository() {
       assert.equal(calls, 1, 'a claimed native turn cannot be submitted twice, even after a status-only reset');
       assert.ok(repository.events.some(event => event.event_type === 'task.reconciliation_required'));
       assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
+    }
+  });
+
+  await check('yielded roots retain reservations until a bound continuation and complete settled graph arrive', async () => {
+    const crypto = require('crypto');
+    for (const mutation of ['none', 'pending', 'unavailable', 'active', 'unknown', 'incomplete',
+      'approval', 'incomplete-approvals', 'acknowledgement', 'failure', 'cancelled', 'child-failed']) {
+      const repository = memoryRepository();
+      let projection;
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        readConversation: async () => ({ mode: 'agent' }),
+        adapters: new Map([['openclaw', {
+          capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+          startNativeTurn: async task => ({ ok: false, code: 'native_continuation_unavailable',
+            nativeSubmission: { state: 'yielded', runId: task.repository_context.nativeAgent.runId } }),
+          reconcileNativeTurn: async () => ({ ok: true, nativeProjection: projection }),
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const task = (await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        objective: 'Delegate a bounded plan', conversationId: crypto.randomUUID(),
+        turnId: crypto.randomUUID() }, 'alice')).task;
+      await service.executeTask(task.id);
+      assert.equal(repository.tasks.get(task.id).status, 'running');
+      assert.equal(repository.tasks.get(task.id).error_code, 'native_continuation_unavailable');
+      assert.equal([...repository.runs.values()][0].status, 'running');
+      assert.equal(repository.events.some(event => event.event_type === 'task.failed'), false);
+      projection = {
+        graph: { status: 'available', complete: mutation !== 'incomplete',
+          activeCount: mutation === 'active' ? 1 : 0, unknownCount: mutation === 'unknown' ? 1 : 0 },
+        turn: { status: mutation === 'child-failed' ? 'failed' : 'settled' },
+        approvals: { status: 'available', complete: mutation !== 'incomplete-approvals',
+          items: mutation === 'approval' ? [{ id: 'approval', expiresAtMs: 0 }] : [] },
+        continuation: { status: ['pending', 'unavailable', 'failure', 'cancelled'].includes(mutation)
+          ? mutation : 'visible', continuationRunId: 'exact-admitted-run',
+        terminalReply: { disposition: 'visible', text: mutation === 'acknowledgement'
+          ? 'I will delegate this task.' : 'Three completed planning steps.' } },
+      };
+      await service.readTask(task.id, 'alice');
+      const expected = ['none', 'failure', 'cancelled', 'child-failed'].includes(mutation)
+        ? mutation === 'none' ? 'completed' : mutation === 'cancelled' ? 'cancelled' : 'failed' : 'running';
+      assert.equal(repository.tasks.get(task.id).status, expected, mutation);
+      if (expected === 'completed') {
+        assert.equal(repository.tasks.get(task.id).result_summary, 'Three completed planning steps.');
+        await service.readTask(task.id, 'alice');
+        assert.equal(repository.events.filter(event => event.event_type === 'task.completed').length, 1);
+      }
+    }
+  });
+
+  await check('requested continuation cancellation settles only from bound terminal proof and complete idle projections', async () => {
+    const crypto = require('crypto');
+    for (const mutation of ['none', 'pending-proof', 'wrong-run', 'wrong-physical', 'active-child',
+      'unknown-child', 'incomplete-graph', 'incomplete-approvals', 'pending-approval']) {
+      const repository = memoryRepository();
+      let projection;
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        readConversation: async () => ({ mode: 'agent' }),
+        adapters: new Map([['openclaw', {
+          capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+          startNativeTurn: async task => ({ ok: false, code: 'native_continuation_unavailable',
+            nativeSubmission: { state: 'yielded', runId: task.repository_context.nativeAgent.runId } }),
+          reconcileNativeTurn: async () => ({ ok: true, nativeProjection: projection }),
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const task = (await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        objective: 'Delegate a plan', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice')).task;
+      await service.executeTask(task.id);
+      await repository.updateTask(task.id, { status: 'cancellation_requested', cancellationState: 'unconfirmed' });
+      projection = {
+        cancellation: { status: 'terminal', evidenceSource: 'durable-native-continuation',
+          runId: mutation === 'wrong-run' ? 'foreign-original' : task.repository_context.nativeAgent.runId,
+          sessionKey: task.repository_context.nativeAgent.sessionKey,
+          sessionId: mutation === 'wrong-physical' ? 'foreign-root' : 'physical-root', lifecycleRevision: 'revision',
+          continuation: { status: mutation === 'pending-proof' ? 'pending' : 'cancelled',
+            originalRunId: task.repository_context.nativeAgent.runId } },
+        graph: { status: 'available', complete: mutation !== 'incomplete-graph',
+          nodes: [{ sessionId: 'physical-root', lifecycleRevision: 'revision' }],
+          activeCount: mutation === 'active-child' ? 1 : 0,
+          unknownCount: mutation === 'unknown-child' ? 1 : 0 },
+        turn: { status: 'settled' },
+        approvals: { status: 'available', complete: mutation !== 'incomplete-approvals',
+          items: mutation === 'pending-approval' ? [{ id: 'approval', expiresAtMs: 0 }] : [] },
+      };
+      const result = await service.readTask(task.id, 'alice');
+      assert.equal(result.status, mutation === 'none' ? 'cancelled' : 'cancellation_requested', mutation);
+      if (mutation === 'none') {
+        assert.equal(result.cancellation_state, 'lifecycle_confirmed');
+        assert.equal(repository.events.filter(event => event.event_type === 'task.cancelled').length, 1);
+        assert.equal(repository.events.at(-1).metadata.physicalQuiescence, false);
+      }
     }
   });
 
@@ -2521,6 +2627,61 @@ function memoryRepository() {
         nativeInput.repositoryContext.nativeAgent.runId, false);
       assert.equal(failedSettled.status, 'failed', 'persisted failed root cannot become success even with a settled empty child graph');
       assert.equal(failedSettled.error_code, 'native_root_failed');
+      for (const mutation of ['none', 'wrong-run', 'unknown-root', 'cancel-requested', 'finished-run', 'duplicate-run']) {
+        const reservedRun = crypto.randomUUID();
+        const root = await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID(),
+          repositoryContext: { nativeAgent: { ...nativeInput.repositoryContext.nativeAgent,
+            conversationId: crypto.randomUUID(), runId: reservedRun } } });
+        const run = await repository.claimRun(root.id, 'openclaw');
+        await repository.updateTask(root.id, {
+          status: mutation === 'cancel-requested' ? 'cancellation_requested' : 'running',
+          errorCode: mutation === 'unknown-root' ? 'native_submission_unknown' : 'native_continuation_unavailable',
+        });
+        if (mutation === 'finished-run') await repository.finishRun(run.id, 'failed', 'Earlier failure', 'failed');
+        if (mutation === 'duplicate-run') await repository.createRun(root.id, 'openclaw');
+        const continuation = { status: 'visible', continuationRunId: 'admitted-successor',
+          terminalReceipt: { runId: 'admitted-successor' },
+          terminalReply: { text: 'Exact retained final answer' } };
+        const results = await Promise.all([1, 2].map(() => repository.settleNativeContinuation(root.id,
+          mutation === 'wrong-run' ? crypto.randomUUID() : reservedRun,
+          'completed', 'Exact retained final answer', continuation)));
+        assert.equal(results.filter(Boolean).length, mutation === 'none' ? 1 : 0, mutation);
+        if (mutation === 'none') {
+          assert.equal(results.find(Boolean).result_summary, 'Exact retained final answer');
+          const storedRun = (await db.query('SELECT * FROM frost_agent_runs WHERE id=$1', [run.id])).rows[0];
+          assert.equal(storedRun.status, 'completed');
+          assert.equal(storedRun.result_summary, 'Exact retained final answer');
+          assert.ok(storedRun.completed_at);
+          const events = (await db.query('SELECT * FROM frost_agent_events WHERE task_id=$1', [root.id])).rows;
+          assert.equal(events.length, 1, 'the settlement winner atomically retains answer authority for history');
+          assert.equal(events[0].metadata.nativeSubmission.state, 'terminal');
+          assert.equal(events[0].metadata.nativeSubmission.runId, reservedRun);
+          assert.equal(events[0].metadata.continuation.continuationRunId, 'admitted-successor');
+        }
+      }
+      for (const runStatus of ['running', 'failed']) {
+        const reservedRun = crypto.randomUUID();
+        const root = await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID(),
+          repositoryContext: { nativeAgent: { ...nativeInput.repositoryContext.nativeAgent,
+            conversationId: crypto.randomUUID(), runId: reservedRun } } });
+        const run = await repository.claimRun(root.id, 'openclaw');
+        if (runStatus === 'failed') await repository.finishRun(run.id, 'failed', 'Stop unconfirmed', 'cancellation_unconfirmed');
+        await repository.updateTask(root.id, { status: 'cancellation_requested',
+          errorCode: runStatus === 'failed' ? 'cancellation_unconfirmed' : 'native_continuation_unavailable',
+          cancellationState: 'unconfirmed' });
+        const proof = { status: 'cancelled', originalRunId: reservedRun,
+          continuationRunId: 'admitted-owner', cancellation: { status: 'terminal', requestedAt: 100,
+            runId: 'admitted-owner', terminalOutcome: 'completed', terminalAt: 101 } };
+        const rows = await Promise.all([1, 2].map(() => repository.settleNativeContinuation(root.id,
+          reservedRun, 'cancelled', null, proof, true)));
+        assert.equal(rows.filter(Boolean).length, 1, runStatus);
+        assert.equal(rows.find(Boolean).cancellation_state, 'lifecycle_confirmed');
+        const stored = (await db.query('SELECT * FROM frost_agent_runs WHERE id=$1', [run.id])).rows[0];
+        assert.equal(stored.status, 'cancelled');
+        const events = (await db.query('SELECT metadata FROM frost_agent_events WHERE task_id=$1', [root.id])).rows;
+        assert.equal(events.length, 1);
+        assert.equal(events[0].metadata.continuation.cancellation.terminalOutcome, 'completed');
+      }
       for (const mutation of ['none', 'failed-child', 'active-child', 'unknown-child', 'pending-approval',
         'incomplete-approvals', 'incomplete-graph', 'wrong-run', 'wrong-session', 'ack-only', 'duplicate-run',
         'unknown-root', 'unfinished-run']) {

@@ -54,6 +54,45 @@ Recovered answers retain the root completion timestamp for history ordering
 and are labelled as root responses, not proof of child/task settlement.
 Failed or ambiguous roots cannot supply an answer through this path.
 
+### Yielded roots and durable continuations
+
+The additive native capability `agents.durable_continuation.v1` supplies
+`agent.wait(originalRunId).continuation`; it does not change the original
+run's cached yield into a different run's terminal outcome. SNFX pins the
+requester's physical session UUID and lifecycle revision after acceptance.
+Only a version-1 receipt bound to that original run, session key, physical UUID
+and revision can supply a continuation outcome. A visible answer additionally
+requires a nonempty unique child batch, valid yield generation/attempt,
+distinct admitted continuation run, and its matching visible terminal receipt
+and reply. SNFX rechecks the current requester incarnation before consuming it.
+The receipt's bounded, contiguous lineage binds every yielded batch to its
+admitted successor; graph reconciliation matches those exact requester/child
+run edges, including later delegation waves and their failures. Missing batch
+members, cycles and conflicting edges remain unavailable.
+History, a run-name prefix, child delivery and the latest assistant message
+are never continuation evidence.
+
+Pending receipts are polled with backoff inside the existing turn budget,
+without another dispatch. Missing, expired, invalid or rotated bindings leave
+the task and its single run unresolved and retain the conversation reservation;
+they do not become `empty_response`, success or a replay. Metadata-only recovery
+uses the same bound receipt and requires a complete graph, no active/unknown
+descendants, settled current-turn children and authoritative empty approvals.
+Existing response constraints still apply. The atomic settlement winner updates
+the original Fabric task/run and stores the continuation evidence for normal
+server-owned conversation recovery. Cancellation requested locally cannot be
+overwritten by a late success. None of these outcomes certifies physical
+quiescence or proves that delegated instructions were obeyed.
+Cancellation acknowledgement or revocation alone does not prove an admitted
+continuation stopped. A cancelled receipt must either prove revocation before
+admission, or retain the exact admitted owner's terminal outcome and timestamp
+after the cancellation request. An owner that completed before stopping is
+reported as completed-before-stop evidence, never relabelled as aborted.
+
+This consumer contract requires coordinated native producer qualification;
+its presence in this repository is not a claim of production deployment or
+successful live acceptance.
+
 Already claimed, disconnected or archived native runs are never automatically
 resubmitted or rotated to a replacement session. Stale native tasks remain
 nonterminal with an explicit reconciliation-required activity, separate from

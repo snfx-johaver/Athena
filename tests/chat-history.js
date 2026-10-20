@@ -758,6 +758,30 @@ async function testNativeRootRecovery() {
     await assert.rejects(repository.append('alice', other.id, { role: 'assistant', content: 'Forged',
       metadata: { taskId: original.id } }), /owner or conversation mismatch/);
 
+    const continuationTask = await fixture({ missingEvent: true });
+    await db.query("UPDATE frost_agent_tasks SET status='running', error_code='native_continuation_unavailable' WHERE id=$1",
+      [continuationTask.id]);
+    await db.query("UPDATE frost_agent_runs SET status='running', completed_at=NULL WHERE task_id=$1",
+      [continuationTask.id]);
+    assert.equal((await repository.get('alice', continuationTask.conversation.id)).messages.length, 0);
+    const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+    const fabricRepository = createAgentFabricRepository(pool);
+    await fabricRepository.settleNativeContinuation(continuationTask.id, continuationTask.runId,
+      'completed', answer, { status: 'visible', continuationRunId: 'exact-admitted-successor',
+        terminalReceipt: { runId: 'exact-admitted-successor' },
+        terminalReply: { disposition: 'visible', text: answer } });
+    // A fresh reader recovers even if the process stopped before the history callback.
+    const recoveredContinuation = await createChatHistoryRepository(pool).get('alice', continuationTask.conversation.id);
+    assert.equal(recoveredContinuation.messages.length, 1);
+    assert.equal(recoveredContinuation.messages[0].id, continuationTask.id);
+    assert.equal(recoveredContinuation.messages[0].content, answer);
+    assert.equal(recoveredContinuation.messages[0].metadata.nativeRunId, continuationTask.runId);
+    assert.equal(await fabricRepository.settleNativeContinuation(continuationTask.id, continuationTask.runId,
+      'completed', answer, { status: 'visible', continuationRunId: 'exact-admitted-successor',
+        terminalReceipt: { runId: 'exact-admitted-successor' },
+        terminalReply: { disposition: 'visible', text: answer } }), null);
+    assert.equal((await repository.get('alice', continuationTask.conversation.id)).messages.length, 1);
+
     for (const changes of [
       { status: 'failed' }, { answer: '' }, { eventRunId: crypto.randomUUID() }, { submission: 'submission_unknown' },
       { duplicateRun: true }, { summaryMismatch: true },
