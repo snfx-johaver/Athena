@@ -20,6 +20,7 @@ const {
   dispatchMessage,
   normalizeOpenclawApprovalEvent,
   normalizeOpenclawToolAudit,
+  normalizeOpenclawToolAuditResult,
   readAgentConfig,
   runOpenclawAgentTurn,
   runOpenclawTalkTurn,
@@ -209,10 +210,25 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'audit.list') {
         scenario.auditParams = params;
-        return {
-          events: (scenario.auditEvents || []).map((event) => ({
+        if (scenario.auditError) throw scenario.auditError;
+        const response = Object.hasOwn(scenario, 'auditResponse') ? scenario.auditResponse : {
+          events: (scenario.auditEvents || []).map((event, index) => ({
             ...event,
+            eventId: event.eventId || `event-${index + 1}`,
+            sequence: event.sequence || index + 1,
+            sourceSequence: event.sourceSequence || index + 1,
+            redaction: event.redaction || 'metadata_only',
             runId: event.runId === 'active' ? params.runId : event.runId,
+            sessionKey: event.sessionKey || scenario.agentParams.sessionKey,
+            agentId: event.agentId || scenario.agentParams.agentId,
+          })),
+        };
+        if (!response || !Array.isArray(response.events)) return response;
+        return {
+          ...response,
+          events: response.events.map(event => ({
+            ...event,
+            ...(event.runId === 'active' ? { runId: params.runId } : {}),
           })),
         };
       }
@@ -1761,6 +1777,40 @@ async function httpTurnFixture(options = {}) {
     }]);
   });
 
+  await check('tool audit distinguishes empty, invalid identity and cursor pages without claiming coverage', () => {
+    const identity = { runId: '123e4567-e89b-42d3-a456-426614174000', sessionKey: 'agent:main:test', agentId: 'main' };
+    const empty = normalizeOpenclawToolAuditResult({ events: [] }, identity);
+    assert.deepStrictEqual(empty, {
+      status: 'available-empty', reason: null,
+      nativeIds: { ...identity, eventIds: [] }, eventCount: 0, toolEvents: [],
+      pageExhausted: true, coverageProven: false,
+    });
+    for (const value of [null, {},
+      { runId: 'bad', events: [] },
+      { sessionKey: 'agent:other:test', events: [] },
+      { agentId: 'other', events: [] },
+      { events: [{ eventId: 'bad id', sequence: 1, sourceSequence: 1, redaction: 'metadata_only' }] },
+      { events: [{ eventId: 'event-1', sequence: 1, sourceSequence: 0, redaction: 'metadata_only' }] },
+      { events: [{ eventId: 'event-1', sequence: 1, sourceSequence: 1, redaction: 'full' }] }]) {
+      assert.strictEqual(normalizeOpenclawToolAuditResult(value, identity).status, 'invalid');
+    }
+    const page = normalizeOpenclawToolAuditResult({ events: [], nextCursor: 'private-cursor' }, identity);
+    assert.strictEqual(page.status, 'pagination-incomplete');
+    assert.strictEqual(page.reason, 'continuation_available');
+    assert.strictEqual(JSON.stringify(page).includes('private-cursor'), false);
+    assert.strictEqual(normalizeOpenclawToolAuditResult({ events: [] }, identity).coverageProven, false,
+      'absence of nextCursor is not proof all tool activity was audited');
+    const event = { kind: 'tool_action', runId: identity.runId, sessionKey: identity.sessionKey,
+      agentId: identity.agentId, eventId: 'event-1', sequence: 1, sourceSequence: 1,
+      redaction: 'metadata_only', toolName: 'read', toolCallId: 'call-1',
+      action: 'tool.action.finished', status: 'succeeded' };
+    const result = normalizeOpenclawToolAuditResult({ events: [event] }, identity);
+    assert.strictEqual(result.status, 'available');
+    assert.deepStrictEqual(result.toolEvents, [{ toolName: 'read', toolCallId: 'call-1',
+      action: 'tool.action.finished', status: 'succeeded' }]);
+    assert.deepStrictEqual(result.nativeIds.eventIds, ['event-1']);
+  });
+
   await check('device identity is persisted and private token state round-trips', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-device-'));
     try {
@@ -2027,7 +2077,59 @@ async function httpTurnFixture(options = {}) {
       toolCallId: 'call-network-1',
       action: 'tool.action.finished',
       status: 'succeeded',
-    }]);
+    }], 'legacy toolEvents shape remains unchanged');
+    assert.strictEqual(result.toolAudit.status, 'available');
+    assert.strictEqual(result.toolAudit.reason, null);
+    assert.strictEqual(result.toolAudit.pageExhausted, true);
+    assert.strictEqual(result.toolAudit.coverageProven, false);
+    assert.strictEqual(result.toolAudit.eventCount, 1);
+    assert.strictEqual(result.toolAudit.nativeIds.runId, scenario.auditParams.runId);
+    assert.strictEqual(result.toolAudit.nativeIds.sessionKey, scenario.agentParams.sessionKey);
+    assert.strictEqual(result.toolAudit.nativeIds.agentId, scenario.agentParams.agentId);
+  });
+
+  await check('audit transport errors are unavailable with sanitized reason and no cursor leakage', async () => {
+    const scenario = { auditError: new Error('Bearer private-token') };
+    const result = await runOpenclawAgentTurn({
+      env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+      messages: [{ role: 'user', content: 'Check Network readiness.' }], sessionId: 'audit-identity-status',
+      collectToolAudit: true, clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-audit-identity-'))),
+    });
+    assert.strictEqual(result.ok, true, 'audit failure does not rewrite primary run outcome');
+    assert.strictEqual(result.toolAudit.status, 'unavailable');
+    assert.strictEqual(result.toolAudit.reason, 'request_failed');
+    assert.deepStrictEqual(result.toolEvents, []);
+    assert.strictEqual(JSON.stringify(result.toolAudit).includes('private-token'), false);
+    assert.match(result.toolAudit.nativeIds.runId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  await check('invalid audit response stays distinct from available-empty', async () => {
+    const scenario = { auditResponse: { events: null } };
+    const result = await runOpenclawAgentTurn({
+      env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+      messages: [{ role: 'user', content: 'Check Network readiness.' }], sessionId: 'audit-invalid-status',
+      collectToolAudit: true, clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-audit-invalid-'))),
+    });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.toolAudit.status, 'invalid');
+    assert.strictEqual(result.toolAudit.reason, 'invalid_response_shape');
+    assert.deepStrictEqual(result.toolEvents, []);
+  });
+
+  await check('audit cursor is reported incomplete without exposing its value', async () => {
+    const scenario = { auditResponse: { events: [], nextCursor: 'private-cursor' } };
+    const result = await runOpenclawAgentTurn({
+      env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+      messages: [{ role: 'user', content: 'Check Network readiness.' }], sessionId: 'audit-page-status',
+      collectToolAudit: true, clientPackages: fakePackages(scenario),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-audit-page-'))),
+    });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.toolAudit.status, 'pagination-incomplete');
+    assert.strictEqual(result.toolAudit.reason, 'continuation_available');
+    assert.strictEqual(JSON.stringify(result.toolAudit).includes('private-cursor'), false);
   });
 
   await check('pairing-required connect errors stay explicit and expose only the request id', async () => {
