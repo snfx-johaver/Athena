@@ -1,5 +1,6 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createUnifiClient, loadCredentials, OPERATIONS } from './client.mjs';
+import { approvalForChange, createControlTool } from './controls.mjs';
 
 export default definePluginEntry({
   id: 'snfx-unifi',
@@ -8,6 +9,16 @@ export default definePluginEntry({
   register(api) {
     const config = api.pluginConfig || {};
     const clients = new Map();
+    const client = domain => {
+      if (!clients.has(domain)) clients.set(domain, createUnifiClient({
+        domain, origin: config.origin, fingerprint: config.certificateSha256,
+        ...loadCredentials(domain, config.credentialFiles?.[domain]),
+        site: config.site || 'default',
+      }));
+      return clients.get(domain);
+    };
+    api.on('before_tool_call', (event, context) =>
+      approvalForChange(event, context, config.enableWrites === true, config));
     for (const domain of Object.keys(OPERATIONS)) {
       api.registerTool({
         name: `unifi_${domain}__read`,
@@ -17,20 +28,18 @@ export default definePluginEntry({
           properties: { operation: { type: 'string', enum: OPERATIONS[domain] } },
           required: ['operation'],
         },
-        async execute(_id, params) {
+        async execute(_id, params, signal) {
           if (!params || Object.keys(params).some(key => key !== 'operation')
               || !OPERATIONS[domain].includes(params.operation)) throw new Error('Invalid UniFi read operation');
-          if (!clients.has(domain)) {
-            clients.set(domain, createUnifiClient({
-              domain, origin: config.origin, fingerprint: config.certificateSha256,
-              ...loadCredentials(domain, config.credentialFiles?.[domain]),
-              site: config.site || 'default',
-            }));
-          }
-          const result = await clients.get(domain).read(params.operation);
+          const result = await client(domain).read(params.operation, { signal });
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
         },
       }, { optional: true });
+      api.registerTool({
+        contextVersion: 2,
+        create: context => createControlTool({ domain, context, client: () => client(domain),
+          enabled: config.enableWrites === true, configuration: config }),
+      }, { optional: true, names: [domain === 'network' ? 'unifi_network__manage' : 'unifi_protect__configure'] });
     }
   },
 });

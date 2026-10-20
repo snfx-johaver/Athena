@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createUnifiClient, loadCredentials, TOOLS } from './snfx-unifi/client.mjs';
+import { createUnifiClient, loadCredentials, TOOLS, READ_TOOLS, WRITE_TOOLS } from './snfx-unifi/client.mjs';
 
 const LEGACY = /^(?:network|protect|network_read|protect_read)__/;
 const DIRECT = /^unifi_(?:network|protect)__/;
@@ -22,7 +22,10 @@ function withoutUnifi(names) {
   return names.filter(name => !LEGACY.test(name) && !DIRECT.test(name));
 }
 
-export function patchConfig(config, { pluginPath, origin, certificateSha256, site = 'default', credentialFiles }) {
+export function patchConfig(config, { pluginPath, origin, certificateSha256, site = 'default', credentialFiles,
+  enableWrites = config.plugins?.entries?.['snfx-unifi']?.config?.enableWrites === true }) {
+  if (typeof enableWrites !== 'boolean') throw new Error('enableWrites must be boolean');
+  const granted = enableWrites ? TOOLS : READ_TOOLS;
   if (!path.isAbsolute(pluginPath) && !path.posix.isAbsolute(pluginPath)) {
     throw new Error('An absolute installed plugin path is required');
   }
@@ -46,17 +49,28 @@ export function patchConfig(config, { pluginPath, origin, certificateSha256, sit
   }
   for (const [id, agent] of agents) {
     const grid = String(id).toLowerCase() === 'grid';
+    const main = String(id).toLowerCase() === 'main';
+    const inherited = main ? [...(agent.tools?.allow || []), ...(agent.tools?.alsoAllow || [])]
+      .filter(name => READ_TOOLS.includes(name)) : [];
     if (grid && !Array.isArray(agent.tools?.allow)) {
       throw new Error('GRID requires an explicit tool allowlist');
     }
     if (agent.tools?.allow) {
       agent.tools.allow = withoutUnifi(agent.tools.allow);
-      if (grid) agent.tools.allow.push(...TOOLS);
+      if (grid) agent.tools.allow.push(...granted);
     }
     if (agent.tools?.alsoAllow) agent.tools.alsoAllow = withoutUnifi(agent.tools.alsoAllow);
+    // MAIN may carry transport visibility for GRID children, never execution ownership.
+    if (main && inherited.length) agent.tools.alsoAllow = [...new Set([
+      ...(agent.tools.alsoAllow || []), ...inherited, ...(enableWrites ? WRITE_TOOLS : []),
+    ])];
     agent.tools ||= {};
     if (grid) {
-      if (agent.tools.deny) agent.tools.deny = agent.tools.deny.filter(name => !TOOLS.includes(name));
+      if (agent.tools.deny) agent.tools.deny = agent.tools.deny.filter(name => !granted.includes(name));
+      if (!enableWrites) agent.tools.deny = [...new Set([...(agent.tools.deny || []), ...WRITE_TOOLS])];
+    } else if (main) {
+      // Preserve explicit existing denials and frozen task/session restrictions.
+      if (!inherited.length) agent.tools.deny = [...new Set([...(agent.tools.deny || []), ...TOOLS])];
     } else {
       agent.tools.deny = [...new Set([...(agent.tools.deny || []), ...TOOLS])];
     }
@@ -65,9 +79,10 @@ export function patchConfig(config, { pluginPath, origin, certificateSha256, sit
     if (result.mcp?.servers) delete result.mcp.servers[key];
   }
   result.tools ||= {};
-  if (result.tools.allow) result.tools.allow = [...withoutUnifi(result.tools.allow), ...TOOLS];
+  if (result.tools.allow) result.tools.allow = [...withoutUnifi(result.tools.allow), ...granted];
   if (result.tools.alsoAllow) result.tools.alsoAllow = withoutUnifi(result.tools.alsoAllow);
-  result.tools.deny = [...new Set([...(result.tools.deny || []).filter(name => !TOOLS.includes(name)), ...RETIRED_TOOLS])];
+  result.tools.deny = [...new Set([...(result.tools.deny || []).filter(name => !granted.includes(name)),
+    ...RETIRED_TOOLS, ...(!enableWrites ? WRITE_TOOLS : [])])];
   if (result.plugins?.$include !== undefined) {
     throw new Error('plugins is supplied by $include; its allowlist must be extended in the included file');
   }
@@ -80,7 +95,7 @@ export function patchConfig(config, { pluginPath, origin, certificateSha256, sit
   result.plugins.entries ||= {};
   result.plugins.entries['snfx-unifi'] = {
     enabled: true,
-    config: { origin, site, ...(certificateSha256 ? { certificateSha256 } : {}),
+    config: { origin, site, enableWrites, ...(certificateSha256 ? { certificateSha256 } : {}),
       ...(credentialFiles ? { credentialFiles } : {}) },
   };
   return result;
@@ -107,6 +122,7 @@ async function main(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index++) {
     if (argv[index] === '--write') options.write = true;
+    else if (argv[index] === '--enable-writes') options.enableWrites = true;
     else if (argv[index] === '--verify-reads') options.verify = true;
     else if (['--config', '--plugin-path', '--origin', '--certificate-sha256', '--site',
       '--network-credentials-file', '--protect-credentials-file'].includes(argv[index])) {
@@ -121,6 +137,7 @@ async function main(argv) {
   const updated = patchConfig(JSON.parse(source), {
     pluginPath: options['plugin-path'], origin: options.origin,
     certificateSha256: options['certificate-sha256'], site: options.site,
+    ...(options.enableWrites ? { enableWrites: true } : {}),
     ...(options['network-credentials-file'] || options['protect-credentials-file'] ? {
       credentialFiles: Object.fromEntries(['network', 'protect']
         .filter(domain => options[`${domain}-credentials-file`])

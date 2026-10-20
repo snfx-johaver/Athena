@@ -6,9 +6,11 @@ import fs from 'node:fs';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const finite = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const LIMIT = 4 * 1024 * 1024;
-export const TOOLS = Object.freeze(['unifi_network__read', 'unifi_protect__read']);
+export const WRITE_TOOLS = Object.freeze(['unifi_network__manage', 'unifi_protect__configure']);
+export const READ_TOOLS = Object.freeze(['unifi_network__read', 'unifi_protect__read']);
+export const TOOLS = Object.freeze([...READ_TOOLS, ...WRITE_TOOLS]);
 export const OPERATIONS = Object.freeze({
-  network: Object.freeze(['health', 'devices', 'clients', 'networks']),
+  network: Object.freeze(['health', 'devices', 'clients', 'networks', 'known-clients', 'wifi']),
   protect: Object.freeze(['health', 'cameras']),
 });
 
@@ -76,9 +78,12 @@ export function projectNetwork(operation, response) {
     ])) };
   }
   if (operation === 'devices') return list(response.data,
-    ['_id', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled'], '_id');
+    ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled'], '_id');
   if (operation === 'clients') return list(response.data,
-    ['_id', 'hostname', 'name', 'is_wired', 'is_guest', 'uptime', 'signal', 'satisfaction'], '_id');
+    ['_id', 'mac', 'hostname', 'name', 'is_wired', 'is_guest', 'uptime', 'signal', 'satisfaction'], '_id');
+  if (operation === 'known-clients') return list(response.data,
+    ['_id', 'mac', 'hostname', 'name', 'blocked'], '_id');
+  if (operation === 'wifi') return list(response.data, ['_id', 'name', 'enabled'], '_id');
   if (operation === 'networks') return list(response.data,
     ['_id', 'name', 'purpose', 'enabled', 'vlan_enabled', 'vlan', 'dhcpd_enabled'], '_id');
   throw failure('unsupported_operation');
@@ -87,8 +92,17 @@ export function projectNetwork(operation, response) {
 export function projectProtect(operation, response, now = Date.now()) {
   if (!record(response) || !record(response.nvr) || typeof response.nvr.id !== 'string'
       || !Array.isArray(response.cameras)) throw failure('invalid_protect_response');
-  if (operation === 'cameras') return list(response.cameras,
-    ['id', 'name', 'type', 'state', 'isConnected', 'isAdopted', 'isUpdating', 'isRecording'], 'id');
+  if (operation === 'cameras') {
+    const data = list(response.cameras,
+      ['id', 'name', 'type', 'state', 'isConnected', 'isAdopted', 'isUpdating', 'isRecording', 'useGlobal'], 'id');
+    data.items = data.items.map((item, index) => ({ ...item,
+      ...(CAMERA_VALUES['recording-mode'].includes(response.cameras[index].recordingSettings?.mode)
+        ? { recordingMode: response.cameras[index].recordingSettings.mode } : {}),
+      ...(CAMERA_VALUES['ir-mode'].includes(response.cameras[index].ispSettings?.irLedMode)
+        ? { irMode: response.cameras[index].ispSettings.irLedMode } : {}),
+    }));
+    return data;
+  }
   if (operation !== 'health') throw failure('unsupported_operation');
   const cameras = response.cameras;
   if (cameras.length > 4096 || cameras.some(camera => !record(camera)
@@ -142,10 +156,14 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000 }) 
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
       || url.pathname !== '/') throw failure('invalid_console_origin');
   const agent = fingerprint ? createPinnedAgent(fingerprint) : new https.Agent({ keepAlive: false });
-  return async function request(method, pathname, { headers = {}, body } = {}) {
-    if (!['GET', 'POST'].includes(method) || !pathname.startsWith('/')) {
+  return async function request(method, pathname, { headers = {}, body, signal, beforeSend } = {}) {
+    if (!['GET', 'POST', 'PUT', 'PATCH'].includes(method) || !pathname.startsWith('/')
+        || pathname.startsWith('//') || /[\\?#]/.test(pathname)
+        || new URL(pathname, url).origin !== url.origin) {
       throw failure('invalid_request');
     }
+    signal?.throwIfAborted();
+    beforeSend?.();
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       const req = https.request(new URL(pathname, url), {
@@ -171,14 +189,30 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000 }) 
           }
           try {
             resolve({ data: JSON.parse(Buffer.concat(chunks).toString('utf8')),
-              cookies: res.headers['set-cookie'] || [] });
+              cookies: res.headers['set-cookie'] || [], csrfToken: res.headers['x-csrf-token'] });
           } catch { reject(failure('invalid_json_response')); }
         });
       });
       const timer = setTimeout(() => req.destroy(failure('request_timeout')), timeoutMs);
-      req.once('close', () => clearTimeout(timer));
+      const abort = () => req.destroy(failure('request_cancelled'));
+      signal?.addEventListener('abort', abort, { once: true });
+      req.once('close', () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      });
       req.once('error', () => reject(failure('transport_failed')));
-      req.end(payload);
+      if (signal?.aborted) { abort(); return; }
+      req.once('socket', socket => {
+        const send = () => {
+          try {
+            signal?.throwIfAborted();
+            beforeSend?.();
+            req.end(payload);
+          } catch { req.destroy(failure('effect_authority_revoked')); }
+        };
+        if (socket.secureConnecting) socket.once('secureConnect', send);
+        else send();
+      });
     });
   };
 }
@@ -189,33 +223,45 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
       || !/^[a-zA-Z0-9_-]{1,80}$/.test(site)) throw failure('invalid_configuration');
   let session = null;
   let authenticating = null;
-  async function authenticate() {
+  async function authenticate(signal) {
+    signal?.throwIfAborted();
     if (session && session.expiresAt > now()) return session.cookie;
     if (!authenticating) {
       authenticating = (async () => {
         const result = await request('POST', '/api/auth/login', {
-          body: { username, password, rememberMe: false },
+          body: { username, password, rememberMe: false }, signal,
         });
         const cookies = result.cookies.filter(value => typeof value === 'string')
-          .map(value => value.split(';')[0]).filter(value => /^(?:TOKEN|unifises)=.+/.test(value));
+          .map(value => value.split(';')[0]).filter(value => /^(?:TOKEN|UOS_TOKEN|unifises)=.+/.test(value));
         if (!record(result.data) || typeof result.data.id !== 'string' || !cookies.length) {
           throw failure('authentication_failed');
         }
-        session = { cookie: cookies.join('; '), expiresAt: now() + 5 * 60 * 1000 };
+        let csrfToken = result.csrfToken;
+        if (!csrfToken) {
+          const token = cookies.find(cookie => /^(?:TOKEN|UOS_TOKEN)=/.test(cookie))?.split('=')[1];
+          if (token?.split('.').length === 3) {
+            try { csrfToken = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).csrfToken; }
+            catch { throw failure('invalid_csrf_token'); }
+          }
+        }
+        if (csrfToken !== undefined && (typeof csrfToken !== 'string'
+            || !/^[a-zA-Z0-9_.~-]{1,2048}$/.test(csrfToken))) throw failure('invalid_csrf_token');
+        session = { cookie: cookies.join('; '), csrfToken, expiresAt: now() + 5 * 60 * 1000 };
         return session.cookie;
       })().finally(() => { authenticating = null; });
     }
     return authenticating;
   }
   return {
-    async read(operation) {
+    async read(operation, { signal } = {}) {
       if (!OPERATIONS[domain].includes(operation)) throw failure('unsupported_operation');
-      const cookie = await authenticate();
-      const paths = { health: 'stat/health', devices: 'stat/device', clients: 'stat/sta', networks: 'rest/networkconf' };
+      const cookie = await authenticate(signal);
+      const paths = { health: 'stat/health', devices: 'stat/device', clients: 'stat/sta',
+        networks: 'rest/networkconf', 'known-clients': 'rest/user', wifi: 'rest/wlanconf' };
       const pathname = domain === 'network'
         ? `/proxy/network/api/s/${site}/${paths[operation]}` : '/proxy/protect/api/bootstrap';
       let response;
-      try { response = await request('GET', pathname, { headers: { cookie } }); }
+      try { response = await request('GET', pathname, { headers: { cookie }, signal }); }
       catch (error) {
         session = null;
         throw error;
@@ -224,5 +270,114 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
         ? projectNetwork(operation, response.data) : projectProtect(operation, response.data, now());
       return { source: 'unifi-direct', domain, operation, observedAt: new Date(now()).toISOString(), data };
     },
+    async change(input, { signal, assertAllowed } = {}) {
+      const effect = validateChange(domain, input);
+      if (typeof assertAllowed !== 'function') throw failure('effect_authority_required');
+      const guard = () => { signal?.throwIfAborted(); assertAllowed(); };
+      guard();
+      const cookie = await authenticate(signal);
+      guard();
+      if (!session?.csrfToken) throw failure('csrf_token_required');
+      const headers = { cookie, 'x-csrf-token': session.csrfToken };
+      const base = `/proxy/network/api/s/${site}/`;
+      const inventoryPath = domain === 'protect' ? '/proxy/protect/api/bootstrap'
+        : base + (effect.operation.startsWith('client-') ? 'rest/user'
+          : effect.operation.startsWith('wifi-') ? 'rest/wlanconf' : 'stat/device');
+      async function target() {
+        guard();
+        const response = await request('GET', inventoryPath, { headers, signal });
+        guard();
+        const rows = domain === 'protect' ? response.data?.cameras
+          : response.data?.meta?.rc === 'ok' ? response.data.data : undefined;
+        if (!Array.isArray(rows) || rows.length > 4096 || rows.some(row => !record(row))) {
+          throw failure('invalid_target_inventory');
+        }
+        const matches = rows.filter(row => row[domain === 'protect' ? 'id' : '_id'] === effect.targetId);
+        if (matches.length !== 1) throw failure('target_not_unique');
+        return matches[0];
+      }
+      const before = await target();
+      let method = 'POST', pathname, body, observe;
+      if (effect.operation.startsWith('client-')) {
+        if (!validMac(before.mac) || typeof before.blocked !== 'boolean') throw failure('invalid_client_target');
+        const blocked = effect.operation === 'client-block';
+        pathname = base + 'cmd/stamgr';
+        body = { cmd: blocked ? 'block-sta' : 'unblock-sta', mac: before.mac };
+        observe = row => row.mac === before.mac && row.blocked === blocked;
+      } else if (effect.operation.startsWith('wifi-')) {
+        if (typeof before.enabled !== 'boolean') throw failure('invalid_wifi_target');
+        method = 'PUT';
+        pathname = base + `rest/wlanconf/${effect.targetId}`;
+        body = { enabled: effect.operation === 'wifi-enable' };
+        observe = row => row.enabled === body.enabled;
+      } else if (effect.operation === 'device-restart') {
+        if (!validMac(before.mac) || before.adopted !== true || before.state !== 1
+            || !finite(before.uptime)) throw failure('invalid_restart_target');
+        pathname = base + 'cmd/devmgr';
+        body = { cmd: 'restart', macs: [before.mac], reboot_type: 'soft' };
+        // A single immediate state read cannot prove a completed restart lifecycle.
+        observe = () => false;
+      } else {
+        if (before.isAdopted !== true || before.isConnected !== true || before.isUpdating !== false) {
+          throw failure('camera_not_ready');
+        }
+        const recording = effect.operation === 'recording-mode';
+        if (recording && before.useGlobal !== false) throw failure('camera_uses_global_settings');
+        if (!recording && before.featureFlags?.hasLedIr !== true) throw failure('camera_ir_unsupported');
+        const section = recording ? 'recordingSettings' : 'ispSettings';
+        const field = recording ? 'mode' : 'irLedMode';
+        if (!record(before[section]) || typeof before[section][field] !== 'string') {
+          throw failure('camera_setting_unavailable');
+        }
+        method = 'PATCH';
+        pathname = `/proxy/protect/api/cameras/${effect.targetId}`;
+        body = { [section]: { [field]: effect.value } };
+        observe = row => row[section]?.[field] === effect.value;
+      }
+      guard();
+      let accepted;
+      try {
+        accepted = await request(method, pathname, { headers, body, signal, beforeSend: guard });
+      } catch {
+        session = null;
+        throw failure('mutation_outcome_unknown_do_not_retry');
+      }
+      if (domain === 'network' && (accepted.data?.meta?.rc !== 'ok' || !Array.isArray(accepted.data.data))
+          || domain === 'protect' && (!record(accepted.data) || accepted.data.id !== effect.targetId)) {
+        throw failure('mutation_response_unverified_do_not_retry');
+      }
+      let after;
+      try { after = await target(); }
+      catch {
+        return { source: 'unifi-direct', domain, ...effect, status: 'accepted-unverified',
+          verification: 'independent_readback_unavailable', retrySafe: false };
+      }
+      return { source: 'unifi-direct', domain, ...effect,
+        status: observe(after) ? 'verified' : 'accepted-unverified',
+        verification: effect.operation === 'device-restart' ? 'restart_lifecycle_not_observed'
+          : observe(after) ? 'independent_readback' : 'state_not_observed',
+        observedAt: new Date(now()).toISOString(), retrySafe: false };
+    },
   };
+}
+
+const validMac = value => typeof value === 'string' && /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(value);
+export const CHANGES = Object.freeze({
+  network: Object.freeze(['client-block', 'client-unblock', 'wifi-enable', 'wifi-disable', 'device-restart']),
+  protect: Object.freeze(['recording-mode', 'ir-mode']),
+});
+export const CAMERA_VALUES = Object.freeze({
+  'recording-mode': Object.freeze(['always', 'detections', 'never']),
+  'ir-mode': Object.freeze(['auto', 'on', 'off']),
+});
+
+export function validateChange(domain, value) {
+  if (!record(value) || !Object.hasOwn(CHANGES, domain) || !CHANGES[domain].includes(value.operation)
+      || typeof value.targetId !== 'string' || !/^[a-f0-9]{24}$/.test(value.targetId)
+      || Object.keys(value).some(key => !['operation', 'targetId', ...(domain === 'protect' ? ['value'] : [])].includes(key))
+      || domain === 'protect' && !CAMERA_VALUES[value.operation].includes(value.value)) {
+    throw failure('invalid_change');
+  }
+  return { operation: value.operation, targetId: value.targetId,
+    ...(domain === 'protect' ? { value: value.value } : {}) };
 }

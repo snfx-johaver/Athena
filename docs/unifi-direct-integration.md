@@ -14,13 +14,90 @@ bounded field projections, not raw console payloads. Credentials, cookies,
 stream URLs, camera images, recordings, WLAN passphrases and VPN keys are not
 returned.
 
-This is a **read/status-first stage**, not complete device-control coverage.
-Existing GRID requests could inspect or prepare changes, but had no verified
-UniFi mutation grant. That boundary remains: change requests become previews;
-these tools never issue an API mutation. The only POST is session
-authentication at `/api/auth/login`. Adding execution later requires an exact
-approved effect, target binding, and independent post-change verification,
-not a generic arbitrary-method or arbitrary-path API tool.
+Reads remain the default. The opt-in native controls described below add
+bounded effects; they are not an arbitrary-method or arbitrary-path API tool.
+Existing SNFX read-route/frozen task tool caps remain read-only. Enabling a
+connector does not silently give those tasks mutation authority.
+
+## Human-approved controls (repository implementation, not deployed acceptance)
+
+With `enableWrites: true`, the plugin additionally exposes these GRID-owned
+native tools. All target IDs are exact lowercase 24-character hexadecimal
+console IDs; names, wildcard IDs, arbitrary paths and bulk arrays are rejected.
+
+| Tool | Operation | Effect |
+|---|---|---|
+| `unifi_network__manage` | `client-block`, `client-unblock` | Resolve one saved client ID to its MAC; POST `cmd/stamgr` with `block-sta` or `unblock-sta` |
+| `unifi_network__manage` | `wifi-enable`, `wifi-disable` | PUT only `enabled` on one `rest/wlanconf/<id>` |
+| `unifi_network__manage` | `device-restart` | POST one adopted, connected device MAC to `cmd/devmgr`, soft restart only |
+| `unifi_protect__configure` | `recording-mode` | PATCH only `recordingSettings.mode`: `always`, `detections`, `never` |
+| `unifi_protect__configure` | `ir-mode` | PATCH only `ispSettings.irLedMode`: `auto`, `on`, `off` |
+
+Protect changes require an adopted, connected, non-updating camera. Recording
+changes refuse cameras using global settings; IR changes require `hasLedIr`.
+No images, recordings, PTZ, talkback, deletion, firewall changes, VLAN edits,
+password changes or controller reboot are implemented. Other settings are not
+implicitly authorized. Network reads add `wifi` and `known-clients` inventories
+so disabled WLANs and blocked/disconnected saved clients remain discoverable.
+Camera reads include bounded recording/IR settings when recognized.
+
+OpenClaw remains the planner and approval owner; Nemotron remains the
+coordinator. SNFX owns UI/durable projections, not a parallel effect executor
+or new text-intent router. The registered native `before_tool_call` hook
+requests **allow-once or deny**, with console/site, exact operation, target ID
+and value. A changed console, site, certificate pin or credential-file binding
+invalidates the in-flight invocation.
+No client `approved` flag, approval cache, allow-always grant or automatic
+mutation retry exists. Missing identity, live authority, runtime config,
+permission getter, approval delivery, resolution or permission fails closed.
+Only private GRID executes; MAIN may carry inventory visibility for GRID
+children but cannot execute controls itself. Scout and work agents get no rights.
+
+Version-2 native factories require current invocation authority. The
+host-owned preparation context supplies its live `getPermissionMode` getter;
+read-only, workspace and unknown modes cannot change devices. Tool-owned
+prepare/finalize callbacks bind the exact canonical parameters and call ID,
+reject rewrites/replay, and expire the entire invocation after 120 seconds
+from preparation (conservatively earlier than a later approval timeout).
+Current authority, runtime write opt-in, permission, deadline and cancellation
+are checked again immediately before sending, including after TLS handshake.
+The WeakMaps retain only per-invocation preparation state, never approval
+decisions. OpenClaw alone waits for and admits the human decision.
+
+**Native compatibility limit:** read-only inspection of installed image
+`9ee/a4bf` found that its generic plugin approval code creates a digest/expiry
+binding, but its final wrapper checks that binding only for MCP effects
+(`agent-tools.before-tool-call-DlawiWPO.mjs`, `requestPluginToolApproval`,
+`resolveFinalMcpToolApproval`, wrapper's `if (mcpApproval)` branch). This
+connector uses the native approval hook plus the explicit tool-owned final
+guards above; it does not claim the host has a generic non-MCP final-binding
+fix. Runtimes that do not supply the trusted preparation getter or v2
+authority fail closed, rather than falling back to a config snapshot.
+The deployment owner must review this compatibility boundary and native
+callback behavior before enabling controls. No physical control canary is
+part of offline acceptance.
+
+Transport uses the existing CA trust/pin boundary, login cookie and actual
+CSRF token from the authentication response header or console-issued TOKEN
+JWT. An absent CSRF token prevents all device mutations. PUT/PATCH and POST
+are fixed by the validated operation; redirects and foreign-origin paths
+are rejected. Network requires `meta.rc: "ok"`; Protect requires a matching
+camera response ID. An independent GET observes only projected state.
+Unobserved/mismatched state is `accepted-unverified`; failed transport is
+`mutation_outcome_unknown_do_not_retry`. Restart remains
+`accepted-unverified` until an actual lifecycle is independently observed;
+an immediate status/uptime read is not proof of reboot.
+
+Endpoint/field references (public maintained clients, inspected 2026-10-20):
+[Art-of-WiFi UniFi API client](https://github.com/Art-of-WiFi/UniFi-API-client/blob/master/src/Client.php)
+(`block_sta`, `unblock_sta`, `restart_device`, `set_wlansettings_base`,
+`create_x_csrf_token_header`);
+[uiprotect device settings](https://github.com/uilibs/uiprotect/blob/main/src/uiprotect/data/devices.py)
+(`set_recording_mode`, `set_ir_led_model`);
+[uiprotect transport](https://github.com/uilibs/uiprotect/blob/main/src/uiprotect/api.py)
+(`update_device`, authentication CSRF response handling).
+These establish supported client mappings, not observed firmware compatibility
+or production mutation acceptance.
 
 SNFX recognizes named UniFi/Dream Wall requests on the server, including stale
 clients that omitted profiles, and pins them to GRID before the Home Assistant
@@ -68,6 +145,12 @@ another namespace or an HTTP 200 alone cannot satisfy the gate.
    tools, denies them to other agents, removes the four legacy native MCP server
    entries and preserves unrelated MCP integrations. Output is a bounded summary,
    never the full configuration. Keep backups in the existing protected boundary.
+   `--enable-writes` is a separate explicit opt-in, not implied by `--write`.
+   It adds the two bounded controls to GRID and preserves MAIN's existing
+   read-tool inheritance visibility when present, without clearing explicit
+   MAIN denials or touching frozen task/session caps. Existing opted-in config
+   remains opted in on an idempotent re-run. Other agents are denied all four
+   direct tools. The helper still verifies only health reads, never mutations.
 5. Validate native config, then restart only in the coordinated runtime window.
    Inspect GRID's effective tool inventory and perform authenticated read-only
    GRID/SNFX acceptance. Do not run model canaries concurrently with another

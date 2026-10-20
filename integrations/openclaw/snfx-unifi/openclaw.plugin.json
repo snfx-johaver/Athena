@@ -3,15 +3,16 @@
   "categories": ["tools"],
   "enabledByDefault": false,
   "activation": { "onStartup": true },
-  "contracts": { "tools": ["unifi_network__read", "unifi_protect__read"] },
+  "contracts": { "tools": ["unifi_network__read", "unifi_protect__read", "unifi_network__manage", "unifi_protect__configure"] },
   "name": "SNFX UniFi",
-  "description": "Direct Dream Wall Network and Protect API reads owned by GRID.",
-  "version": "1.0.0",
+  "description": "Bounded Dream Wall Network and Protect reads and human-approved GRID controls.",
+  "version": "1.1.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
     "required": ["origin"],
     "properties": {
+      "enableWrites": { "type": "boolean", "default": false },
       "origin": { "type": "string", "pattern": "^https://" },
       "certificateSha256": { "type": "string", "pattern": "^[a-fA-F0-9:]{64,95}$" },
       "credentialFiles": {

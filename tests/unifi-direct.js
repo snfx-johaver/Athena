@@ -7,13 +7,17 @@ const path = require('node:path');
 const https = require('node:https');
 const { X509Certificate } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
 const { unifiRouteDecision, runUnifiTurn } = require('../lib/unifiOpenclaw');
 
 async function main() {
-  const { createUnifiClient, createJsonTransport, projectNetwork, projectProtect, createPinnedAgent, loadCredentials } =
+  const { createUnifiClient, createJsonTransport, projectNetwork, projectProtect, createPinnedAgent,
+    loadCredentials, TOOLS, READ_TOOLS, WRITE_TOOLS, OPERATIONS, validateChange } =
     await import('../integrations/openclaw/snfx-unifi/client.mjs');
+  const { createControlTool, approvalForChange } =
+    await import('../integrations/openclaw/snfx-unifi/controls.mjs');
   const { patchConfig } = await import('../integrations/openclaw/configure-unifi-direct.mjs');
   let passed = 0;
   async function test(name, fn) {
@@ -119,8 +123,8 @@ async function main() {
     const config = patchConfig(original, options);
     assert.deepEqual(config.agents.list[0].tools.allow, ['postgres__query', 'unifi_network__read', 'unifi_protect__read']);
     assert.deepEqual(config.agents.list[1].tools.allow, ['signal__status']);
-    assert.deepEqual(config.agents.list[2].tools.deny, ['unifi_network__read', 'unifi_protect__read']);
-    assert.deepEqual(config.tools.deny, ['network__*', 'protect__*', 'network_read__*', 'protect_read__*']);
+    assert.deepEqual(config.agents.list[2].tools.deny, TOOLS);
+    assert.deepEqual(config.tools.deny, ['network__*', 'protect__*', 'network_read__*', 'protect_read__*', ...WRITE_TOOLS]);
     assert.deepEqual(config.mcp.servers, { signal: {} });
     assert.deepEqual(patchConfig(config, options), config);
     assert.ok(original.mcp.servers.network);
@@ -300,9 +304,8 @@ async function main() {
     assert.match(observed.messages[1].content, /evidence must list "tool:<exact tool name>"/);
     assert.match(observed.messages[1].content, /earlier turns are stale: read each needed operation in this turn/);
     assert.match(observed.messages[1].content, /unifi_network__read: operation is one of health, devices, clients, networks/);
-    const pluginOps = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi', 'client.mjs'), 'utf8');
     for (const [domain, ops] of Object.entries(require('../lib/unifiOpenclaw').UNIFI_OPERATIONS)) {
-      assert.ok(pluginOps.includes(`${domain}: Object.freeze([${ops.map(o => `'${o}'`).join(', ')}])`), domain);
+      for (const operation of ops) assert.ok(OPERATIONS[domain].includes(operation), domain);
     }
     for (const objective of ['Check Unify health', 'Check Dreamwall health']) {
       let called = false;
@@ -408,6 +411,24 @@ async function main() {
       assert.equal(requests, 0);
       assert.deepEqual((await createJsonTransport({ origin, fingerprint: pin })('GET', '/')).data, { ok: true });
       assert.equal(requests, 1);
+      const transport = createJsonTransport({ origin, fingerprint: pin });
+      for (const method of ['PUT', 'PATCH']) {
+        assert.deepEqual((await transport(method, '/fixture', { body: { enabled: false } })).data, { ok: true });
+      }
+      assert.equal(requests, 3, 'real TLS transport sends supported mutation methods');
+      for (const pathname of ['//console.invalid/path', '/\\console.invalid/path', '/path?secret=1']) {
+        await assert.rejects(transport('POST', pathname), /invalid_request/);
+      }
+      const abort = new AbortController();
+      abort.abort();
+      await assert.rejects(transport('PATCH', '/fixture', { signal: abort.signal }));
+      let checks = 0;
+      await assert.rejects(transport('PUT', '/fixture', { beforeSend() {
+        checks++;
+        if (checks === 2) throw new Error('revoked during TLS handshake');
+      } }), /transport_failed/);
+      assert.equal(checks, 2);
+      assert.equal(requests, 3, 'aborted or revoked effects send no HTTP bytes');
       assert.throws(() => createPinnedAgent('bad'), /certificate_pin_required/);
     } finally {
       if (server) await new Promise(resolve => server.close(resolve));
@@ -415,6 +436,232 @@ async function main() {
       fs.rmSync(cert, { force: true });
       fs.rmdirSync(dir);
     }
+  });
+  const targetId = '0123456789abcdef01234567';
+  const mac = '02:11:22:33:44:55';
+  const baseContext = { agentId: 'grid', sessionKey: 'agent:grid:test', sessionId: 'test',
+    getRuntimeConfig: () => ({ plugins: { entries: { 'snfx-unifi': { config: { enableWrites: true } } } } }),
+    assertInvocationCurrent() {} };
+  function controlsFixture(domain, operation, value, overrides = {}) {
+    const calls = [];
+    let state = { _id: targetId, id: targetId, mac, blocked: false, enabled: false,
+      adopted: true, state: 1, uptime: 3600, isAdopted: true, isConnected: true, isUpdating: false,
+      useGlobal: false, featureFlags: { hasLedIr: true }, recordingSettings: { mode: 'always' },
+      ispSettings: { irLedMode: 'auto' }, password: 'excluded', ...overrides.state };
+    const client = createUnifiClient({ domain, origin: 'https://console.invalid',
+      username: 'fixture', password: 'fixture', request: async (method, pathname, options) => {
+        options.signal?.throwIfAborted();
+        options.beforeSend?.();
+        calls.push({ method, pathname, body: options.body, headers: options.headers });
+        if (pathname === '/api/auth/login') {
+          await overrides.onLogin?.();
+          const jwt = ['fixture', Buffer.from(JSON.stringify({ csrfToken: 'csrf-fixture' })).toString('base64url'), 'fixture'].join('.');
+          return { data: { id: 'fixture' }, cookies: [`TOKEN=${overrides.csrf === 'jwt' ? jwt : 'fixture'}`],
+            csrfToken: overrides.csrf === false || overrides.csrf === 'jwt' ? undefined : 'csrf-fixture' };
+        }
+        if (method === 'GET') {
+          await overrides.onInventory?.();
+          if (overrides.readFail && calls.some(call => ['PUT', 'PATCH'].includes(call.method))) throw new Error('read failed');
+          return { data: domain === 'network' ? { meta: { rc: 'ok' }, data: [structuredClone(state)] }
+            : { nvr: { id: 'recorder' }, cameras: [structuredClone(state)] } };
+        }
+        if (overrides.beforeMutation) overrides.beforeMutation();
+        if (overrides.fail) throw new Error('excluded upstream error');
+        if (!overrides.mismatch) {
+          if (options.body.cmd === 'block-sta') state.blocked = true;
+          if (options.body.cmd === 'unblock-sta') state.blocked = false;
+          if (Object.hasOwn(options.body, 'enabled')) state.enabled = options.body.enabled;
+          if (options.body.recordingSettings) state.recordingSettings = options.body.recordingSettings;
+          if (options.body.ispSettings) state.ispSettings = options.body.ispSettings;
+        }
+        return { data: domain === 'network' ? { meta: { rc: 'ok' }, data: [] }
+          : { id: targetId, password: 'excluded' } };
+      } });
+    let mode = 'guarded', current = true, clock = 0;
+    const controller = new AbortController();
+    const context = { ...baseContext, assertInvocationCurrent() { if (!current) throw new Error('revoked'); } };
+    const hookContext = { ...context, runId: 'run', getPermissionMode: () => mode };
+    const tool = createControlTool({ domain, enabled: true, context, client: () => client, now: () => clock });
+    const params = { operation, targetId, ...(value ? { value } : {}) };
+    const mutations = () => calls.filter(call => call.pathname !== '/api/auth/login' && call.method !== 'GET');
+    async function invoke({ decision = 'allow-once', adjusted, onApproval } = {}) {
+      const prepared = tool.prepareBeforeToolCallParams(params,
+        { toolCallId: 'call', hookContext, signal: controller.signal });
+      const event = { toolName: tool.name, params: structuredClone(prepared) };
+      const approval = approvalForChange(event, { ...hookContext, toolCallId: 'call',
+        abortSignal: controller.signal }, true);
+      assert.deepEqual(approval.requireApproval.allowedDecisions, ['allow-once', 'deny']);
+      assert.match(approval.requireApproval.description, new RegExp(targetId));
+      if (decision !== 'allow-once') return { denied: true };
+      await onApproval?.();
+      const final = tool.finalizeBeforeToolCallParams(adjusted || prepared, prepared);
+      return tool.execute('call', final, controller.signal);
+    }
+    return { calls, client, tool, params, context, hookContext, invoke, mutations,
+      controller, mode: next => { mode = next; }, revoke: () => { current = false; },
+      expire: () => { clock = 120000; } };
+  }
+  await test('Every bounded real mutation has exact transport and separate independent readback', async () => {
+    const cases = [
+      ['network', 'client-block', undefined, 'POST', 'cmd/stamgr', { cmd: 'block-sta', mac }],
+      ['network', 'client-unblock', undefined, 'POST', 'cmd/stamgr', { cmd: 'unblock-sta', mac }],
+      ['network', 'wifi-enable', undefined, 'PUT', `rest/wlanconf/${targetId}`, { enabled: true }],
+      ['network', 'wifi-disable', undefined, 'PUT', `rest/wlanconf/${targetId}`, { enabled: false }],
+      ['network', 'device-restart', undefined, 'POST', 'cmd/devmgr', { cmd: 'restart', macs: [mac], reboot_type: 'soft' }],
+      ['protect', 'recording-mode', 'never', 'PATCH', `cameras/${targetId}`, { recordingSettings: { mode: 'never' } }],
+      ['protect', 'ir-mode', 'off', 'PATCH', `cameras/${targetId}`, { ispSettings: { irLedMode: 'off' } }],
+    ];
+    for (const [domain, operation, value, method, suffix, body] of cases) {
+      const f = controlsFixture(domain, operation, value);
+      const result = (await f.invoke()).structuredContent;
+      assert.equal(result.status, operation === 'device-restart' ? 'accepted-unverified' : 'verified');
+      assert.equal(f.mutations().length, 1);
+      const mutation = f.mutations()[0];
+      assert.equal(mutation.method, method);
+      assert.equal(mutation.pathname, domain === 'network'
+        ? `/proxy/network/api/s/default/${suffix}` : `/proxy/protect/api/${suffix}`);
+      assert.deepEqual(mutation.body, body);
+      assert.equal(mutation.headers['x-csrf-token'], 'csrf-fixture');
+      assert.equal(f.calls.at(-1).method, 'GET', 'not mutation response echo');
+      assert.equal(f.calls.filter(call => call.method === 'GET').length, 2);
+      assert.doesNotMatch(JSON.stringify(result), /excluded|cookie|csrf|password|TOKEN/);
+    }
+  });
+  await test('Actual native callbacks reject denied, cancelled, expired, rewritten and read-only calls without writes', async () => {
+    for (const decision of ['deny', 'timeout', 'cancelled', undefined, 'allow-always']) {
+      const f = controlsFixture('network', 'wifi-disable');
+      // Undefined is a missing native resolution, never an implicit allow.
+      await f.invoke({ decision: decision === undefined ? 'missing' : decision });
+      assert.equal(f.calls.length, 0);
+    }
+    for (const action of [
+      f => f.mode('read-only'), f => f.mode('workspace'), f => f.mode(undefined),
+      f => f.expire(), f => f.revoke(), f => f.controller.abort(),
+      f => { f.context.getRuntimeConfig = () => ({}); },
+      f => { f.context.getRuntimeConfig = () => ({ plugins: { entries: {
+        'snfx-unifi': { config: { enableWrites: true, origin: 'https://different.invalid' } },
+      } } }); },
+    ]) {
+      const f = controlsFixture('network', 'wifi-disable');
+      await assert.rejects(f.invoke({ onApproval: () => action(f) }));
+      assert.equal(f.calls.length, 0);
+    }
+    const f = controlsFixture('network', 'wifi-disable');
+    await assert.rejects(f.invoke({ adjusted: { ...f.params, operation: 'wifi-enable' } }));
+    await assert.rejects(f.tool.execute('call', f.params));
+    await assert.rejects(f.client.change(f.params), /effect_authority_required/);
+    assert.equal(f.calls.length, 0);
+    for (const agentId of ['main', 'scout', 'frost', undefined]) {
+      assert.equal(approvalForChange({ toolName: f.tool.name, params: f.params },
+        { ...f.hookContext, agentId, toolCallId: 'call' }, true).block, true);
+    }
+    assert.equal(approvalForChange({ toolName: f.tool.name, params: f.params },
+      { ...f.hookContext, toolCallId: 'call' }, false).block, true);
+    assert.throws(() => f.tool.prepareBeforeToolCallParams(f.params, { toolCallId: 'call',
+      hookContext: { ...f.hookContext, getPermissionMode: undefined } }));
+  });
+  await test('Invalid schemas, missing CSRF/targets and unsupported camera state fail closed; ambiguous effects never retry', async () => {
+    for (const input of [{ operation: 'POST', targetId }, { operation: 'wifi-disable', targetId: '../' },
+      { operation: 'wifi-enable', targetId, approved: true }, { operation: 'wifi-enable', targetId, path: '/api' }]) {
+      assert.throws(() => validateChange('network', input), /invalid_change/);
+    }
+    assert.throws(() => validateChange('protect', { operation: 'ir-mode', targetId, value: 'never' }));
+    for (const [domain, operation, value, options] of [
+      ['network', 'client-block', undefined, { csrf: false }],
+      ['network', 'client-block', undefined, { state: { mac: 'not-a-mac' } }],
+      ['network', 'wifi-enable', undefined, { state: { _id: 'different' } }],
+      ['protect', 'recording-mode', 'never', { state: { useGlobal: true } }],
+      ['protect', 'ir-mode', 'off', { state: { featureFlags: { hasLedIr: false } } }],
+      ['protect', 'ir-mode', 'off', { state: { isConnected: false } }],
+    ]) {
+      const f = controlsFixture(domain, operation, value, options);
+      await assert.rejects(f.invoke());
+      assert.equal(f.mutations().length, 0);
+    }
+    const ambiguous = controlsFixture('network', 'wifi-enable', undefined, { fail: true });
+    await assert.rejects(ambiguous.invoke(), /mutation_outcome_unknown_do_not_retry/);
+    assert.equal(ambiguous.mutations().length, 1);
+    for (const options of [{ mismatch: true }, { readFail: true }]) {
+      const f = controlsFixture('network', 'wifi-enable', undefined, options);
+      const result = (await f.invoke()).structuredContent;
+      assert.equal(result.status, 'accepted-unverified');
+      assert.equal(result.retrySafe, false);
+      assert.equal(f.mutations().length, 1);
+    }
+  });
+  await test('Mutation guards recheck during transport and consumed native preparations cannot replay', async () => {
+    for (const phase of ['onLogin', 'onInventory']) {
+      let h;
+      h = controlsFixture('network', 'wifi-enable', undefined, { [phase]: () => h.mode('read-only') });
+      await assert.rejects(h.invoke());
+      assert.equal(h.mutations().length, 0, `${phase} revocation prevents the mutation`);
+    }
+    const jwt = controlsFixture('network', 'wifi-enable', undefined, { csrf: 'jwt' });
+    assert.equal((await jwt.invoke()).structuredContent.status, 'verified');
+    assert.equal(jwt.mutations()[0].headers['x-csrf-token'], 'csrf-fixture');
+    const f = controlsFixture('network', 'wifi-enable');
+    const original = f.tool.prepareBeforeToolCallParams(f.params,
+      { toolCallId: 'call', hookContext: f.hookContext });
+    const final = f.tool.finalizeBeforeToolCallParams(original, original);
+    await f.tool.execute('call', final);
+    await assert.rejects(f.tool.execute('call', final));
+    assert.throws(() => f.tool.finalizeBeforeToolCallParams(original, original));
+    assert.equal(f.mutations().length, 1);
+    let allowed = true;
+    const g = controlsFixture('network', 'wifi-enable', undefined, { beforeMutation: () => { allowed = false; } });
+    const result = await g.client.change(g.params, { assertAllowed() { if (!allowed) throw new Error('revoked'); } });
+    assert.equal(result.status, 'accepted-unverified', 'revocation after send must not erase accepted/unknown outcome');
+  });
+  await test('Write cutover preserves MAIN inheritance, unrelated rights and frozen task caps without granting non-GRID execution', () => {
+    const original = { agents: { list: [
+      { id: 'main', tools: { alsoAllow: [...READ_TOOLS], deny: ['exec'] } },
+      { id: 'grid', tools: { allow: [...READ_TOOLS], deny: [] } },
+      { id: 'scout', tools: { allow: ['web_search'], deny: [...READ_TOOLS] } },
+    ] }, taskCaps: { frozen: { allow: [...READ_TOOLS] } } };
+    const options = { pluginPath: path.resolve('integrations', 'openclaw', 'snfx-unifi'),
+      origin: 'https://console.invalid', enableWrites: true };
+    const result = patchConfig(original, options);
+    assert.deepEqual(result.agents.list[0].tools.alsoAllow, TOOLS);
+    assert.deepEqual(result.agents.list[0].tools.deny, ['exec']);
+    assert.deepEqual(result.agents.list[1].tools.allow, TOOLS);
+    assert.deepEqual(result.agents.list[2].tools.allow, ['web_search']);
+    assert.deepEqual(result.agents.list[2].tools.deny, TOOLS);
+    assert.deepEqual(result.taskCaps, original.taskCaps);
+    assert.deepEqual(patchConfig(result, options), result);
+    assert.equal(result.plugins.entries['snfx-unifi'].config.enableWrites, true);
+  });
+  await test('Native entry actually registers mandatory approval hook and version-two optional controls', async () => {
+    const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
+    const source = fs.readFileSync(path.join(folder, 'index.mjs'), 'utf8');
+    const importLine = "import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';";
+    assert.ok(source.includes(importLine));
+    const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;')
+      .replace("'./client.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'client.mjs')).href))
+      .replace("'./controls.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'controls.mjs')).href));
+    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'))).default;
+    const hooks = [], tools = [];
+    plugin.register({ pluginConfig: { enableWrites: true },
+      on(name, callback) { hooks.push({ name, callback }); },
+      registerTool(tool, options) { tools.push({ tool, options }); } });
+    assert.equal(hooks.length, 1);
+    assert.equal(hooks[0].name, 'before_tool_call');
+    assert.equal(tools.length, 4);
+    const manifest = JSON.parse(fs.readFileSync(path.join(folder, 'openclaw.plugin.json'), 'utf8'));
+    assert.deepEqual(manifest.contracts.tools, TOOLS);
+    for (const { tool: descriptor, options } of tools.filter(entry => entry.tool.contextVersion)) {
+      assert.equal(descriptor.contextVersion, 2);
+      assert.equal(options.optional, true);
+      const tool = descriptor.create(baseContext);
+      assert.deepEqual(options.names, [tool.name]);
+      const params = { operation: tool.name.includes('network') ? 'wifi-disable' : 'ir-mode', targetId,
+        ...(tool.name.includes('protect') ? { value: 'off' } : {}) };
+      const event = { toolName: tool.name, params };
+      const decision = hooks[0].callback(event, { ...baseContext, runId: 'run', toolCallId: 'call' });
+      assert.deepEqual(decision.requireApproval.allowedDecisions, ['allow-once', 'deny']);
+      await assert.rejects(tool.execute('call', params), /current native GRID/);
+      assert.equal(hooks[0].callback(event, { ...baseContext, agentId: 'main' }).block, true);
+    }
+    assert.equal(hooks[0].callback({ toolName: READ_TOOLS[0], params: { operation: 'health' } }, baseContext), undefined);
   });
   console.log(`\nUniFi direct: passed ${passed}, failed 0`);
 }

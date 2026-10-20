@@ -1149,7 +1149,8 @@ snfx-online/
       configure-unifi-direct.mjs  Verified direct UniFi cutover and exact GRID-only grants
       snfx-unifi/
         index.mjs             Native GRID Network and Protect API tools
-        client.mjs            Pinned HTTPS, scoped credentials and bounded read projections
+        client.mjs            Pinned HTTPS, scoped credentials, bounded reads and typed effects
+        controls.mjs          Native approval requests and final GRID effect guards
         openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
