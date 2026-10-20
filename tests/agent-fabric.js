@@ -501,9 +501,18 @@ function memoryRepository() {
     const crypto = require('crypto');
     for (const state of ['active', 'unavailable', 'settled', 'failed']) {
       const repository = memoryRepository();
+      const persistedAnswers = [];
+      const persistenceStatuses = [];
+      const persistenceErrors = [];
       const service = createAgentFabric({
         env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        logger: { error: (...args) => persistenceErrors.push(args.join(' ')) },
         readConversation: async () => ({ mode: 'agent' }),
+        persistNativeAnswers: async (owner, conversationId) => {
+          persistedAnswers.push({ owner, conversationId });
+          persistenceStatuses.push([...repository.tasks.values()][0].status);
+          if (state === 'unavailable') throw new Error('fixture history unavailable');
+        },
         adapters: new Map([['openclaw', {
           capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
           startNativeTurn: async () => ({ ok: true, text: 'Root response, not a child completion certificate.' }),
@@ -517,6 +526,12 @@ function memoryRepository() {
       const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
         objective: 'Ask GRID to inspect devices', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
       await service.executeTask(created.task.id);
+      assert.deepEqual(persistedAnswers, [{ owner: 'alice',
+        conversationId: created.task.repository_context.nativeAgent.conversationId }]);
+      assert.deepEqual(persistenceStatuses, ['running'],
+        'native answer is durable independently of descendant settlement');
+      assert.equal(persistenceErrors.length, state === 'unavailable' ? 1 : 0);
+      if (persistenceErrors.length) assert.match(persistenceErrors[0], /Native root history persistence failed/);
       assert.equal((await repository.getTask(created.task.id, 'alice')).status, 'running');
       const results = await Promise.all([service.readTask(created.task.id, 'alice'), service.readTask(created.task.id, 'alice')]);
       assert.ok(results.every(task => task.status === (state === 'settled' ? 'completed' : state === 'failed' ? 'failed' : 'running')));

@@ -36,6 +36,7 @@ class MemoryPool {
     if (normalized === 'BEGIN' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
       return { rows: [] };
     }
+    if (normalized.includes('FROM frost_agent_tasks')) return { rows: [] };
     if (normalized === 'DELETE FROM frost_chat_conversations WHERE owner = $1') {
       const deleted = this.conversations.filter(row => row.owner === params[0]);
       this.conversations = this.conversations.filter(row => row.owner !== params[0]);
@@ -390,11 +391,13 @@ async function testClearAndCancelControls() {
 
 async function testVoiceAgentLifetime(app) {
   const source = app.match(/^      function doAgentTask\([^]*?^      \}/m)[0];
-  for (const outcome of ['completed', 'failed', 'cancelled', 'interrupted', 'creation-failed', 'text']) {
+  for (const outcome of ['completed', 'failed', 'cancelled', 'interrupted', 'creation-failed', 'text', 'native']) {
     const calls = [];
+    let savedMessages = 0;
     let recovery;
     let interrupted;
     const task = { id: 'owned-task', status: 'queued', agent_id: 'main', runtime_id: 'openclaw' };
+    if (outcome === 'native') task.repository_context = { nativeAgent: { origin: 'openclaw-native-v1' } };
     const node = () => ({ appendChild() {}, replaceChildren() {}, append() {},
       innerHTML: '', textContent: '' });
     const context = {
@@ -411,7 +414,7 @@ async function testVoiceAgentLifetime(app) {
       explicitAgentTaskExecution: () => null,
       publishRequestPath: () => ({ id: 'request' }), updateRequestPath() {},
       formatMarkdown: value => value, createAgentTaskCancelControl: node,
-      persistDurableMessage() {},
+      persistDurableMessage() { savedMessages++; },
       beginClientTurn(cancel) {
         const turn = { interrupted: false };
         interrupted = () => { turn.interrupted = true; cancel(); };
@@ -453,9 +456,11 @@ async function testVoiceAgentLifetime(app) {
         assert.strictEqual(calls[1].init.method, 'POST');
         recovery.onTerminal({ ...task, status: 'cancelled' });
       } else {
-        recovery.onTerminal({ ...task, status: outcome });
+        recovery.onTerminal({ ...task, status: outcome === 'native' ? 'completed' : outcome });
         await pending;
         assert.strictEqual(calls.length, 1, 'Terminal completion must not request cancellation');
+        assert.strictEqual(savedMessages, outcome === 'native' ? 0 : 1,
+          'native history is server-owned; legacy terminal history remains browser-persisted');
       }
       assert.strictEqual(settled, true);
       assert.strictEqual(context.chatInFlight, false);
@@ -672,7 +677,180 @@ async function testRealOwnerClear() {
   }
 }
 
+async function testNativeRootRecovery() {
+  const crypto = require('crypto');
+  const { PGlite } = require('@electric-sql/pglite');
+  const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  let connection = Promise.resolve();
+  const pool = {
+    query: (sql, params) => db.query(sql, params),
+    async connect() {
+      const previous = connection;
+      let release;
+      connection = new Promise(resolve => { release = resolve; });
+      await previous;
+      return { query: (sql, params) => db.query(sql, params), release };
+    },
+  };
+  const repository = createChatHistoryRepository(pool);
+  const answer = 'CEDAR-5821 stored for this conversation.';
+  async function fixture(changes = {}) {
+    const conversation = await repository.create('alice', { mode: 'agent' });
+    const id = crypto.randomUUID();
+    const runId = crypto.randomUUID();
+    const turnId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO frost_agent_tasks
+        (id, owner, title, objective, runtime_id, agent_id, correlation_id, repository_context,
+         status, result_summary, error_code)
+       VALUES ($1, 'alice', 'Native root', 'Private input', 'openclaw', 'main', $2, $3::jsonb,
+         'completed', $4, NULL)`,
+      [id, turnId, JSON.stringify({ nativeAgent: { origin: 'openclaw-native-v1',
+        conversationId: conversation.id, runId } }), changes.answer ?? answer],
+    );
+    await db.query(
+      `INSERT INTO frost_agent_runs (task_id, runtime_id, status, result_summary, completed_at)
+       VALUES ($1, 'openclaw', $2, $3, '2026-10-20T10:01:00Z')`,
+      [id, changes.status || 'completed', changes.answer ?? answer],
+    );
+    if (!changes.missingEvent) await db.query(
+      `INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
+       VALUES ($1, 'task.native_projection', 'Observed root', $2::jsonb)`,
+      [id, JSON.stringify({ nativeSubmission: { state: changes.submission || 'terminal',
+        runId: changes.eventRunId || runId } })],
+    );
+    return { conversation, id, runId, turnId };
+  }
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    const original = await fixture();
+    await repository.append('alice', original.conversation.id, { role: 'user', content: 'Original request' });
+    await db.query("UPDATE frost_chat_messages SET created_at='2026-10-20T10:00:00Z' WHERE conversation_id=$1",
+      [original.conversation.id]);
+    await repository.append('alice', original.conversation.id, { role: 'user', content: 'Later request' });
+    await db.query("UPDATE frost_chat_messages SET created_at='2026-10-20T10:02:00Z' WHERE content='Later request'");
+    await db.query("UPDATE frost_agent_tasks SET status='running', error_code='native_delegation_unreconciled' WHERE id=$1",
+      [original.id]);
+    const reads = await Promise.all([
+      repository.get('alice', original.conversation.id),
+      repository.recoverNativeAnswers('alice', original.conversation.id),
+      repository.append('alice', original.conversation.id, {
+        role: 'assistant', content: 'UNTRUSTED cached page text', metadata: { taskId: original.id },
+      }),
+      repository.get('alice', original.conversation.id),
+    ]);
+    assert.equal(reads[2].content, answer, 'cached append cannot supply answer authority');
+    const restored = await repository.get('alice', original.conversation.id);
+    assert.deepStrictEqual(restored.messages.map(message => message.content), ['Original request', answer, 'Later request']);
+    const root = restored.messages[1];
+    assert.equal(root.id, original.id);
+    assert.equal(root.metadata.taskId, original.id);
+    assert.equal(root.metadata.turnId, original.turnId);
+    assert.equal(root.metadata.nativeRunId, original.runId);
+    assert.equal(root.metadata.nativeRootResponse, true);
+    assert.equal(new Date(root.created_at).toISOString(), '2026-10-20T10:01:00.000Z');
+    assert.equal((await db.query('SELECT status FROM frost_agent_tasks WHERE id=$1', [original.id])).rows[0].status,
+      'running', 'persisting a root response never settles the task');
+    assert.equal(await repository.get('bob', original.conversation.id), null);
+    assert.deepStrictEqual(await repository.recoverNativeAnswers('bob', original.conversation.id), []);
+    const other = await repository.create('alice', {});
+    await assert.rejects(repository.append('alice', other.id, { role: 'assistant', content: 'Forged',
+      metadata: { taskId: original.id } }), /owner or conversation mismatch/);
+
+    for (const changes of [
+      { status: 'failed' }, { answer: '' }, { eventRunId: crypto.randomUUID() }, { submission: 'submission_unknown' },
+      { duplicateRun: true }, { summaryMismatch: true },
+      { missingEvent: true },
+      { taskError: 'native_root_failed_unreconciled' }, { taskError: 'native_submission_unknown' },
+    ]) {
+      const invalid = await fixture(changes);
+      if (changes.duplicateRun) await db.query(
+        "INSERT INTO frost_agent_runs (task_id,runtime_id,status) VALUES ($1,'openclaw','failed')", [invalid.id]);
+      if (changes.summaryMismatch) await db.query(
+        "UPDATE frost_agent_tasks SET result_summary='Different root' WHERE id=$1", [invalid.id]);
+      if (changes.taskError) await db.query('UPDATE frost_agent_tasks SET error_code=$2 WHERE id=$1',
+        [invalid.id, changes.taskError]);
+      assert.equal((await repository.get('alice', invalid.conversation.id)).messages.length, 0);
+      await assert.rejects(repository.append('alice', invalid.conversation.id, {
+        role: 'assistant', content: 'Client must not fill missing authority', metadata: { taskId: invalid.id },
+      }), /Authoritative native root answer is unavailable/);
+    }
+    const legacy = await fixture();
+    const legacyMessageId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO frost_chat_messages (id,conversation_id,owner,role,content,metadata)
+       VALUES ($1,$2,'alice','assistant',$3,$4::jsonb)`,
+      [legacyMessageId, legacy.conversation.id, answer, JSON.stringify({
+        mode: 'agent', runtimeId: 'openclaw', agentId: 'main', taskId: legacy.id, taskStatus: 'completed',
+      })],
+    );
+    const deduped = await repository.get('alice', legacy.conversation.id);
+    assert.equal(deduped.messages.length, 1);
+    assert.equal(deduped.messages[0].id, legacyMessageId);
+    assert.equal(deduped.messages[0].metadata.nativeRootResponse, true);
+    for (const invalidMetadata of [
+      { mode: 'direct', runtimeId: 'openclaw' },
+      { mode: 'agent', runtimeId: 'openclaw', turnId: crypto.randomUUID() },
+    ]) {
+      const invalid = await fixture();
+      await db.query(
+        `INSERT INTO frost_chat_messages (conversation_id,owner,role,content,metadata)
+         VALUES ($1,'alice','assistant',$2,$3::jsonb)`,
+        [invalid.conversation.id, answer, JSON.stringify({ taskId: invalid.id, ...invalidMetadata })],
+      );
+      await assert.rejects(repository.get('alice', invalid.conversation.id), /identity conflict/);
+    }
+    const collision = await fixture();
+    await db.query(
+      `INSERT INTO frost_chat_messages (id,conversation_id,owner,role,content,metadata)
+       VALUES ($1,$2,'alice','user','Unrelated UUID collision','{}')`, [collision.id, other.id]);
+    await assert.rejects(repository.get('alice', collision.conversation.id), /identity conflict/);
+    const removed = await fixture();
+    await db.query('DELETE FROM frost_chat_conversations WHERE id=$1', [removed.conversation.id]);
+    assert.equal(await repository.get('alice', removed.conversation.id), null);
+    assert.deepStrictEqual(await repository.recoverNativeAnswers('alice', removed.conversation.id), []);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages WHERE conversation_id=$1',
+      [removed.conversation.id])).rows[0].count, 0);
+    const historical = await fixture();
+    const duplicateReads = await Promise.all([
+      repository.get('alice', historical.conversation.id),
+      repository.get('alice', historical.conversation.id),
+      repository.get('alice', historical.conversation.id),
+    ]);
+    assert.ok(duplicateReads.every(value => value.messages.length === 1));
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages WHERE conversation_id=$1',
+      [historical.conversation.id])).rows[0].count, 1, 'duplicate GET snapshots recover one historical answer');
+    await db.query("UPDATE frost_agent_tasks SET status='failed', error_code='native_child_failed' WHERE id=$1", [original.id]);
+    const failedChild = await repository.get('alice', original.conversation.id);
+    assert.equal(failedChild.messages[1].content, answer, 'successful root survives later child failure without claiming task success');
+
+    const router = createChatHistoryRouter({ repository });
+    const handler = router.stack.find(layer => layer.route
+      && layer.route.path === '/conversations/:id' && layer.route.methods.get).route.stack[0].handle;
+    let payload;
+    await handler({ session: { username: 'alice' }, params: { id: original.conversation.id } },
+      { set() {}, json(value) { payload = value; } }, error => { throw error; });
+    const resumed = resume('system', payload.conversation);
+    assert.equal(resumed.messages.filter(message => message.metadata.nativeRootResponse).length, 1);
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const appendSource = app.match(/^      function appendMessage\(role, content, metadata\) \{[^]*?^      \}/m)[0];
+    const rendered = [];
+    const context = { formatMarkdown: value => value, appendExecutionVisibility() {},
+      document: { createElement: () => ({ children: [], appendChild(child) { this.children.push(child); } }) },
+      messagesEl: { appendChild(node) { rendered.push(node); } } };
+    vm.runInNewContext(`${appendSource}\nthis.append = appendMessage;`, context);
+    resumed.messages.forEach(message => context.append(message.role, message.content, message.metadata));
+    assert.equal(rendered[1].innerHTML, answer);
+    assert.match(rendered[1].children[0].textContent, /Native root response.*tracked separately/);
+    console.log('ok  native root recovery: real PostgreSQL authority, concurrency, cached append, ordering and actual reload renderer');
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
+  await testNativeRootRecovery();
   await testRealOwnerClear();
   const pool = new MemoryPool();
   const firstProcess = createChatHistoryRepository(pool);

@@ -11,6 +11,118 @@ function text(value, max) {
 }
 
 function createChatHistoryRepository(pool) {
+  async function recoverNativeAnswersWithClient(client, owner, conversationId, taskId = null) {
+    const { rows: tasks } = await client.query(
+      `SELECT t.id, t.correlation_id, t.agent_id,
+              t.repository_context->'nativeAgent'->>'runId' AS native_run_id,
+              r.result_summary, r.completed_at
+       FROM frost_agent_tasks t
+       JOIN frost_chat_conversations c ON c.id::text = t.repository_context->'nativeAgent'->>'conversationId'
+         AND c.owner = t.owner
+       JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+       WHERE c.id = $1 AND c.owner = $2 AND ($3::uuid IS NULL OR t.id = $3)
+         AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+         AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         AND t.repository_context->'nativeAgent'->>'runId' ~* $4
+         AND t.correlation_id IS NOT NULL
+         AND (t.error_code IS NULL OR t.error_code NOT IN
+           ('native_root_failed', 'native_root_failed_unreconciled', 'native_submission_unknown'))
+         AND r.status = 'completed' AND r.error_code IS NULL AND r.completed_at IS NOT NULL
+         AND char_length(btrim(r.result_summary)) BETWEEN 1 AND 20000
+         AND t.result_summary = r.result_summary
+         AND (SELECT count(*) FROM frost_agent_runs all_runs WHERE all_runs.task_id = t.id) = 1
+         AND EXISTS (
+           SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
+             AND e.event_type = 'task.native_projection'
+             AND e.metadata->'nativeSubmission'->>'state' = 'terminal'
+             AND e.metadata->'nativeSubmission'->>'runId' = t.repository_context->'nativeAgent'->>'runId'
+         )
+       ORDER BY r.completed_at, t.id`,
+      [conversationId, owner, taskId, UUID_RE.source],
+    );
+    const messages = [];
+    for (const task of tasks) {
+      const metadata = { mode: 'agent', runtimeId: 'openclaw', agentId: task.agent_id,
+        taskId: task.id, turnId: task.correlation_id, nativeRunId: task.native_run_id,
+        nativeRootResponse: true };
+      const matching = await client.query(
+        `SELECT id, conversation_id, owner, role, content, metadata, created_at
+         FROM frost_chat_messages WHERE id = $1 OR
+           (conversation_id = $2 AND owner = $3 AND role = 'assistant' AND metadata->>'taskId' = $1::text)`,
+        [task.id, conversationId, owner],
+      );
+      function verify(row) {
+        if (row.owner !== owner || row.conversation_id !== conversationId || row.role !== 'assistant'
+            || row.metadata?.taskId !== task.id || row.content !== task.result_summary
+            || row.metadata?.mode !== 'agent' || row.metadata?.runtimeId !== 'openclaw'
+            || row.metadata?.agentId != null && row.metadata.agentId !== task.agent_id
+            || row.metadata?.nativeRunId != null && row.metadata.nativeRunId !== task.native_run_id
+            || row.metadata?.turnId != null && row.metadata.turnId !== task.correlation_id) {
+          throw new Error('Native root message identity conflict');
+        }
+      }
+      if (matching.rows.length > 1) throw new Error('Duplicate native root message bindings');
+      let message;
+      if (matching.rows.length) {
+        verify(matching.rows[0]);
+        message = matching.rows[0];
+        if (message.metadata.nativeRootResponse !== true
+            || message.metadata.nativeRunId !== task.native_run_id
+            || message.metadata.turnId !== task.correlation_id
+            || message.metadata.agentId !== task.agent_id
+            || new Date(message.created_at).getTime() !== new Date(task.completed_at).getTime()) {
+          const updated = await client.query(
+            `UPDATE frost_chat_messages SET metadata = $2::jsonb, created_at = $3
+             WHERE id = $1 RETURNING id, role, content, metadata, created_at`,
+            [message.id, JSON.stringify(metadata), task.completed_at],
+          );
+          message = updated.rows[0];
+        }
+      } else {
+        const inserted = await client.query(
+          `INSERT INTO frost_chat_messages (id, conversation_id, owner, role, content, metadata, created_at)
+           VALUES ($1, $2, $3, 'assistant', $4, $5::jsonb, $6)
+           ON CONFLICT (id) DO NOTHING RETURNING id, role, content, metadata, created_at`,
+          [task.id, conversationId, owner, task.result_summary, JSON.stringify(metadata), task.completed_at],
+        );
+        message = inserted.rows[0];
+        if (!message) {
+          const collision = await client.query(
+            'SELECT id, conversation_id, owner, role, content, metadata, created_at FROM frost_chat_messages WHERE id = $1',
+            [task.id],
+          );
+          if (!collision.rows[0]) throw new Error('Native root message insert was not confirmed');
+          verify(collision.rows[0]);
+          message = collision.rows[0];
+        }
+      }
+      messages.push({ id: message.id, role: message.role, content: message.content,
+        metadata: message.metadata, created_at: message.created_at });
+    }
+    return messages;
+  }
+
+  async function recoverNativeAnswers(owner, conversationId) {
+    if (!UUID_RE.test(conversationId)) return [];
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const owned = await client.query(
+        'SELECT id FROM frost_chat_conversations WHERE id = $1 AND owner = $2 FOR UPDATE',
+        [conversationId, owner],
+      );
+      const messages = owned.rows[0]
+        ? await recoverNativeAnswersWithClient(client, owner, conversationId) : [];
+      await client.query('COMMIT');
+      return messages;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async function create(owner, input = {}) {
     const id = crypto.randomUUID();
     const title = text(input.title, 120) || 'New conversation';
@@ -55,6 +167,7 @@ function createChatHistoryRepository(pool) {
       [id, owner],
     );
     if (!conversation.rows[0]) return null;
+    await recoverNativeAnswers(owner, id);
     const messages = await pool.query(
       `SELECT id, role, content, metadata, created_at
        FROM frost_chat_messages
@@ -102,6 +215,23 @@ function createChatHistoryRepository(pool) {
         await client.query('ROLLBACK');
         return null;
       }
+      if (input.role === 'assistant' && UUID_RE.test(metadata.taskId)) {
+        const native = await client.query(
+          `SELECT owner, repository_context->'nativeAgent'->>'conversationId' AS conversation_id
+           FROM frost_agent_tasks WHERE id = $1
+             AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'`,
+          [metadata.taskId],
+        );
+        if (native.rows[0]) {
+          if (native.rows[0].owner !== owner || native.rows[0].conversation_id !== conversationId) {
+            throw new Error('Native root message owner or conversation mismatch');
+          }
+          const canonical = await recoverNativeAnswersWithClient(client, owner, conversationId, metadata.taskId);
+          if (!canonical[0]) throw new Error('Authoritative native root answer is unavailable');
+          await client.query('COMMIT');
+          return canonical[0];
+        }
+      }
       const { rows } = await client.query(
         `INSERT INTO frost_chat_messages
            (id, conversation_id, owner, role, content, metadata)
@@ -123,7 +253,7 @@ function createChatHistoryRepository(pool) {
     }
   }
 
-  return { append, clear, create, get, list, update };
+  return { append, clear, create, get, list, recoverNativeAnswers, update };
 }
 
 module.exports = { createChatHistoryRepository, UUID_RE };

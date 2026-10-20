@@ -34,6 +34,18 @@ only for the same conversation, text and model. Only one native turn may be
 active per conversation. Client origin, native identity and repository-context
 overrides are not accepted.
 
+Native root answers are saved server-side in the existing chat messages,
+independent of the browser's lifetime. The task UUID is the message uniqueness
+key; recovery checks the owned conversation, original turn/reserved native run,
+matching terminal submission evidence and exactly one successful persisted run.
+Conversation reads recover missing historical answers through the same path.
+Concurrent reads and cached browser terminal appends reuse the authoritative
+answer, never client-supplied text. An identity collision or unavailable
+authoritative answer is an error, not a successful duplicate.
+Recovered answers retain the root completion timestamp for history ordering
+and are labelled as root responses, not proof of child/task settlement.
+Failed or ambiguous roots cannot supply an answer through this path.
+
 Already claimed, disconnected or archived native runs are never automatically
 resubmitted or rotated to a replacement session. Stale native tasks remain
 nonterminal with an explicit reconciliation-required activity, separate from

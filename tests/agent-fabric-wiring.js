@@ -139,6 +139,7 @@ check('production native admission is wired to runtime hello qualification, not 
   const server = read('server.js');
   const adapters = read('lib/agentRuntimeAdapters.js');
   assert.match(server, /nativeAgentAdmission: createNativeAgentAdmission\(\{/);
+  assert.match(server, /persistNativeAnswers: \(owner, id\) => createChatHistoryRepository\(dal\.getPool\(\)\)\.recoverNativeAnswers\(owner, id\)/);
   assert.match(adapters, /checkNativeAdmission: hello => options\.nativeAgentAdmission\(task, \{ hello \}\)/);
   assert.ok(read('lib/nativeAgentMode.js').includes("SNFX_NATIVE_AGENT_MODE_ENABLED === 'true'"),
     'production callback does not implicitly turn native mode on');
