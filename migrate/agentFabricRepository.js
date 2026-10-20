@@ -284,9 +284,16 @@ function createAgentFabricRepository(pool) {
     async settleNativeTask(taskId, runId, failed) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks
-         SET status = $3::varchar, progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE progress END,
-             error_code = $4, current_activity = $5, completed_at = NOW(), updated_at = NOW()
-         WHERE id = $1 AND status = 'running' AND error_code = 'native_delegation_unreconciled'
+         SET status = CASE WHEN error_code = 'native_root_failed_unreconciled' THEN 'failed' ELSE $3::varchar END,
+             progress = CASE WHEN $3::varchar = 'completed'
+               AND error_code <> 'native_root_failed_unreconciled' THEN 100 ELSE progress END,
+             error_code = CASE WHEN error_code = 'native_root_failed_unreconciled'
+               THEN 'native_root_failed' ELSE $4 END,
+             current_activity = CASE WHEN error_code = 'native_root_failed_unreconciled'
+               THEN 'Native root failed; correlated children settled' ELSE $5 END,
+             completed_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND status = 'running'
+           AND error_code IN ('native_delegation_unreconciled', 'native_root_failed_unreconciled')
            AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND repository_context->'nativeAgent'->>'runId' = $2
          RETURNING ${taskProjection()}`,

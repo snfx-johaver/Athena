@@ -101,7 +101,7 @@ function memoryRepository() {
     },
     async settleNativeTask(taskId, runId, failed) {
       const task = tasks.get(taskId);
-      if (task.status !== 'running' || task.error_code !== 'native_delegation_unreconciled'
+      if (task.status !== 'running' || !['native_delegation_unreconciled', 'native_root_failed_unreconciled'].includes(task.error_code)
           || task.repository_context.nativeAgent.runId !== runId) return null;
       return this.updateTask(taskId, { status: failed ? 'failed' : 'completed',
         errorCode: failed ? 'native_child_failed' : null,
@@ -526,6 +526,40 @@ function memoryRepository() {
         const unknown = await service.readTask(created.task.id, 'alice');
         assert.equal(unknown.status, 'running', 'graph settlement cannot turn an unknown root submission into success');
       }
+    }
+  });
+
+  await check('native failed roots retain the conversation reservation until children and pending approvals settle', async () => {
+    const crypto = require('crypto');
+    for (const scenario of ['active-child', 'pending-approval', 'unknown-graph', 'empty', 'unknown-root']) {
+      const repository = memoryRepository();
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        readConversation: async () => ({ mode: 'agent' }),
+        adapters: new Map([['openclaw', {
+          capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+          startNativeTurn: async task => ({ ok: false, code: 'model_error', summary: 'Root failed',
+            nativeSubmission: { runId: task.repository_context.nativeAgent.runId,
+              state: scenario === 'unknown-root' ? 'submission_unknown' : 'terminal' } }),
+          reconcileNativeTurn: async task => ({ ok: true, nativeProjection: {
+            turn: { status: scenario === 'active-child' ? 'active' : scenario === 'unknown-graph' ? 'unavailable' : 'settled' },
+            approvals: { status: 'available', items: scenario === 'pending-approval' ? [{
+              id: 'pending-native', sourceSessionKey: task.repository_context.nativeAgent.sessionKey,
+              kind: 'plugin', title: 'Pending effect', expiresAtMs: Date.now() + 60000,
+              allowedDecisions: ['deny'],
+            }] : [] },
+          } }),
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        objective: 'Inspect devices', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
+      await service.executeTask(created.task.id);
+      assert.equal((await repository.getTask(created.task.id, 'alice')).status, 'running', scenario);
+      assert.equal(repository.events.some(event => event.event_type === 'task.failed'), false);
+      const latest = await service.readTask(created.task.id, 'alice');
+      assert.equal(latest.status, scenario === 'empty' ? 'failed' : 'running', scenario);
+      assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
     }
   });
 
@@ -2452,7 +2486,14 @@ function memoryRepository() {
       ]);
       assert.equal(settlements.filter(Boolean).length, 1, 'native settlement is atomic under concurrent readers');
       assert.equal(settlements.find(Boolean).status, 'completed');
-      assert.ok(await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID() }));
+      const failedRoot = await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID() });
+      assert.ok(failedRoot);
+      await repository.claimRun(failedRoot.id, 'openclaw');
+      await repository.updateTask(failedRoot.id, { errorCode: 'native_root_failed_unreconciled' });
+      const failedSettled = await repository.settleNativeTask(failedRoot.id,
+        nativeInput.repositoryContext.nativeAgent.runId, false);
+      assert.equal(failedSettled.status, 'failed', 'persisted failed root cannot become success even with a settled empty child graph');
+      assert.equal(failedSettled.error_code, 'native_root_failed');
       const legacyInput = { ...nativeInput, owner: 'legacy-owner', repositoryContext: {} };
       assert.ok(await repository.createTask(legacyInput));
       assert.ok(await repository.createTask(legacyInput), 'native partial indexes do not change legacy correlation semantics');

@@ -44,6 +44,8 @@ Other native approval kinds are visible but cannot yet be resolved here.
 Current-session graph reads use `sessions.describe` and explicitly paginated
 `sessions.list` descendant queries, including archived rows. Missing,
 changing, inaccessible or bounded-out snapshots are unavailable, not empty.
+Each parent incarnation and lifecycle is checked before and after its child
+pages; a rotated intermediate parent invalidates the crawl, not only a changed root.
 The session graph alone does not attribute children to a particular root turn.
 Optional native `spawnParentRunId`, `subagentRunId` and
 `subagentExecutionStatus` projections can supply that attribution; absent
@@ -64,6 +66,9 @@ submission cannot settle from graph data alone. Task cancellation stops only the
 correlated child run IDs, never a key-wide conversation cascade that could
 stop a newer root. Missing child attribution remains incomplete. An exact
 abort acknowledgement never proves physical quiescence.
+An observed failed root likewise retains the conversation reservation while
+children or approvals remain active/unknown. Its root failure is persisted
+separately and can settle only as failed after reconciliation, never completed.
 
 This is a disabled migration foundation, not completed Agent capability
 parity. Enabling execution requires installed native configuration and

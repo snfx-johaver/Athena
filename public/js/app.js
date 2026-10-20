@@ -11497,7 +11497,12 @@
               });
             });
           }
+          var visibleNativeApproval = null;
+          var nativeDecisionInFlight = false;
           function renderVisibleApproval(envelope) {
+            var nativeSignature = envelope.nativeOwner ? JSON.stringify(envelope) : null;
+            if (envelope.nativeOwner && (nativeDecisionInFlight || nativeSignature === visibleNativeApproval)) return;
+            visibleNativeApproval = nativeSignature;
             taskMessage.replaceChildren();
             var heading = document.createElement('strong');
             heading.textContent = envelope.summary || 'Approval required';
@@ -11540,6 +11545,8 @@
               button.type = 'button';
               button.textContent = label;
               button.addEventListener('click', function() {
+                if (envelope.nativeOwner && nativeDecisionInFlight) return;
+                if (envelope.nativeOwner) nativeDecisionInFlight = true;
                 Array.from(actions.querySelectorAll('button')).forEach(function(item) {
                   item.disabled = true;
                 });
@@ -11562,6 +11569,8 @@
                   var failure = document.createElement('p');
                   failure.textContent = error.message;
                   taskMessage.appendChild(failure);
+                }).finally(function() {
+                  if (envelope.nativeOwner) nativeDecisionInFlight = false;
                 });
               });
               actions.appendChild(button);
@@ -11599,6 +11608,8 @@
                 renderVisibleApproval(approvals[0]);
                 return;
               }
+              if (nativeDecisionInFlight) return;
+              visibleNativeApproval = null;
               var graph = latest.native_projection.graph;
               var state = graph && graph.status === 'available'
                 ? 'Current native session graph: ' + (graph.nodes.length - 1) + ' descendants; '
@@ -11635,6 +11646,7 @@
             onProgress: function(data) {
               if (turn.interrupted) return;
               updateRequestPath('responding', null, requestPath.id);
+              if (visibleNativeApproval || nativeDecisionInFlight) return;
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
                 + (data.metadata && data.metadata.rootTerminal === true
@@ -11647,11 +11659,12 @@
             onReconnecting: function(latest) {
               if (turn.interrupted) return;
               updateRequestPath('interrupted', null, requestPath.id);
+              if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (latest && latest.current_activity) {
                 taskMessage.innerHTML = formatMarkdown(
                   '**' + (latest.title || task.title || 'Agent task')
                   + '**\n\n' + latest.current_activity
-                  + (latest.error_code === 'native_delegation_unreconciled' && latest.result_summary
+                  + (['native_delegation_unreconciled', 'native_root_failed_unreconciled'].includes(latest.error_code) && latest.result_summary
                     ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : '')
                   + '\n\nLive updates interrupted; reconnecting.'
                 );

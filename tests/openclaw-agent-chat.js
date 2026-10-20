@@ -2018,7 +2018,9 @@ async function httpTurnFixture(options = {}) {
         if (method === 'sessions.messages.subscribe') return { approvalReplay: {
           sessionKey: root, updatedAtMs: Date.now(), truncated: false, approvals: [pending],
         } };
-        if (method === 'sessions.describe') return { session: { key: root, sessionId: 'root-incarnation' } };
+        if (method === 'sessions.describe') return { session: { key: params.key,
+          sessionId: params.key === root ? 'root-incarnation'
+            : params.key === 'agent:sentinel:grandchild' ? 'grandchild-incarnation' : 'child-incarnation' } };
         if (method === 'sessions.list') {
           const rows = params.spawnedBy === root ? [{
             key: 'agent:grid:child', sessionId: 'child-incarnation', agentId: 'grid',
@@ -2067,6 +2069,17 @@ async function httpTurnFixture(options = {}) {
       }, root, 'main');
       assert.equal(nestedGraph.graph.nodes.length, 3);
       assert.equal(nestedGraph.graph.activeCount, 2, 'recursive descendant pages are actually traversed');
+      for (const changedField of ['sessionId', 'lifecycleRevision']) {
+        let childReads = 0;
+        const rotated = await readNativeProjection(async (method, params) => {
+          const value = await request(method, params);
+          if (method === 'sessions.describe' && params.key === 'agent:grid:child' && ++childReads > 1) {
+            value.session[changedField] = 'rotated-child';
+          }
+          return value;
+        }, root, 'main');
+        assert.equal(rotated.graph.status, 'unavailable', `child ${changedField} changed during its page`);
+      }
       for (const mutation of ['root-changed', 'changing-page', 'cycle', 'graph-limit', 'old-incarnation']) {
         let describes = 0;
         const result = await readNativeProjection(async (method, params) => {
@@ -2114,6 +2127,14 @@ async function httpTurnFixture(options = {}) {
         if (length === 16384) assert.equal(preview.approvals.items[0].detail.length, length,
           'the entire valid native preview is retained without truncation');
       }
+      const astral = await readNativeProjection(async (method, params) => {
+        const value = await request(method, params);
+        if (method === 'sessions.messages.subscribe') value.approvalReplay.approvals = [{
+          ...pending, presentation: { ...pending.presentation, detail: '\u{1F600}'.repeat(16384) },
+        }];
+        return value;
+      }, root, 'main');
+      assert.equal(astral.approvals.status, 'available', 'native maxLength counts Unicode codepoints, not UTF16 units');
       const stops = [];
       const cancel = await abortNativeTurn(async (method, params) => {
         if (method === 'sessions.abort') {

@@ -24,6 +24,44 @@ function check(name, fn) {
 
 console.log('Agent fabric wiring\n');
 
+check('native approval snapshots preserve disabled in-flight controls and deduplicate unchanged rendering', () => {
+  const vm = require('vm');
+  const app = read('public/js/app.js');
+  const start = app.indexOf('          var visibleNativeApproval = null;');
+  let renders = 0;
+  let requests = 0;
+  let complete;
+  function element() {
+    return { children: [], append(...items) { this.children.push(...items); },
+      appendChild(item) { this.children.push(item); }, addEventListener(_type, handler) { this.click = handler; },
+      querySelectorAll() { return this.children; } };
+  }
+  const message = element();
+  message.replaceChildren = () => { renders++; message.children = []; };
+  const context = { document: { createElement: element, createTextNode: text => ({ text }) },
+    taskMessage: message, taskExecution: {}, cancelControl: {}, appendExecutionVisibility() {},
+    decideVisibleApproval() { requests++; return { then() { return this; }, catch() { return this; },
+      finally(callback) { complete = callback; return this; } }; } };
+  vm.createContext(context);
+  const functionEnd = app.indexOf('\n          }\n', app.indexOf('function renderVisibleApproval', start)) + 13;
+  vm.runInContext(app.slice(start, functionEnd), context);
+  const envelope = { nativeOwner: true, approvalId: 'native-one', actions: ['approve', 'deny'] };
+  context.renderVisibleApproval(envelope);
+  const button = message.children[2].children[0];
+  button.click();
+  assert.equal(button.disabled, true);
+  context.renderVisibleApproval({ ...envelope });
+  context.renderVisibleApproval({ ...envelope, approvalId: 'native-two' });
+  button.click();
+  assert.equal(renders, 1);
+  assert.equal(requests, 1);
+  complete();
+  context.renderVisibleApproval({ ...envelope });
+  assert.equal(renders, 1, 'identical pending snapshot does not re-enable submitted decision');
+  context.renderVisibleApproval({ ...envelope, approvalId: 'native-two' });
+  assert.equal(renders, 2);
+});
+
 check('startup starts dispatch before bounded handoff recovery and logs recovery failure', () => {
   const server = read('server.js');
   const start = server.indexOf('agentDispatcher.start();');
