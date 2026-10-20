@@ -1280,6 +1280,7 @@ snfx-online/
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
     nativeAgentMode.js        Disabled native Agent identity and admission boundary
+    nativeAgentProjection.js Native current-session graph and pending approval projection
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
     embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle

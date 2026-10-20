@@ -32,16 +32,53 @@ physical tool quiescence and therefore remains unconfirmed in this slice.
 Ambiguous acceptance or transport failure stays nonterminal and requires
 reconciliation of the reserved identity; HTTP retries never resubmit it.
 Native approval requests can be projected, but the generic legacy approval
-resolver is not attached to native turns until its identity mapping is qualified.
+resolver is not attached to native turns. Task reads use a bounded,
+connection-scoped native subscription and authoritative pending snapshot.
+Native plugin decisions re-read that snapshot and resolve the exact native ID
+through `plugin.approval.resolve`; native expiry and the active runtime closure
+remain authoritative. The local approval UUID only maps existing UI controls
+to that native ID; it is not an effect fingerprint or another approval owner.
+`{ok:true}` means the decision was recorded, not that an effect executed.
+Other native approval kinds are visible but cannot yet be resolved here.
+
+Current-session graph reads use `sessions.describe` and explicitly paginated
+`sessions.list` descendant queries, including archived rows. Missing,
+changing, inaccessible or bounded-out snapshots are unavailable, not empty.
+The session graph alone does not attribute children to a particular root turn.
+Optional native `spawnParentRunId`, `subagentRunId` and
+`subagentExecutionStatus` projections can supply that attribution; absent
+birth edges remain unavailable, without timestamp guesses or historical
+backfill. Root responses are retained separately while children are active or
+unknown. `terminal` proves only that an execution ended: even matching
+`lastRunId` and a presented `done` status do not independently prove its
+outcome. Optional `subagentRunOutcome.status` must come from the same selected
+persisted execution as `subagentRunId`: terminal plus `ok` and exact
+`reason: 'subagent-complete'` proves exact agent-run success, not physical
+effects. A killed/error reason cannot reuse an earlier physical success.
+Missing reason on an `ok` outcome, missing outcome or `unknown` outcomes remain
+unavailable; exact terminal `error`/`timeout` outcomes fail the task only after
+all correlated children have settled. A pure conversation can settle from an
+observed root terminal plus a complete empty current-turn child graph.
+Settlement also requires an authoritative empty pending snapshot; an unknown
+submission cannot settle from graph data alone. Task cancellation stops only the reserved root run and
+correlated child run IDs, never a key-wide conversation cascade that could
+stop a newer root. Missing child attribution remains incomplete. An exact
+abort acknowledgement never proves physical quiescence.
 
 This is a disabled migration foundation, not completed Agent capability
 parity. Enabling execution requires installed native configuration and
 pre-effect approval qualification, child graph/pending approval snapshot
 reconciliation, and verified descendant cancellation. Explicit execution
-constraints supplied to the task API are unsupported here, rather than
+enforced-scope constraints supplied to the task API are unsupported here, rather than
 converted into an unenforced prompt or an automatic grant. Natural-language
-constraints are not parsed into authority by this migration. No production
+instructions remain in the original native prompt; they are not parsed into
+security authority by this migration. No production
 enablement or live acceptance is implied by offline tests.
+The shared typed/voice request preserves recognized public-only source intent
+as a structured constraint. The server independently rejects recognized
+public-only requests before dispatch until a native public-tool boundary is
+qualified. Recognition is only a conservative refusal signal, not evidence
+that arbitrary natural-language constraints are enforced.
 
 The Frost interface has two explicit interaction modes:
 

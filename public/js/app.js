@@ -11429,6 +11429,8 @@
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
               ...(nativeTurn ? { mode: 'native-agent', conversationId: conversationId, turnId: nativeTurnId } : {}),
+              ...(nativeTurn && window.FrostSourcePolicy.sourceRequestPolicy(objective).publicOnly
+                ? { constraints: { publicOnly: true } } : {}),
               ...(!nativeTurn && explicitAgentTaskExecution(objective)
                 ? { execution: explicitAgentTaskExecution(objective) } : {}),
               ...(taskModel ? { model: taskModel } : {}),
@@ -11504,8 +11506,13 @@
             var preview = envelope.preview || {};
             [
               ['Owner', envelope.owner && [envelope.owner.agent, envelope.owner.server, envelope.owner.tool].filter(Boolean).join(' · ')],
-              ['Effect', [envelope.effectClass, envelope.riskClass].filter(Boolean).join(' · ')],
+              ['Effect', envelope.nativeOwner ? '' : [envelope.effectClass, envelope.riskClass].filter(Boolean).join(' · ')],
               ['Scope', envelope.scope],
+              ['Native description', envelope.nativeOwner ? preview.description : ''],
+              ['Native detail', envelope.nativeOwner ? preview.detail : ''],
+              ['Native plugin', envelope.nativeOwner ? preview.pluginId : ''],
+              ['Native scope', envelope.nativeOwner ? preview.nativeScope : ''],
+              ['Native severity', envelope.nativeOwner ? preview.severity : ''],
               ['Channel', [preview.channel, preview.accountLabel].filter(Boolean).join(' · ')],
               ['Recipients', Array.isArray(preview.recipients) ? preview.recipients.join(', ') : ''],
               ['Subject', preview.subject],
@@ -11543,7 +11550,8 @@
                     inputEl.focus();
                   }
                   taskMessage.appendChild(document.createTextNode(
-                    decision === 'approve' ? ' Approval granted.'
+                    envelope.nativeOwner ? ' Decision submitted to the native approval owner; effect outcome is not implied.'
+                      : decision === 'approve' ? ' Approval granted.'
                       : edit ? ' Previous revision cancelled; edit and submit a new revision.'
                         : ' Action cancelled with no effect.'
                   ));
@@ -11561,18 +11569,22 @@
             if (envelope.actions && envelope.actions.includes('edit')) {
               actionButton('Edit', 'cancel', true);
             }
-            actionButton(
+            if (!envelope.nativeOwner || envelope.actions && envelope.actions.includes('approve')) actionButton(
               envelope.actions && envelope.actions.includes('approve_send')
                 ? 'Approve & Send' : 'Approve',
               'approve',
               false,
             );
-            actionButton(
+            if (!envelope.nativeOwner || envelope.actions && envelope.actions.includes('deny')) actionButton(
               envelope.actions && envelope.actions.includes('cancel') ? 'Cancel' : 'Deny',
               envelope.actions && envelope.actions.includes('cancel') ? 'cancel' : 'reject',
               false,
             );
             taskMessage.append(heading, details, actions);
+            if (envelope.nativeOwner && envelope.actions && !envelope.actions.length) {
+              taskMessage.appendChild(document.createTextNode(
+                ' This native approval type cannot be resolved through this projection.'));
+            }
             appendExecutionVisibility(taskMessage, taskExecution);
             taskMessage.appendChild(cancelControl);
           }
@@ -11580,6 +11592,32 @@
             task: task,
             fetch: fetch,
             EventSource: EventSource,
+            onSnapshot: function(latest) {
+              if (turn.interrupted || !latest.native_projection) return;
+              var approvals = latest.native_pending_approvals || [];
+              if (approvals.length) {
+                renderVisibleApproval(approvals[0]);
+                return;
+              }
+              var graph = latest.native_projection.graph;
+              var state = graph && graph.status === 'available'
+                ? 'Current native session graph: ' + (graph.nodes.length - 1) + ' descendants; '
+                  + graph.activeCount + ' active; ' + graph.unknownCount + ' unknown.'
+                : 'Native session graph unavailable; descendant state is not settled.';
+              var nativeTurn = latest.native_projection.turn;
+              state += nativeTurn && nativeTurn.status !== 'unavailable'
+                ? '\n\nCurrent turn: ' + nativeTurn.status + '; ' + nativeTurn.childCount + ' attributed descendants.'
+                : '\n\nExact turn settlement unavailable.';
+              if (latest.native_projection.approvals && latest.native_projection.approvals.status !== 'available') {
+                state += '\n\nNative pending approval reconciliation unavailable.';
+              }
+              taskMessage.innerHTML = formatMarkdown('**' + (task.title || 'Agent task') + '**\n\n'
+                + (latest.current_activity || latest.status) + '\n\n' + state
+                + (latest.result_summary
+                  ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : ''));
+              appendExecutionVisibility(taskMessage, taskExecution);
+              taskMessage.appendChild(cancelControl);
+            },
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
               if (lifecycleProjector) {
@@ -11599,6 +11637,9 @@
               updateRequestPath('responding', null, requestPath.id);
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
+                + (data.metadata && data.metadata.rootTerminal === true
+                  && typeof data.metadata.rootAnswer === 'string'
+                  ? '\n\n**Root response (delegation not yet settled)**\n\n' + data.metadata.rootAnswer : '')
               );
               appendExecutionVisibility(taskMessage, taskExecution);
               taskMessage.appendChild(cancelControl);
@@ -11610,6 +11651,8 @@
                 taskMessage.innerHTML = formatMarkdown(
                   '**' + (latest.title || task.title || 'Agent task')
                   + '**\n\n' + latest.current_activity
+                  + (latest.error_code === 'native_delegation_unreconciled' && latest.result_summary
+                    ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : '')
                   + '\n\nLive updates interrupted; reconnecting.'
                 );
                 appendExecutionVisibility(taskMessage, taskExecution);

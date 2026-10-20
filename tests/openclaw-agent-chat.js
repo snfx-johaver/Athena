@@ -78,6 +78,10 @@ function fakePackages(scenario = {}) {
 
     async request(method, params, requestOptions) {
       this.calls.push({ method, params, requestOptions });
+      if (scenario.nativeRequest && ['sessions.messages.subscribe', 'sessions.messages.unsubscribe',
+        'sessions.list', 'plugin.approval.resolve'].includes(method)) {
+        return scenario.nativeRequest(method, params);
+      }
       const configuredDurations = scenario.requestDurations && scenario.requestDurations[method];
       const duration = Array.isArray(configuredDurations)
         ? configuredDurations.shift()
@@ -315,8 +319,8 @@ function fakePackages(scenario = {}) {
       throw new Error(`Unexpected method ${method}`);
     }
 
-    async stopAndWait() {}
-    stop() {}
+    async stopAndWait() { this.stopped = true; }
+    stop() { this.stopped = true; }
   }
 
   return { GatewayClient, GatewayClientRequestError, PROTOCOL_VERSION: 4 };
@@ -1997,6 +2001,238 @@ async function httpTurnFixture(options = {}) {
       } finally {
         fs.rmSync(directory, { recursive: true, force: true });
       }
+    });
+
+    await check('native snapshot uses actual paginated graph and pending native IDs without dispatch or borrowed fingerprints', async () => {
+      const { readNativeProjection, resolveNativeApproval, abortNativeTurn } = require('../lib/nativeAgentProjection');
+      const root = 'agent:main:native-fixture';
+      const calls = [];
+      const pending = {
+        id: 'native-approval-id', sourceSessionKey: root, status: 'pending',
+        createdAtMs: Date.now() - 1000, expiresAtMs: Date.now() + 60000,
+        presentation: { kind: 'plugin', title: 'Confirm native effect', description: 'Native owner preview',
+          agentId: 'main', allowedDecisions: ['allow-once', 'deny'] },
+      };
+      const request = async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+          sessionKey: root, updatedAtMs: Date.now(), truncated: false, approvals: [pending],
+        } };
+        if (method === 'sessions.describe') return { session: { key: root, sessionId: 'root-incarnation' } };
+        if (method === 'sessions.list') {
+          const rows = params.spawnedBy === root ? [{
+            key: 'agent:grid:child', sessionId: 'child-incarnation', agentId: 'grid',
+            parentSessionKey: root, parentSessionId: 'root-incarnation', spawnedBy: root, status: 'running',
+          }] : [];
+          return { sessions: rows, count: rows.length, totalCount: rows.length, hasMore: false, nextOffset: null };
+        }
+        if (method === 'plugin.approval.resolve') return { ok: true };
+        throw new Error('Unexpected request');
+      };
+      const projected = await readNativeProjection(request, root, 'main');
+      assert.equal(calls[0].method, 'sessions.messages.subscribe', 'subscribe precedes authoritative snapshots');
+      assert.equal(projected.graph.status, 'available');
+      assert.equal(projected.graph.activeCount, 1);
+      assert.equal(projected.graph.turnAttribution, 'unavailable');
+      assert.equal(projected.approvals.items[0].id, pending.id);
+      assert.equal(projected.approvals.items[0].runId, undefined, 'no invented per-turn identity');
+      const raced = await readNativeProjection(request, root, 'main', [{
+        sessionKey: root, phase: 'terminal', updatedAtMs: Date.now(), approval: { id: pending.id },
+      }]);
+      assert.equal(raced.approvals.items.length, 0, 'a terminal event cannot be resurrected by an older pending snapshot');
+      assert.equal((await resolveNativeApproval(request, root, 'main',
+        { id: pending.id, sourceSessionKey: root, kind: 'plugin' }, 'allow-once', [{
+          sessionKey: root, phase: 'terminal', updatedAtMs: Date.now(), approval: { id: pending.id },
+        }])).ok, false, 'terminal snapshot/event race cannot send an allow decision');
+      const paged = await readNativeProjection(async (method, params) => {
+        const value = await request(method, params);
+        if (method === 'sessions.list' && params.spawnedBy === root) {
+          if (params.offset) value.sessions[0].key = 'agent:grid:second-child';
+          return { ...value, totalCount: 2, hasMore: !params.offset, nextOffset: params.offset ? null : 1 };
+        }
+        return value;
+      }, root, 'main');
+      assert.equal(paged.graph.nodes.length, 3, 'explicit second page is read even when the first page is short');
+      assert.equal(paged.graph.complete, true);
+      const nestedGraph = await readNativeProjection(async (method, params) => {
+        const value = await request(method, params);
+        if (method === 'sessions.list' && params.spawnedBy === 'agent:grid:child') return {
+          ...value, count: 1, totalCount: 1, sessions: [{
+            key: 'agent:sentinel:grandchild', sessionId: 'grandchild-incarnation', agentId: 'sentinel',
+            parentSessionKey: params.spawnedBy, parentSessionId: 'child-incarnation',
+            spawnedBy: params.spawnedBy, status: 'queued',
+          }],
+        };
+        return value;
+      }, root, 'main');
+      assert.equal(nestedGraph.graph.nodes.length, 3);
+      assert.equal(nestedGraph.graph.activeCount, 2, 'recursive descendant pages are actually traversed');
+      for (const mutation of ['root-changed', 'changing-page', 'cycle', 'graph-limit', 'old-incarnation']) {
+        let describes = 0;
+        const result = await readNativeProjection(async (method, params) => {
+          const value = await request(method, params);
+          if (method === 'sessions.describe' && mutation === 'root-changed' && ++describes > 1) {
+            value.session.sessionId = 'replacement-incarnation';
+          }
+          if (method === 'sessions.list' && params.spawnedBy === root) {
+            if (mutation === 'old-incarnation') value.sessions[0].parentSessionId = 'old-incarnation';
+            if (mutation === 'changing-page') return { ...value, totalCount: params.offset ? 3 : 2,
+              hasMore: !params.offset, nextOffset: params.offset ? null : 1 };
+            if (mutation === 'graph-limit') return { ...value, count: 50, totalCount: 150,
+              hasMore: params.offset < 100, nextOffset: params.offset < 100 ? params.offset + 50 : null,
+              sessions: Array.from({ length: 50 }, (_, index) =>
+                ({ ...value.sessions[0], key: `bounded-child-${params.offset + index}` })) };
+          }
+          if (method === 'sessions.list' && params.spawnedBy === 'agent:grid:child' && mutation === 'cycle') {
+            return { ...value, count: 1, totalCount: 1, sessions: [{ key: root,
+              sessionId: 'root-incarnation', agentId: 'main', parentSessionKey: params.spawnedBy,
+              parentSessionId: 'child-incarnation', spawnedBy: params.spawnedBy, status: 'running' }] };
+          }
+          return value;
+        }, root, 'main');
+        assert.equal(result.graph.status, mutation === 'old-incarnation' ? 'available' : 'unavailable', mutation);
+        if (mutation === 'old-incarnation') assert.equal(result.graph.nodes.length, 1);
+      }
+      assert.equal((await readNativeProjection(request, root, 'main', [null])).approvals.status, 'unavailable');
+      assert.equal((await readNativeProjection(async (method, params) => {
+        const value = await request(method, params);
+        if (method === 'sessions.messages.subscribe') value.approvalReplay.approvals = [{ ...pending, sourceSessionKey: undefined }];
+        return value;
+      }, root, 'main')).approvals.status, 'unavailable', 'audience session cannot substitute for an absent approval source');
+      assert.equal((await resolveNativeApproval(async (method, params) =>
+        method === 'plugin.approval.resolve' ? { ok: false } : request(method, params), root, 'main',
+      { id: pending.id, sourceSessionKey: root, kind: 'plugin' }, 'allow-once')).ok, false);
+      for (const length of [16384, 16385]) {
+        const preview = await readNativeProjection(async (method, params) => {
+          const value = await request(method, params);
+          if (method === 'sessions.messages.subscribe') value.approvalReplay.approvals = [{
+            ...pending, presentation: { ...pending.presentation, detail: 'x'.repeat(length) },
+          }];
+          return value;
+        }, root, 'main');
+        assert.equal(preview.approvals.status, length === 16384 ? 'available' : 'unavailable');
+        if (length === 16384) assert.equal(preview.approvals.items[0].detail.length, length,
+          'the entire valid native preview is retained without truncation');
+      }
+      const stops = [];
+      const cancel = await abortNativeTurn(async (method, params) => {
+        if (method === 'sessions.abort') {
+          stops.push(params);
+          return { ok: true, status: 'aborted', abortedRunId: params.runId };
+        }
+        const value = await request(method, params);
+        if (method === 'sessions.list' && params.spawnedBy === root) {
+          Object.assign(value.sessions[0], { spawnParentRunId: 'requested-root-run',
+            subagentRunId: 'owned-child-run', subagentExecutionStatus: 'running' });
+          value.sessions.push({ ...value.sessions[0], key: 'historical-child',
+            spawnParentRunId: 'different-root-run', subagentRunId: 'unrelated-child-run' });
+          value.count = value.totalCount = 2;
+        }
+        return value;
+      }, root, 'main', 'requested-root-run');
+      assert.equal(cancel.status, 'acknowledged');
+      assert.equal(cancel.physicalQuiescence, false);
+      assert.deepEqual(stops.map(item => item.runId), ['requested-root-run', 'owned-child-run']);
+      assert.ok(stops.every(item => item.runId), 'task cancellation never widens to key-only cascade');
+      const incomplete = await abortNativeTurn(async (method, params) => {
+        if (method === 'sessions.abort') return { ok: true, status: 'aborted',
+          abortedRunId: params.runId, warning: 'partial' };
+        return request(method, params);
+      }, root, 'main', 'requested-root-run');
+      assert.equal(incomplete.status, 'incomplete');
+      for (const override of [
+        { sourceSessionKey: 'agent:foreign:source' }, { id: 'different-id' }, { kind: 'exec' },
+      ]) {
+        const before = calls.filter(call => call.method.endsWith('.resolve')).length;
+        const result = await resolveNativeApproval(request, root, 'main',
+          { id: pending.id, sourceSessionKey: root, kind: 'plugin', ...override }, 'allow-once');
+        assert.equal(result.ok, false);
+        assert.equal(calls.filter(call => call.method.endsWith('.resolve')).length, before);
+      }
+      assert.equal((await resolveNativeApproval(request, root, 'main',
+        { id: pending.id, sourceSessionKey: root, kind: 'plugin' }, 'allow-once')).ok, true);
+      assert.deepEqual(calls.at(-1), { method: 'plugin.approval.resolve',
+        params: { id: pending.id, decision: 'allow-once' } });
+      for (const mutation of ['truncated', 'foreign', 'bad-page', 'missing-page-proof', 'failed-read']) {
+        const invalid = await readNativeProjection(async (method, params) => {
+          if (mutation === 'failed-read') throw new Error('PRIVATE failure');
+          const value = await request(method, params);
+          if (method === 'sessions.messages.subscribe') {
+            if (mutation === 'truncated') value.approvalReplay.truncated = true;
+            if (mutation === 'foreign') value.approvalReplay = { ...value.approvalReplay, sessionKey: 'foreign' };
+          }
+          if (method === 'sessions.list' && mutation === 'bad-page') value.nextOffset = 'untrusted';
+          if (method === 'sessions.list' && mutation === 'missing-page-proof') delete value.hasMore;
+          return value;
+        }, root, 'main');
+        assert.equal(mutation.includes('page') ? invalid.graph.status : invalid.approvals.status, 'unavailable');
+        assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE/);
+      }
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-reconcile-'));
+      try {
+        const seed = 'reconcile-native';
+        const key = sessionKeyFor(seed, 'main');
+        const scenario = { nativeRequest: async (method) => {
+          if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+            sessionKey: key, updatedAtMs: Date.now(), truncated: false, approvals: [],
+          } };
+          return { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
+        } };
+        const adapter = createOpenClawRuntimeAdapter({
+          env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+          clientPackages: fakePackages(scenario), deviceStore: createDeviceStore(directory),
+        });
+        const task = { objective: 'Original native input', repository_context: {
+          nativeAgent: { sessionSeed: seed, runId: crypto.randomUUID() },
+        } };
+        const result = await adapter.reconcileNativeTurn(task);
+        assert.equal(result.ok, true);
+        assert.equal(result.nativeProjection.graph.status, 'available');
+        assert.equal(scenario.agentCalls, undefined, 'reconciliation never sends model input');
+        assert.equal(scenario.clients[0].stopped, true);
+        assert.ok(scenario.clients[0].calls.some(call => call.method === 'sessions.messages.unsubscribe'));
+        scenario.nativeRequest = async () => { throw new Error('PRIVATE disconnected timeout'); };
+        const unavailable = await adapter.reconcileNativeTurn(task);
+        assert.equal(unavailable.nativeProjection.graph.status, 'unavailable');
+        assert.equal(scenario.clients.at(-1).stopped, true, 'failed and timed-out reads close their Gateway client');
+        assert.doesNotMatch(JSON.stringify(unavailable), /PRIVATE/);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    await check('native turn settlement needs immutable matching birth edges and exact child outcomes across nested sessions', async () => {
+      const { nativeTurnState } = require('../lib/nativeAgentProjection');
+      const root = { key: 'root' };
+      const child = { key: 'child', parentSessionKey: 'root', spawnParentRunId: 'root-run',
+        subagentRunId: 'child-run', subagentExecutionStatus: 'terminal', lastRunId: 'child-run', status: 'done',
+        subagentRunOutcome: { status: 'ok', reason: 'subagent-complete' } };
+      const nested = { key: 'nested', parentSessionKey: 'child', spawnParentRunId: 'child-run',
+        subagentRunId: 'nested-run', subagentExecutionStatus: 'running', status: 'running' };
+      const project = nodes => nativeTurnState({ status: 'available', complete: true, nodes: [root, ...nodes] }, 'root-run');
+      assert.equal(project([]).status, 'settled', 'a complete empty descendant graph does not block pure conversation');
+      assert.equal(project([child, nested]).status, 'active', 'root and parent completion cannot complete an active grandchild');
+      assert.equal(project([{ ...child, spawnParentRunId: undefined }]).status, 'unavailable');
+      assert.equal(project([{ ...child, subagentRunOutcome: undefined }]).status, 'unavailable');
+      assert.equal(project([{ ...child, status: 'failed', subagentRunOutcome: undefined }]).status, 'unavailable',
+        'presenter status does not independently prove the exact execution outcome');
+      assert.equal(project([child, { ...nested, status: 'done', lastRunId: 'nested-run',
+        subagentExecutionStatus: 'terminal' }]).status, 'unavailable',
+      'terminal execution and matching latest-run identity still do not prove fulfillment');
+      assert.equal(project([child, { ...nested, status: 'done', subagentExecutionStatus: 'terminal',
+        subagentRunOutcome: { status: 'ok', reason: 'subagent-complete' } }]).status, 'settled');
+      for (const outcome of ['error', 'timeout', 'unknown']) {
+        assert.equal(project([{ ...child, subagentRunOutcome: { status: outcome } }]).status,
+          outcome === 'unknown' ? 'unavailable' : 'failed');
+      }
+      assert.equal(project([{ ...child, subagentRunOutcome: { status: 'ok' } }]).status, 'unavailable');
+      for (const reason of ['subagent-error', 'subagent-killed']) {
+        assert.equal(project([{ ...child, subagentRunOutcome: { status: 'ok', reason } }]).status, 'failed',
+          'retained earlier physical success cannot override a later native cancellation/error reason');
+      }
+      assert.equal(project([{ ...child, spawnParentRunId: 'historical-root' }, nested]).status, 'settled',
+        'proven historical children are not misattributed to or allowed to block the current turn');
+      assert.equal(nativeTurnState({ status: 'unavailable', complete: false, nodes: [] }, 'root-run').status, 'unavailable');
     });
 
     await check('reserved native acceptance requires matching run, session and agent without fallback or resend', async () => {

@@ -455,7 +455,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   }
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
-    'nativeTurn = false', 'nativeTurnId',
+    'nativeTurn = false', 'nativeTurnId', 'window',
     `return (${requestBody[1]});`);
   const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
@@ -467,11 +467,18 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.deepStrictEqual(payload.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
   assert.strictEqual(payload.execution, undefined);
   const native = buildPayload('openclaw', { id: 'main', name: 'Frost' }, 'Ask GRID to read devices',
-    'Ask GRID to read devices', 'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-native');
+    'Ask GRID to read devices', 'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-native',
+    { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') });
   assert.equal(native.mode, 'native-agent');
   assert.equal(native.turnId, 'turn-native');
   assert.equal(native.conversationId, 'conversation-native');
   assert.equal(native.execution, undefined, 'native owner does not receive Fabric task.route grants');
+  const publicOnly = buildPayload('openclaw', { id: 'main', name: 'Frost' },
+    'Research official public documentation.', 'Research official public documentation.',
+    'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-public',
+    { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') });
+  assert.deepEqual(publicOnly.constraints, { publicOnly: true },
+    'shared typed/voice native payload retains public-only intent before submission');
   const root = buildPayload('openclaw', { id: 'main', name: 'Frost' },
     'Frost, hand off the bounded review to Sentinel.', 'Context with a bounded objective',
     'conversation-1', '', explicitExecution);

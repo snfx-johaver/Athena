@@ -15,6 +15,8 @@
     'task.started',
     'task.progress',
     'task.cancellation_requested',
+    'task.reconciliation_required',
+    'task.cancellation_unconfirmed',
   ];
   const TERMINAL_EVENTS = ['task.completed', 'task.failed', 'task.cancelled'];
   const PASSIVE_EVENTS = [
@@ -171,6 +173,7 @@
           if (stopped) return null;
           const latest = payload && payload.task;
           if (!latest) throw new Error('Task reconciliation returned no task');
+          if (typeof options.onSnapshot === 'function') options.onSnapshot(latest);
           if (TERMINAL_STATUSES.has(latest.status)) {
             finish(latest);
             return latest;
