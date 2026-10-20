@@ -1954,6 +1954,89 @@ async function httpTurnFixture(options = {}) {
       );
       assert.match(scenario.agentParams.sessionKey, /^agent:media-curator:/);
     });
+    await check('native discovery controls associate nested results without a legacy frozen surface', async () => {
+      const runId = crypto.randomUUID();
+      const physicalSession = crypto.randomUUID();
+      const seed = 'native-discovery-test';
+      const task = { agent_id: 'main', runtime_id: 'openclaw', objective: 'Inspect supplied discovery fixture.',
+        repository_context: { nativeAgent: { sessionSeed: seed, runId } } };
+      const event = (seq, phase, name, toolCallId, extra = {}, envelope = {}) => ({
+        stream: 'tool', seq, envelope: { sessionId: physicalSession, ...envelope },
+        data: { phase, name, toolCallId, ...extra },
+      });
+      const starts = [
+        event(1, 'start', 'tool_search', 'search', { args: { query: 'fixture' } }),
+        event(2, 'result', 'tool_search', 'search'),
+        event(3, 'start', 'tool_describe', 'describe', { args: { id: 'execution-contract' } }),
+        event(4, 'result', 'tool_describe', 'describe'),
+        event(5, 'start', 'tool_call', 'call', { args: { id: 'opaque-runtime-id', args: {} } }),
+        event(6, 'start', 'web_search', 'nested', { args: {}, parentToolCallId: 'call' }),
+      ];
+      const resultEvent = event(7, 'result', 'web_search', 'nested', {
+        parentToolCallId: 'call', result: { results: [{ url: 'https://docs.example.org/native' }] },
+      });
+      const run = async (events, native = true, extra = {}) => {
+        const scenario = { agentEvents: events };
+        const packages = fakePackages(scenario);
+        const lifecycle = [];
+        const options = optionsFor(scenario, { agentId: 'main', clientPackages: packages, ...extra });
+        const result = native ? await createOpenClawRuntimeAdapter({
+          ...options, nativeAgentAdmission: async () => ({ ok: true }),
+        }).startNativeTurn(task, { onLifecycleEvent: e => lifecycle.push(e) })
+          : await runOpenclawAgentTurn({ ...options, onLifecycleEvent: e => lifecycle.push(e) });
+        return { result, scenario, lifecycle };
+      };
+      const positive = await run([
+        { stream: 'item', seq: 1, data: { phase: 'start', name: 'web_search', toolCallId: 'nested' } },
+        ...starts, resultEvent, event(8, 'result', 'tool_call', 'call'),
+      ]);
+      assert.equal(positive.result.ok, true);
+      assert.equal(positive.result.nativeSubmission.runId, runId);
+      assert.equal(positive.result.nativeSubmission.state, 'terminal');
+      assert.equal(positive.scenario.agentCalls.length, 1);
+      assert.equal(positive.scenario.clients[0].calls.some(c =>
+        ['sessions.patch', 'tools.effective', 'sessions.abort'].includes(c.method)), false);
+      assert.equal(positive.lifecycle.filter(e => e.tool === 'tool_describe').length, 2);
+      assert.deepEqual(positive.result.observedToolSources,
+        [{ url: 'https://docs.example.org/native', toolName: 'web_search', toolCallId: 'nested' }]);
+      for (const events of [
+        [event(1, 'start', 'tool_describe', 'describe', { args: { id: 'execution-contract' } },
+          { sessionKey: 'agent:main:foreign' })],
+        [event(1, 'start', 'tool_describe', 'describe', { args: { id: 'execution-contract' } },
+          { sessionId: undefined })],
+        [...starts, { ...resultEvent, envelope: { sessionId: crypto.randomUUID() } }],
+        [...starts, { ...resultEvent, data: { ...resultEvent.data, parentToolCallId: 'foreign' } }],
+        [...starts, { ...resultEvent, data: { ...resultEvent.data, name: 'web_fetch' } }],
+        [...starts, { ...resultEvent, data: { ...resultEvent.data, parentToolCallId: undefined } }],
+        [...starts, event(7, 'start', 'web_fetch', 'nested', { args: {}, parentToolCallId: 'call' })],
+        [...starts, resultEvent, { ...resultEvent, seq: 8,
+          data: { ...resultEvent.data, parentToolCallId: 'foreign' } }],
+        [event(1, 'result', 'tool_describe', 'missing')],
+        [event(1, 'start', 'web_search', 'nested', { args: {}, parentToolCallId: 'missing' })],
+      ]) {
+        const denied = await run(events);
+        assert.equal(denied.result.ok, false);
+        assert.equal(denied.result.reason, 'tool_policy_violation');
+        assert.equal(denied.scenario.agentCalls.length, 1);
+        assert.equal(denied.result.observedToolSources?.length || 0, 0);
+      }
+      const foreign = await run([event(1, 'start', 'tool_describe', 'foreign',
+        { args: { id: 'execution-contract' } }, { runId: crypto.randomUUID() })]);
+      assert.equal(foreign.lifecycle.some(e => e.tool === 'tool_describe'), false,
+        'foreign run events cannot associate with the reserved native run');
+      for (const extra of [{}, { nativeToolDiscovery: true }, { nativeToolDiscovery: true,
+        reservedRunId: runId, requireNativeAdmission: true, allowedTools: ['web_search'] },
+      { nativeToolDiscovery: true,
+        reservedRunId: runId, requireNativeAdmission: true, forbiddenTools: ['web_fetch'] },
+      { nativeToolDiscovery: true,
+        reservedRunId: runId, requireNativeAdmission: true, toolPolicy: 'none' }]) {
+        const legacy = await run(starts, false, extra);
+        assert.equal(legacy.result.ok, false);
+        assert.equal(legacy.result.reason, 'tool_policy_violation',
+          'native discovery opt-in must not loosen legacy or no-tool calls');
+      }
+    });
+
     await check('native turns dispatch raw input and reserved identity without a Fabric receipt or archived replay', async () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-turn-'));
       const seed = 'server-owned-conversation-binding';

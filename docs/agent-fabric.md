@@ -34,6 +34,14 @@ only for the same conversation, text and model. Only one native turn may be
 active per conversation. Client origin, native identity and repository-context
 overrides are not accepted.
 
+Qualified, unbounded native turns observe runtime-owned `tool_search`,
+`tool_describe` and `tool_call` discovery without the legacy frozen exact-cap
+surface. Authoritative tool events must match the reserved run and session key,
+retain one physical session identity, and pair control/nested results with their
+observed starts. Discovery controls are not concrete effect evidence. Native
+approvals remain authoritative; bounded and legacy calls still require their
+existing tool policies and verified deferred surfaces.
+
 Native root answers are saved server-side in the existing chat messages,
 independent of the browser's lifetime. The task UUID is the message uniqueness
 key; recovery checks the owned conversation, original turn/reserved native run,
