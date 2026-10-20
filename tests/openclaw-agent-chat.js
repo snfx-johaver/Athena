@@ -85,7 +85,7 @@ function fakePackages(scenario = {}) {
       this.calls.push({ method, params, requestOptions });
       if (scenario.nativeRequest && ['sessions.messages.subscribe', 'sessions.messages.unsubscribe',
         'sessions.list', 'plugin.approval.resolve'].includes(method)) {
-        return scenario.nativeRequest(method, params);
+        return scenario.nativeRequest(method, params, this.options);
       }
       const configuredDurations = scenario.requestDurations && scenario.requestDurations[method];
       const duration = Array.isArray(configuredDurations)
@@ -2042,6 +2042,8 @@ async function httpTurnFixture(options = {}) {
           assert.equal(scenario.agentCalls, undefined, 'creation-time qualification never invokes the model');
           assert.equal(scenario.clients.length, 1);
           assert.equal(scenario.clients[0].stopped, true);
+          assert.deepEqual(scenario.clients[0].options.caps, ['tool-events'],
+            'qualification is not a plugin approval reviewer');
           assert.ok(scenario.clients[0].options.scopes.includes('operator.approvals'),
             'native path explicitly requests approval authority without relying on the legacy event flag');
           const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: admission });
@@ -2049,8 +2051,12 @@ async function httpTurnFixture(options = {}) {
           assert.equal(result.ok, !mutate);
           assert.equal(scenario.clients.length, 2, 'dispatch qualifies its own connection without another probe client');
           assert.equal(scenario.agentCalls?.length || 0, mutate ? 0 : 1);
+          assert.deepEqual(scenario.clients[1].options.caps, ['tool-events'],
+            'native execution requester does not pretend to be its own reviewer');
           const key = sessionKeyFor(task.repository_context.nativeAgent.sessionSeed, 'main');
-          scenario.nativeRequest = async method => {
+          scenario.nativeRequest = async (method, _params, reviewer) => {
+            assert.ok(reviewer.caps.includes('plugin-approvals'), 'separate pending/resolve delivery requires reviewer capability');
+            assert.ok(reviewer.scopes.includes('operator.approvals'), 'reviewer capability is not an authority grant');
             if (method === 'sessions.messages.subscribe') return { approvalReplay: {
               sessionKey: key, updatedAtMs: Date.now(), truncated: false, approvals: [{
                 id: 'live-approval', sourceSessionKey: key, status: 'pending',
@@ -2066,6 +2072,15 @@ async function httpTurnFixture(options = {}) {
           assert.equal(resolved.ok, !mutate, 'allow-once qualifies its own authenticated connection');
           assert.equal(scenario.clients.length, 3, 'allow resolution opens no separate qualification client');
           assert.equal(scenario.clients[2].calls.some(call => call.method === 'plugin.approval.resolve'), !mutate);
+          assert.deepEqual(scenario.clients[2].options.caps, ['tool-events', 'plugin-approvals']);
+          if (!mutate) {
+            const denied = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+              binding: { id: 'live-approval', sourceSessionKey: key, kind: 'plugin' }, decision: 'deny' });
+            assert.equal(denied.ok, true);
+            assert.deepEqual(scenario.clients[3].options.caps, ['tool-events', 'plugin-approvals']);
+            assert.deepEqual(scenario.clients[3].calls.find(call => call.method === 'plugin.approval.resolve').params,
+              { id: 'live-approval', decision: 'deny' });
+          }
         }
         const scenario = { hello: structuredClone(hello) };
         const options = { env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
@@ -2324,11 +2339,13 @@ async function httpTurnFixture(options = {}) {
         const task = { objective: 'Original native input', repository_context: {
           nativeAgent: { sessionSeed: seed, runId: crypto.randomUUID() },
         } };
-        const result = await adapter.reconcileNativeTurn(task);
+        const result = await adapter.reconcileNativeTurn(task, {}, { kind: 'snapshot' });
         assert.equal(result.ok, true);
         assert.equal(result.nativeProjection.graph.status, 'available');
         assert.equal(scenario.agentCalls, undefined, 'reconciliation never sends model input');
         assert.equal(scenario.clients[0].stopped, true);
+        assert.deepEqual(scenario.clients[0].options.caps, ['tool-events', 'plugin-approvals']);
+        assert.ok(scenario.clients[0].options.scopes.includes('operator.approvals'));
         assert.ok(scenario.clients[0].calls.some(call => call.method === 'sessions.messages.unsubscribe'));
         scenario.nativeRequest = async () => { throw new Error('PRIVATE disconnected timeout'); };
         const unavailable = await adapter.reconcileNativeTurn(task);

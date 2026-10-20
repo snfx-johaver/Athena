@@ -47,6 +47,11 @@ reconciliation of the reserved identity; HTTP retries never resubmit it.
 Native approval requests can be projected, but the generic legacy approval
 resolver is not attached to native turns. Task reads use a bounded,
 connection-scoped native subscription and authoritative pending snapshot.
+Separate snapshot and resolve reviewer connections advertise the SDK's
+`plugin-approvals` rendering capability as well as requesting approval scope;
+scope alone is not a native pending-delivery route. Execution requesters
+retain `tool-events` only and do not act as their own reviewer. The capability
+does not grant approval authority or bypass native visibility/expiry checks.
 Native plugin decisions re-read that snapshot and resolve the exact native ID
 through `plugin.approval.resolve`; native expiry and the active runtime closure
 remain authoritative. The local approval UUID only maps existing UI controls
