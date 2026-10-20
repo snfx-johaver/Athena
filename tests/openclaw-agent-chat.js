@@ -2136,6 +2136,56 @@ async function httpTurnFixture(options = {}) {
       }
     });
 
+    await check('cancelled native snapshot requires exact RPC terminal and stable incarnation without dispatch', async () => {
+      const { readNativeCancellation } = require('../lib/nativeAgentProjection');
+      const runId = '814374fe-a8be-41eb-88c3-938a9979e199';
+      const key = 'agent:main:cancel-fixture';
+      const terminal = { runId, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 };
+      for (const mutation of ['none', 'wrong-run', 'success', 'missing-time', 'yielded', 'pending',
+        'queue', 'draining', 'wait-error', 'rotated', 'new-run', 'active', 'wrong-agent', 'wrong-stop']) {
+        let describes = 0;
+        const calls = [];
+        const projection = await readNativeCancellation(async (method, params) => {
+          calls.push({ method, params });
+          if (method === 'sessions.describe') {
+            describes++;
+            return { session: { key, agentId: mutation === 'wrong-agent' ? 'other' : 'main',
+              sessionId: mutation === 'rotated' && describes > 1 ? 'replacement' : 'original',
+              lastRunId: mutation === 'new-run' && describes > 1 ? 'new-run' : runId,
+              hasActiveRun: mutation === 'active', activeRunIds: mutation === 'active' ? [runId] : [] } };
+          }
+          if (method === 'agent.wait') {
+            assert.deepEqual(params, { runId, timeoutMs: 1 });
+            if (mutation === 'wait-error') throw new Error('Metadata unavailable');
+            return { ...terminal,
+              ...(mutation === 'wrong-run' ? { runId: 'other' } : {}),
+              ...(mutation === 'success' ? { status: 'ok' } : {}),
+              ...(mutation === 'wrong-stop' ? { stopReason: 'stop' } : {}),
+              ...(mutation === 'missing-time' ? { endedAt: undefined } : {}),
+              ...(mutation === 'yielded' ? { yielded: true } : {}),
+              ...(mutation === 'pending' ? { pendingError: true } : {}),
+              ...(['queue', 'draining'].includes(mutation)
+                ? { timeoutPhase: mutation === 'queue' ? 'queue' : 'gateway_draining' } : {}),
+              privateServerDump: 'must not project' };
+          }
+          if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+            sessionKey: key, updatedAtMs: 1, truncated: false, approvals: [] } };
+          if (method === 'sessions.list') return {
+            sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
+          throw new Error('Unexpected RPC ' + method);
+        }, key, 'main', [], runId);
+        assert.equal(projection.cancellation.status, mutation === 'none' ? 'terminal' : 'unavailable', mutation);
+        assert.equal(projection.cancellation.physicalQuiescence, false);
+        assert.doesNotMatch(JSON.stringify(projection), /privateServerDump/);
+        assert.ok(calls.every(call => !['agent', 'sessions.abort', 'sessions.patch'].includes(call.method)));
+        if (mutation === 'none') {
+          assert.deepEqual(projection.cancellation.outcome, terminal);
+          assert.equal(projection.graph.complete, true);
+          assert.equal(projection.turn.status, 'settled');
+        }
+      }
+    });
+
     await check('native snapshot uses actual paginated graph and pending native IDs without dispatch or borrowed fingerprints', async () => {
       const { readNativeProjection, resolveNativeApproval, abortNativeTurn } = require('../lib/nativeAgentProjection');
       const root = 'agent:main:native-fixture';
@@ -2425,6 +2475,17 @@ async function httpTurnFixture(options = {}) {
         assert.ok(scenario.clients.every(client => client.calls.every(call =>
           ['sessions.messages.subscribe', 'sessions.messages.unsubscribe', 'sessions.describe',
             'sessions.list', 'plugin.approval.resolve', 'sessions.abort'].includes(call.method))));
+        pending = [];
+        scenario.describeReceipt = { session: { key, agentId: 'main', sessionId: 'original-incarnation',
+          lastRunId: runId, hasActiveRun: false, activeRunIds: [] } };
+        scenario.waitResults = [{ runId, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 }];
+        const recovered = await adapter.reconcileNativeTurn({ ...task, status: 'cancellation_requested' });
+        assert.equal(recovered.nativeProjection.cancellation.status, 'terminal');
+        assert.equal(recovered.nativeProjection.cancellation.outcome.runId, runId);
+        assert.equal(scenario.clients.at(-1).calls.filter(call => call.method === 'agent.wait').length, 1);
+        assert.ok(scenario.clients.at(-1).calls.every(call =>
+          !['agent', 'sessions.abort', 'sessions.patch'].includes(call.method)));
+        assert.equal(scenario.clients.at(-1).stopped, true);
         const count = scenario.clients.length;
         for (const extra of [
           {}, { reservedRunId: runId }, { nativeAction: { kind: 'snapshot' } },
@@ -3237,6 +3298,23 @@ async function httpTurnFixture(options = {}) {
     }
   });
 
+  await check('reserved native cancellation retains qualified terminal identity rather than submission unknown', async () => {
+    const reservedRunId = crypto.randomUUID();
+    const scenario = { waitResults: [new Promise(() => {}),
+      { runId: reservedRunId, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 }] };
+    const controller = new AbortController();
+    const running = runOpenclawAgentTurn(optionsFor(scenario, { reservedRunId, signal: controller.signal }));
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    const result = await running;
+    assert.equal(result.cancellationState, 'confirmed');
+    assert.equal(result.nativeSubmission.state, 'terminal');
+    assert.equal(result.nativeSubmission.runId, reservedRunId);
+    assert.equal(result.cancellationOutcome.runId, reservedRunId);
+    assert.equal(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 1);
+    assert.equal(scenario.clients[0].calls.filter(call => call.method === 'sessions.abort').length, 1);
+  });
+
   await check('accepted stop and no-active-run both require matching persisted RPC cancellation readback', async () => {
     const stopped = { runId: 'active', status: 'error', stopReason: 'rpc', endedAt: 1234 };
     const terminals = [
@@ -3274,6 +3352,10 @@ async function httpTurnFixture(options = {}) {
         const result = await running;
         assert.strictEqual(result.cancellationState, confirmed ? 'confirmed' : 'unconfirmed');
         if (confirmed) {
+          assert.deepEqual(result.cancellationOutcome, {
+            runId: scenario.agentParams.idempotencyKey, status: terminal.status,
+            stopReason: 'rpc', endedAt: terminal.endedAt,
+          });
           assert.strictEqual(result.cancellationEvidence,
             receipt.status === 'aborted' ? 'gateway_abort' : 'gateway_terminal');
           if (receipt.status === 'no-active-run') assert.match(result.summary, /already cancelled/);

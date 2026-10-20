@@ -11673,7 +11673,7 @@
               }
               taskMessage.innerHTML = formatMarkdown('**' + (task.title || 'Agent task') + '**\n\n'
                 + (latest.current_activity || latest.status) + '\n\n' + state
-                + (latest.result_summary
+                + (['native_delegation_unreconciled', 'native_root_failed_unreconciled'].includes(latest.error_code) && latest.result_summary
                   ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : ''));
               appendExecutionVisibility(taskMessage, taskExecution);
               taskMessage.appendChild(cancelControl);

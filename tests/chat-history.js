@@ -843,6 +843,23 @@ async function testNativeRootRecovery() {
     resumed.messages.forEach(message => context.append(message.role, message.content, message.metadata));
     assert.equal(rendered[1].innerHTML, answer);
     assert.match(rendered[1].children[0].textContent, /Native root response.*tracked separately/);
+    const snapshotSource = app.match(/onSnapshot: (function\(latest\) \{[^]*?)\n            \},\n            onEvent:/)[1] + '\n}';
+    const snapshotContext = { turn: { interrupted: false }, nativeDecisionInFlight: false,
+      nativeDecisionNeedsRefresh: false, visibleNativeApproval: null,
+      task: { title: 'Native cancellation' }, taskExecution: {}, cancelControl: {},
+      taskMessage: { innerHTML: '', appendChild() {} }, formatMarkdown: value => value,
+      appendExecutionVisibility() {}, renderVisibleApproval() {} };
+    vm.runInNewContext(`this.snapshot = ${snapshotSource}`, snapshotContext);
+    for (const errorCode of ['cancelled', 'cancellation_unconfirmed', 'native_submission_unknown',
+      'native_delegation_unreconciled']) {
+      snapshotContext.snapshot({ status: 'cancellation_requested', error_code: errorCode,
+        current_activity: 'Stop requested', result_summary: 'Status text', native_projection: {
+          graph: { status: 'available', nodes: [{}], activeCount: 0, unknownCount: 0 },
+          turn: { status: 'settled', childCount: 0 }, approvals: { status: 'available' },
+        } });
+      assert.equal(snapshotContext.taskMessage.innerHTML.includes('Root response'),
+        errorCode === 'native_delegation_unreconciled', 'cancellation status is not a root answer');
+    }
     console.log('ok  native root recovery: real PostgreSQL authority, concurrency, cached append, ordering and actual reload renderer');
   } finally {
     await db.close();

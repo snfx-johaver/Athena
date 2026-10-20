@@ -281,6 +281,34 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async settleNativeCancellation(taskId, runId) {
+      const { rows } = await pool.query(
+        `WITH candidate AS (
+           SELECT t.id, r.id AS run_id FROM frost_agent_tasks t
+           JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+           WHERE t.id = $1 AND t.status = 'cancellation_requested'
+             AND t.error_code IN ('cancelled', 'cancellation_unconfirmed')
+             AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+             AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND r.status = 'failed' AND r.completed_at IS NOT NULL
+             AND r.error_code IN ('cancelled', 'cancellation_unconfirmed')
+             AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+           FOR UPDATE OF t, r
+         ), stopped_run AS (
+           UPDATE frost_agent_runs r SET status = 'cancelled', error_code = 'cancelled'
+           FROM candidate c WHERE r.id = c.run_id RETURNING c.id
+         )
+         UPDATE frost_agent_tasks t SET status = 'cancelled', cancellation_state = 'lifecycle_confirmed',
+           error_code = 'cancelled', completed_at = NOW(), updated_at = NOW(),
+           current_activity = 'Native cancellation lifecycle settled; physical effects remain unverified'
+         FROM stopped_run s WHERE t.id = s.id AND t.status = 'cancellation_requested'
+         RETURNING ${taskProjection('t')}`,
+        [taskId, runId],
+      );
+      return rows[0] || null;
+    },
+
     async settleNativeTask(taskId, runId, failed) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks

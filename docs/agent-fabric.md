@@ -53,7 +53,18 @@ legacy stale-task settlement. Current native root audit metadata is not full
 child, result or approval history. Missing projection is recorded as
 unavailable; root completion and assistant prose do not prove tool effects or
 specialist completion. Root cancellation does not certify descendant or
-physical tool quiescence and therefore remains unconfirmed in this slice.
+physical tool quiescence. Cancellation acknowledgement alone remains unconfirmed.
+For a requested cancellation, metadata-only recovery reads the exact reserved
+run's terminal RPC-abort outcome and brackets graph/approval reads with matching
+session incarnation, last-run binding and no-active-run checks. Only a complete
+graph with terminal current-turn children and authoritative empty approvals can
+release the reservation as `cancelled` / `lifecycle_confirmed`. Failed children
+remain failed in the projection; this is never successful task synthesis.
+The atomic transition updates only the single existing root run and emits a
+terminal event only for the transition winner. Missing/changed identity or
+terminal evidence fails closed, without another abort or dispatch.
+The sanitized outcome and `physicalQuiescence: false` remain separate:
+`lifecycle_confirmed` does not certify physical effects stopped.
 Ambiguous acceptance or transport failure stays nonterminal and requires
 reconciliation of the reserved identity; HTTP retries never resubmit it.
 Native approval requests can be projected, but the generic legacy approval

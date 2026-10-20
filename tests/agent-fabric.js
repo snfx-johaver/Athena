@@ -2510,6 +2510,60 @@ function memoryRepository() {
         nativeInput.repositoryContext.nativeAgent.runId, false);
       assert.equal(failedSettled.status, 'failed', 'persisted failed root cannot become success even with a settled empty child graph');
       assert.equal(failedSettled.error_code, 'native_root_failed');
+      for (const mutation of ['none', 'failed-child', 'active-child', 'unknown-child', 'pending-approval',
+        'incomplete-approvals', 'incomplete-graph', 'wrong-run', 'wrong-session', 'ack-only', 'duplicate-run',
+        'unknown-root', 'unfinished-run']) {
+        const reservedRun = crypto.randomUUID();
+        const sessionKey = 'agent:main:cancel-' + reservedRun;
+        const root = await repository.createTask({ ...nativeInput,
+          correlationId: crypto.randomUUID(), repositoryContext: { nativeAgent: {
+            ...nativeInput.repositoryContext.nativeAgent, runId: reservedRun,
+            conversationId: crypto.randomUUID(), sessionKey,
+          } } });
+        const run = await repository.claimRun(root.id, 'openclaw');
+        await repository.finishRun(run.id, 'failed', 'Stop requested', 'cancelled');
+        await repository.updateTask(root.id, { status: 'cancellation_requested',
+          cancellationState: 'unconfirmed', errorCode: 'cancelled', resultSummary: 'Stop requested' });
+        if (mutation === 'duplicate-run') await repository.createRun(root.id, 'openclaw');
+        if (mutation === 'unknown-root') await repository.updateTask(root.id, { errorCode: 'native_submission_unknown' });
+        if (mutation === 'unfinished-run') await db.query(
+          "UPDATE frost_agent_runs SET status='running', completed_at=NULL WHERE id=$1", [run.id]);
+        const projection = {
+          graph: { status: 'available', complete: mutation !== 'incomplete-graph',
+            activeCount: mutation === 'active-child' ? 1 : 0, unknownCount: mutation === 'unknown-child' ? 1 : 0,
+            nodes: [{ sessionId: 'original-incarnation' }] },
+          turn: { status: mutation === 'active-child' ? 'active' : mutation === 'failed-child' ? 'failed' : 'settled',
+            children: mutation === 'failed-child' ? [{ subagentRunOutcome: { status: 'error' } }] : [] },
+          approvals: { status: 'available', complete: mutation !== 'incomplete-approvals',
+            items: mutation === 'pending-approval' ? [{ id: 'pending', expiresAtMs: 0 }] : [] },
+          cancellation: { status: mutation === 'ack-only' ? 'acknowledged' : 'terminal', sessionKey,
+            sessionId: mutation === 'wrong-session' ? 'replacement' : 'original-incarnation',
+            outcome: { runId: mutation === 'wrong-run' ? crypto.randomUUID() : reservedRun,
+              status: 'error', stopReason: 'rpc', endedAt: 1792493918173 }, physicalQuiescence: false },
+        };
+        const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+          reconcileNativeTurn: async () => ({ ok: true, nativeProjection: projection }),
+        }]]) });
+        await Promise.all([service.readTask(root.id, root.owner), service.readTask(root.id, root.owner)]);
+        const current = await repository.getTask(root.id, root.owner);
+        const permitted = ['none', 'failed-child'].includes(mutation);
+        assert.equal(current.status, permitted ? 'cancelled' : 'cancellation_requested', mutation);
+        const events = (await db.query(
+          "SELECT metadata FROM frost_agent_events WHERE task_id=$1 AND event_type='task.cancelled'", [root.id])).rows;
+        assert.equal(events.length, permitted ? 1 : 0, 'only atomic transition winner emits cancellation');
+        const stored = (await db.query('SELECT * FROM frost_agent_runs WHERE id=$1', [run.id])).rows[0];
+        assert.equal(stored.status, permitted ? 'cancelled' : mutation === 'unfinished-run' ? 'running' : 'failed',
+          'only exact existing finished root run is settled');
+        if (permitted) {
+          assert.equal(current.cancellation_state, 'lifecycle_confirmed');
+          assert.equal(events[0].metadata.physicalQuiescence, false);
+          assert.deepEqual(events[0].metadata.nativeTurn, projection.turn);
+          const next = await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID(),
+            repositoryContext: { nativeAgent: { ...root.repository_context.nativeAgent,
+              runId: crypto.randomUUID() } } });
+          assert.ok(next, 'terminal cancellation releases only the existing conversation reservation');
+        }
+      }
       const legacyInput = { ...nativeInput, owner: 'legacy-owner', repositoryContext: {} };
       assert.ok(await repository.createTask(legacyInput));
       assert.ok(await repository.createTask(legacyInput), 'native partial indexes do not change legacy correlation semantics');
