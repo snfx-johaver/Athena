@@ -2669,7 +2669,10 @@ export class VoiceController {
         if (!this._continueConversation(400, browserResult !== null)) this.resumeListening();
         return;
       }
-      const agentTask = sourcePolicy.publicOnly ? null
+      const nativeAgentTurn = typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
+      const agentTask = sourcePolicy.publicOnly && !nativeAgentTurn ? null
         : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
       if (agentTask) {
         this._setState('isProcessing', true);

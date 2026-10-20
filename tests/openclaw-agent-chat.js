@@ -1945,6 +1945,88 @@ async function httpTurnFixture(options = {}) {
       );
       assert.match(scenario.agentParams.sessionKey, /^agent:media-curator:/);
     });
+    await check('native turns dispatch raw input and reserved identity without a Fabric receipt or archived replay', async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-turn-'));
+      const seed = 'server-owned-conversation-binding';
+      const runId = crypto.randomUUID();
+      const task = {
+        agent_id: 'main', runtime_id: 'openclaw', objective: 'Inspect current network devices.',
+        repository_context: { chatModel: 'vllm/nemotron',
+          nativeAgent: { sessionSeed: seed, runId } },
+      };
+      try {
+        const scenario = {};
+        const packages = fakePackages(scenario);
+        const adapter = createOpenClawRuntimeAdapter({
+          env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+          clientPackages: packages, deviceStore: createDeviceStore(directory),
+          nativeAgentAdmission: async () => ({ ok: true }),
+        });
+        let approvalResolvers = 0;
+        const result = await adapter.startNativeTurn(task, {
+          registerApprovalResolver() { approvalResolvers++; },
+        });
+        assert.equal(result.ok, true);
+        assert.equal(result.nativeSubmission.state, 'terminal');
+        assert.equal(result.nativeSubmission.runId, runId);
+        assert.equal(approvalResolvers, 0, 'unqualified legacy resolution cannot approve a native effect');
+        assert.equal(scenario.agentParams.idempotencyKey, runId);
+        assert.equal(scenario.agentParams.sessionKey, sessionKeyFor(seed, 'main'));
+        assert.equal(scenario.agentParams.model, 'vllm/nemotron');
+        assert.equal(scenario.agentParams.message, task.objective);
+        assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /SNFX_EXECUTION_RECEIPT|handoff grants|turn.resolve/);
+        assert.equal(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
+          'native config defaults are not replaced with a legacy empty routing cap');
+        scenario.agentError = new packages.GatewayClientRequestError(
+          `Session "${sessionKeyFor(seed)}" is archived. Restore it before starting new work.`,
+          { code: 'INVALID_REQUEST' },
+        );
+        const archived = await adapter.startNativeTurn(task);
+        assert.equal(archived.reason, 'archived_session');
+        assert.equal(archived.nativeSubmission.state, 'submission_unknown');
+        assert.equal(scenario.agentCalls.length, 2, 'second user turn was attempted once, never rotated/replayed');
+        const invalid = await runOpenclawAgentTurn({ reservedRunId: 'not-a-native-id' });
+        assert.equal(invalid.reason, 'invalid_reserved_run');
+        const unqualified = createOpenClawRuntimeAdapter({
+          env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+          clientPackages: packages, deviceStore: createDeviceStore(directory),
+        });
+        const before = scenario.clients.length;
+        assert.equal((await unqualified.startNativeTurn(task)).code, 'native_policy_unverified');
+        assert.equal(scenario.clients.length, before, 'flag/config alone cannot start an unqualified tool-capable run');
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    await check('reserved native acceptance requires matching run, session and agent without fallback or resend', async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-acceptance-'));
+      try {
+        const runId = crypto.randomUUID();
+        const sessionId = 'native-acceptance-identity';
+        const accepted = { runId, sessionKey: sessionKeyFor(sessionId, 'main'), agentId: 'main', status: 'accepted' };
+        for (const envelope of [
+          { ...accepted, sessionKey: undefined }, { ...accepted, sessionKey: 'agent:foreign:session' },
+          { ...accepted, agentId: undefined }, { ...accepted, agentId: 'grid' },
+          { ...accepted, runId: crypto.randomUUID() }, { ...accepted, status: 'unknown' },
+        ]) {
+          const scenario = { accepted: envelope };
+          const result = await runOpenclawAgentTurn({
+            env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+            messages: [{ role: 'user', content: 'Inspect state' }], sessionId, reservedRunId: runId,
+            clientPackages: fakePackages(scenario), deviceStore: createDeviceStore(directory),
+          });
+          assert.equal(result.ok, false);
+          assert.equal(result.code, 'native_acceptance_unverified');
+          assert.equal(result.nativeSubmission.state, 'submission_unknown');
+          assert.equal(scenario.agentCalls.length, 1);
+          assert.equal(scenario.clients[0].calls.some(call => call.method === 'agent.wait'), false);
+        }
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     await check('an archived session rotates once and subsequent turns reuse the rotated key', async () => {
       const scenario = {};
       const packages = fakePackages(scenario);

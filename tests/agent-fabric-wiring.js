@@ -135,6 +135,57 @@ check('explicit Home Assistant controls keep only the unambiguous fast path', ()
   assert.strictEqual(isControl('set the speaker volume to 100%'), false);
 });
 
+function nativeDispatchControls(app) {
+  const vm = require('node:vm');
+  const send = app.match(/      function sendMessage\(\) \{[\s\S]*?\n      \}/);
+  const voice = app.match(/      window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
+  assert.ok(send && voice, 'actual shared dispatch functions are extractable');
+  for (const surface of ['text', 'voice']) {
+    for (const text of ['What is happening in the news?', 'Read my recent WhatsApp messages',
+      'Ask HEART to read WhatsApp', 'ask grid on the status of my network devices',
+      'Research the latest news using public sources only.']) {
+      const calls = [];
+      const context = {
+        historyClearGeneration: 0, historyClearing: false, isStreaming: false,
+        interactionMode: 'agent', currentProvider: 'openclaw', activeBrowserTask: null,
+        chatHistory: [], inputEl: { value: text, style: {} }, window: {
+          SNFXNativeAgentModeEnabled: true,
+          FrostPersona: require('../public/js/frost/persona'),
+          FrostSourcePolicy: require('../public/js/frost/sourcePolicy'),
+        },
+        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
+        isExplicitBrowserTask: () => false, isAgentStatusRequest: () => false,
+        isBrowserFollowUp: () => false,
+        doAgentTask: (...args) => { calls.push(args); return Promise.resolve({}); },
+        resolveMcpTurnRoute() { throw new Error('Direct classifier called'); },
+        isExplicitAgentDelegation() { throw new Error('Legacy specialist parser called'); },
+        doChat() { throw new Error('Direct model called'); },
+      };
+      vm.createContext(context);
+      vm.runInContext(send[0] + '\n' + voice[0], context);
+      if (surface === 'text') context.sendMessage();
+      else context.window._frostTryAgentTask(text, {});
+      assert.equal(calls.length, 1, surface + ': native turn dispatched once');
+      assert.equal(calls[0][0], text);
+      assert.equal(calls[0][1], surface);
+      assert.equal(calls[0][2], 'openclaw');
+    }
+  }
+}
+
+check('native flag dispatches actual typed and voice Agent paths before every legacy classifier', () => {
+  const app = read('public/js/app.js');
+  nativeDispatchControls(app);
+  const marker = "window.SNFXNativeAgentModeEnabled === true";
+  assert.ok(app.includes(marker));
+  assert.throws(() => nativeDispatchControls(app.replaceAll(marker, 'false')),
+    /Legacy specialist parser called|Direct classifier called|isExplicitHomeAssistantControlRequest/,
+    'CONTROL: disabling native admission must fail the native-path assertion');
+  const controller = read('public/js/frost/VoiceController.js');
+  assert.ok(controller.includes('sourcePolicy.publicOnly && !nativeAgentTurn ? null'),
+    'public-only voice turns still reach native ownership rather than bypassing the shared bridge');
+});
+
 function attributionControls(app, frost) {
   const vm = require('node:vm');
   class Element {
@@ -404,6 +455,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   }
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
+    'nativeTurn = false', 'nativeTurnId',
     `return (${requestBody[1]});`);
   const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
@@ -414,6 +466,12 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.strictEqual(payload.model, 'github-copilot/gpt-5-mini');
   assert.deepStrictEqual(payload.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
   assert.strictEqual(payload.execution, undefined);
+  const native = buildPayload('openclaw', { id: 'main', name: 'Frost' }, 'Ask GRID to read devices',
+    'Ask GRID to read devices', 'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-native');
+  assert.equal(native.mode, 'native-agent');
+  assert.equal(native.turnId, 'turn-native');
+  assert.equal(native.conversationId, 'conversation-native');
+  assert.equal(native.execution, undefined, 'native owner does not receive Fabric task.route grants');
   const root = buildPayload('openclaw', { id: 'main', name: 'Frost' },
     'Frost, hand off the bounded review to Sentinel.', 'Context with a bounded objective',
     'conversation-1', '', explicitExecution);

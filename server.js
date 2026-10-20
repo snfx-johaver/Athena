@@ -314,6 +314,7 @@ const agentFabricRepository = createAgentFabricRepository({
 });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
+  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).get(owner, id),
   validateModel: validateOpenclawModel,
   adapters: createRuntimeAdapters({
     dataDir: DATA_DIR,
@@ -6394,6 +6395,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,
     browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
+    nativeAgentModeEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
   });
 });
 

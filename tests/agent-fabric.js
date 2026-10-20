@@ -275,6 +275,178 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('native Agent origin bypasses Fabric planning and preserves owner/session/model/idempotency', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    let queued = 0;
+    let legacyCalls = 0;
+    const observed = [];
+    const conversationId = crypto.randomUUID();
+    const input = { mode: 'native-agent', runtimeId: 'openclaw', conversationId,
+      turnId: crypto.randomUUID(), model: 'vllm/nemotron', agentId: 'forge',
+      origin: 'client-origin', nativeIds: { runId: crypto.randomUUID() },
+      repository_context: { nativeAgent: { origin: 'client-origin', runId: crypto.randomUUID() } },
+      allowedCapabilityProfiles: ['coding'],
+      objective: 'Ask FORGE for a plan.\nPreserve this original input.' };
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
+      validateModel: async (model, agent) => {
+        assert.equal(agent, 'main');
+        assert.ok(['vllm/nemotron', 'vllm/selected-second-model'].includes(model));
+        return { ok: true };
+      },
+      adapters: new Map([['openclaw', {
+        capabilities: { supportsApprovals: true },
+        admitNativeTurn: async () => ({ ok: true }),
+        startTask: async () => { legacyCalls++; throw new Error('Fabric planner must not execute'); },
+        startNativeTurn: async task => {
+          observed.push(task);
+          assert.equal(task.repository_context.execution, undefined);
+          assert.equal(task.repository_context.handoffGrants, undefined);
+          assert.equal(task.objective, input.objective);
+          assert.match(task.repository_context.nativeAgent.runId, /^[0-9a-f-]{36}$/);
+          return { ok: true, text: 'A native response without a model execution receipt.' };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => { queued++; }, cancel: async () => false });
+    const created = await service.createTask(input, 'alice');
+    assert.equal(created.ok, true);
+    assert.equal(created.task.agent_id, 'main', 'native main chooses its own specialist');
+    assert.equal(created.task.repository_context.chatModel, input.model);
+    const binding = created.task.repository_context.nativeAgent;
+    assert.equal(binding.origin, 'openclaw-native-v1');
+    assert.notEqual(binding.runId, input.nativeIds.runId);
+    assert.notEqual(binding.runId, input.repository_context.nativeAgent.runId);
+    assert.deepEqual(created.task.capability_profiles, ['conversation-basic']);
+    assert.ok(!binding.sessionKey.includes('alice'));
+    const replay = await service.createTask(input, 'alice');
+    assert.equal(replay.task.id, created.task.id);
+    assert.equal(queued, 1, 'duplicate HTTP delivery never requeues');
+    assert.equal((await service.createTask({ ...input, objective: 'Different' }, 'alice')).status, 409);
+    assert.equal((await service.createTask({ ...input, model: 'another/model' }, 'alice')).status, 409);
+    assert.equal((await service.createTask(input, 'bob')).status, 404);
+    assert.equal((await service.decideApproval(created.task.id, 'native-pending', 'approved', 'alice')).status, 409);
+    assert.equal((await service.decideApproval(created.task.id, 'native-pending', 'approved', 'bob')).status, 404);
+    assert.equal((await service.createTask({ ...input, runtimeId: 'copilot' }, 'alice')).status, 400);
+    assert.equal((await service.createTask({ runtimeId: 'openclaw', agentId: 'forge',
+      objective: 'Plan a change', parentTaskId: created.task.id }, 'alice')).status, 409,
+    'a native parent cannot be turned into a Fabric-planned child');
+    await service.executeTask(created.task.id);
+    await service.executeTask(created.task.id);
+    assert.equal(observed.length, 1);
+    assert.equal(legacyCalls, 0);
+    assert.equal((await repository.getTask(created.task.id, 'alice')).status, 'completed');
+    const projection = repository.events.find(e => e.event_type === 'task.native_projection');
+    assert.equal(projection.metadata.toolAudit.status, 'unavailable');
+    assert.equal(projection.metadata.effectVerification, 'unavailable');
+    assert.equal(projection.metadata.childProjection, 'unavailable');
+    const next = await service.createTask({ ...input, model: 'vllm/selected-second-model',
+      turnId: crypto.randomUUID() }, 'alice');
+    assert.equal(next.task.repository_context.nativeAgent.sessionKey, binding.sessionKey);
+    assert.equal(next.task.repository_context.chatModel, 'vllm/selected-second-model');
+    assert.notEqual(next.task.repository_context.nativeAgent.runId, binding.runId);
+    for (const restricted of [{ execution: { operation: 'task.route' } }, { constraints: ['no writes'] },
+      { repositoryContext: { nativeAgent: binding } }, { sensitivity: 'work' }]) {
+      assert.equal((await service.createTask({ ...input, turnId: crypto.randomUUID(), ...restricted }, 'alice')).status, 409);
+    }
+    const disabled = createAgentFabric({
+      env: {}, repository,
+      adapters: new Map([['openclaw', { capabilities: {}, startTask: async () => { legacyCalls++; } }]]),
+    });
+    assert.equal((await disabled.createTask(input, 'alice')).status, 409);
+    await disabled.executeTask(next.task.id);
+    assert.equal((await repository.getTask(next.task.id, 'alice')).error_code, 'native_mode_disabled');
+    assert.equal(legacyCalls, 0, 'queued native tasks cannot fall back to the legacy planner');
+  });
+
+  await check('native unknown submission and exceptions cannot be retried through queue or manual status reset', async () => {
+    const crypto = require('crypto');
+    for (const throws of [false, true]) {
+      const repository = memoryRepository();
+      let calls = 0;
+      let enqueues = 0;
+      const input = { mode: 'native-agent', runtimeId: 'openclaw',
+        conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(), objective: 'Inspect the current state' };
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        logger: { error() {} },
+        readConversation: async () => ({ mode: 'agent' }),
+        adapters: new Map([['openclaw', {
+          capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+          startNativeTurn: async task => {
+            calls++;
+            if (throws) throw new Error('Synthetic lost transport');
+            return { ok: false, reason: 'dispatch_timeout',
+              nativeSubmission: { runId: task.repository_context.nativeAgent.runId, state: 'submission_unknown' } };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => { enqueues++; }, cancel: async () => false });
+      const created = await service.createTask(input, 'alice');
+      await service.executeTask(created.task.id);
+      const unknown = await repository.getTask(created.task.id, 'alice');
+      assert.equal(unknown.status, 'running');
+      assert.equal(unknown.error_code, 'native_submission_unknown');
+      assert.match(unknown.current_activity, /unknown.*reconcile/);
+      assert.equal((await service.createTask(input, 'alice')).task.id, created.task.id);
+      assert.equal(enqueues, 1);
+      await service.executeTask(created.task.id);
+      await repository.updateTask(created.task.id, { status: 'queued' });
+      await service.executeTask(created.task.id);
+      assert.equal(calls, 1, 'a claimed native turn cannot be submitted twice, even after a status-only reset');
+      assert.ok(repository.events.some(event => event.event_type === 'task.reconciliation_required'));
+      assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
+    }
+  });
+
+  await check('native Agent cancellation never promotes a root abort to descendant quiescence', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', {
+        capabilities: {},
+        admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn: async (_task, context) => {
+          started();
+          return new Promise(resolve => context.signal.addEventListener('abort', () =>
+            resolve({ ok: false, reason: 'client_gone', cancellationState: 'confirmed' }), { once: true }));
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(), objective: 'Inspect my network' }, 'alice');
+    const running = service.executeTask(created.task.id);
+    await ready;
+    assert.equal((await service.cancelTask(created.task.id, 'bob')).status, 404);
+    await service.cancelTask(created.task.id, 'alice');
+    await running;
+    const task = await repository.getTask(created.task.id, 'alice');
+    assert.equal(task.status, 'cancellation_requested');
+    assert.equal(task.cancellation_state, 'unconfirmed');
+    await service.executeTask(task.id);
+    assert.equal((await repository.getTask(task.id, 'alice')).status, 'cancellation_requested');
+  });
+
+  await check('native stale recovery is separate from legacy terminal recovery and never dispatches', async () => {
+    const queries = [];
+    const repository = createAgentFabricRepository({ query: async sql => {
+      queries.push(sql);
+      return { rows: [] };
+    } });
+    await repository.recoverNativeTasks([]);
+    await repository.recoverStaleTasks([]);
+    assert.match(queries[0], /Native outcome unknown; reconciliation required/);
+    assert.doesNotMatch(queries[0], /SET status|status = 'completed'/);
+    assert.match(queries[1], /COALESCE\(t.repository_context->'nativeAgent'->>'origin', ''\) <> 'openclaw-native-v1'/);
+  });
+
   await check('native model selection is admitted before persistence and forged repository overrides are removed', async () => {
     const repository = memoryRepository();
     const validations = [];
@@ -2117,6 +2289,35 @@ function memoryRepository() {
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
       const repository = createAgentFabricRepository(db);
+      const nativeInput = {
+        owner: 'native-owner', title: 'Native turn', objective: 'Native input',
+        runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,
+        correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'],
+        repositoryContext: { nativeAgent: { origin: 'openclaw-native-v1',
+          conversationId: crypto.randomUUID(), runId: crypto.randomUUID() } },
+        sensitivity: 'private',
+      };
+      const nativeConcurrent = await Promise.all([
+        repository.createTask(nativeInput), repository.createTask(nativeInput),
+      ]);
+      assert.equal(nativeConcurrent.filter(Boolean).length, 1, 'native idempotency is atomic in PostgreSQL');
+      const nativeTask = nativeConcurrent.find(Boolean);
+      assert.equal(await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID() }), null,
+        'same conversation cannot start concurrent native turns');
+      const nativeRun = await repository.claimRun(nativeTask.id, 'openclaw');
+      assert.ok(nativeRun);
+      assert.equal(await repository.claimRun(nativeTask.id, 'openclaw'), null, 'claimed native turn cannot replay');
+      await db.query("UPDATE frost_agent_tasks SET updated_at=NOW()-INTERVAL '31 minutes' WHERE id=$1", [nativeTask.id]);
+      await repository.recoverNativeTasks([]);
+      await repository.recoverStaleTasks([]);
+      const unknown = await repository.getTask(nativeTask.id, 'native-owner');
+      assert.equal(unknown.status, 'running', 'restart cannot invent native completion/failure');
+      assert.match(unknown.current_activity, /reconciliation required/);
+      await repository.updateTask(nativeTask.id, { status: 'completed' });
+      assert.ok(await repository.createTask({ ...nativeInput, correlationId: crypto.randomUUID() }));
+      const legacyInput = { ...nativeInput, owner: 'legacy-owner', repositoryContext: {} };
+      assert.ok(await repository.createTask(legacyInput));
+      assert.ok(await repository.createTask(legacyInput), 'native partial indexes do not change legacy correlation semantics');
       const create = () => repository.createTask({
         owner: 'fixture-owner', title: 'Bounded routing', objective: 'Offline lifecycle control',
         runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,

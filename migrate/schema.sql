@@ -543,6 +543,14 @@ CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_status
 CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_parent
   ON frost_agent_tasks(parent_task_id);
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_turn_identity
+  ON frost_agent_tasks(owner, correlation_id)
+  WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_conversation_active
+  ON frost_agent_tasks(owner, (repository_context->'nativeAgent'->>'conversationId'))
+  WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+    AND status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested');
+
 UPDATE frost_agent_tasks
 SET agent_id = regexp_replace(agent_id, '-life$', '')
 WHERE agent_id IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');

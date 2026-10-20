@@ -8528,6 +8528,7 @@
         openclawConfigured = configured.indexOf('openclaw') !== -1;
         if (openclawConfigured) loadOpenclawModelOptions();
         browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
+        window.SNFXNativeAgentModeEnabled = cfg && cfg.nativeAgentModeEnabled === true;
         configuredDirectProviders = configured.filter(function(id) { return id !== 'openclaw'; });
         var adminDefault = (cfg && cfg.cloudProvider) || 'local';
         var stored = frostReadStoredProvider();
@@ -10970,6 +10971,17 @@
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
+        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw'
+            && !window.FrostPersona.simpleCommandKind(text)
+            && !isExplicitBrowserTask(text) && !isAgentStatusRequest(text)) {
+          var nativeLast = chatHistory[chatHistory.length - 1];
+          if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
+            chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          } else {
+            nativeLast.channel = 'agent';
+          }
+          return doAgentTask(text, 'voice', 'openclaw', signal);
+        }
         if (isExplicitAgentDelegation(text)) {
           var lastDelegated = chatHistory[chatHistory.length - 1];
           if (!lastDelegated || lastDelegated.role !== 'user' || lastDelegated.content !== text) {
@@ -11102,7 +11114,12 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (simpleCommand) {
+        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw'
+            && !simpleCommand && !isExplicitBrowserTask(text) && !isAgentStatusRequest(text)
+            && !(activeBrowserTask && isBrowserFollowUp(text))) {
+          userHistoryEntry.channel = 'agent';
+          doAgentTask(text, 'text', 'openclaw');
+        } else if (simpleCommand) {
           userHistoryEntry.channel = 'direct';
           publishRequestPath('direct-chat', text, 'text', { mcp: false });
           doChat();
@@ -11297,6 +11314,7 @@
           return conversationGeneration === browserConversationGeneration && !turn.interrupted;
         };
         var taskRuntime = runtimeId || currentProvider;
+        var nativeTurn = window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         if (taskRuntime === 'openclaw' && !openclawConfigured) {
           appendMessage('assistant', 'Specialist delegation is unavailable because the OpenClaw runtime is not configured.');
@@ -11376,7 +11394,7 @@
             + task.status.replace(/_/g, ' ')
             + '. Effects already executed may not be reversible.');
         }
-        var requestedAgent = resolveAgentTaskOwner(objective, taskRuntime);
+        var requestedAgent = nativeTurn ? { id: 'main', name: 'Frost' } : resolveAgentTaskOwner(objective, taskRuntime);
         var taskExecution = agentTaskVisibility({
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
           repository_context: { chatModel: taskModel },
@@ -11386,8 +11404,9 @@
           agentName: requestedAgent.name,
           runtimeId: taskRuntime,
         });
-        var contextualObjective = window.SNFXChatHistoryState
+        var contextualObjective = nativeTurn ? objective : window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
+        var nativeTurnId = nativeTurn ? crypto.randomUUID() : null;
         return Promise.resolve(historyWriteChain).then(function() {
           if (turn.interrupted) return null;
           if (!ownsConversation() && !taskConversationId) return null;
@@ -11409,7 +11428,8 @@
               correlationId: conversationId,
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
-              ...(explicitAgentTaskExecution(objective)
+              ...(nativeTurn ? { mode: 'native-agent', conversationId: conversationId, turnId: nativeTurnId } : {}),
+              ...(!nativeTurn && explicitAgentTaskExecution(objective)
                 ? { execution: explicitAgentTaskExecution(objective) } : {}),
               ...(taskModel ? { model: taskModel } : {}),
               allowedCapabilityProfiles: taskRuntime === 'copilot'

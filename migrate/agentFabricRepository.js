@@ -117,6 +117,7 @@ function createAgentFabricRepository(pool) {
            correlation_id, capability_profiles, repository_context, sensitivity)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
          WHERE $6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent)
+         ${task.repositoryContext?.nativeAgent?.origin === 'openclaw-native-v1' ? 'ON CONFLICT DO NOTHING' : ''}
          RETURNING ${taskProjection('', true)}`,
         [
           task.owner, task.title, task.objective, task.runtimeId, task.agentId,
@@ -306,6 +307,23 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async recoverNativeTasks(activeTaskIds = []) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET current_activity = 'Native outcome unknown; reconciliation required',
+             cancellation_state = CASE WHEN status = 'cancellation_requested' THEN 'unconfirmed'
+               ELSE cancellation_state END
+         WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND status IN ('queued', 'running', 'delegated', 'cancellation_requested', 'waiting_for_approval')
+           AND updated_at <= NOW() - INTERVAL '30 minutes'
+           AND current_activity IS DISTINCT FROM 'Native outcome unknown; reconciliation required'
+           AND NOT (id = ANY($1::uuid[]))
+         RETURNING id`,
+        [activeTaskIds],
+      );
+      return rows;
+    },
+
     async recoverStaleTasks(activeTaskIds = []) {
       const { rows } = await pool.query(
         `WITH stale AS (
@@ -319,6 +337,7 @@ function createAgentFabricRepository(pool) {
            WHERE t.status IN ('queued', 'running', 'cancellation_requested')
              AND t.updated_at <= NOW() - INTERVAL '30 minutes'
              AND NOT (t.repository_context ? 'handoffOutcome')
+             AND COALESCE(t.repository_context->'nativeAgent'->>'origin', '') <> 'openclaw-native-v1'
              AND NOT (t.id = ANY($1::uuid[]))
              AND NOT EXISTS (
                SELECT 1 FROM frost_agent_approvals a

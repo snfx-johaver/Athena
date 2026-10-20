@@ -1,5 +1,48 @@
 # SNFX agent fabric
 
+## Native Agent migration (disabled)
+
+`SNFX_NATIVE_AGENT_MODE_ENABLED=true` selects the new OpenClaw Agent origin
+before the Direct classifier for both typed and voice turns. It is off by
+default. Direct mode, explicit browser tasks, widgets and site status routes
+are unchanged. This flag is not capability or approval qualification:
+the native adapter also requires a server-provided admission function. The
+production server does not currently supply that function, so turning on the
+flag alone rejects native execution before any model or tools start.
+
+Native turns reuse existing owned conversations, tasks, runs, events and task
+recovery UI. They do not normalize a Fabric operation, generate handoff grants,
+dispatch application-planned children, or require model-written execution
+receipts. OpenClaw receives the original turn, selected model and its ordinary
+native configuration. Existing response privacy/source checks still apply.
+The server derives the session from owner, conversation and runtime, not model;
+it reserves a native run UUID before dispatch. A unique turn ID is idempotent
+only for the same conversation, text and model. Only one native turn may be
+active per conversation. Client origin, native identity and repository-context
+overrides are not accepted.
+
+Already claimed, disconnected or archived native runs are never automatically
+resubmitted or rotated to a replacement session. Stale native tasks remain
+nonterminal with an explicit reconciliation-required activity, separate from
+legacy stale-task settlement. Current native root audit metadata is not full
+child, result or approval history. Missing projection is recorded as
+unavailable; root completion and assistant prose do not prove tool effects or
+specialist completion. Root cancellation does not certify descendant or
+physical tool quiescence and therefore remains unconfirmed in this slice.
+Ambiguous acceptance or transport failure stays nonterminal and requires
+reconciliation of the reserved identity; HTTP retries never resubmit it.
+Native approval requests can be projected, but the generic legacy approval
+resolver is not attached to native turns until its identity mapping is qualified.
+
+This is a disabled migration foundation, not completed Agent capability
+parity. Enabling execution requires installed native configuration and
+pre-effect approval qualification, child graph/pending approval snapshot
+reconciliation, and verified descendant cancellation. Explicit execution
+constraints supplied to the task API are unsupported here, rather than
+converted into an unenforced prompt or an automatic grant. Natural-language
+constraints are not parsed into authority by this migration. No production
+enablement or live acceptance is implied by offline tests.
+
 The Frost interface has two explicit interaction modes:
 
 - **Chat** (internally `direct`) sends a synchronous streaming turn to Local/Ollama, OpenAI,
