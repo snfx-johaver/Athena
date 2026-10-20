@@ -2357,6 +2357,91 @@ async function httpTurnFixture(options = {}) {
       }
     });
 
+    await check('reserved metadata actions accept real public task projections without model input', async () => {
+      const { PGlite } = require('@electric-sql/pglite');
+      const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+      const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+      const { createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
+      const db = new PGlite({ extensions: { uuid_ossp } });
+      try {
+        await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+        const repository = createAgentFabricRepository(db);
+        const seed = 'public-task-metadata';
+        const runId = crypto.randomUUID();
+        const created = await repository.createTask({
+          owner: 'fixture-owner', title: 'Metadata boundary', objective: 'Private objective must stay private',
+          runtimeId: 'openclaw', agentId: 'main', parentTaskId: null,
+          correlationId: crypto.randomUUID(), capabilityProfiles: ['conversation-basic'],
+          repositoryContext: { nativeAgent: { origin: 'openclaw-native-v1',
+            conversationId: crypto.randomUUID(), sessionSeed: seed, runId } },
+          sensitivity: 'private',
+        });
+        const task = await repository.getTask(created.id, 'fixture-owner');
+        assert.equal(Object.hasOwn(task, 'objective'), false, 'use the actual default SQL projection');
+        assert.equal(await repository.getTask(created.id, 'foreign-owner'), null);
+        const key = sessionKeyFor(seed, 'main');
+        let pending = [];
+        const scenario = { sessionAbortReceipt: { ok: true, status: 'aborted', abortedRunId: runId },
+          nativeRequest: async (method, params) => {
+            if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+              sessionKey: key, updatedAtMs: Date.now(), truncated: false, approvals: pending,
+            } };
+            if (method === 'sessions.list') return {
+              sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null,
+            };
+            if (method === 'plugin.approval.resolve') {
+              assert.deepEqual(params, { id: 'public-task-approval', decision: params.decision });
+              assert.ok(['allow-once', 'deny'].includes(params.decision));
+              return { ok: true };
+            }
+            return {};
+          } };
+        const options = optionsFor(scenario, { sessionId: seed, agentId: 'main', messages: undefined });
+        const admission = createNativeAgentAdmission(options);
+        const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: admission });
+        assert.equal((await admission(task)).ok, true, 'qualification is metadata-only');
+        const snapshot = await adapter.reconcileNativeTurn(task);
+        assert.equal(snapshot.ok, true);
+        assert.equal(snapshot.nativeProjection.graph.complete, true);
+        assert.equal(snapshot.nativeProjection.turn.status, 'settled');
+        assert.equal(snapshot.nativeProjection.turn.childCount, 0);
+        assert.equal(snapshot.nativeProjection.approvals.status, 'available');
+        assert.deepEqual(snapshot.nativeProjection.approvals.items, []);
+        pending = [{ id: 'public-task-approval', sourceSessionKey: key, status: 'pending',
+          createdAtMs: Date.now() - 1000, expiresAtMs: Date.now() + 60000,
+          presentation: { kind: 'plugin', title: 'Synthetic approval', allowedDecisions: ['allow-once', 'deny'] } }];
+        for (const decision of ['allow-once', 'deny']) {
+          const result = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve', decision,
+            binding: { id: 'public-task-approval', sourceSessionKey: key, kind: 'plugin' } });
+          assert.equal(result.ok, true);
+          assert.equal(result.decisionSubmitted, true);
+        }
+        const cancelled = await adapter.reconcileNativeTurn(task, {}, { kind: 'cancel' });
+        assert.equal(cancelled.cancellation.status, 'acknowledged');
+        assert.equal(cancelled.cancellation.physicalQuiescence, false);
+        assert.equal(scenario.sessionAbortParams.runId, runId);
+        assert.equal(scenario.agentCalls, undefined);
+        assert.ok(scenario.clients.every(client => client.stopped));
+        assert.ok(scenario.clients.every(client => client.calls.every(call =>
+          ['sessions.messages.subscribe', 'sessions.messages.unsubscribe', 'sessions.describe',
+            'sessions.list', 'plugin.approval.resolve', 'sessions.abort'].includes(call.method))));
+        const count = scenario.clients.length;
+        for (const extra of [
+          {}, { reservedRunId: runId }, { nativeAction: { kind: 'snapshot' } },
+          { reservedRunId: runId, nativeAction: { kind: 'unknown' } },
+        ]) {
+          const rejected = await runOpenclawAgentTurn({ ...options, ...extra });
+          assert.equal(rejected.reason, 'missing_message', 'only reserved allowlisted metadata bypasses validation');
+        }
+        assert.equal((await adapter.startNativeTurn(task)).reason, 'missing_message');
+        assert.equal((await runOpenclawAgentTurn({ ...options,
+          reservedRunId: 'invalid', nativeAction: { kind: 'snapshot' } })).reason, 'invalid_reserved_run');
+        assert.equal(scenario.clients.length, count, 'invalid inference/identity never opens the SDK');
+      } finally {
+        await db.close();
+      }
+    });
+
     await check('native turn settlement needs immutable matching birth edges and exact child outcomes across nested sessions', async () => {
       const { nativeTurnState } = require('../lib/nativeAgentProjection');
       const root = { key: 'root' };

@@ -47,6 +47,10 @@ reconciliation of the reserved identity; HTTP retries never resubmit it.
 Native approval requests can be projected, but the generic legacy approval
 resolver is not attached to native turns. Task reads use a bounded,
 connection-scoped native subscription and authoritative pending snapshot.
+Reserved metadata-only qualification, snapshot, decision and cancellation
+actions do not require model input or a task's private objective. Actual
+inference still requires a nonempty user message; public task reads continue
+to omit the objective.
 Separate snapshot and resolve reviewer connections advertise the SDK's
 `plugin-approvals` rendering capability as well as requesting approval scope;
 scope alone is not a native pending-delivery route. Execution requesters
