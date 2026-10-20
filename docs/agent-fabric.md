@@ -65,6 +65,19 @@ terminal event only for the transition winner. Missing/changed identity or
 terminal evidence fails closed, without another abort or dispatch.
 The sanitized outcome and `physicalQuiescence: false` remain separate:
 `lifecycle_confirmed` does not certify physical effects stopped.
+The native `agent.wait` terminal cache expires after ten minutes in the
+qualified runtime. An exact `{runId, status: "timeout"}` alone means no retained
+outcome, not a terminal timeout. Only this recognizable absence permits reuse
+of the server's existing `task.native_projection` cancellation event: exactly
+one event and root run, owned task, matching SNFX run ID, terminal reserved-run
+submission, sanitized RPC-abort outcome and the originally captured physical
+session binding (including lifecycle revision when exposed). Fresh stable
+session/no-active-run, complete graph and empty approval checks still apply.
+`evidenceSource` distinguishes `runtime-wait` from `persisted-native-event`.
+Auth/RPC errors, malformed or contradictory replies, missing/duplicate events
+and changed incarnations never fall back. Older tasks without the payload,
+run linkage or incarnation binding remain unconfirmed; external receipts and
+current session status cannot backfill that evidence.
 Ambiguous acceptance or transport failure stays nonterminal and requires
 reconciliation of the reserved identity; HTTP retries never resubmit it.
 Native approval requests can be projected, but the generic legacy approval

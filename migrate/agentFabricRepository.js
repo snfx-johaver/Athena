@@ -281,6 +281,24 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async readNativeCancellationEvidence(taskId, owner) {
+      const { rows } = await pool.query(
+        `SELECT e.id, e.metadata, r.id AS run_id FROM frost_agent_tasks t
+         JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+         JOIN frost_agent_events e ON e.task_id = t.id AND e.event_type = 'task.native_projection'
+         WHERE t.id = $1 AND t.owner = $2 AND t.status = 'cancellation_requested'
+           AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.error_code IN ('cancelled', 'cancellation_unconfirmed')
+           AND r.status = 'failed' AND r.completed_at IS NOT NULL
+           AND r.error_code IN ('cancelled', 'cancellation_unconfirmed')
+           AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+         ORDER BY e.id LIMIT 2`,
+        [taskId, owner],
+      );
+      return rows.length === 1 ? rows[0] : null;
+    },
+
     async settleNativeCancellation(taskId, runId) {
       const { rows } = await pool.query(
         `WITH candidate AS (

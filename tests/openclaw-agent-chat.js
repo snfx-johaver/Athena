@@ -2142,7 +2142,8 @@ async function httpTurnFixture(options = {}) {
       const key = 'agent:main:cancel-fixture';
       const terminal = { runId, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 };
       for (const mutation of ['none', 'wrong-run', 'success', 'missing-time', 'yielded', 'pending',
-        'queue', 'draining', 'wait-error', 'rotated', 'new-run', 'active', 'wrong-agent', 'wrong-stop']) {
+        'queue', 'draining', 'wait-error', 'rotated', 'new-run', 'active', 'wrong-agent', 'wrong-stop',
+        'expired', 'timeout-extra-field']) {
         let describes = 0;
         const calls = [];
         const projection = await readNativeCancellation(async (method, params) => {
@@ -2157,6 +2158,8 @@ async function httpTurnFixture(options = {}) {
           if (method === 'agent.wait') {
             assert.deepEqual(params, { runId, timeoutMs: 1 });
             if (mutation === 'wait-error') throw new Error('Metadata unavailable');
+            if (mutation === 'expired') return { runId, status: 'timeout' };
+            if (mutation === 'timeout-extra-field') return { runId, status: 'timeout', yielded: false };
             return { ...terminal,
               ...(mutation === 'wrong-run' ? { runId: 'other' } : {}),
               ...(mutation === 'success' ? { status: 'ok' } : {}),
@@ -2176,6 +2179,7 @@ async function httpTurnFixture(options = {}) {
         }, key, 'main', [], runId);
         assert.equal(projection.cancellation.status, mutation === 'none' ? 'terminal' : 'unavailable', mutation);
         assert.equal(projection.cancellation.physicalQuiescence, false);
+        assert.equal(projection.cancellation.reason === 'root_outcome_not_retained', mutation === 'expired');
         assert.doesNotMatch(JSON.stringify(projection), /privateServerDump/);
         assert.ok(calls.every(call => !['agent', 'sessions.abort', 'sessions.patch'].includes(call.method)));
         if (mutation === 'none') {
@@ -3301,7 +3305,10 @@ async function httpTurnFixture(options = {}) {
   await check('reserved native cancellation retains qualified terminal identity rather than submission unknown', async () => {
     const reservedRunId = crypto.randomUUID();
     const scenario = { waitResults: [new Promise(() => {}),
-      { runId: reservedRunId, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 }] };
+      { runId: reservedRunId, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 }],
+      describeReceipt: { session: { key: sessionKeyFor('capability-control', 'grid'), agentId: 'grid',
+        sessionId: 'cancel-incarnation', lastRunId: reservedRunId, hasActiveRun: false, activeRunIds: [],
+        lifecycleRevision: 'revision-1', privateField: 'not projected' } } };
     const controller = new AbortController();
     const running = runOpenclawAgentTurn(optionsFor(scenario, { reservedRunId, signal: controller.signal }));
     await new Promise(resolve => setImmediate(resolve));
@@ -3311,6 +3318,9 @@ async function httpTurnFixture(options = {}) {
     assert.equal(result.nativeSubmission.state, 'terminal');
     assert.equal(result.nativeSubmission.runId, reservedRunId);
     assert.equal(result.cancellationOutcome.runId, reservedRunId);
+    assert.deepEqual(result.cancellationBinding, { sessionKey: sessionKeyFor('capability-control', 'grid'),
+      sessionId: 'cancel-incarnation', agentId: 'grid', lifecycleRevision: 'revision-1' });
+    assert.doesNotMatch(JSON.stringify(result), /privateField/);
     assert.equal(scenario.clients[0].calls.filter(call => call.method === 'agent').length, 1);
     assert.equal(scenario.clients[0].calls.filter(call => call.method === 'sessions.abort').length, 1);
   });

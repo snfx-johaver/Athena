@@ -593,7 +593,13 @@ function memoryRepository() {
         startNativeTurn: async (_task, context) => {
           started();
           return new Promise(resolve => context.signal.addEventListener('abort', () =>
-            resolve({ ok: false, reason: 'client_gone', cancellationState: 'confirmed' }), { once: true }));
+            resolve({ ok: false, reason: 'client_gone', cancellationState: 'confirmed',
+              nativeSubmission: { runId: _task.repository_context.nativeAgent.runId, state: 'terminal' },
+              cancellationOutcome: { runId: _task.repository_context.nativeAgent.runId,
+                status: 'error', stopReason: 'rpc', endedAt: 1234 },
+              cancellationBinding: { sessionKey: _task.repository_context.nativeAgent.sessionKey,
+                sessionId: 'cancel-incarnation', agentId: 'main' },
+            }), { once: true }));
         },
       }]]),
     });
@@ -608,6 +614,11 @@ function memoryRepository() {
     const task = await repository.getTask(created.task.id, 'alice');
     assert.equal(task.status, 'cancellation_requested');
     assert.equal(task.cancellation_state, 'unconfirmed');
+    const evidence = repository.events.find(event => event.event_type === 'task.native_projection');
+    assert.equal(evidence.metadata.runId, [...repository.runs.values()][0].id);
+    assert.equal(evidence.metadata.nativeSubmission.state, 'terminal');
+    assert.equal(evidence.metadata.cancellationOutcome.runId, task.repository_context.nativeAgent.runId);
+    assert.equal(evidence.metadata.cancellationBinding.sessionId, 'cancel-incarnation');
     await service.executeTask(task.id);
     assert.equal((await repository.getTask(task.id, 'alice')).status, 'cancellation_requested');
   });
@@ -2563,6 +2574,91 @@ function memoryRepository() {
               runId: crypto.randomUUID() } } });
           assert.ok(next, 'terminal cancellation releases only the existing conversation reservation');
         }
+      }
+      for (const mutation of ['expired', 'no-event', 'missing-payload', 'missing-binding', 'wrong-turn-run',
+        'wrong-snfx-run', 'duplicate-event', 'conflicting-event', 'rotated', 'revision-changed',
+        'auth-error', 'contradictory-success', 'pending', 'foreign-run', 'malformed-timeout',
+        'active-child', 'pending-approval', 'missing-snfx-run', 'wrong-outcome-run', 'nonterminal-event',
+        'missing-revision', 'duplicate-root-run']) {
+        const { readNativeCancellation } = require('../lib/nativeAgentProjection');
+        const reservedRun = crypto.randomUUID();
+        const sessionKey = 'agent:main:ttl-' + reservedRun;
+        const native = { ...nativeInput.repositoryContext.nativeAgent, sessionKey,
+          sessionSeed: 'ttl-fixture', conversationId: crypto.randomUUID(), runId: reservedRun };
+        const root = await repository.createTask({ ...nativeInput,
+          correlationId: crypto.randomUUID(), repositoryContext: { nativeAgent: native } });
+        const run = await repository.claimRun(root.id, 'openclaw');
+        await repository.finishRun(run.id, 'failed', 'Stop requested', 'cancelled');
+        await repository.updateTask(root.id, { status: 'cancellation_requested',
+          cancellationState: 'unconfirmed', errorCode: 'cancelled' });
+        const metadata = { runId: mutation === 'wrong-snfx-run' ? crypto.randomUUID() : run.id,
+          nativeSubmission: { runId: mutation === 'wrong-turn-run' ? crypto.randomUUID() : reservedRun, state: 'terminal' },
+          cancellationOutcome: { runId: reservedRun, status: 'error', stopReason: 'rpc', endedAt: 1792493918173 },
+          cancellationBinding: { sessionKey, agentId: 'main', sessionId: 'original', lifecycleRevision: 1 } };
+        if (mutation === 'missing-payload') delete metadata.cancellationOutcome;
+        if (mutation === 'missing-binding') delete metadata.cancellationBinding;
+        if (mutation === 'missing-snfx-run') delete metadata.runId;
+        if (mutation === 'missing-revision') delete metadata.cancellationBinding.lifecycleRevision;
+        if (mutation === 'wrong-outcome-run') metadata.cancellationOutcome.runId = crypto.randomUUID();
+        if (mutation === 'nonterminal-event') metadata.nativeSubmission.state = 'submission_unknown';
+        if (mutation === 'duplicate-root-run') await repository.createRun(root.id, 'openclaw');
+        if (mutation !== 'no-event') await repository.addEvent({ taskId: root.id, eventType: 'task.native_projection',
+          safeSummary: 'Existing server-owned terminal event', metadata, sensitivity: 'private' });
+        if (['duplicate-event', 'conflicting-event'].includes(mutation)) await repository.addEvent({
+          taskId: root.id, eventType: 'task.native_projection', safeSummary: 'Ambiguous evidence',
+          metadata: mutation === 'duplicate-event' ? metadata : { ...metadata,
+            cancellationOutcome: { ...metadata.cancellationOutcome, status: 'ok' } }, sensitivity: 'private',
+        });
+        assert.equal(await repository.readNativeCancellationEvidence(root.id, 'foreign-owner'), null);
+        const calls = [];
+        const adapters = new Map([['openclaw', { reconcileNativeTurn: async () => ({
+          ok: true, nativeProjection: await readNativeCancellation(async (method, params) => {
+            calls.push(method);
+            if (method === 'sessions.describe') return { session: { key: sessionKey, agentId: 'main',
+              sessionId: mutation === 'rotated' ? 'replacement' : 'original',
+              lifecycleRevision: mutation === 'revision-changed' ? 2 : 1,
+              lastRunId: reservedRun, hasActiveRun: false, activeRunIds: [] } };
+            if (method === 'agent.wait') {
+              if (mutation === 'auth-error') throw new Error('Denied');
+              if (mutation === 'contradictory-success') return {
+                runId: reservedRun, status: 'ok', endedAt: 1792493918173, stopReason: 'stop' };
+              if (mutation === 'pending') return { runId: reservedRun, status: 'pending', timeoutPhase: 'queue' };
+              if (mutation === 'foreign-run') return { runId: crypto.randomUUID(), status: 'timeout' };
+              if (mutation === 'malformed-timeout') return { runId: reservedRun, status: 'timeout', yielded: false };
+              return { runId: reservedRun, status: 'timeout' };
+            }
+            if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+              sessionKey, updatedAtMs: 1, truncated: false,
+              approvals: mutation === 'pending-approval' ? [{
+                id: 'pending-native', sourceSessionKey: sessionKey, status: 'pending',
+                createdAtMs: 1, expiresAtMs: Date.now() + 60000,
+                presentation: { kind: 'plugin', title: 'Pending', allowedDecisions: ['deny'] },
+              }] : [] } };
+            if (method === 'sessions.list') {
+              const children = mutation === 'active-child' && params.spawnedBy === sessionKey ? [{
+                key: 'agent:forge:child', sessionId: 'child', agentId: 'forge', parentSessionKey: sessionKey,
+                parentSessionId: 'original', spawnedBy: sessionKey, status: 'running',
+                spawnParentRunId: reservedRun, subagentRunId: crypto.randomUUID(), subagentExecutionStatus: 'running',
+              }] : [];
+              return { sessions: children, count: children.length, totalCount: children.length,
+                hasMore: false, nextOffset: null };
+            }
+            throw new Error('Unexpected RPC');
+          }, sessionKey, 'main', [], reservedRun),
+        }) }]]);
+        // A new service represents a restarted app; the native terminal cache has expired.
+        const restarted = createAgentFabric({ repository, adapters });
+        await Promise.all([restarted.readTask(root.id, root.owner), restarted.readTask(root.id, root.owner)]);
+        const after = await repository.getTask(root.id, root.owner);
+        assert.equal(after.status, mutation === 'expired' ? 'cancelled' : 'cancellation_requested', mutation);
+        const terminalEvents = (await db.query(
+          "SELECT metadata FROM frost_agent_events WHERE task_id=$1 AND event_type='task.cancelled'", [root.id])).rows;
+        assert.equal(terminalEvents.length, mutation === 'expired' ? 1 : 0, mutation);
+        if (mutation === 'expired') {
+          assert.equal(terminalEvents[0].metadata.nativeCancellation.evidenceSource, 'persisted-native-event');
+          assert.equal(terminalEvents[0].metadata.physicalQuiescence, false);
+        }
+        assert.ok(calls.every(method => !['agent', 'sessions.abort', 'sessions.patch'].includes(method)));
       }
       const legacyInput = { ...nativeInput, owner: 'legacy-owner', repositoryContext: {} };
       assert.ok(await repository.createTask(legacyInput));
