@@ -190,10 +190,15 @@ function fakePackages(scenario = {}) {
             },
           });
         }
-        return scenario.accepted || {
+        if (scenario.accepted) return typeof scenario.accepted === 'function'
+          ? scenario.accepted(params)
+          : scenario.accepted;
+        return {
           runId: params.idempotencyKey,
           sessionKey: params.sessionKey,
+          agentId: params.agentId,
           status: 'accepted',
+          acceptedAt: new Date(0).toISOString(),
         };
       }
       if (method === 'agent.wait') {
@@ -215,6 +220,8 @@ function fakePackages(scenario = {}) {
           events: (scenario.auditEvents || []).map((event, index) => ({
             ...event,
             eventId: event.eventId || `event-${index + 1}`,
+            occurredAt: event.occurredAt ?? 1,
+            actor: event.actor || { type: 'agent', id: scenario.agentParams.agentId },
             sequence: event.sequence || index + 1,
             sourceSequence: event.sourceSequence || index + 1,
             redaction: event.redaction || 'metadata_only',
@@ -1801,14 +1808,18 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(normalizeOpenclawToolAuditResult({ events: [] }, identity).coverageProven, false,
       'absence of nextCursor is not proof all tool activity was audited');
     const event = { kind: 'tool_action', runId: identity.runId, sessionKey: identity.sessionKey,
-      agentId: identity.agentId, eventId: 'event-1', sequence: 1, sourceSequence: 1,
-      redaction: 'metadata_only', toolName: 'read', toolCallId: 'call-1',
+      agentId: identity.agentId, eventId: 'event-1', sequence: 1, sourceSequence: 1, occurredAt: 0,
+      actor: { type: 'agent', id: 'main' }, redaction: 'metadata_only', toolName: 'read', toolCallId: 'call-1',
       action: 'tool.action.finished', status: 'succeeded' };
     const result = normalizeOpenclawToolAuditResult({ events: [event] }, identity);
     assert.strictEqual(result.status, 'available');
     assert.deepStrictEqual(result.toolEvents, [{ toolName: 'read', toolCallId: 'call-1',
       action: 'tool.action.finished', status: 'succeeded' }]);
     assert.deepStrictEqual(result.nativeIds.eventIds, ['event-1']);
+    const withoutOptionalSessionKey = { ...event };
+    delete withoutOptionalSessionKey.sessionKey;
+    assert.strictEqual(normalizeOpenclawToolAuditResult({ events: [withoutOptionalSessionKey] }, identity).status,
+      'available', 'producer sessionKey is optional per event');
   });
 
   await check('device identity is persisted and private token state round-trips', () => {
@@ -2086,6 +2097,33 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(result.toolAudit.nativeIds.runId, scenario.auditParams.runId);
     assert.strictEqual(result.toolAudit.nativeIds.sessionKey, scenario.agentParams.sessionKey);
     assert.strictEqual(result.toolAudit.nativeIds.agentId, scenario.agentParams.agentId);
+  });
+
+  await check('accepted response identity mismatch invalidates only audit metadata', async () => {
+    const mutations = [
+      params => ({ runId: params.idempotencyKey, sessionKey: params.sessionKey, status: 'accepted', acceptedAt: new Date(0).toISOString() }),
+      params => ({ runId: params.idempotencyKey, sessionKey: params.sessionKey, agentId: 'foreign-agent', status: 'accepted', acceptedAt: new Date(0).toISOString() }),
+      params => ({ runId: params.idempotencyKey, agentId: params.agentId, status: 'accepted', acceptedAt: new Date(0).toISOString() }),
+      params => ({ runId: params.idempotencyKey, sessionKey: 'agent:main:foreign', agentId: params.agentId, status: 'accepted', acceptedAt: new Date(0).toISOString() }),
+    ];
+    for (const accepted of mutations) {
+      const scenario = { accepted, auditEvents: [{ kind: 'tool_action', runId: 'active', toolName: 'network__readiness',
+        toolCallId: 'sha256:fixture-hash', action: 'tool.action.finished', status: 'succeeded' }] };
+      const result = await runOpenclawAgentTurn({
+        env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+        messages: [{ role: 'user', content: 'Check Network readiness.' }], sessionId: 'audit-accepted-identity',
+        collectToolAudit: true, clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-audit-accepted-'))),
+      });
+      assert.strictEqual(result.ok, true, 'accepted identity mismatch does not rewrite the task outcome');
+      assert.strictEqual(result.toolAudit.status, 'invalid');
+      assert.strictEqual(result.toolAudit.reason, 'accepted_identity_mismatch');
+      assert.deepStrictEqual(result.toolEvents, [{ toolName: 'network__readiness', toolCallId: 'sha256:fixture-hash',
+        action: 'tool.action.finished', status: 'succeeded' }], 'legacy toolEvents are unchanged');
+      const envelope = accepted(scenario.agentParams);
+      if (Object.hasOwn(envelope, 'agentId')) assert.strictEqual(result.toolAudit.nativeIds.agentId, envelope.agentId);
+      else assert.strictEqual(Object.hasOwn(result.toolAudit.nativeIds, 'agentId'), false);
+    }
   });
 
   await check('audit transport errors are unavailable with sanitized reason and no cursor leakage', async () => {
