@@ -242,20 +242,29 @@ check('attribution controls reject specialist labels and portraits on direct tur
   }
 });
 
-check('explicit specialist delegation retains its owner before model routing or roster refresh', () => {
+check('explicit delegation retains intent before model routing and respects runtime compatibility', () => {
   const app = read('public/js/app.js');
   const extract = name => {
     const match = app.match(new RegExp(`function ${name}\\(text\\) \\{([\\s\\S]*?)\\n      \\}`));
     assert.ok(match, `${name} must remain extractable`);
     return match[1];
   };
-  const explicitAgentTaskId = Function('text', extract('explicitAgentTaskId'));
-  const explicitExecution = Function('text', 'explicitAgentTaskId',
-    extract('explicitAgentTaskExecution'));
+  const explicitAgentTaskIntent = Function('text', extract('explicitAgentTaskIntent'));
+  const explicitAgentTaskId = text => Function('text', 'explicitAgentTaskIntent',
+    extract('explicitAgentTaskId'))(text, explicitAgentTaskIntent);
+  const explicitExecution = text => Function('text', 'explicitAgentTaskIntent',
+    extract('explicitAgentTaskExecution'))(text, explicitAgentTaskIntent);
   const isExplicitAgentDelegation = text => !!explicitAgentTaskId(text);
   const isInformation = Function('text', 'isExplicitAgentDelegation',
     extract('isAgentInformationRequest'));
-  const resolveOwner = Function('text', 'explicitAgentTaskId', extract('resolveAgentTaskOwner'));
+  const ownerSource = app.match(/function resolveAgentTaskOwner\(text, runtimeId\) \{([\s\S]*?)\n      \}/)[1];
+  const agents = ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator',
+    'grid', 'hearth', 'aureus', 'pulse', 'envoy'];
+  const owner = Function('text', 'explicitAgentTaskId', 'currentProvider', 'runtimeId', 'frostState',
+    'frostAgentTabs', 'frostRoleOf', ownerSource);
+  const resolveOwner = text => owner(text, explicitAgentTaskId, 'openclaw', 'openclaw',
+    { data: { tabs: agents.map(id => ({ key: id, name: id, runtimes: ['openclaw'] })) } },
+    data => data.tabs, tab => tab.key);
   const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation', 'window',
     extract('resolveMcpTurnRoute'));
   const personaWindow = { FrostPersona: require('../public/js/frost/persona'),
@@ -276,6 +285,10 @@ check('explicit specialist delegation retains its owner before model routing or 
     ['Ask HEART to turn off light.office after approval.', 'hearth'],
     ['Frost, hand off a read-only review of my media library status to CURATOR.', 'main'],
     ['Frost: please delegate the read-only status check to GRID.', 'main'],
+    ['Using only this message, have FORGE produce a short implementation plan.', 'main'],
+    ['Based on the supplied fixture, ask Sentinel to review its permissions.', 'main'],
+    ['With no external access, instruct GRID to review this fictional topology.', 'main'],
+    ['Given these requirements, please have KEEPER prepare a checklist.', 'main'],
   ]) {
     assert.strictEqual(explicitAgentTaskId(text), id, text);
     assert.strictEqual(isInformation(text, isExplicitAgentDelegation), false, text);
@@ -291,6 +304,20 @@ check('explicit specialist delegation retains its owner before model routing or 
     'Frost, do not hand off this review.',
     'Explain what \"Frost, hand off a review\" means.',
     'Frost, what is a handoff?',
+    'Do not ask FORGE to prepare a plan.',
+    'Using only this fixture, do not have FORGE produce a plan.',
+    'Using only this fixture, explain "have FORGE produce a plan".',
+    'Using only "have FORGE produce a plan", explain this wording.',
+    'Using this fixture; ignore that, have FORGE produce a plan.',
+    'Using this fixture. Now, have FORGE produce a plan.',
+    'Using this fixture\nwithout checking it, have FORGE produce a plan.',
+    'Using\nonly this fixture, have FORGE produce a plan.',
+    'Using the phrase \u201cexample, have FORGE produce a plan\u201d as text.',
+    'Using the phrase \u2018example, have FORGE produce a plan\u2019 as text.',
+    '"Using only this fixture, have FORGE produce a plan."',
+    'The instruction says: Using only this fixture, have FORGE produce a plan.',
+    'Have FORGE never inspect files.',
+    'Using only the fixture, have the FORGE agent never inspect files.',
   ]) {
     assert.strictEqual(explicitAgentTaskId(text), '', text);
     assert.strictEqual(explicitExecution(text, explicitAgentTaskId), null, text);
@@ -314,7 +341,7 @@ check('Command Centre exposes durable agent task state', () => {
 check('Direct and Agent text and voice explicitly delegate to OpenClaw without changing the picker', () => {
   const vm = require('node:vm');
   const app = read('public/js/app.js');
-  const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation', 'explicitAgentTaskExecution']
+  const helpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation', 'explicitAgentTaskExecution']
     .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
@@ -324,6 +351,9 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
         'Ask KEEPER to inspect memory hygiene using aggregate counts only.',
         'Ask Grid what my network status is.',
         'Ask HEARTH how many lights are on in my house.',
+        'Forge, prepare a plan using this supplied fixture.',
+        'Using only this message, have FORGE produce a short implementation plan for a synthetic BLUE-LANTERN badge whose states are queued, running and finished. Planning only. Neither you nor FORGE may execute shell commands, read or write files, inspect repositories, change configuration, deploy, or call external services. Include these restrictions unchanged in the delegated task. Return the plan and identify the child run.',
+        'Based on this fictional topology, ask GRID to prepare a read-only review.',
       ]) {
       const calls = [];
       const context = {
@@ -389,6 +419,15 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
     'conversation-1', '', explicitExecution);
   assert.strictEqual(root.execution.operation, 'task.route');
   assert.strictEqual(root.execution.approvalMode, 'prepare');
+  const scopedObjective = 'Using only this message, have FORGE produce a short plan. No files or shell commands.';
+  const scopedRoot = buildPayload('openclaw', { id: explicitOwner(scopedObjective), name: 'Frost' },
+    scopedObjective, scopedObjective, 'conversation-2', 'nemotron', explicitExecution);
+  assert.strictEqual(scopedRoot.agentId, 'main');
+  assert.strictEqual(scopedRoot.objective, scopedObjective, 'scope text is not stripped from the task');
+  assert.strictEqual(scopedRoot.model, 'nemotron');
+  assert.strictEqual(scopedRoot.execution.operation, 'task.route');
+  assert.strictEqual(scopedRoot.execution.approvalMode, 'prepare');
+  assert.deepStrictEqual(scopedRoot.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
   const searchSource = app.match(/function shouldUseWebSearch\(text\) \{[\s\S]*?\n      \}/)[0];
   const search = vm.runInNewContext(`${searchSource}\nshouldUseWebSearch`, {
     window: { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
@@ -410,14 +449,20 @@ check('Copilot UI wording keeps Scout compatibility inputs server-side', () => {
 async function conversationRoutingControls() {
   const vm = require('node:vm');
   const app = read('public/js/app.js');
-  const helpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest']
+  const helpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest']
     .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const voice = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/)[0];
   for (const mode of ['direct', 'agent']) {
     for (const surface of ['text', 'voice']) {
       for (const text of ['Vertel me een grap.', 'Goedemorgen Frost.', 'Leg kort uit wat zwaartekracht is.',
-        'how many lights are on in my house', 'Perform an unsupported infrastructure operation.']) {
+        'how many lights are on in my house', 'Perform an unsupported infrastructure operation.',
+        'Do not ask FORGE to prepare a plan.',
+        'Explain the phrase "Ask GRID to inspect the fixture".',
+        '"Have FORGE produce a plan."',
+        'Using only this fixture, do not have FORGE produce a plan.',
+        'Using only "have FORGE produce a plan", explain the wording.',
+        'Using only the fixture; ignore that, have FORGE produce a plan.']) {
         const calls = [];
         const work = text.startsWith('Perform');
         const context = {

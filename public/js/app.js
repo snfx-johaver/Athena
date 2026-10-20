@@ -9977,16 +9977,40 @@
         return !!explicitAgentTaskId(text);
       }
 
+      function explicitAgentTaskIntent(text) {
+        var value = String(text || '').trim();
+        if (/^(?:hey\s+)?frost\s*[,!:]\s*(?:please\s+)?(?:hand\s+off|handoff|delegate)\b/i.test(value)) {
+          return { id: 'main', handoff: true };
+        }
+        var agents = '(frost|nexus|hub|atlas|sentinel|forge|keeper|curator|grid|hearth|heart|aureus|pulse|envoy)';
+        var scope = /^(?:using|based[ \t]+on|given|with|without|for|from)[ \t]+[^,;:.!?\r\n"'`\u2018\u2019\u201c\u201d()[\]{}]{1,240},[ \t]*(.+)$/i.exec(value);
+        var command = scope ? scope[1] : value;
+        var prefix = '^(?:(?:hey\\s+)?frost[,!:\\s]+)?(?:(?:please|kindly)\\s+|(?:can|could|would)\\s+you\\s+)?';
+        var match = new RegExp(prefix + '(?:ask|have|instruct|delegate\\s+to)\\s+(?:the\\s+)?' + agents
+          + '(?:\\s+agent)?(?:\\s+(?:to|what|how|whether|if|why|when|where)\\b|\\s*[:,])', 'i').exec(command);
+        if (!match) {
+          match = new RegExp(prefix + 'have\\s+(?:the\\s+)?' + agents
+            + '(?:\\s+agent)?\\s+(?!(?:agent|not|never|already|been|was|were|is|are|has|had)\\b)[a-z]+\\b', 'i').exec(command);
+        }
+        // Keep leading scope with the coordinator, not an implicitly addressed child.
+        if (scope) return match ? { id: 'main', handoff: true } : null;
+        if (!match) {
+          match = new RegExp('^(?:hey\\s+)?' + agents.replace('frost|', '')
+            + '(?:\\s+agent)?\\s*[,!:]\\s*(?!(?:do\\s+not|don.t|never)\\b)\\S', 'i').exec(value);
+        }
+        if (!match) return null;
+        var id = match[1].toLowerCase();
+        return { id: id === 'heart' ? 'hearth' : id === 'frost' ? 'main' : id, handoff: false };
+      }
+
       function explicitAgentTaskId(text) {
-        if (/^\s*(?:hey\s+)?frost\s*[,!:]\s*(?:please\s+)?(?:hand\s+off|handoff|delegate)\b/i.test(String(text || ''))) return 'main';
-        var match = /^\s*(?:(?:hey\s+)?frost[,!:\s]+)?(?:(?:please|kindly)\s+|(?:can|could|would)\s+you\s+)?(?:ask|have|instruct|delegate\s+to)\s+(?:the\s+)?(frost|nexus|hub|atlas|sentinel|forge|keeper|curator|grid|hearth|heart|aureus|pulse|envoy)(?:\s+agent)?(?:\s+(?:to|what|how|whether|if|why|when|where)\b|\s*[:,])/i.exec(String(text || ''));
-        var id = match ? match[1].toLowerCase() : '';
-        return id === 'heart' ? 'hearth' : id === 'frost' ? 'main' : id;
+        var intent = explicitAgentTaskIntent(text);
+        return intent ? intent.id : '';
       }
 
       function explicitAgentTaskExecution(text) {
-        return explicitAgentTaskId(text) === 'main'
-          && /^\s*(?:hey\s+)?frost\s*[,!:]/i.test(String(text || ''))
+        var intent = explicitAgentTaskIntent(text);
+        return intent && intent.handoff
           ? { operation: 'task.route', approvalMode: 'prepare' }
           : null;
       }
@@ -9998,39 +10022,23 @@
           || /\b(?:atlas|aureus|curator|envoy|forge|grid|hearth|heart|hub|keeper|nexus|pulse|sentinel)\b/i.test(value);
       }
 
-      function resolveAgentTaskOwner(text) {
-        var value = String(text || '').trim();
-        var explicitId = explicitAgentTaskId(value);
-        if (explicitId) {
-          return {
-            id: explicitId,
-            name: explicitId === 'main' ? 'Frost' : explicitId.charAt(0).toUpperCase() + explicitId.slice(1),
-          };
-        }
-        var aliases = { heart: 'hearth' };
+      function resolveAgentTaskOwner(text, runtimeId) {
+        var explicitId = explicitAgentTaskId(text);
+        var taskRuntime = runtimeId || currentProvider;
+        if (explicitId === 'main') return { id: 'main', name: 'Frost' };
         var tabs = frostAgentTabs((frostState && frostState.data) || { tabs: [] });
         var compatible = tabs.filter(function(tab) {
           var runtimes = Array.isArray(tab.runtimes) ? tab.runtimes : [];
-          var runtime = currentProvider === 'copilot' ? 'scout' : currentProvider;
+          var runtime = taskRuntime === 'copilot' ? 'scout' : taskRuntime;
           return !runtimes.length || runtimes.indexOf(runtime) !== -1;
         });
-        for (var alias in aliases) {
-          if (Object.prototype.hasOwnProperty.call(aliases, alias)
-              && new RegExp('\\b' + alias + '\\b', 'i').test(value)) {
-            var aliased = compatible.find(function(tab) { return frostRoleOf(tab) === aliases[alias]; });
-            if (aliased) return { id: frostRoleOf(aliased), name: aliased.name || aliases[alias] };
-          }
-        }
         var matched = compatible.find(function(tab) {
-          var key = frostRoleOf(tab);
-          var name = String(tab.name || '');
-          return new RegExp('\\b' + key + '\\b', 'i').test(value)
-            || (name && new RegExp('\\b' + name + '\\b', 'i').test(value));
+          return explicitId && frostRoleOf(tab) === explicitId;
         });
         if (matched) return { id: frostRoleOf(matched), name: matched.name || frostRoleOf(matched) };
         return {
-          id: currentProvider === 'openclaw' ? 'main' : 'copilot',
-          name: currentProvider === 'openclaw' ? 'Frost' : 'Copilot',
+          id: taskRuntime === 'openclaw' ? 'main' : 'copilot',
+          name: taskRuntime === 'openclaw' ? 'Frost' : 'Copilot',
         };
       }
 
@@ -11368,7 +11376,7 @@
             + task.status.replace(/_/g, ' ')
             + '. Effects already executed may not be reversible.');
         }
-        var requestedAgent = resolveAgentTaskOwner(objective);
+        var requestedAgent = resolveAgentTaskOwner(objective, taskRuntime);
         var taskExecution = agentTaskVisibility({
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
           repository_context: { chatModel: taskModel },

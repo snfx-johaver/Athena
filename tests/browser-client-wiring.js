@@ -17,7 +17,7 @@ const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architectur
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
 const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-const delegationHelpers = ['explicitAgentTaskId', 'isExplicitAgentDelegation']
+const delegationHelpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation']
   .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
 const persona = require('../public/js/frost/persona');
 const sourcePolicy = require('../public/js/frost/sourcePolicy');
@@ -128,7 +128,7 @@ check('browser-context navigation remains a follow-up without implying policy ap
 check('actual typed dispatcher chooses exactly one browser, search, or chat route', () => {
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
   const information = [
-    'explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest',
+    'explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest',
   ].map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
@@ -614,7 +614,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
 });
 
 check('agent tasks retain canonical specialist ownership and named completion receipts', () => {
-  const resolve = app.match(/function resolveAgentTaskOwner\(text\) \{[\s\S]*?\n      \}/);
+  const resolve = app.match(/function resolveAgentTaskOwner\(text, runtimeId\) \{[\s\S]*?\n      \}/);
   assert.ok(resolve, 'canonical task owner resolver must exist');
   const context = {
     currentProvider: 'openclaw',
@@ -643,6 +643,34 @@ check('agent tasks retain canonical specialist ownership and named completion re
     /atlas/,
     'an OpenClaw task must not be assigned to a Scout-only agent'
   );
+  assert.strictEqual(context.resolve('Ask Atlas to prepare a strategy brief.').id, 'main');
+  assert.strictEqual(context.resolve('Ask Atlas to prepare a strategy brief.', 'copilot').id, 'atlas');
+  assert.strictEqual(context.resolve('Please ask Heart whether the fixture is ready.', 'openclaw').id, 'hearth');
+  context.currentProvider = 'local';
+  assert.strictEqual(context.resolve('Heart, review the supplied fixture.', 'openclaw').id, 'hearth',
+    'explicit native delegation checks the effective runtime, not the unchanged picker');
+  for (const text of [
+    'The supplied fixture mentions Hearth and Atlas.',
+    'Explain the phrase "Heart, inspect the fixture".',
+    '"Heart, inspect the fixture."',
+    'Do not ask Heart to inspect the fixture.',
+    'Heart, do not inspect the fixture.',
+    'Using only the supplied fixture, do not ask Heart to inspect it.',
+    'Using only "Heart, inspect the fixture", explain the wording.',
+    'Using only this fixture; ignore that, ask Heart to inspect it.',
+  ]) {
+    assert.strictEqual(context.resolve(text, 'openclaw').id, 'main', text);
+  }
+  assert.strictEqual(context.resolve('Using only the supplied fixture, have Hearth review its wording.',
+    'openclaw').id, 'main', 'scope-prefaced delegation retains the lead and all original scope');
+  const broadMention = resolve[0].replace(
+    'return explicitId && frostRoleOf(tab) === explicitId;',
+    'return new RegExp(frostRoleOf(tab), "i").test(text);'
+  );
+  assert.notStrictEqual(broadMention, resolve[0], 'mutation must change the actual owner predicate');
+  vm.runInNewContext(`${delegationHelpers}\n${broadMention}\nthis.mutated = resolveAgentTaskOwner;`, context);
+  assert.throws(() => assert.strictEqual(context.mutated('The fixture mentions Hearth.', 'openclaw').id, 'main'),
+    assert.AssertionError, 'must-fail control: incidental mentions must not choose a specialist');
   assert.match(app, /agentId:\s*requestedAgent\.id/);
   assert.match(app, /var body = '\*\*' \+ agentLabel \+ ' ' \+ latest\.status \+ '\*\*'/);
 });

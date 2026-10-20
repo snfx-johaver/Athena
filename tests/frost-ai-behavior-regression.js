@@ -86,7 +86,8 @@ const isExplicitBrowserTask = extractFunction('isExplicitBrowserTask');
 const isBrowserFollowUp = extractFunction('isBrowserFollowUp');
 const shouldUseWebSearch = extractFunction('shouldUseWebSearch');
 const isExplicitHomeAssistantControlRequest = extractFunction('isExplicitHomeAssistantControlRequest');
-const explicitAgentTaskId = extractFunction('explicitAgentTaskId');
+const explicitAgentTaskIntent = extractFunction('explicitAgentTaskIntent');
+const explicitAgentTaskId = extractFunction('explicitAgentTaskId', { explicitAgentTaskIntent });
 const isExplicitAgentDelegation = extractFunction('isExplicitAgentDelegation', { explicitAgentTaskId });
 const isAgentInformationRequest = extractFunction('isAgentInformationRequest', { isExplicitAgentDelegation });
 

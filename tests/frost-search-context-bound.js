@@ -113,7 +113,8 @@ const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
 const SRC_SHOULD_SEARCH = lift('shouldUseWebSearch', 'shouldUseWebSearch(text)');
-const SRC_AGENT_INFORMATION = lift('explicitAgentTaskId', 'explicitAgentTaskId(text)') + '\n'
+const SRC_AGENT_INFORMATION = lift('explicitAgentTaskIntent', 'explicitAgentTaskIntent(text)') + '\n'
+  + lift('explicitAgentTaskId', 'explicitAgentTaskId(text)') + '\n'
   + lift('isExplicitAgentDelegation', 'isExplicitAgentDelegation(text)') + '\n'
   + lift('isAgentInformationRequest', 'isAgentInformationRequest(text)');
 const SRC_AGENT_STATUS = lift('isAgentStatusRequest', 'isAgentStatusRequest(text)');
