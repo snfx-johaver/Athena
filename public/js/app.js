@@ -11499,9 +11499,11 @@
           }
           var visibleNativeApproval = null;
           var nativeDecisionInFlight = false;
+          var nativeDecisionNeedsRefresh = false;
           function renderVisibleApproval(envelope) {
             var nativeSignature = envelope.nativeOwner ? JSON.stringify(envelope) : null;
-            if (envelope.nativeOwner && (nativeDecisionInFlight || nativeSignature === visibleNativeApproval)) return;
+            if (envelope.nativeOwner && (nativeDecisionInFlight || nativeDecisionNeedsRefresh
+                || nativeSignature === visibleNativeApproval)) return;
             visibleNativeApproval = nativeSignature;
             taskMessage.replaceChildren();
             var heading = document.createElement('strong');
@@ -11545,7 +11547,7 @@
               button.type = 'button';
               button.textContent = label;
               button.addEventListener('click', function() {
-                if (envelope.nativeOwner && nativeDecisionInFlight) return;
+                if (envelope.nativeOwner && (nativeDecisionInFlight || nativeDecisionNeedsRefresh)) return;
                 if (envelope.nativeOwner) nativeDecisionInFlight = true;
                 Array.from(actions.querySelectorAll('button')).forEach(function(item) {
                   item.disabled = true;
@@ -11563,12 +11565,53 @@
                         : ' Action cancelled with no effect.'
                   ));
                 }).catch(function(error) {
-                  Array.from(actions.querySelectorAll('button')).forEach(function(item) {
+                  if (!envelope.nativeOwner) Array.from(actions.querySelectorAll('button')).forEach(function(item) {
                     item.disabled = false;
                   });
                   var failure = document.createElement('p');
                   failure.textContent = error.message;
                   taskMessage.appendChild(failure);
+                  if (envelope.nativeOwner) {
+                    nativeDecisionNeedsRefresh = true;
+                    var refresh = document.createElement('button');
+                    refresh.type = 'button';
+                    refresh.textContent = 'Check pending approval before retry';
+                    refresh.addEventListener('click', function() {
+                      if (nativeDecisionInFlight) return;
+                      nativeDecisionInFlight = true;
+                      refresh.disabled = true;
+                      fetch('/api/frost/tasks/' + encodeURIComponent(task.id), { cache: 'no-store' })
+                        .then(function(response) {
+                          if (!response.ok) throw new Error('Pending approval check returned HTTP ' + response.status);
+                          return response.json();
+                        }).then(function(payload) {
+                          var latest = payload && payload.task;
+                          var pending = latest && latest.native_projection && latest.native_projection.approvals;
+                          if (!pending || pending.status !== 'available' || pending.complete !== true) {
+                            throw new Error('Authoritative pending approval check is unavailable');
+                          }
+                          var current = (latest.native_pending_approvals || []).find(function(item) {
+                            return item.nativeOwner && item.approvalId === envelope.approvalId
+                              && item.actionId === envelope.actionId;
+                          });
+                          if (!current) throw new Error('This approval is no longer pending; no decision was resent');
+                          if (!current.expiresAt || !Number.isFinite(Date.parse(current.expiresAt))
+                              || Date.parse(current.expiresAt) <= Date.now()) {
+                            throw new Error('This approval has expired; no decision was resent');
+                          }
+                          nativeDecisionNeedsRefresh = false;
+                          nativeDecisionInFlight = false;
+                          visibleNativeApproval = null;
+                          renderVisibleApproval(current);
+                        }).catch(function(refreshError) {
+                          failure.textContent = error.message + ' ' + refreshError.message;
+                          refresh.disabled = false;
+                        }).finally(function() {
+                          nativeDecisionInFlight = false;
+                        });
+                    });
+                    taskMessage.appendChild(refresh);
+                  }
                 }).finally(function() {
                   if (envelope.nativeOwner) nativeDecisionInFlight = false;
                 });
@@ -11608,7 +11651,7 @@
                 renderVisibleApproval(approvals[0]);
                 return;
               }
-              if (nativeDecisionInFlight) return;
+              if (nativeDecisionInFlight || nativeDecisionNeedsRefresh) return;
               visibleNativeApproval = null;
               var graph = latest.native_projection.graph;
               var state = graph && graph.status === 'available'

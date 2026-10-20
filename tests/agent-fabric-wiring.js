@@ -62,6 +62,70 @@ check('native approval snapshots preserve disabled in-flight controls and dedupl
   assert.equal(renders, 2);
 });
 
+check('native failed decisions require an explicit authoritative same-pending check before another user decision', () => {
+  const vm = require('vm');
+  const app = read('public/js/app.js');
+  const start = app.indexOf('          var visibleNativeApproval = null;');
+  const end = app.indexOf('\n          }\n', app.indexOf('function renderVisibleApproval', start)) + 13;
+  for (const state of ['pending', 'missing', 'expired', 'unavailable', 'http-error']) {
+    let renders = 0;
+    let posts = 0;
+    let gets = 0;
+    let rejectDecision;
+    let finishDecision;
+    function element() {
+      return { children: [], append(...items) { this.children.push(...items); },
+        appendChild(item) { this.children.push(item); }, addEventListener(_type, handler) { this.click = handler; },
+        querySelectorAll() { return this.children; } };
+    }
+    const envelope = { nativeOwner: true, approvalId: 'same-id', actionId: 'same-id', actions: ['approve', 'deny'],
+      expiresAt: new Date(Date.now() + (state === 'expired' ? -60000 : 60000)).toISOString() };
+    const message = element();
+    message.replaceChildren = () => { renders++; message.children = []; };
+    const context = { document: { createElement: element, createTextNode: text => ({ text }) },
+      taskMessage: message, task: { id: 'task-one' }, taskExecution: {}, cancelControl: {},
+      appendExecutionVisibility() {},
+      decideVisibleApproval() {
+        posts++;
+        return { then() { return this; }, catch(callback) { rejectDecision = callback; return this; },
+          finally(callback) { finishDecision = callback; return this; } };
+      },
+      fetch(_url, options) {
+        gets++;
+        assert.equal(options.cache, 'no-store');
+        let value = { ok: state !== 'http-error', status: 503, json: () => ({ task: {
+          native_projection: { approvals: { status: state === 'unavailable' ? 'unavailable' : 'available', complete: true } },
+          native_pending_approvals: state === 'missing' ? [] : [envelope],
+        } }) };
+        let error;
+        return { then(callback) { if (!error) { try { value = callback(value); } catch (caught) { error = caught; } } return this; },
+          catch(callback) { if (error) callback(error); return this; },
+          finally(callback) { callback(); return this; } };
+      } };
+    vm.createContext(context);
+    vm.runInContext(app.slice(start, end), context);
+    context.renderVisibleApproval(envelope);
+    const button = message.children[2].children[0];
+    button.click();
+    rejectDecision(new Error('Decision transport failed'));
+    finishDecision();
+    assert.equal(button.disabled, true, state);
+    button.click();
+    assert.equal(posts, 1, 'a failed native decision is guarded until explicit pending verification');
+    context.renderVisibleApproval({ ...envelope, summary: 'Updated by polling' });
+    assert.equal(renders, 1, 'background snapshot cannot clear explicit decision error');
+    assert.equal(gets, 0, 'failed decision never automatically rereads or resends');
+    message.children.at(-1).click();
+    assert.equal(gets, 1);
+    assert.equal(posts, 1, 'even successful pending check does not resend the decision');
+    assert.equal(renders, state === 'pending' ? 2 : 1, state);
+    if (state === 'pending') {
+      message.children[2].children[0].click();
+      assert.equal(posts, 2, 'fresh pending receipt requires another deliberate user decision');
+    }
+  }
+});
+
 check('startup starts dispatch before bounded handoff recovery and logs recovery failure', () => {
   const server = read('server.js');
   const start = server.indexOf('agentDispatcher.start();');
@@ -69,6 +133,15 @@ check('startup starts dispatch before bounded handoff recovery and logs recovery
   assert.ok(start >= 0 && recovery > start);
   assert.match(server.slice(start, recovery + 180),
     /catch \(err\)[\s\S]*console\.error\('\[Agent Fabric\] Handoff recovery failed:'/);
+});
+
+check('production native admission is wired to runtime hello qualification, not a client boolean', () => {
+  const server = read('server.js');
+  const adapters = read('lib/agentRuntimeAdapters.js');
+  assert.match(server, /nativeAgentAdmission: createNativeAgentAdmission\(\{/);
+  assert.match(adapters, /checkNativeAdmission: hello => options\.nativeAgentAdmission\(task, \{ hello \}\)/);
+  assert.ok(read('lib/nativeAgentMode.js').includes("SNFX_NATIVE_AGENT_MODE_ENABLED === 'true'"),
+    'production callback does not implicitly turn native mode on');
 });
 
 check('schema block contains every durable entity and boot applies the block', () => {

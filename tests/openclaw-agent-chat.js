@@ -63,11 +63,16 @@ function fakePackages(scenario = {}) {
     }
 
     start() {
+      if (scenario.silentHello) return;
       if (scenario.connectError) {
         this.options.onConnectError(scenario.connectError);
         return;
       }
-      this.options.onHelloOk({
+      this.options.onHelloOk(scenario.hello || {
+        type: 'hello-ok',
+        server: { buildId: 'qualified-build', bootId: 'qualified-boot', connId: 'qualified-connection' },
+        features: { capabilities: ['mcp.final_effect_approval.v1', 'subagents.spawn_parent_outcome.v1'] },
+        auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
         snapshot: {
           health: {
             agents: [{ agentId: 'main', name: 'Frost', isDefault: true }],
@@ -1998,6 +2003,119 @@ async function httpTurnFixture(options = {}) {
         const before = scenario.clients.length;
         assert.equal((await unqualified.startNativeTurn(task)).code, 'native_policy_unverified');
         assert.equal(scenario.clients.length, before, 'flag/config alone cannot start an unqualified tool-capable run');
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    await check('production native admission qualifies live semantic hello and actual granted scopes before dispatch', async () => {
+      const { createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
+      const { nativeAdmissionFromHello } = require('../lib/openclawAgent');
+      const hello = { type: 'hello-ok',
+        server: { version: 'not-an-authority', buildId: 'build', bootId: 'boot', connId: 'connection' },
+        features: { capabilities: ['mcp.final_effect_approval.v1', 'subagents.spawn_parent_outcome.v1'] },
+        auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] } };
+      const mutations = [
+        value => { delete value.features.capabilities; },
+        value => { value.features.capabilities = ['subagents.spawn_parent_outcome.v1']; },
+        value => { value.features.capabilities = ['mcp.final_effect_approval.v1']; },
+        value => { value.features.capabilities = []; value.server.version = '999.999.999'; },
+        value => { value.auth.scopes = ['operator.read', 'operator.write']; },
+        value => { value.auth.role = 'node'; },
+        ...['buildId', 'bootId', 'connId'].map(field => value => { delete value.server[field]; }),
+      ];
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-admission-'));
+      try {
+        const task = { objective: 'Inspect devices', repository_context: {
+          nativeAgent: { sessionSeed: 'admission-test', runId: crypto.randomUUID() },
+        } };
+        for (const mutate of [null, ...mutations]) {
+          const value = structuredClone(hello);
+          if (mutate) mutate(value);
+          const scenario = { hello: value };
+          const options = { env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+            OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' }, clientPackages: fakePackages(scenario),
+          deviceStore: createDeviceStore(directory) };
+          const admission = createNativeAgentAdmission(options);
+          assert.equal(nativeAdmissionFromHello(value).ok, !mutate);
+          assert.equal((await admission(task)).ok, !mutate);
+          assert.equal(scenario.agentCalls, undefined, 'creation-time qualification never invokes the model');
+          assert.equal(scenario.clients.length, 1);
+          assert.equal(scenario.clients[0].stopped, true);
+          assert.ok(scenario.clients[0].options.scopes.includes('operator.approvals'),
+            'native path explicitly requests approval authority without relying on the legacy event flag');
+          const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: admission });
+          const result = await adapter.startNativeTurn(task);
+          assert.equal(result.ok, !mutate);
+          assert.equal(scenario.clients.length, 2, 'dispatch qualifies its own connection without another probe client');
+          assert.equal(scenario.agentCalls?.length || 0, mutate ? 0 : 1);
+          const key = sessionKeyFor(task.repository_context.nativeAgent.sessionSeed, 'main');
+          scenario.nativeRequest = async method => {
+            if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+              sessionKey: key, updatedAtMs: Date.now(), truncated: false, approvals: [{
+                id: 'live-approval', sourceSessionKey: key, status: 'pending',
+                createdAtMs: Date.now() - 1000, expiresAtMs: Date.now() + 60000,
+                presentation: { kind: 'plugin', title: 'Native approval', allowedDecisions: ['allow-once', 'deny'] },
+              }],
+            } };
+            if (method === 'sessions.list') return { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
+            return { ok: true };
+          };
+          const resolved = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+            binding: { id: 'live-approval', sourceSessionKey: key, kind: 'plugin' }, decision: 'allow-once' });
+          assert.equal(resolved.ok, !mutate, 'allow-once qualifies its own authenticated connection');
+          assert.equal(scenario.clients.length, 3, 'allow resolution opens no separate qualification client');
+          assert.equal(scenario.clients[2].calls.some(call => call.method === 'plugin.approval.resolve'), !mutate);
+        }
+        const scenario = { hello: structuredClone(hello) };
+        const options = { env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' }, clientPackages: fakePackages(scenario),
+        deviceStore: createDeviceStore(directory) };
+        const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: async () => {
+          scenario.clients.at(-1).options.onHelloOk({ ...hello,
+            server: { ...hello.server, connId: 'replacement-connection' } });
+          return { ok: true };
+        } });
+        const changed = await adapter.startNativeTurn(task);
+        assert.equal(changed.ok, false, 'reconnect invalidates admission even if new connection claims compatible features');
+        assert.equal(scenario.agentCalls, undefined);
+        assert.equal(scenario.clients[0].stopped, true);
+        const disconnectedScenario = { hello: structuredClone(hello) };
+        const disconnected = createOpenClawRuntimeAdapter({ ...options,
+          clientPackages: fakePackages(disconnectedScenario), nativeAgentAdmission: async () => {
+            const client = disconnectedScenario.clients.at(-1);
+            client.options.onClose(1006, 'fixture lost transport', { phase: 'post-hello' });
+            assert.equal(client.stopped, true, 'close callback synchronously stops SDK reconnect before returning');
+            return { ok: true };
+          } });
+        assert.equal((await disconnected.startNativeTurn(task)).ok, false);
+        assert.equal(disconnectedScenario.agentCalls, undefined);
+        const staleScenario = { hello: structuredClone(hello) };
+        const staleOptions = { ...options, clientPackages: fakePackages(staleScenario) };
+        const staleAdmission = createNativeAgentAdmission(staleOptions);
+        assert.equal((await staleAdmission(task)).ok, true);
+        staleScenario.hello.features.capabilities = [];
+        const staleAdapter = createOpenClawRuntimeAdapter({ ...staleOptions, nativeAgentAdmission: staleAdmission });
+        assert.equal((await staleAdapter.startNativeTurn(task)).ok, false,
+          'a prior compatible connection cannot admit a changed runtime');
+        assert.equal(staleScenario.agentCalls, undefined);
+        const silent = { silentHello: true };
+        let deadline;
+        const pending = runOpenclawAgentTurn({ ...options, clientPackages: fakePackages(silent),
+          messages: [{ role: 'user', content: task.objective }],
+          sessionId: task.repository_context.nativeAgent.sessionSeed,
+          reservedRunId: task.repository_context.nativeAgent.runId,
+          requireNativeAdmission: true, nativeAction: { kind: 'qualify' },
+          schedule(callback, delay) { assert.equal(delay, 10000); deadline = callback; return 1; },
+          cancelSchedule() {} });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(typeof deadline, 'function');
+        deadline();
+        const timedOut = await pending;
+        assert.equal(timedOut.ok, false);
+        assert.equal(timedOut.nativeSubmission.state, 'not_submitted');
+        assert.equal(silent.clients[0].stopped, true);
+        assert.equal(silent.agentCalls, undefined);
       } finally {
         fs.rmSync(directory, { recursive: true, force: true });
       }

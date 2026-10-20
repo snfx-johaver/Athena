@@ -257,7 +257,7 @@ const formatter = require('./lib/linkedinFormatter');
 const { installShutdownHandlers } = require('./lib/gracefulShutdown');
 const { applyCopilotSettings, maskCopilotSecrets } = require('./lib/copilotIntegrationSettings');
 const { createAgentFabricRepository } = require('./migrate/agentFabricRepository');
-const { createRuntimeAdapters } = require('./lib/agentRuntimeAdapters');
+const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter } = require('./lib/agentRouter');
@@ -317,6 +317,9 @@ const agentFabricService = createAgentFabric({
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).get(owner, id),
   validateModel: validateOpenclawModel,
   adapters: createRuntimeAdapters({
+    nativeAgentAdmission: createNativeAgentAdmission({
+      dataDir: DATA_DIR, clientVersion: pkg.version, env: process.env,
+    }),
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
     integrations: {},

@@ -531,7 +531,7 @@ function memoryRepository() {
 
   await check('native failed roots retain the conversation reservation until children and pending approvals settle', async () => {
     const crypto = require('crypto');
-    for (const scenario of ['active-child', 'pending-approval', 'unknown-graph', 'empty', 'unknown-root']) {
+    for (const scenario of ['active-child', 'pending-approval', 'unknown-graph', 'empty', 'unknown-root', 'not-submitted']) {
       const repository = memoryRepository();
       const service = createAgentFabric({
         env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
@@ -540,7 +540,8 @@ function memoryRepository() {
           capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
           startNativeTurn: async task => ({ ok: false, code: 'model_error', summary: 'Root failed',
             nativeSubmission: { runId: task.repository_context.nativeAgent.runId,
-              state: scenario === 'unknown-root' ? 'submission_unknown' : 'terminal' } }),
+              state: scenario === 'unknown-root' ? 'submission_unknown'
+                : scenario === 'not-submitted' ? 'not_submitted' : 'terminal' } }),
           reconcileNativeTurn: async task => ({ ok: true, nativeProjection: {
             turn: { status: scenario === 'active-child' ? 'active' : scenario === 'unknown-graph' ? 'unavailable' : 'settled' },
             approvals: { status: 'available', items: scenario === 'pending-approval' ? [{
@@ -555,10 +556,10 @@ function memoryRepository() {
       const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
         objective: 'Inspect devices', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
       await service.executeTask(created.task.id);
-      assert.equal((await repository.getTask(created.task.id, 'alice')).status, 'running', scenario);
-      assert.equal(repository.events.some(event => event.event_type === 'task.failed'), false);
+      assert.equal((await repository.getTask(created.task.id, 'alice')).status, scenario === 'not-submitted' ? 'failed' : 'running', scenario);
+      assert.equal(repository.events.some(event => event.event_type === 'task.failed'), scenario === 'not-submitted');
       const latest = await service.readTask(created.task.id, 'alice');
-      assert.equal(latest.status, scenario === 'empty' ? 'failed' : 'running', scenario);
+      assert.equal(latest.status, ['empty', 'not-submitted'].includes(scenario) ? 'failed' : 'running', scenario);
       assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
     }
   });

@@ -6,9 +6,22 @@
 before the Direct classifier for both typed and voice turns. It is off by
 default. Direct mode, explicit browser tasks, widgets and site status routes
 are unchanged. This flag is not capability or approval qualification:
-the native adapter also requires a server-provided admission function. The
-production server does not currently supply that function, so turning on the
-flag alone rejects native execution before any model or tools start.
+the native adapter also requires the production server's admission function.
+It checks the authenticated Gateway hello for both semantic capabilities
+`mcp.final_effect_approval.v1` and `subagents.spawn_parent_outcome.v1`,
+actual granted operator read/write/approval scopes, and nonempty running
+build/boot/connection identities. Method names, a version string, configuration
+intent or a client flag cannot substitute for missing capabilities.
+Creation uses a bounded metadata-only connection that is closed afterward.
+Dispatch and allow-once resolution independently qualify their own live
+connection without another probe client; no proof is cached across
+connections. Close/reconnect invalidates authority synchronously and stops
+SDK reconnect before another execution request. An older/missing/unsupported
+hello fails closed before inference or an allow decision. Native metadata
+reads and denial remain available without declaring execution qualified.
+These declarations describe the installed producer contract, not independent
+acceptance or physical-effect proof: rollout still requires the coordinated
+native guard/projection qualification, and the mode remains default-off.
 
 Native turns reuse existing owned conversations, tasks, runs, events and task
 recovery UI. They do not normalize a Fabric operation, generate handoff grants,
@@ -39,6 +52,10 @@ through `plugin.approval.resolve`; native expiry and the active runtime closure
 remain authoritative. The local approval UUID only maps existing UI controls
 to that native ID; it is not an effect fingerprint or another approval owner.
 `{ok:true}` means the decision was recorded, not that an effect executed.
+After a decision error, the native controls remain disabled with the explicit
+error. A deliberate pending-check action re-reads the authoritative task
+snapshot; only the same unexpired pending approval can restore controls.
+That check never resends a decision: another user decision is required.
 Other native approval kinds are visible but cannot yet be resolved here.
 
 Current-session graph reads use `sessions.describe` and explicitly paginated
