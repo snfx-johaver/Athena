@@ -457,6 +457,7 @@ async function main() {
     assertInvocationCurrent() {} };
   function controlsFixture(domain, operation, value, overrides = {}) {
     const calls = [];
+    let clientLoads = 0;
     let state = { _id: targetId, id: targetId, mac, blocked: false, enabled: false,
       adopted: true, state: 1, uptime: 3600, isAdopted: true, isConnected: true, isUpdating: false,
       useGlobal: false, featureFlags: { hasLedIr: true }, recordingSettings: { mode: 'always' },
@@ -494,7 +495,10 @@ async function main() {
     const controller = new AbortController();
     const context = { ...baseContext, assertInvocationCurrent() { if (!current) throw new Error('revoked'); } };
     const hookContext = { ...context, runId: 'run', getPermissionMode: () => mode };
-    const tool = createControlTool({ domain, enabled: true, context, client: () => client, now: () => clock });
+    const tool = createControlTool({ domain, enabled: true, context, client: () => {
+      clientLoads++;
+      return client;
+    }, now: () => clock });
     const params = { operation, targetId, ...(value ? { value } : {}) };
     const mutations = () => calls.filter(call => call.pathname !== '/api/auth/login' && call.method !== 'GET');
     async function invoke({ decision = 'allow-once', adjusted, onApproval } = {}) {
@@ -511,6 +515,7 @@ async function main() {
       return tool.execute('call', final, controller.signal);
     }
     return { calls, client, tool, params, context, hookContext, invoke, mutations,
+      clientLoads: () => clientLoads,
       controller, mode: next => { mode = next; }, revoke: () => { current = false; },
       expire: () => { clock = 120000; } };
   }
@@ -546,6 +551,7 @@ async function main() {
       // Undefined is a missing native resolution, never an implicit allow.
       await f.invoke({ decision: decision === undefined ? 'missing' : decision });
       assert.equal(f.calls.length, 0);
+      assert.equal(f.clientLoads(), 0, 'denial must not resolve the credential-bearing client');
     }
     for (const action of [
       f => f.mode('read-only'), f => f.mode('workspace'), f => f.mode(undefined),
@@ -558,6 +564,7 @@ async function main() {
       const f = controlsFixture('network', 'wifi-disable');
       await assert.rejects(f.invoke({ onApproval: () => action(f) }));
       assert.equal(f.calls.length, 0);
+      assert.equal(f.clientLoads(), 0, 'revoked authority must fail before client resolution');
     }
     const f = controlsFixture('network', 'wifi-disable');
     await assert.rejects(f.invoke({ adjusted: { ...f.params, operation: 'wifi-enable' } }));
@@ -572,6 +579,107 @@ async function main() {
       { ...f.hookContext, toolCallId: 'call' }, false).block, true);
     assert.throws(() => f.tool.prepareBeforeToolCallParams(f.params, { toolCallId: 'call',
       hookContext: { ...f.hookContext, getPermissionMode: undefined } }));
+  });
+  await test('Exact approved target and camera value cannot be replaced, cloned or replayed', async () => {
+    for (const adjusted of [
+      { operation: 'ir-mode', targetId: 'fedcba987654321001234567', value: 'off' },
+      { operation: 'ir-mode', targetId, value: 'on' },
+      { operation: 'recording-mode', targetId, value: 'never' },
+    ]) {
+      const f = controlsFixture('protect', 'ir-mode', 'off');
+      await assert.rejects(f.invoke({ adjusted }));
+      assert.equal(f.clientLoads(), 0);
+      assert.equal(f.calls.length, 0);
+    }
+    for (const variant of ['wrong-call', 'cloned-final', 'missing-final']) {
+      const f = controlsFixture('network', 'wifi-enable');
+      const prepared = f.tool.prepareBeforeToolCallParams(f.params,
+        { toolCallId: 'call', hookContext: f.hookContext });
+      const final = f.tool.finalizeBeforeToolCallParams(prepared, prepared);
+      await assert.rejects(f.tool.execute(variant === 'wrong-call' ? 'different' : 'call',
+        variant === 'cloned-final' ? structuredClone(final) : variant === 'missing-final' ? f.params : final));
+      assert.equal(f.clientLoads(), 0);
+      assert.equal(f.calls.length, 0);
+    }
+  });
+  await test('Cancellation and readback failure distinguish no-send from accepted-unverified', async () => {
+    for (const phase of ['onLogin', 'onInventory']) {
+      let f;
+      f = controlsFixture('network', 'wifi-enable', undefined, {
+        [phase]: () => f.controller.abort(),
+      });
+      await assert.rejects(f.invoke());
+      assert.equal(f.mutations().length, 0);
+    }
+    for (const options of [{ readFail: true }, { mismatch: true }, { cancelAfterSend: true }]) {
+      let f;
+      f = controlsFixture('network', 'wifi-enable', undefined, options.cancelAfterSend
+        ? { beforeMutation: () => f.controller.abort() } : options);
+      const result = (await f.invoke()).structuredContent;
+      assert.equal(f.mutations().length, 1);
+      assert.equal(result.status, 'accepted-unverified');
+      assert.equal(result.retrySafe, false);
+      assert.equal(result.verification, options.mismatch
+        ? 'state_not_observed' : 'independent_readback_unavailable');
+    }
+  });
+  await test('Registered controls deny missing authority before credentials, client creation or transport', async () => {
+    const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
+    const source = fs.readFileSync(path.join(folder, 'index.mjs'), 'utf8');
+    const replacements = [
+      ["import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
+        'const definePluginEntry = entry => entry;'],
+      ["import { createUnifiClient, loadCredentials, OPERATIONS } from './client.mjs';",
+        `import { OPERATIONS } from ${JSON.stringify(pathToFileURL(path.join(folder, 'client.mjs')).href)};
+const loadCredentials = () => { probes.credentialReads++; throw Error('credential tripwire'); };
+const createUnifiClient = () => { probes.clientCreations++; throw Error('client tripwire'); };`],
+      ["'./controls.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'controls.mjs')).href)],
+    ];
+    let transformed = source;
+    for (const [before, after] of replacements) {
+      assert.equal(transformed.split(before).length, 2, 'entry fixture substitution must match exactly once');
+      transformed = transformed.replace(before, after);
+    }
+    transformed = 'export const probes = { credentialReads: 0, clientCreations: 0 };\n' + transformed;
+    const module = await import('data:text/javascript;base64,' + Buffer.from(transformed).toString('base64'));
+    const descriptors = [], hooks = [];
+    module.default.register({ pluginConfig: { enableWrites: true },
+      on(_name, callback) { hooks.push(callback); },
+      registerTool(descriptor, options) { descriptors.push({ descriptor, options }); } });
+    for (const name of WRITE_TOOLS) {
+      const descriptor = descriptors.find(entry => entry.options.names?.includes(name)).descriptor;
+      const params = { operation: name.includes('network') ? 'wifi-enable' : 'ir-mode',
+        targetId, ...(name.includes('protect') ? { value: 'off' } : {}) };
+      for (const context of [
+        { ...baseContext, agentId: 'main' }, { ...baseContext, sessionId: undefined },
+        { ...baseContext, sessionKey: undefined }, { ...baseContext, getRuntimeConfig: undefined },
+        { ...baseContext, assertInvocationCurrent: undefined },
+        { ...baseContext, getRuntimeConfig: () => ({}) },
+      ]) {
+        const tool = descriptor.create(context);
+        assert.throws(() => tool.prepareBeforeToolCallParams(params, {
+          toolCallId: 'call', hookContext: { ...context, runId: 'run', getPermissionMode: () => 'guarded' },
+        }), /current native GRID/);
+        await assert.rejects(tool.execute('call', params), /current native GRID/);
+      }
+      const context = { ...baseContext, runId: 'run', toolCallId: 'call' };
+      const prepared = descriptor.create(context).prepareBeforeToolCallParams(params, {
+        toolCallId: 'call', hookContext: { ...context, getPermissionMode: () => 'guarded' },
+      });
+      const decision = hooks[0]({ toolName: name, params: prepared }, context);
+      assert.deepEqual(decision.requireApproval.allowedDecisions, ['allow-once', 'deny']);
+      // Denial/missing resolution ends at the host: never finalize or execute.
+    }
+    assert.deepEqual(module.probes, { credentialReads: 0, clientCreations: 0 });
+    const network = descriptors.find(entry => entry.options.names?.includes(WRITE_TOOLS[0])).descriptor;
+    const admitted = network.create(baseContext);
+    const prepared = admitted.prepareBeforeToolCallParams({ operation: 'wifi-enable', targetId }, {
+      toolCallId: 'positive', hookContext: { ...baseContext, runId: 'run', getPermissionMode: () => 'guarded' },
+    });
+    const final = admitted.finalizeBeforeToolCallParams(prepared, prepared);
+    await assert.rejects(admitted.execute('positive', final), /credential tripwire/);
+    assert.deepEqual(module.probes, { credentialReads: 1, clientCreations: 0 },
+      'positive tripwire proves an admitted callback actually attempts credential loading');
   });
   await test('Invalid schemas, missing CSRF/targets and unsupported camera state fail closed; ambiguous effects never retry', async () => {
     for (const input of [{ operation: 'POST', targetId }, { operation: 'wifi-disable', targetId: '../' },

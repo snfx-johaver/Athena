@@ -86,6 +86,11 @@ The deployment owner must review this compatibility boundary and native
 callback behavior before enabling controls. No physical control canary is
 part of offline acceptance.
 
+That image-specific finding is historical, not a statement about a later
+native build. Enabling effects requires the deployment owner's evidence for
+the exact current host's generic approval/final-argument binding; connector
+callback fixtures alone cannot establish host enforcement.
+
 Transport uses the existing CA trust/pin boundary, login cookie and actual
 CSRF token from the authentication response header or console-issued TOKEN
 JWT. An absent CSRF token prevents all device mutations. PUT/PATCH and POST
@@ -192,6 +197,49 @@ HTTP requests received; only the correct pin permits a request. Other controls
 cover failed authentication, session expiry, response schema rejection, secret
 projection, exact ownership, duplicate-hub exclusion, missing evidence and
 mutation-preview limits.
+
+## Minimal write acceptance protocol
+
+Writes remain disabled until a user selects **one exact target ID and one
+operation/value** from the bounded table above. The selection must identify
+the configured console/site and intended effect; "finish all todos" does not
+provide physical consent. Do not choose a canary, enable controls, prepare a
+device command, or prompt a model merely to close an acceptance item.
+
+| Gate | Offline evidence | Remaining live evidence |
+|---|---|---|
+| Denial/missing authority | Registered write factory and hook callbacks, with counted credential/client tripwires; deny, missing resolution, wrong owner, stale authority and read-only mode never resolve the client | Exact installed host must withhold execution on deny, expiry and missing native resolution |
+| Exact action binding | Operation, target, camera value, tool-call identity, original final-object identity and replay negatives | Native human prompt must show the exact selected console/site/target/action/value and admit only allow-once |
+| Cancellation | Pre-send cancellation yields zero mutation requests; post-send cancellation remains explicitly unverified | Retain actual native cancellation/audit receipt; an interrupted response is not evidence of no effect |
+| Independent result | Separate GET, secret projection, mismatch/read-failure results and no retry verified using stubbed APIs | Observe the same target through an independent read, not the mutation response |
+| Current source and rights | Fixed schemas/endpoints and live config/permission guards exercised | Pin installed plugin and native hashes/generation; inspect GRID ownership and effective task caps without broadening existing frozen tasks |
+
+`npm run test:unifi` (already enrolled in `test:unit`) is the bounded local
+regression command. These are connector callback/transport fixtures, including
+loopback TLS; no real console, credential file, model or device is used.
+Tests that emulate a host denying a request do not prove the installed host
+actually invokes or gates callbacks correctly. Preserve native qualification
+receipts separately and bind them to the installed runtime.
+
+Once the exact user selection exists, only the coordinated deployment owner
+may review a separate minimum policy/config enablement and rollback window.
+Keep other agents, MAIN execution restrictions and frozen task caps unchanged.
+Capture before-state through a permitted read, then submit precisely one
+selected invocation to native human approval. Deny/expiry/cancel before send
+must produce no mutation; do not automatically submit another attempt.
+For allow-once, retain the matching approval, tool-call and target receipt,
+fixed request projection and independent after-state. Do not log credentials,
+cookies, CSRF tokens or unrestricted inventories. A compensating action or
+restoring device state is another mutation requiring its own selection and
+approval, not an implicit rollback right.
+
+Only `verified` plus matching independent after-state closes that particular
+setting's acceptance. `accepted-unverified`, readback failure, mutation
+transport failure or mismatch must remain visible with no automatic retry.
+Restart requires an independently observed lifecycle; immediate command
+acceptance is insufficient. Read-only source/config restoration does not
+prove device rollback. One accepted action establishes only that exact
+action/target on the observed firmware, not every supported operation.
 
 Deployment is not accepted until native effective inventory, successful tool
 audit, authenticated SNFX result and hub retirement are observed. API probe
