@@ -9197,6 +9197,8 @@
       var conversationCache = [];
       var historyWriteChain = Promise.resolve();
       var historyReady = Promise.resolve();
+      var conversationListGeneration = 0;
+      var pendingConversationCreation = null;
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
 
       window.addEventListener('frost:approval-edit', function(event) {
@@ -9281,6 +9283,8 @@
 
       function refreshConversationList(selectId) {
         var clearGeneration = historyClearGeneration;
+        var conversationGeneration = browserConversationGeneration;
+        var listGeneration = ++conversationListGeneration;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Loading conversations…';
         return fetch('/api/frost/conversations?limit=30', {
@@ -9290,7 +9294,9 @@
           if (!response.ok) throw new Error('Conversation history unavailable');
           return response.json();
         }).then(function(payload) {
-          if (clearGeneration !== historyClearGeneration || historyClearing) return [];
+          if (clearGeneration !== historyClearGeneration || historyClearing
+              || conversationGeneration !== browserConversationGeneration
+              || listGeneration !== conversationListGeneration) return [];
           var conversations = payload.conversations || [];
           conversationCache = conversations;
           currentConversationId = activeConversationStore.resolve(
@@ -9300,7 +9306,9 @@
           renderConversationList(conversations);
           return conversations;
         }).catch(function() {
-          if (clearGeneration !== historyClearGeneration || historyClearing) return [];
+          if (clearGeneration !== historyClearGeneration || historyClearing
+              || conversationGeneration !== browserConversationGeneration
+              || listGeneration !== conversationListGeneration) return [];
           historyList.innerHTML = '';
           historyStatus.hidden = false;
           historyStatus.textContent = 'History failed to load. Your current chat is still available.';
@@ -9313,6 +9321,7 @@
         if (historyClearing) return Promise.resolve();
         var clearGeneration = historyClearGeneration;
         browserConversationGeneration += 1;
+        var conversationGeneration = browserConversationGeneration;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Opening chat…';
         return fetch('/api/frost/conversations/' + encodeURIComponent(id), {
@@ -9322,7 +9331,8 @@
           if (!response.ok) throw new Error('Conversation could not be opened');
           return response.json();
         }).then(function(payload) {
-          if (clearGeneration !== historyClearGeneration) return;
+          if (clearGeneration !== historyClearGeneration || historyClearing
+              || conversationGeneration !== browserConversationGeneration) return;
           var conversation = payload.conversation;
           currentConversationId = conversation.id;
           currentConversationTitle = conversation.title;
@@ -9347,7 +9357,8 @@
           historyStatus.hidden = true;
           scrollConversationToLatestAfterLayout();
         }).catch(function(error) {
-          if (clearGeneration !== historyClearGeneration) return;
+          if (clearGeneration !== historyClearGeneration || historyClearing
+              || conversationGeneration !== browserConversationGeneration) return;
           historyStatus.hidden = false;
           historyStatus.textContent = error.message || 'Conversation could not be opened.';
           renderEmptyConversation(error.message || 'Conversation could not be opened.');
@@ -9358,6 +9369,9 @@
         if (historyClearing) return Promise.resolve(null);
         if (currentConversationId) return Promise.resolve(currentConversationId);
         var conversationGeneration = browserConversationGeneration;
+        if (pendingConversationCreation && pendingConversationCreation.generation === conversationGeneration) {
+          return pendingConversationCreation.promise;
+        }
         currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
           || 'New conversation';
         var creation = window.snfxCsrfFetch('/api/frost/conversations', {
@@ -9382,12 +9396,18 @@
           });
         });
         pendingConversationCreates.add(creation);
-        return creation.finally(function() { pendingConversationCreates.delete(creation); });
+        var pending = { generation: conversationGeneration, promise: creation.finally(function() {
+          pendingConversationCreates.delete(creation);
+          if (pendingConversationCreation === pending) pendingConversationCreation = null;
+        }) };
+        pendingConversationCreation = pending;
+        return pending.promise;
       }
 
       function persistDurableMessage(role, content, metadata, conversationGeneration) {
         var clearGeneration = historyClearGeneration;
         var warningConversationGeneration = browserConversationGeneration;
+        if (conversationGeneration === undefined) conversationGeneration = browserConversationGeneration;
         var messageSaved = false;
         if (historyClearing) return historyWriteChain;
         var clean = String(content || '').trim();
@@ -9610,7 +9630,9 @@
         }
         if (frostSyncMcpToggle) frostSyncMcpToggle();
       });
+      var historyRestoreGeneration = browserConversationGeneration;
       historyReady = refreshConversationList().then(function(conversations) {
+        if (historyRestoreGeneration !== browserConversationGeneration || historyClearing) return;
         if (currentConversationId) return openConversation(currentConversationId);
         else renderEmptyConversation();
       });
