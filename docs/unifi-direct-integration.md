@@ -14,6 +14,15 @@ bounded field projections, not raw console payloads. Credentials, cookies,
 stream URLs, camera images, recordings, WLAN passphrases and VPN keys are not
 returned.
 
+Read executors require a current native GRID invocation, including the trusted
+agent and session identity supplied by a version-2 factory. MAIN retains tool
+discovery and inherited transport visibility for GRID children, not permission
+to execute reads itself. Metadata construction remains available without an
+admitted invocation; execution rejects before client creation or credential
+loading when ownership or current authority is missing. Cancellation and
+authority are checked again before returning the result. Reads do not require
+write opt-in, a write permission mode or human approval.
+
 Reads remain the default. The opt-in native controls described below add
 bounded effects; they are not an arbitrary-method or arbitrary-path API tool.
 Existing SNFX read-route/frozen task tool caps remain read-only. Enabling a

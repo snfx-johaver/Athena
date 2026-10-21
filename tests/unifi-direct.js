@@ -12,6 +12,19 @@ const vm = require('node:vm');
 const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
 const { unifiRouteDecision, runUnifiTurn } = require('../lib/unifiOpenclaw');
 
+async function loadNativeEntry(clientUrl) {
+  const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
+  const source = fs.readFileSync(path.join(folder, 'index.mjs'), 'utf8');
+  const importLine = "import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';";
+  assert.ok(source.includes(importLine));
+  assert.ok(source.includes("'./client.mjs'"));
+  assert.ok(source.includes("'./controls.mjs'"));
+  const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;')
+    .replace("'./client.mjs'", JSON.stringify(clientUrl || pathToFileURL(path.join(folder, 'client.mjs')).href))
+    .replace("'./controls.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'controls.mjs')).href));
+  return (await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'))).default;
+}
+
 async function main() {
   const { createUnifiClient, createJsonTransport, projectNetwork, projectProtect, createPinnedAgent,
     loadCredentials, TOOLS, READ_TOOLS, WRITE_TOOLS, OPERATIONS, validateChange } =
@@ -632,13 +645,7 @@ async function main() {
   });
   await test('Native entry actually registers mandatory approval hook and version-two optional controls', async () => {
     const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
-    const source = fs.readFileSync(path.join(folder, 'index.mjs'), 'utf8');
-    const importLine = "import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';";
-    assert.ok(source.includes(importLine));
-    const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;')
-      .replace("'./client.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'client.mjs')).href))
-      .replace("'./controls.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'controls.mjs')).href));
-    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'))).default;
+    const plugin = await loadNativeEntry();
     const hooks = [], tools = [];
     plugin.register({ pluginConfig: { enableWrites: true },
       on(name, callback) { hooks.push({ name, callback }); },
@@ -648,11 +655,16 @@ async function main() {
     assert.equal(tools.length, 4);
     const manifest = JSON.parse(fs.readFileSync(path.join(folder, 'openclaw.plugin.json'), 'utf8'));
     assert.deepEqual(manifest.contracts.tools, TOOLS);
-    for (const { tool: descriptor, options } of tools.filter(entry => entry.tool.contextVersion)) {
+    for (const { tool: descriptor, options } of tools) {
       assert.equal(descriptor.contextVersion, 2);
       assert.equal(options.optional, true);
       const tool = descriptor.create(baseContext);
       assert.deepEqual(options.names, [tool.name]);
+      if (READ_TOOLS.includes(tool.name)) {
+        assert.deepEqual(tool.parameters.properties.operation.enum, OPERATIONS[tool.name.includes('network') ? 'network' : 'protect']);
+        assert.equal(hooks[0].callback({ toolName: tool.name, params: { operation: 'health' } }, baseContext), undefined);
+        continue;
+      }
       const params = { operation: tool.name.includes('network') ? 'wifi-disable' : 'ir-mode', targetId,
         ...(tool.name.includes('protect') ? { value: 'off' } : {}) };
       const event = { toolName: tool.name, params };
@@ -662,6 +674,117 @@ async function main() {
       assert.equal(hooks[0].callback(event, { ...baseContext, agentId: 'main' }).block, true);
     }
     assert.equal(hooks[0].callback({ toolName: READ_TOOLS[0], params: { operation: 'health' } }, baseContext), undefined);
+  });
+  const fixtureSource = `
+    export const OPERATIONS = ${JSON.stringify(OPERATIONS)};
+    export const probe = { credentials: 0, clients: 0, reads: [], beforeReturn: null };
+    export function loadCredentials() { probe.credentials++; return {}; }
+    export function createUnifiClient({ domain }) {
+      probe.clients++;
+      return { async read(operation, { signal }) {
+        probe.reads.push({ domain, operation, signal });
+        await probe.beforeReturn?.();
+        return { source: 'unifi-direct', domain, operation, data: { status: 'ok' } };
+      } };
+    }`;
+  const fixtureUrl = 'data:text/javascript;base64,' + Buffer.from(fixtureSource).toString('base64');
+  const { probe } = await import(fixtureUrl);
+  const readPlugin = await loadNativeEntry(fixtureUrl);
+  function readFixture(config = {}) {
+    probe.credentials = 0; probe.clients = 0; probe.reads = []; probe.beforeReturn = null;
+    const tools = [], hooks = [];
+    readPlugin.register({ pluginConfig: config,
+      on(name, callback) { hooks.push({ name, callback }); },
+      registerTool(tool, options) { tools.push({ descriptor: tool, options }); } });
+    return { tools: tools.filter(({ options }) => READ_TOOLS.includes(options.names[0])), hooks };
+  }
+  const readContext = () => ({
+    agentId: 'grid', sessionId: 'grid-session', sessionKey: 'agent:grid:read-test',
+    assertInvocationCurrent() {},
+  });
+  const noReadIo = () => {
+    assert.equal(probe.credentials, 0);
+    assert.equal(probe.clients, 0);
+    assert.deepEqual(probe.reads, []);
+  };
+  await test('Read factory metadata remains discoverable without authority and does not load credentials', async () => {
+    const fixture = readFixture();
+    assert.equal(fixture.tools.length, 2);
+    for (const { descriptor, options } of fixture.tools) {
+      for (const context of [{}, { agentId: 'main' }, readContext()]) {
+        const tool = descriptor.create(context);
+        assert.deepEqual(options.names, [tool.name]);
+        assert.equal(descriptor.contextVersion, 2);
+        assert.equal(options.optional, true);
+        assert.deepEqual(tool.parameters.required, ['operation']);
+        assert.equal(tool.parameters.additionalProperties, false);
+      }
+    }
+    noReadIo();
+  });
+  await test('Read execution rejects wrong or missing trusted ownership and stale authority before client I/O', async () => {
+    const { tools } = readFixture();
+    for (const { descriptor } of tools) {
+      for (const context of [
+        {}, { ...readContext(), agentId: 'main' }, { ...readContext(), agentId: 'scout' },
+        { ...readContext(), sessionId: '' }, { ...readContext(), sessionKey: ' ' },
+        { ...readContext(), assertInvocationCurrent: undefined },
+      ]) {
+        await assert.rejects(descriptor.create(context).execute('read', { operation: 'health' }), /current native GRID/);
+        noReadIo();
+      }
+      const stale = descriptor.create({ ...readContext(), assertInvocationCurrent() { throw new Error('run closed'); } });
+      await assert.rejects(stale.execute('read', { operation: 'health' }), /run closed/);
+      noReadIo();
+      const main = descriptor.create({ ...readContext(), agentId: 'main' });
+      await assert.rejects(main.execute('read', { operation: 'health', agentId: 'grid' }), /Invalid UniFi read/);
+      noReadIo();
+      const abort = new AbortController(); abort.abort(new Error('read cancelled'));
+      await assert.rejects(descriptor.create(readContext()).execute('read', { operation: 'health' }, abort.signal), /read cancelled/);
+      noReadIo();
+    }
+  });
+  await test('Trusted GRID root/child context fixtures preserve every operation without write authority or approvals', async () => {
+    for (const child of [false, true]) {
+      const fixture = readFixture({ enableWrites: false });
+      for (const { descriptor, options } of fixture.tools) {
+        const context = { ...readContext(), sessionKey: child ? 'agent:grid:subagent:child' : 'agent:grid:read-test',
+          sessionId: child ? 'grid-child' : 'grid-root' };
+        let checks = 0;
+        context.assertInvocationCurrent = () => { checks++; };
+        const tool = descriptor.create(context);
+        for (const operation of tool.parameters.properties.operation.enum) {
+          const signal = new AbortController().signal;
+          const result = await tool.execute('read', { operation }, signal);
+          assert.equal(result.structuredContent.operation, operation);
+          assert.equal(result.structuredContent.domain, tool.name.includes('network') ? 'network' : 'protect');
+          assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+          assert.equal(probe.reads.at(-1).signal, signal);
+          assert.deepEqual(options.names, [tool.name]);
+          assert.equal(fixture.hooks[0].callback({ toolName: tool.name, params: { operation } }, context), undefined);
+        }
+        assert.equal(checks, tool.parameters.properties.operation.enum.length * 2);
+      }
+      assert.equal(probe.clients, 2);
+      assert.equal(probe.credentials, 2);
+      assert.equal(probe.reads.length, Object.values(OPERATIONS).flat().length);
+    }
+  });
+  await test('Read results do not escape after cancellation or current invocation authority is revoked', async () => {
+    for (const mode of ['cancelled', 'revoked']) {
+      const { tools } = readFixture();
+      let current = true;
+      const abort = new AbortController();
+      const tool = tools[0].descriptor.create({ ...readContext(),
+        assertInvocationCurrent() { if (!current) throw new Error('run closed'); } });
+      probe.beforeReturn = () => {
+        if (mode === 'cancelled') abort.abort(new Error('read cancelled'));
+        else current = false;
+      };
+      await assert.rejects(tool.execute('read', { operation: 'health' }, abort.signal),
+        mode === 'cancelled' ? /read cancelled/ : /run closed/);
+      assert.equal(probe.reads.length, 1, 'a completed in-flight read is not misreported as zero I/O');
+    }
   });
   console.log(`\nUniFi direct: passed ${passed}, failed 0`);
 }
