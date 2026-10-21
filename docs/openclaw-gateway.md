@@ -72,6 +72,33 @@ responses, local HTTP auth/CSRF controls and an isolated Admin DOM harness.
 Deployment still needs actual paired-scope, login and selected-model checks;
 these tests do not authorize a real GitHub account.
 
+## Rebuilding host execution approvals
+
+`node scripts/rebuild-exec-policy.js <resolved-config.json>` generates a policy
+on stdout and a configuration digest plus decision review on stderr. It does
+not write native state or execute commands. Supply the current canonical
+configuration with resolved agent/tool sections; unresolved includes and
+unsupported explicit execution settings are refused.
+
+The rebuild is deterministic, not a repair of a particular malformed row.
+Defaults and agents without an exact `exec` tool grant deny execution. An
+explicit grant permits requesting a human approval for each command
+(`security: allowlist`, `ask: always`); approval unavailability denies execution,
+automatic skill approval is disabled, and no standing command or MCP grants
+are copied from the damaged policy. Tool denials and restrictive global
+allowlists take precedence. Group denials are conservatively treated as
+execution denials and require review if they are intended to permit exec.
+
+Review the generated decisions against fresh effective runtime configuration.
+Apply only through the qualified canonical `exec.approvals.set` writer using
+the fresh snapshot's `baseHash`, preserving socket configuration through that
+writer. Verify the stored schema and effective policy for every configured
+agent after applying. Never write SQLite directly, retry a stale CAS blindly,
+or regard generation as deployment. Re-run this procedure when agent/tool
+configuration changes; it deliberately does not enable execution for new
+agents implicitly. Native execution policy is separate from plugin/device
+approvals and does not grant a camera, messaging, or other plugin write.
+
 ## 1. Why a probe on this host needs a control
 
 The single most expensive thing to learn here: **OpenClaw's HTTP surface is a
