@@ -95,6 +95,14 @@ patches do not supply or waive that qualification. Interrupted/yielded runs
 without successfully retained terminal evidence, changed runtime incarnations
 and scoped positive approvals remain explicit unsupported acceptance cases.
 
+The focused offline regression is `node tests/openclaw-capability-scope.js`,
+enrolled in `test:unit`. It uses the inert Gateway SDK fixture and the existing
+`@electric-sql/pglite` development dependency (including `uuid_ossp`) for
+disposable PostgreSQL receipt persistence and restart settlement. It is not a
+dependency-free test, uses no sockets or model calls, and is not added to the
+fast-unit allowlist. Its synthetic runtime evidence does not qualify a deployed
+native build.
+
 Native turns reuse existing owned conversations, tasks, runs, events and task
 recovery UI. They do not normalize a Fabric operation, generate handoff grants,
 dispatch application-planned children, or require model-written execution
