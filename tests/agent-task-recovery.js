@@ -445,6 +445,7 @@ async function main() {
         historyClearGeneration: 0,
         historyClearing: false,
         pendingConversationCreates: new Set(),
+        pendingConversationCreation: null,
         browserConversationGeneration: 0,
         currentConversationId: '',
         currentConversationTitle: '',
