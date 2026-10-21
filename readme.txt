@@ -1272,6 +1272,7 @@ snfx-online/
                               that the gateway client reads
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
     openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
@@ -1517,6 +1518,7 @@ snfx-online/
     sse-compression.js       Real loopback HTTP delivers tiny SSE frames before stream end;
                              JSON/text compression and no-transform opt-out remain unchanged
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    openclaw-capability-scope.js Inert applied-scope receipt, binding and deny-all controls
     home-assistant-openclaw.js HEARTH-only HA routing, receipts, ambiguity and verification contracts
     openclaw-copilot-runtime.js
                               Copilot harness routing, installer and contract checks

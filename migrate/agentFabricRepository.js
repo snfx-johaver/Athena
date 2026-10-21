@@ -382,7 +382,24 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
-    async settleNativeTask(taskId, runId, failed) {
+    async readNativeScopeEvidence(taskId, owner) {
+      const { rows } = await pool.query(
+        `SELECT e.id, e.metadata, r.id AS run_id FROM frost_agent_tasks t
+         JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+         JOIN frost_agent_events e ON e.task_id = t.id AND e.event_type = 'task.native_projection'
+         WHERE t.id = $1 AND t.owner = $2 AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND (t.repository_context->'nativeAgent' ? 'capabilityScope'
+             OR e.metadata ? 'nativeScopeEvidence')
+           AND r.status = 'completed' AND r.completed_at IS NOT NULL
+           AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+         ORDER BY e.id LIMIT 2`,
+        [taskId, owner],
+      );
+      return rows.length === 1 ? rows[0] : null;
+    },
+
+    async settleNativeTask(taskId, runId, failed, nativeScopeEvidence) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks
          SET status = CASE WHEN error_code = 'native_root_failed_unreconciled' THEN 'failed' ELSE $3::varchar END,
@@ -397,9 +414,30 @@ function createAgentFabricRepository(pool) {
            AND error_code IN ('native_delegation_unreconciled', 'native_root_failed_unreconciled')
            AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
            AND repository_context->'nativeAgent'->>'runId' = $2
+           AND (NOT (repository_context->'nativeAgent' ? 'capabilityScope')
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_events scoped
+               WHERE scoped.task_id = frost_agent_tasks.id AND scoped.event_type = 'task.native_projection'
+                 AND scoped.metadata ? 'nativeScopeEvidence') OR
+             $6::jsonb IS NOT NULL AND EXISTS (
+               SELECT 1 FROM frost_agent_runs r JOIN frost_agent_events e
+                 ON e.task_id = r.task_id AND e.event_type = 'task.native_projection'
+               WHERE r.task_id = frost_agent_tasks.id AND r.status = 'completed'
+                 AND r.completed_at IS NOT NULL
+                 AND e.metadata->>'runId' = r.id::text
+                 AND e.metadata->'nativeScopeEvidence' = $6::jsonb
+                 AND $6::jsonb->'receipt'->>'runId' = $2
+                 AND $6::jsonb->'receipt'->>'sessionKey' =
+                   repository_context->'nativeAgent'->>'sessionKey'
+                 AND $6::jsonb->'receipt'->'appliedScope' =
+                   repository_context->'nativeAgent'->'capabilityScope'
+                 AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = frost_agent_tasks.id) = 1
+                 AND (SELECT count(*) FROM frost_agent_events ev WHERE ev.task_id = frost_agent_tasks.id
+                   AND ev.event_type = 'task.native_projection') = 1
+             ))
          RETURNING ${taskProjection()}`,
         [taskId, runId, failed ? 'failed' : 'completed', failed ? 'native_child_failed' : null,
-          failed ? 'Native child execution failed' : 'Native root and correlated children settled'],
+          failed ? 'Native child execution failed' : 'Native root and correlated children settled',
+          nativeScopeEvidence ? JSON.stringify(nativeScopeEvidence) : null],
       );
       return rows[0] || null;
     },

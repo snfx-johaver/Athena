@@ -23,6 +23,78 @@ These declarations describe the installed producer contract, not independent
 acceptance or physical-effect proof: rollout still requires the coordinated
 native guard/projection qualification, and the mode remains default-off.
 
+### Per-run capability scopes (qualification-gated)
+
+The transport can consume the native `agent.capabilityScope` restriction
+(`version: 1`, exact `allowedTools`, optional `network: "public-only"`).
+Omission preserves legacy authority; a present empty list denies all tools.
+It never changes persisted session tool preferences. The server's task creation
+boundary strips client `repositoryContext.nativeAgent` and rejects native context
+overrides. Only the server's existing public-source policy can currently derive
+a scope: exactly `web_fetch` with `network: "public-only"`. It creates no public
+task until a metadata-only authenticated connection qualifies the semantic
+capability for that reserved run and session. The availability result is not an
+applied-scope receipt; dispatch requalifies its own live connection and still
+requires the admission event. Top-level client `capabilityScope` is rejected,
+not interpreted as authority. Task updates cannot change repository context.
+Idempotent turn reuse also requires the same scope presence and normalized
+restriction; a stored legacy task cannot silently stand in for a scoped turn.
+
+Scoped dispatch requires a physical session and lifecycle from
+`sessions.describe`, a verified `sessions.messages.subscribe` before `agent`,
+the existing connection-specific native admission, and an additional semantic
+hello capability, `agents.capability_scope.v1`. The capability name is a proposed
+activation contract: the retained native c2ff source implements scope and
+receipt transport but does **not** advertise this name. The separate 4d9b20fb
+native advertisement delta depends on the entire c2ff scope ancestry, not a bare
+advertisement on another candidate. Actual combined-runtime qualification and deployment are required;
+method presence, request echo, an accepted ACK or a synthetic test hello do not
+qualify a deployed runtime.
+
+For a fresh session, only an explicit `sessions.describe` result of
+`session: null` permits `sessions.create`. Its receipt must match the exact key,
+carry a physical session ID and report `runStarted: false`. A second description
+must retain that exact ID and provide a nonempty lifecycle revision before the
+subscription or agent dispatch. This prepares metadata only: no tool discovery,
+persisted tool override or inference is used to establish identity.
+
+The request pins `expectedExistingSessionId` and
+`expectedExistingSessionLifecycleRevision`. Only a canonical `agent` lifecycle
+event with `data.phase === "capability_scope"` and
+`data.capabilityScopeReceipt` can prove admitted scope. Both envelope and receipt
+must match the reserved run and physical session; the receipt must also match
+the pinned lifecycle revision, `scopePresent: true` and exact normalized scope.
+Even a narrower applied scope is rejected rather than silently changing the
+requested operation. The receipt means admitted restriction, not tool success
+or task completion. Missing or invalid receipts cancel the exact owned run
+and fail closed; a missing receipt is bounded by the existing turn budget,
+at most ten seconds, and cannot be rescued by a terminal answer.
+
+Successful scoped terminal runs retain their verified receipt and the actual
+admitting Gateway build/boot/connection identity in the existing private
+`task.native_projection` event. Restart reconciliation requires exactly one
+completed application run and one matching event, its original reserved native
+run/key and exact scope. It requalifies the live connection, requires the same
+Gateway build and boot, then checks physical session/lifecycle before and after
+the existing authoritative descendant graph/approval projection. A new socket
+on the same boot is allowed; a different boot/build, lost receipt, changed
+scope, duplicate evidence or stale lifecycle is unavailable, never a history
+fallback. PostgreSQL settlement also requires that exact retained event evidence.
+Only the ordinary complete, idle, correlated graph can settle the root; the
+admission receipt itself never declares descendants settled.
+
+Scoped turns reject legacy-policy composition. Scoped recovery without a
+successfully retained terminal admission and all positive allow-once
+reconciliation remain unavailable. Cancellation and denial remain available.
+Unscoped behavior is unchanged. Public-only HTTP 409
+remains the result without the qualified semantic advertisement; a legacy ACK
+or configured flag cannot release it. Production activation still requires the
+combined native enforcement (including descendant/continuation and DNS/redirect
+boundaries), deployment and end-to-end receipt/negative controls. These source
+patches do not supply or waive that qualification. Interrupted/yielded runs
+without successfully retained terminal evidence, changed runtime incarnations
+and scoped positive approvals remain explicit unsupported acceptance cases.
+
 Native turns reuse existing owned conversations, tasks, runs, events and task
 recovery UI. They do not normalize a Fabric operation, generate handoff grants,
 dispatch application-planned children, or require model-written execution

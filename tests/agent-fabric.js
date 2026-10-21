@@ -301,6 +301,7 @@ function memoryRepository() {
     let queued = 0;
     let legacyCalls = 0;
     let admissions = 0;
+    let publicScopeAvailable = false;
     const observed = [];
     const conversationId = crypto.randomUUID();
     const input = { mode: 'native-agent', runtimeId: 'openclaw', conversationId,
@@ -319,7 +320,15 @@ function memoryRepository() {
       },
       adapters: new Map([['openclaw', {
         capabilities: { supportsApprovals: true },
-        admitNativeTurn: async () => { admissions++; return { ok: true }; },
+        admitNativeTurn: async task => {
+          admissions++;
+          const native = task.repository_context.nativeAgent;
+          return native.capabilityScope && publicScopeAvailable ? { ok: true, nativeScopeAvailability: {
+            version: 1, capability: 'agents.capability_scope.v1', scope: native.capabilityScope,
+            runId: native.runId, sessionKey: native.sessionKey,
+            server: { buildId: 'fixture-build', bootId: 'fixture-boot', connId: 'fixture-connection' },
+          } } : { ok: true };
+        },
         startTask: async () => { legacyCalls++; throw new Error('Fabric planner must not execute'); },
         startNativeTurn: async task => {
           observed.push(task);
@@ -385,9 +394,15 @@ function memoryRepository() {
         sourcePolicy: { publicOnly: false } }, 'alice');
       assert.equal(denied.status, 409);
       assert.match(denied.error, /authoritative public-tool boundary/);
-      assert.deepEqual({ admissions, queued }, before,
-        'public-only request cannot reach native admission or queue, even with a client false override');
+      assert.deepEqual({ admissions, queued }, { admissions: before.admissions + 1, queued: before.queued },
+        'public-only request may qualify metadata but cannot queue from an ACK or client false override');
     }
+    publicScopeAvailable = true;
+    const publicTurn = await service.createTask({ ...input, turnId: crypto.randomUUID(),
+      objective: 'Research official public documentation.', sourcePolicy: { publicOnly: false } }, 'alice');
+    assert.equal(publicTurn.ok, true);
+    assert.deepEqual(publicTurn.task.repository_context.nativeAgent.capabilityScope,
+      { version: 1, allowedTools: ['web_fetch'], network: 'public-only' });
     const disabled = createAgentFabric({
       env: {}, repository,
       adapters: new Map([['openclaw', { capabilities: {}, startTask: async () => { legacyCalls++; } }]]),
