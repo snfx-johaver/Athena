@@ -1481,7 +1481,7 @@ snfx-online/
     browser-task-followup.js  Existing-task correlation, ordered actions and truthful results
     browser-task-polling.js   Visibility cadence, single-flight requests and idle shutdown
     chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
-    chat-history-intent.js    Async latest-intent navigation and create/write races; run by chat-history.js
+    chat-history-intent.js    Async latest-intent navigation and create/write races
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts

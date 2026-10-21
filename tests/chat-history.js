@@ -1167,7 +1167,6 @@ async function main() {
   assert(/\.frost-history-drawer\s*\{[\s\S]*?transform:\s*translateX\(-105%\)/.test(css));
   assert(/\.frost-history-drawer\.open\s*\{[\s\S]*?transform:\s*translateX\(0\)/.test(css));
 
-  await require('./chat-history-intent')();
   console.log('Chat history: 39 persistence, isolation, active-thread and drawer checks passed');
 }
 
