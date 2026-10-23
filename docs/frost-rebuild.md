@@ -2,16 +2,34 @@
 
 ## Scope and current state
 
-**Periodic refresh qualification, 2026-10-23:** the disabled
-UniFi command candidate and corrected direct RPC-envelope validation are
-integrated. An inert, hash-verified five-file package used the actual installed
-Gateway modules and existing password-file to read Keeper capabilities and one
-complete UniFi device inventory: ten records, one validated batch, zero Keeper
-writes. The receipt remains private on the NAS. Separately, fifteen extension
-controls passed against network-isolated disposable PostgreSQL 17 with actual
-AGE 1.7.0 and pgvector 0.8.1; embeddings were synthetic. Neither result proves
-the candidate's complete write/recovery cycle or scheduler execution context.
-The candidate remains unregistered and inactive.
+**Native runtime and UniFi refresh rollout, 2026-10-23 23:48 Amsterdam:**
+the healthy Gateway now runs `openclaw:snfx-2026.10.6-exact-v4`, image
+`9a17b77d33992a2317db68eb0aa8f357571c032524bc96e28bac24cc83ddf3e0`.
+Its actual managed/direct clients passed the mocked tokenizer boundary and
+overflow qualifier before deployment. Only the compose image changed; models,
+context/output ceilings, thinking, credentials, mounts and permissions remain
+unchanged. Authenticated catalogue checks confirm Keeper, UniFi and all five
+presentation tools survived restart. The budget correction alone does not
+establish reliable model tool use or dashboard publication.
+
+UniFi-only job `24b0aec4-ff71-416b-bc1c-d710f4dbf276` is enabled at 07:00
+Europe/Amsterdam, following the user's qualification-before-activation
+decision. The complete pre-rollout database dump restored without errors into
+networkless, tmpfs-backed PostgreSQL 17.8 with AGE 1.7.0 and pgvector 0.8.1;
+the restored Keeper entity count was ten. The disposable container was removed.
+The hash-verified five-file runner was installed with private runtime-owned
+directories/files and no copied credentials.
+
+One manually triggered execution of the initially disabled native command job
+finished successfully: ten fresh source records, confirmed write receipts,
+ten verified entities, actual AGE traversal with zero inferred paths, and ten
+configured-provider pgvector observations. Independent production SQL shows
+ten entities/observations/revisions/vectors still present, all ten vectors
+matching current observation revisions and 768 dimensions; operation receipts
+increased from two to four. The private durable audit is present, with no
+pending receipt or held lock. Only then was the schedule enabled. Its first
+time-triggered occurrence remains future evidence, not an already observed
+success. Home Assistant and cross-source relationships remain unqualified.
 
 **Widget rollout and qualification update, 2026-10-23 23:16 Amsterdam:**
 application payload `4cbe820a` includes the modern recovery wording and native
@@ -37,11 +55,10 @@ declared wrapper; historical raw request/SSE bytes are unavailable. No model,
 context-window or output-ceiling changes, dashboard reruns or production native
 budget patch are claimed.
 
-Periodic UniFi refresh remains disabled and unregistered. The Gateway's existing
-startup password-file, not the different literal in `openclaw.json`, supplies
-the runtime credential. A disabled runner candidate still needs its actual RPC
-envelope and disposable PostgreSQL end-to-end qualification; fixture/PGlite
-controls do not establish live native execution or pgvector acceptance.
+The Gateway's existing startup password-file, not the different literal in
+`openclaw.json`, supplies the runtime credential. The later rollout above
+supersedes the earlier disabled-candidate state; fixture/PGlite controls alone
+were not accepted as live native execution or pgvector evidence.
 
 **Modern native cutover, 2026-10-23 22:07 Amsterdam:** application payload
 `e99a5b06` and the complete Keeper native plugin v1.4.0 are deployed on the
@@ -541,9 +558,10 @@ the domain skill and inherits native model settings. The script-job route was
 rejected because this installed runtime does not give its plugin calls admitted
 invocation authority; `cron.triggers.enabled` remains false.
 
-A separate, disabled UniFi-only native command-job candidate now uses the
+A separate UniFi-only native command-job definition starts disabled and uses the
 installed Gateway password-file loader and native `tools.invoke` RPC, without
-copying credentials or registering a job. Its durable runner packages only the
+copying credentials. The production job was registered disabled, manually
+qualified, then enabled as recorded above. Its durable runner packages only the
 existing mapper, repository and import helpers. It locks concurrent runs,
 retains a private source receipt and idempotency keys across ambiguous writes,
 then verifies entity/observation/state/graph readback and the configured
@@ -574,21 +592,30 @@ unattended process or write.
 Running the candidate through `docker exec` is not evidence of Gateway process
 ancestry: the parent measured `GATEWAY_PASSWORD_FILE_NOT_FOUND`, as expected
 outside the Gateway child process tree. The runner keeps this fail-closed and
-does not fall back to PID 1. A real native-command child ancestry and complete
-scheduled execution remain unqualified.
+does not fall back to PID 1. A networkless disposable Gateway using the exact
+production image and a synthetic password-file qualified native command
+ancestry under the existing production-shaped `tini` parent. The no-init
+negative control failed because the Gateway process title overwrites its
+startup arguments; `tini` retains the distinct password-file arguments.
+The later production native command completed using its default ancestry
+resolution, not the explicit PID-1 source-only probe.
 
 `npm run test:keeper:refresh:postgres` adds a guarded, synthetic-source
 database-stage qualification using the actual runner, repository, AGE
 traversal and pgvector storage/retrieval. Its injected invoker does not invent
 an SDK identity or exercise Gateway authentication; its deterministic fixture
 embedding does not qualify provider quality. Run it only against the pinned
-disposable PostgreSQL 17.8/AGE/pgvector image. The real database-stage result
-must be joined with the separate NAS evidence; together they still do not
-qualify scheduled process ancestry or full unattended job execution.
+disposable PostgreSQL 17.8/AGE/pgvector image. The NAS run passed the real
+database stage, including committed-response-loss recovery, exact replay,
+actual AGE/vector operations and stale/truncated receipt rejection. These
+synthetic results remain separate from the later real native-command
+production proof and do not impersonate SDK authentication.
 
-There has been no production Keeper write, job registration or activation;
-normal PostgreSQL backup/restore and private-state retention remain
-prerequisites. Home Assistant remains separate and uncovered.
+The standard full database backup has now been restored in isolation before
+activation. Runner state retains at most thirty audit summaries; pending
+evidence is bounded to 2 MiB and one hour, and stale evidence/locks require
+operator review rather than deletion or a silent new source read. It is not a
+substitute for the database backup. Home Assistant remains separate and uncovered.
 
 `tests/keeper-inventory.js` exercises real disposable PostgreSQL transactions:
 atomic failure, exact replay, unchanged reruns, metadata revisions, owner/source
