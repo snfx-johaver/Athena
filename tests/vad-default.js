@@ -121,6 +121,7 @@ function lift(re, label) {
 }
 
 const FIELDS_SRC = lift(/^  const MODEL_FIELDS = \[[^]*?^  \];$/m, 'MODEL_FIELDS');
+const LEGACY_SRC = lift(/^  const FROST_LEGACY_KEYS = \[[^]*?^  \];$/m, 'FROST_LEGACY_KEYS');
 const VAD_CONST_SRC = lift(/^  const VAD_DEFAULT_MODEL = '[^']*';$/m, 'VAD_DEFAULT_MODEL');
 const EMPTY_SRC = lift(/^  function modelEmptyOption\(field\)[^]*?^  \}$/m, 'modelEmptyOption');
 const POPULATE_SRC = lift(/^  function populateModelDropdowns\(models, savedData\)[^]*?^  \}$/m, 'populateModelDropdowns');
@@ -135,7 +136,7 @@ if (VAD_CONST_SRC && SERVER_DEFAULT) {
     `admin.js says '${clientDefault}', server.js falls back to '${SERVER_DEFAULT}'`);
 }
 
-const READY = FIELDS_SRC && VAD_CONST_SRC && EMPTY_SRC && POPULATE_SRC && SETVALUES_SRC && ESCAPE_SRC;
+const READY = FIELDS_SRC && LEGACY_SRC && VAD_CONST_SRC && EMPTY_SRC && POPULATE_SRC && SETVALUES_SRC && ESCAPE_SRC;
 
 if (READY) {
   // A select stub that records what it is given. Only the VAD field and one
@@ -152,6 +153,7 @@ if (READY) {
       };
     }
     const sandbox = {
+      frostNativeMode: false,
       CSS: { escape: (s) => String(s) },
       document: {
         getElementById: (id) => selects[id] || null,
@@ -168,10 +170,20 @@ if (READY) {
       },
     };
     vm.createContext(sandbox);
-    vm.runInContext([VAD_CONST_SRC, FIELDS_SRC, EMPTY_SRC, ESCAPE_SRC,
+    vm.runInContext([LEGACY_SRC, VAD_CONST_SRC, FIELDS_SRC, EMPTY_SRC, ESCAPE_SRC,
       POPULATE_SRC, SETVALUES_SRC].join('\n'), sandbox);
     sandbox.selects = selects;
     return sandbox;
+  }
+
+  {
+    const box = dropdownSandbox();
+    box.frostNativeMode = true;
+    box.populateModelDropdowns(['silero-vad-ggml'], { localaiChatModel: 'retired-chat' });
+    ok(/silero-vad-ggml/.test(box.selects['int-localai-vad-model'].innerHTML),
+      'native mode still populates the active VAD speech configuration');
+    ok(box.selects['int-localai-chat-model'].innerHTML === '',
+      'native mode does not load retired Direct chat model options');
   }
 
   // The connected path: a real model list arrives and the select is rebuilt.

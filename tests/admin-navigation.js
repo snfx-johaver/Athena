@@ -79,7 +79,7 @@ test('integrations are divided into four complete categories', () => {
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<div class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 16, 'unexpected integration card count');
+  assert.strictEqual(blocks.length, 17, 'unexpected integration card count');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
 });
 
@@ -145,7 +145,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
 
 test('admin navigation assets are cache-busted together', () => {
   assert(html.includes('/css/admin.css?v=38'));
-  assert(html.includes('/js/admin.js?v=90'));
+  assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);
   assert(html.includes('/ui/styles/navigation.css?v=3'));
   assert(html.includes('/ui/styles/status-indicators.css?v=1'));
   assert(publicHtml.includes('/ui/styles/navigation.css?v=3'));

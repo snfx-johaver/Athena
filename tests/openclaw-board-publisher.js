@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 17);
+    assert.strictEqual(staged.files.length, 20);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -67,6 +67,8 @@ async function main() {
       'openclaw-mcp-catalogue.policy.json',
       'envoy-draft-contract.cjs',
       'envoy-preview-result.cjs',
+      'widget-coordinator.cjs',
+      'frost-executive-metadata.cjs',
     ]) {
       const missing = path.join(extension, dependency);
       const saved = fs.readFileSync(missing);
@@ -84,7 +86,7 @@ async function main() {
     const restored = probe();
     assert.strictEqual(restored.status, 0, restored.stderr);
     assert.match(restored.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
-    console.log('OpenClaw standalone package: entry/consumer import, exact policy, three missing-dependency controls, restoration passed (host SDK fixture only).');
+    console.log('OpenClaw standalone package: entry/consumer import, exact policy, missing-dependency controls, restoration passed (host SDK fixture only).');
   } finally {
     fs.rmSync(packageRoot, { recursive: true, force: true });
   }
@@ -574,6 +576,9 @@ async function main() {
   assert.deepStrictEqual(pluginManifest.contracts.tools, [
     'knowledge_search',
     'knowledge_get_document',
+    'presentation_catalog',
+    'presentation_present_widget',
+    'presentation_publish_board',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -594,7 +599,10 @@ async function main() {
     .replace('"./envoy-draft-rpc.mjs"', JSON.stringify(pathToFileURL(path.join(
       __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft-rpc.mjs'
     )).href))
-    .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))));
+    .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))
+    .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'presentation.mjs'
+    )).href))));
   let handler;
   const services = [];
   const tools = [];
@@ -612,7 +620,7 @@ async function main() {
       assert.strictEqual(typeof callback, 'function');
       assert.strictEqual(options.scope, 'operator.write');
     },
-    registerTool: (value) => { tools.push(value); },
+    registerTool: (value) => { tools.push(value.create ? value.create({}) : value); },
     runtime: { subagent: { complete: async () => ({ text: '{}' }) } },
     logger: { info: (text) => logs.push(text), error: (text) => logs.push(text) },
   });
@@ -621,6 +629,9 @@ async function main() {
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
     'knowledge_get_document',
     'knowledge_search',
+    'presentation_catalog',
+    'presentation_present_widget',
+    'presentation_publish_board',
   ]);
   assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
     servers: [

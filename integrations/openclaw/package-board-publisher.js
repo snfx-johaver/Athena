@@ -12,6 +12,7 @@ const PLUGIN_FILES = [
   'envoy-draft.mjs',
   'envoy-draft-rpc.mjs',
   'payload.mjs',
+  'presentation.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
   'agent-execution-contracts.json',
@@ -56,6 +57,14 @@ function packageBoardPublisher(destination) {
     "require('./envoyPreviewResult')", "require('./envoy-preview-result.cjs')")));
   files.set('envoy-preview-result.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'lib', 'envoyPreviewResult.js')));
+  files.set('presentation.mjs', Buffer.from(replaceOnce(replaceOnce(
+    files.get('presentation.mjs').toString('utf8'),
+    'require("../../../public/js/frost/widgetCoordinator")', 'require("./widget-coordinator.cjs")'),
+    'require("../../../lib/frostExecutiveMetadata")', 'require("./frost-executive-metadata.cjs")')));
+  files.set('widget-coordinator.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'widgetCoordinator.js')));
+  files.set('frost-executive-metadata.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'frostExecutiveMetadata.js')));
   files.set('envoy-linkedin-SKILL.md', fs.readFileSync(
     path.join(__dirname, 'skills', 'envoy-linkedin', 'SKILL.md')));
   files.set('safe-mcp-catalogue.cjs', Buffer.from(replaceOnce(

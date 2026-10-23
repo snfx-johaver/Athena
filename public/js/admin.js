@@ -3629,22 +3629,116 @@
 
   // ---- INTEGRATIONS ----
   let cachedModels = null; // Keep models loaded across interactions
+  let frostNativeMode = null;
+  const FROST_LEGACY_KEYS = [
+    'cloudProvider', 'aiProviderName', 'voiceChatProvider', 'localaiPipelineModel', 'localaiChatModel',
+    'openaiModel', 'anthropicApiKey', 'anthropicModel',
+    'copilotEnabled', 'copilotUrl', 'copilotToken', 'hermesEnabled', 'hermesUrl', 'hermesApiKey', 'hermesTimeoutMs',
+    'mcpEnabledProviders', 'mcpDefaultEnabled', 'mcpTimeoutMs', 'webSearchDefaultEnabled',
+  ];
+  const FROST_LEGACY_FIELDS = [
+    'int-localai-pipeline-model', 'int-localai-chat-model', 'int-openai-model',
+    'int-copilot-enabled', 'int-copilot-url', 'int-copilot-token',
+    'int-hermes-enabled', 'int-hermes-url', 'int-hermes-key', 'int-hermes-timeout',
+    'int-mcp-default', 'int-mcp-timeout', 'int-web-search-default',
+  ];
+
+  function filterFrostIntegrationPayload(data, nativeMode) {
+    if (typeof nativeMode !== 'boolean') throw new Error('Runtime selection is unavailable; reload before saving integrations.');
+    const payload = { ...data };
+    if (nativeMode) for (const key of FROST_LEGACY_KEYS) delete payload[key];
+    return payload;
+  }
+
+  function applyFrostIntegrationMode(nativeMode) {
+    frostNativeMode = typeof nativeMode === 'boolean' ? nativeMode : null;
+    const legacy = frostNativeMode === false;
+    const groups = [
+      document.getElementById('int-legacy-interaction'),
+      document.getElementById('int-legacy-voice-backend'),
+      document.getElementById('int-section-anthropic'),
+      ...FROST_LEGACY_FIELDS.map(id => document.getElementById(id).closest('.form-group')),
+    ];
+    groups.forEach(group => { group.style.display = legacy ? '' : 'none'; });
+    document.getElementById('save-integrations-btn').disabled = frostNativeMode === null;
+    document.getElementById('int-frost-legacy-status').textContent = frostNativeMode === true
+      ? 'Native mode: retired Direct/chat, Hermes, work-agent, realtime-model and duplicated tool-grant controls are removed from this form and its saves. Saved legacy values remain unchanged for rollback. Model/tool/skills configuration lives in OpenClaw.'
+      : legacy ? 'Pre-cutover legacy controls are available. Native cutover is not enabled; stored legacy settings remain usable.'
+        : 'Runtime selection unavailable. Legacy controls are hidden and integration saving is disabled until the server reports its actual native-mode flag.';
+    toggleProviderSections(document.querySelector('input[name="cloudProvider"]:checked')?.value || 'local');
+  }
+
+  async function refreshFrostRuntime() {
+    const status = document.getElementById('int-frost-runtime-status');
+    const button = document.getElementById('int-frost-runtime-refresh');
+    button.disabled = true;
+    status.textContent = 'Checking saved runtime selection and Gateway evidence...';
+    const read = async path => {
+      const response = await fetch(path, {
+        headers: headers(), credentials: 'same-origin', cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid runtime response');
+      return data;
+    };
+    try {
+      const [config, gateway, registry] = await Promise.allSettled([
+        read('/api/ai/config'), read('/api/frost/gateway/status'), read('/api/frost/runtimes'),
+      ]);
+      applyFrostIntegrationMode(config.status === 'fulfilled' ? config.value.nativeAgentModeEnabled : null);
+      const lines = [];
+      if (config.status === 'fulfilled' && typeof config.value.nativeAgentModeEnabled === 'boolean') {
+        lines.push(config.value.nativeAgentModeEnabled
+          ? 'Native admission selected for Agent + OpenClaw: primary main agent via Gateway; readiness is checked on admission.'
+          : 'Native admission is disabled: Agent + OpenClaw uses the existing task path, not the rebuilt primary-agent path.');
+        lines.push(`Saved interaction default: ${config.value.cloudProvider || 'unknown'}. Existing conversations keep their own selected mode/provider.`);
+      } else {
+        lines.push('Native path unavailable/unknown: ' + (config.reason?.message || 'server did not report nativeAgentModeEnabled') + '.');
+      }
+      const measured = gateway.status === 'fulfilled' ? gateway.value.openclaw : null;
+      if (measured?.reachable === true) {
+        lines.push('Gateway reachable; health: ' + (measured.healthy === true ? 'healthy' : measured.healthy === false ? 'degraded' : 'unknown')
+          + '. Reachability does not prove tool scope or model readiness.');
+      } else {
+        lines.push('Gateway unavailable/unknown: ' + (measured?.reason || gateway.reason?.message || 'no reachability evidence') + '.');
+      }
+      const work = registry.status === 'fulfilled' && Array.isArray(registry.value.runtimes)
+        ? registry.value.runtimes.find(runtime => runtime.id === 'copilot') : null;
+      lines.push(work
+        ? `Separate Copilot work-agent: ${work.availability || 'unknown'}; task admission ${work.canStartTasks === true ? 'advertised' : 'unavailable'}. Not the native GitHub Copilot model provider.`
+        : 'Separate Copilot work-agent status unavailable: ' + (registry.reason?.message || 'runtime was not reported') + '.');
+      status.textContent = lines.join(' ') + ' Checked ' + new Date().toISOString() + '.';
+    } catch (error) {
+      applyFrostIntegrationMode(null);
+      status.textContent = 'Runtime evidence unavailable: ' + error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  document.getElementById('int-frost-runtime-refresh').addEventListener('click', () => void refreshFrostRuntime());
+  applyFrostIntegrationMode(null);
 
   async function loadIntegrations() {
+    await refreshFrostRuntime();
     try {
       const data = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
 
       // Cloud provider selection
-      const provider = data.cloudProvider || 'local';
-      const radios = document.querySelectorAll('input[name="cloudProvider"]');
-      radios.forEach(r => { r.checked = r.value === provider; });
-      toggleProviderSections(provider);
+      if (frostNativeMode === false) {
+        const provider = data.cloudProvider || 'local';
+        const radios = document.querySelectorAll('input[name="cloudProvider"]');
+        radios.forEach(r => { r.checked = r.value === provider; });
+        toggleProviderSections(provider);
+        document.getElementById('int-ai-provider-name').value = data.aiProviderName || '';
+        document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
+      }
 
       // Configured local pipeline
-      document.getElementById('int-ai-provider-name').value = data.aiProviderName || '';
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
-      document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
       // Empty when unset, so the field shows the placeholder (1500) rather
       // than a number the operator never chose. `|| ''` is safe here because
       // 0 is not a legal value -- the server floor is 500.
@@ -3672,17 +3766,19 @@
       // OpenAI
       document.getElementById('int-openai-key').value = '';
       document.getElementById('int-openai-key').placeholder = data.openaiApiKey || '(not set)';
-      if (data.openaiModel) document.getElementById('int-openai-model').value = data.openaiModel;
+      if (frostNativeMode === false && data.openaiModel) document.getElementById('int-openai-model').value = data.openaiModel;
       if (data.openaiTtsVoice) document.getElementById('int-openai-tts-voice').value = data.openaiTtsVoice;
 
       // Anthropic
-      document.getElementById('int-anthropic-key').value = '';
-      document.getElementById('int-anthropic-key').placeholder = data.anthropicApiKey || '(not set)';
-      if (data.anthropicModel) document.getElementById('int-anthropic-model').value = data.anthropicModel;
+      if (frostNativeMode === false) {
+        document.getElementById('int-anthropic-key').value = '';
+        document.getElementById('int-anthropic-key').placeholder = data.anthropicApiKey || '(not set)';
+        if (data.anthropicModel) document.getElementById('int-anthropic-model').value = data.anthropicModel;
+      }
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
-      document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled === true;
+      if (frostNativeMode === false) document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled === true;
 
       // Microsoft Auth
       document.getElementById('int-ms-client-id').value = data.msClientId || '';
@@ -3695,16 +3791,18 @@
       document.getElementById('int-openclaw-password').value = '';
       document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
       document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
-      document.getElementById('int-copilot-enabled').checked = data.copilotEnabled === true
-        || (data.copilotEnabled === undefined && data.scoutEnabled === true);
-      document.getElementById('int-copilot-url').value = data.copilotUrl || data.scoutUrl || '';
-      document.getElementById('int-copilot-token').value = '';
-      document.getElementById('int-copilot-token').placeholder = data.copilotToken || '(not set)';
-      document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
-      document.getElementById('int-hermes-url').value = data.hermesUrl || '';
-      document.getElementById('int-hermes-key').value = '';
-      document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
-      document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
+      if (frostNativeMode === false) {
+        document.getElementById('int-copilot-enabled').checked = data.copilotEnabled === true
+          || (data.copilotEnabled === undefined && data.scoutEnabled === true);
+        document.getElementById('int-copilot-url').value = data.copilotUrl || data.scoutUrl || '';
+        document.getElementById('int-copilot-token').value = '';
+        document.getElementById('int-copilot-token').placeholder = data.copilotToken || '(not set)';
+        document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
+        document.getElementById('int-hermes-url').value = data.hermesUrl || '';
+        document.getElementById('int-hermes-key').value = '';
+        document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
+        document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
+      }
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -3716,7 +3814,7 @@
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
 
       applyMcpToForm(data);
-      document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
+      if (frostNativeMode === false) document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
 
       // Architecture probe endpoints. Blank means "use the .env default", which
       // is the normal state — these are only filled in when a host moves.
@@ -3793,9 +3891,10 @@
     );
   }
 
-  function toggleProviderSections(provider) {    document.getElementById('int-section-local').style.display = provider === 'local' ? '' : 'none';
-    document.getElementById('int-section-openai').style.display = provider === 'openai' ? '' : 'none';
-    document.getElementById('int-section-anthropic').style.display = provider === 'anthropic' ? '' : 'none';
+  function toggleProviderSections(provider) {
+    document.getElementById('int-section-local').style.display = frostNativeMode === true || provider === 'local' ? '' : 'none';
+    document.getElementById('int-section-openai').style.display = frostNativeMode === true || provider === 'openai' ? '' : 'none';
+    document.getElementById('int-section-anthropic').style.display = frostNativeMode === false && provider === 'anthropic' ? '' : 'none';
   }
 
   // Provider radio change handler
@@ -3834,15 +3933,17 @@
   }
 
   function applyMcpToForm(data) {
-    mcpUnsupported = data.mcpUnsupportedProviders || {};
-    const granted = data.mcpEnabledProviders || {};
-    document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
-      // `=== true` so an absent key loads as unticked. Anything short of an
-      // explicit true must not switch on a surface that can message people.
-      cb.checked = granted[cb.dataset.provider] === true;
-      renderMcpProviderRow(cb);
-    });
-    document.getElementById('int-mcp-timeout').value = data.mcpTimeoutMs || '';
+    if (frostNativeMode === false) {
+      mcpUnsupported = data.mcpUnsupportedProviders || {};
+      const granted = data.mcpEnabledProviders || {};
+      document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
+        // `=== true` so an absent key loads as unticked. Anything short of an
+        // explicit true must not switch on a surface that can message people.
+        cb.checked = granted[cb.dataset.provider] === true;
+        renderMcpProviderRow(cb);
+      });
+      document.getElementById('int-mcp-timeout').value = data.mcpTimeoutMs || '';
+    }
     renderMcpServers(Array.isArray(data.mcpServers) ? data.mcpServers : []);
   }
 
@@ -3864,7 +3965,7 @@
     if (!servers.length) {
       const empty = document.createElement('div');
       empty.className = 'mcp-servers-empty';
-      empty.textContent = 'No MCP servers yet. Add one to let the chat reach your tools.';
+      empty.textContent = 'No MCP probe endpoints configured. Native agent tools are configured in OpenClaw.';
       list.appendChild(empty);
       return;
     }
@@ -4023,6 +4124,7 @@
 
   function populateModelDropdowns(models, savedData) {
     for (const field of MODEL_FIELDS) {
+      if (frostNativeMode !== false && FROST_LEGACY_KEYS.includes(field.key)) continue;
       const select = document.getElementById(field.id);
       if (!select) continue;
       const currentVal = savedData ? (savedData[field.key] || '') : '';
@@ -4039,6 +4141,7 @@
   function setModelDropdownValues(savedData) {
     if (!savedData) return;
     for (const field of MODEL_FIELDS) {
+      if (frostNativeMode !== false && FROST_LEGACY_KEYS.includes(field.key)) continue;
       const select = document.getElementById(field.id);
       if (!select) continue;
       const val = savedData[field.key] || '';
@@ -4093,6 +4196,13 @@
   document.getElementById('save-integrations-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('integrations-status');
     const saveBtn = document.getElementById('save-integrations-btn');
+    const loadedMode = frostNativeMode;
+    await refreshFrostRuntime();
+    if (frostNativeMode === null || loadedMode !== frostNativeMode) {
+      statusEl.textContent = 'Runtime selection is unavailable or changed. Reload integration settings before saving; nothing was written.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
@@ -4171,7 +4281,9 @@
     if (!data.sonarrApiKey) delete data.sonarrApiKey;
 
     try {
-      const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+      const res = await fetch('/api/admin/integrations', {
+        method: 'PUT', headers: headers(), body: JSON.stringify(filterFrostIntegrationPayload(data, frostNativeMode)),
+      });
       if (res.ok) {
         statusEl.textContent = '✓ Integrations saved';
         statusEl.className = 'status-msg success';
@@ -4186,6 +4298,7 @@
         updateCuratorIntegrationStatus(refreshed);
         updateRedisIntegrationStatus(refreshed.redis);
         updateArchIntegrationStatus(refreshed);
+        void refreshFrostRuntime();
         // Re-rendered from the SAVED state, not from the form. New rows get the
         // id the server assigned, and anything the server rejected or trimmed
         // disappears from the panel instead of sitting there looking accepted.
@@ -4204,7 +4317,7 @@
     setTimeout(() => {
       statusEl.textContent = '';
       saveBtn.textContent = '💾 Save All Integrations';
-      saveBtn.disabled = false;
+      saveBtn.disabled = frostNativeMode === null;
       saveBtn.classList.remove('btn-saved');
     }, 2500);
   });

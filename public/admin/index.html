@@ -674,8 +674,18 @@
         <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
 
         <div class="settings-sections integrations-grouped">
+          <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
+            <h3>Frost native Gateway integration</h3>
+            <p class="block-desc">Frost is the identity, guidance and skills on native OpenClaw main, not another agent layer, router, planner or orchestrator. Council personas are contextual lenses; workers are exceptional. OpenClaw owns sessions, reasoning, tools, delegation and approvals. SNFX owns authentication, persistence, UI transport and presentation, including the existing widgets and boards.</p>
+            <p id="int-frost-runtime-status" role="status" aria-live="polite">Runtime evidence has not been checked.</p>
+            <button type="button" class="btn" id="int-frost-runtime-refresh">Refresh runtime evidence</button>
+            <p class="form-hint">Configure the Gateway endpoint and password below, then save. Native admission is selected only for Agent + OpenClaw with server setting <code>SNFX_NATIVE_AGENT_MODE_ENABLED=true</code>. This is not a browser toggle or a readiness guarantee. Direct chat remains independent; an unavailable native path must report its reason, never silently fall back.</p>
+            <p class="form-hint">GitHub Copilot inside OpenClaw is a native model provider using the subscription account below. The separate Copilot work-agent endpoint is not that provider and is outside this rebuild. Provider sign-in does not prove a model can answer. Voice synthesis and transcription remain independently configured.</p>
+            <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code> requests and private board publication. No arbitrary HTML, replacement dashboard or widget-layout reset. Build and test alongside production; live cutover requires owner approval.</p>
+            <p id="int-frost-legacy-status" class="form-hint" role="status">Integration editing waits for the server's actual native-mode flag. Retired Frost chat/model/tool controls are available only before cutover; stored values remain intact for rollback.</p>
+          </div>
           <!-- AI Pipeline Provider -->
-          <div class="content-block" data-integration-section="assistant">
+          <div class="content-block" id="int-legacy-interaction" data-integration-section="assistant">
             <h3>🤖 Interaction default</h3>
             <p class="block-desc">Local, OpenAI, Anthropic, and Hermes are direct model providers. OpenClaw is an agent runtime that owns its own orchestration and tools. Existing provider settings remain independent, and this selection only initializes a browser that has not made its own Direct/Agent choice.</p>
             <div class="form-group">
@@ -720,7 +730,7 @@
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
           <div class="content-block" data-integration-section="assistant">
             <h3>🎙️ Voice (TTS/STT) Provider</h3>
-            <p class="block-desc">Your custom voice and transcription pipeline, selected independently of which AI backend answers chat. Choosing OpenAI/Anthropic/Hermes/OpenClaw for chat above does NOT change your voice unless you set it here.</p>
+            <p class="block-desc">Speech synthesis and transcription remain SNFX services for native OpenClaw answers. These settings do not select the reasoning model or runtime. OpenAI speech credentials remain below if used.</p>
             <div class="form-group">
               <label for="int-tts-provider">Text-to-speech</label>
               <select id="int-tts-provider" class="input">
@@ -748,7 +758,7 @@
           </div>
 
           <!-- Voice chat provider — which MODEL answers a spoken turn -->
-          <div class="content-block" data-integration-section="assistant">
+          <div class="content-block" id="int-legacy-voice-backend" data-integration-section="assistant">
             <h3>🗣️ Voice Chat Backend</h3>
             <p class="block-desc">Which AI backend answers a <strong>spoken</strong> turn. Independent of the chat/LLM provider above, which keeps answering typed turns exactly as it does now — changing this does not change text chat.</p>
             <div class="form-group">
@@ -800,8 +810,8 @@
           </div>
 
           <div class="content-block" id="int-section-local" data-integration-section="assistant">
-            <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
-            <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics. The content writing assistant always uses this local endpoint with <code>qwen3.6:27b</code>, independently of the Frost chat provider picker.</p>
+            <h3>🏠 Local services — speech and content writing</h3>
+            <p class="block-desc">The content writing assistant uses this local LLM endpoint with <code>qwen3.6:27b</code>; keep it configured independently of Frost. STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
               <label for="int-localai-url">LLM Base URL</label>
@@ -825,13 +835,13 @@
               <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://server-host:10024" />
               <small class="form-hint">Coqui XTTS server for the Frost custom voice.</small>
             </div>
-            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test AI Connection</button>
+            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test Local Service Connection</button>
 
             <div class="int-models-section" id="int-models-section">
               <div class="int-models-header">
                 <div>
-                  <h4>Model Selection</h4>
-                  <p class="block-desc">Select which model to use for each capability. Connect to the AI provider first to populate options.</p>
+                  <h4>Speech models and legacy local models</h4>
+                  <p class="block-desc">Native mode retains speech models only. Realtime/chat model controls below are available only before cutover.</p>
                 </div>
                 <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
               </div>
@@ -887,8 +897,8 @@
 
           <!-- OpenAI (shown when provider=openai) -->
           <div class="content-block" id="int-section-openai" data-integration-section="assistant" style="display:none;">
-            <h3>🟢 OpenAI</h3>
-            <p class="block-desc">Use OpenAI's API for chat, speech-to-text, and text-to-speech.</p>
+            <h3>🟢 OpenAI speech credentials</h3>
+            <p class="block-desc">Used by OpenAI TTS or Whisper when selected above. Native Frost reasoning uses OpenClaw's provider account, not this API key. The legacy chat model is available only before cutover.</p>
             <div class="form-group">
               <label for="int-openai-key">API Key</label>
               <div class="input-secret-wrap">
@@ -946,8 +956,8 @@
 
           <!-- Agent runtimes + Hermes -->
           <div class="content-block" data-integration-section="assistant">
-            <h3>🧊 Agent runtimes and Hermes</h3>
-            <p class="block-desc">OpenClaw is the home/private agent runtime. Copilot is the work-agent identity replacing the Scout display name while retaining existing Scout URLs, tokens, keys, and board records as compatibility aliases. Hermes remains an optional direct model endpoint. Secrets are never returned after saving.</p>
+            <h3>🧊 Native OpenClaw Gateway and provider account</h3>
+            <p class="block-desc">OpenClaw is the home/private Gateway runtime. Its enable checkbox permits the integration; it does not select native admission or prove reachability. Legacy work-agent and Hermes controls appear only before cutover. Leave secret fields blank to keep their saved values.</p>
             <div class="form-group">
               <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw runtime</label>
             </div>
@@ -1079,8 +1089,8 @@
 
           <!-- SearXNG -->
           <div class="content-block" data-integration-section="tools">
-            <h3>🔎 Web Search (SearXNG)</h3>
-            <p class="block-desc">Provides web search capabilities for the AI assistant.</p>
+            <h3>🔎 SearXNG service endpoint</h3>
+            <p class="block-desc">Retained for Grid service probes and pre-cutover Direct search. Configure native agent search tools in OpenClaw; this URL is not a native tool grant.</p>
             <div class="integration-status" id="int-searxng-status"></div>
             <div class="form-group">
               <label for="int-searxng-url">Base URL</label>
@@ -1095,9 +1105,9 @@
 
           <!-- MCP Servers -->
           <div class="content-block" data-integration-section="tools">
-            <h3>🔌 MCP Servers</h3>
-            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. With no enabled server, or with no provider ticked, the chat cannot call tools.</p>
-            <p class="block-desc block-warn">⚠️ A hub exposes whatever its servers expose. That can include tools that send messages as you, change your network, or act on your home and cameras. Only add hubs you control. Every tool call the chat makes is written to the server log with its name and arguments.</p>
+            <h3>🔌 Grid MCP endpoint inventory</h3>
+            <p class="block-desc">Grid still discovers enabled probe endpoints here. Native OpenClaw owns its own tools and policy; this inventory does not configure native tools. Provider grants and Direct tool defaults are available only before cutover.</p>
+            <p class="block-desc block-warn">⚠️ Only add hubs you control. Before cutover these endpoints can also serve Direct chat tools, including operational tools; native OpenClaw tool access is configured separately.</p>
             <div class="mcp-servers-list" id="int-mcp-servers"></div>
             <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
             <div class="form-group" style="margin-top:16px">
@@ -1786,7 +1796,7 @@
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
-  <script src="/js/admin.js?v=91"></script>
+  <script src="/js/admin.js?v=92"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

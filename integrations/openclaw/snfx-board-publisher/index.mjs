@@ -11,6 +11,7 @@ import { createActionConsumer } from "./action-consumer.mjs";
 import { createEnvoyDraftAdapter } from "./envoy-draft.mjs";
 import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-draft-rpc.mjs";
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
+import { registerPresentationTools } from "./presentation.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
@@ -61,6 +62,7 @@ export default definePluginEntry({
     const timeoutMs = Number.isInteger(config.timeoutMs)
       ? config.timeoutMs
       : DEFAULT_TIMEOUT_MS;
+    registerPresentationTools(api, { endpoint, token, timeoutMs });
     const actionEndpoint = String(
       config.actionEndpoint
       || process.env.SNFX_FROST_ACTION_URL

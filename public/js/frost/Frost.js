@@ -6,7 +6,7 @@ import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=15';
 import { createAgentTaskFlow } from './agentTaskFlow.js?v=1';
-import { VoiceController } from './VoiceController.js?v=90';
+import { VoiceController } from './VoiceController.js?v=91';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -2316,6 +2316,34 @@ async function setupVoice() {
       }, action.ttlMs);
       return { label, temporary: false };
     }
+    function presentNativeWidget(action) {
+      let result;
+      if (modes.mode !== 'command-center' || !widgetPreferencesReady || !catalogLoaded || catalogError) {
+        result = { ok: false, error: { message: 'Open the command centre with loaded widget settings to display this request.' } };
+      } else if (action?.source !== 'openclaw' || !action.taskId || !action.runId) {
+        result = { ok: false, error: { message: 'Native widget presentation is missing its runtime binding.' } };
+      } else {
+        const coordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator({
+          activeWidgetIds: enabledWidgetIds,
+          presenter: presentWidgetAction,
+          policy: {
+            knownWidgetIds: new Set(catalog.map(item => item.id)),
+            enabledWidgetIds,
+            authorizedWidgetIds: enabledWidgetIds,
+          },
+        });
+        result = coordinator.present(action);
+      }
+      if (!result.ok) {
+        const message = 'Widget was not displayed: ' + result.error.message;
+        contextNotice.textContent = message;
+        setStatus(message, 5000);
+      }
+      return result;
+    }
+    window.addEventListener('frost:native-presentation', event => {
+      presentNativeWidget(event.detail);
+    });
     function presentClock(reason) {
       return presentationCoordinator.present({
         type: 'widget.present',
@@ -4882,7 +4910,10 @@ async function setupVoice() {
         ? window._frostHistoryClearGeneration() : 0;
       // Display user transcript in chat (for both realtime and HTTP fallback)
       appendMessageToChat(panel, 'user', text);
-      if (!parseWidgetCommand(text)) {
+      const nativeTurn = window.SNFXNativeAgentModeEnabled === true
+        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
+      if (!nativeTurn && !parseWidgetCommand(text)) {
         window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
       }
       if (window._frostPersistChatMessage) {
@@ -5009,6 +5040,15 @@ async function setupVoice() {
   // the controller's own callbacks invoke -- so the reference has to be a
   // mutable binding filled in here rather than the `const` read directly.
   voiceControllerRef = voiceController;
+
+  function stopLegacyTalkForNativeRoute(event) {
+    if (window.SNFXNativeAgentModeEnabled === true
+        && event.detail?.mode === 'agent' && event.detail?.provider === 'openclaw'
+        && voiceController.realtimeWs) {
+      voiceController.endRealtimeSession();
+    }
+  }
+  window.addEventListener('snfx-frost-route', stopLegacyTalkForNativeRoute);
 
   // When panel mic is clicked, start continuous conversation mode
   if (micBtn) {

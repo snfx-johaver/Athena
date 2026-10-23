@@ -1,5 +1,69 @@
 # SNFX executive board contract
 
+## Native runtime presentation
+
+Frost is identity, guidance and skills on native OpenClaw main, not a second
+agent layer. The existing `snfx-board-publisher` plugin registers three tools:
+
+- `presentation_catalog` reads the server's canonical widget catalog, effective
+  enabled IDs and Council persona keys. It does not read private widget data.
+- `presentation_present_widget` requests `open`, `expand`, `focus` and/or
+  `highlight` for an existing enabled widget. It returns
+  `details.presentation`, a validated `widget.present` v1 event with
+  `ttlMs: 10000`. A request is not a rendering receipt. SNFX binds the active
+  native task/run/request IDs before projecting it to the current conversation.
+  The browser uses the existing coordinator and presenter, preserving IDs and
+  positions. Existing open/expand preferences persist; no layout reset or
+  arbitrary DOM/HTML is supported. Unavailable or disabled widgets are errors.
+- `presentation_publish_board` upserts a private board using a stable
+  `persona` and `boardId`, Markdown, and optional existing
+  `metadata.executive` v1 fields. Slugs are
+  `openclaw-<persona>-presentation-<boardId>`. This does not overwrite ordinary
+  publisher boards, publish work/Scout content or create external action
+  buttons. Executive action bindings are rejected; approved operational
+  actions continue through the existing action contract.
+  `persona` / `agent_key` is a topical board group, not an executor identity.
+  The SDK v2 factory records `metadata.agentId` and `acting_agent_id` from the
+  trusted invocation context (`main` for native Frost), independently of the
+  Council group, with the actual session/run provenance. Missing or retired
+  invocation context is an explicit publication failure. Existing Council UI
+  tabs, including Hub and Atlas, must remain registered even when there are no
+  corresponding native workers.
+
+Both catalog and board requests use `SNFX_FROST_INGEST_TOKEN` and the configured
+canonical `/api/frost/boards` endpoint. The catalog URL is derived on the same
+origin as `/api/frost/presentation/catalog`; HTTP redirects are rejected.
+`lib/frostPresentation.js` exports
+`createFrostPresentationRouter({ requireToken, readEnabledWidgets, writeLimiter })`.
+Mount it at `/api/frost/presentation` **before** the interactive `/api/frost`
+session guard, supplying the existing `requireFrostToken` and
+`frostIngestLimiter`. `readEnabledWidgets` must return effective IDs, including
+the same weather-availability exclusion as `/api/frost/widgets`. Missing
+authentication or settings callbacks are configuration errors, not empty
+catalogs. No new bearer grant engine or account-layout API is introduced.
+
+Keep this disabled/uninstalled in production until the owner approves cutover.
+An enabled Gateway, native admission flag or signed-in model-provider account
+does not by itself prove runtime/model/tool readiness.
+
+### Admin controls at cutover
+
+The actual `/api/ai/config` boolean selects the Admin view, not a local toggle.
+With native mode enabled, interaction-default/direct-chat provider selection,
+the separate spoken-answer backend, local realtime/chat models, OpenAI chat
+model, Anthropic, Hermes, Copilot work-agent, Direct web-search default and
+per-provider MCP grants/default/timeout are absent from the editable view and
+omitted from integration saves. Their stored settings and secrets are not
+cleared. Before cutover (`false`) the legacy controls remain usable; absent or
+failed flag evidence hides them and blocks saving instead of guessing.
+
+Gateway endpoint/password/timeout and the native Copilot subscription account
+remain. So do STT/TTS providers (including optional OpenAI speech credentials),
+speech endpoints/models/voice/speed, VAD, streaming transcription and trigger/
+turn timing. Local LLM endpoint/key remain for the unrelated content writing
+assistant. Grid's SearXNG and MCP endpoint inventory remain for existing
+service probes, but do not configure or grant tools to native OpenClaw.
+
 OpenClaw and Scout boards may keep their complete sanitized report in
 `body_md`, but the default board surface reads only bounded metadata. Producers
 must not copy operational narration into executive fields.
