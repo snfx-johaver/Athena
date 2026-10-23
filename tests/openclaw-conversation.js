@@ -1,9 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const vm = require('node:vm');
 const { createOpenClawRuntimeAdapter, createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
-const { METHODS, conversationAdmission } = require('../lib/openclawConversation');
+const { METHODS, conversationAdmission, runConversation } = require('../lib/openclawConversation');
 const { readConversationOutcome } = require('../lib/nativeAgentProjection');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 
@@ -55,7 +56,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
   clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 }, deviceStore: { loadOrCreateDeviceIdentity: () => ({}) } };
   options.nativeAgentAdmission = createNativeAgentAdmission(options);
   const adapter = createOpenClawRuntimeAdapter(options);
-  return { calls, task, adapter, run: () => adapter.startNativeTurn(task, { signal: signal?.signal }) };
+  return { calls, task, options, adapter, run: () => adapter.startNativeTurn(task, { signal: signal?.signal }) };
 }
 
 const approval = { id: 'approval-owned', status: 'pending', expiresAtMs: Date.now() + 60000,
@@ -65,6 +66,35 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('conversation device storage defaults match the existing adapter without creating identities', async () => {
+    const f = fixture();
+    const dependencies = { readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20 }),
+      sessionKeyFor, createDeviceStore: (dataDir, settings) => {
+        assert.equal(dataDir, path.join(__dirname, '..', 'data'));
+        assert.deepEqual(settings, { allowCreate: false });
+        return f.options.deviceStore;
+      } };
+    const options = { ...f.options, deviceStore: undefined, sessionId: 'official-fixture',
+      reservedRunId: 'reserved-run', messages: [{ role: 'user', content: 'Original user intent' }] };
+    assert.equal((await runConversation(options, dependencies)).ok, true);
+    const explicitDir = path.join(__dirname, 'fixture-data');
+    assert.equal((await runConversation({ ...options, dataDir: explicitDir }, { ...dependencies,
+      createDeviceStore: (dataDir, settings) => {
+        assert.equal(dataDir, explicitDir);
+        assert.deepEqual(settings, { allowCreate: false });
+        return f.options.deviceStore;
+      } })).ok, true);
+    assert.equal((await runConversation({ ...options, deviceStore: f.options.deviceStore }, {
+      ...dependencies, createDeviceStore: () => { throw new Error('Injected device store must win'); },
+    })).ok, true);
+    const before = f.calls.filter(call => call.method === 'chat.send').length;
+    assert.equal((await runConversation(options, { ...dependencies,
+      createDeviceStore: () => { throw new Error('Device storage unavailable'); },
+    })).ok, false);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, before,
+      'Storage failure must not dispatch inference or return success');
+    assert.equal((await runConversation(undefined, dependencies)).reason, 'native_binding_missing');
+  });
   await check('official APIs and granted scopes qualify without custom semantic capabilities', async () => {
     assert.equal(conversationAdmission(hello()).ok, true);
     for (const mutate of [value => ({ ...value, auth: { role: 'operator', scopes: [] } }),
