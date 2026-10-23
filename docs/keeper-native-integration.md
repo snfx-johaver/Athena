@@ -154,22 +154,42 @@ executed real native turns. Measured:
   session key and run id. Replaying the key returned `in_flight` with the same
   `runId`. Keeper request counts were not measured, so this does not establish
   that there was no second dispatch.
-- Interactive approval: not qualified. In the token-auth, no-device fixture the
-  embedded agent's `exec.approval.request` fails with
-  `missing scope: operator.approvals` (two runs, plus one with a shared
-  exec-approvals socket token), so nothing reaches `exec.approval.list` to
-  allow or deny. Qualifying it needs a paired operator device with
-  `operator.approvals`, as in the production password+device setup.
+- Interactive exec approval (disposable Gateway, `ask=always`, inert
+  `touch` command). Two requirements were measured, each failing without
+  the other: (1) the agent run's caller must hold `operator.approvals`
+  (otherwise `Exec approval registration failed ... missing scope:
+  operator.approvals`); (2) an approval client must be connected (a
+  `gateway-client` backend client with the `approvals` cap and
+  `operator.approvals`+`operator.admin` scopes, as the production paired
+  device has; with `operator.approvals` alone the request was not routed to
+  it and the run failed with `Headless runs cannot wait for interactive exec
+  approval`). The fixture also shared an exec-approvals socket token via
+  `HOME`; whether it is required was not isolated. With both: `deny` left no marker file (`Exec denied ...
+  user-denied`); `allow-once` created it; replaying a resolve of an already
+  resolved id with a different decision returned `approval already resolved`,
+  while the identical `allow-once` replay returned `ok:true` (idempotent; the
+  inert `touch` cannot prove single execution). Fixtures: `approver.mjs`,
+  `gw-call.mjs`, `scenario-approve-native.sh`.
+- Restart recovery: `kill -9` of the Gateway during a delayed Keeper call, then
+  restart on the same state directory. Native `main-session-restart-recovery`
+  marked the orphaned SNFX session and ran a new restart-safe recovery run
+  (`11/43` concrete tools retained) with a different runId; Keeper saw no
+  second request (count stayed 1), so the ambiguous effect was not replayed.
+  Replaying the original `idempotencyKey` after restart returned `accepted`
+  (not `in_flight`; the dedupe is not durable across restart), and
+  `agent.wait` for that runId ended `error: Session transcript keyed user is
+  outside the current turn`. SNFX must therefore treat any run that spanned a
+  Gateway restart as ambiguous and not replay it blindly.
 - Full private target (a39d170a) validated with network none: config valid,
   invalid-key control rejected, three plugins enabled, no `default` markers,
   `nativePrimary=true`, old guidance loader and memory-core disabled, cron
   disabled. `channels.signal.enabled` is true in that target and would start
   on a real boot. It was not booted.
 
-Not qualified: interactive approval grant/deny/changed/replay, MCP/plugin
-effect approval, Gateway restart recovery of an interrupted run, persisted
-SNFX task/run to native `runId` binding through the server, and composed
-AGE/vector reads. SNFX's `runId` must equal the Gateway run ID it receives;
+Not qualified: changed-parameter approval and plugin (`plugin.approval.*`) approval, MCP
+effect approval and persisted
+SNFX task/run to native `runId` binding through the server. Composed AGE/vector
+reads are qualified separately above. SNFX's `runId` must equal the Gateway run ID it receives;
 this was measured through Gateway clients, not through the SNFX server.
 
 Before enabling any real tool, validate the composed candidate against the
