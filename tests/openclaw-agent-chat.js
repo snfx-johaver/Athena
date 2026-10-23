@@ -2137,8 +2137,8 @@ async function httpTurnFixture(options = {}) {
           assert.equal(result.ok, !mutate);
           assert.equal(scenario.clients.length, 2, 'dispatch qualifies its own connection without another probe client');
           assert.equal(scenario.agentCalls?.length || 0, mutate ? 0 : 1);
-          assert.deepEqual(scenario.clients[1].options.caps, ['tool-events'],
-            'native execution requester does not pretend to be its own reviewer');
+          assert.deepEqual(scenario.clients[1].options.caps, ['tool-events', 'plugin-approvals'],
+            'a native run must be a connected approval route or the Gateway fails plugin approvals as no approval route');
           const key = sessionKeyFor(task.repository_context.nativeAgent.sessionSeed, 'main');
           scenario.nativeRequest = async (method, _params, reviewer) => {
             assert.ok(reviewer.caps.includes('plugin-approvals'), 'separate pending/resolve delivery requires reviewer capability');

@@ -202,10 +202,31 @@ executed real native turns. Measured:
   disabled. `channels.signal.enabled` is true in that target and would start
   on a real boot. It was not booted.
 
-Not qualified: changed-parameter approval and plugin (`plugin.approval.*`) approval, MCP
-effect approval and persisted
-SNFX task/run to native `runId` binding through the server. Composed AGE/vector
-reads are qualified separately above. SNFX's `runId` must equal the Gateway run ID it receives;
+- SNFX adapter approval route (real `createOpenClawRuntimeAdapter`/`startNativeTurn`/
+  `reconcileNativeTurn` against the isolated Gateway, inert plugin tool, no
+  independent approver). Measured blocker: the run client declared only the
+  `tool-events` cap, so the Gateway failed the plugin approval at once with
+  `Plugin approval unavailable (no approval route)` (nothing executed; the
+  snapshot/resolve client connects only later and is never queued for). Fix:
+  native-admission run clients also declare `plugin-approvals`
+  (`lib/openclawAgent.js`; scopes already include `operator.approvals`).
+  After the fix: allow-once surfaced a pending `plugin:<uuid>` item through
+  the snapshot, resolve was accepted, the effect ran once, and a replay was
+  `native_approval_unavailable`. deny: no effect, run `approval_denied`, but
+  the resolve call itself returned `gateway_error` (`unknown or expired approval
+  id`, racing the adapter's own stop on denial), so SNFX must reconcile from
+  turn state, not the resolve receipt. Changed parameters: a hook-rewritten
+  value was shown in the approval (`Record value rewritten-by-hook`) and that
+  exact value executed. Expiry: after the approval timeout the late resolve was
+  `native_approval_unavailable`, the run ended `approval_expired`, and no
+  effect ran. A model `exec` through the adapter is blocked fail-closed
+  (`tool_policy_violation`, no effect); SNFX has no exec resolve path.
+  Gateway client package 2026.8.1 against the 2026.9.8 image worked.
+
+Not qualified: MCP-server effect approval (only a plugin tool was exercised), persisted
+SNFX task/run to native `runId` binding through the real Gateway. Composed
+AGE/vector reads and injected-transport admission/persistence are qualified
+separately above. SNFX's `runId` must equal the Gateway run ID it receives;
 this was measured through Gateway clients, not through the SNFX server.
 
 Before enabling any real tool, validate the composed candidate against the

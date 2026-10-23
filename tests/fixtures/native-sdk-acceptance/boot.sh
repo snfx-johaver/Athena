@@ -5,13 +5,14 @@ export NODE_EXTRA_CA_CERTS=/tmp/tls/c.pem
 export SNFX_KNOWLEDGE_READ_TOKEN=fixture-read-token-0123456789abcdef0123456789
 export OPENCLAW_STATE_DIR=/tmp/oc OPENCLAW_CONFIG_PATH=/tmp/oc/openclaw.json
 export ACCEPT_LOG=/tmp/accept.jsonl
+LP=; AL=; if [ -n "$INERT" ]; then LP=',"/fx/inert-effect"'; AL=',"snfx-inert-effect"'; fi
 cat > /tmp/oc/openclaw.json <<EOF
-{"gateway":{"mode":"local","bind":"loopback","port":18789,"auth":{"mode":"token","token":"acceptance-token-0123456789abcdef0123456789"}},
+{"gateway":{"mode":"local","bind":"loopback","port":18789,"auth":{"mode":"${AUTH_MODE:-token}","${AUTH_MODE:-token}":"acceptance-token-0123456789abcdef0123456789"}},
  "models":{"providers":{"mock":{"baseUrl":"http://127.0.0.1:9101/v1","apiKey":"fixture-not-a-secret","api":"openai-completions",
    "models":[{"id":"mock","name":"mock","reasoning":false,"input":["text"],"contextWindow":32000,"maxTokens":2000,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}]}}},
  "agents":{"defaults":{"model":{"primary":"mock/mock"}}},
- "plugins":{"load":{"paths":["/plugin"]},"allow":["snfx-keeper-native"],"entries":{"snfx-keeper-native":{"enabled":true,"config":{"endpoint":"https://localhost:8443/api/frost/keeper-native"}},"memory-core":{"enabled":false}}},
- "tools":{"profile":"full","alsoAllow":["snfx-keeper-native"],"exec":{"security":"allowlist","ask":"always"},"elevated":{"enabled":false}}}
+ "plugins":{"load":{"paths":["/plugin"$LP]},"allow":["snfx-keeper-native"$AL],"entries":{"snfx-keeper-native":{"enabled":true,"config":{"endpoint":"https://localhost:8443/api/frost/keeper-native"}},"memory-core":{"enabled":false}}},
+ "tools":{"profile":"full","alsoAllow":["snfx-keeper-native"$AL],"exec":{"security":"allowlist","ask":"always"},"elevated":{"enabled":false}}}
 EOF
 node /fx/mock-services.mjs > /tmp/mock.log 2>&1 &
 (node openclaw.mjs gateway --port 18789 > /tmp/gw.log 2>&1 &)
