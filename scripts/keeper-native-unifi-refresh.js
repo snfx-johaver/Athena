@@ -21,6 +21,58 @@ const NATIVE_TOOLS = new Set([
   'keeper_graph_traverse',
   'keeper_semantic_index',
 ]);
+const FAILURE_CODES = Object.freeze({
+  gateway_auth: 'GATEWAY_AUTH_SETUP_FAILED',
+  state_directory: 'PRIVATE_STATE_DIRECTORY_INVALID',
+  run_lock: 'REFRESH_LOCK_UNAVAILABLE',
+  source_read: 'NATIVE_SOURCE_READ_FAILED',
+  source_validation: 'SOURCE_RECEIPT_INVALID',
+  keeper_write: 'KEEPER_WRITE_UNCONFIRMED',
+  keeper_readback: 'KEEPER_READBACK_UNCONFIRMED',
+  semantic_index: 'KEEPER_INDEX_UNCONFIRMED',
+  audit_write: 'PRIVATE_AUDIT_WRITE_FAILED',
+});
+
+class KeeperRefreshFailure extends Error {
+  constructor(stage, code, cause) {
+    super('Keeper refresh failed', { cause });
+    this.name = 'KeeperRefreshFailure';
+    this.stage = stage;
+    this.code = code;
+  }
+}
+
+function failureCode(error, fallback) {
+  return typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
+    ? error.code
+    : fallback;
+}
+
+function atFailureStage(stage, error, fallback = FAILURE_CODES[stage] || 'KEEPER_REFRESH_FAILED') {
+  if (error instanceof KeeperRefreshFailure) return error;
+  return new KeeperRefreshFailure(stage, failureCode(error, fallback), error);
+}
+
+function failureSummary(error) {
+  const failure = error instanceof KeeperRefreshFailure
+    ? error
+    : atFailureStage('startup', error, 'KEEPER_REFRESH_FAILED');
+  return { stage: failure.stage, code: failure.code };
+}
+
+async function atFailureStageAsync(stage, fallback, action) {
+  try {
+    return await action();
+  } catch (error) {
+    throw atFailureStage(stage, error, fallback);
+  }
+}
+
+function codedError(code, message, cause) {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.code = code;
+  return error;
+}
 
 function gatewayPasswordFile(argv) {
   const indexes = [];
@@ -28,11 +80,16 @@ function gatewayPasswordFile(argv) {
     if (argv[i] === '--password-file') indexes.push(i);
     else if (argv[i].startsWith('--password-file=')) indexes.push(i);
   }
-  if (indexes.length !== 1) throw new Error('Gateway password-file source is missing or ambiguous');
+  if (indexes.length === 0) {
+    throw codedError('GATEWAY_PASSWORD_FILE_MISSING', 'Gateway password-file source is missing');
+  }
+  if (indexes.length > 1) {
+    throw codedError('GATEWAY_PASSWORD_FILE_AMBIGUOUS', 'Gateway password-file source is ambiguous');
+  }
   const index = indexes[0];
   const value = argv[index] === '--password-file' ? argv[index + 1] : argv[index].slice('--password-file='.length);
   if (typeof value !== 'string' || !path.isAbsolute(value)) {
-    throw new Error('Gateway password-file path must be absolute');
+    throw codedError('GATEWAY_PASSWORD_FILE_INVALID', 'Gateway password-file path must be absolute');
   }
   return value;
 }
@@ -54,12 +111,12 @@ function findGatewayPasswordFile({ procRoot = '/proc', startPid = process.ppid }
     try {
       return gatewayPasswordFile(argv);
     } catch (error) {
-      if (!/missing or ambiguous/.test(error.message)) throw error;
+      if (error.code !== 'GATEWAY_PASSWORD_FILE_MISSING') throw error;
     }
     if (pid === 1) break;
     pid = parentPid(procRoot, pid);
   }
-  throw new Error('No Gateway password-file was found in the command process ancestry');
+  throw codedError('GATEWAY_PASSWORD_FILE_NOT_FOUND', 'No Gateway password-file was found in the command process ancestry');
 }
 
 async function loadNativeGatewayApi({ distDirectory = '/app/dist' } = {}) {
@@ -89,40 +146,59 @@ async function createNativeInvoker({
   const { readPasswordFile, callGateway } = await loadNativeGatewayApi({ distDirectory });
   const { gatewayPassword } = readPasswordFile({ passwordFile });
   if (typeof gatewayPassword !== 'string' || !gatewayPassword) {
-    throw new Error('Gateway password-file did not produce a password');
+    throw codedError('GATEWAY_PASSWORD_FILE_EMPTY', 'Gateway password-file did not produce a password');
   }
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   if (config.gateway?.mode === 'remote' || config.gateway?.auth?.mode !== 'password') {
-    throw new Error('Keeper refresh requires the current local password-authenticated Gateway');
+    throw codedError('GATEWAY_AUTH_MODE_UNSUPPORTED', 'Keeper refresh requires the current local password-authenticated Gateway');
   }
   return async (name, args) => {
-    if (!NATIVE_TOOLS.has(name)) throw new Error('Keeper refresh attempted an unapproved native tool');
-    const response = await callGateway('tools.invoke', {
-      config,
-      password: gatewayPassword,
-      json: true,
-      timeout: '25000',
-    }, {
-      name,
-      args,
-      agentId: 'main',
-      conversationReadOrigin: 'direct-operator',
+    if (!NATIVE_TOOLS.has(name)) {
+      throw codedError('NATIVE_TOOL_NOT_ALLOWLISTED', 'Keeper refresh attempted an unapproved native tool');
+    }
+    return atFailureStageAsync('native_tool', 'NATIVE_TOOL_CALL_FAILED', async () => {
+      const response = await callGateway('tools.invoke', {
+        config,
+        password: gatewayPassword,
+        json: true,
+        timeout: '25000',
+      }, {
+        name,
+        args,
+        agentId: 'main',
+        conversationReadOrigin: 'direct-operator',
+      });
+      return unwrapNativeInvokeResponse(name, response);
     });
-    if (!response || response.ok !== true || response.output?.isError) {
-      throw new Error(`Native tool ${name} failed; no result confirmed`);
-    }
-    if (name === 'unifi_network__read') return response;
-    if (response.output?.structuredContent) return response.output.structuredContent;
-    const content = response.output?.content;
-    if (!Array.isArray(content) || content.length !== 1 || typeof content[0].text !== 'string') {
-      throw new Error(`Native tool ${name} returned no structured result`);
-    }
-    try {
-      return JSON.parse(content[0].text);
-    } catch {
-      throw new Error(`Native tool ${name} returned invalid structured JSON`);
-    }
   };
+}
+
+function unwrapNativeInvokeResponse(name, response) {
+  if (!response || typeof response !== 'object' || Array.isArray(response)
+      || typeof response.ok !== 'boolean' || response.toolName !== name) {
+    throw codedError('TOOLS_INVOKE_ENVELOPE_INVALID', 'Native tools.invoke returned an unexpected result envelope');
+  }
+  if (response.ok !== true) {
+    throw codedError('NATIVE_TOOL_REJECTED', 'Native tools.invoke did not confirm tool success');
+  }
+  const output = response.output;
+  if (!output || typeof output !== 'object' || Array.isArray(output) || output.isError === true) {
+    throw codedError('NATIVE_TOOL_OUTPUT_INVALID', 'Native tools.invoke returned no successful tool output');
+  }
+  if (name === 'unifi_network__read') return response;
+  if (output.structuredContent && typeof output.structuredContent === 'object'
+      && !Array.isArray(output.structuredContent)) return output.structuredContent;
+  const content = output.content;
+  if (!Array.isArray(content) || content.length !== 1 || typeof content[0]?.text !== 'string') {
+    throw codedError('NATIVE_TOOL_RESULT_UNSTRUCTURED', 'Native tool returned no structured result');
+  }
+  try {
+    const parsed = JSON.parse(content[0].text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError();
+    return parsed;
+  } catch {
+    throw codedError('NATIVE_TOOL_RESULT_INVALID', 'Native tool returned invalid structured JSON');
+  }
 }
 
 function ensurePrivateDirectory(directory) {
@@ -194,7 +270,9 @@ function acquireLock(directory, now) {
   try {
     fd = fs.openSync(lock, 'wx', 0o600);
   } catch (error) {
-    if (error.code === 'EEXIST') throw new Error('Keeper UniFi refresh is already running or has a stale lock');
+    if (error.code === 'EEXIST') {
+      throw codedError('REFRESH_LOCK_HELD', 'Keeper UniFi refresh is already running or has a stale lock', error);
+    }
     throw error;
   }
   try {
@@ -248,17 +326,22 @@ async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now } = {}) 
   if (typeof invoke !== 'function' || typeof stateDirectory !== 'string') {
     throw new TypeError('Keeper refresh requires a native invoker and private state directory');
   }
-  ensurePrivateDirectory(stateDirectory);
+  await atFailureStageAsync('state_directory', FAILURE_CODES.state_directory,
+    () => ensurePrivateDirectory(stateDirectory));
   const startedAt = now();
-  const releaseLock = acquireLock(stateDirectory, startedAt);
+  const releaseLock = await atFailureStageAsync('run_lock', FAILURE_CODES.run_lock,
+    () => acquireLock(stateDirectory, startedAt));
   const pendingFile = path.join(stateDirectory, 'unifi-refresh.pending.json');
+  let stage = 'source_read';
   try {
     let pending;
     if (fs.existsSync(pendingFile)) {
+      stage = 'source_validation';
       pending = readPrivateJson(pendingFile);
       validatePending(pending, now());
     } else {
       const source = await invoke('unifi_network__read', { operation: 'devices' });
+      stage = 'source_validation';
       pending = createPending(source, now());
       if (pending.batches.length) writeJsonAtomic(pendingFile, pending, { exclusive: true });
     }
@@ -275,14 +358,17 @@ async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now } = {}) 
       batches: pending.batches,
     };
     if (payload.batches.length) {
+      stage = 'keeper_write';
       await write(invoke, payload, receipt => {
         pending.receipts.push(receipt);
         writeJsonAtomic(pendingFile, pending);
       });
     }
+    stage = 'keeper_readback';
     const readback = payload.batches.length
       ? await verify(invoke, payload)
       : { verified_entities: 0, observation_ids: [], graph_engine: null, graph_paths: 0 };
+    stage = 'semantic_index';
     const semantic = await indexObservations(invoke, readback.observation_ids);
     const completedAt = new Date(now()).toISOString();
     const summary = {
@@ -299,9 +385,12 @@ async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now } = {}) 
       semantic_engine: semantic.engine,
       writes_performed: payload.batches.length > 0,
     };
+    stage = 'audit_write';
     saveAudit(stateDirectory, summary);
     if (payload.batches.length) fs.unlinkSync(pendingFile);
     return summary;
+  } catch (error) {
+    throw atFailureStage(stage, error);
   } finally {
     releaseLock();
   }
@@ -310,24 +399,27 @@ async function runUnifiRefresh({ invoke, stateDirectory, now = Date.now } = {}) 
 async function main() {
   const stateDirectory = process.env.KEEPER_INVENTORY_STATE_DIRECTORY
     || '/home/node/.openclaw/keeper-inventory/state';
-  const invoke = await createNativeInvoker();
+  const invoke = await atFailureStageAsync('gateway_auth', FAILURE_CODES.gateway_auth,
+    () => createNativeInvoker());
   const result = await runUnifiRefresh({ invoke, stateDirectory });
   console.log(JSON.stringify(result));
 }
 
 if (require.main === module) {
-  main().catch(() => {
-    console.error('Keeper UniFi refresh failed; no success is confirmed. Inspect the private pending receipt before retrying.');
+  main().catch(error => {
+    console.error(JSON.stringify({ event: 'keeper_refresh_failed', ...failureSummary(error) }));
     process.exitCode = 1;
   });
 }
 
 module.exports = {
   acquireLock,
+  failureSummary,
   createNativeInvoker,
   findGatewayPasswordFile,
   gatewayPasswordFile,
   indexObservations,
   runUnifiRefresh,
+  unwrapNativeInvokeResponse,
   validatePending,
 };

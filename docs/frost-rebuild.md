@@ -530,14 +530,27 @@ pgvector index before recording a bounded private audit history. Stale pending
 receipts and locks fail closed for operator review; the receipt store is not a
 database backup.
 
-The candidate has only passed isolated PGlite repository/runner tests. The
-earlier native UniFi source-call response was not retained, so its exact
-envelope and the installed RPC adapter are not yet qualified end to end.
-There has been no production source write, job registration or activation.
-Before any activation, qualify against a disposable PostgreSQL database and
-capture the actual native source receipt, then arrange normal PostgreSQL
-backup/restore and private-state retention. Home Assistant remains separate
-and uncovered; no HA coverage is implied by the UniFi candidate.
+OpenClaw v2026.10.6 source at
+[fe06181](https://github.com/openclaw/openclaw/commit/fe06181dc5ecc01cf8904abbfc26925925efefbc)
+defines the RPC contract: `callGatewayFromCliRuntime` returns the Gateway
+request payload; the `tools.invoke` handler puts `{ok, toolName, output,
+source}` in that payload; the Gateway client resolves `frame.payload`. The
+UniFi plugin returns its source result as `output.structuredContent`. The runner
+now validates that exact envelope/tool identity and fails closed on transport,
+tool, or malformed-output results. Positive and negative envelope controls,
+credential-ancestry ambiguity controls, bounded PGlite recovery tests, and
+stage/code-only error reporting pass.
+
+That is a source-contract qualification, not an observed call against the
+installed Gateway. The earlier raw UniFi receipt is not retained in this
+workspace, and no local Docker/PostgreSQL runtime is available here to inspect
+the deployed module exports or perform a disposable real-PostgreSQL
+source-to-write run. No replacement source call was made. Consequently the
+installed RPC adapter, real PostgreSQL/AGE/pgvector path, and native source
+receipt still require isolated qualification before activation. There has been
+no production source write, job registration or activation; normal PostgreSQL
+backup/restore and private-state retention remain prerequisites. Home
+Assistant remains separate and uncovered.
 
 `tests/keeper-inventory.js` exercises real disposable PostgreSQL transactions:
 atomic failure, exact replay, unchanged reruns, metadata revisions, owner/source

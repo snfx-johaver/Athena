@@ -16,8 +16,11 @@ const {
 const { packageKeeperNativeRefresh, FILES: refreshPackageFiles } = require('../scripts/package-keeper-native-refresh');
 const {
   acquireLock,
+  failureSummary,
+  findGatewayPasswordFile,
   gatewayPasswordFile,
   runUnifiRefresh,
+  unwrapNativeInvokeResponse,
 } = require('../scripts/keeper-native-unifi-refresh');
 const { snapshot, write, verify } = require('../scripts/keeper-native-import');
 
@@ -49,8 +52,25 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     assert.deepEqual(gatewayPasswordFile(['node', 'openclaw.mjs', 'gateway', '--password-file', '/run/secrets/gateway']),
       '/run/secrets/gateway');
     assert.throws(() => gatewayPasswordFile(['node', '--password-file', 'relative']), /absolute/);
-    assert.throws(() => gatewayPasswordFile(['node']), /missing or ambiguous/);
-    assert.throws(() => gatewayPasswordFile(['node', '--password-file', '/one', '--password-file', '/two']), /missing or ambiguous/);
+    assert.throws(() => gatewayPasswordFile(['node']), { code: 'GATEWAY_PASSWORD_FILE_MISSING' });
+    assert.throws(() => gatewayPasswordFile(['node', '--password-file', '/one', '--password-file', '/two']),
+      { code: 'GATEWAY_PASSWORD_FILE_AMBIGUOUS' });
+
+    const procRoot = path.join(refreshRoot, 'proc');
+    const writeProcEntry = (pid, parent, argv) => {
+      const directory = path.join(procRoot, String(pid));
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'status'), `Name:\ttest\nPPid:\t${parent}\n`);
+      fs.writeFileSync(path.join(directory, 'cmdline'), argv.join('\0') + '\0');
+    };
+    writeProcEntry(20, 10, ['node', 'refresh.js']);
+    writeProcEntry(10, 1, ['node', 'gateway', '--password-file', '/run/secrets/gateway']);
+    assert.equal(findGatewayPasswordFile({ procRoot, startPid: 20 }), '/run/secrets/gateway',
+      'A missing child flag may inherit the actual Gateway ancestor source');
+    writeProcEntry(21, 10, ['node', '--password-file', '/one', '--password-file', '/two']);
+    assert.throws(() => findGatewayPasswordFile({ procRoot, startPid: 21 }),
+      { code: 'GATEWAY_PASSWORD_FILE_AMBIGUOUS' },
+      'An ambiguous nearer Gateway source must not fall through to an ancestor credential');
 
     const packagePath = path.join(refreshRoot, 'package');
     const packageResult = packageKeeperNativeRefresh(packagePath);
@@ -152,6 +172,25 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
         { _id: 'native-source', name: 'Native fixture', model: 'Fixture', state: 1, uptime: 123 },
       ] },
     } } };
+    assert.deepEqual(unwrapNativeInvokeResponse('unifi_network__read', nativeReceipt), nativeReceipt,
+      'Source invocation preserves the exact direct tools.invoke receipt for provenance validation');
+    assert.deepEqual(unwrapNativeInvokeResponse('keeper_capabilities', {
+      ok: true, toolName: 'keeper_capabilities', source: 'plugin',
+      output: { structuredContent: { capabilities: { semantic: { available: true } } } },
+    }), { capabilities: { semantic: { available: true } } });
+    assert.deepEqual(unwrapNativeInvokeResponse('keeper_capabilities', {
+      ok: true, toolName: 'keeper_capabilities', source: 'plugin',
+      output: { content: [{ type: 'text', text: '{"capabilities":{"graph":{"available":true}}}' }] },
+    }), { capabilities: { graph: { available: true } } });
+    for (const invalidEnvelope of [
+      { toolName: 'keeper_capabilities', output: { structuredContent: {} } },
+      { ok: true, toolName: 'another_tool', output: { structuredContent: {} } },
+      { ok: false, toolName: 'keeper_capabilities', error: { code: 'forbidden' } },
+      { ok: true, toolName: 'keeper_capabilities', output: { isError: true } },
+      { ok: true, toolName: 'keeper_capabilities', output: { content: [{ text: 'not json' }] } },
+      { payload: { ok: true, toolName: 'keeper_capabilities', output: { structuredContent: {} } } },
+    ]) assert.throws(() => unwrapNativeInvokeResponse('keeper_capabilities', invalidEnvelope),
+      /Native|tools\.invoke/);
     const [nativeBatch] = unifiInventoryBatches(nativeReceipt).batches;
     const nativeStored = await repo.inventory('native-source-owner', nativeBatch);
     assert.equal(nativeStored.changed_observations, 1);
@@ -208,9 +247,14 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
       }
     };
     const pendingPath = path.join(refreshRoot, 'state', 'unifi-refresh.pending.json');
-    await assert.rejects(runUnifiRefresh({
+    const lostWrite = await runUnifiRefresh({
       invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
-    }), /lost response/);
+    }).then(() => assert.fail('Ambiguous committed write must stop for recovery'),
+      error => error);
+    assert.equal(lostWrite.stage, 'keeper_write');
+    assert.equal(lostWrite.code, 'KEEPER_WRITE_UNCONFIRMED');
+    assert.deepEqual(failureSummary(lostWrite), { stage: 'keeper_write', code: 'KEEPER_WRITE_UNCONFIRMED' });
+    assert.match(lostWrite.cause.message, /lost response/);
     assert.equal(sourceReads, 1);
     assert.equal(fs.existsSync(pendingPath), true, 'Ambiguous committed batch retains the exact source payload');
     if (process.platform !== 'win32') {
@@ -234,9 +278,13 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     assert.equal(Object.hasOwn(audit.rows[0], 'source_receipt'), false,
       'Retained audit contains only bounded summary, never raw inventory');
     const release = acquireLock(path.dirname(pendingPath), Date.now());
-    await assert.rejects(runUnifiRefresh({
+    const lockedRun = await runUnifiRefresh({
       invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
-    }), /already running/);
+    }).then(() => assert.fail('Concurrent refresh must fail closed'), error => error);
+    assert.equal(lockedRun.stage, 'run_lock');
+    assert.equal(lockedRun.code, 'REFRESH_LOCK_HELD');
+    assert.equal(lockedRun.cause.code, 'REFRESH_LOCK_HELD');
+    assert.equal(lockedRun.cause.cause.code, 'EEXIST');
     release();
     const refreshed = await runUnifiRefresh({
       invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
@@ -248,6 +296,15 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
       entity_id: (await repo.listEntities(refreshOwner, {}))[0].id,
     })).filter(row => row.predicate === 'inventory').length, 1,
     'Same-source scheduled refresh does not duplicate canonical facts');
+    const sourceReadFailure = new Error('private source payload must never be logged');
+    const failedRun = await runUnifiRefresh({
+      invoke: async () => { throw sourceReadFailure; },
+      stateDirectory: path.join(refreshRoot, 'failed-source-state'),
+    }).then(() => assert.fail('Source failure must not be reported as success'), error => error);
+    assert.equal(failedRun.stage, 'source_read');
+    assert.equal(failedRun.code, 'NATIVE_SOURCE_READ_FAILED');
+    assert.equal(failedRun.cause, sourceReadFailure);
+    assert.doesNotMatch(JSON.stringify(failureSummary(failedRun)), /private source payload/);
 
     const invoke = async (name, args) => {
       const owner = 'native-source-owner';
