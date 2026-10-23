@@ -124,11 +124,28 @@ executed real native turns. Measured:
   `exec` was denied (`Headless runs cannot wait for interactive exec approval`)
   and its side-effect marker file was not created.
 
-Not qualified: interactive approval grant/deny, MCP/plugin effect approval,
-Gateway restart recovery of an interrupted run, persisted SNFX task/run to
-native `runId` binding through the server, and composed AGE/vector reads.
-SNFX's own `runId` must equal the Gateway run ID it receives; this was
-measured only with the CLI Gateway client, not through the SNFX server.
+- Custom identity: Gateway RPC `agent` with
+  `sessionKey=agent:main:snfx-web-<hex>` and a caller-chosen UUID
+  `idempotencyKey` returned `runId == idempotencyKey`; Keeper saw the same
+  session key and run id. Replaying the key returned `in_flight` with the same
+  `runId` (no second dispatch).
+- Interactive approval: not qualified. In the token-auth, no-device fixture the
+  embedded agent's `exec.approval.request` fails with
+  `missing scope: operator.approvals` (two runs, plus one with a shared
+  exec-approvals socket token), so nothing reaches `exec.approval.list` to
+  allow or deny. Qualifying it needs a paired operator device with
+  `operator.approvals`, as in the production password+device setup.
+- Full private target (a39d170a) validated with network none: config valid,
+  invalid-key control rejected, three plugins enabled, no `default` markers,
+  `nativePrimary=true`, old guidance loader and memory-core disabled, cron
+  disabled. `channels.signal.enabled` is true in that target and would start
+  on a real boot. It was not booted.
+
+Not qualified: interactive approval grant/deny/changed/replay, MCP/plugin
+effect approval, Gateway restart recovery of an interrupted run, persisted
+SNFX task/run to native `runId` binding through the server, and composed
+AGE/vector reads. SNFX's `runId` must equal the Gateway run ID it receives;
+this was measured through Gateway clients, not through the SNFX server.
 
 Before enabling any real tool, validate the composed candidate against the
 exact installed OpenClaw SDK and Keeper schema, and exercise only isolated
