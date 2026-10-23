@@ -9,6 +9,20 @@ The private integration snapshot stays separate from active staging files.
 See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
+## Keeper native read bridge
+
+The optional `snfx-keeper-native/` plugin calls the separately mounted,
+read-token-protected `/api/frost/keeper-native` router using native
+`main`/session/run identity. The server derives the data owner only from one
+active persisted private SNFX native task/run; unbound sessions such as cron
+fail closed. This first slice exposes read-only ontology/entity/observation/
+state, AGE traversal and pgvector search. It does not expose Keeper entity
+resolution (which creates identity links), indexing, or data writes.
+
+Parent mount, service-auth middleware, extension dependencies, and isolated
+qualification requirements are documented in
+[`docs/keeper-native-integration.md`](../../docs/keeper-native-integration.md).
+
 ## Primary Frost native candidate (no live cutover)
 
 Frost is the identity/guidance of OpenClaw native `main`, not another agent

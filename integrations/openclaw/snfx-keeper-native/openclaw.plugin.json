@@ -1,0 +1,28 @@
+{
+  "id": "snfx-keeper-native",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "contracts": {
+    "tools": [
+      "keeper_capabilities",
+      "keeper_ontology",
+      "keeper_entities_search",
+      "keeper_observations_search",
+      "keeper_observation_history",
+      "keeper_state_list",
+      "keeper_graph_traverse",
+      "keeper_semantic_search"
+    ]
+  },
+  "name": "SNFX Keeper Native",
+  "description": "Read-only, owner-bound Keeper knowledge tools for active OpenClaw main runs.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "endpoint": { "type": "string", "format": "uri", "pattern": "^https://" }
+    }
+  }
+}

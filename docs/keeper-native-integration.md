@@ -1,0 +1,84 @@
+# Keeper tools for OpenClaw native main
+
+The optional `snfx-keeper-native` OpenClaw plugin exposes read-only native
+tools for Keeper's typed ontology, entities, observation history, operational
+state, bounded AGE graph traversal, and configured pgvector semantic search.
+It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
+surface, or write operation. `keeper_entity_resolve` is intentionally absent:
+Keeper's existing `resolveEntity` mutates entities and identity links. Any
+future write surface needs its own native effect approval and explicit current
+user-request semantics.
+
+## Owner identity
+
+The plugin takes `agentId`, `sessionKey`, `runId`, cancellation and current
+invocation authority only from OpenClaw SDK context version 2. They are never
+tool parameters. It checks `main` and calls `assertInvocationCurrent()` before
+and after the HTTP request. Requests use the existing OpenClaw Keeper read
+service bearer plus three internal identity headers. The caller cannot provide
+an owner.
+
+`createKeeperNativeRouter` requires the existing OpenClaw knowledge read-token
+middleware and verifies its runtime identity and `private` domain. For each
+request it resolves the owner by an exact database match against one active,
+root, private `openclaw-native-v1` `frost_agent_tasks` row with:
+
+- `agent_id = main`, `runtime_id = openclaw`, and `status = running`;
+- matching persisted native `sessionKey` and `runId`; and
+- exactly one associated, still-running `frost_agent_runs` row.
+
+Zero or ambiguous matches are denied. No owner fallback, first-user default,
+model-supplied owner, broad Keeper bearer bypass, or fabricated native identity
+is accepted. A native cron/background session without this persisted SNFX
+task/run binding cannot use these tools; it fails closed.
+
+## Parent mount contract
+
+This branch intentionally does not edit `server.js`; the parent mounts it
+after integrating the Keeper storage and optional extension modules:
+
+```js
+const keeperRepository = createKeeperRepository(pool);
+const keeperExtensions = createKeeperExtensions(pool, { embeddingConfig });
+const keeperNative = createKeeperNativeRouter({
+  pool,
+  repository: keeperRepository,
+  extensions: keeperExtensions,
+  requireReadAuth: requireFrostKnowledgeAccess('read'),
+});
+app.use(express.json({ limit: '16kb' }));
+app.use('/api/frost/keeper-native', keeperNative);
+```
+
+The middleware must be the existing read-token middleware that sets
+`req.frostKnowledgeRuntime` and `req.frostKnowledgeDomains`; the router rejects
+anything other than OpenClaw with private-domain access. The parent supplies
+the existing OpenClaw knowledge read-token identity. It must not replace this
+with `requireAuth` alone or make the ordinary browser Keeper router accept a
+service bearer.
+
+Install/enable the plugin only in an isolated candidate after the parent
+integrates and validates both Keeper schema migrations and extensions. Set
+plugin `endpoint` or `SNFX_KEEPER_NATIVE_URL` to the HTTPS base ending in
+`/api/frost/keeper-native`; set `SNFX_KNOWLEDGE_READ_TOKEN` in the runtime to
+the matching OpenClaw private/shared read token. Do not write either secret to
+the repository. The plugin has no production cutover or migration command.
+
+## Exposed tools
+
+`keeper_capabilities`, `keeper_ontology`, `keeper_entities_search`,
+`keeper_observations_search`, `keeper_observation_history`,
+`keeper_state_list`, `keeper_graph_traverse`, and `keeper_semantic_search`
+are individually bounded by closed tool schemas and the existing Keeper API.
+Graph traversal accepts depth 1–3 and limit 1–50. Semantic search accepts a
+query up to 500 characters and limit 1–12. These native reads do not imply
+database migration, indexing, credentials/provider health, or successful
+retrieval; missing extension/provider readiness is returned as an explicit
+error by the existing service. Semantic indexing, entity resolution, and all
+observation/state writes remain unavailable here.
+
+Validation is source-level with synthetic owner/run records and fake HTTP
+transports. Before enabling any real tool, validate the composed candidate
+against the exact installed OpenClaw SDK and Keeper schema, and exercise only
+isolated services/test data. This implementation does not deploy, migrate,
+connect to, or modify a production Keeper database.
