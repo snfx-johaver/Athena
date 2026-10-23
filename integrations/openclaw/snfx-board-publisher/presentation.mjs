@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { validateWidgetPresentation } = require("../../../public/js/frost/widgetCoordinator");
+const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
 
 const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
@@ -148,6 +148,51 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       return result({ status: "requested", presentation: validated.action });
     },
   });
+
+  for (const [name, type, description] of [
+    ["presentation_update_widget", UPDATE_TYPE,
+      "Request a supported existing SNFX widget to refresh from its real source. No AI data, HTML or layout changes. Publish persona board changes with presentation_publish_board first. Returns requested, not proof the browser refreshed."],
+    ["presentation_clear_widget", CLEAR_TYPE,
+      "Request dismissal of an existing enabled SNFX widget using its existing close control. Does not delete source data, boards, task history or audit records. Returns requested, not proof the browser closed it."],
+  ]) {
+    api.registerTool({
+      contextVersion: 2,
+      create: context => ({
+        name, description,
+        parameters: { ...objectSchema({ widgetId: text(128) }), required: ["widgetId"] },
+        async execute(_id, params) {
+          const assertCurrent = () => {
+            if (typeof context?.agentId !== "string" || !context.agentId.trim()
+                || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
+                || typeof context.runId !== "string" || !context.runId.trim()
+                || typeof context.assertInvocationCurrent !== "function") {
+              throw new Error("Widget operation requires current native session/run context");
+            }
+            context.assertInvocationCurrent();
+          };
+          assertCurrent();
+          exactObject(params, ["widgetId"]);
+          const data = await catalog();
+          assertCurrent();
+          const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
+          if (type === UPDATE_TYPE && (data.widgetPresentation.update?.mode !== "source-refresh"
+              || !data.widgetPresentation.update.widgetIds?.includes(params.widgetId))) {
+            throw new Error("Widget source refresh is unavailable");
+          }
+          if (type === CLEAR_TYPE && data.widgetPresentation.clear?.mode !== "dismiss") {
+            throw new Error("Widget dismissal is unavailable");
+          }
+          const validated = validateWidgetPresentation({
+            type, version: 1, requestId: randomUUID(), widgetId: params.widgetId,
+            reason: "runtime-request", source: "openclaw", ttlMs: 10000,
+          }, { knownWidgetIds: new Set(data.catalog.map(widget => widget.id)),
+            enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
+          if (!validated.ok) throw new Error(validated.error.message);
+          return result({ status: "requested", presentation: validated.action });
+        },
+      }),
+    }, { names: [name] });
+  }
 
   api.registerTool({
     contextVersion: 2,

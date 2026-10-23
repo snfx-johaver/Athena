@@ -598,6 +598,8 @@ async function main() {
     'presentation_catalog',
     'presentation_present_widget',
     'presentation_publish_board',
+    'presentation_update_widget',
+    'presentation_clear_widget',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -649,8 +651,10 @@ async function main() {
     'knowledge_get_document',
     'knowledge_search',
     'presentation_catalog',
+    'presentation_clear_widget',
     'presentation_present_widget',
     'presentation_publish_board',
+    'presentation_update_widget',
   ]);
   assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
     servers: [

@@ -89,7 +89,8 @@ function nativeInput(objective) {
   };
 }
 
-function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false,
+function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false, wrongSession = false, toolError = false,
+  presentationType = 'widget.present',
   attempts = 1, unavailable = false, modelMismatch = false, wrongChatRun = false, deferred = false } = {}) {
   const calls = [];
   const connections = [];
@@ -102,8 +103,9 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
     },
   };
   task.repository_context.nativeAgent.sessionKey = sessionKeyFor('inert-native-fixture');
-  const presentation = { type: 'widget.present', version: 1, widgetId: 'clock',
-    behavior: ['open', 'focus'], reason: 'runtime-request', source: 'openclaw',
+  const presentation = { type: presentationType, version: 1, widgetId: 'clock',
+    ...(presentationType === 'widget.present' ? { behavior: ['open', 'focus'] } : {}),
+    reason: 'runtime-request', source: 'openclaw',
     requestId: 'model-supplied-request', taskId: 'model-task', runId: 'model-run', ttlMs: 10000 };
   class GatewayClient {
     constructor(options) { this.options = options; connections.push(options); }
@@ -138,9 +140,9 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
         for (let attempt = 0; attempt < attempts; attempt++) {
           for (const [offset, phase] of [[1, 'start'], [2, 'result'], [2, 'result']]) {
             this.options.onEvent({ event: 'agent', payload: {
-              runId: wrongRun ? 'foreign-run' : params.idempotencyKey, sessionKey: params.sessionKey,
+              runId: wrongRun ? 'foreign-run' : params.idempotencyKey, sessionKey: wrongSession ? 'foreign' : params.sessionKey,
               sessionId, seq: attempt * 2 + offset, stream: 'tool', data: {
-                phase, name: deferred ? 'tool_call' : tool, toolCallId: `fixture-call-${attempt}`,
+                phase, name: deferred ? 'tool_call' : tool, toolCallId: `fixture-call-${attempt}`, isError: toolError,
                 ...(phase === 'start' ? { args: { widgetId: 'clock' } }
                   : { result: { details: deferred ? { tool: { id: `openclaw:plugin:${tool}`, name: tool },
                     result: { details: unavailable ? { ok: false, error: 'capability_unavailable' } : { presentation } } }
@@ -378,6 +380,30 @@ async function voiceTransportControl(source, native) {
       assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
     }
   });
+  await check('native update/clear use exact registered tool/type/session/run envelopes and server bindings', async () => {
+    for (const [tool, presentationType] of [['presentation_update_widget', 'widget.update'],
+      ['presentation_clear_widget', 'widget.clear']]) {
+      for (const deferred of [false, true]) {
+        const f = runtimeFixture({ tool, presentationType, deferred });
+        assert.equal((await f.run()).ok, true);
+        const events = f.lifecycle.filter(event => event.presentation);
+        assert.equal(events.length, 1, 'Duplicate tool results emit only one requested intent');
+        const bound = bindNativePresentation(f.task, events[0].presentation, ['clock']);
+        assert.equal(bound.ok, true);
+        assert.equal(bound.action.runId, f.task.repository_context.nativeAgent.runId);
+        assert.equal(bound.action.taskId, f.task.id);
+        assert.equal(bound.action.requestId, f.task.correlation_id);
+        assert.equal(bound.action.type, presentationType);
+        assert.equal(bindNativePresentation(f.task, events[0].presentation, []).ok, false);
+        for (const invalid of [{ wrongRun: true }, { wrongSession: true }, { toolError: true },
+          { presentationType: 'widget.present' }, { tool: 'untrusted_tool' }]) {
+          const bad = runtimeFixture({ tool, presentationType, deferred, ...invalid });
+          await bad.run();
+          assert.equal(bad.lifecycle.filter(event => event.presentation).length, 0);
+        }
+      }
+    }
+  });
   await check('native main owns tool retries and unavailable answers rather than SNFX legacy probe heuristics', async () => {
     for (const unavailable of [false, true]) {
       const f = runtimeFixture({ tool: 'fixture_read', attempts: 3, unavailable });
@@ -399,16 +425,39 @@ async function voiceTransportControl(source, native) {
     const dispatched = [];
     const messages = [];
     const context = vm.createContext({
-      nativeTurn: true, turn: { interrupted: false }, task: f.task,
+      nativeTurn: true, turn: { interrupted: false, generation: 1 }, clientTurnGeneration: 1, task: f.task,
       ownsConversation: () => true, lifecycleProjector: null,
       window: { dispatchEvent: event => dispatched.push(event) },
+      syncStopResponseControl() {},
       CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
       appendMessage: (_role, text) => messages.push(text),
     });
+    const beginStart = source.indexOf('      function beginClientTurn(');
+    const beginEnd = source.indexOf('\n      // Every way a chat turn', beginStart);
+    assert(beginStart > 0 && beginEnd > beginStart, 'Execute the shipped client-turn lifetime');
+    vm.runInContext(source.slice(beginStart, beginEnd), context);
+    context.turn = context.beginClientTurn(() => {});
+    assert.equal(context.turn.generation, context.clientTurnGeneration);
     const callback = vm.runInContext(`(function(eventType, eventData) {${match[1]}})`, context);
     callback('task.presentation_requested', { metadata: { presentation: action } });
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0].type, 'frost:native-presentation');
+    for (const type of ['widget.update', 'widget.clear']) {
+      callback('task.presentation_requested', { metadata: { presentation: { ...action, type } } });
+      const detail = dispatched.at(-1).detail;
+      assert.equal(detail.presentation.type, type);
+      assert.equal(detail.isCurrent(), true);
+      context.turn.interrupted = true;
+      assert.equal(detail.isCurrent(), false);
+      context.turn.interrupted = false;
+      context.ownsConversation = () => false;
+      assert.equal(detail.isCurrent(), false);
+      context.ownsConversation = () => true;
+      context.beginClientTurn(() => {});
+      assert.equal(detail.isCurrent(), false, 'A newer same-conversation turn retires pending source results');
+      context.clientTurnGeneration--;
+    }
+    dispatched.splice(1);
     for (const field of ['taskId', 'runId', 'requestId']) {
       callback('task.presentation_requested', { metadata: { presentation: { ...action, [field]: 'foreign' } } });
     }

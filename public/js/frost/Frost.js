@@ -2,9 +2,9 @@ import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=8';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=29';
-import './widgetCoordinator.js?v=32';
+import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
-import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=15';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=16';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
@@ -2353,7 +2353,42 @@ async function setupVoice() {
       }, action.ttlMs);
       return { label, temporary: false };
     }
-    function presentNativeWidget(action) {
+    async function applyNativeWidgetAction(action, isCurrent) {
+      if (action.type === 'widget.present') return presentWidgetAction(action);
+      if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Widget conversation is no longer current');
+      const id = activityWidgetId(action.widgetId, nativeActivityEnabled);
+      const panel = widgetRegistry.get(id);
+      if (!panel || panel.dataset.widgetReady === 'false') throw new Error(`Widget is unavailable: ${id}`);
+      if (action.type === 'widget.clear') {
+        cancelWidgetPresentation(id);
+        removeWidget(panel);
+        return { status: 'dismissed', mode: 'dismiss' };
+      }
+      if (action.type !== 'widget.update') throw new Error('Unsupported widget operation');
+      if (!widgetConnected(panel)) throw new Error('Open the widget before refreshing its source');
+      const token = restoreGeneration;
+      const refreshCurrent = () => token === restoreGeneration && isCurrent()
+        && widgetPreferencesReady && enabledWidgetIds.has(id) && widgetConnected(panel);
+      if (id.startsWith('agent-')) return agentWidgets.refreshWidget(id, refreshCurrent);
+      if (id === 'clock') {
+        renderClock();
+        return { status: 'rendered', mode: 'source-refresh' };
+      }
+      const response = await fetch('/api/frost/widgets/data', {
+        cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) throw new Error(`Widget source HTTP ${response.status}`);
+      const data = await response.json();
+      if (!refreshCurrent()) throw new Error('Widget source refresh was retired');
+      if (id === 'section-metrics' && Array.isArray(data?.sections)) renderSectionMetrics(data.sections);
+      else if (id === 'infrastructure' && data?.infrastructure && typeof data.infrastructure === 'object'
+          && !Array.isArray(data.infrastructure)) renderInfrastructure(data.infrastructure);
+      else if (id === 'github' && data?.github && typeof data.github === 'object'
+          && !Array.isArray(data.github)) renderGithub(data.github);
+      else throw new Error('Widget source snapshot is unavailable');
+      return { status: 'rendered', mode: 'source-refresh' };
+    }
+    async function presentNativeWidget(action, isCurrent) {
       let result;
       if (modes.mode !== 'command-center' || !widgetPreferencesReady || !catalogLoaded || catalogError) {
         result = { ok: false, error: { message: 'Open the command centre with loaded widget settings to display this request.' } };
@@ -2362,24 +2397,30 @@ async function setupVoice() {
       } else {
         const coordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator({
           activeWidgetIds: enabledWidgetIds,
-          presenter: presentWidgetAction,
+          presenter: request => applyNativeWidgetAction(request, isCurrent),
           policy: {
             knownWidgetIds: new Set(catalog.map(item => item.id)),
             enabledWidgetIds,
             authorizedWidgetIds: enabledWidgetIds,
           },
         });
-        result = coordinator.present(action);
+        result = await coordinator.apply(action);
       }
+      if (typeof isCurrent === 'function' && !isCurrent()) return result;
       if (!result.ok) {
-        const message = 'Widget was not displayed: ' + result.error.message;
+        const message = 'Widget was not displayed or updated: ' + result.error.message;
         contextNotice.textContent = message;
         setStatus(message, 5000);
+      } else if (action.type !== 'widget.present') {
+        contextNotice.textContent = action.type === 'widget.clear'
+          ? 'Widget dismissed. Source data and history are unchanged.'
+          : 'Widget source snapshot rendered.';
       }
       return result;
     }
     window.addEventListener('frost:native-presentation', event => {
-      presentNativeWidget(event.detail);
+      const detail = event.detail;
+      presentNativeWidget(detail?.presentation || detail, detail?.isCurrent);
     });
     function presentClock(reason) {
       return presentationCoordinator.present({

@@ -66,11 +66,15 @@ async function main() {
   assert.deepEqual(catalog.catalog.map(widget => widget.id), CATALOG.map(widget => widget.id));
   assert.equal(catalog.catalog.find(widget => widget.id === 'weather').enabled, false);
   assert.equal(catalog.widgetPresentation.resetsLayout, false);
+  assert.equal(catalog.widgetPresentation.update.mode, 'source-refresh');
+  assert.equal(catalog.widgetPresentation.update.acceptsData, false);
+  assert.equal(catalog.widgetPresentation.clear.mode, 'dismiss');
+  assert.equal(catalog.widgetPresentation.clear.deletesSourceData, false);
   assert.ok(catalog.boards.personas.includes('hub') && catalog.boards.personas.includes('grid'));
   assert.throws(() => presentationCatalog(), /Effective enabled/);
   assert.throws(() => createFrostPresentationRouter({}), /service authentication/);
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
-  const start = frost.indexOf('    function presentNativeWidget(action) {');
+  const start = frost.indexOf('    async function presentNativeWidget(action, isCurrent) {');
   const end = frost.indexOf("\n    window.addEventListener('frost:native-presentation'", start);
   assert.ok(start > 0 && end > start, 'Execute the nonempty shipped native widget handler');
   let rendered = 0;
@@ -79,26 +83,131 @@ async function main() {
     Set, globalThis: { FrostWidgetPresentation: coordinator },
     modes: { mode: 'command-center' }, widgetPreferencesReady: true, catalogLoaded: true, catalogError: '',
     catalog: catalog.catalog, enabledWidgetIds: new Set(['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']),
-    presentWidgetAction: () => { rendered++; return { label: 'Existing widget' }; },
+    applyNativeWidgetAction: () => { rendered++; return { label: 'Existing widget' }; },
     contextNotice: notice, setStatus: message => { notice.textContent = message; },
   });
   vm.runInContext(frost.slice(start, end), browser);
   const action = { type: 'widget.present', version: 1, requestId: 'request-1', taskId: 'task-1',
     runId: 'run-1', widgetId: 'browser-tasks', behavior: ['open'], reason: 'runtime-request',
     source: 'openclaw', ttlMs: 10000 };
-  assert.equal(browser.presentNativeWidget(action).mode, 'active');
+  assert.equal((await browser.presentNativeWidget(action)).mode, 'active');
   assert.equal(rendered, 1, 'Native requests use the existing presenter even with legacy rollout flags absent');
-  assert.equal(browser.presentNativeWidget({ ...action, widgetId: 'weather' }).ok, false);
+  assert.equal((await browser.presentNativeWidget({ ...action, widgetId: 'weather' })).ok, false);
   assert.match(notice.textContent, /Widget was not displayed.*disabled/);
-  assert.equal(browser.presentNativeWidget({ ...action, html: '<div>not a widget</div>' }).ok, false);
-  assert.equal(browser.presentNativeWidget({ ...action, source: 'model-text' }).ok, false);
+  assert.equal((await browser.presentNativeWidget({ ...action, html: '<div>not a widget</div>' })).ok, false);
+  assert.equal((await browser.presentNativeWidget({ ...action, source: 'model-text' })).ok, false);
   browser.widgetPreferencesReady = false;
-  assert.equal(browser.presentNativeWidget(action).ok, false);
+  assert.equal((await browser.presentNativeWidget(action)).ok, false);
   browser.widgetPreferencesReady = true;
   browser.modes.mode = 'classic';
-  assert.equal(browser.presentNativeWidget(action).ok, false);
+  assert.equal((await browser.presentNativeWidget(action)).ok, false);
   assert.equal(rendered, 1);
   assert.match(notice.textContent, /Open the command centre/);
+  browser.modes.mode = 'command-center';
+  const mutation = { ...action, type: 'widget.update', widgetId: 'agent-grid' };
+  delete mutation.behavior;
+  assert.equal((await browser.presentNativeWidget(mutation)).ok, true);
+  assert.equal((await browser.presentNativeWidget({ ...mutation, data: { healthy: true } })).ok, false);
+  assert.equal((await browser.presentNativeWidget({ ...mutation, widgetId: 'browser-tasks' })).ok, false);
+  assert.equal((await browser.presentNativeWidget({ ...mutation, type: 'widget.clear' })).ok, true);
+  browser.applyNativeWidgetAction = async () => { throw new Error('Actual source failed'); };
+  assert.equal((await browser.presentNativeWidget(mutation)).ok, false);
+  assert.match(notice.textContent, /Actual source failed/);
+  const mutationStart = frost.indexOf('    async function applyNativeWidgetAction(action, isCurrent) {');
+  assert.ok(mutationStart > 0 && mutationStart < start);
+  const sourceReads = [], sourceRenders = [], dismissed = [];
+  const panel = { dataset: {} };
+  const live = vm.createContext({
+    restoreGeneration: 1, widgetPreferencesReady: true, enabledWidgetIds: new Set(['github', 'agent-grid']),
+    widgetRegistry: new Map([['github', panel], ['agent-grid', panel]]), nativeActivityEnabled: true,
+    activityWidgetId: id => id, widgetConnected: () => true,
+    cancelWidgetPresentation: id => dismissed.push(['cancel-highlight', id]),
+    removeWidget: node => { assert.equal(node, panel); dismissed.push(['dismiss']); },
+    renderGithub: value => sourceRenders.push(value), AbortSignal,
+    agentWidgets: { refreshWidget: async id => ({ status: 'rendered', widgetId: id }) },
+    fetch: async (url, options) => {
+      sourceReads.push({ url, options });
+      return { ok: true, json: async () => ({ github: { source: 'actual-private-source' } }) };
+    },
+  });
+  vm.runInContext(frost.slice(mutationStart, start), live);
+  const applyLive = action => live.applyNativeWidgetAction(action, () => true);
+  assert.equal((await applyLive({ ...mutation, widgetId: 'github' })).status, 'rendered');
+  assert.equal(sourceReads[0].url, '/api/frost/widgets/data');
+  assert.equal(sourceReads[0].options.credentials, 'same-origin');
+  assert.equal(sourceRenders[0].source, 'actual-private-source');
+  assert.equal((await applyLive(mutation)).widgetId, 'agent-grid');
+  await applyLive({ ...mutation, widgetId: 'github', type: 'widget.clear' });
+  assert.equal(dismissed.length, 2);
+  assert.equal(sourceReads.length, 1, 'Dismissal never writes or deletes source/board/history data');
+  live.fetch = async () => ({ ok: false, status: 503 });
+  await assert.rejects(applyLive({ ...mutation, widgetId: 'github' }), /HTTP 503/);
+  live.fetch = async () => ({ ok: true, json: async () => { live.restoreGeneration++; return { github: {} }; } });
+  await assert.rejects(applyLive({ ...mutation, widgetId: 'github' }), /retired/);
+  assert.equal(sourceRenders.length, 1, 'Late account results cannot mutate a widget');
+  const brokenSource = frost.slice(mutationStart, start).replace('token === restoreGeneration', 'true');
+  assert.notEqual(brokenSource, frost.slice(mutationStart, start), 'Mutation must remove the actual account generation guard');
+  vm.runInContext(brokenSource, live);
+  await applyLive({ ...mutation, widgetId: 'github' });
+  assert.throws(() => assert.equal(sourceRenders.length, 1),
+    'CONTROL: removing the account guard must render the rejected stale result');
+  vm.runInContext(frost.slice(mutationStart, start), live);
+  let current = true;
+  live.fetch = async () => ({ ok: true, json: async () => { current = false; return { github: {} }; } });
+  await assert.rejects(live.applyNativeWidgetAction({ ...mutation, widgetId: 'github' }, () => current), /retired/);
+  await assert.rejects(live.applyNativeWidgetAction({ ...mutation, type: 'widget.clear' }), /no longer current/);
+  assert.equal(dismissed.length, 2, 'Unbound dismissal cannot mutate layout');
+  class WidgetNode {
+    constructor() { this.children = []; this.dataset = {}; this.attributes = {}; }
+    append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    setAttribute(key, value) { this.attributes[key] = value; }
+    getAttribute(key) { return key === 'src' ? this.src : this.attributes[key]; }
+    addEventListener() {}
+    contains() { return false; }
+    remove() { this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
+    replaceWith(node) {
+      this.parentElement.children[this.parentElement.children.indexOf(this)] = node;
+      node.parentElement = this.parentElement;
+    }
+  }
+  const widgetContext = vm.createContext({
+    document: { hidden: false, createElement: () => new WidgetNode(), createElementNS: () => new WidgetNode(),
+      createTextNode: text => Object.assign(new WidgetNode(), { textContent: text }) },
+    window: { matchMedia: () => ({ matches: true }) }, navigator: { onLine: true },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, AbortController, Date, console,
+  });
+  const agentSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'agentWidgets.js'), 'utf8');
+  vm.runInContext(agentSource.replace(/^export /gm, ''), widgetContext);
+  const widgetReads = [];
+  let sourceFails = false;
+  let retireRead = false;
+  let conversationCurrent = true;
+  const widgets = widgetContext.createAgentWidgets({ register() {}, visible: () => true, leave() {},
+    fetchImpl: async url => {
+      widgetReads.push(url);
+      if (retireRead) conversationCurrent = false;
+      if (sourceFails) throw new Error('Source unavailable');
+      return { ok: true, json: async () => url.includes('/boards') ? { boards: [] }
+        : url.includes('/tasks') ? { tasks: [] } : url.includes('/agents') ? { agents: [] }
+          : { openclaw: { reachable: true } } };
+    } });
+  widgets.add(catalog.catalog.find(item => item.id === 'agent-nexus'));
+  await assert.rejects(widgets.refreshWidget('agent-nexus'), /unavailable/);
+  try {
+    widgets.start();
+    await new Promise(resolve => setImmediate(resolve));
+    widgetReads.length = 0;
+    assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
+    assert.equal(widgetReads.length, 4, 'Persona refresh reads its four existing source adapters');
+    assert(widgetReads.every(url => /^\/api\//.test(url)));
+    await assert.rejects(widgets.refreshWidget('invented'), /unavailable/);
+    sourceFails = true;
+    await assert.rejects(widgets.refreshWidget('agent-nexus'), /unavailable/);
+    sourceFails = false;
+    retireRead = true;
+    await assert.rejects(widgets.refreshWidget('agent-nexus', () => conversationCurrent), /retired/);
+  } finally { widgets.stop(); }
   const transcriptStart = frost.indexOf('    onTranscript: (text) => {');
   const transcriptEnd = frost.indexOf('\n\n    onResponseStart:', transcriptStart);
   assert.ok(transcriptStart > 0 && transcriptEnd > transcriptStart);
@@ -239,7 +348,7 @@ async function main() {
     return registered;
   }
   const registered = tools();
-  assert.equal(Object.keys(registered).length, 3);
+  assert.equal(Object.keys(registered).length, 5);
   const Ajv = require('ajv');
   const validatePublication = new Ajv({
     strict: false, formats: { 'date-time': true, date: true },
@@ -277,6 +386,28 @@ async function main() {
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'clock', behavior: ['delete'] }), /not allowed/);
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'clock', behavior: ['open'], html: '<b>x</b>' }), /Invalid/);
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'clock', behavior: ['open'], requestId: 'spoofed' }), /Invalid/);
+  for (const name of ['presentation_update_widget', 'presentation_clear_widget']) {
+    const schema = new Ajv().compile(registered[name].parameters);
+    assert.equal(schema({ widgetId: 'agent-grid' }), true);
+    assert.equal(schema({ widgetId: 'agent-grid', data: {} }), false);
+    assert.equal(schema({}), false);
+    const response = await invoke(name, { widgetId: 'agent-grid' });
+    assert.equal(response.details.status, 'requested', 'Tool emission cannot certify browser application');
+    assert.equal(response.details.presentation.type, name.includes('update') ? 'widget.update' : 'widget.clear');
+    assert.equal(response.details.presentation.behavior, undefined);
+    for (const field of ['data', 'html', 'runId', 'sessionKey', 'owner', 'behavior']) {
+      await assert.rejects(invoke(name, { widgetId: 'agent-grid', [field]: 'forged' }), /Invalid/);
+    }
+    await assert.rejects(tools({}, {})[name].execute('x', { widgetId: 'agent-grid' }), /session\/run context/);
+    await assert.rejects(tools({}, { ...actor, assertInvocationCurrent() { throw new Error('Retired'); } })[name]
+      .execute('x', { widgetId: 'agent-grid' }), /Retired/);
+    let checks = 0;
+    await assert.rejects(tools({}, { ...actor, assertInvocationCurrent() {
+      if (++checks > 1) throw new Error('Retired after catalog');
+    } })[name].execute('x', { widgetId: 'agent-grid' }), /Retired after catalog/);
+    await assert.rejects(invoke(name, { widgetId: 'weather' }), /unavailable|disabled/);
+  }
+  await assert.rejects(invoke('presentation_update_widget', { widgetId: 'browser-tasks' }), /unavailable/);
   const board = { persona: 'grid', boardId: 'health', title: 'Measured health',
     summary: 'One service unavailable', body_md: '# Measured health\nNo external action taken.',
     executive: { schema_version: 1, headline: 'One service unavailable',

@@ -11872,7 +11872,13 @@
                 if (presentation && presentation.taskId === task.id
                     && presentation.runId === task.repository_context?.nativeAgent?.runId
                     && presentation.requestId === task.correlation_id) {
-                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail: presentation }));
+                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail:
+                    presentation.type === 'widget.present' ? presentation : {
+                      presentation: presentation,
+                      isCurrent: function() {
+                        return !turn.interrupted && ownsConversation() && turn.generation === clientTurnGeneration;
+                      },
+                    } }));
                 }
               }
               if (nativeTurn && eventType === 'task.presentation_unavailable' && ownsConversation()) {
@@ -12676,9 +12682,10 @@
       // sent for this turn", and only the narrow one is a re-entrancy guard.
       var chatInFlight = false;
       var activeClientTurn = null;
+      var clientTurnGeneration = 0;
 
       function beginClientTurn(cancel, signal, voiceInput) {
-        var turn = { interrupted: false, voice: null, signal: signal };
+        var turn = { interrupted: false, voice: null, signal: signal, generation: ++clientTurnGeneration };
         turn.interrupt = function() {
           if (turn.interrupted) return;
           turn.interrupted = true;

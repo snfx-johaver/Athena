@@ -6,7 +6,7 @@
     "onStartup": true
   },
   "contracts": {
-    "tools": ["knowledge_search", "knowledge_get_document", "presentation_catalog", "presentation_present_widget", "presentation_publish_board"]
+    "tools": ["knowledge_search", "knowledge_get_document", "presentation_catalog", "presentation_present_widget", "presentation_publish_board", "presentation_update_widget", "presentation_clear_widget"]
   },
   "name": "SNFX Board Publisher",
   "description": "Publishes completed private OpenClaw runs to canonical SNFX Command Centre agent boards.",

@@ -55,6 +55,25 @@ validator with server-owned task/run/request IDs. This is a presentation request
 not a claim that a widget rendered. Voice uses the same conversational task path
 and existing STT/TTS providers.
 
+Native `presentation_update_widget` requests a real-source refresh, never
+model-supplied replacement data. The catalogue advertises `mode: source-refresh`
+and the supported widget IDs: clock, infrastructure, GitHub, website sections
+and Council persona widgets. Persona refreshes reread their existing board and
+operational sources; use `presentation_publish_board` to update a durable board
+first. Other widgets explicitly report refresh unavailable.
+
+`presentation_clear_widget` means `mode: dismiss`: it uses the existing widget
+close control and layout preference, preserving positions, source data, boards
+and task/audit history. Both tools require current native session/run context,
+accept only `widgetId`, and return **requested**, never refreshed or cleared.
+Their direct/deferred tool results require exact tool/type/run/session binding;
+SNFX supplies task/run/request IDs and the browser's current owned conversation
+guard still applies. The browser validates enabled widgets again, awaits source
+reads, rejects results retired by account, conversation or newer chat turns,
+and reports source failures explicitly.
+No browser acknowledgement is sent back to the model; a tool result alone
+cannot certify that the browser applied the request.
+
 `node tests/openclaw-conversation.js` and `node tests/frost-native-entry.js`
 exercise supported shapes, actual task routing, negative ownership/replay/
 approval/transport controls, and voice/presentation. Both are pure bounded

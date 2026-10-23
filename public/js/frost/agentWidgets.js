@@ -632,7 +632,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     render(card);
   }
 
-  async function read(source) {
+  async function read(source, isCurrent = () => true) {
     if (pending.has(source)) return;
     const token = generation;
     const controller = new AbortController();
@@ -655,18 +655,18 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
                 : source === 'market' ? Array.isArray(value?.quotes)
               : value && typeof value.plex === 'object' && value.plex !== null;
       if (!valid) throw new Error('Invalid snapshot');
-      if (token !== generation) return;
+      if (token !== generation || !isCurrent()) return;
       data[source] = source === 'boards' ? { ...value, checkedAt: new Date().toISOString() } : value;
       received[source] = Date.now();
       delete errors[source];
     } catch (error) {
-      if (token !== generation) return;
+      if (token !== generation || !isCurrent()) return;
       delete data[source];
       errors[source] = error.message;
     } finally {
       clearTimeout(timeout);
       if (pending.get(source) === controller) pending.delete(source);
-      if (token === generation) for (const card of cards.values()) render(card);
+      if (token === generation && isCurrent()) for (const card of cards.values()) render(card);
     }
   }
 
@@ -687,7 +687,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     for (const card of cards.values()) {
       if (visible(card.element)) sourcesFor(card.key).forEach(source => sources.add(source));
     }
-    return Promise.all([...sources].map(read));
+    return Promise.all([...sources].map(source => read(source)));
   }
 
   function stop() {
@@ -704,6 +704,20 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
   }
   return {
     add, refresh, stop,
+    async refreshWidget(id, isCurrent = () => true) {
+      const card = cards.get(id);
+      if (!card || !active || !isCurrent() || document.hidden || !visible(card.element) || navigator.onLine === false) {
+        throw new Error('Widget source refresh is unavailable');
+      }
+      const sources = sourcesFor(card.key);
+      if (sources.some(source => pending.has(source))) throw new Error('Widget sources are already refreshing');
+      const token = generation;
+      await Promise.all(sources.map(source => read(source, isCurrent)));
+      if (!active || token !== generation || !isCurrent()) throw new Error('Widget source refresh was retired');
+      const failed = sources.filter(source => errors[source]);
+      if (failed.length) throw new Error(`${failed.join(', ')} unavailable`);
+      return { status: 'rendered', mode: 'source-refresh' };
+    },
     start() { if (active) return; active = true; refresh(); timer = setInterval(refresh, 45000); },
     setGithub(value) { if (active) { data.github = value; received.github = Date.now(); for (const card of cards.values()) render(card); } },
   };
