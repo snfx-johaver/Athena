@@ -3,6 +3,7 @@ USER root
 COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
-    && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs
-LABEL org.snfx.reasoning-budget="model-configured-exact-context-v2"
+    && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs \
+    && node --check /app/node_modules/@openclaw/ai/dist/snfx-nemotron-exact-fetch.mjs
+LABEL org.snfx.reasoning-budget="model-configured-exact-context-v3"
 USER node

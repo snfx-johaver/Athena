@@ -378,10 +378,16 @@ more reliable, nor does it qualify delegation or device writes.
 
 `integrations/openclaw/upgrade-runtime.Dockerfile` pins upstream 2026.10.6
 by digest and ports the exact Nemotron guard to both final fetch paths of
-that release. It does not replace the SDK with an older copy. The patcher
-refuses other versions, missing/ambiguous anchors and repeat application.
+that release. It does not replace the SDK with an older copy. The managed
+Nemotron context estimate clamp is bypassed only when the build also installs
+the exact-token wrapper on that managed client; the model output ceiling,
+exact 32768 context check and rejection-before-completion remain in force.
+Direct mode and unrelated providers keep the native heuristic. The patcher
+refuses other versions, missing/ambiguous anchors, an absent wrapper, model
+ceiling drift and repeat application.
 `tests/nemotron-exact-fetch.js` covers those controls, the exact context
-boundary, unchanged thinking/tool payloads and rejection before completion.
+boundary, the measured 24481+8192 case, unchanged thinking/tool payloads,
+direct/other-provider heuristic retention and rejection before completion.
 The separate offline installed-image check
 `tests/nemotron-upgrade-runtime.cjs <installed-ai-dist-directory>` executes
 both actual compiled client functions with mocked dependencies and HTTP,

@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
+const vm = require('node:vm');
+const { spawnSync } = require('node:child_process');
+const { patchManagedNemotronContextClamp, patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
 
 function checkReleasePatcher() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
@@ -11,14 +13,34 @@ function checkReleasePatcher() {
   const simple = path.join(directory, 'provider-transport-turn-state-O5JWdUL4.mjs');
   const managed = path.join(directory, 'openai-completions-transport-BV-OXX85.mjs');
   const simpleSource = 'const client = { fetch: getAiTransportHost().buildModelFetch(model) };';
-  const managedSource = 'const client = { fetch: doneDetectingFetch, };';
+  const managedSource = `function createManagedCompletionsClient() {
+  const client = { fetch: doneDetectingFetch, };
+}
+if (clampedMaxTokens > modelMaxTokens) {
+  clampedMaxTokens = modelMaxTokens;
+}
+const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);
+const remainingBudget = Math.max(0, effectiveContextTokens - estimatedInputTokens - 1);
+if (clampedMaxTokens > remainingBudget) {
+  clampedMaxTokens = remainingBudget;
+}`;
   try {
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
     fs.writeFileSync(simple, simpleSource);
-    fs.writeFileSync(managed, 'const client = {};');
+    fs.writeFileSync(managed, managedSource.replace('fetch: doneDetectingFetch,', 'fetch: missingAnchor,'));
     assert.throws(() => patchRelease(root), /anchor missing or ambiguous/);
     assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
+    const unwrappedManaged = fs.readFileSync(managed, 'utf8');
+    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false,
+      'Do not install a context-clamp bypass unless the exact-token wrapper anchor exists');
+    fs.writeFileSync(managed, managedSource.replace('if (clampedMaxTokens > remainingBudget) {', 'if (true) {'));
+    assert.throws(() => patchRelease(root), /Expected unmodified/);
+    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource,
+      'Validate every native anchor before writing any patched client');
+    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource.replace(
+      'if (clampedMaxTokens > remainingBudget) {', 'if (true) {'));
+    fs.writeFileSync(managed, unwrappedManaged);
     fs.writeFileSync(managed, managedSource + managedSource);
     assert.throws(() => patchRelease(root), /anchor missing or ambiguous/);
     assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
@@ -26,13 +48,47 @@ function checkReleasePatcher() {
     patchRelease(root);
     assert.match(fs.readFileSync(simple, 'utf8'),
       /withNemotronExactBudget\(model, getAiTransportHost\(\).buildModelFetch\(model\)\)/);
-    assert.match(fs.readFileSync(managed, 'utf8'),
+    const patchedManaged = fs.readFileSync(managed, 'utf8');
+    assert.match(patchedManaged,
       /withNemotronExactBudget\(model, doneDetectingFetch, baseFetch\)/);
+    assert.match(patchedManaged,
+      /clampedMaxTokens > remainingBudget && !\(policy\.mode === "managed" && model\.api === "openai-completions" && model\.provider === "vllm" && model\.id === "nemotron"\)/);
+    assert.match(patchedManaged, /if \(clampedMaxTokens > modelMaxTokens\) \{/,
+      'The configured model output ceiling remains enforced');
+    const condition = patchedManaged.match(/clampedMaxTokens > remainingBudget && !\(policy\.mode === "managed" && model\.api === "openai-completions" && model\.provider === "vllm" && model\.id === "nemotron"\)/)?.[0];
+    assert.ok(condition, 'Managed-only bypass condition must be present');
+    const shouldClamp = vm.compileFunction(`return (${condition});`,
+      ['policy', 'model', 'clampedMaxTokens', 'remainingBudget']);
+    assert.equal(shouldClamp({ mode: 'managed' },
+      { api: 'openai-completions', provider: 'vllm', id: 'nemotron' }, 8192, 847), false,
+    'Managed Nemotron keeps its configured output for the exact tokenizer');
+    assert.equal(shouldClamp({ mode: 'direct' },
+      { api: 'openai-completions', provider: 'vllm', id: 'nemotron' }, 8192, 847), true,
+    'Direct Nemotron retains heuristic clamping');
+    assert.equal(shouldClamp({ mode: 'managed' },
+      { api: 'openai-completions', provider: 'other', id: 'nemotron' }, 8192, 847), true,
+    'Other managed providers retain heuristic clamping');
+    assert.equal(shouldClamp({ mode: 'managed' },
+      { api: 'openai-completions', provider: 'vllm', id: 'other' }, 8192, 847), true,
+    'Other vLLM models retain heuristic clamping');
+    assert.equal(patchManagedNemotronContextClamp(managedSource).split('managed Nemotron exact-token guard').length, 2);
+    for (const broken of [
+      managedSource.replace('if (clampedMaxTokens > remainingBudget) {', 'if (true) {'),
+      managedSource + managedSource,
+      managedSource.replace('const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);', ''),
+      managedSource.replace('if (clampedMaxTokens > modelMaxTokens) {', 'if (true) {'),
+      patchedManaged,
+    ]) assert.throws(() => patchManagedNemotronContextClamp(broken), /Expected unmodified/);
     assert.equal(fs.readFileSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs'), 'utf8'),
       fs.readFileSync(path.join(__dirname, '../integrations/openclaw/nemotron-exact-fetch.mjs'), 'utf8'));
+    for (const file of [simple, managed, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
+      const syntax = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+      assert.equal(syntax.status, 0, `Patched compiled module must parse: ${syntax.stderr}`);
+    }
     const patched = fs.readFileSync(simple, 'utf8');
     assert.throws(() => patchRelease(root), /already patched/);
     assert.equal(fs.readFileSync(simple, 'utf8'), patched);
+    assert.equal(fs.readFileSync(managed, 'utf8'), patchedManaged);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.7' }));
     assert.throws(() => patchRelease(root), /Only qualified OpenClaw/);
   } finally {

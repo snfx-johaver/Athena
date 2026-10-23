@@ -184,20 +184,29 @@ installed parser. These controls do not recover historical raw HTTP/SSE or
 prove the exact model-generated XML; they do not justify SNFX coercion or
 publisher authorization changes.
 
-The existing exact-tokenizer fetch wrapper runs after native payload assembly.
-It validates the budget it receives without recovering a preceding clamp.
-The supported `onPayload` callback also runs after the clamp; no pre-estimation
-exact-tokenizer hook was found in this installed release. Proposed native-only
-delta, **not implemented or deployed**: extend the existing version-pinned
-2026.10.6 transport patch so only its already exact-guarded managed Nemotron
-path bypasses the character-estimate clamp. Preserve requested output, model
-ceiling, context, thinking and all other providers/direct paths; let the existing
-exact tokenizer reject overflow before completion. Require atomic patch-anchor
-checks and both boundary/overflow controls before considering application.
-An upstream pre-budget tokenizer hook would avoid this local transport patch.
-Do not restore a hardcoded budget in `onPayload`, increase limits, or bypass the
-clamp for an unguarded path. This would address the measured premature clamp,
-not Curator's wrong tool route or finalization exhausting its reasoning budget.
+The existing exact-tokenizer fetch wrapper runs after native payload assembly;
+the supported `onPayload` callback also runs after the native heuristic clamp.
+The version-pinned 2026.10.6 image patch now skips only that context-estimate
+clamp when all four native conditions match: managed mode,
+`openai-completions`, provider `vllm`, model `nemotron`. The same build patch
+must install the managed client's exact-tokenizer wrapper; it refuses a missing
+wrapper anchor, changed model ceiling, changed estimator, unsupported version,
+ambiguous/repeated anchor or already-patched release. The preceding model
+`maxTokens` clamp remains intact. Exact tokenization still enforces
+`min(model.contextWindow, server max_model_len)` and rejects overflow before
+completion; it does not silently truncate or alter reasoning, tools or payload.
+Direct mode, other models/providers and an unwrapped managed client retain the
+native heuristic (the release patch fails closed if its wrapper anchor is
+absent). The pinned package ships compiled `.mjs` transport files, not the
+upstream TypeScript source, so no TypeScript source file is patched.
+
+Offline controls cover the Keeper-measured 24481-input/8192-output case, the
+24577+8192 overflow, configured model output ceiling, direct/other-provider
+heuristic retention, missing-wrapper and upstream-drift refusal, repeat
+application, and unchanged thinking/tool payloads. This corrects premature
+context estimation only; it does not solve Curator's wrong tool route or
+finalization exhausting its reasoning budget. The patch is source-controlled
+for image builds, not itself evidence of deployment.
 
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice

@@ -8,6 +8,22 @@ function replaceOnce(source, before, after) {
   return source.replace(before, after);
 }
 
+function patchManagedNemotronContextClamp(source) {
+  const anchor = 'if (clampedMaxTokens > remainingBudget) {';
+  const guard = 'if (clampedMaxTokens > remainingBudget && !(policy.mode === "managed"'
+    + ' && model.api === "openai-completions" && model.provider === "vllm"'
+    + ' && model.id === "nemotron")) {';
+  if (typeof source !== 'string'
+      || source.split(anchor).length !== 2
+      || !source.includes('const remainingBudget = Math.max(0, effectiveContextTokens - estimatedInputTokens - 1);')
+      || !source.includes('const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);')
+      || !source.includes('if (clampedMaxTokens > modelMaxTokens) {')
+      || source.includes('managed Nemotron exact-token guard')) {
+    throw new Error('Expected unmodified OpenClaw 2026.10.6 context-budget clamp');
+  }
+  return source.replace(anchor, `/* managed Nemotron exact-token guard */\n\t\t\t${guard}`);
+}
+
 function patchRelease(root) {
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   if (packageInfo.version !== '2026.10.6') throw new Error('Only qualified OpenClaw 2026.10.6 is supported');
@@ -27,9 +43,36 @@ function patchRelease(root) {
     return [file, "import { withNemotronExactBudget } from './snfx-nemotron-exact-fetch.mjs';\n"
       + replaceOnce(source, before, after)];
   });
-  fs.copyFileSync(path.join(__dirname, 'nemotron-exact-fetch.mjs'), path.join(directory, 'snfx-nemotron-exact-fetch.mjs'));
-  for (const [file, content] of outputs) fs.writeFileSync(file, content);
+  const managedFile = path.join(directory, 'openai-completions-transport-BV-OXX85.mjs');
+  const managedPatched = outputs.find(([file]) => file === managedFile)?.[1];
+  if (!managedPatched || !managedPatched.includes('withNemotronExactBudget(model, doneDetectingFetch, baseFetch)')
+      || !managedPatched.includes('function createManagedCompletionsClient')) {
+    throw new Error('Managed Nemotron exact-token guard is not installed on the managed client');
+  }
+  const clampPatched = patchManagedNemotronContextClamp(managedPatched);
+  const managedIndex = outputs.findIndex(([file]) => file === managedFile);
+  outputs[managedIndex] = [managedFile, clampPatched];
+  const exactFetch = path.join(directory, 'snfx-nemotron-exact-fetch.mjs');
+  if (fs.existsSync(exactFetch)) throw new Error('Release already patched');
+  const fetchSource = fs.readFileSync(path.join(__dirname, 'nemotron-exact-fetch.mjs'), 'utf8');
+  if (!fetchSource.includes('!Number.isSafeInteger(output)')
+      || !fetchSource.includes('model.maxTokens < output')
+      || !fetchSource.includes('measured.tokens.length !== measured.count')
+      || !fetchSource.includes('const context = Math.min(model.contextWindow, measured.max_model_len);')
+      || !fetchSource.includes('measured.count + output > context')
+      || !fetchSource.includes('return completionFetch(input, init)')) {
+    throw new Error('Exact Nemotron fetch guard is missing its model/context checks');
+  }
+  const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
+    [`${exactFetch}.${process.pid}.tmp`, exactFetch, fetchSource]];
+  try {
+    for (const [temporary, , content] of staged) fs.writeFileSync(temporary, content, { flag: 'wx' });
+    for (const [temporary, file] of staged) fs.renameSync(temporary, file);
+  } catch (error) {
+    for (const [temporary] of staged) fs.rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 if (require.main === module) patchRelease(process.argv[2] || '/app');
-module.exports = { patchRelease };
+module.exports = { patchManagedNemotronContextClamp, patchRelease };
