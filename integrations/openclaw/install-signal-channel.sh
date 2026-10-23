@@ -10,7 +10,6 @@ SAFE_CATALOGUE_POLICY="$SCRIPT_DIR/../../config/openclaw-mcp-catalogue.policy.js
 SIGNAL_URL="${OPENCLAW_SIGNAL_REST_URL:-}"
 SIGNAL_ACCOUNT="${OPENCLAW_SIGNAL_ACCOUNT:-}"
 FROST_AGENT="${OPENCLAW_SIGNAL_FROST_AGENT:-main}"
-HEARTH_AGENT="${OPENCLAW_SIGNAL_HEARTH_AGENT:-hearth}"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 receipt() { printf 'RECEIPT %s=%s\n' "$1" "$2"; }
@@ -80,7 +79,6 @@ docker exec "$CONTAINER" node "$PATCHER" \
   --account "$SIGNAL_ACCOUNT" \
   --url "$SIGNAL_URL" \
   --frost-agent "$FROST_AGENT" \
-  --hearth-agent "$HEARTH_AGENT" \
   --write
 
 FROST_CONTRACT="/home/node/.openclaw/workspace/AGENTS.md"
@@ -105,11 +103,6 @@ docker exec "$CONTAINER" openclaw gateway status --deep --require-rpc >/dev/null
 PLUGIN_JSON="$(docker exec "$CONTAINER" openclaw plugins inspect signal --runtime --json)"
 printf '%s\n' "$PLUGIN_JSON" | grep -q '"@openclaw/signal"' ||
   die "runtime inspection did not identify the official Signal plugin package"
-GRAPH_PLUGIN_JSON="$(docker exec "$CONTAINER" openclaw plugins inspect microsoft-graph --runtime --json)"
-printf '%s\n' "$GRAPH_PLUGIN_JSON" | grep -q '"outlook_mail_read"' ||
-  die "Microsoft Graph runtime does not expose outlook_mail_read"
-printf '%s\n' "$GRAPH_PLUGIN_JSON" | grep -q '"outlook_mail_write"' ||
-  die "Microsoft Graph runtime does not expose outlook_mail_write"
 docker exec "$CONTAINER" openclaw agents list --bindings >/dev/null
 docker exec "$CONTAINER" openclaw channels status --probe >/dev/null
 docker exec "$CONTAINER" node -e "$probe_script" "$SIGNAL_URL" "$SIGNAL_ACCOUNT" after ||
@@ -126,8 +119,6 @@ receipt signal_endpoint_after healthy
 receipt plugin signal
 receipt transport container
 receipt ingress_agent "$FROST_AGENT"
-receipt household_agent "$HEARTH_AGENT"
-receipt hearth_outlook_tools outlook_mail_read,outlook_mail_write
 receipt account unchanged
 receipt registration_actions 0
 receipt linking_actions 0

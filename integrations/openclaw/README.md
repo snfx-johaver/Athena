@@ -504,13 +504,11 @@ one non-retried execution attempt, while an edit creates a new revision that
 requires a new approval. A worker interruption after dispatch is reported as an
 unknown delivery outcome and is never retried automatically.
 
-The same bounded config patch grants only `outlook_mail_read` and
-`outlook_mail_write` to HEARTH's explicit `tools.allow`. Production uses the
-loaded `microsoft-graph` plugin's default-deny policy: mail operations remain
-limited to the configured `me` account and write/send/delete operations retain
-their warning approval. The patch does not grant Graph tools to `main` or any
-other agent, does not add a wildcard, and refuses an existing unverified Graph
-tool in HEARTH's allowlist rather than silently broadening it.
+The Signal installer changes only the channel configuration and ingress
+binding; it does not modify agent tool allowlists or Microsoft Graph policy.
+OpenClaw's native Graph plugin and resource policy remain authoritative.
+Preserve existing credentials, resource grants, and approval settings
+independently of Signal installation.
 
 The installer takes its first config backup before plugin installation. Any
 later failed probe, validation, restart, or runtime inspection restores that
@@ -700,11 +698,17 @@ only. They do not grant a new tool, connector or write permission.
 KEEPER must not receive unrestricted `postgres__execute_sql` as a substitute
 for a memory API. Until a schema-specific connector with proposal/approval
 controls exists, keep KEEPER on read-only PostgreSQL and workspace-memory
-surfaces. Microsoft Graph mail is verified only for HEARTH through the exact
-`outlook_mail_read` and `outlook_mail_write` tools under the plugin's
-default-deny policy and warning approvals. Other Graph surfaces, financial
-account connectors, wearables/Google Health and repository-driven Scout
-execution remain unverified integrations rather than advertised capabilities.
+surfaces. On OpenClaw 2026.10.6, the native `main` catalog exposes Graph,
+ToDo, OneDrive, mail and calendar tools; tool admission alone does not prove
+end-to-end access. A read-only `microsoft_todo_read` `list_lists` call
+completed with 14 items, `truncated: false`, and no mutation. A read-only
+`onedrive_list` call for the `documents` root returned `forbidden`; the
+sanitized error included a session/context keyword, but the exact cause remains
+unresolved. Do not infer OneDrive access from another agent's prior success or
+change grants to bypass the denial. Mail/calendar operations were not exercised.
+Financial account connectors, wearables/Google Health and repository-driven
+Scout execution remain unverified integrations rather than advertised
+capabilities.
 
 ## AUREUS stock tracker
 

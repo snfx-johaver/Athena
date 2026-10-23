@@ -5,9 +5,15 @@ Microsoft Graph's OpenClaw connector is default-deny and requires an exact
 root or operation was not authorized; it is not evidence of failed Graph
 consent or a network outage. Provider denial uses `provider_access_denied`.
 
-The audit's generic OneDrive request failed, but an actual HEARTH request using
-the already-authorized `documents` root succeeded. No consent or permission
-expansion was needed.
+An earlier HEARTH request using the `documents` root succeeded; that does not
+prove access for the native `main` identity. On OpenClaw 2026.10.6, `main`
+exposed `onedrive_list` and its read policy included `documents`, but the
+read-only `tools.invoke` request (`rootLabel: documents`, empty relative path,
+limit 1) returned `forbidden` before plugin output. The sanitized error had a
+session/context keyword; its exact cause is unresolved. No provider, consent,
+network or resource-policy failure was established. Do not retry as another
+agent or expand grants to work around this result; qualify it in an
+acknowledged native `main` session or obtain runtime-owner diagnosis.
 
 Use `integrations/openclaw/configure-microsoft-root-hints.js` to project existing
 read grants into the selected agent's managed instruction block. It includes
@@ -17,8 +23,8 @@ credentials. It does not alter the connector policy or create new grants.
 ```sh
 node configure-microsoft-root-hints.js \
   --policy /home/node/.openclaw/microsoft-graph-policy.json5 \
-  --target /home/node/.openclaw/workspaces/hearth/AGENTS.md \
-  --agent hearth
+  --target /home/node/.openclaw/workspace/AGENTS.md \
+  --agent main
 ```
 
 The policy must be JSON-compatible. Review the dry-run hint output, then repeat
