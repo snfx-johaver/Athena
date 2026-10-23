@@ -344,7 +344,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
     post('keeper_graph_traverse', '/graph/traverse', 'Traverse the bounded typed Keeper graph.',
       { entity_id: id, depth: { type: 'integer', minimum: 1, maximum: 3 },
         limit: { type: 'integer', minimum: 1, maximum: 50 },
-        direction: { type: 'string', enum: ['incoming', 'outgoing', 'both'] },
+        direction: { type: 'string', enum: ['incoming', 'outgoing'] },
         predicate: { type: 'string', maxLength: 120 } }, ['entity_id']),
     post('keeper_semantic_search', '/semantic/search', 'Search indexed Keeper knowledge using configured pgvector retrieval.',
       { query: { type: 'string', minLength: 1, maxLength: 500 },

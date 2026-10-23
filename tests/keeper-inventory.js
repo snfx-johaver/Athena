@@ -138,7 +138,9 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
         case 'keeper_observation_history': return { revisions: await repo.history(owner, args.observation_id) };
         case 'keeper_state_list': return { state: await repo.listState(owner, args) };
         case 'keeper_inventory_reconcile': return repo.inventory(owner, args);
-        case 'keeper_graph_traverse': return { graph: { engine: 'apache_age', paths: [] } };
+        case 'keeper_graph_traverse':
+          assert.equal(args.direction, 'outgoing', 'Use a repository-supported traversal direction');
+          return { graph: { engine: 'apache_age', paths: [] } };
         default: throw new Error('Unexpected orchestration tool ' + name);
       }
     };

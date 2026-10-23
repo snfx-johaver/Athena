@@ -41,6 +41,8 @@ async function main() {
   };
   const tools = definitions.map(entry => entry.definition.create(context));
   assert.deepEqual(tools.map(item => item.name), names);
+  assert.deepEqual(tools.find(item => item.name === 'keeper_graph_traverse')
+    .parameters.properties.direction.enum, ['incoming', 'outgoing']);
   for (const item of tools) {
     assert.equal(item.parameters.additionalProperties, false, item.name);
   }

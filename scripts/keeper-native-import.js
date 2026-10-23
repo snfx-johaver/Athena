@@ -105,7 +105,7 @@ async function verify(invoke, payload) {
   if (root) {
     const capabilities = (await invoke('keeper_capabilities', {})).capabilities;
     assert.equal(capabilities?.graph?.available, true, 'Keeper Apache AGE capability is unavailable; canonical writes may still be persisted');
-    graph = (await invoke('keeper_graph_traverse', { entity_id: root, depth: 1, direction: 'both', limit: 10 })).graph;
+    graph = (await invoke('keeper_graph_traverse', { entity_id: root, depth: 1, direction: 'outgoing', limit: 10 })).graph;
     assert.equal(graph.engine, 'apache_age');
     assert.ok(Array.isArray(graph.paths));
   }

@@ -157,6 +157,28 @@ PostgreSQL/AGE/pgvector suite. Preparation from a fresh native UniFi receipt
 succeeded (10 devices, one 2,174-byte batch); no production ingestion or
 deployment is implied by that preparation.
 
+The coordinator-released initial run on 2026-10-23 used fresh native source
+evidence at 20:07:34.230 UTC, after the coordinator's full database backup and
+serialized app/plugin rollout. The prior logical snapshot contained zero
+entities/observations. One native batch persisted 10 source-identified device
+entities and 10 provenance-backed inventory facts; the unchanged new-key
+reconciliation appended zero canonical revisions. Native readback verified
+every identity/value/source and all 10 separate `inventory_seen` states.
+Actual Apache AGE traversal succeeded with zero paths, as expected for this
+source's unlinked devices. Configured provider-backed indexing persisted 10
+revision embeddings, and native pgvector search returned three results.
+
+The first graph readback exposed an advertised-schema mismatch: the plugin
+offered `direction: both`, while the repository supports only `incoming` and
+`outgoing`. The importer now uses `outgoing`, and the plugin advertises only
+those supported directions in patch v1.4.1. Verification/indexing then succeeded without
+repeating inventory writes or changing graph semantics. Private native source,
+backup, write/replay, readback, indexing and search receipts remain in the
+coordinator's staging directory under `keeper-source-payload-v1/prepared/`.
+No device action, extra source collection, schedule activation, direct SQL
+knowledge write or model inference was involved. HA/NAS/OneDrive/document
+ingestion and actual relationship population remain outside this initial run.
+
 ## OWL/RDF vocabulary (plugin v1.3.0)
 
 `keeper_ontology` accepts optional `format: "json" | "turtle" | "shacl"`.
