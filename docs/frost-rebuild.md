@@ -147,6 +147,73 @@ child's counts as visible text. This qualifies that reply-delivery path without
 rewriting child output or adding another executor. It does not qualify the
 Local model's broader planning or real device effects.
 
+### Local native reasoning and output budgeting
+
+The earlier Local qualification above used reasoning **off**. Both the
+provider's `reasoning: false` and SNFX's explicit `thinking: "off"` dispatch
+suppressed it. Those results cannot establish reasoning-enabled reliability.
+Native text, attachments and Talk now omit that override, leaving thinking
+under native model/session ownership.
+
+The candidate enables reasoning only for `vllm/nemotron`: `reasoning: true`,
+at least 8,192 output tokens within the 32,768-token context, and model params
+`thinking: "low"` plus `chat_template_kwargs.enable_thinking: true`.
+OpenClaw's vLLM profile is binary: native `low` is labelled **on**, not a claim
+of weak reasoning or graduated high/xhigh effort. Global and Cloud defaults,
+model aliases, existing conversation model selections and history are unchanged.
+Explicit `compat.thinkingFormat: "qwen-chat-template"` uses the supported
+provider implementation without relying on the Nemotron-3 name heuristic,
+which does not match the served ID `nemotron`. Renaming that API ID would also
+evade its exact-budget protection and is not the fix.
+
+The installed native base image
+`openclaw:snfx-release-17c8d17a`
+(`sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`)
+additionally hard-capped output at 1,024 inside its exact-budget transport.
+Initial 8,192-token diagnostics therefore rerouted to Cloud and are **not**
+Local reasoning evidence. `integrations/openclaw/nemotron-budget.cjs` makes
+one guarded correction: validate a positive safe-integer configured model
+budget and allow output up to that budget. It preserves exact post-hook
+tokenization, tokenizer validation, server/configured context limits,
+input-plus-output enforcement, endpoint binding and no-truncation protection.
+Missing, duplicated, changed or already-patched anchors fail explicitly.
+
+`integrations/openclaw/reasoning-runtime.Dockerfile` packages that correction
+as a reproducible layer over the exact installed native release, not a mutable
+running-container edit. Build with the integration directory as context:
+
+```sh
+docker build --network none -f integrations/openclaw/reasoning-runtime.Dockerfile \
+  -t openclaw:snfx-reasoning-budget-v1 integrations/openclaw
+```
+
+The deployed derived image is
+`sha256:7ab98010728ccef874d7a7c434e8406ef52f417fd8f2cbab47ec114af1b0202e`.
+Only the native Compose image selection changed; the prior Compose file was
+preserved privately for rollback. Authenticated Gateway health was verified
+after its startup. An upstream release needs fresh qualification of the
+version-specific module, rather than reusing this layer blindly.
+
+Pure patcher controls run through `test:guidance-sync` and `test:unit`.
+`tests/nemotron-budget-runtime.cjs <original-installed-module>` is a separate,
+offline native-image qualification: it executes the actual installed transport
+before/after correction with mocked HTTP. The original must reject 8,192;
+the correction must accept it, accept the exact context boundary and reject
+output overflow, invalid model budgets, invalid tokenizer responses, tokenizer
+failure, context overflow and truncation without calling completion.
+
+Real native comparison after deployment used fresh sessions with the identical
+read-only prompt. Off run `9e4303a1-c8fe-4f69-88aa-ebffd1b1f3f0`
+completed in about 50 seconds with no reasoning blocks; default/on run
+`5a9f38fd-97b4-402b-83b9-492489e3b116` completed in about 76 seconds with
+six reasoning blocks. Both terminal receipts identify `vllm/nemotron`,
+`rerouted: false`, and successful `agents_list` plus
+`homeassistant__ha_list_floors_areas` calls, returning 5 floors and 28 areas
+as visible prose without tool errors. Reasoning text was not published.
+This qualifies Local thinking and that read-only multi-tool path. The off
+control also succeeded, so it does not establish that thinking is universally
+more reliable, nor does it qualify delegation or device writes.
+
 ### Wake capture and rendering cost
 
 Pre-listener capture and transcription now participate in the existing visual

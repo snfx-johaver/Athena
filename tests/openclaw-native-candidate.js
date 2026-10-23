@@ -60,6 +60,37 @@ assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
 assert.deepEqual(buildNativeCandidate(candidate), candidate, 'candidate reset is idempotent');
+const local = structuredClone(source);
+local.models.providers.vllm.models = [{
+  id: 'nemotron', reasoning: false, maxTokens: 1024, contextWindow: 32768,
+  compat: { supportsStore: false },
+}, { id: 'other-model', reasoning: false, maxTokens: 512 }];
+local.agents.defaults.models['vllm/nemotron'] = { alias: 'nemotron', params: {
+  temperature: 0.6, chat_template_kwargs: { enable_thinking: false, fixture: true },
+} };
+const thinking = buildNativeCandidate(local);
+assert.deepEqual(thinking.models.providers.vllm.models[0], {
+  id: 'nemotron', reasoning: true, maxTokens: 8192, contextWindow: 32768,
+  compat: { supportsStore: false, thinkingFormat: 'qwen-chat-template' },
+});
+assert.deepEqual(thinking.agents.defaults.models['vllm/nemotron'], { alias: 'nemotron', params: {
+  temperature: 0.6, thinking: 'low',
+  chat_template_kwargs: { enable_thinking: true, fixture: true },
+} });
+assert.deepEqual(thinking.models.providers.vllm.models[1], local.models.providers.vllm.models[1]);
+assert.equal(thinking.agents.defaults.thinkingDefault, undefined, 'Cloud defaults remain native');
+assert.deepEqual(buildNativeCandidate(thinking), thinking);
+assert.equal(local.models.providers.vllm.models[0].reasoning, false, 'source is untouched');
+for (const maxTokens of [0, -1, 1.5, '8192', NaN, Infinity]) {
+  const invalid = structuredClone(local);
+  invalid.models.providers.vllm.models[0].maxTokens = maxTokens;
+  assert.throws(() => buildNativeCandidate(invalid), /maxTokens must be a positive safe integer/);
+}
+for (const contextWindow of [0, 8192, undefined, '32768']) {
+  const invalid = structuredClone(local);
+  invalid.models.providers.vllm.models[0].contextWindow = contextWindow;
+  assert.throws(() => buildNativeCandidate(invalid), /must leave room/);
+}
 const graph = structuredClone(source);
 graph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
   enabled: true, warningApprovalsRequired: true, policy: {

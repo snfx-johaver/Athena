@@ -23,7 +23,7 @@
     "test:keeper:composed": "node tests/keeper-composed-acceptance.js",
     "test:keeper:real-gateway": "node tests/keeper-real-gateway-acceptance.js",
     "test:native-entry": "node tests/frost-native-entry.js && node tests/conversation-model-modes.js && node tests/native-composer.js",
-    "test:guidance-sync": "node tests/openclaw-guidance-sync.cjs && node tests/frost-rebuild.js && node tests/nemotron-template.js",
+    "test:guidance-sync": "node tests/openclaw-guidance-sync.cjs && node tests/frost-rebuild.js && node tests/nemotron-template.js && node tests/nemotron-budget.js",
     "test:unifi": "node tests/unifi-direct.js && node tests/openclaw-native-candidate.js",
     "test:keeper-native": "node tests/keeper-native.js && node tests/openclaw-keeper-native.js",
     "test:envoy-draft": "node tests/envoy-scheduler-draft.js",

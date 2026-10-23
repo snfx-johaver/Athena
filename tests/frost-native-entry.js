@@ -313,6 +313,8 @@ async function voiceTransportControl(source, native) {
       assert.equal(dispatch.idempotencyKey, f.task.repository_context.nativeAgent.runId);
       assert.equal(dispatch.sessionKey, f.task.repository_context.nativeAgent.sessionKey);
       assert.equal(dispatch.model, undefined, 'chat.send does not accept a model field');
+      assert.equal(Object.hasOwn(dispatch, 'thinking'), false,
+        'Native attachment turns inherit native model/session thinking');
       assert.equal(dispatch.suppressCommandInterpretation, undefined,
         'A native user send must not set admin-only system provenance fields');
       assert.equal(f.calls.find(call => call.method === 'sessions.patch').params.model, 'mock/chosen-model');

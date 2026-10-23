@@ -2075,6 +2075,8 @@ async function httpTurnFixture(options = {}) {
         assert.equal(scenario.agentParams.idempotencyKey, runId);
         assert.equal(scenario.agentParams.sessionKey, sessionKeyFor(seed, 'main'));
         assert.equal(scenario.agentParams.model, 'vllm/nemotron');
+        assert.equal(Object.hasOwn(scenario.agentParams, 'thinking'), false,
+          'Native text turns inherit model/session thinking rather than forcing it off');
         assert.equal(scenario.agentParams.message, task.objective);
         assert.equal(scenario.agentParams.extraSystemPrompt, undefined,
           'native main receives no SNFX planner, receipt or response-policy system prompt');
@@ -4116,7 +4118,8 @@ async function httpTurnFixture(options = {}) {
         < scenario.talkParams.message.indexOf('USER REQUEST:'),
       'SNFX delivery requirements must remain outside and before the user request',
     );
-    assert.strictEqual(scenario.talkParams.thinking, 'off');
+    assert.strictEqual(Object.hasOwn(scenario.talkParams, 'thinking'), false,
+      'Native model/session reasoning settings must not be disabled by voice delivery');
     assert.strictEqual('fastMode' in scenario.talkParams, false);
     assert.strictEqual('model' in scenario.talkParams, false);
     assert.strictEqual(scenario.talkParams.deliver, false);

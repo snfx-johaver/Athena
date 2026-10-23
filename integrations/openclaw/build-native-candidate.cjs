@@ -51,6 +51,30 @@ function alignGraphNativeAccess(config) {
   }
 }
 
+function enableNativeNemotronReasoning(config) {
+  const models = config.models?.providers?.vllm?.models;
+  if (!Array.isArray(models)) return;
+  const model = models.find(entry => entry.id === 'nemotron');
+  if (!model) return;
+  model.reasoning = true;
+  if (model.maxTokens !== undefined && (!Number.isSafeInteger(model.maxTokens) || model.maxTokens < 1)) {
+    throw new Error('Nemotron maxTokens must be a positive safe integer');
+  }
+  model.maxTokens = Math.max(model.maxTokens ?? 0, 8192);
+  if (!Number.isSafeInteger(model.contextWindow) || model.maxTokens >= model.contextWindow) {
+    throw new Error('Nemotron reasoning output budget must leave room within a valid context window');
+  }
+  // Explicit template compatibility avoids relying on Nemotron's served-name heuristic.
+  model.compat = { ...model.compat, thinkingFormat: 'qwen-chat-template' };
+  const entries = config.agents.defaults.models ||= {};
+  const entry = entries['vllm/nemotron'] ||= {};
+  entry.params = {
+    ...entry.params,
+    thinking: 'low',
+    chat_template_kwargs: { ...entry.params?.chat_template_kwargs, enable_thinking: true },
+  };
+}
+
 function buildNativeCandidate(source) {
   object(source, 'config');
   assertResolved(source);
@@ -83,6 +107,7 @@ function buildNativeCandidate(source) {
     unifi.config = { ...object(unifi.config || {}, 'snfx-unifi.config'), authorityMode: 'frost-primary' };
   }
   alignGraphNativeAccess(candidate);
+  enableNativeNemotronReasoning(candidate);
   return candidate;
 }
 
@@ -106,4 +131,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { buildNativeCandidate, alignGraphNativeAccess };
+module.exports = { buildNativeCandidate, alignGraphNativeAccess, enableNativeNemotronReasoning };
