@@ -1,5 +1,14 @@
 # OpenClaw deployment integration
 
+## Staged Frost rebuild
+
+`frost-core/` supplies the fresh candidate identity, shared voice, contextual
+Council personas and isolated rehearsal generator. It does not transplant
+legacy policies, reset production or change unrelated site features.
+The private integration snapshot stays separate from active staging files.
+See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
+critical migration work and the approval-required production cutover.
+
 ## Direct UniFi ownership
 
 `snfx-unifi/` implements native GRID-owned Network and Protect API reads.

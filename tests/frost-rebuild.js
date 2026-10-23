@@ -1,0 +1,166 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-core/personas.cjs');
+const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
+const { main } = require('../scripts/stage-frost-rebuild');
+
+const fixture = {
+  gateway: { port: 18789, auth: { token: 'fixture-old-gateway-token' } },
+  models: { providers: { local: {
+    baseUrl: 'http://model.example.test:8000/v1',
+    api: 'openai-completions',
+    apiKey: 'fixture-provider-credential',
+    headers: { 'x-private': 'fixture-private-header' },
+    models: [{ id: 'fixture-model', name: 'Fixture', input: ['text'], contextWindow: 8192, maxTokens: 1024 }],
+  } } },
+  agents: {
+    defaults: { model: { primary: 'local/fixture-model', fallbacks: ['cloud/old'] },
+      skills: ['execution-contract'], elevatedDefault: 'full' },
+    entries: {
+      main: { name: 'Frost', workspace: '/live/workspace', tools: { deny: ['legacy-block'] } },
+      grid: { name: 'GRID', tools: { allow: ['legacy-network-only'] } },
+      envoy: { name: 'ENVOY', skills: ['legacy-receipt'], model: 'cloud/old' },
+    },
+  },
+  tools: { byProvider: { old: { deny: ['legacy-provider-block'] } } },
+  channels: { signal: { enabled: true, token: 'fixture-signal-credential' } },
+  bindings: [{ agentId: 'grid', match: { channel: 'signal' } }],
+  plugins: { entries: { 'existing-integration': { enabled: true, config: { credential: 'fixture-plugin-credential' } } } },
+  mcp: { servers: { useful: { url: 'http://mcp.example.test', token: 'fixture-mcp-credential' } } },
+  auth: { profiles: { existing: { provider: 'github-copilot' } } },
+};
+const token = 'fixture-new-token-'.repeat(3);
+let checks = 0;
+function check(label, fn) {
+  fn();
+  checks++;
+  console.log(`  ok ${label}`);
+}
+
+check('personas compose context without tool authority or worker claims', () => {
+  const result = personaContext(['hearth', 'grid']);
+  assert.equal(result.reasoningOwner, 'frost');
+  assert.equal(result.grantsAuthority, false);
+  assert.deepEqual(result.personas.map(persona => persona.name), ['HEARTH', 'GRID']);
+  assert.equal(PERSONAS.length, 12);
+  assert(Object.isFrozen(result.personas[0]));
+  assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
+  assert.throws(() => personaContext(['invented']), /Unknown/);
+  assert.throws(() => personaContext([]), /distinct/);
+});
+
+const before = structuredClone(fixture);
+const stage = createStage(fixture, { token });
+check('staging does not mutate integrations, identities or the source configuration', () => {
+  assert.deepEqual(fixture, before);
+  assert.deepEqual(stage.manifest.retainedAgents, Object.keys(fixture.agents.entries));
+  assert.deepEqual(stage.manifest.integrations.providers, ['local']);
+  assert.deepEqual(stage.manifest.integrations.channels, ['signal']);
+  assert.deepEqual(stage.manifest.integrations.plugins, ['existing-integration']);
+  assert.deepEqual(stage.manifest.integrations.mcpServers, ['useful']);
+});
+check('the active rehearsal inherits neither old policies nor old workspaces', () => {
+  const active = JSON.stringify(stage.config);
+  for (const old of ['legacy-', '/live/', 'execution-contract', 'cloud/old', 'fixture-old-gateway-token']) {
+    assert(!active.includes(old), old);
+  }
+  assert.equal(stage.config.agents.entries.grid.tools, undefined);
+  assert.equal(stage.config.agents.defaults.elevatedDefault, 'off');
+  assert.deepEqual(stage.config.agents.defaults.model.fallbacks, []);
+  assert.deepEqual(stage.config.agents.defaults.skills, ['frost-context']);
+});
+check('channels, automation, integrations, delegation and execution are inactive in rehearsal', () => {
+  assert.deepEqual(stage.config.channels, {});
+  assert.deepEqual(stage.config.bindings, []);
+  assert.equal(stage.config.mcp, undefined);
+  assert.equal(stage.config.plugins.entries, undefined);
+  assert.equal(stage.config.cron.enabled, false);
+  assert.equal(stage.config.cron.triggers.enabled, false);
+  assert.equal(stage.config.agents.defaults.heartbeat.every, '0m');
+  assert.deepEqual(stage.config.agents.defaults.subagents.allowAgents, []);
+  assert.deepEqual(stage.config.tools.allow, ['read', 'session_status']);
+  assert.equal(stage.config.tools.fs.workspaceOnly, true);
+  assert.equal(stage.manifest.productionCutover, false);
+  assert.equal(stage.manifest.integrations.activeInStage, false);
+});
+check('no production credentials appear in active staging files', () => {
+  const active = JSON.stringify(stage.files);
+  for (const secret of ['fixture-provider-credential', 'fixture-private-header',
+    'fixture-signal-credential', 'fixture-mcp-credential', 'fixture-plugin-credential']) {
+    assert(!active.includes(secret), secret);
+  }
+  assert.equal(stage.config.gateway.bind, 'loopback');
+  assert.notEqual(stage.config.gateway.port, fixture.gateway.port);
+});
+check('all agents use one verified identity and voice, not legacy specialist prompts', () => {
+  for (const id of stage.manifest.retainedAgents) {
+    const guidance = stage.files[`workspaces/${id}/AGENTS.md`];
+    assert.match(guidance, /cognitive partner and virtual Council lead/);
+    assert.match(guidance, /identity and working style of OpenClaw's primary agent/);
+    assert.match(guidance, /not another agent layer, router or orchestrator above OpenClaw/);
+    assert.match(guidance, /accomplished English butler/);
+    assert.match(guidance, /Best, Joris/);
+    assert.match(guidance, /A persona changes the expertise/);
+    assert(!guidance.includes('legacy-receipt'));
+    assert.equal(stage.files[`workspaces/${id}/VOICE.md`], stage.files['workspaces/main/VOICE.md']);
+    for (const source of stage.manifest.guidance) {
+      assert(guidance.includes(source.sha256));
+    }
+  }
+});
+check('manifest hashes cover the exact generated bytes', () => {
+  for (const [name, content] of Object.entries(stage.files)) {
+    assert.equal(stage.manifest.files[name], crypto.createHash('sha256').update(content).digest('hex'), name);
+  }
+});
+check('invalid or unresolved configuration cannot generate a rehearsal', () => {
+  for (const source of [
+    { ...fixture, agents: { ...fixture.agents, entries: {} } },
+    { ...fixture, agents: { ...fixture.agents, entries: { main: {}, 'bad/id': {} } } },
+    { ...fixture, agents: { ...fixture.agents, defaults: {} } },
+    { ...fixture, mcp: { $include: 'unresolved.json' } },
+  ]) assert.throws(() => createStage(source, { token }));
+  assert.throws(() => createStage(fixture, { token, port: 18789 }), /non-production/);
+  assert.throws(() => createStage(fixture, { token: 'short' }), /new staging token/);
+  assert.throws(() => createStage(fixture, { token: fixture.gateway.auth.token }), /new staging token/);
+  assert.throws(() => createStage({
+    ...fixture,
+    models: { providers: { old: { baseUrl: 'http://user:password@example.test', models: [] } } },
+  }), /embedded credentials/);
+  assert.throws(() => main([]), /Usage/);
+});
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-frost-rebuild-'));
+try {
+  const sourcePath = path.join(root, 'source.json');
+  const bytes = Buffer.from(JSON.stringify(fixture, null, 2));
+  fs.writeFileSync(sourcePath, bytes);
+  const output = path.join(root, 'stage');
+  const manifest = writeStage(sourcePath, output, { token });
+  check('the complete private snapshot is byte-identical, including preserved integration configuration', () => {
+    assert.deepEqual(fs.readFileSync(path.join(output, 'source.private.json')), bytes);
+    assert.deepEqual(fs.readFileSync(sourcePath), bytes);
+    assert.equal(manifest.sourceSha256, manifest.snapshotSha256);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'source.private.json'))), fixture);
+  });
+  check('staging refuses to overwrite an existing directory', () => {
+    assert.throws(() => writeStage(sourcePath, output, { token }), /already exist/);
+    assert.deepEqual(fs.readFileSync(path.join(output, 'source.private.json')), bytes);
+  });
+  check('the written config and manifest match the returned rehearsal', () => {
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'manifest.json'))), manifest);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'openclaw.stage.json'))), stage.config);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(path.join(output, 'source.private.json')).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(output).mode & 0o777, 0o700);
+    }
+  });
+} finally {
+  fs.rmSync(root, { recursive: true });
+}
+console.log(`Frost rebuild rehearsal: ${checks} checks passed`);

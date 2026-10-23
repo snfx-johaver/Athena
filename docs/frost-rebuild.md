@@ -1,0 +1,47 @@
+# Frost architecture rebuild
+
+## Scope and current state
+
+Frost is the identity, guidance and skills of OpenClaw's primary native agent. It is not a separate agent service, planner, router or orchestration layer above OpenClaw. Council personas supply context within that agent; OpenClaw supplies sessions, tools, optional workers, approvals and execution. SNFX supplies authenticated interface and presentation. This replaces the legacy policy/routing design rather than adding another agent or policy engine on top.
+
+The baseline generator is an **isolated guidance rehearsal**, not a completed rebuild or a production-ready configuration. It generates fresh workspaces for every configured agent, the shared identity and voice, a persona catalogue and one contextual skill. It does not enable native Agent mode on the SNFX server or modify a running Gateway.
+
+YouTube/QR, the social scheduler, Curator and Grid sections, the blog, unrelated administration and useful existing widgets remain outside the replacement scope. Shared modules cannot be removed merely because Frost stops using them. Scout/work changes are deferred.
+
+## Fresh baseline, preserved integrations
+
+Run `node scripts/stage-frost-rebuild.js --source <resolved-openclaw.json> --output <new-private-directory>`. The output parent must already exist; the output directory must not. The source must use the installed native `agents.entries` configuration shape with resolved includes.
+
+The command writes the source snapshot byte-for-byte as `source.private.json`, a separate `openclaw.stage.json`, fresh agent workspaces and a hash manifest. The snapshot contains sensitive integration configuration. Keep it on the deployment host in private storage; never commit it, expose it through SNFX or mount it into the rehearsal runtime.
+
+If the live file uses `$include`, preserve the original file and every included file separately before reading an effective configuration through the installed native CLI. Supply that resolved configuration to the generator. Its source hash describes the supplied effective file, not the original include graph; it does not replace the original-file backup. Unknown includes fail preparation rather than being silently discarded.
+
+Models, integrations, channels, credentials and useful tool configuration are retained in that snapshot, not erased or automatically reactivated. Staging retains agent IDs and names, but does not reuse their old workspaces, policy files, tool silos, model fallbacks, scheduled jobs or execution-contract prompts. The candidate model catalogue contains model definitions and endpoint metadata, not provider credentials or custom headers.
+
+The rehearsal intentionally has only workspace reads and session status. Channels, MCP integrations, delegation, heartbeat and automation are inactive. These are temporary rehearsal controls, **not the intended usability model**. The target allows routine reading, research, analysis and drafting without repeated permission requests, with consequential effects controlled once by the native runtime at the actual tool boundary.
+
+## Isolated validation
+
+Validate against the exact installed OpenClaw build in a separate disposable container. Use no network, no published ports, no Docker socket and a private temporary directory. Mount only the candidate config and generated workspaces, read-only, not production state, the private snapshot or existing agent credential directories. Prefer a read-only root filesystem. Some packaged images complete their package lifecycle on first CLI invocation; if that requires writes, permit only a disposable container layer, never a writable production mount. Run as an unprivileged user with all capabilities dropped and no privilege escalation.
+
+Native schema acceptance establishes configuration compatibility, not reasoning quality, tool enforcement or a successful integration. Rehearsal tests must also show that old policies and credentials do not enter active candidate files, all retained agents receive the same verified communication standard and errors cannot be reported as successful preparation.
+
+Pair native schema validation with an invalid-key control and check the native process exit code, `valid: false` and the exact planted-key issue. A successful CLI launch alone is not a passing measurement.
+
+Run `node tests/frost-rebuild.js` and `node tests/openclaw-guidance-sync.cjs`. The former is enrolled through `test:guidance-sync` in `test:unit`. Use Node 24.20.0 or later.
+
+## Critical changes before cutover
+
+The native Agent path already exists behind `SNFX_NATIVE_AGENT_MODE_ENABLED`, with runtime capability admission and durable run identity. The flag alone is not a deployment or qualification receipt.
+
+Some integration implementations enforce specialist ownership internally. UniFi reads, for example, currently require GRID invocation identity inside the plugin. Removing an agent's allowlist cannot make Frost perform those reads. These guards need a deliberate replacement aligned with native invocation authority before the cross-domain target can work.
+
+Remaining acceptance includes one native consequential-effect approval boundary for concrete MCP calls, reconnection of preserved integrations without old policy baggage, unified typed/spoken routing, existing widget/board contracts, structured Keeper provenance and durable worker recovery. Inventory automation owners so old and new schedules cannot both execute. Do not automatically replay an ambiguous external effect.
+
+## Canonical guidance and retirement
+
+`integrations/openclaw/frost-core/guidance/FROST.md` and `VOICE.md` are the candidate canonical sources. Every generated `AGENTS.md` is a hash-labelled projection; persona methods do not redefine the shared voice. At an approved cutover, explicitly replace the existing canonical source/projection wiring so two competing authorities cannot remain active.
+
+Keep obsolete policies and workspaces only as an inert rollback snapshot. Do not feed them into the replacement prompt, memory retrieval, skills or bootstrapping. Retire their active loaders and unused components only after replacement acceptance and a reverse-dependency check. Preserve live data, account credentials, receipts and unrelated site components.
+
+**Production cutover requires Joris's explicit approval.** A complete backup, fresh runtime identity checks, accepted integration/voice/worker controls, compatible SNFX deployment and verified rollback are prerequisites. This rehearsal is not authority to reset production approvals or remove live access controls before their replacement is ready.
