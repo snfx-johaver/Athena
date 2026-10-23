@@ -69,7 +69,7 @@ check('native automation outputs match Council boards, not conflicting diagram l
     curator: ['media-pulse'],
     pulse: ['wellbeing-trends'],
     envoy: ['draft-queue', 'social-engagement', 'events-appearances'],
-    keeper: ['database-health', 'source-coverage', 'knowledge-browser'],
+    keeper: ['database-health', 'source-coverage', 'knowledge-browser', 'boundaries-policies'],
     hub: [],
   };
   for (const automation of AUTOMATIONS) {
@@ -96,6 +96,25 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.throws(() => buildNativeAutomation('nexus'), /explicit native cron/);
   assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *\n--announce' }), /cron/);
   assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *', timeZone: 'not-a-zone' }), RangeError);
+});
+check('Keeper daily policy overview actively inventories controls without adding policy', () => {
+  const job = buildNativeAutomation('keeper', { cron: '0 8 * * *' });
+  const message = job.nativeArguments.at(-1);
+  assert.match(message, /boardId=boundaries-policies; title=Boundries and policies/);
+  assert.match(message, /actively inspect current accessible configuration/);
+  assert.match(message, /Current rule or guideline \| Everyday impact \| Why \/ who set it/);
+  assert.match(message, /including ordinary, intentional, healthy and unchanged ones/);
+  assert.match(message, /Do not filter the register to problems/);
+  assert.match(message, /non-security guidance/);
+  assert.match(message, /Keep unchanged rules visible every day/);
+  assert.match(message, /source_sections.detail/);
+  assert.match(message, /assistant-added choices and unknown origins/);
+  assert.match(message, /does not create, tighten, relax or enforce/);
+  assert.match(message, /Never call the inventory complete/);
+  assert.match(message, /do not publish credentials/);
+  assert.match(message, /source_sections/);
+  assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
+    /For Boundries and policies/);
 });
 
 const before = structuredClone(fixture);

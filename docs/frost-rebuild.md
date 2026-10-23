@@ -158,6 +158,33 @@ Keep obsolete policies and workspaces only as an inert rollback snapshot. Do not
 
 ## Automations follow the boards
 
+Keeper additionally publishes **Boundries and policies** (stable board ID
+`boundaries-policies`) in its daily 08:00 Europe/Amsterdam refresh. It actively
+inventories accessible configuration and policy evidence across the estate,
+including healthy, intentional and unchanged rules plus non-security
+guidelines. The main view is a grouped current register, with the full
+item-by-item table in the report; changes and issues are secondary sections.
+It explains everyday impact and origin in plain English, highlights changes
+and unnecessary friction, and shows uninspected areas explicitly. This is
+visibility, not a new enforcement or approval layer; it never changes controls
+or exposes credentials to produce its overview.
+
+The existing Keeper job was updated in place, preserving its identity,
+enabled state, daily cadence and no-delivery setting; other jobs were
+unchanged. All active workspaces received the updated catalogue. A first
+reviewed register was published privately through the existing authenticated
+ingest route, with current configuration, live schedule inventory, deployed
+code and guidance evidence. It includes unchanged/healthy rules and ordinary
+guidelines, not just exceptions. The host/work/device areas not fully inspected
+are explicitly unknown.
+
+Automatic end-to-end publication is not yet qualified: the first local-model
+refresh returned a malformed tool call; a one-run cloud attempt repeatedly
+submitted invalid executive metadata and was stopped. Its model override was
+removed, and the daily payload was restored and updated with exact format and
+live-inventory guidance. The initial reviewed publication is not represented
+as a successful autonomous refresh or proof of tomorrow's publication.
+
 `frost-core/automations.cjs` is the single output catalogue, based on the boards at the top of architecture slide 5 and the fuller Council board definitions on slide 2 of the supplied deck. Those board definitions take precedence over conflicting automation labels lower in the diagram. NEXUS produces Daily Brief and Open Loops, not a research queue; GRID produces Infrastructure Pulse and Graphs & Insights; the other personas likewise produce their defined board set.
 
 The rehearsal writes that catalogue to `automation-plan.json` and each workspace's `AUTOMATIONS.json`. All entries remain disabled and have no assumed cadence. `buildNativeAutomation(persona, { cron, timeZone })` prepares native `cron add` argument arrays using OpenClaw's verified `--agent main`, `--session isolated`, `--declaration-key`, `--disabled` and `--no-deliver` interface. It does not execute a command, invent a new scheduler or activate jobs. The native runtime must validate the supplied cron expression.
