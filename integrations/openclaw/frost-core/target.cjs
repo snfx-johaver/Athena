@@ -1,0 +1,103 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const path = require('node:path');
+const { createStage } = require('./stage.cjs');
+const { buildNativeCandidate } = require('../build-native-candidate.cjs');
+
+const STATE_ROOT = '/home/node/.openclaw';
+const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+
+function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
+  if (typeof runtimeRoot !== 'string'
+      || runtimeRoot !== runtimeRoot.trim()
+      || !/^\/home\/node\/\.openclaw\/frost-native-[a-z0-9-]+$/.test(runtimeRoot)) {
+    throw new Error('Use a new versioned frost-native directory under the native state root');
+  }
+  const endpoint = new URL(keeperEndpoint);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password
+      || endpoint.search || endpoint.hash || !endpoint.pathname.endsWith('/api/frost/keeper-native')) {
+    throw new Error('Keeper requires an HTTPS native bridge endpoint without embedded credentials');
+  }
+  const rehearsal = createStage(source);
+  const config = buildNativeCandidate(source);
+  const files = {};
+  for (const [name, content] of Object.entries(rehearsal.files)) {
+    if (name === 'openclaw.stage.json') continue;
+    files[name] = content.replaceAll(
+      'This isolated rehearsal has no live integration credentials, active channels or automation.',
+      'Use native tools and approvals. Automation definitions do not mean schedules are active.',
+    );
+  }
+  const credentialCopies = [];
+  for (const [id, entry] of Object.entries(config.agents.entries)) {
+    const oldAgentDir = entry.agentDir || `${STATE_ROOT}/agents/${id}/agent`;
+    if (!path.posix.isAbsolute(oldAgentDir) || path.posix.normalize(oldAgentDir) !== oldAgentDir) {
+      throw new Error('Agent credential source must be an absolute normalized native path');
+    }
+    entry.workspace = `${runtimeRoot}/workspaces/${id}`;
+    entry.agentDir = `${runtimeRoot}/agents/${id}/agent`;
+    entry.skills = ['frost-context'];
+    delete entry.memory;
+    if (entry.subagents) delete entry.subagents.allowAgents;
+    credentialCopies.push({
+      agentId: id,
+      source: `${oldAgentDir}/auth-profiles.json`,
+      destination: `${entry.agentDir}/auth-profiles.json`,
+    });
+  }
+  config.agents.defaults.workspace = config.agents.entries.main.workspace;
+  config.agents.defaults.skills = ['frost-context'];
+  config.agents.defaults.systemAgent = { agentId: 'main' };
+  config.agents.defaults.heartbeat = { agentId: 'main', every: '0m' };
+  delete config.agents.defaults.subagents.allowAgents;
+  config.agents.entries.main.identity = { name: 'Frost' };
+  config.skills = { allowBundled: [], workshop: { autonomous: { mode: 'propose' } } };
+  config.memory = { search: { enabled: false } };
+  config.cron = { ...config.cron, enabled: false, triggers: { enabled: false } };
+  config.bindings = (config.bindings || []).map(binding => ({ ...binding, agentId: 'main' }));
+  if (config.talk) config.talk.agentId = 'main';
+  const plugins = config.plugins || (config.plugins = {});
+  plugins.entries = plugins.entries || {};
+  plugins.entries['snfx-private-instruction-guidance'] = { enabled: false };
+  plugins.entries['memory-core'] = { enabled: false };
+  plugins.slots = { ...plugins.slots, memory: 'none' };
+  const keeperPath = `${runtimeRoot}/extensions/snfx-keeper-native`;
+  plugins.entries['snfx-keeper-native'] = { enabled: true, config: { endpoint: endpoint.toString() } };
+  plugins.load = {
+    ...plugins.load,
+    paths: [...new Set([...(plugins.load?.paths || []), keeperPath])],
+  };
+  if (plugins.allow) {
+    plugins.allow = [...new Set([...plugins.allow, 'snfx-keeper-native'])]
+      .filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id));
+  }
+  config.tools.alsoAllow = [...new Set([...config.tools.alsoAllow, 'snfx-keeper-native'])]
+    .filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id)).sort();
+  files['openclaw.target.private.json'] = JSON.stringify(config, null, 2) + '\n';
+  return {
+    config,
+    files,
+    manifest: {
+      version: 1,
+      phase: 'complete-native-candidate',
+      productionCutover: false,
+      runtimeRoot,
+      retainedAgents: Object.keys(config.agents.entries),
+      guidance: rehearsal.manifest.guidance,
+      credentialCopies,
+      disabledLoaders: ['snfx-private-instruction-guidance', 'memory-core'],
+      schedulesEnabled: false,
+      files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, digest(content)])),
+      requiresBeforeCutover: [
+        'Copy only declared native auth profiles into fresh agent directories; never old prompts or memory.',
+        'Install the reviewed plugin sources into the candidate and validate with the installed native build.',
+        'Qualify native invocation, owner binding, final-effect approvals, recovery and typed/voice routing.',
+        'Inventory and retire old schedules before enabling replacement jobs with explicit cadences.',
+        'Take verified application, native configuration and database backups; verify rollback.',
+      ],
+    },
+  };
+}
+
+module.exports = { createTarget };
