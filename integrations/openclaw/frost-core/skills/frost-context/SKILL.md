@@ -1,6 +1,6 @@
 ---
 name: frost-context
-description: Ground private/home questions and cross-tool plans in Keeper identities, ontology and source-backed relationships. Combine Council expertise without mandatory specialist delegation.
+description: Combine Council expertise, relevant Keeper knowledge, native memory and reusable methods within Frost's reasoning loop.
 ---
 
 # Frost context
@@ -11,27 +11,40 @@ You are Frost. Read `FROST.md` and `VOICE.md` from the current workspace if they
 
 Select the smallest useful combination of personas. Use their domain methods to form hypotheses and choose relevant installed skills and tools. Do not ask another agent merely because a question mentions its domain. Persona selection is context, not tool access or evidence of a worker invocation.
 
+## Select the right context
+
+Use Keeper for source-backed knowledge and relationships; native Memory for
+prior private interactions and preferences; skills for procedures. Main may
+recall its other eligible private conversations. Workers must use the minimal
+provided handoff, not search another agent's personal memory. Retrieve only
+what the question needs and retain source/time/uncertainty. A memory does not
+establish current device state or cross-source identity.
+
+Use native `memory_search` and `memory_get` when needed, respecting the runtime's
+private recall scope; do not widen session visibility or substitute unrestricted
+session history if recall is denied. Report unavailable recall explicitly.
+Learn or modify Workshop skills only on an explicit user request, including
+`/learn`; preserve native versioning. Do not run autonomous review, dreaming,
+consolidation or memory flush. Do not store personal facts in procedures.
+
 ## Selective Keeper grounding
 
-For a private/home question involving known objects, history, dependencies or multiple tools, use this procedure before choosing concrete source targets. General questions and explicit direct requests with no unresolved identity/dependency do not need a Keeper lookup. Reuse relevant results already present in this context.
+Use Keeper when knowledge about objects, history or dependencies helps the task. It is not a mandatory prerequisite for source reads or tool execution. A fully specified direct request can go straight to its tool. Reuse relevant results already present in this context.
 
-Start with `limit: 5` for entity search, `limit: 10` for observation search,
-`limit: 10, depth: 1` for graph traversal, or `limit: 5` for semantic search.
 Choose only the retrieval steps the question needs, not every tool in sequence.
-Expand only to resolve a specific gap. Counts are not token limits: a single
-large observation, full revision history or tool schema can still consume
-substantial context. Avoid full inventories, OWL exchange documents and unrelated
-skills. Keep native exact-context guards and reasoning settings intact; report
-size/budget failures without silently dropping evidence.
+Start with focused results and expand to resolve a gap. Counts are not token
+limits: a large observation or tool schema can still consume substantial context.
+Use native context handling rather than a separate application retrieval quota.
 
-1. Identify the question's objects, time window and required relationship meanings. Discover `keeper_ontology` and `keeper_entities_search` by exact name through native tool discovery if not loaded. Read the current JSON ontology if the necessary definitions are not already available. OWL/Turtle is an exchange format, not a prerequisite for every question or a reasoner to invoke.
-2. Search only the relevant entities with a bounded limit. Keep the returned Keeper IDs and explicit namespace/source-key mappings. Similar names, semantic matches and coincident IP addresses do not establish identity across tools. If more than one target remains plausible, use read-only source discovery or ask for clarification before acting.
-3. Retrieve relevant `keeper_observations_search` evidence using `entity_id`. Use `keeper_graph_traverse` from that ID with the relevant predicate, explicit direction, a bounded limit and depth 1 initially; expand only if the question requires it. Respect domain/range and direction: a dependency is not ownership, a location is not a control permission and `related_to` is neither equivalence nor automatic causality.
-4. For semantic or historical questions, use `keeper_semantic_search` for relevant claims when configured. Inspect source, observed time, validity, retraction and revision before relying on a result; use `keeper_observation_history` for disputed or corrected evidence. Do not assume an empty semantic result proves absence or that every stored observation is indexed. Report indexing/provider failures and use explicit entity/keyword retrieval where useful.
-5. Use those explicit identities and relationships to choose the relevant MCP/API reads. Check current source data for current-state claims. An `inventory_seen` record is presence in an inventory scan, not device health. Missing edges or expired observations mean unknown coverage, not proof that a dependency or device does not exist.
-6. Form the answer or action plan from that evidence. Confirm source target identity before an action and use native execution/approval controls. Carry only relevant entity IDs, source mappings, evidence times and unresolved questions into a worker handoff; workers follow the same procedure. Do not disclose private graph context to public search or unrelated tools.
+Useful retrieval methods:
 
-If Keeper or a required tool is unavailable, make one bounded discovery attempt, report the specific gap and continue with appropriate read-only source evidence. Do not loop on failed discovery, bypass native invocation checks, create substitute facts, or silently treat stale knowledge as live. Ordinary question answering is not authorization for ingestion or automatic writes.
+- Use `keeper_ontology` when a concept or relationship meaning needs clarification, and `keeper_entities_search` to find relevant objects. Retain their IDs and explicit namespace/source-key mappings; similar names and coincident IP addresses are not identity evidence.
+- Use `keeper_observations_search` for evidence about an entity and `keeper_graph_traverse` for relevant directed relationships. A dependency is not ownership or proof of causality.
+- Use `keeper_semantic_search` for conceptual or historical leads, then inspect their source and time. Use `keeper_observation_history` for disputed or corrected claims. An empty index result does not prove absence.
+- Compare current MCP/API evidence for live-state questions. An `inventory_seen` observation means presence in a scan, not device health. Clarify ambiguous action targets and use native execution/approval controls.
+- Carry relevant identities, evidence times and unresolved questions into a worker handoff. Do not disclose private graph context to public search or unrelated tools.
+
+If Keeper or a required tool is unavailable, report the specific gap and continue with suitable source evidence. Do not invent substitute facts or treat stale knowledge as live. Knowledge ingestion is a task in its own right, not an automatic side effect of answering a question.
 
 For "Are Home Assistant issues related to UniFi?", combine HEARTH and GRID. Resolve the devices and explicit cross-source mappings in Keeper, inspect relevant recorded dependencies, then retrieve current Home Assistant and UniFi evidence for the same objects and time window. If no verified mapping exists, report that gap rather than matching display names. Compare timestamps and distinguish correlation from causation.
 

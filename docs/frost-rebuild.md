@@ -2,6 +2,62 @@
 
 ## Scope and current state
 
+**Architecture-led modernization, 2026-10-23:** the user explicitly prefers a
+fresh implementation from the supplied architecture and guidance over carrying
+forward old rules, boundaries or compatibility layers. The original
+`Frost-updated.pptx`, slides 3 and 5, remains the design source: one Frost loop,
+personas as context, native tools/execution/approvals, Keeper shared knowledge,
+exceptional workers and a thin authenticated SNFX experience. Real resource
+permissions and work/private separation remain; historical SNFX policy code
+does not become a requirement merely because it existed.
+
+Canonical guidance now removes the mandatory Keeper-before-source lookup and
+fixed assistant-designed retrieval quotas. Keeper offers useful knowledge
+methods inside reasoning, not another tool-admission gate. Apache AGE and
+pgvector are explicit architectural representations without claiming their
+contents are populated. The modern adapter, ingestion, integrations and voice
+workstreams are coordinated separately; their code and production acceptance
+remain distinct from this guidance correction.
+
+**Post-upgrade configuration review, 2026-10-23:** production remains on
+OpenClaw 2026.10.6 at the user's request. The installed config validates without
+warnings, but this does not qualify the SNFX execution adapter. An isolated
+Gateway using the same image and actual SDK connection rejects adapter
+execution with `native_policy_unverified` before inference: its authenticated
+hello does not advertise `mcp.final_effect_approval.v1` or
+`subagents.spawn_parent_outcome.v1`. Both declarations exist in the retained
+custom 2026.9.8 runtime, not the new official base. Direct native CLI/model
+success therefore did not establish end-to-end SNFX upgrade compatibility.
+The conversational adapter changes described below remain undeployed.
+
+Do not port those declarations alone or remove admission merely to get a
+successful turn. The installed runtime has native approval and subagent
+machinery, but its producer contracts differ: the current MCP harness uses
+session permission posture and server approval modes, and the subagent registry
+uses native execution/delivery state and requester-session incarnation.
+SNFX's older projection expects exact spawn-parent run IDs and outcome fields
+that this build does not produce under those names. First determine which
+application consumers still require these guarantees and adapt them to
+supported native evidence; do not reconstruct a second execution policy.
+The existing custom Graph, UniFi and Keeper boundaries remain independent.
+
+The read-only live configuration/catalogue review distinguishes:
+
+| Area | Finding |
+| --- | --- |
+| Private memory | Main exposes `memory_search`/`memory_get`; the local embedding provider, worker exclusions, dreaming-off and memory-flush-off settings are intentional, not cleanup targets. Automatic recall remains unqualified; explicit source retrieval succeeded. |
+| Skill Workshop | `skill_workshop` is in the effective core catalogue while autonomous mode remains off. Keep explicit-learning guidance; do not enable background learning as cleanup. |
+| Native routing | Main identity/system-agent/channel bindings, twelve personas, delegation limits and existing plugin authority remain relevant. A configured tool is not a completed action. |
+| Tool/plugin lists | The actual session catalogue contains 44 core, 49 plugin and 163 MCP entries. Provider enablement and optional-plugin tool admission are different mechanisms; apparently repeated names are not sufficient evidence for removal. |
+| Browser | Effective tools report `browser-plugin-not-allowed`: legacy browser relay config remains, while the browser plugin is explicitly disabled and excluded from `plugins.allow`. Resolve whether native browser use is wanted; neither enable it nor remove the shared allowlist to silence the notice. |
+| Old guidance loader | `snfx-private-instruction-guidance` is disabled and outside the plugin allowlist. Its disabled entry is a removal candidate after checking installation/autoload behavior, not an active second prompt loader. |
+| Elevation | `elevatedDefault: "full"` is not what grants exec access in the current unsandboxed setup; native documentation says elevated mode affects sandboxed agents. Keep tool policy, host approval policy and this conditional default distinct. |
+| Recall tuning | Active Memory's 60000 ms budget is a diagnostic override of the installed 15000 ms API-route default, not an established requirement or proof of successful automatic recall. Revisit it with conversational acceptance. |
+
+No live configuration, permissions, integration credentials, channel bindings
+or schedules were changed by this review. Compatibility remediation remains
+open; a valid configuration and a loaded tool catalogue are not a release gate.
+
 **Native control integration, 2026-10-23:** the single-route controls, explicit
 voice interruption and consolidated Activity presentation below were deployed
 as application payload `9f8370ce`. Keeper v1.1.1 is installed in the native
@@ -317,6 +373,49 @@ Local reasoning/tool path, not delegation or all integrations. Earlier
 v1/v2 diagnostics rerouted to Cloud and are not Local success evidence.
 Agent, channel, binding, MCP, cron and memory configuration remained
 unchanged; Workshop alone migrated from invalid `propose` to `off`.
+
+### Knowledge, private memory and explicit learning
+
+Keeper is the Knowledge Domain: permitted NAS/OneDrive/database/document or
+external sources, source-backed facts, provenance, ontology, relationships and
+selective retrieval. Documents need not move from their original system.
+OpenClaw Memory covers prior interactions and preferences. Skill Workshop
+holds reusable procedures. Frost combines these within native OpenClaw reasoning
+and execution, not through an additional SNFX router.
+
+`frost-core/memory.cjs` applies the reviewed private-memory configuration to an
+existing native config without changing channel bindings, model defaults,
+MCP credentials, integration grants or action approvals. It uses the existing
+local Ollama endpoint and `nomic-embed-text:latest`, with no external embedding
+fallback and no extra indexed directories. Main alone has memory search and
+private cross-conversation recall; workers get necessary context via handoff.
+The built-in memory provider enforces same-agent private recall and excludes
+the current conversation, groups/channels and unclassified sources. Ordinary
+session-tool permissions are not widened.
+
+Dreaming, pre-compaction memory flush and autonomous Workshop review/cleanup
+are explicitly disabled. Native `/learn` remains available on user request;
+native version history/undo owns learned skills. Foreground skill changes
+require an explicit user request in canonical guidance, not a new enforcement
+plugin. Existing file-write/tool permissions remain unchanged; these settings
+do not make the workspace immutable.
+
+Normal admitted SNFX conversation turns use native `chat.send`, including plain
+text, so OpenClaw's interactive memory hooks can run. File turns already used
+this path. The verified conversation model preference supplies Auto/pinned
+selection; it is not a per-turn model field. Capability-scoped actions retain
+the native `agent` contract and do not become personalized conversations.
+Metadata/cancellation actions and legacy task execution remain unchanged.
+
+An available plugin or index is not proof of recall. Native CLI search and
+headless `agent` commands do not establish interactive recall. Rebuild an
+incompatible index explicitly using `openclaw memory index --force --agent main`,
+then check embedding readiness, index identity, positive/empty controls and a
+separate private source/destination conversation with a unique synthetic code.
+Retain unavailable/timeout outcomes rather than guessing remembered facts.
+Recalled infrastructure claims still need current source verification before
+becoming Keeper evidence or action targets. This change does not populate the
+still-unqualified Keeper inventory or add a new document ingestion pipeline.
 
 ### Keeper inventory ingestion
 
