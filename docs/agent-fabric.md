@@ -3,9 +3,13 @@
 ## Native Agent migration (disabled)
 
 `SNFX_NATIVE_AGENT_MODE_ENABLED=true` selects the new OpenClaw Agent origin
-before the Direct classifier for both typed and voice turns. It is off by
-default. Direct mode, explicit browser tasks, widgets and site status routes
-are unchanged. This flag is not capability or approval qualification:
+before every legacy intent handler for both typed and voice turns when
+Agent mode and OpenClaw are selected. It is off by default. On that selection,
+greetings, status questions, browser requests, persona mentions and widget
+commands all reach native main as original user intent. Frost is the identity
+and guidance of that OpenClaw main agent, not another SNFX reasoning layer.
+Direct mode, unselected legacy Agent mode, explicit widget/browser UI controls
+and unrelated site routes remain unchanged. This flag is not capability or approval qualification:
 the native adapter also requires the production server's admission function.
 It checks the authenticated Gateway hello for both semantic capabilities
 `mcp.final_effect_approval.v1` and `subagents.spawn_parent_outcome.v1`,
@@ -107,7 +111,11 @@ Native turns reuse existing owned conversations, tasks, runs, events and task
 recovery UI. They do not normalize a Fabric operation, generate handoff grants,
 dispatch application-planned children, or require model-written execution
 receipts. OpenClaw receives the original turn, selected model and its ordinary
-native configuration. Existing response privacy/source checks still apply.
+native configuration. Native output is not rewritten or rejected by SNFX's
+legacy sentence-count, aggregate projection, publisher registry or execution
+receipt policies. Native main owns response reasoning and policy; transport
+admission, ownership, explicit source restrictions and approval qualification
+remain enforced.
 The server derives the session from owner, conversation and runtime, not model;
 it reserves a native run UUID before dispatch. A unique turn ID is idempotent
 only for the same conversation, text and model. Only one native turn may be
@@ -121,6 +129,13 @@ retain one physical session identity, and pair control/nested results with their
 observed starts. Discovery controls are not concrete effect evidence. Native
 approvals remain authoritative; bounded and legacy calls still require their
 existing tool policies and verified deferred surfaces.
+
+Native main also owns retries, fallback tool selection and explanations of
+unavailable capabilities. SNFX's legacy repeated-probe counters and tool-error
+answer vetoes do not abort or rewrite these native turns. The transport still
+enforces the turn budget, native admission, exact event/session identity,
+capability-scope receipts and explicit cancellation; an event policy violation
+still stops execution.
 
 Native root answers are saved server-side in the existing chat messages,
 independent of the browser's lifetime. The task UUID is the message uniqueness
@@ -158,7 +173,7 @@ the task and its single run unresolved and retain the conversation reservation;
 they do not become `empty_response`, success or a replay. Metadata-only recovery
 uses the same bound receipt and requires a complete graph, no active/unknown
 descendants, settled current-turn children and authoritative empty approvals.
-Existing response constraints still apply. The atomic settlement winner updates
+SNFX does not reclassify or rewrite that native answer. The atomic settlement winner updates
 the original Fabric task/run and stores the continuation evidence for normal
 server-owned conversation recovery. Cancellation requested locally cannot be
 overwritten by a late success. None of these outcomes certifies physical
@@ -172,6 +187,30 @@ reported as completed-before-stop evidence, never relabelled as aborted.
 This consumer contract requires coordinated native producer qualification;
 its presence in this repository is not a claim of production deployment or
 successful live acceptance.
+
+### Native presentation and voice
+
+The verified native `presentation_present_widget` tool may return an existing
+typed `details.presentation` request. SNFX accepts it only from the correlated
+successful tool result, replaces request/task/run identity with server-owned
+bindings, validates the existing widget schema and enabled catalog, and persists
+`task.presentation_requested`. This event requests presentation; it is not a
+receipt that the browser rendered anything. The current owning browser forwards
+it through `frost:native-presentation` to the existing widget coordinator, which
+retains its catalog and authorization checks. Arbitrary HTML, unknown or disabled
+widgets and foreign-run results are not presentation actions. Existing explicit
+widget controls and layout preferences remain available.
+
+Voice uses the same durable task transport, selected native model, approvals and
+cancellation as typed chat. A completed native answer is spoken through the
+existing speech pipeline without duplicating its persisted chat message. A
+missing native voice bridge is an explicit failure, never a fallback through
+legacy browser, widget, intent or specialist routing.
+
+`npm run test:native-entry` exercises the actual task router, native adapter,
+voice dispatch and presentation binding with inert fixtures and planted
+failing controls. It makes no live service or model calls and does not qualify
+a production runtime.
 
 Already claimed, disconnected or archived native runs are never automatically
 resubmitted or rotated to a replacement session. Stale native tasks remain

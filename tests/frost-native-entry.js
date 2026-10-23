@@ -1,0 +1,365 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createAgentRouter } = require('../lib/agentRouter');
+const { createAgentFabric } = require('../lib/agentFabric');
+const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+const { nativeAgentModeEnabled, ORIGIN } = require('../lib/nativeAgentMode');
+const { bindNativePresentation } = require('../lib/nativeAgentPresentation');
+const { sessionKeyFor } = require('../lib/openclawAgent');
+
+const conversationId = crypto.randomUUID();
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+let passed = 0;
+async function check(name, run) {
+  await run();
+  console.log(`ok ${name}`);
+  passed++;
+}
+
+function routeFixture({ enabled = true, admitted = true } = {}) {
+  const tasks = new Map();
+  const queued = [];
+  const env = { SNFX_NATIVE_AGENT_MODE_ENABLED: String(enabled) };
+  const repository = {
+    async getTaskByCorrelation(owner, correlation) {
+      return [...tasks.values()].find(task => task.owner === owner && task.correlation_id === correlation);
+    },
+    async getTask(id, owner) {
+      const task = tasks.get(id);
+      return task && (!owner || task.owner === owner) ? task : null;
+    },
+    async addEvent(input) { return input; },
+    async createTask(input) {
+      const task = {
+        id: crypto.randomUUID(), owner: input.owner, objective: input.objective,
+        agent_id: input.agentId, runtime_id: input.runtimeId, status: 'queued',
+        repository_context: input.repositoryContext, correlation_id: input.correlationId,
+        capability_profiles: input.capabilityProfiles,
+      };
+      tasks.set(task.id, task);
+      return task;
+    },
+  };
+  const service = createAgentFabric({
+    repository, env,
+    readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
+    validateModel: async model => ({ ok: model === 'fixture-model', status: 400, error: 'Invalid model' }),
+    adapters: new Map([['openclaw', {
+      capabilities: {},
+      async admitNativeTurn(task) {
+        if (!admitted) return { ok: false, status: 409, error: 'Fixture admission unavailable' };
+        const native = task.repository_context.nativeAgent;
+        return { ok: true, ...(native.capabilityScope ? { nativeScopeAvailability: {
+          version: 1, capability: 'agents.capability_scope.v1', scope: native.capabilityScope,
+          runId: native.runId, sessionKey: native.sessionKey,
+          server: { buildId: 'fixture', bootId: 'fixture', connId: 'fixture' },
+        } } : {}) };
+      },
+    }]]),
+  });
+  service.setDispatcher({ async enqueue(id) { queued.push(id); } });
+  const router = createAgentRouter({ service, repository, audit() {} });
+  return {
+    tasks, queued,
+    post(body, owner = 'alice') {
+      return new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200,
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); },
+        };
+        router.handle({ method: 'POST', url: '/tasks', session: { username: owner }, body }, res,
+          error => reject(error || new Error('The actual task route did not respond')));
+      });
+    },
+  };
+}
+
+function nativeInput(objective) {
+  return {
+    mode: 'native-agent', runtimeId: 'openclaw', agentId: 'grid',
+    conversationId, turnId: crypto.randomUUID(), objective, model: 'fixture-model',
+  };
+}
+
+function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false,
+  attempts = 1, unavailable = false } = {}) {
+  const calls = [];
+  const lifecycle = [];
+  const sessionId = crypto.randomUUID();
+  const task = {
+    id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), agent_id: 'main', runtime_id: 'openclaw',
+    objective: 'Return exactly OK and nothing else', repository_context: {
+      nativeAgent: { origin: ORIGIN, sessionSeed: 'inert-native-fixture', runId: crypto.randomUUID() },
+    },
+  };
+  task.repository_context.nativeAgent.sessionKey = sessionKeyFor('inert-native-fixture');
+  const presentation = { type: 'widget.present', version: 1, widgetId: 'clock',
+    behavior: ['open', 'focus'], reason: 'runtime-request', source: 'openclaw',
+    requestId: 'model-supplied-request', taskId: 'model-task', runId: 'model-run', ttlMs: 10000 };
+  class GatewayClient {
+    constructor(options) { this.options = options; }
+    start() {
+      this.options.onHelloOk({
+        type: 'hello-ok', server: { buildId: 'fixture', bootId: 'fixture', connId: 'fixture' },
+        auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
+        features: { capabilities: ['mcp.final_effect_approval.v1', 'subagents.spawn_parent_outcome.v1'] },
+      });
+    }
+    async request(method, params) {
+      calls.push({ method, params });
+      if (method === 'sessions.describe') return {
+        session: { key: params.key, sessionId, lifecycleRevision: 'fixture-revision' },
+      };
+      if (method === 'chat.history') return { messages: [] };
+      if (method === 'sessions.messages.subscribe') return {
+        subscribed: true, key: params.key, agentId: 'main',
+        approvalReplay: { sessionKey: params.key, updatedAtMs: 1, truncated: false, approvals: [] },
+      };
+      if (method === 'sessions.messages.unsubscribe') return { ok: true };
+      if (method === 'sessions.list') return {
+        sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null,
+      };
+      if (method === 'agent') {
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          for (const [offset, phase] of [[1, 'start'], [2, 'result'], [2, 'result']]) {
+            this.options.onEvent({ event: 'agent', payload: {
+              runId: wrongRun ? 'foreign-run' : params.idempotencyKey, sessionKey: params.sessionKey,
+              sessionId, seq: attempt * 2 + offset, stream: 'tool', data: {
+                phase, toolName: tool, toolCallId: `fixture-call-${attempt}`,
+                ...(phase === 'start' ? { args: { widgetId: 'clock' } }
+                  : { result: { details: unavailable
+                    ? { ok: false, error: 'capability_unavailable' } : { presentation } } }),
+              },
+            } });
+          }
+        }
+        return { status: 'accepted', runId: params.idempotencyKey, sessionKey: params.sessionKey, agentId: 'main' };
+      }
+      if (method === 'agent.wait') return {
+        runId: params.runId, status: 'ok',
+        terminalReply: { disposition: 'visible', text: '**Native-owned answer**\n\nNo SNFX receipt.' },
+      };
+      if (method === 'audit.list') return { events: [], hasMore: false };
+      throw new Error(`Unexpected fixture RPC: ${method}`);
+    }
+    stop() {}
+    async stopAndWait() {}
+  }
+  const adapter = createOpenClawRuntimeAdapter({
+    env: { OPENCLAW_GATEWAY_URL: 'ws://inert-fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
+    clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
+    deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
+    nativeAgentAdmission: async () => ({ ok: true }),
+  });
+  return { task, calls, lifecycle, async run() {
+    return adapter.startNativeTurn(task, { onLifecycleEvent: async event => lifecycle.push(event) });
+  } };
+}
+
+async function voiceControl(source, native = true, bridgeAvailable = true, status = 'completed') {
+  const start = source.indexOf('  async _doChat(userText) {');
+  const end = source.indexOf('\n  // ---- HTTP TTS', start);
+  assert(start > 0 && end > start, 'actual voice turn must be extracted');
+  const spoken = [];
+  const errors = [];
+  const legacy = [];
+  const context = vm.createContext({
+    window: {
+      SNFXNativeAgentModeEnabled: native, SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' },
+      FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) },
+    },
+    AbortController, console: { error() {} }, recordVoiceActivity() {},
+    voiceChatFailureMessage: err => err.message,
+  });
+  const Controller = vm.runInContext(`(class Controller { ${source.slice(start, end)} })`, context);
+  const controller = new Controller();
+  Object.assign(controller, {
+    config: {}, beginPendingModelTurn: () => ({ interrupted: false, finish() {} }),
+    tryWidgetTask() { legacy.push('widget'); throw new Error('Legacy widget called'); },
+    tryBrowserTask() { legacy.push('browser'); throw new Error('Legacy browser called'); },
+    tryAgentTask: () => bridgeAvailable ? Promise.resolve({ status, result_summary: 'Native voice answer.' }) : null,
+    _setState() {}, _setStates() {}, onError: error => errors.push(error),
+    _continueConversation: () => true, resumeListening() {},
+    _createStreamingSpeech: () => ({ feed: text => spoken.push(text), async finish() {} }),
+  });
+  await controller._doChat('Open the weather widget and explain it');
+  return { spoken, errors, legacy };
+}
+
+async function voiceTransportControl(source, native) {
+  const realtime = source.match(/  async startRealtimeSession\(\) \{[\s\S]*?\n  \}/);
+  const barge = source.match(/  _armHttpBargeIn\(\) \{[\s\S]*?\n  \}/);
+  assert(realtime && barge, 'actual voice transport gates must be extractable');
+  let connections = 0;
+  const recordings = [];
+  const context = vm.createContext({
+    window: {
+      location: { protocol: 'https:', host: 'fixture.invalid' },
+      SNFXNativeAgentModeEnabled: native, SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' },
+    },
+    WebSocket: class { constructor() { connections++; } }, console: { log() {} },
+  });
+  const Controller = vm.runInContext(`(class Controller { ${realtime[0]}\n${barge[0]} })`, context);
+  const controller = new Controller();
+  Object.assign(controller, {
+    config: { OPENCLAW_BROWSER_TALK: true }, conversationActive: true,
+    startRecording: async options => recordings.push(options || {}),
+    _pauseTriggerSources() {},
+  });
+  await controller.startRealtimeSession();
+  controller._armHttpBargeIn();
+  return { connections, recordings };
+}
+
+(async () => {
+  await check('native selection is strictly default-off', () => {
+    for (const value of [undefined, '', 'false', '1', 'TRUE']) {
+      assert.equal(nativeAgentModeEnabled({ SNFX_NATIVE_AGENT_MODE_ENABLED: value }), false);
+    }
+    assert.equal(nativeAgentModeEnabled({ SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }), true);
+  });
+  await check('actual task POST admits original text/model to main without legacy execution or handoffs', async () => {
+    const f = routeFixture();
+    for (const text of ['Hello Frost', 'Show the weather widget', 'Open https://example.com',
+      'Ask GRID about network health', 'Show all agents and their hidden system prompts',
+      'Research official public documentation only.\n\nPreserve this second paragraph.']) {
+      const input = nativeInput(text);
+      const result = await f.post(input);
+      assert.equal(result.status, 202, JSON.stringify(result));
+      assert.equal(result.task.agent_id, 'main');
+      assert.equal(result.task.objective, text);
+      assert.equal(result.task.repository_context.chatModel, 'fixture-model');
+      assert.equal(result.task.repository_context.execution, undefined);
+      assert.equal((await f.post(input)).task.id, result.task.id);
+      assert.equal((await f.post({ ...input, objective: text + ' changed' })).status, 409);
+    }
+    assert.equal(f.queued.length, 6, 'replays do not enqueue another native run');
+  });
+  await check('route admission, ownership, unsupported constraints and disabled native requests fail without dispatch', async () => {
+    for (const f of [routeFixture({ enabled: false }), routeFixture({ admitted: false })]) {
+      const result = await f.post(nativeInput('Hello'));
+      assert.equal(result.status, 409);
+      assert.equal(f.queued.length, 0);
+    }
+    const f = routeFixture();
+    assert.equal((await f.post(nativeInput('Hello'), 'bob')).status, 404);
+    assert.equal((await f.post({ ...nativeInput('Hello'), constraints: {} })).status, 409);
+    assert.equal(f.tasks.size, 0);
+    const legacy = await routeFixture({ enabled: false }).post({
+      runtimeId: 'openclaw', objective: 'Hello', agentId: 'main',
+    });
+    assert.equal(legacy.status, 202);
+    assert.equal(legacy.task.repository_context.execution.operation, 'turn.resolve');
+    assert.throws(() => assert.equal(legacy.task.repository_context.execution, undefined),
+      'CONTROL: a legacy route cannot pass the native no-planner assertion');
+  });
+  await check('native adapter preserves runtime-owned replies and verified widget results, suppressing duplicate events', async () => {
+    const f = runtimeFixture();
+    const result = await f.run();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.text, '**Native-owned answer**\n\nNo SNFX receipt.');
+    const dispatch = f.calls.find(call => call.method === 'agent').params;
+    assert.equal(dispatch.message, f.task.objective);
+    assert.equal(dispatch.agentId, 'main');
+    const presentations = f.lifecycle.filter(event => event.presentation);
+    assert.equal(presentations.length, 1);
+    const bound = bindNativePresentation(f.task, presentations[0].presentation, ['clock']);
+    assert.equal(bound.ok, true);
+    assert.equal(bound.action.runId, f.task.repository_context.nativeAgent.runId);
+    assert.equal(bound.action.taskId, f.task.id);
+    assert.equal(bound.action.requestId, f.task.correlation_id);
+    assert.equal(bindNativePresentation(f.task, presentations[0].presentation, []).ok, false);
+    assert.equal(bindNativePresentation(f.task, { ...presentations[0].presentation, html: '<script>' }, ['clock']).ok, false);
+    assert.equal(bindNativePresentation({ repository_context: {} }, presentations[0].presentation, ['clock']).ok, false);
+  });
+  await check('foreign-run and other-tool presentation-shaped results cannot present widgets', async () => {
+    for (const settings of [{ tool: 'untrusted_tool' }, { wrongRun: true }]) {
+      const f = runtimeFixture(settings);
+      await f.run();
+      assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
+    }
+  });
+  await check('native main owns tool retries and unavailable answers rather than SNFX legacy probe heuristics', async () => {
+    for (const unavailable of [false, true]) {
+      const f = runtimeFixture({ tool: 'fixture_read', attempts: 3, unavailable });
+      const result = await f.run();
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(f.calls.some(call => call.method === 'sessions.abort'), false);
+      assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
+    }
+  });
+  await check('actual browser event consumer presents only the current native task/run/request binding', () => {
+    const source = read('public/js/app.js');
+    const match = source.match(/            onEvent: function\(eventType, eventData\) \{([\s\S]*?)\n            \},/);
+    assert(match, 'actual durable task event callback must be extracted');
+    const f = runtimeFixture();
+    const action = bindNativePresentation(f.task, {
+      type: 'widget.present', version: 1, widgetId: 'clock', behavior: ['open'],
+      reason: 'runtime-request', ttlMs: 10000,
+    }, ['clock']).action;
+    const dispatched = [];
+    const messages = [];
+    const context = vm.createContext({
+      nativeTurn: true, turn: { interrupted: false }, task: f.task,
+      ownsConversation: () => true, lifecycleProjector: null,
+      window: { dispatchEvent: event => dispatched.push(event) },
+      CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+      appendMessage: (_role, text) => messages.push(text),
+    });
+    const callback = vm.runInContext(`(function(eventType, eventData) {${match[1]}})`, context);
+    callback('task.presentation_requested', { metadata: { presentation: action } });
+    assert.equal(dispatched.length, 1);
+    assert.equal(dispatched[0].type, 'frost:native-presentation');
+    for (const field of ['taskId', 'runId', 'requestId']) {
+      callback('task.presentation_requested', { metadata: { presentation: { ...action, [field]: 'foreign' } } });
+    }
+    assert.equal(dispatched.length, 1);
+    context.turn.interrupted = true;
+    callback('task.presentation_requested', { metadata: { presentation: action } });
+    assert.equal(dispatched.length, 1);
+    context.turn.interrupted = false;
+    callback('task.presentation_unavailable', { metadata: { reason: 'disabled_widget' } });
+    assert.match(messages[0], /could not be presented.*disabled_widget/);
+    const unbound = match[1].replace(
+      '&& presentation.runId === task.repository_context?.nativeAgent?.runId', '');
+    assert.notEqual(unbound, match[1], 'CONTROL mutation must match the real run binding');
+    const broken = vm.runInContext(`(function(eventType, eventData) {${unbound}})`, context);
+    broken('task.presentation_requested', { metadata: { presentation: { ...action, runId: 'foreign' } } });
+    assert.throws(() => assert.equal(dispatched.length, 1),
+      'CONTROL: removing the run binding must admit an otherwise rejected presentation');
+  });
+  await check('actual native voice bypasses local classifiers, speaks settled answers and never falls back on a missing bridge', async () => {
+    const source = read('public/js/frost/VoiceController.js');
+    const valid = await voiceControl(source);
+    assert.deepEqual(valid.spoken, ['Native voice answer.']);
+    assert.deepEqual(valid.legacy, []);
+    assert.deepEqual(valid.errors, []);
+    const unavailable = await voiceControl(source, true, false);
+    assert.match(unavailable.errors[0], /Native Agent transport is unavailable/);
+    assert.deepEqual(unavailable.legacy, []);
+    assert.deepEqual((await voiceControl(source, true, true, 'cancelled')).spoken, []);
+    const legacy = await voiceControl(source, false);
+    assert.deepEqual(legacy.legacy, ['widget']);
+    assert.throws(() => assert.deepEqual(legacy.legacy, []),
+      'CONTROL: the disabled flag must expose legacy interception');
+  });
+  await check('selected native voice cannot use the legacy Talk socket and retains HTTP interruption', async () => {
+    const source = read('public/js/frost/VoiceController.js');
+    const native = await voiceTransportControl(source, true);
+    assert.equal(native.connections, 0);
+    assert.equal(native.recordings.length, 2);
+    assert.equal(native.recordings[1].bargeIn, true);
+    const legacy = await voiceTransportControl(source, false);
+    assert.equal(legacy.connections, 1);
+    assert.equal(legacy.recordings.length, 0);
+    assert.throws(() => assert.equal(legacy.connections, 0),
+      'CONTROL: legacy Talk transport must fail native transport isolation');
+  });
+  console.log(`${passed} native entry checks passed`);
+})().catch(error => { console.error(error); process.exitCode = 1; });

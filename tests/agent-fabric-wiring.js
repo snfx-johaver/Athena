@@ -253,7 +253,9 @@ function nativeDispatchControls(app) {
   const voice = app.match(/      window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
   assert.ok(send && voice, 'actual shared dispatch functions are extractable');
   for (const surface of ['text', 'voice']) {
-    for (const text of ['What is happening in the news?', 'Read my recent WhatsApp messages',
+    for (const text of ['Hello Frost', 'What time is it?', 'Show the weather widget',
+      'Open https://example.com in the browser', 'How are my agents doing?',
+      'What is happening in the news?', 'Read my recent WhatsApp messages',
       'Ask HEART to read WhatsApp', 'ask grid on the status of my network devices',
       'Research the latest news using public sources only.']) {
       const calls = [];
@@ -262,11 +264,13 @@ function nativeDispatchControls(app) {
         interactionMode: 'agent', currentProvider: 'openclaw', activeBrowserTask: null,
         chatHistory: [], inputEl: { value: text, style: {} }, window: {
           SNFXNativeAgentModeEnabled: true,
-          FrostPersona: require('../public/js/frost/persona'),
-          FrostSourcePolicy: require('../public/js/frost/sourcePolicy'),
+          FrostPersona: { simpleCommandKind() { throw new Error('Legacy persona classifier called'); } },
+          FrostSourcePolicy: { sourceRequestPolicy() { throw new Error('Legacy source classifier called'); } },
+          SNFXHandleWidgetCommand() { throw new Error('Widget classifier called'); },
         },
-        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
-        isExplicitBrowserTask: () => false, isAgentStatusRequest: () => false,
+        appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {}, publishRequestPath() {},
+        isExplicitBrowserTask() { throw new Error('Legacy browser classifier called'); },
+        isAgentStatusRequest() { throw new Error('Legacy status classifier called'); },
         isBrowserFollowUp: () => false,
         doAgentTask: (...args) => { calls.push(args); return Promise.resolve({}); },
         resolveMcpTurnRoute() { throw new Error('Direct classifier called'); },
@@ -291,7 +295,7 @@ check('native flag dispatches actual typed and voice Agent paths before every le
   const marker = "window.SNFXNativeAgentModeEnabled === true";
   assert.ok(app.includes(marker));
   assert.throws(() => nativeDispatchControls(app.replaceAll(marker, 'false')),
-    /Legacy specialist parser called|Direct classifier called|isExplicitHomeAssistantControlRequest/,
+    /Legacy .* classifier called|Legacy specialist parser called|Widget classifier called|Direct classifier called|Direct model called/,
     'CONTROL: disabling native admission must fail the native-path assertion');
   const controller = read('public/js/frost/VoiceController.js');
   assert.ok(controller.includes('sourcePolicy.publicOnly && !nativeAgentTurn ? null'),
@@ -589,8 +593,10 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
     'Research official public documentation.', 'Research official public documentation.',
     'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-public',
     { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') });
-  assert.deepEqual(publicOnly.constraints, { publicOnly: true },
-    'shared typed/voice native payload retains public-only intent before submission');
+  assert.equal(publicOnly.constraints, undefined,
+    'native public-only scope is server-derived, not a rejected client constraints field');
+  assert.equal(publicOnly.objective, 'Research official public documentation.',
+    'the original public-source intent reaches server scope admission unchanged');
   const root = buildPayload('openclaw', { id: 'main', name: 'Frost' },
     'Frost, hand off the bounded review to Sentinel.', 'Context with a bounded objective',
     'conversation-1', '', explicitExecution);

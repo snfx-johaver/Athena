@@ -13,6 +13,7 @@ const suites = [
   'speech-emoji.js',
   'kometa-sort.js',
   'frost-simple-commands.js',
+  'frost-native-entry.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

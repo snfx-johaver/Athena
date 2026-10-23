@@ -1157,6 +1157,12 @@ export class VoiceController {
   // instruments, then the pipeline. Never the pipeline alone.
 
   async startRealtimeSession() {
+    if (typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw') {
+      if (this.realtimeWs) this._cleanupRealtime();
+      return this.startRecording();
+    }
     if (this.realtimeWs) return;
 
     try {
@@ -2210,8 +2216,11 @@ export class VoiceController {
   }
 
   _armHttpBargeIn() {
+    const nativeAgentTurn = typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+      && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+      && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
     if (this.muted || (!this.conversationActive && !this._pendingModelTurn)
-        || this.config.OPENCLAW_BROWSER_TALK || this.isRecording) return;
+        || (this.config.OPENCLAW_BROWSER_TALK && !nativeAgentTurn) || this.isRecording) return;
     this.startRecording({ bargeIn: true }).catch((err) => {
       console.warn('[Frost] HTTP barge-in monitor unavailable:', err && err.message);
     });
@@ -2638,8 +2647,11 @@ export class VoiceController {
     const pendingTurn = this.beginPendingModelTurn(() => { if (chatAbort) chatAbort.abort(); }, { voiceInput: true });
     const interrupted = () => pendingTurn.interrupted || (chatAbort && chatAbort.signal.aborted);
     try {
+      const nativeAgentTurn = typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
       const sourcePolicy = window.FrostSourcePolicy.sourceRequestPolicy(userText);
-      const widgetTask = sourcePolicy.publicOnly ? null : this.tryWidgetTask(userText);
+      const widgetTask = nativeAgentTurn || sourcePolicy.publicOnly ? null : this.tryWidgetTask(userText);
       if (widgetTask) {
         await widgetTask;
         if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
@@ -2653,7 +2665,7 @@ export class VoiceController {
         if (!this._continueConversation(400, true)) this.resumeListening();
         return;
       }
-      const browserTask = sourcePolicy.publicOnly ? null : this.tryBrowserTask(userText);
+      const browserTask = nativeAgentTurn || sourcePolicy.publicOnly ? null : this.tryBrowserTask(userText);
       if (browserTask) {
         this._setState('isProcessing', true);
         const browserResult = await browserTask;
@@ -2669,11 +2681,11 @@ export class VoiceController {
         if (!this._continueConversation(400, browserResult !== null)) this.resumeListening();
         return;
       }
-      const nativeAgentTurn = typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
-        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
-        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
       const agentTask = sourcePolicy.publicOnly && !nativeAgentTurn ? null
         : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
+      if (nativeAgentTurn && !agentTask) {
+        throw new Error('Native Agent transport is unavailable. No legacy turn was started.');
+      }
       if (agentTask) {
         this._setState('isProcessing', true);
         const agentResult = await agentTask;
@@ -2686,6 +2698,12 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           agentResult?.status === 'completed',
         );
+        if (nativeAgentTurn && agentResult?.status === 'completed' && agentResult.result_summary) {
+          speech = this._createStreamingSpeech({ syncText: false });
+          speech.feed(agentResult.result_summary);
+          await speech.finish();
+          return;
+        }
         if (!this._continueConversation(400, agentResult?.status === 'completed')) this.resumeListening();
         return;
       }

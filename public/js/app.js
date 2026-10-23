@@ -10973,6 +10973,8 @@
       }
 
       window._frostTryBrowserTask = function(text) {
+        if (window.SNFXNativeAgentModeEnabled === true
+            && interactionMode === 'agent' && currentProvider === 'openclaw') return null;
         if (activeBrowserTask && isBrowserFollowUp(text)
             && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
               || !isExplicitBrowserTask(text))) {
@@ -10993,9 +10995,7 @@
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
-        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw'
-            && !window.FrostPersona.simpleCommandKind(text)
-            && !isExplicitBrowserTask(text) && !isAgentStatusRequest(text)) {
+        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw') {
           var nativeLast = chatHistory[chatHistory.length - 1];
           if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
             chatHistory.push({ role: 'user', content: text, channel: 'agent' });
@@ -11080,6 +11080,15 @@
         var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
         if (!text || isStreaming || historyClearing) return;
+        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw') {
+          inputEl.value = '';
+          inputEl.style.height = 'auto';
+          appendMessage('user', text);
+          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+          persistDurableMessage('user', text, { mode: 'agent', provider: 'openclaw' });
+          doAgentTask(text, 'text', 'openclaw');
+          return;
+        }
         var publicSources = window.FrostSourcePolicy.sourceRequestPolicy(text);
         var widgetResult = !publicSources.publicOnly && globalThis.window && globalThis.window.SNFXHandleWidgetCommand
           ? globalThis.window.SNFXHandleWidgetCommand(text)
@@ -11136,12 +11145,7 @@
         // old search block is actually paid.
         boundSearchContext();
 
-        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw'
-            && !simpleCommand && !isExplicitBrowserTask(text) && !isAgentStatusRequest(text)
-            && !(activeBrowserTask && isBrowserFollowUp(text))) {
-          userHistoryEntry.channel = 'agent';
-          doAgentTask(text, 'text', 'openclaw');
-        } else if (simpleCommand) {
+        if (simpleCommand) {
           userHistoryEntry.channel = 'direct';
           publishRequestPath('direct-chat', text, 'text', { mcp: false });
           doChat();
@@ -11345,7 +11349,7 @@
         var nativeTurn = window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         if (taskRuntime === 'openclaw' && !openclawConfigured) {
-          appendMessage('assistant', 'Specialist delegation is unavailable because the OpenClaw runtime is not configured.');
+          appendMessage('assistant', 'Agent execution is unavailable because the OpenClaw runtime is not configured.');
           return Promise.resolve(null);
         }
         if (chatInFlight) {
@@ -11457,8 +11461,6 @@
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
               ...(nativeTurn ? { mode: 'native-agent', conversationId: conversationId, turnId: nativeTurnId } : {}),
-              ...(nativeTurn && window.FrostSourcePolicy.sourceRequestPolicy(objective).publicOnly
-                ? { constraints: { publicOnly: true } } : {}),
               ...(!nativeTurn && explicitAgentTaskExecution(objective)
                 ? { execution: explicitAgentTaskExecution(objective) } : {}),
               ...(taskModel ? { model: taskModel } : {}),
@@ -11702,6 +11704,18 @@
             },
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
+              if (nativeTurn && eventType === 'task.presentation_requested' && ownsConversation()) {
+                var presentation = eventData && eventData.metadata && eventData.metadata.presentation;
+                if (presentation && presentation.taskId === task.id
+                    && presentation.runId === task.repository_context?.nativeAgent?.runId
+                    && presentation.requestId === task.correlation_id) {
+                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail: presentation }));
+                }
+              }
+              if (nativeTurn && eventType === 'task.presentation_unavailable' && ownsConversation()) {
+                appendMessage('assistant', 'The native widget request could not be presented: '
+                  + (eventData?.metadata?.reason || 'invalid presentation') + '.');
+              }
               if (lifecycleProjector) {
                 lifecycleProjector.projectAgentFabric(eventData, {
                   requestId: requestPath.id,

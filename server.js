@@ -317,6 +317,7 @@ const agentFabricService = createAgentFabric({
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).get(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
+  readEnabledWidgets: () => normalizeWidgetIds(readJSON('settings.json').frostWidgets?.enabled),
   adapters: createRuntimeAdapters({
     nativeAgentAdmission: createNativeAgentAdmission({
       dataDir: DATA_DIR, clientVersion: pkg.version, env: process.env,

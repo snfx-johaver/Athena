@@ -2068,7 +2068,8 @@ async function httpTurnFixture(options = {}) {
         assert.equal(scenario.agentParams.sessionKey, sessionKeyFor(seed, 'main'));
         assert.equal(scenario.agentParams.model, 'vllm/nemotron');
         assert.equal(scenario.agentParams.message, task.objective);
-        assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /SNFX_EXECUTION_RECEIPT|handoff grants|turn.resolve/);
+        assert.equal(scenario.agentParams.extraSystemPrompt, undefined,
+          'native main receives no SNFX planner, receipt or response-policy system prompt');
         assert.equal(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
           'native config defaults are not replaced with a legacy empty routing cap');
         scenario.agentError = new packages.GatewayClientRequestError(
