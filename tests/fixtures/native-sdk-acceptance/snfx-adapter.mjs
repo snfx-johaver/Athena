@@ -46,7 +46,7 @@ for (let i = 0; i < 30 && turnDone === null; i += 1) {
   const approvals = snap?.nativeProjection?.approvals;
   out(`snapshot@${sec()}s`, { ok: snap?.ok, reason: snap?.reason, approvals: approvals && {
     status: approvals.status, reason: approvals.reason,
-    items: (approvals.items || []).map((a) => ({ id: a.id, kind: a.kind, title: a.title, description: a.description, allowed: a.allowedDecisions })) },
+    items: (approvals.items || []).map((a) => ({ id: a.id, kind: a.kind, title: a.title, description: a.description, detail: a.detail, toolName: a.toolName, allowed: a.allowedDecisions })) },
   turn: snap?.nativeProjection?.turn?.status });
   const pending = approvals?.items?.[0];
   if (pending && !resolved && decision !== 'none') {
@@ -66,7 +66,14 @@ const result = await Promise.race([turn, new Promise((r) => setTimeout(() => r({
 out('turn-result', { ok: result.ok, reason: result.reason, code: result.code, stage: result.stage,
   summary: String(result.summary || result.text || '').slice(0, 200), submission: result.nativeSubmission });
 out('lifecycle', lifecycle.slice(0, 12));
+try {
+  const final = await adapter.reconcileNativeTurn(task, { env, dataDir }, { kind: 'snapshot' });
+  out('post-turn-snapshot', { ok: final?.ok, pending: final?.nativeProjection?.approvals?.items?.length, status: final?.nativeProjection?.approvals?.status });
+} catch (error) { out('post-turn-snapshot-threw', error.message); }
 let effects = '';
 try { effects = fs.readFileSync('/tmp/inert-effects.log', 'utf8'); } catch {}
 out('inert-effects-log', effects.trim().split('\n'));
+let mcpEffects = '';
+try { mcpEffects = fs.readFileSync('/tmp/inert-mcp-effects.log', 'utf8'); } catch {}
+out('inert-mcp-effects-log', mcpEffects.trim().split('\n'));
 process.exit(0);

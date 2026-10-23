@@ -223,10 +223,42 @@ executed real native turns. Measured:
   (`tool_policy_violation`, no effect); SNFX has no exec resolve path.
   Gateway client package 2026.8.1 against the 2026.9.8 image worked.
 
-Not qualified: MCP-server effect approval (only a plugin tool was exercised), persisted
-SNFX task/run to native `runId` binding through the real Gateway. Composed
-AGE/vector reads and injected-transport admission/persistence are qualified
-separately above. SNFX's `runId` must equal the Gateway run ID it receives;
+- MCP-server effect approval (real SNFX adapter, inert unannotated stdio MCP
+  server `tests/fixtures/native-sdk-acceptance/inert-mcp.mjs`, catalog id
+  `mcp:inert:inert__record`). The installed Gateway itself raises a final
+  `Approve MCP tool` plugin approval for any MCP tool not annotated
+  `readOnlyHint:true` + `destructiveHint:false` (no plugin hook needed), and it
+  rides the same plugin-approvals route as above. Measured: the pending item
+  carries `detail` with the exact arguments; allow-once executed exactly the
+  approved `{"value":"v-allow"}` once and a replay was
+  `native_approval_unavailable`; deny executed nothing (`approval_denied`); after
+  allowing the first call, a second call with different arguments raised its own
+  approval (its own id and `detail`) and, unanswered, never executed
+  (`tool_timeout`, Gateway `agent tool caller authority is no longer active`);
+  only the first call's effect is logged. The Gateway binds an allow to tool name,
+  call id and exact args (`approvalBinding.matches`). Live expiry is not measured
+  for MCP (fixed Gateway default timeout above the adapter's budget); it shares the
+  measured plugin path. Every MCP effect tool, including Home Assistant and Signal
+  MCP, is therefore approval-gated by SNFX unless the server annotates it read-only.
+- Deny receipt: the Gateway answers a deny's `plugin.approval.resolve` with
+  `INVALID_REQUEST unknown or expired approval id` while the denial is applied
+  (item gone from the next snapshot, run `approval_denied`, no effect, replay
+  `native_approval_unavailable`). `decideApproval` therefore returns 409 for a
+  deny that took effect and leaves the stored approval row `pending`, but
+  `readTask` builds `native_pending_approvals` only from the live projection, so
+  the pending UI clears at the next read (post-turn snapshot: 0 pending). Allow
+  resolves return ok. Not changed.
+
+Reproduce (NAS, disposable, `--network none`): stage `tests/fixtures/native-sdk-acceptance`
+to `/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/fx`
+(`boot.sh` sources `/fx/scenario.sh`, so copy the wanted `scenario-*.sh` as
+`scenario.sh`), the repo `lib/` and `@openclaw/gateway-client` to `.../adapter`, then run
+`boot.sh` in the pinned image with `AUTH_MODE=password INERT_MCP=1` and a
+`MODEL_SCRIPT` of `tool_search` then `tool_call {id:"mcp:inert:inert__record",args:{value}}`
+then text, using `scenario-snfx-adapter-mcp.sh`, `-mcp-substitute.sh` or `-mcp-deny.sh`.
+Not qualified: persisted SNFX task/run to native `runId` binding through the real
+Gateway. Composed AGE/vector reads and injected-transport admission/persistence
+are qualified separately above. SNFX's `runId` must equal the Gateway run ID it receives;
 this was measured through Gateway clients, not through the SNFX server.
 
 Before enabling any real tool, validate the composed candidate against the
