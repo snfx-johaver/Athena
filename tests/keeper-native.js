@@ -99,6 +99,24 @@ async function main() {
       'x-openclaw-run-id': identity.runId,
     };
     const get = (route, overrides = {}) => fetch(base + route, { headers: { ...headers, ...overrides } });
+    for (const format of ['json', 'turtle', 'shacl']) {
+      const nativeOntology = await get('/native/ontology?format=' + format);
+      assert.equal(nativeOntology.status, 200);
+      const nativeBody = (await nativeOntology.json()).ontology;
+      const browserOntology = await fetch(base + '/browser/ontology?format=' + format, {
+        headers: { 'x-fixture-login': 'fixture' },
+      });
+      assert.equal(browserOntology.status, 200);
+      assert.deepEqual(await browserOntology.json(), nativeBody, 'Native and browser vocabularies agree');
+      if (format !== 'json') {
+        assert.equal(nativeBody.media_type, 'text/turtle');
+        assert.equal(nativeBody.inference, false);
+        assert.ok(nativeBody.content.includes(format === 'turtle' ? 'owl:Ontology' : 'sh:NodeShape'));
+      }
+    }
+    assert.equal((await get('/native/ontology?format=xml')).status, 400);
+    assert.equal((await get('/native/ontology?format=turtle', { authorization: '' })).status, 401);
+    assert.equal((await fetch(base + '/browser/ontology?format=turtle')).status, 401);
     let response = await get('/native/entities?query=Shared');
     assert.equal(response.status, 200, 'Native cron reads need no SNFX task, run or conversation tables');
     assert.equal(response.headers.get('cache-control'), 'private, no-store');

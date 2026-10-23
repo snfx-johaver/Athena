@@ -57,6 +57,14 @@ async function main() {
       .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
         'const definePluginEntry = entry => entry;');
     const pluginModule = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
+    const ontologyTool = pluginModule.createKeeperTools({
+      config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' }, context, fetchImpl: fakeFetch,
+    }).find(tool => tool.name === 'keeper_ontology');
+    assert.deepEqual(ontologyTool.parameters.properties.format.enum, ['json', 'turtle', 'shacl']);
+    await ontologyTool.execute('ontology-call', { format: 'turtle' });
+    assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/keeper-native/ontology?format=turtle');
+    await ontologyTool.execute('ontology-default', {});
+    assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/keeper-native/ontology');
     async function writeApprovalTests() {
     const writeToken = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
     const savedReadToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;

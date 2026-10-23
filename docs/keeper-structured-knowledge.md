@@ -188,6 +188,56 @@ Relationships are directed even for `related_to`; no symmetry, equivalence,
 transitivity, or OWL inference/reasoner is implied. Apache AGE traversal, below,
 follows the actual asserted edges, not ontological deductions.
 
+### OWL/RDF exchange vocabulary
+
+`docs/ontology/keeper.ttl` is an OWL 2 vocabulary serialized as RDF 1.1 Turtle,
+with namespace `https://www.snfx.nl/ontology/keeper#`, ontology IRI
+`https://www.snfx.nl/ontology/keeper`, and version IRI ending `/1.0.0`.
+These are stable vocabulary identifiers, not a claim that a public resolver or
+SPARQL endpoint has been deployed. The artifact contains no private individuals,
+source inventories, credentials or live-state values. It can be opened in
+Turtle/OWL-aware tools such as Protege.
+
+The eight SQL concept keys are OWL classes beneath `keeper:Entity`; the five
+relationship keys are directed OWL object properties. Domain/range choices
+are **unions**, not multiple domain axioms (which would mean intersection).
+No symmetry, transitivity, functionality, disjointness, identity keys,
+`owl:sameAs`, external imports or automatic class equivalences are asserted.
+Source identity, observation, immutable revision and expiring operational state
+have separate classes. Evidence fields are explicitly described; a JSON payload
+uses `rdf:JSON` when materialized. Generic evidence properties deliberately avoid
+overbroad domain restrictions, since timestamps and provenance apply to several
+record types.
+
+OWL's open-world semantics and domain/range inference are not database
+validation. `docs/ontology/keeper.shacl.ttl` supplies executable SHACL Core
+checks for named entity IRIs, nonempty bounded names and explicit relationship
+endpoint classes. It does not implement SQL owner isolation, allowed write
+operations, freshness calculations, revision/idempotency rules, arbitrary fact
+predicate validation or the complete evidence-record schema; those remain
+the existing repository's responsibility. No reasoner runs in SNFX or OpenClaw.
+
+Regenerate both artifacts with `npm run ontology:export`. This executes the
+actual Keeper migrations in disposable in-memory PostgreSQL and serializes
+the seeded vocabulary, never a production connection. `test:keeper` checks
+artifact drift against those migrations, parses the RDF, checks union semantics
+and runs SHACL with both valid examples and deliberately invalid controls.
+Vocabulary changes require reviewing the SQL and regenerated artifacts together.
+
+Both authenticated browser and native `/ontology` reads accept
+`?format=json` (the unchanged default), `?format=turtle`, or `?format=shacl`.
+For Turtle/SHACL, the existing JSON transport returns `format`,
+`media_type: "text/turtle"`, `ontology_iri`, `inference:false`, and the serialized `content`.
+The native response retains its existing outer `ontology` envelope.
+Native plugin v1.3.0 exposes this optional `format` on `keeper_ontology`; it
+uses the same read authentication and invocation checks, not a new tool or
+public endpoint. Exporting a vocabulary does not export personal records or
+flatten retracted, expired or conflicting source claims into timeless triples.
+
+Use the ontology for shared meanings, Keeper records for concrete private
+context and domain skills for retrieval/diagnostic procedures. None of these
+grants device permissions or replaces native execution/approval policy.
+
 ### Actual Apache AGE graph
 
 `POST /graph/traverse` accepts `entity_id`, integer `depth` (1-3, default 2),

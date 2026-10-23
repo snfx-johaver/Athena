@@ -303,7 +303,11 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
   });
   return [
     get('keeper_capabilities', '/capabilities', 'Read Keeper feature and extension availability.'),
-    get('keeper_ontology', '/ontology', 'Read the typed Keeper ontology and relationship domain/range definitions.'),
+    get('keeper_ontology', '/ontology', 'Read Keeper vocabulary as JSON, OWL/RDF Turtle, or SHACL validation shapes. '
+      + 'This does not enable inference or export personal records.',
+      { type: 'object', additionalProperties: false, properties: {
+        format: { type: 'string', enum: ['json', 'turtle', 'shacl'] },
+      } }, params => ({ format: params.format })),
     get('keeper_entities_search', '/entities', 'Search entities in the shared private/home Keeper store.',
       { type: 'object', additionalProperties: false, properties: {
         query: { type: 'string', maxLength: 500 }, limit,

@@ -10,6 +10,18 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
+## OWL/RDF vocabulary (plugin v1.3.0)
+
+`keeper_ontology` accepts optional `format: "json" | "turtle" | "shacl"`.
+Omitting it preserves the original JSON vocabulary. Turtle returns an OWL
+vocabulary; SHACL returns entity/name/relationship endpoint validation shapes.
+Both use the existing JSON tool transport with serialized Turtle in
+`ontology.content`, `media_type: "text/turtle"` and `inference:false`.
+They contain vocabulary definitions, not private entities or live-state data.
+No reasoner, schema migration, public endpoint or external import is enabled.
+The committed portable artifacts, regeneration command, semantics and validation
+limits are documented in [Keeper structured knowledge](keeper-structured-knowledge.md#owlrdf-exchange-vocabulary).
+
 ## Native writes and indexing (2026-10-23)
 
 | Native tool | Service operation | Existing implementation |
