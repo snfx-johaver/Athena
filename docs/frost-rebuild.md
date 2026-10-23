@@ -173,3 +173,9 @@ tables. The disposable container had no network or production mounts, ran
 non-root with capabilities dropped, and was removed afterward. Its entrypoint
 requires writing `/etc/postgresql/postgresql.conf`, so the successful restore
 used a disposable writable container layer rather than a read-only root.
+
+A fresh backup of `snfx` after the additive Keeper-core installation was also
+restored on the candidate image with `--exit-on-error`: thirteen blog posts,
+two administrators and ten Keeper tables were preserved. This independently
+checks the current application database, not just the earlier pre-migration
+backup or the synthetic same-data-directory compatibility fixture.
