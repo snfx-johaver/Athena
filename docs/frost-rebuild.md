@@ -2,6 +2,33 @@
 
 ## Scope and current state
 
+**Corrected dashboard run outcome, 2026-10-24 00:20 Amsterdam:** exact manual
+run `manual:0bcab245-abe9-42fd-9bc4-f614d6265122:1792792701355:3`
+finished with `context_overflow`, not successful publication. The exact guard
+rejected input 25378 plus reserved output 8192 against the unchanged 32768
+context ceiling. This is a genuine overflow, not the earlier heuristic
+847-token clamp. No model/context/output settings were increased.
+
+Two private boards were persisted before failure:
+`openclaw-keeper-presentation-database-health` and
+`openclaw-keeper-presentation-source-coverage`. Their actual metadata binds
+them to native session `19acc809-00fe-4a60-91b1-d5c68ca0ba42` and acting agent
+main; `runId` is null, so exact run attribution is not claimed from that field.
+Their contents do not pass source-quality acceptance: the database-health
+board contains a general rules register rather than measured database health,
+and the source-coverage board repeats unsupported restrictions and voice/model
+guidelines as data gaps. Neither board establishes complete current source
+coverage. A changed timestamp is not evidence of a correct report.
+
+The retained native transcript shows actual catalogue access and two successful
+publisher calls, alongside an undeclared direct publisher call, malformed
+arguments and repeated publication attempts. Four other board timestamps also
+changed, but their different publisher metadata does not attribute them to this
+native run. The remaining nine daily jobs were not manually launched. No jobs
+were active at inspection; normal schedules remain unchanged. Further blind
+prompt retries or larger model limits are not a repair for these model/source
+quality failures.
+
 **Native runtime and UniFi refresh rollout, 2026-10-23 23:48 Amsterdam:**
 the healthy Gateway now runs `openclaw:snfx-2026.10.6-exact-v4`, image
 `9a17b77d33992a2317db68eb0aa8f357571c032524bc96e28bac24cc83ddf3e0`.
