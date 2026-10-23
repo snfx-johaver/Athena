@@ -1,19 +1,159 @@
 # Keeper tools for OpenClaw native main
 
-The optional `snfx-keeper-native` OpenClaw plugin exposes read-only native
+The optional `snfx-keeper-native` OpenClaw plugin exposes native
 tools for Keeper's typed ontology, entities, observation history, operational
 state, bounded AGE graph traversal, and configured pgvector semantic search.
+It also exposes entity resolution, observation creation/correction/retraction,
+operational-state writes and configured semantic indexing, using native host
+policy and a separate existing knowledge write-service credential. Ordinary
+knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
-surface, or write operation. `keeper_entity_resolve` is intentionally absent:
-Keeper's existing `resolveEntity` mutates entities and identity links. Any
-future write surface needs its own native effect approval and explicit current
-user-request semantics.
+surface, or SNFX admission/approval layer.
+
+## Native writes and indexing (2026-10-23)
+
+| Native tool | Service operation | Existing implementation |
+| --- | --- | --- |
+| `keeper_entity_resolve` | `POST /entities/resolve` | `repository.resolveEntity` |
+| `keeper_observation_write` | `POST /observations` | `repository.writeObservation` |
+| `keeper_state_write` | `PUT /state` | `repository.writeState` |
+| `keeper_semantic_index` | `POST /semantic/index` | `extensions.index` |
+
+All operate in `PRIVATE_KEEPER_OWNER`, exactly like cockpit writes. Source
+identities, provenance, validity/expiry, idempotency receipts, optimistic
+revisions and corrections remain the existing repository's responsibility.
+Observation `expected_revision: 0` creates a record; a correction/retraction
+supplies its `id`, current `expected_revision` and `reason`. Reuse the original
+`idempotency_key` after an uncertain repository response; do not blindly issue a
+new write. Indexing accepts 1–50 active owned observation IDs, uses only the
+server-owned embedding configuration, and reuses revision/model deduplication
+and revision-race checks. It has no additional idempotency-key contract.
+Missing extensions/provider configuration is an explicit error, not successful
+indexing. No automatic index dispatch is added to observation writes: call
+`keeper_semantic_index` on the returned IDs when indexing is wanted.
+
+Version 1.1.1 follows native policy: ordinary entity resolution, append-only
+observation creation/correction, operational state updates and semantic indexing
+run without a Keeper-added approval prompt when the native host permits the
+call. The plugin does not turn normal, guarded, workspace or full mode into an
+always-ask policy. Any native host policy/hook may still block or require
+approval. Explicit observation retraction (`status: retracted`) retains native
+destructive-action `requireApproval` with only `allow-once` or `deny`. No
+additional approval record, SNFX admission policy or restrictive configuration
+is introduced. The earlier 1.1.0 always-ask implementation is superseded.
+
+The write tools reuse the shipped plugin installed-SDK lifecycle prior art:
+version-2 `prepareBeforeToolCallParams` and
+`finalizeBeforeToolCallParams` retain an immutable, exact-input, single-use
+binding to the native tool-call ID, invocation and live permission getter.
+Execution without finalization fails before HTTP dispatch. A changed final
+input, expiry (120 seconds), cancellation, plugin disablement, endpoint change,
+stale invocation or read-only permission downgrade fails closed. An undefined
+native permission override means normal host policy; a read-only turn cannot
+mutate. For destructive retraction, the native request description
+identifies a bounded human-readable entity name/ID, observation predicate/state
+key or indexing count/IDs, the endpoint and complete-input SHA-256. The installed
+Gateway's hook approval `detail` is empty: do not claim the UI displays the
+complete payload. Its native approval still binds the exact full arguments.
+These tools do not accept an `approved` flag or approval token.
+The runtime retains its native final-effect policy/approval gate. The
+prepare/finalize binding establishes invocation authority and exact parameters,
+not a claim that every harmless write requires human approval.
+
+Deployment requires separate secrets: the plugin's
+`SNFX_KNOWLEDGE_WRITE_TOKEN` must match the application's
+`FROST_OPENCLAW_KNOWLEDGE_WRITE_TOKEN`, never the read token. Existing reads
+continue using `SNFX_KNOWLEDGE_READ_TOKEN` matching
+`FROST_OPENCLAW_KNOWLEDGE_READ_TOKEN`. Use different read/write secret values.
+The router never falls back to read authentication for a mutation. Omitting
+`requireWriteAuth` keeps reads compatible and makes all write routes deny.
+Keep the existing private trust domain, 16KB JSON parser and configured Keeper
+extensions; use no new SNFX task policy. Native approval transport must be
+connected (the existing adapter declares `plugin-approvals` and requires the
+appropriate native operator scopes); without a native approval route, a
+retraction or host-policy-required approval fails rather than bypassing consent.
+Ordinary native-policy-permitted writes do not require an approval transport.
+
+Qualification: local Node 24.20 tests exercise real disposable Keeper repository
+writes, HTTP auth separation, browser visibility, idempotency, revisions and
+provenance; configured index dispatch is stubbed in those HTTP tests. Plugin
+unit tests exercise the hook and prepare/finalize contract with a simulated
+host, including bypass, mutation, replay, cancellation, expiry and revocation
+controls. `npm run test:keeper-native`, `npm run test:keeper` and scoped ESLint
+all completed with exit 0 after the native default-permission fix.
+
+The unmodified complete plugin package was also exercised against pinned
+OpenClaw 2026.9.8 image
+`sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`,
+using the existing real SNFX adapter, a connected native approval client and a
+scripted loopback model. The disposable container used `--network none`,
+non-root uid 1000, dropped capabilities, `no-new-privileges`, synthetic tokens,
+no production mounts and no published ports. Its only effect endpoint was an
+inert verified-HTTPS request recorder, not the production Keeper service.
+`tests/fixtures/keeper-native-write/` contains the reproducible harness.
+
+The final policy-correct 1.1.1 package passed 15 cases (exit 0):
+
+- Each of the four ordinary operations: **no pending approval** and exactly
+  one HTTPS request with the complete body deeply equal
+  to the scripted input, the write credential (not read credential), and native
+  run UUID equal to the actual submitted run.
+- Each of the four operations under a separate **fixture-only** native policy
+  hook requiring approval: `deny` returned `approval_denied` and zero HTTP
+  requests. This extra policy is not part of the shipped Keeper package.
+- Each of the four under that fixture policy: a lower-priority hook demonstrably
+  attempted to replace the entity name, observation/state value or index IDs.
+  The native host ignored the post-approval rewrite; exactly one request carried
+  the original approved body, never the replacement. The harness asserts the
+  hostile hook actually ran, not merely the absence of a changed value.
+- Explicit retraction using only Keeper's shipped destructive-action hook:
+  native allow-once sent one exact request, deny sent none, and hostile
+  post-approval substitution sent only the original approved request.
+
+Actual positive requests used `POST /entities/resolve` with name `fixture-allow`,
+kind `service`, explicit `native-fixture` source identity and idempotency key;
+`POST /observations` with predicate `fixture-note`, value
+`{"note":"synthetic approval-bound fact"}`, source, timestamps and revision 0;
+`PUT /state` with key `fixture-health`, value `ready`, source, observation/expiry
+timestamps and revision 0; and `POST /semantic/index` with the explicit synthetic
+observation UUID array. Every approval's input hash was independently compared
+with the complete canonical input; every positive request used the exact
+documented method/path and authorization value. Hook `detail` was observed
+empty and is not used as evidence of displayed payload.
+
+The first real-Gateway attempt correctly sent no HTTP: the plugin had
+incorrectly treated the native getter's ordinary `undefined` default as a
+denial. That SDK mismatch is fixed while preserving native host policy.
+An early substitution fixture lacked startup activation and therefore did not
+run; its fail-capable assertion rejected that run. Only the later fully active
+matrix is accepted. The first 12-case matrix qualified an always-ask package;
+it does not establish current ordinary no-prompt behavior. The later 15-case
+policy-correct matrix explicitly asserts that behavior.
+
+Isolated evidence is retained under
+`/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/keeper-native-write-policy-correct/work/`
+(`results.jsonl`, `evidence.jsonl`, `gateway.log`). Run the harness by mounting
+this fixture at `/fx`, the complete unchanged plugin at `/plugin`, the existing
+adapter fixture and dependencies at `/adapter`, and a unique uid-1000-owned
+directory at `/work`; invoke `sh /fx/boot.sh` in the pinned image. Normalize
+Windows-checkout shell CRLF to LF before invoking it. Do not mount production
+state or reuse another run's `/work` directory.
+
+This proves ordinary native-policy-permitted writes, native-required
+final-effect approval and exact transport arguments, not
+real embedding-provider output, semantic indexing quality, or composed
+Gateway-to-database write acceptance. Repository persistence/auth tests are
+separate; live Gateway expiry/cancellation/revocation for these new tools remain
+covered only by local lifecycle controls and historical inert native tests.
+No production inserts, migrations, restarts, or deployment were performed by
+this assignment. Production rollout is separately coordinated by its owner.
 
 ## Private/home access (corrected 2026-10-23)
 
 Keeper is one shared private/home store, using the stable internal namespace
 `private`. Authenticated cockpit accounts and the existing OpenClaw read service
-credential access that same store. A native invocation does **not** require an
+credential access that same store; native writes use the separate write
+credential described above. A native invocation does **not** require an
 SNFX task, conversation, claim or running database row. Native cron and delegated
 workers therefore use Keeper directly. No default administrator is selected.
 
@@ -66,16 +206,17 @@ const keeperNative = createKeeperNativeRouter({
   repository: keeperRepository,
   extensions: keeperExtensions,
   requireReadAuth: requireFrostKnowledgeAccess('read'),
+  requireWriteAuth: requireFrostKnowledgeAccess('write'),
 });
 // Register this path-specific parser BEFORE any general JSON parser.
 app.use('/api/frost/keeper-native', express.json({ limit: '16kb' }));
 app.use('/api/frost/keeper-native', keeperNative);
 ```
 
-The middleware must be the existing read-token middleware that sets
+The middleware must be the existing access-specific knowledge-token middleware that sets
 `req.frostKnowledgeRuntime` and `req.frostKnowledgeDomains`; the router rejects
 anything other than OpenClaw with private-domain access. The parent supplies
-the existing OpenClaw knowledge read-token identity. It must not replace this
+the existing OpenClaw knowledge read/write-token identities. It must not replace this
 with `requireAuth` alone or make the ordinary browser Keeper router accept a
 service bearer.
 
@@ -102,8 +243,10 @@ Graph traversal accepts depth 1–3 and limit 1–50. Semantic search accepts a
 query up to 500 characters and limit 1–12. These native reads do not imply
 database migration, indexing, credentials/provider health, or successful
 retrieval; missing extension/provider readiness is returned as an explicit
-error by the existing service. Semantic indexing, entity resolution, and all
-observation/state writes remain unavailable here.
+error by the existing service. The four native-policy mutation tools listed
+above use separate write credentials and closed input schemas; ordinary writes
+follow native policy without an added approval prompt, while explicit
+retractions retain native destructive-action consent.
 
 The simplified route was deployed as application payload `64e001af`. Verified
 HTTPS from both the app and native container returned 200 for a new native

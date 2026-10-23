@@ -8348,6 +8348,10 @@
       }
       function renderInteractionMode() {
         if (!providerSelect || !modeSelect) return;
+        if (window.SNFXNativeAgentModeEnabled === true) {
+          interactionMode = 'agent';
+          currentProvider = 'openclaw';
+        }
         var nativeConversation = window.SNFXNativeAgentModeEnabled === true
           && interactionMode === 'agent' && currentProvider === 'openclaw';
         providerSelect.hidden = nativeConversation;
@@ -8709,10 +8713,12 @@
               '</button>' +
             '</div>' +
             '<div class="frost-mic-row">' +
+              '<button class="frost-voice-mute" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">Mic off</button>' +
               '<button class="frost-mic-btn" title="Voice input">' +
                 '<span class="frost-mic-icon">🎙️</span>' +
                 '<div class="frost-mic-particles"></div>' +
               '</button>' +
+              '<button class="frost-stop-response" type="button" title="Stop response" aria-label="Stop response" hidden>Stop</button>' +
             '</div>' +
             '<div class="frost-input-box">' +
               '<textarea class="frost-input" placeholder="Ask Frost..." rows="1"></textarea>' +
@@ -8759,6 +8765,16 @@
         muteBtn.innerHTML = '🎙️';
         muteBtn.title = 'Mute Frost microphone';
       }
+      var voiceMuteBtn = panel.querySelector('.frost-voice-mute');
+      function syncVoiceMuteControl() {
+        var muted = muteBtn.classList.contains('muted');
+        voiceMuteBtn.textContent = muted ? 'Mic off' : 'Mic on';
+        voiceMuteBtn.setAttribute('aria-pressed', String(muted));
+        voiceMuteBtn.setAttribute('aria-label', muted ? 'Enable microphone' : 'Mute microphone');
+        voiceMuteBtn.title = muted ? 'Microphone off - click to enable' : 'Mute microphone';
+      }
+      voiceMuteBtn.addEventListener('click', function() { muteBtn.click(); });
+      syncVoiceMuteControl();
 
       muteBtn.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -8792,6 +8808,7 @@
               muteBtn.title = 'Frost microphone is off — click to enable';
               frostWriteMuted(true);
               vc.muted = true;
+              syncVoiceMuteControl();
             });
           } else {
             vc.resumeListening();
@@ -8820,6 +8837,7 @@
             vc._setState('isListening', false);
           }
         }
+        syncVoiceMuteControl();
       });
 
       document.body.appendChild(orb);
@@ -9201,6 +9219,21 @@
       var messagesEl = panel.querySelector('.frost-messages');
       var inputEl = panel.querySelector('.frost-input');
       var sendBtn = panel.querySelector('.frost-send-btn');
+      var stopResponseBtn = panel.querySelector('.frost-stop-response');
+      var voiceResponseBusy = false;
+      function syncStopResponseControl() {
+        stopResponseBtn.hidden = !activeClientTurn && !voiceResponseBusy;
+      }
+      window._frostSetVoiceResponseState = function(state) {
+        voiceResponseBusy = !!(state.isSpeaking || state.isSynthesizing || state.isProcessing || state.isStreaming);
+        syncStopResponseControl();
+      };
+      stopResponseBtn.addEventListener('click', function() {
+        var voice = window.Frost && window.Frost.voiceController;
+        if (activeClientTurn) activeClientTurn.interrupt();
+        if (voice) voice.stopResponse();
+        syncStopResponseControl();
+      });
       var searchToggle = panel.querySelector('.frost-search-toggle');
       var mcpToggle = panel.querySelector('.frost-mcp-toggle');
       var modelSelect = panel.querySelector('.frost-model-select');
@@ -9657,6 +9690,10 @@
 
       if (providerSelect) {
         providerSelect.addEventListener('change', function() {
+          if (window.SNFXNativeAgentModeEnabled === true) {
+            renderInteractionMode();
+            return;
+          }
           // A user's own explicit pick is the only thing that writes to
           // localStorage -- the load path above deliberately does not, so a
           // temporary fallback (stored provider currently unconfigured) never
@@ -9672,6 +9709,10 @@
       }
       if (modeSelect) {
         modeSelect.addEventListener('change', function() {
+          if (window.SNFXNativeAgentModeEnabled === true) {
+            renderInteractionMode();
+            return;
+          }
           interactionMode = modeSelect.value === 'agent' ? 'agent' : 'direct';
           frostWriteStoredMode(interactionMode);
           currentProvider = interactionMode === 'agent' ? 'openclaw' : 'local';
@@ -11032,8 +11073,7 @@
       }
 
       window._frostTryBrowserTask = function(text) {
-        if (window.SNFXNativeAgentModeEnabled === true
-            && interactionMode === 'agent' && currentProvider === 'openclaw') return null;
+        if (window.SNFXNativeAgentModeEnabled === true) return null;
         if (activeBrowserTask && isBrowserFollowUp(text)
             && (['completed', 'failed', 'stopped'].indexOf(activeBrowserTask.status) === -1
               || !isExplicitBrowserTask(text))) {
@@ -11054,7 +11094,7 @@
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
-        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw') {
+        if (window.SNFXNativeAgentModeEnabled === true) {
           var nativeLast = chatHistory[chatHistory.length - 1];
           if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
             chatHistory.push({ role: 'user', content: text, channel: 'agent' });
@@ -11113,6 +11153,13 @@
       };
 
       window.addEventListener('frost:browser-task-launch', function(event) {
+        if (window.SNFXNativeAgentModeEnabled === true) {
+          openFrostPanel();
+          inputEl.value = 'Use the native browser to ';
+          inputEl.focus();
+          if (event && event.detail) event.detail.opened = true;
+          return;
+        }
         ensureBrowserTaskPanel();
         browserTaskBody.hidden = false;
         browserTaskPanel.classList.remove('is-minimized');
@@ -11139,7 +11186,7 @@
         var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
         if (!text || isStreaming || historyClearing) return;
-        if (window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && currentProvider === 'openclaw') {
+        if (window.SNFXNativeAgentModeEnabled === true) {
           inputEl.value = '';
           inputEl.style.height = 'auto';
           appendMessage('user', text);
@@ -12587,6 +12634,7 @@
           cancel();
         };
         activeClientTurn = turn;
+        syncStopResponseControl();
         var voice = window.Frost && window.Frost.voiceController;
         // A supplied signal belongs to the VoiceController turn already monitoring this request.
         if (!signal && voice && typeof voice.beginPendingModelTurn === 'function') {
@@ -12615,6 +12663,7 @@
         chatInFlight = false;
         isStreaming = false;
         sendBtn.disabled = false;
+        syncStopResponseControl();
       }
 
       function doChat(signal) {

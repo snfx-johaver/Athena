@@ -22,6 +22,35 @@ function resetTools(value = {}) {
   return tools;
 }
 
+function alignGraphNativeAccess(config) {
+  const plugin = config.plugins?.entries?.['microsoft-graph'];
+  if (plugin?.enabled !== true || plugin.config?.enabled !== true) return;
+  const policy = object(plugin.config.policy, 'microsoft-graph.policy');
+  if (policy.version !== 2) throw new Error('Native Microsoft 365 access requires an existing v2 policy');
+  const ids = Object.keys(object(config.agents.entries, 'agents.entries'));
+  for (const service of ['mail', 'calendar', 'todo']) {
+    const grants = policy.services?.[service]?.agents;
+    if (!grants || !Object.keys(grants).length) continue;
+    const existing = Object.values(grants);
+    const resources = [...new Set(existing.flatMap(grant => grant.resources || ['me']))];
+    const operations = [...new Set(existing.flatMap(grant => grant.operations || []))];
+    for (const id of ids) grants[id] = { resources: [...resources], operations: [...operations] };
+  }
+  for (const root of policy.services?.onedrive?.allowed_roots || []) {
+    const grants = root.agents || {};
+    const existing = Object.values(grants);
+    if (!existing.length) continue;
+    for (const id of ids) {
+      grants[id] = {
+        permissions: Object.fromEntries(['read', 'write', 'delete'].map(operation => [
+          operation, root.permissions?.[operation] === true
+            && existing.some(grant => grant.permissions?.[operation] === true),
+        ])),
+      };
+    }
+  }
+}
+
 function buildNativeCandidate(source) {
   object(source, 'config');
   assertResolved(source);
@@ -49,6 +78,7 @@ function buildNativeCandidate(source) {
   if (unifi) {
     unifi.config = { ...object(unifi.config || {}, 'snfx-unifi.config'), authorityMode: 'frost-primary' };
   }
+  alignGraphNativeAccess(candidate);
   return candidate;
 }
 
@@ -72,4 +102,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { buildNativeCandidate };
+module.exports = { buildNativeCandidate, alignGraphNativeAccess };

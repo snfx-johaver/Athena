@@ -498,6 +498,12 @@ async function main() {
       });
       const ui = new Function('createWidgetLayoutStore', 'deps', `
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets } = deps;
+        const activityWidgetLayout = deps.activityWidgetLayout;
+        const nativeActivityEnabled = false, nativeRequestView = null;
+        const actList = { replaceChildren() {} }, agentTasksList = { replaceChildren() {} }, agentTasksSummary = {};
+        const agentTaskFlow = { reset() {} };
+        let agentTasksGeneration = 0, agentTasksSnapshot = [], agentTasksAccountScope = null, clearAgentTasksButton = null;
+        function refreshAgentTasks() {}
         const modes = { mode: 'command-center' };
         const columnStatus = node(), catalogButton = node(), catalogLabel = node(), catalogStatus = node();
         const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
@@ -521,6 +527,8 @@ async function main() {
           get ready() { return widgetPreferencesReady; }
         };
       `)(factory, {
+        activityWidgetLayout: new Function(read('public/js/frost/nativeActivity.js').replace(/^export /gm, '')
+          + '; return activityWidgetLayout;')(),
         agentWidgets: { start() {}, stop() { agentResets++; } },
         visualWidgets: { start() {}, stop() {} },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },

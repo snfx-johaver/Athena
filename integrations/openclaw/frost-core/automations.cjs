@@ -43,6 +43,8 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' 
   const message = [
     'You are Frost, OpenClaw native main, performing a private/home board refresh.',
     'Read current FROST.md, VOICE.md, PERSONAS.json and AUTOMATIONS.json from your workspace.',
+    'Discover presentation_catalog and presentation_publish_board by their exact tool names with tool_search, then read the catalogue and publication schema before collecting evidence. Tool search finds tools, not skills; read a needed skill only at its listed location. Do not invent a healthcheck or diagram tool for this refresh.',
+    'If a tool search returns no matches, do not repeat that query. Try one different capability-specific query, then mark that source unavailable and continue with other evidence. Never loop on a missing tool or missing file.',
     `Use ${personaId.toUpperCase()} as context, not a separate authority or mandatory worker.`,
     'Use configured private sources only. Work/Scout systems remain out of scope.',
     'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.',

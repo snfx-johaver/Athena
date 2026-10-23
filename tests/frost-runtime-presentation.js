@@ -240,6 +240,29 @@ async function main() {
   }
   const registered = tools();
   assert.equal(Object.keys(registered).length, 3);
+  const Ajv = require('ajv');
+  const validatePublication = new Ajv({
+    strict: false, formats: { 'date-time': true, date: true },
+  }).compile(registered.presentation_publish_board.parameters);
+  const registerBoard = { persona: 'keeper', boardId: 'boundaries-policies',
+    title: 'Boundries and policies', summary: 'Current register',
+    body_md: 'Area | Current rule | Everyday impact | Origin | Last checked',
+    executive: { schema_version: 1, items: [], as_of: '2026-10-23T06:00:00Z',
+      source_sections: [{ id: 'runtime', label: 'Runtime', source: 'Live configuration',
+        state: 'available', detail: 'Current native settings', observed_at: '2026-10-23T06:00:00Z' }] } };
+  assert.equal(validatePublication(registerBoard), true, JSON.stringify(validatePublication.errors));
+  for (const mutate of [
+    executive => { delete executive.schema_version; executive.version = 1; },
+    executive => { delete executive.source_sections[0].label; executive.source_sections[0].title = 'Runtime'; },
+    executive => { executive.source_sections[0].state = 'ok'; },
+    executive => { executive.items = [{ id: 'x', type: 'issue', title: 'Check', status: 'ok' }]; },
+    executive => { executive.items = [{ id: 'x', type: 'issue', title: 'Check', origin: 'operator' }]; },
+    executive => { executive.items = [{ id: 'x', type: 'issue', title: 'Check', action_id: 'execute' }]; },
+  ]) {
+    const invalid = structuredClone(registerBoard);
+    mutate(invalid.executive);
+    assert.equal(validatePublication(invalid), false, 'Reject the invalid shape before a model invokes the tool');
+  }
   const invoke = (name, params) => registered[name].execute('tool-fixture', params);
   assert.deepEqual((await invoke('presentation_catalog', {})).details, catalog);
   for (const widgetId of ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']) {

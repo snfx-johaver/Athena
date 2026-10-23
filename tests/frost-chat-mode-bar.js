@@ -48,7 +48,8 @@ async function main() {
   const source = read('public/js/frost/chatModeBar.js');
   const { mountChatModeBar } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const media = Object.assign(new EventTarget(), { matches: false });
-  const win = Object.assign(new EventTarget(), { Event, matchMedia: () => media });
+  const win = Object.assign(new EventTarget(), { Event, matchMedia: () => media,
+    SNFXNativeAgentModeEnabled: false });
   let observed;
   win.MutationObserver = class {
     constructor(callback) { observed = callback; }
@@ -146,6 +147,29 @@ async function main() {
     assert.equal(particles[0].bursts.length, count);
     assert.ok(particles[0].bursts.every(animation => animation.cancelled));
     assert.equal(select.value, 'direct');
+  });
+  check('native mode hides and disables the obsolete route switch while keeping history and close', () => {
+    win.SNFXNativeAgentModeEnabled = true;
+    win.dispatchEvent(new Event('snfx-frost-route'));
+    assert.equal(bar.hidden, true);
+    assert.ok(buttons.every(button => button.disabled));
+    const before = changes;
+    buttons[1].dispatchEvent(new Event('click'));
+    assert.equal(changes, before);
+    assert.equal(toolbarStart.children[0], history);
+    assert.equal(toolbar.children[2], close);
+    win.SNFXNativeAgentModeEnabled = false;
+    win.dispatchEvent(new Event('snfx-frost-route'));
+    assert.equal(bar.hidden, false);
+    assert.ok(buttons.every(button => !button.disabled));
+  });
+  check('unknown runtime mode does not briefly expose a legacy route switch', () => {
+    delete win.SNFXNativeAgentModeEnabled;
+    win.dispatchEvent(new Event('snfx-frost-route'));
+    assert.equal(bar.hidden, true);
+    assert.ok(buttons.every(button => button.disabled));
+    win.SNFXNativeAgentModeEnabled = false;
+    win.dispatchEvent(new Event('snfx-frost-route'));
   });
   check('destroy restores the existing selector and removes route listeners', () => {
     control.destroy();

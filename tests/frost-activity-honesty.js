@@ -230,7 +230,7 @@ check('the activity panel is not attached at build time', function () {
   assert.ok(buildRegion.length > 500, 'failed to locate the builder; extractor is broken');
 
   assert.ok(
-    /if \(!actPanel\.isConnected\)/.test(buildRegion),
+    /if \(!nativeActivityEnabled && !actPanel\.isConnected\)/.test(buildRegion),
     'the activity panel must attach itself on first real event. A heading over ' +
     'an empty box reads as broken; an absent rail reads as absent.'
   );

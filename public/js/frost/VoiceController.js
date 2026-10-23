@@ -1643,10 +1643,17 @@ export class VoiceController {
       return false;
     }
 
+    const responseStopGeneration = this._responseStopGeneration || 0;
     if (this.config && this.config.OPENCLAW_BROWSER_TALK) {
-      if (!this.realtimeWs) setTimeout(() => this.startRealtimeSession(), delayMs);
+      if (!this.realtimeWs) setTimeout(() => {
+        if (responseStopGeneration === (this._responseStopGeneration || 0) &&
+            this.conversationActive && !this.muted) this.startRealtimeSession();
+      }, delayMs);
     } else {
-      setTimeout(() => this.startRecording(), delayMs);
+      setTimeout(() => {
+        if (responseStopGeneration === (this._responseStopGeneration || 0) &&
+            this.conversationActive && !this.muted) this.startRecording();
+      }, delayMs);
     }
     return true;
   }
@@ -1835,6 +1842,7 @@ export class VoiceController {
 
   async startRecording(options = {}) {
     if (this.isRecording) return;
+    const responseStopGeneration = this._responseStopGeneration || 0;
     const bargeInMode = options.bargeIn === true;
     let acquiringMicrophone = false;
 
@@ -1850,7 +1858,8 @@ export class VoiceController {
       acquiringMicrophone = true;
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
       acquiringMicrophone = false;
-      if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn))) {
+      if (responseStopGeneration !== (this._responseStopGeneration || 0) ||
+          (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))) {
         hub.release(RECORDER_CONSUMER_ID);
         this._setState('isRecording', false);
         if (!this.conversationActive) this.resumeListening();
@@ -1901,6 +1910,7 @@ export class VoiceController {
         this._cleanupRecording();
         if (bargeInMode) this._httpBargeInMonitor = false;
 
+        if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
         if (bargeInMode && !bargeInDetected) return;
 
         if (chunks.length === 0) {
@@ -1926,6 +1936,7 @@ export class VoiceController {
           this.resumeListening();
           return;
         }
+        if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
 
         // Hand the measurement to the transcription step. Averages are computed
         // here rather than in the poll so the poll stays a comparison and a
@@ -2231,7 +2242,8 @@ export class VoiceController {
     this._stopRecorder('bargeMonitorEnded');
   }
 
-  _interruptHttpSpeech() {
+  _interruptHttpSpeech({ manual = false } = {}) {
+    this._speechGeneration = (this._speechGeneration || 0) + 1;
     const pendingTurn = this._pendingModelTurn;
     this._pendingModelTurn = null;
     if (pendingTurn) {
@@ -2252,9 +2264,20 @@ export class VoiceController {
       this._interruptedChatAbort = this._activeChatAbort;
       this._activeChatAbort.abort();
     }
-    this.onInterrupted({ transport: 'http' });
+    this.onInterrupted({ transport: 'http', ...(manual ? { manual: true } : {}) });
     this._setStates({ isSpeaking: false, isProcessing: false, isStreaming: false });
     if (window._frostSetListening) window._frostSetListening(true);
+  }
+
+  stopResponse() {
+    this.conversationActive = false;
+    this._responseStopGeneration = (this._responseStopGeneration || 0) + 1;
+    this._activeTranscription = null;
+    this._interruptHttpSpeech({ manual: true });
+    this._setStates({ isSynthesizing: false, isTranscribing: false, isProcessing: false });
+    if (this.realtimeWs) this.endRealtimeSession();
+    this._stopRecorder('responseStopped');
+    this.resumeListening();
   }
 
   stopRecording() {
@@ -2448,6 +2471,7 @@ export class VoiceController {
     }
 
     const transcription = {};
+    const responseStopGeneration = this._responseStopGeneration || 0;
     this._activeTranscription = transcription;
     try {
       // Two flags, not one, because these are two different waits and the UI
@@ -2464,6 +2488,7 @@ export class VoiceController {
       this._setStates({ isTranscribing: true, isProcessing: true });
 
       const base64 = await this._blobToBase64(audioBlob);
+      if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const transcribeStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
       const res = await this._fetchWithRetry(this.config.WHISPER_ENDPOINT, {
@@ -2499,6 +2524,7 @@ export class VoiceController {
 
       if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);
       const data = await res.json();
+      if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const rawText = (data.text || '').trim();
       const text = normalizeVoiceTranscript(rawText);
       const transcribeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transcribeStarted;
@@ -2615,6 +2641,7 @@ export class VoiceController {
         await this._doChat(text);
       }
     } catch (err) {
+      if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       recordVoiceActivity('transcribe', 'Transcribe', 'failed', null, false);
       this.onError('Transcription failed.');
       this._setState('isProcessing', false);
@@ -3320,6 +3347,7 @@ export class VoiceController {
 
   async speak(text, { syncText, voiceInput = true } = {}) {
     if (!text) return;
+    const generation = this._speechGeneration || 0;
 
     // Emoji are removed for SPEECH ONLY. `syncText` -- the transcript copy --
     // is deliberately left alone below, so the owner still SEES the 🎉 he
@@ -3382,6 +3410,7 @@ export class VoiceController {
       }
 
       const audioBlob = await res.blob();
+      if (generation !== (this._speechGeneration || 0)) return;
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
@@ -3437,6 +3466,7 @@ export class VoiceController {
 
       if (revealTimer) clearInterval(revealTimer);
       URL.revokeObjectURL(audioUrl);
+      if (generation !== (this._speechGeneration || 0)) return;
       this.currentAudio = null;
       this._resolveCurrentAudio = null;
       if (this._httpBargeInDetected) return;
@@ -3448,6 +3478,7 @@ export class VoiceController {
         this.resumeListening();
       }
     } catch (err) {
+      if (generation !== (this._speechGeneration || 0)) return;
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;
       this._resolveCurrentAudio = null;

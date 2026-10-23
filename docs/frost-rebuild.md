@@ -2,6 +2,22 @@
 
 ## Scope and current state
 
+**Native control integration, 2026-10-23:** the single-route controls, explicit
+voice interruption and consolidated Activity presentation below are implemented
+and awaiting application deployment. Keeper v1.1.1 is installed in the native
+runtime. Its fifteen real-Gateway write controls passed; ordinary writes use
+native policy rather than an added always-ask gate. Native exec approval API
+allow/deny and binding controls passed, but no model-issued shell command was
+executed in that qualification.
+
+The latest successful Keeper refresh used a temporary Cloud diagnostic.
+The live daily definition has no model override and retains its 08:00 Amsterdam
+schedule. Cloud success does not qualify unattended Auto reliability. Its
+summary also incorrectly inferred live activation from the workspace catalogue;
+live scheduler inventory, not that summary, remains authoritative. Board
+content and native provenance need readback before claiming a reliable daily
+register. The deployment records below retain their historical payload IDs.
+
 **Usability correction, 2026-10-23:** the user explicitly rejected additional
 assistant-designed policy layers. Keeper now uses one private/home namespace
 for authenticated cockpit and native service access, without SNFX task/run
@@ -16,6 +32,28 @@ It also no longer suppresses all bundled skills or restricts every agent to
 native skills remain discoverable. Historical preparation/cutover records below
 describe the original deployment and are not the corrected capability policy.
 The requested board-refresh cadence is daily at 08:00 Europe/Amsterdam.
+
+### Native conversation controls
+
+Native mode has one conversation route through OpenClaw main, for both text
+and voice. The old Chat/Agent switch and provider/tool-grant pickers are not
+native controls. They are hidden and disabled; stale mode changes and old
+conversation metadata cannot switch a native turn onto the legacy route.
+Auto, pinned Local and pinned Cloud remain conversation-scoped model choices.
+The browser-task launcher prepares a request in the same conversation rather
+than opening the retired SNFX browser-worker path.
+
+Microphone enable/mute is available inside the full-screen cockpit, independently
+of starting a voice conversation. Stop response interrupts local playback,
+abandons queued speech and requests cancellation of a running native task;
+it does not claim already executed effects were undone. Disabling a voice
+conversation also stops its response. A late synthesis or queued microphone
+re-arm must not restart an interrupted response.
+
+In signed-in acceptance on 2026-10-23 the user confirmed microphone
+transcription and audible native replies. The old stop control failed during
+that acceptance. The corrections above require a fresh deployed-browser stop
+check before physical interruption is qualified.
 
 These corrections are deployed, not just generator changes. Application
 payload `64e001af` runs as image
@@ -50,6 +88,23 @@ The agreed interpretation is one consistent identity, not an endless transcript 
 The baseline generator is an **isolated guidance rehearsal**, not a completed rebuild or a production-ready configuration. It generates fresh workspaces for every configured agent, the shared identity and voice, a persona catalogue and one contextual skill. It does not enable native Agent mode on the SNFX server or modify a running Gateway.
 
 YouTube/QR, the social scheduler, Curator and Grid sections, the blog, unrelated administration and useful existing widgets remain outside the replacement scope. Shared modules cannot be removed merely because Frost stops using them. Scout/work changes are deferred.
+
+### Native activity view
+
+With native mode enabled, AI request flow, Activity and Agent tasks share one
+Activity card under the existing `agent-tasks` identity. Old widget names remain
+presentation aliases. Saved task placement takes precedence; otherwise the
+existing Activity/request-flow placement is reused without removing old layout
+entries. Legacy mode retains its separate widgets and route visualization.
+
+The card shows actual request status, durable task history, pending approvals
+and outcomes, and bounded live native updates (including reported tool/worker
+progress). Input/speech timings are labelled separately from native work.
+There is no predicted route or locally manufactured completion. Native approvals
+remain visible and are answered through the existing conversation controls;
+legacy approval and task-cancellation controls retain their existing contracts.
+Failed task refreshes retain the last known state and explicitly report failure.
+SNFX adds no scheduler, planner, routing, execution or recovery loop here.
 
 ## Fresh baseline, preserved integrations
 

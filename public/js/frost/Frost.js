@@ -1,12 +1,14 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
-import { createVisualWidgets } from './visualWidgets.js?v=6';
+import { createVisualWidgets } from './visualWidgets.js?v=7';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=29';
 import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=15';
-import { createAgentTaskFlow } from './agentTaskFlow.js?v=1';
-import { VoiceController } from './VoiceController.js?v=91';
+import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
+import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
+import { VoiceController } from './VoiceController.js?v=92';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -1025,9 +1027,11 @@ async function setupVoice() {
       else railLeft.appendChild(pulsePanel);
     }
 
-    fetch('/api/ai/config')
+    let nativeActivityEnabled = false;
+    const activityConfig = fetch('/api/ai/config')
       .then((res) => res.ok ? res.json() : null)
       .then((config) => {
+        nativeActivityEnabled = config?.nativeAgentModeEnabled === true;
         if (!config || !config.providerName) return;
         providerName = String(config.providerName).trim() || providerName;
         rows.provider.label(`${providerName} models`);
@@ -1042,18 +1046,8 @@ async function setupVoice() {
     // Created EMPTY, and it stays empty until something real happens.
     // `.frost-cc-rail:empty` hides it, so it costs nothing until then.
     //
-    // The rail spec asks for OpenClaw activity, and that remains unavailable:
-    // there is an openclaw container on the NAS but server.js has no
-    // integration with it, so anything attributed to it here would be invented.
-    // Line 266 admits this rail "only when genuine activity information
-    // exists", and addendum 440 requires the interface to hold up with no fake
-    // data at all.
-    //
-    // What DOES exist is the AI pipeline, and it is real tool activity by any
-    // reasonable reading: `/api/ai/search` sends a query to SearXNG and gets
-    // results back; `/api/ai/chat` runs a model to completion. Both are timed
-    // at the point they actually happen, in app.js, and arrive here as
-    // `frost:activity` events carrying a measured duration.
+    // Request timing comes from app.js; native progress comes from the shared
+    // lifecycle projection. Neither is a locally predicted execution timeline.
     //
     // So the rail is real, and it is honest about its own emptiness: before the
     // first tool call there is nothing to report, and it renders nothing rather
@@ -1082,7 +1076,7 @@ async function setupVoice() {
     function addActivity(entry) {
       if (!entry || !entry.label) return;
 
-      if (!actPanel.isConnected) {
+      if (!nativeActivityEnabled && !actPanel.isConnected) {
         if (widgetManager) widgetManager.attach(actPanel, 'right');
         else {
           railRight.appendChild(actPanel);
@@ -1104,7 +1098,8 @@ async function setupVoice() {
       // the owner's own typing, but the result COUNT and the model name pass
       // through the same renderer, and this release has already found three
       // innerHTML sinks in the chat region. The rail does not add a fourth.
-      label.textContent = String(entry.label);
+      label.textContent = (nativeActivityEnabled
+        ? (entry.channel || 'Input / speech') + ' · ' : '') + String(entry.label);
       head.appendChild(label);
 
       if (typeof entry.ms === 'number') {
@@ -1148,6 +1143,8 @@ async function setupVoice() {
           detail: lifecycle.entity?.kind?.replace(/-/g, ' '),
           ms: lifecycle.durationMs,
           ok: !['failed', 'cancelled', 'interrupted', 'rejected'].includes(lifecycle.state),
+          channel: lifecycle.source === 'agent-fabric' ? 'Task / tool'
+            : lifecycle.source === 'browser-worker' ? 'Browser task' : 'Home Assistant',
         });
       }
       if (lifecycle.projection?.refreshAgentTasks === true) void refreshAgentTasks();
@@ -1166,6 +1163,22 @@ async function setupVoice() {
     agentTasksList.setAttribute('aria-live', 'polite');
     const agentTaskFlow = createAgentTaskFlow();
     agentTasksPanel.append(agentTasksTitle, agentTaskFlow.element, agentTasksSummary, agentTasksList);
+    let nativeRequestView = null;
+    function configureActivityView() {
+      if (!nativeActivityEnabled || nativeRequestView) return;
+      agentTasksTitle.textContent = 'Activity';
+      agentTasksPanel.setAttribute('aria-label', 'Activity');
+      setWidgetMinimized(agentTasksPanel, savedWidgetLayout['agent-tasks']?.minimized === true);
+      agentTaskFlow.element.hidden = true;
+      const requestHost = document.createElement('div');
+      const eventsTitle = document.createElement('h3');
+      eventsTitle.className = 'frost-cc-title';
+      eventsTitle.textContent = 'Live updates · input, speech and native work';
+      agentTasksPanel.insertBefore(requestHost, agentTasksSummary);
+      agentTasksPanel.append(eventsTitle, actList);
+      actPanel.remove();
+      nativeRequestView = mountFrostRequestFlowWidget(requestHost, undefined, { native: true });
+    }
     const AGENT_TASK_ENTRY_LIMIT = 12;
     let agentTasksGeneration = 0;
     let agentTasksSnapshot = [];
@@ -1330,6 +1343,7 @@ async function setupVoice() {
     function renderAgentTasks(allTasks, scope) {
       if (scope === layoutStore.accountScope) {
         const hidden = hiddenAgentTaskSignatures(scope);
+        agentTaskFlow.element.hidden = nativeActivityEnabled && !agentTaskFlows(allTasks, hidden).length;
         agentTaskFlow.update(allTasks, hidden);
         const tasks = allTasks.filter(task => !hidden.has(terminalTaskSignature(task)));
         agentTasksSnapshot = allTasks;
@@ -1391,11 +1405,20 @@ async function setupVoice() {
             detailParts.push(`${task.artifact_count} artifact${Number(task.artifact_count) === 1 ? '' : 's'}`);
           }
           detail.textContent = detailParts.filter(Boolean).join(' · ');
+          if (task.result_summary && ['completed', 'failed', 'cancelled'].includes(task.status)) {
+            detail.textContent += (detail.textContent ? ' · ' : '') + task.result_summary;
+          }
           item.append(head, detail);
           if (!['completed', 'failed', 'cancelled'].includes(task.status)) {
             item.appendChild(window._frostCreateAgentTaskCancelControl(task, refreshAgentTasks));
           }
-          if (task.pending_approval_id) {
+          if (nativeApprovalPending(task)) {
+            const approval = document.createElement('p');
+            approval.className = 'frost-cc-task-approval';
+            approval.textContent = (task.pending_approval_summary || 'Native approval pending')
+              + ' · Review and respond in the conversation. Native execution owns this decision.';
+            item.appendChild(approval);
+          } else if (task.pending_approval_id) {
             const envelope = approvalEnvelopeFromTask(task);
             const approval = document.createElement('div');
             approval.className = 'frost-cc-task-approval';
@@ -1450,8 +1473,9 @@ async function setupVoice() {
         const response = await fetch('/api/frost/tasks?limit=20', { cache: 'no-store' });
         if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
         const payload = await response.json();
+        if (!Array.isArray(payload.tasks)) throw new Error('Invalid agent task state response');
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
-        renderAgentTasks(Array.isArray(payload.tasks) ? payload.tasks : [], scope);
+        renderAgentTasks(payload.tasks, scope);
       } catch (error) {
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
         agentTaskFlow.unavailable();
@@ -2093,8 +2117,9 @@ async function setupVoice() {
     }
 
     function persistWidgetLayout() {
-      const next = {};
+      const next = { ...savedWidgetLayout };
       for (const [id, panel] of widgetRegistry.entries()) {
+        if (activityWidgetId(id, nativeActivityEnabled) !== id) continue;
         const connected = widgetConnected(panel);
         const persisted = savedWidgetLayout[id] || {};
         const side = connected ? widgetRail(panel) : (persisted.rail || panel.dataset.defaultRail);
@@ -2124,6 +2149,7 @@ async function setupVoice() {
 
     function placeWidget(panel, requestedRail) {
       const id = panel.dataset.widgetId;
+      if (activityWidgetId(id, nativeActivityEnabled) !== id) return;
       if (enabledWidgetIds && !enabledWidgetIds.has(id)) return;
       if (savedWidgetLayout[id]?.removed === true) return;
       if (panel.dataset.widgetReady === 'false') return;
@@ -2255,7 +2281,8 @@ async function setupVoice() {
       },
       reconcile() {
         for (const [id, panel] of widgetRegistry.entries()) {
-          if (!enabledWidgetIds || !enabledWidgetIds.has(id) || savedWidgetLayout[id]?.removed === true) {
+          if (activityWidgetId(id, nativeActivityEnabled) !== id
+              || !enabledWidgetIds || !enabledWidgetIds.has(id) || savedWidgetLayout[id]?.removed === true) {
             if (widgetConnected(panel)) panel.remove();
             continue;
           }
@@ -2281,6 +2308,7 @@ async function setupVoice() {
       activePresentations.delete(id);
     }
     function presentWidgetAction(action) {
+      action = { ...action, widgetId: activityWidgetId(action.widgetId, nativeActivityEnabled) };
       const panel = widgetRegistry.get(action.widgetId);
       if (!panel || panel.dataset.widgetReady === 'false') {
         throw new Error(`Widget is unavailable: ${action.widgetId}`);
@@ -2646,7 +2674,7 @@ async function setupVoice() {
     }
     function revealContextWidgets(ids) {
       const revealed = [];
-      for (const id of ids) {
+      for (const id of new Set(ids.map(id => activityWidgetId(id, nativeActivityEnabled)))) {
         const panel = widgetRegistry.get(id);
         if (!panel || !enabledWidgetIds.has(id) || panel.dataset.widgetReady === 'false') continue;
         savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
@@ -2662,6 +2690,7 @@ async function setupVoice() {
     function applyWidgetCommandToAll(action) {
       const affected = [];
       for (const [id, panel] of widgetRegistry.entries()) {
+        if (activityWidgetId(id, nativeActivityEnabled) !== id) continue;
         if (action === 'minimize' && savedWidgetLayout[id]?.removed === true) continue;
         cancelWidgetPresentation(id);
         if (action === 'close') {
@@ -2679,6 +2708,7 @@ async function setupVoice() {
       return affected;
     }
     function applyTargetedWidgetCommand(command, text) {
+      command = { ...command, ids: [...new Set(command.ids.map(id => activityWidgetId(id, nativeActivityEnabled)))] };
       const affected = [];
       const unavailable = [];
       for (const id of command.ids) {
@@ -3374,6 +3404,7 @@ async function setupVoice() {
       if (event.cancelable && isExplicitWidgetRequest(event.detail?.text)) event.preventDefault();
     });
     window.addEventListener('frost:request-path', () => {
+      if (nativeActivityEnabled) return;
       if (!widgetPreferencesReady || modes.mode !== 'command-center') return;
       if (aiRequestFlowCoordinatorEnabled) {
         presentRequestFlow('request_path_updated', 'request-path');
@@ -3550,7 +3581,8 @@ async function setupVoice() {
       const focusedId = document.activeElement?.dataset.catalogWidget;
       catalogList.replaceChildren();
       catalogStatus.textContent = catalogError || (!catalogLoaded ? 'Loading widget catalogue…' : '');
-      const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id));
+      const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id)
+        && activityWidgetId(item.id, nativeActivityEnabled) === item.id);
       if (!available.length) {
         const empty = document.createElement('p');
         empty.className = 'frost-cc-empty-state';
@@ -3666,6 +3698,7 @@ async function setupVoice() {
 
     async function refreshWidgetCatalog() {
       try {
+        await activityConfig;
         const response = await fetch('/api/frost/widgets', { cache: 'no-store' });
         if (!response.ok) throw new Error(`widget catalog HTTP ${response.status}`);
         const data = await response.json();
@@ -3674,6 +3707,17 @@ async function setupVoice() {
         }
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        if (nativeActivityEnabled) {
+          if (data.enabled.some(id => activityWidgetId(id, true) === 'agent-tasks')) {
+            enabledWidgetIds.add('agent-tasks');
+          }
+          catalog = catalog.map(item => item.id === 'agent-tasks'
+            ? { ...item, title: 'Activity',
+              description: 'Native work, pending approvals and outcomes, with input and speech updates.' }
+            : item);
+          savedWidgetLayout = activityWidgetLayout(savedWidgetLayout, true);
+          configureActivityView();
+        }
         presentationCoordinator.configure({
           shadowEnabled: data.presentation?.shadowEnabled === true,
           activeWidgetIds: new Set([
@@ -3685,6 +3729,8 @@ async function setupVoice() {
             ...(data.presentation?.systemSecurityEnabled === true ? ['system-security'] : []),
             ...(data.presentation?.routingFlowEnabled === true ? ['routing-flow'] : []),
             ...(data.presentation?.agentTasksEnabled === true ? ['agent-tasks'] : []),
+            ...(nativeActivityEnabled && (data.presentation?.activityEnabled === true
+              || data.presentation?.aiRequestFlowEnabled === true) ? ['agent-tasks'] : []),
             ...(data.presentation?.curatorGalaxyEnabled === true ? ['curator-galaxy'] : []),
             ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
             ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
@@ -3992,7 +4038,7 @@ async function setupVoice() {
 
     function applyWidgetPreferences(layout) {
       const focused = document.activeElement;
-      savedWidgetLayout = layout.widgets;
+      savedWidgetLayout = activityWidgetLayout(layout.widgets, nativeActivityEnabled);
       Object.assign(columnPreferences, layout.columns);
       for (const side of ['left', 'right']) {
         surface.style.setProperty(`--frost-cc-${side}-max`, String(columnPreferences[side]));
@@ -4013,6 +4059,8 @@ async function setupVoice() {
       agentTasksSnapshot = [];
       agentTasksAccountScope = null;
       agentTasksList.replaceChildren();
+      actList.replaceChildren();
+      nativeRequestView?.reset();
       agentTaskFlow.reset('Sign in to load agent handoff state.');
       agentTasksSummary.textContent = 'Sign in to load agent task state.';
       if (clearAgentTasksButton) clearAgentTasksButton.disabled = true;
@@ -4795,6 +4843,7 @@ async function setupVoice() {
         && toggle.getAttribute('aria-checked') === 'true';
     },
     onStateChange: (state) => {
+      if (window._frostSetVoiceResponseState) window._frostSetVoiceResponseState(state);
       // Mode first, and outside the statusEl guard. The status element is
       // optional; the mode is not, and hanging it off `if (!statusEl) return`
       // would mean a missing element silently disables the whole 5.0 surface.
@@ -4954,10 +5003,10 @@ async function setupVoice() {
       }
     },
 
-    onInterrupted: () => {
+    onInterrupted: (event) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
-      const message = 'Interrupted — listening to you.';
+      const message = event?.manual ? 'Response interrupted.' : 'Interrupted — listening to you.';
       appendMessageToChat(panel, 'assistant', message);
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', message, {
@@ -5058,9 +5107,7 @@ async function setupVoice() {
 
       if (voiceController.conversationActive) {
         // Stop conversation
-        voiceController.conversationActive = false;
-        voiceController.stopRecording();
-        voiceController.resumeListening();
+        voiceController.stopResponse();
         // Not 'Online': stopping a conversation says nothing about whether the
         // backend is up. The provider label is the honest resting state, and
         // the command-center left rail carries the actual reachability.

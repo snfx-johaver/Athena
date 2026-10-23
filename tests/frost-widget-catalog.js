@@ -12,6 +12,7 @@ const visualWidgets = read('public/js/frost/visualWidgets.js');
 const requestFlow = read('public/js/frost/requestFlowWidget.js');
 const widgetContext = read('public/js/frost/widgetContext.js');
 const widgetCoordinator = read('public/js/frost/widgetCoordinator.js');
+const nativeActivitySource = read('public/js/frost/nativeActivity.js').replace(/^export /gm, '');
 const widgetCatalog = read('lib/widgetCatalog.js');
 const widgetLayout = read('lib/widgetLayout.js');
 const widgetLayoutStore = read('public/js/frost/widgetLayoutStore.js');
@@ -58,7 +59,7 @@ check('server catalogue availability is authoritative', () => {
   assert.match(frost, /fetch\('\/api\/frost\/widgets', \{ cache: 'no-store' \}\)/);
   assert.match(frost, /let enabledWidgetIds = new Set\(\)/);
   assert.match(frost, /enabledWidgetIds = new Set\(Array\.isArray\(data\.enabled\) \? data\.enabled : \[\]\)/);
-  assert.match(frost, /catalog\.filter\(item => enabledWidgetIds && enabledWidgetIds\.has\(item\.id\)\)/);
+  assert.match(frost, /catalog\.filter\(item => enabledWidgetIds && enabledWidgetIds\.has\(item\.id\)\s*&& activityWidgetId\(item\.id, nativeActivityEnabled\) === item\.id\)/);
   assert.match(frost, /!enabledWidgetIds\.has\(id\)/);
   assert.match(frost, /panel\.dataset\.defaultRail = item\.defaultRail/);
   assert.match(frost, /registerWidget\(securityPanel, 'system-security', 'right'\);\s*widgetManager\.reconcile\(\)/);
@@ -129,7 +130,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
   assert.doesNotMatch(frost, /frost-cc-visual-open/);
   assert.match(frost, /tryWidgetTask: \(text\)/);
-  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(!parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(!nativeTurn && !parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
   assert.match(frost, /modes\.mode !== 'command-center'/);
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
   assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);
@@ -167,7 +168,7 @@ check('widget presentation stays open while explicit commands remain reversible'
   assert.match(frost, /cancelWidgetPresentation\(id\)[^]*?setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
 });
 
-function globalWidgetCommandHarness(source = frost) {
+function globalWidgetCommandHarness(source = frost, native = false) {
   const start = source.indexOf('    function applyWidgetCommandToAll(action)');
   const end = source.indexOf('    const handleWidgetCommand = text =>', start);
   assert.ok(start > 0 && end > start, 'global widget command extraction failed');
@@ -192,7 +193,9 @@ function globalWidgetCommandHarness(source = frost) {
   const apply = new Function(
     'widgetRegistry', 'savedWidgetLayout', 'cancelWidgetPresentation', 'removeWidget',
     'widgetConnected', 'setWidgetMinimized', 'persistWidgetLayout',
-    `${source.slice(start, end)}; return applyWidgetCommandToAll;`
+    `const nativeActivityEnabled = ${JSON.stringify(native)};
+    ${nativeActivitySource}
+    ${source.slice(start, end)}; return applyWidgetCommandToAll;`
   )(
     widgetRegistry,
     savedWidgetLayout,
@@ -244,6 +247,17 @@ check('global close still removes the complete registered set', () => {
   assert.equal(h.removedFromDom.size, 28);
   assert.ok(h.ids.every(id => h.savedWidgetLayout[id].removed === true));
   assert.equal(h.persisted(), 1);
+});
+
+check('native global commands affect the merged Activity once and retain rollback aliases', () => {
+  const h = globalWidgetCommandHarness(frost, true);
+  const affected = h.apply('close');
+  assert.equal(affected.length, 26);
+  assert.equal(h.removedFromDom.has('agent-tasks'), true);
+  assert.equal(h.removedFromDom.has('activity'), false);
+  assert.equal(h.removedFromDom.has('request-flow'), false);
+  assert.equal(h.savedWidgetLayout.activity.removed, false);
+  assert.equal(h.savedWidgetLayout['request-flow'].removed, false);
 });
 
 check('must-fail control rejects the released disconnected-widget continue', () => {
@@ -394,7 +408,8 @@ check('targeted widget commands reuse panels, expand and focus them, and leave p
     'widgetRegistry', 'catalog', 'explicitWidgetCommandLabel', 'enabledWidgetIds',
     'cancelWidgetPresentation', 'removeWidget', 'savedWidgetLayout',
     'setWidgetMinimized', 'placeWidget', 'persistWidgetLayout', 'window',
-    `${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
+    `const nativeActivityEnabled = false; ${nativeActivitySource}
+    ${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
   )(
     widgetRegistry, CATALOG, () => '', new Set(['agent-grid', 'clock']),
     () => {}, () => {}, savedWidgetLayout,
@@ -444,7 +459,8 @@ check('targeted minimize never reopens a removed widget', () => {
     'widgetRegistry', 'catalog', 'explicitWidgetCommandLabel', 'enabledWidgetIds',
     'cancelWidgetPresentation', 'removeWidget', 'savedWidgetLayout',
     'setWidgetMinimized', 'placeWidget', 'persistWidgetLayout', 'window',
-    `${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
+    `const nativeActivityEnabled = false; ${nativeActivitySource}
+    ${frost.slice(start, end)}; return applyTargetedWidgetCommand;`,
   )(
     new Map([['agent-grid', panel]]), CATALOG, () => '',
     new Set(['agent-grid']), () => {}, () => {}, savedWidgetLayout,
@@ -631,7 +647,7 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=54/);
+  assert.match(index, /frost-command-center\.css\?v=55/);
   assert.match(index, /Frost\.js\?v=[1-9]\d*/);
   assert.match(frost, /widgetContext\.js\?v=29/);
   assert.match(frost, /widgetGrid\.js\?v=2/);

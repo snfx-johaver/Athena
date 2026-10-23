@@ -121,6 +121,30 @@ try {
       'HTTP barge-in is surfaced to the chat UI');
     assert.strictEqual(httpVoice.isSpeaking, false);
 
+    const explicitStop = new VoiceController({}, { onStateChange() {}, onInterrupted() {} });
+    let responseCancelled = 0;
+    let explicitSpeechStopped = 0;
+    let explicitAudioPaused = 0;
+    let recorderStopped;
+    explicitStop.conversationActive = true;
+    explicitStop.isSpeaking = true;
+    explicitStop.isSynthesizing = true;
+    explicitStop._pendingModelTurn = { cancel() { responseCancelled++; } };
+    explicitStop._activeSpeech = { stop() { explicitSpeechStopped++; } };
+    explicitStop.currentAudio = { currentTime: 4, pause() { explicitAudioPaused++; } };
+    explicitStop._stopRecorder = reason => { recorderStopped = reason; };
+    explicitStop.resumeListening = () => {};
+    explicitStop.stopResponse();
+    assert.strictEqual(responseCancelled, 1);
+    assert.strictEqual(explicitSpeechStopped, 1);
+    assert.strictEqual(explicitAudioPaused, 1);
+    assert.strictEqual(explicitStop.currentAudio.currentTime, 0);
+    assert.strictEqual(explicitStop.isSpeaking, false);
+    assert.strictEqual(explicitStop.isSynthesizing, false);
+    assert.strictEqual(explicitStop.conversationActive, false);
+    assert.strictEqual(recorderStopped, 'responseStopped');
+    assert.strictEqual(explicitStop._pendingModelTurn, null);
+
     let armedWith = null;
     httpVoice.startRecording = async (options) => { armedWith = options; };
     httpVoice.conversationActive = true;
@@ -195,6 +219,29 @@ try {
       assert.deepStrictEqual(released, failure.stage === 'acquire' ? [] : ['recorder'],
         'A successfully acquired recorder claim is released on setup failure');
     }
+    const explicitAcquireErrors = [];
+    const acquiring = new VoiceController({}, {
+      onStateChange() {}, onError: message => explicitAcquireErrors.push(message),
+    });
+    acquiring.resumeListening = () => {};
+    let completeAcquisition;
+    let releasedAcquisition = 0;
+    window.FrostAudioHub.sharedAudioHub = {
+      acquire: () => new Promise(resolve => { completeAcquisition = resolve; }),
+      release() { releasedAcquisition++; },
+    };
+    const acquisition = acquiring.startRecording();
+    assert.strictEqual(typeof completeAcquisition, 'function',
+      'The positive control must reach pending microphone acquisition');
+    acquiring.stopResponse();
+    completeAcquisition({
+      stream: {}, source: { connect() { throw new Error('Stopped capture must not start'); } },
+      context: { createAnalyser() { throw new Error('Stopped capture must not create an analyser'); } },
+    });
+    await acquisition;
+    assert.equal(explicitAcquireErrors.length, 0, 'A stopped acquisition must not resume recorder setup');
+    assert.equal(acquiring.isRecording, false);
+    assert.equal(releasedAcquisition, 1, 'A late microphone claim must be released after Stop');
     window.FrostAudioHub.sharedAudioHub = originalRecorderHub;
     globalThis.MediaRecorder = originalMediaRecorder;
 
@@ -382,6 +429,47 @@ try {
     await standalone.speak('A failed standalone greeting.');
     assert.strictEqual(standaloneErrors.length, 1,
       'standalone synthesis failure must be visible, not console-only success');
+    const delayed = new VoiceController({}, { onStateChange() {} });
+    delayed._speechText = standalone._speechText;
+    delayed._noteTtsEngine = () => {};
+    delayed._stopRecorder = () => {};
+    delayed.resumeListening = () => {};
+    let releaseSynthesis;
+    delayed._fetchWithRetry = () => new Promise(resolve => { releaseSynthesis = resolve; });
+    const delayedSpeech = delayed.speak('A buffered response cancelled before audio arrives.');
+    assert.strictEqual(typeof releaseSynthesis, 'function',
+      'The control must reach the actual pending synthesis request');
+    delayed.stopResponse();
+    releaseSynthesis({
+      ok: true, headers: new Headers({ 'Content-Type': 'audio/wav' }),
+      blob: async () => new Blob(['audio']),
+    });
+    await Promise.race([
+      delayedSpeech,
+      new Promise((_, reject) => realTimeout(
+        () => reject(new Error('cancelled synthesis resumed playback')), 100)),
+    ]);
+    assert.strictEqual(delayed.currentAudio, null, 'Late synthesis must not restart playback');
+    assert.strictEqual(delayed.isSpeaking, false);
+    const lateTranscripts = [];
+    const lateTranscript = new VoiceController({}, {
+      onStateChange() {}, onTranscript: text => lateTranscripts.push(text),
+    });
+    lateTranscript.resumeListening = () => {};
+    lateTranscript._stopRecorder = () => {};
+    lateTranscript._blobToBase64 = async () => 'audio';
+    let completeTranscript;
+    lateTranscript._fetchWithRetry = () => new Promise(resolve => { completeTranscript = resolve; });
+    const transcribing = lateTranscript._transcribeAudio(new Blob(['x'.repeat(6000)]));
+    for (let index = 0; index < 10; index++) await Promise.resolve();
+    assert.equal(typeof completeTranscript, 'function', 'The control must reach pending transcription');
+    lateTranscript.stopResponse();
+    lateTranscript.conversationActive = true;
+    lateTranscript._doChat = () => { throw new Error('Stopped transcription started a new task'); };
+    completeTranscript({ ok: true, json: async () => ({ text: 'An old utterance.' }) });
+    await transcribing;
+    assert.equal(lateTranscripts.length, 0, 'Stopped transcription must not enter the next conversation');
+    assert.equal(lateTranscript.isTranscribing, false);
     continued = 0;
 
     await import('./speechChunker.js');
@@ -779,8 +867,10 @@ try {
       '/* pending ownership removed */', 'typed terminal paths must never resume microphone listening'],
     ['transcription ownership', 'if (this._activeTranscription === transcription)',
       'if (true)', 'old model finally must not clear'],
-    ['pending acquisition race', 'if (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))',
-      'if (false)', 'model ending during mic acquisition must not fabricate'],
+    ['pending acquisition race', 'bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn))',
+      'false', 'model ending during mic acquisition must not fabricate'],
+    ['explicit stop acquisition', 'this._responseStopGeneration = (this._responseStopGeneration || 0) + 1;',
+      '', 'A stopped acquisition must not resume recorder setup'],
     ['voice execution onset', 'this.onResponseStart(res);', '',
       'voice response must expose execution before'],
   ];
@@ -867,7 +957,8 @@ function appHarness(source, cancellationFails = false) {
     isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
     isMcpEnabled: false, lifecycleProjector: null,
     chatHistory: [{ role: 'user', content: 'A model question.', channel: 'direct' }],
-    sendBtn: { disabled: false }, messagesEl: { scrollHeight: 0 },
+    sendBtn: { disabled: false }, stopResponseBtn: { hidden: true }, voiceResponseBusy: false,
+    messagesEl: { scrollHeight: 0 },
     resolveAgentTaskOwner: () => ({ id: 'main', name: 'Frost' }),
     explicitAgentTaskExecution: () => null,
     ensureConversation: async () => 'conversation',
@@ -901,7 +992,7 @@ function appHarness(source, cancellationFails = false) {
     return sandbox.fetch(url, options);
   };
   vm.createContext(sandbox);
-  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel'].map(name => {
+  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel', 'syncStopResponseControl'].map(name => {
     const fn = source.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`));
     assert(fn, `${name} must be extracted from the actual app`);
     return fn[0];
@@ -918,6 +1009,7 @@ async function settle() {
 async function appPendingControls(source) {
   const ordinary = appHarness(source);
   const completed = ordinary.sandbox.doChat();
+  assert.strictEqual(ordinary.sandbox.stopResponseBtn.hidden, false, 'Pending turns expose Stop response');
   const frames = ['data: {"choices":[{"delta":{"content":"An ordinary answer."}}]}\n\n',
     'data: [DONE]\n\n'];
   let frameIndex = 0;
@@ -929,6 +1021,7 @@ async function appPendingControls(source) {
   assert.strictEqual(ordinary.sandbox.chatHistory.length, 2,
     'uninterrupted typed model must preserve its actual response');
   assert.strictEqual(ordinary.sandbox.chatInFlight, false);
+  assert.strictEqual(ordinary.sandbox.stopResponseBtn.hidden, true, 'Settled quiet turns hide Stop response');
   assert.strictEqual(ordinary.voiceTurns[0].inputOptions.voiceInput, false,
     'typed response must not own a microphone monitor');
 

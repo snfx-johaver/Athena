@@ -1323,6 +1323,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     repository: createKeeperRepository(keeperPool),
     extensions: createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig }),
     requireReadAuth: requireFrostKnowledgeAccess('read'),
+    requireWriteAuth: requireFrostKnowledgeAccess('write'),
   }));
 }
 

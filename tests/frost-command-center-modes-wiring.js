@@ -207,7 +207,7 @@ check(
     const end = frost.indexOf("window.addEventListener('frost:activity'", start);
     if (end <= start) return false;
     const body = frost.slice(start, end);
-    return /if \(!actPanel\.isConnected\)/.test(body)
+    return /if \(!nativeActivityEnabled && !actPanel\.isConnected\)/.test(body)
       && /railRight\.appendChild\(/.test(body);
   })(),
   'the rail may only appear once a real tool call has happened. An empty panel '

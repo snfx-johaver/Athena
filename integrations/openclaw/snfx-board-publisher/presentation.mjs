@@ -8,6 +8,65 @@ const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetad
 const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
 const result = details => ({ content: [{ type: "text", text: JSON.stringify(details) }], details });
+const identified = properties => ({
+  ...objectSchema({ id: { ...text(120), pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$" }, ...properties }),
+});
+const dateTime = { type: "string", format: "date-time" };
+const executiveSchema = {
+  ...objectSchema({
+    schema_version: { type: "integer", enum: [1] },
+    headline: text(300),
+    as_of: dateTime,
+    stale_after: dateTime,
+    items: {
+      type: "array", maxItems: 100,
+      items: {
+        ...identified({
+          type: { type: "string", enum: ["task", "issue", "risk", "blocker", "decision", "approval"] },
+          title: text(300), detail: text(1000), owner: text(120),
+          status: { type: "string", enum: ["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"] },
+          priority: { type: "string", enum: ["critical", "high", "medium", "low"] },
+          due_date: { type: "string", format: "date" }, url: text(1000),
+        }),
+        required: ["id", "type", "title"],
+      },
+    },
+    kpis: {
+      type: "array", maxItems: 24,
+      items: {
+        ...identified({
+          label: text(160), value: text(160), unit: text(40), url: text(1000),
+          status: { type: "string", enum: ["good", "watch", "bad", "neutral"] },
+          measured_at: dateTime,
+        }),
+        required: ["id", "label", "value"],
+      },
+    },
+    source_links: {
+      type: "array", maxItems: 30,
+      items: {
+        ...identified({
+          label: text(160), url: text(1000),
+          type: { type: "string", enum: ["source", "issue", "pull_request", "task", "document", "board"] },
+        }),
+        required: ["id", "label", "url"],
+      },
+    },
+    source_sections: {
+      type: "array", maxItems: 24,
+      items: {
+        ...identified({
+          label: text(160), source: text(300), detail: text(1000),
+          state: { type: "string", enum: ["available", "unavailable", "error", "disabled", "stale"] },
+          observed_at: dateTime,
+        }),
+        required: ["id", "label", "source", "state", "detail"],
+      },
+    },
+  }),
+  required: ["schema_version"],
+  description: "Executive overview v1. Use source_sections for current rules and guidelines, items only for actionable exceptions. available/stale sections require observed_at. Omit optional fields rather than sending empty values. Observations must not be later than as_of.",
+};
 
 function exactObject(value, keys) {
   if (!value || typeof value !== "object" || Array.isArray(value)
@@ -99,10 +158,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         ...objectSchema({
           persona: text(40), boardId: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,59}$" },
           title: text(200), summary: text(500), body_md: text(20000),
-          executive: {
-            type: "object", additionalProperties: true,
-            description: "Existing BOARD-CONTRACT.md metadata.executive v1: headline, items, kpis, source_links, as_of, stale_after and source_sections. No action_id bindings.",
-          },
+          executive: executiveSchema,
         }),
         required: ["persona", "boardId", "title", "summary", "body_md"],
       },

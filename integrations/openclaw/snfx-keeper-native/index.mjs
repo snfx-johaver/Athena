@@ -1,9 +1,110 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
+import { createHash } from 'node:crypto';
 
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
 const id = { type: 'string', pattern: UUID };
 const limit = { type: 'integer', minimum: 1, maximum: 100 };
 const noParams = { type: 'object', additionalProperties: false, properties: {} };
+const string = maxLength => ({ type: 'string', minLength: 1, maxLength });
+const timestamp = { type: 'string', format: 'date-time' };
+const revision = { type: 'integer', minimum: 0, maximum: 2147483646 };
+const source = { type: 'object', additionalProperties: false,
+  properties: { system: string(80), key: string(240) }, required: ['system', 'key'] };
+const WRITE_TOOLS = {
+  keeper_entity_resolve: {
+    method: 'POST', path: '/entities/resolve',
+    description: 'Resolve or create one typed Keeper entity and source identity links.',
+    properties: { idempotency_key: string(160), entity_id: id, kind: string(80), name: string(300),
+      observed_at: timestamp, identities: { type: 'array', minItems: 1, maxItems: 20,
+        items: { type: 'object', additionalProperties: false,
+          properties: { namespace: string(80), key: string(240) }, required: ['namespace', 'key'] } } },
+    required: ['idempotency_key', 'kind', 'name', 'observed_at', 'identities'],
+  },
+  keeper_observation_write: {
+    method: 'POST', path: '/observations',
+    description: 'Create, correct or retract one provenance-backed fact or typed relationship. '
+      + 'Corrections/retractions require its id, current expected_revision and reason; new facts use expected_revision 0.',
+    properties: { idempotency_key: string(160), id, entity_id: id, predicate: string(120),
+      kind: { type: 'string', enum: ['fact', 'relationship'] }, target_id: id, value: {},
+      status: { type: 'string', enum: ['asserted', 'retracted'] }, reason: string(1000), source,
+      observed_at: timestamp, valid_from: timestamp, valid_until: timestamp, expected_revision: revision },
+    required: ['idempotency_key', 'entity_id', 'predicate', 'kind', 'value', 'source',
+      'observed_at', 'valid_from', 'expected_revision'],
+  },
+  keeper_state_write: {
+    method: 'PUT', path: '/state',
+    description: 'Write one provenance-backed operational state value with explicit expiry and expected revision.',
+    properties: { idempotency_key: string(160), entity_id: id, key: string(120), value: {}, source,
+      observed_at: timestamp, expires_at: timestamp, expected_revision: revision },
+    required: ['idempotency_key', 'entity_id', 'key', 'value', 'source', 'observed_at', 'expires_at', 'expected_revision'],
+  },
+  keeper_semantic_index: {
+    method: 'POST', path: '/semantic/index',
+    description: 'Index 1–50 active Keeper observations using server-configured embeddings and pgvector. '
+      + 'Existing indexing handles revision races and deduplicates revision/model content; no provider or owner override.',
+    properties: { observation_ids: { type: 'array', minItems: 1, maxItems: 50, items: id } },
+    required: ['observation_ids'],
+  },
+};
+const APPROVAL_MS = 120000;
+const effectDenied = () => { throw new Error('Keeper write requires current native final effect authority'); };
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  }
+  return value;
+}
+
+function effectInput(name, input) {
+  const definition = WRITE_TOOLS[name];
+  inputObject(input);
+  if (Object.keys(input).some(key => !Object.hasOwn(definition.properties, key))
+      || definition.required.some(key => !Object.hasOwn(input, key))) throw new Error('Invalid Keeper write input');
+  const encoded = JSON.stringify(input, (_key, value) => {
+    if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof value)
+        || typeof value === 'number' && !Number.isFinite(value)) throw new Error('Keeper write input must be JSON');
+    return value;
+  });
+  if (Buffer.byteLength(encoded, 'utf8') > 16 * 1024) throw new Error('Keeper write input exceeds 16KB');
+  const value = canonical(JSON.parse(encoded));
+  function freeze(item) {
+    if (item && typeof item === 'object') {
+      Object.values(item).forEach(freeze);
+      Object.freeze(item);
+    }
+    return item;
+  }
+  return freeze(value);
+}
+
+export function keeperWriteApproval(event, context, config = {}) {
+  if (!Object.hasOwn(WRITE_TOOLS, event.toolName)) return;
+  if (!context?.agentId || !context.sessionId || !context.sessionKey || !context.runId
+      || !context.toolCallId || context.abortSignal?.aborted) {
+    return { block: true, blockReason: 'Keeper write requires a current native tool invocation' };
+  }
+  let params;
+  try { params = effectInput(event.toolName, event.params); }
+  catch { return { block: true, blockReason: 'Invalid bounded Keeper write input' }; }
+  if (event.toolName !== 'keeper_observation_write' || params.status !== 'retracted') return;
+  const hash = createHash('sha256').update(JSON.stringify(params)).digest('hex');
+  const target = params.observation_ids
+    ? `${params.observation_ids.length} observations (${params.observation_ids.slice(0, 2).join(', ')})`
+    : String(params.id || params.entity_id || params.name).slice(0, 90);
+  const field = params.predicate || params.key;
+  const summary = `Allow one ${event.toolName} in private/home Keeper? `
+    + `Target ${JSON.stringify(target)}${field ? `; field ${JSON.stringify(field).slice(0, 60)}` : ''}. `
+    + `Endpoint ${endpointFor(config).origin.slice(0, 100)}.`;
+  const binding = ` Input SHA-256 ${hash}. Persists knowledge or embeddings; native approval binds full input.`;
+  return { requireApproval: {
+    pluginId: 'snfx-keeper-native',
+    title: `Keeper: ${event.toolName}`,
+    description: summary.slice(0, 512 - binding.length) + binding,
+    severity: 'warning', timeoutMs: APPROVAL_MS, allowedDecisions: ['allow-once', 'deny'],
+  } };
+}
 
 function endpointFor(config = {}) {
   const value = String(config.endpoint || process.env.SNFX_KEEPER_NATIVE_URL || '').trim();
@@ -20,7 +121,7 @@ function endpointFor(config = {}) {
 function invocationIdentity(context) {
   if (typeof context?.agentId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(context.agentId)
       || typeof context.sessionKey !== 'string'
-      || !context.sessionKey.trim() || context.sessionKey.length > 255
+      || !context.sessionKey.trim() || context.sessionKey !== context.sessionKey.trim() || context.sessionKey.length > 255
       || /[\u0000-\u001f\u007f]/.test(context.sessionKey)
       || typeof context.runId !== 'string' || !new RegExp(UUID, 'i').test(context.runId)
       || typeof context.assertInvocationCurrent !== 'function') {
@@ -43,15 +144,18 @@ function validateBody(params) {
   return params;
 }
 
-async function requestKeeper({ config, context, method, path, params = {}, signal, fetchImpl = fetch }) {
+async function requestKeeper({ config, context, method, path, params = {}, signal, fetchImpl = fetch,
+  write = false, assertAllowed = () => {} }) {
   const identity = invocationIdentity(context);
   if (signal?.aborted) throw signal.reason || new Error('Keeper request cancelled');
-  const token = String(process.env.SNFX_KNOWLEDGE_READ_TOKEN || '').trim();
-  if (token.length < 32) throw new Error('Keeper native read credential is not configured');
+  const token = String(process.env[write ? 'SNFX_KNOWLEDGE_WRITE_TOKEN' : 'SNFX_KNOWLEDGE_READ_TOKEN'] || '').trim();
+  if (token.length < 32) throw new Error(`Keeper native ${write ? 'write' : 'read'} credential is not configured`);
   const base = endpointFor(config);
   const suffix = method === 'GET' ? queryString(params) : '';
+  assertAllowed();
   const response = await fetchImpl(`${base.toString()}${path}${suffix}`, {
     method,
+    redirect: 'error',
     headers: {
       accept: 'application/json',
       authorization: `Bearer ${token}`,
@@ -76,6 +180,7 @@ async function requestKeeper({ config, context, method, path, params = {}, signa
   }
   if (signal?.aborted) throw signal.reason || new Error('Keeper request cancelled');
   context.assertInvocationCurrent();
+  assertAllowed();
   return result;
 }
 
@@ -88,7 +193,72 @@ function inputObject(value) {
   return value;
 }
 
-export function createKeeperTools({ config = {}, context, fetchImpl = fetch } = {}) {
+function createWriteTool({ name, config, context, fetchImpl, now }) {
+  const definition = WRITE_TOOLS[name];
+  const prepared = new WeakMap();
+  const finalized = new WeakMap();
+  const configuredEndpoint = () => endpointFor(config).toString();
+  function assertCurrent() {
+    invocationIdentity(context);
+    if (!context.sessionId || typeof context.getRuntimeConfig !== 'function') effectDenied();
+    const entry = context.getRuntimeConfig()?.plugins?.entries?.['snfx-keeper-native'];
+    if (!entry || entry.enabled === false
+        || endpointFor(entry.config || {}).toString() !== configuredEndpoint()) effectDenied();
+  }
+  return {
+    name, description: `${definition.description} Follows native invocation and permission policy; `
+      + 'explicit observation retraction requires native destructive-action approval. '
+      + 'Never claim success after an ambiguous response; reuse the same idempotency_key for repository retries.',
+    parameters: { type: 'object', additionalProperties: false,
+      properties: definition.properties, required: definition.required },
+    prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
+      assertCurrent();
+      if (!toolCallId || hookContext?.agentId !== context.agentId
+          || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
+          || hookContext.runId !== context.runId || typeof hookContext.getPermissionMode !== 'function') effectDenied();
+      const params = effectInput(name, input);
+      const deadline = now() + APPROVAL_MS;
+      const assertAllowed = () => {
+        signal?.throwIfAborted();
+        assertCurrent();
+        const mode = hookContext.getPermissionMode();
+        // An unset native override means normal host policy, not a read-only turn.
+        if (mode !== undefined && !['guarded', 'workspace', 'full'].includes(mode)
+            || now() >= deadline) effectDenied();
+      };
+      assertAllowed();
+      prepared.set(params, { assertAllowed, toolCallId, signal });
+      return params;
+    },
+    finalizeBeforeToolCallParams(input, original) {
+      const binding = prepared.get(original);
+      prepared.delete(original);
+      if (!binding) effectDenied();
+      const params = effectInput(name, input);
+      if (JSON.stringify(params) !== JSON.stringify(original)) effectDenied();
+      binding.assertAllowed();
+      finalized.set(params, binding);
+      return params;
+    },
+    async execute(toolCallId, params, signal) {
+      const binding = finalized.get(params);
+      finalized.delete(params);
+      if (!binding || binding.toolCallId !== toolCallId) effectDenied();
+      const combinedSignal = signal && binding.signal
+        ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal;
+      const assertAllowed = () => {
+        combinedSignal?.throwIfAborted();
+        binding.assertAllowed();
+      };
+      assertAllowed();
+      const result = await requestKeeper({ config, context, method: definition.method, path: definition.path,
+        params, signal: combinedSignal, fetchImpl, write: true, assertAllowed });
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+    },
+  };
+}
+
+export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now = Date.now } = {}) {
   const get = (name, route, description, parameters = noParams, map = () => ({})) => ({
     name, description, parameters,
     async execute(callId, input, signal) {
@@ -139,19 +309,23 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch } = 
     post('keeper_semantic_search', '/semantic/search', 'Search indexed Keeper knowledge using configured pgvector retrieval.',
       { query: { type: 'string', minLength: 1, maxLength: 500 },
         limit: { type: 'integer', minimum: 1, maximum: 12 } }, ['query']),
+    ...Object.keys(WRITE_TOOLS).map(name => createWriteTool({ name, config, context, fetchImpl, now })),
   ];
 }
 
 export default definePluginEntry({
   id: 'snfx-keeper-native',
   name: 'SNFX Keeper Native',
-  description: 'Read-only private/home Keeper tools for native main, including background runs.',
+  description: 'Private/home Keeper reads and native-policy knowledge writes, including background runs.',
   register(api) {
     const config = api.pluginConfig || {};
+    api.on('before_tool_call', (event, context) =>
+      keeperWriteApproval(event, context, config));
     const names = [
       'keeper_capabilities', 'keeper_ontology', 'keeper_entities_search',
       'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
       'keeper_graph_traverse', 'keeper_semantic_search',
+      ...Object.keys(WRITE_TOOLS),
     ];
     for (const name of names) {
       api.registerTool({

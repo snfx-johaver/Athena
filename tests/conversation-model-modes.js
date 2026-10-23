@@ -59,6 +59,11 @@ async function main() {
   assert.equal(runtimeContext.modelSelect.disabled, true);
   assert.equal(runtimeContext.providerSelect.hidden, true);
   assert.equal(runtimeContext.modeSelect.hidden, true);
+  runtimeContext.interactionMode = 'direct';
+  runtimeContext.currentProvider = 'local';
+  vm.runInNewContext('renderInteractionMode()', runtimeContext);
+  assert.equal(runtimeContext.interactionMode, 'agent', 'Stored legacy modes cannot restore a second native route');
+  assert.equal(runtimeContext.currentProvider, 'openclaw');
 
   const changeStart = app.indexOf("      modelSelect.addEventListener('change'");
   const changeEnd = app.indexOf("      capabilitySelect.addEventListener", changeStart);

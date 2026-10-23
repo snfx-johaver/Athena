@@ -147,6 +147,10 @@
   opacity: 0;
 }
 .frost-has-mode-bar .frost-mode-select[hidden] { display: none; }
+.frost-chat-modes[hidden] { display: none; }
+.frost-chat-toolbar:has(.frost-chat-modes[hidden]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 [data-theme="light"] .frost-chat-modes {
   --mode-ink: #354260;
   --mode-accent: #15578b;

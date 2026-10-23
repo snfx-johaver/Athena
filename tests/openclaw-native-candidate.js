@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
+const { buildNativeCandidate, alignGraphNativeAccess } = require('../integrations/openclaw/build-native-candidate.cjs');
 
 const source = {
   agents: { ownership: 'explicit', defaults: { models: { 'github-copilot/auto': { agentRuntime: { id: 'copilot' } } } },
@@ -49,6 +49,34 @@ assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
 assert.deepEqual(buildNativeCandidate(candidate), candidate, 'candidate reset is idempotent');
+const graph = structuredClone(source);
+graph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
+  enabled: true, warningApprovalsRequired: true, policy: {
+    version: 2, rules: { default: 'deny' }, services: {
+      mail: { agents: { nexus: { resources: ['me'], operations: ['read', 'draft', 'send'] } } },
+      calendar: { agents: {} },
+      todo: { agents: { hearth: { operations: ['read', 'create'] } } },
+      onedrive: { allowed_roots: [{ label: 'documents', drive_id: 'fixture-drive', item_id: 'fixture-item',
+        include_descendants: true, permissions: { read: true, write: true, delete: false },
+        agents: { hearth: { permissions: { read: true, write: true, delete: true } } } }] },
+    },
+  },
+} };
+alignGraphNativeAccess(graph);
+const policy = graph.plugins.entries['microsoft-graph'].config.policy;
+for (const id of ['main', 'grid']) {
+  assert.deepEqual(policy.services.mail.agents[id], policy.services.mail.agents.nexus);
+  assert.deepEqual(policy.services.todo.agents[id], { resources: ['me'], operations: ['read', 'create'] });
+  assert.deepEqual(policy.services.onedrive.allowed_roots[0].agents[id].permissions,
+    { read: true, write: true, delete: false });
+}
+assert.deepEqual(policy.services.calendar.agents, {}, 'Do not activate an ungranted service');
+assert.deepEqual(policy.rules, { default: 'deny' });
+assert.equal(graph.plugins.entries['microsoft-graph'].config.warningApprovalsRequired, true);
+assert.equal(policy.services.onedrive.allowed_roots[0].item_id, 'fixture-item');
+const alignedGraph = structuredClone(graph);
+alignGraphNativeAccess(graph);
+assert.deepEqual(graph, alignedGraph);
 for (const invalid of [
   null, {}, { agents: { list: [] } }, { agents: { entries: [] } },
   { agents: { entries: { grid: {} } } },

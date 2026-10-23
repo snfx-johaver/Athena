@@ -3579,9 +3579,28 @@ body.cursor-hover .cursor-ring {
 /* Mic button — prominent, above input, with dripping particles */
 .frost-mic-row {
   display: flex;
+  align-items: center;
+  gap: 8px;
   justify-content: center;
   width: 100%;
   margin-bottom: 4px;
+}
+.frost-voice-mute,
+.frost-stop-response {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border, #7b8397);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+  font-size: 12px;
+}
+.frost-stop-response[hidden] { display: none; }
+.frost-voice-mute:focus-visible,
+.frost-stop-response:focus-visible {
+  outline: 2px solid var(--accent, #8cdcff);
+  outline-offset: 2px;
 }
 .frost-mic-btn {
   position: relative;

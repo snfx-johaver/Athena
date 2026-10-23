@@ -90,6 +90,9 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert(job.nativeArguments.includes('--declaration-key'));
   assert.match(job.nativeArguments.at(-1), /boardId=daily-brief/);
   assert.match(job.nativeArguments.at(-1), /boardId=open-loops/);
+  assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
+  assert.match(job.nativeArguments.at(-1), /Tool search finds tools, not skills/);
+  assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
   assert(!job.nativeArguments.at(-1).includes('boardId=research-queue'));
   assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Work-only/);
   assert.throws(() => buildNativeAutomation('unknown', { cron: '0 8 * * *' }), /Unknown/);

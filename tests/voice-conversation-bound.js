@@ -85,9 +85,7 @@ check('the gate exists', function () {
 check('every re-arm goes through the gate', function () {
   // The structural invariant that made the original bug possible. Five sites
   // each re-armed independently, so no single site could end the loop.
-  const bare = code.split('\n').filter(function (line) {
-    return /setTimeout\(.*startRecording/.test(line);
-  });
+  const bare = code.match(/setTimeout\(\(\) =>\s*(?:\{[^}]*?)?this\.startRecording\(/g) || [];
   assert.strictEqual(bare.length, 1,
     'expected exactly one setTimeout(... startRecording ...) -- the one inside ' +
     'the gate. Found ' + bare.length + ':\n' + bare.join('\n') +
@@ -96,7 +94,7 @@ check('every re-arm goes through the gate', function () {
 
 check('the single re-arm is inside the gate', function () {
   const gateAt = code.indexOf('_continueConversation(delayMs, usable)');
-  const rearmAt = code.search(/setTimeout\(.*startRecording/);
+  const rearmAt = code.search(/setTimeout\(\(\) =>\s*(?:\{[^}]*?)?this\.startRecording\(/);
   assert.ok(gateAt >= 0 && rearmAt > gateAt,
     'the surviving re-arm is not inside _continueConversation');
   // ...and close to it, rather than in some later method that happens to follow.
@@ -158,6 +156,31 @@ check('the extractor found a real body (control)', function () {
 const gate = new Function('MAX_UNUSABLE_TURNS', 'CONVERSATION_MAX_MS',
   'return function (delayMs, usable) ' + body + ';')(
   Number(maxUnusable[1]), Number(idleMs[1]));
+
+check('a queued re-arm cannot restart a stopped or muted conversation', function () {
+  let scheduled;
+  let started = 0;
+  // eslint-disable-next-line no-new-func
+  const controlled = new Function('MAX_UNUSABLE_TURNS', 'CONVERSATION_MAX_MS', 'setTimeout',
+    'return function (delayMs, usable) ' + body + ';')(
+    Number(maxUnusable[1]), Number(idleMs[1]), callback => { scheduled = callback; });
+  const stub = makeStub();
+  stub.startRecording = () => { started++; };
+  controlled.call(stub, 400, true);
+  stub.conversationActive = false;
+  scheduled();
+  assert.equal(started, 0);
+  stub.conversationActive = true;
+  stub.muted = true;
+  scheduled();
+  assert.equal(started, 0);
+  stub.muted = false;
+  scheduled();
+  assert.equal(started, 1, 'Positive control must demonstrate the timer can start capture');
+  stub._responseStopGeneration = 1;
+  scheduled();
+  assert.equal(started, 1, 'An earlier timer must not restart a new conversation');
+});
 
 function makeStub() {
   return {

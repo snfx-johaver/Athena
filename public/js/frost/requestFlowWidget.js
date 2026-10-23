@@ -33,10 +33,10 @@ function durationLabel(value) {
   return `${(milliseconds / 1000).toFixed(milliseconds >= 10000 ? 1 : 2)} s`;
 }
 
-export function mountFrostRequestFlowWidget(host, signal) {
+export function mountFrostRequestFlowWidget(host, signal, { native = false } = {}) {
   const root = document.createElement('section');
   root.className = 'frost-request-flow';
-  root.setAttribute('aria-label', 'AI request flow');
+  root.setAttribute('aria-label', native ? 'Conversation request' : 'AI request flow');
 
   const head = document.createElement('div');
   head.className = 'frost-request-flow-head';
@@ -54,20 +54,26 @@ export function mountFrostRequestFlowWidget(host, signal) {
 
   const request = document.createElement('p');
   request.className = 'frost-request-flow-request';
-  request.textContent = 'Send a request to see its live route.';
+  request.textContent = native ? 'Native work appears when reported by OpenClaw.' : 'Send a request to see its live route.';
   root.append(head, track, request);
   host.replaceChildren(root);
+  let dismissedRequestId = null;
 
   const render = event => {
     const detail = event?.detail;
     if (!detail || !Array.isArray(detail.path) || !detail.path.length) return;
+    if (detail.id && detail.id === dismissedRequestId) return;
+    if (native && (!detail.id || !window.SNFXLastRequestPath)) return;
+    if (window.SNFXLastRequestPath && detail.id !== window.SNFXLastRequestPath.id) return;
     const state = String(detail.status || 'routing').toLowerCase();
     root.dataset.status = state;
-    route.textContent = String(detail.route || 'AI request').replace(/[-_]+/g, ' ');
+    route.textContent = native ? 'Conversation request' : String(detail.route || 'AI request').replace(/[-_]+/g, ' ');
     const total = durationLabel(detail.totalMs);
     status.textContent = statusLabel(detail) + (total ? ` · ${total}` : '');
     request.textContent = detail.request ? '\u201c' + detail.request + '\u201d' : 'Request text unavailable.';
     track.replaceChildren();
+    track.hidden = native;
+    if (native) return;
 
     detail.path.forEach((step, index) => {
       if (index) {
@@ -103,9 +109,11 @@ export function mountFrostRequestFlowWidget(host, signal) {
 
   window.addEventListener('frost:request-path', render, { signal });
   window.addEventListener('frost:lifecycle', event => {
+    if (native) return;
     const lifecycle = event?.detail;
     const current = window.SNFXLastRequestPath;
-    if (!lifecycle || lifecycle.projection?.requestFlow !== true || !current) return;
+    if (!lifecycle || lifecycle.type !== 'frost.lifecycle' || lifecycle.version !== 1
+        || lifecycle.projection?.requestFlow !== true || !current) return;
     if (lifecycle.correlation?.requestId !== current.id) return;
     render({
       detail: {
@@ -115,5 +123,15 @@ export function mountFrostRequestFlowWidget(host, signal) {
     });
   }, { signal });
   if (window.SNFXLastRequestPath) render({ detail: window.SNFXLastRequestPath });
-  return { destroy() { root.remove(); } };
+  return {
+    reset() {
+      dismissedRequestId = window.SNFXLastRequestPath?.id || null;
+      root.dataset.status = 'ready';
+      route.textContent = 'Waiting for a request';
+      status.textContent = 'Ready';
+      request.textContent = native ? 'Native work appears when reported by OpenClaw.' : 'Send a request to see its live route.';
+      track.replaceChildren();
+    },
+    destroy() { root.remove(); },
+  };
 }

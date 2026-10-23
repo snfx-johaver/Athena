@@ -1,4 +1,4 @@
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=3';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
 
 const factories = {
   'routing-flow': 'mountFrostRoutingWidget',

@@ -85,7 +85,7 @@ function fakePackages(scenario = {}) {
     async request(method, params, requestOptions) {
       this.calls.push({ method, params, requestOptions });
       if (scenario.nativeRequest && ['sessions.messages.subscribe', 'sessions.messages.unsubscribe',
-        'sessions.list', 'plugin.approval.resolve'].includes(method)) {
+        'sessions.list', 'plugin.approval.resolve', 'exec.approval.resolve'].includes(method)) {
         return scenario.nativeRequest(method, params, this.options);
       }
       const configuredDurations = scenario.requestDurations && scenario.requestDurations[method];
@@ -2137,11 +2137,15 @@ async function httpTurnFixture(options = {}) {
           assert.equal(result.ok, !mutate);
           assert.equal(scenario.clients.length, 2, 'dispatch qualifies its own connection without another probe client');
           assert.equal(scenario.agentCalls?.length || 0, mutate ? 0 : 1);
-          assert.deepEqual(scenario.clients[1].options.caps, ['tool-events', 'plugin-approvals'],
-            'a native run must be a connected approval route or the Gateway fails plugin approvals as no approval route');
+          assert.deepEqual(scenario.clients[1].options.caps,
+            ['tool-events', 'approvals', 'plugin-approvals'],
+            'a native run must advertise both native approval routes');
+          assert.equal(scenario.clients[1].options.scopes.includes('operator.admin'), false,
+            'native approval routing does not invent an admin scope requirement');
           const key = sessionKeyFor(task.repository_context.nativeAgent.sessionSeed, 'main');
           scenario.nativeRequest = async (method, _params, reviewer) => {
             assert.ok(reviewer.caps.includes('plugin-approvals'), 'separate pending/resolve delivery requires reviewer capability');
+            assert.ok(reviewer.caps.includes('approvals'), 'exec approval review is advertised separately');
             assert.ok(reviewer.scopes.includes('operator.approvals'), 'reviewer capability is not an authority grant');
             if (method === 'sessions.messages.subscribe') return { approvalReplay: {
               sessionKey: key, updatedAtMs: Date.now(), truncated: false, approvals: [{
@@ -2158,16 +2162,112 @@ async function httpTurnFixture(options = {}) {
           assert.equal(resolved.ok, !mutate, 'allow-once qualifies its own authenticated connection');
           assert.equal(scenario.clients.length, 3, 'allow resolution opens no separate qualification client');
           assert.equal(scenario.clients[2].calls.some(call => call.method === 'plugin.approval.resolve'), !mutate);
-          assert.deepEqual(scenario.clients[2].options.caps, ['tool-events', 'plugin-approvals']);
+          assert.deepEqual(scenario.clients[2].options.caps,
+            ['tool-events', 'approvals', 'plugin-approvals']);
+          assert.equal(scenario.clients[2].options.scopes.includes('operator.admin'), false,
+            'review requests do not receive admin authority');
           if (!mutate) {
             const denied = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
               binding: { id: 'live-approval', sourceSessionKey: key, kind: 'plugin' }, decision: 'deny' });
             assert.equal(denied.ok, true);
-            assert.deepEqual(scenario.clients[3].options.caps, ['tool-events', 'plugin-approvals']);
+            assert.deepEqual(scenario.clients[3].options.caps,
+              ['tool-events', 'approvals', 'plugin-approvals']);
             assert.deepEqual(scenario.clients[3].calls.find(call => call.method === 'plugin.approval.resolve').params,
               { id: 'live-approval', decision: 'deny' });
+
+            let execPending = {
+              id: 'live-exec-approval', sourceSessionKey: key, status: 'pending',
+              createdAtMs: Date.now() - 1000, expiresAtMs: Date.now() + 60000,
+              presentation: { kind: 'exec', commandText: 'echo native-approval-test',
+                allowedDecisions: ['allow-once', 'deny'] },
+            };
+            scenario.nativeRequest = async (method, params, reviewer) => {
+              assert.ok(reviewer.caps.includes('approvals'));
+              assert.ok(reviewer.scopes.includes('operator.approvals'));
+              if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+                sessionKey: key, updatedAtMs: Date.now(), truncated: false,
+                approvals: execPending ? [execPending] : [],
+              } };
+              if (method === 'sessions.list') return {
+                sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null,
+              };
+              if (method === 'exec.approval.resolve') return { ok: true };
+              throw new Error(`Unexpected native exec request: ${method}`);
+            };
+            for (const override of [{ kind: 'plugin' }, { id: 'foreign-approval' },
+              { sourceSessionKey: 'agent:foreign:source' }]) {
+              const mismatched = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+                binding: { id: 'live-exec-approval', sourceSessionKey: key, kind: 'exec', ...override },
+                decision: 'allow-once' });
+              assert.equal(mismatched.ok, false, 'the exact native approval binding must match');
+              assert.equal(scenario.clients.at(-1).calls.some(call => call.method.endsWith('.resolve')), false);
+            }
+            const persistent = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+              binding: { id: 'live-exec-approval', sourceSessionKey: key, kind: 'exec' },
+              decision: 'allow-always' });
+            assert.equal(persistent.ok, false, 'SNFX never grants persistent exec authority');
+            assert.equal(scenario.clients.at(-1).calls.some(call => call.method.endsWith('.resolve')), false);
+            const execApproved = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+              binding: { id: 'live-exec-approval', sourceSessionKey: key, kind: 'exec' },
+              decision: 'allow-once' });
+            assert.equal(execApproved.ok, true);
+            assert.deepEqual(scenario.clients.at(-1).calls.find(call =>
+              call.method === 'exec.approval.resolve').params,
+            { id: 'live-exec-approval', decision: 'allow-once' });
+            execPending = null;
+            const replay = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+              binding: { id: 'live-exec-approval', sourceSessionKey: key, kind: 'exec' },
+              decision: 'allow-once' });
+            assert.equal(replay.ok, false, 'a resolved native item cannot be replayed');
+            assert.equal(scenario.clients.at(-1).calls.some(call => call.method.endsWith('.resolve')), false);
+            execPending = {
+              id: 'live-exec-denial', sourceSessionKey: key, status: 'pending',
+              presentation: { kind: 'exec', commandText: 'echo native-denial-test',
+                allowedDecisions: ['allow-once', 'deny'] }, createdAtMs: Date.now() - 1000,
+              expiresAtMs: Date.now() + 60000,
+            };
+            scenario.nativeRequest = async (method, params, reviewer) => {
+              assert.ok(reviewer.caps.includes('approvals'));
+              if (method === 'sessions.messages.subscribe') return { approvalReplay: {
+                sessionKey: key, updatedAtMs: Date.now(), truncated: false, approvals: [execPending],
+              } };
+              if (method === 'sessions.list') return {
+                sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null,
+              };
+              if (method === 'exec.approval.resolve') {
+                reviewer.onEvent({ event: 'session.approval', payload: {
+                  sessionKey: key, sourceSessionKey: key, updatedAtMs: Date.now(), phase: 'terminal',
+                  approval: { id: params.id, urlPath: '/approval/live-exec-denial',
+                    createdAtMs: execPending.createdAtMs, expiresAtMs: execPending.expiresAtMs,
+                    presentation: execPending.presentation, resolvedAtMs: Date.now(),
+                    status: 'denied', decision: 'deny', reason: 'user-denied' },
+                } });
+                return { ok: false };
+              }
+              throw new Error(`Unexpected native exec request: ${method}`);
+            };
+            const execDenied = await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve',
+              binding: { id: 'live-exec-denial', sourceSessionKey: key, kind: 'exec' },
+              decision: 'deny' });
+            assert.equal(execDenied.ok, true, 'a failed deny receipt is confirmed only by its exact native terminal event');
+            assert.equal(execDenied.denyConfirmed, true);
           }
         }
+        const noAdminHello = structuredClone(hello);
+        noAdminHello.auth.scopes = noAdminHello.auth.scopes.filter(scope => scope !== 'operator.admin');
+        const noAdminScenario = { hello: noAdminHello };
+        const noAdminOptions = { env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+          OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' }, clientPackages: fakePackages(noAdminScenario),
+        deviceStore: createDeviceStore(directory) };
+        const noAdminAdmission = createNativeAgentAdmission(noAdminOptions);
+        assert.equal((await noAdminAdmission(task)).ok, true,
+          'base native admission does not require admin authority');
+        const noAdminAdapter = createOpenClawRuntimeAdapter({ ...noAdminOptions,
+          nativeAgentAdmission: noAdminAdmission });
+        const approvalRoute = await noAdminAdapter.startNativeTurn(task);
+        assert.equal(approvalRoute.ok, true);
+        assert.equal(noAdminScenario.agentCalls.length, 1,
+          'native approval authority does not require an unrelated admin grant');
         const scenario = { hello: structuredClone(hello) };
         const options = { env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
           OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' }, clientPackages: fakePackages(scenario),
@@ -2440,11 +2540,13 @@ async function httpTurnFixture(options = {}) {
       assert.equal(confirmed.ok, true, 'a failed deny receipt is confirmed only by the Gateway terminal denied record');
       assert.equal(confirmed.denyConfirmed, true);
       for (const late of [[], terminal('expired'), terminal('allowed', 'allow-once'),
-        [{ ...terminal('denied', 'deny')[0], approval: { id: 'another-approval', status: 'denied', decision: 'deny' } }]]) {
+        [{ ...terminal('denied', 'deny')[0], approval: { id: 'another-approval', status: 'denied', decision: 'deny' } }],
+        [{ ...terminal('denied', 'deny')[0], sourceSessionKey: 'agent:foreign:source' }]]) {
         const events = [];
         setTimeout(() => events.push(...late), 20);
         const unconfirmed = await resolveNativeApproval(failingReceipt('deny'), root, 'main', binding, 'deny', events, 150);
-        assert.equal(unconfirmed.ok, false, 'absence, expiry, another approval or an allow is not deny evidence');
+        assert.equal(unconfirmed.ok, false,
+          'absence, expiry, another approval, source session or allow is not deny evidence');
         assert.equal(unconfirmed.reason, 'native_decision_unconfirmed');
         assert.ok(unconfirmed.projection?.approvals, 'the refreshed projection accompanies an unconfirmed decision');
       }
@@ -2548,7 +2650,8 @@ async function httpTurnFixture(options = {}) {
         assert.equal(result.nativeProjection.graph.status, 'available');
         assert.equal(scenario.agentCalls, undefined, 'reconciliation never sends model input');
         assert.equal(scenario.clients[0].stopped, true);
-        assert.deepEqual(scenario.clients[0].options.caps, ['tool-events', 'plugin-approvals']);
+        assert.deepEqual(scenario.clients[0].options.caps,
+          ['tool-events', 'approvals', 'plugin-approvals']);
         assert.ok(scenario.clients[0].options.scopes.includes('operator.approvals'));
         assert.ok(scenario.clients[0].calls.some(call => call.method === 'sessions.messages.unsubscribe'));
         scenario.nativeRequest = async () => { throw new Error('PRIVATE disconnected timeout'); };
@@ -2628,7 +2731,8 @@ async function httpTurnFixture(options = {}) {
         assert.ok(scenario.clients.every(client => client.stopped));
         assert.ok(scenario.clients.every(client => client.calls.every(call =>
           ['sessions.messages.subscribe', 'sessions.messages.unsubscribe', 'sessions.describe',
-            'sessions.list', 'plugin.approval.resolve', 'sessions.abort'].includes(call.method))));
+            'sessions.list', 'plugin.approval.resolve', 'exec.approval.resolve',
+            'sessions.abort'].includes(call.method))));
         pending = [];
         scenario.describeReceipt = { session: { key, agentId: 'main', sessionId: 'original-incarnation',
           lastRunId: runId, hasActiveRun: false, activeRunIds: [] } };

@@ -63,6 +63,8 @@ function taskWidgetHarness(source, storage = new Map()) {
   const sandbox = {
     document: { createElement: tag => new TaskElement(tag) },
     agentTasksList: new TaskElement('ol'), agentTasksSummary: new TaskElement('p'),
+    actList: new TaskElement('ol'), nativeRequestView: null,
+    nativeActivityEnabled: false,
     layoutStore: { accountScope: 'a'.repeat(64) },
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
     console: { warn() {} },
@@ -86,6 +88,7 @@ function taskWidgetHarness(source, storage = new Map()) {
   const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
   assert(start >= 0 && end > start && refresh && reset, 'actual task widget functions must be extracted');
   vm.createContext(sandbox);
+  vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
   vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^export /gm, ''), sandbox);
   sandbox.agentTaskFlow = sandbox.createAgentTaskFlow({ document: sandbox.document });
   vm.runInContext(source.slice(start, end) + (render ? render[0] : '') + refresh[0] + reset[0], sandbox);
@@ -120,6 +123,129 @@ async function taskHistoryControls(source) {
   assert(widget.requests.every(request => request.url === '/api/frost/tasks?limit=20'
     && !request.options.method), 'clearing widget history must never mutate backend tasks or audit records');
 }
+
+function requestViewHarness(native) {
+      class RequestElement extends Element {
+        constructor(tag) { super(tag); this.style = { setProperty() {} }; }
+        appendChild(node) { this.append(node); return node; }
+      }
+      const listeners = new Map();
+      const window = {
+        addEventListener(name, callback) { listeners.set(name, callback); },
+      };
+      const sandbox = vm.createContext({
+        document: { createElement: tag => new RequestElement(tag) }, window,
+      });
+      vm.runInContext(read('public/js/frost/requestFlowWidget.js').replace(/^export /gm, ''), sandbox);
+      const host = new RequestElement('div');
+      const view = sandbox.mountFrostRequestFlowWidget(host, undefined, { native });
+      return { host, view, window, emit: (name, detail) => listeners.get(name)({ detail }) };
+    }
+
+    function nativeActivityControls(source) {
+      const sandbox = vm.createContext({});
+      vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
+      for (const id of ['activity', 'request-flow', 'agent-tasks']) {
+        assert.equal(sandbox.activityWidgetId(id, true), 'agent-tasks');
+        assert.equal(sandbox.activityWidgetId(id, false), id);
+      }
+      assert.equal(sandbox.activityWidgetId('browser-tasks', true), 'browser-tasks');
+      const configure = source.match(/    function configureActivityView\(\) \{[\s\S]*?\n    \}/);
+      assert.ok(configure, 'extract the actual native Activity composition');
+      class ActivityElement extends Element {
+        append(...nodes) { nodes.forEach(node => node.remove()); super.append(...nodes); }
+        insertBefore(node, before) {
+          node.remove();
+          this.children.splice(this.children.indexOf(before), 0, node);
+          node.parentElement = this;
+        }
+      }
+      const composition = {
+        nativeActivityEnabled: false, nativeRequestView: null,
+        document: { createElement: tag => new ActivityElement(tag) },
+        agentTasksPanel: new ActivityElement('section'), agentTasksTitle: new ActivityElement('h2'),
+        agentTasksSummary: new ActivityElement('p'), agentTaskFlow: { element: new ActivityElement('div') },
+        actPanel: new ActivityElement('section'), actList: new ActivityElement('ol'),
+        savedWidgetLayout: { 'agent-tasks': { minimized: true } }, mounts: 0,
+        setWidgetMinimized(panel, value) { panel.minimized = value; },
+        mountFrostRequestFlowWidget(_host, _signal, options) {
+          assert.equal(options.native, true);
+          composition.mounts++;
+          return {};
+        },
+      };
+      composition.actPanel.append(composition.actList);
+      composition.agentTasksPanel.append(composition.agentTasksTitle, composition.agentTasksSummary);
+      vm.createContext(composition);
+      vm.runInContext(configure[0], composition);
+      composition.configureActivityView();
+      assert.equal(composition.mounts, 0, 'legacy mode does not mount the merged native request view');
+      assert.equal(composition.actList.parentElement, composition.actPanel);
+      composition.nativeActivityEnabled = true;
+      composition.configureActivityView();
+      composition.configureActivityView();
+      assert.equal(composition.mounts, 1, 'native composition and event listeners are mounted once');
+      assert.equal(composition.agentTasksTitle.textContent, 'Activity');
+      assert.equal(composition.agentTasksPanel.minimized, true, 'late config preserves restored minimization');
+      assert.equal(composition.actList.parentElement, composition.agentTasksPanel,
+        'reuse the live event list instead of creating another feed');
+      const placement = { rail: 'left', column: 2, order: 7, minimized: true, removed: false };
+      const layout = { 'request-flow': { ...placement, span: 2 } };
+      const migrated = sandbox.activityWidgetLayout(layout, true);
+      assert.deepEqual({ ...migrated['agent-tasks'] }, placement);
+      assert.equal(migrated['request-flow'], layout['request-flow'], 'retain the old alias for flag rollback');
+      assert.equal(layout['agent-tasks'], undefined, 'do not mutate the saved layout');
+      assert.equal(sandbox.activityWidgetLayout(layout, false), layout, 'legacy layouts remain untouched');
+      const canonical = { ...layout, 'agent-tasks': { ...placement, removed: true } };
+      assert.equal(sandbox.activityWidgetLayout(canonical, true), canonical,
+        'explicit canonical removal and placement must not be reset');
+      const activity = { activity: placement, 'request-flow': { ...placement, removed: true } };
+      assert.deepEqual({ ...sandbox.activityWidgetLayout(activity, true)['agent-tasks'] }, placement);
+      assert.ok(sandbox.nativeApprovalPending({ pending_approval_metadata: { nativeApproval: {} } }));
+      assert.ok(sandbox.nativeApprovalPending({ native_pending_approvals: [{}] }));
+      assert.ok(!sandbox.nativeApprovalPending({ pending_approval_id: 'legacy' }));
+      assert.match(source, /activityWidgetId\(id, nativeActivityEnabled\) !== id\) return/,
+        'alias cards cannot be attached as duplicate native widgets');
+      assert.match(source, /if \(nativeActivityEnabled\) return;\s*if \(!widgetPreferencesReady/,
+        'native request events do not run legacy auto-open or route presentation');
+      const helper = read('public/js/frost/nativeActivity.js');
+      assert.doesNotMatch(helper, /fetch|EventSource|setTimeout|setInterval|\/api\//,
+        'aliasing is presentation only, not a second task recovery or execution path');
+      const native = requestViewHarness(true);
+      const path = { id: 'request-1', route: 'openclaw-native', status: 'responding',
+        request: 'Find a source', path: [{ id: 'user' }, { id: 'openclaw' }] };
+      native.emit('frost:request-path', path);
+      assert.match(native.host.text, /Waiting for a request/, 'unbound request cannot replace the empty native view');
+      native.window.SNFXLastRequestPath = path;
+      native.emit('frost:request-path', path);
+      const track = native.host.children[0].children[1];
+      assert.match(native.host.text, /Conversation request.*Responding/);
+      assert.equal(track.children.length, 0, 'native mode must not show a manufactured hop route');
+      assert.equal(track.hidden, true);
+      native.emit('frost:request-path', { ...path, id: 'old-request', status: 'completed' });
+      assert.match(native.host.text, /Responding/, 'late unrelated events cannot finish this request');
+      native.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
+        projection: { requestFlow: true }, correlation: { requestId: path.id } });
+      assert.match(native.host.text, /Responding/, 'a worker/task lifecycle event is not whole-request settlement');
+      native.window.SNFXLastRequestPath = { ...path, status: 'failed' };
+      native.emit('frost:request-path', native.window.SNFXLastRequestPath);
+      assert.match(native.host.text, /Failed/, 'actual request failures remain visible');
+      native.view.reset();
+      assert.doesNotMatch(native.host.text, /Find a source/, 'account reset removes request text');
+      native.emit('frost:request-path', native.window.SNFXLastRequestPath);
+      assert.doesNotMatch(native.host.text, /Find a source/, 'late updates cannot restore the previous account request');
+      const legacy = requestViewHarness(false);
+      legacy.window.SNFXLastRequestPath = path;
+      legacy.emit('frost:request-path', path);
+      assert.equal(legacy.host.children[0].children[1].children.length, 3,
+        'legacy mode retains its actual route visualization');
+      legacy.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
+        projection: { requestFlow: true }, correlation: { requestId: 'other' } });
+      assert.match(legacy.host.text, /Responding/);
+      legacy.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
+        projection: { requestFlow: true }, correlation: { requestId: path.id } });
+      assert.match(legacy.host.text, /Completed/, 'legacy correlated lifecycle projection remains supported');
+    }
 
 function flowControls(source) {
   class FlowElement extends Element {
@@ -194,6 +320,42 @@ const snapshot = {
 };
 
 (async () => {
+  await check('native Activity merges only presentation, preserves layouts and rejects unbound or late request updates', () => {
+    nativeActivityControls(read('public/js/frost/Frost.js'));
+  });
+  await check('native approvals remain visible without a second decision engine and malformed refreshes retain state', async () => {
+    const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+    widget.nativeActivityEnabled = true;
+    widget.tasks = [{
+      id: 'native-pending', status: 'running', title: 'Native task', updated_at: '2026-10-23T08:00:00Z',
+      pending_approval_id: 'approval-1', pending_approval_count: 1,
+      pending_approval_metadata: { nativeApproval: { sourceSessionKey: 'native' } },
+      pending_approval_summary: 'Allow this native tool?',
+    }, {
+      id: 'older-legacy', status: 'completed', title: 'Older task',
+      updated_at: '2026-10-20T08:00:00Z', result_summary: 'Recorded outcome',
+      agent_id: 'main', children: [{ id: 'legacy-child', parent_task_id: 'older-legacy',
+        agent_id: 'keeper', status: 'waiting_for_approval', updated_at: '2026-10-20T08:00:00Z' }],
+    }];
+    await widget.refreshAgentTasks();
+    assert.match(widget.agentTasksList.text, /Allow this native tool.*Review and respond in the conversation/);
+    assert.match(widget.agentTasksList.text, /Older task.*Recorded outcome/);
+    assert.equal(widget.agentTaskFlow.element.hidden, false, 'older recorded handoffs remain visible in native mode');
+    assert.match(widget.agentTaskFlow.element.text, /Keeper.*Approval required/);
+    const native = widget.agentTasksList.children.find(item => item.text.includes('Native task'));
+    assert.equal(native.children.some(item => item.className === 'frost-cc-task-actions'), false,
+      'native approvals must not be sent through legacy widget decision/retry controls');
+    widget.fetch = async () => ({ ok: true, json: async () => ({}) });
+    await widget.refreshAgentTasks();
+    assert.match(widget.agentTasksSummary.textContent, /Refresh failed.*Invalid agent task state response/);
+    assert.match(widget.agentTasksList.text, /Older task.*Recorded outcome/,
+      'invalid data cannot look like an empty successful refresh');
+    await widget.clearAgentTaskHistory();
+    assert.match(widget.agentTasksList.text, /Native task/);
+    assert.doesNotMatch(widget.agentTasksList.text, /Older task/);
+    assert.match(widget.agentTaskFlow.element.text, /Keeper.*Approval required/,
+      'hiding old terminal parent history must not hide a pending child approval');
+  });
   await check('GitHub operational status renders as healthy rather than unknown', () => {
     assert.equal(statusTone('All Systems Operational'), 'ok');
     assert.equal(statusTone('Operational'), 'ok');
