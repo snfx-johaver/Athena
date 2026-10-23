@@ -74,6 +74,14 @@ instead of listening, and the transcription deadline also covers reading the
 response body. These are capture/presentation corrections, not another agent
 loop. Consistent physical wake recognition still needs user acceptance.
 
+Post-deployment acceptance also exposed a real startup failure: the browser
+reported granted permission but enumerated no devices, and acquisition failed
+with `Requested device not found`. That is not silence or a healthy idle
+listener. Startup failures now publish unavailable status, and arming returns
+the trigger's actual running state so a failed acquire cannot latch a
+success-shaped armed flag. A usable browser input device is still required;
+this presentation correction does not manufacture one.
+
 The avatar keeps its resolution, frame scheduling, forty-two particles and
 glass/state effects. Twelve-to-twenty-four frequency interpolation is computed
 once per frame instead of repeating the same twelve-band loop at every bar in

@@ -8,7 +8,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=5';
-import { VoiceController } from './VoiceController.js?v=95';
+import { VoiceController } from './VoiceController.js?v=96';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { mountFrostHologram } from './hologram.js?v=6';
@@ -4284,7 +4284,8 @@ async function setupVoice() {
     const s = state || {};
     if (s.micPermission === 'denied') return 'denied';
     if (s.micPermission === 'unavailable') return 'unavailable';
-    return s.isRecording ? 'capturing' : 'idle';
+    if (s.preListenerState === 'unavailable') return 'unavailable';
+    return s.isRecording || s.preListenerState === 'capturing' ? 'capturing' : 'idle';
   }
 
   /**
@@ -4910,6 +4911,12 @@ async function setupVoice() {
       } else if (visualState === 'arming') {
         setStatus('⏳ Waiting for Frost...');
         if (mic) mic.classList.add('active');
+      } else if (visualState === 'degraded') {
+        setStatus('Microphone unavailable');
+        if (mic) mic.classList.remove('active');
+        if (micIcon) micIcon.textContent = '🎙️';
+        if (window._frostSetSpeaking) window._frostSetSpeaking(false);
+        if (window._frostSetListening) window._frostSetListening(false);
       } else {
         setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
         if (mic) mic.classList.remove('active');
@@ -5312,8 +5319,8 @@ async function setupVoice() {
       if (armedTrigger.suspended) {
         return await voiceController.rearm();
       }
-      voiceController.resumeListening();
-      return true;
+      await voiceController.resumeListening();
+      return voiceController.activeTrigger()?.running === true;
     }
     try {
       let permState = 'prompt';
@@ -5328,7 +5335,7 @@ async function setupVoice() {
 
       if (permState === 'granted') {
         await voiceController.initialize();
-        return true;
+        return voiceController.activeTrigger()?.running === true;
       }
       if (permState === 'denied') {
         // Record the refusal we just learned about cheaply.
@@ -5364,7 +5371,7 @@ async function setupVoice() {
             stream.getTracks().forEach(t => t.stop());
             await voiceController.initialize();
           }
-          return true;
+          return voiceController.activeTrigger()?.running === true;
         } catch (e) {
           console.warn('[Frost] Mic permission denied:', e.message);
           // The second blind spot on the same function, and a quieter one.

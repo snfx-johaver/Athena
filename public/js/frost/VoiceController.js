@@ -1,6 +1,6 @@
 import { VOICE_CONFIG } from './config.js?v=15';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=12';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=13';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=3';
 
@@ -725,6 +725,7 @@ export class VoiceController {
     if (!this.wakeWordDetector && this.preListener) {
       const s = this.preListenerState;
       if (s === null) return null; // genuinely not measured yet
+      if (s === 'unavailable') return 'unavailable';
       if (s === PRE_LISTENER_STATES.IDLE
           || s === PRE_LISTENER_STATES.CAPTURING
           || s === PRE_LISTENER_STATES.TRANSCRIBING) return 'listening';

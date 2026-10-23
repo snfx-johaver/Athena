@@ -16,7 +16,7 @@ const deferred = () => {
 };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(fetch, { recorder = true, timeout = 200 } = {}) {
+function fixture(fetch, { recorder = true, timeout = 200, acquisitionError = null } = {}) {
   const states = [], heard = [], triggers = [], warnings = [];
   let releases = 0;
   class Recorder {
@@ -26,7 +26,10 @@ function fixture(fetch, { recorder = true, timeout = 200 } = {}) {
   }
   const analyser = { fftSize: 2048, getByteTimeDomainData: data => data.fill(128) };
   const claim = { stream: {}, context: { createAnalyser: () => analyser }, source: { connect() {} } };
-  const hub = { acquire: async () => claim, trackNode() {}, release() { releases++; } };
+  const hub = { acquire: async () => {
+    if (acquisitionError) throw acquisitionError;
+    return claim;
+  }, trackNode() {}, release() { releases++; } };
   const context = { console: { warn: (...args) => warnings.push(args), error: (...args) => warnings.push(args) },
     Blob, AbortController, Uint8Array, Date, setInterval, clearInterval, setTimeout, clearTimeout, fetch,
     ...(recorder ? { MediaRecorder: Recorder } : {}),
@@ -47,6 +50,15 @@ async function main() {
   assert.equal(stateFromFlags({ preListenerState: 'capturing' }), 'listening');
   assert.equal(stateFromFlags({ preListenerState: 'transcribing' }), 'transcribing');
   assert.equal(stateFromFlags({ preListenerState: 'idle' }), 'idle');
+  assert.equal(stateFromFlags({ preListenerState: 'unavailable' }), 'degraded');
+  assert.equal(stateFromFlags({ preListenerState: 'unavailable', isSpeaking: true }), 'speaking');
+
+  const noDevice = fixture(() => { throw new Error('No fetch expected'); },
+    { acquisitionError: new Error('Requested device not found') });
+  assert.equal(await noDevice.listener.start(), false);
+  assert.equal(noDevice.listener.state, 'unavailable');
+  assert.equal(noDevice.heard[0].reason, 'microphone-unavailable');
+  assert.equal(noDevice.heard[0].message, 'Requested device not found');
 
   const absent = fixture(() => { throw new Error('No fetch expected'); }, { recorder: false });
   assert.equal(await absent.listener.start(), false);

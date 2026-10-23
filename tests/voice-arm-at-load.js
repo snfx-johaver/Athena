@@ -595,6 +595,24 @@ check('unmute after a muted load acquires ONCE, not twice', async () => {
   assert.strictEqual(h.env.initializeCalls, 1, 'the microphone was acquired twice');
 });
 
+check('failed initialization cannot latch the microphone as armed', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted' });
+  const initialize = h.voiceController.initialize;
+  h.voiceController.initialize = async () => {};
+  assert.strictEqual(await h.api.armVoice(), false);
+  assert.strictEqual(h.api.isArmed(), false);
+  h.voiceController.initialize = initialize;
+  assert.strictEqual(await h.api.armVoice(), true);
+  assert.strictEqual(h.api.isArmed(), true);
+});
+
+check('resuming a failed trigger cannot report a live microphone', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted' });
+  h.voiceController.wakeWordDetector = { running: false, suspended: false };
+  h.voiceController.resumeListening = async () => {};
+  assert.strictEqual(await h.api.startVoice(), false);
+});
+
 // ---------------------------------------------------------------------------
 // CONTROL ARMS
 //

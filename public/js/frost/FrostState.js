@@ -376,6 +376,7 @@ function stateFromFlags(flags) {
   if (f.isSpeaking) return STATES.SPEAKING;
   if (f.isProcessing) return STATES.THINKING;
   if (f.conversationActive) return STATES.ARMING;
+  if (f.preListenerState === 'unavailable' && !f.muted) return STATES.DEGRADED;
   return STATES.IDLE;
 }
 

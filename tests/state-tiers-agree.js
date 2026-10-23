@@ -77,7 +77,6 @@ const frostRaw = fs.readFileSync(FROST_PATH, 'utf8');
 const UNREACHABLE = {
   executing: 'no tool-execution phase exists in the voice loop; wiring it would mean inventing product behaviour',
   interrupted: 'barge-in cuts playback but sets no flag; a transient state needs a timer, deferred deliberately',
-  degraded: 'provider health is computed for the status rail (describeProbeFailure) but never reaches the voice state',
   error: 'errors call onError() and fall back to idle; no flag survives long enough to render',
 };
 
@@ -87,7 +86,7 @@ const UNREACHABLE = {
 // raising this to 50 left the suite green. Exact equality means the only edit
 // that passes is one that matches reality, so wiring a state up FORCES this
 // number down and nothing can quietly widen it.
-const EXPECTED_UNREACHABLE = 4;
+const EXPECTED_UNREACHABLE = 3;
 
 let failed = 0;
 let checks = 0;

@@ -249,6 +249,8 @@ export class PreListener {
     } catch (err) {
       console.warn('[Frost] Pre-listener could not start:', err && err.message);
       this._teardown();
+      this._setState(PRE_LISTENER_STATES.UNAVAILABLE);
+      this._report({ ok: false, reason: 'microphone-unavailable', message: err.message });
       return false;
     }
   }
