@@ -1,9 +1,10 @@
 param(
   [ValidateSet('plain', 'pinned', 'switch', 'file', 'read', 'deny', 'allow',
-    'mcp-deny', 'mcp-allow', 'cancel', 'delegate', 'read-control')]
+    'mcp-deny', 'mcp-allow', 'cancel', 'delegate', 'delegate-restart', 'read-control')]
   [string]$Case = 'plain',
   [ValidateSet('probe', 'adapter')][string]$Mode = 'probe',
   [string]$Candidate = 'cc2cce85',
+  [ValidatePattern('^[a-z0-9-]+$')][string]$Fixture = 'current',
   [string]$Image = 'sha256:c9773327185f1ab31f9788f303a98940207af575f763aabbf7689b731c2da058'
 )
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,7 @@ docker run --rm --name nsa-current-$Case --network none \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 512 --memory 3g --cpus 2 \
   --tmpfs /tmp:rw,exec,size=512m,uid=1000,gid=1000 \
-  -v $root/current:/fx:ro -v $root/adapter:/sdk:ro \
+  -v $root/${Fixture}:/fx:ro -v $root/adapter:/sdk:ro \
   -v ${candidatePath}:/repo:ro -v $root/adapter/node_modules:/repo/node_modules:ro \
   -e HOME=/tmp -e CASE=$Case -e PROBE_MODE=$Mode -w /app --entrypoint bash $Image /fx/current-boot.sh
 "@

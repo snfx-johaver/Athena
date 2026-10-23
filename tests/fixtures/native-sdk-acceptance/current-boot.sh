@@ -49,6 +49,7 @@ node /fx/current-model.mjs > /tmp/current-model.log 2>&1 &
 model_pid=$!
 node /app/openclaw.mjs gateway --port 18789 > /tmp/current-gateway.log 2>&1 &
 gateway_pid=$!
+export FIXTURE_GATEWAY_PID=$gateway_pid
 trap 'kill "$gateway_pid" "$model_pid" 2>/dev/null || true' EXIT
 ready=false
 for i in $(seq 1 60); do
@@ -66,7 +67,9 @@ if [ "$ready" != true ]; then
   cat /tmp/current-gateway.log
   exit 1
 fi
-if [ "${PROBE_MODE:-probe}" = adapter ]; then
+if [ "${CASE:-}" = delegate-restart ]; then
+  timeout 150 node /fx/current-restart.mjs
+elif [ "${PROBE_MODE:-probe}" = adapter ]; then
   timeout 120 node /fx/current-adapter.mjs
 else
   timeout 120 node /fx/current-probe.mjs

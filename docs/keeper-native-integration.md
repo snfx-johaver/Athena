@@ -777,6 +777,57 @@ Still unqualified here: browser rendering, production model quality, production
 MCP tool policy/expiry, descendant settlement/delivery, physical cancellation,
 and composed Keeper AGE/vector reads. Other workstreams own their own evidence.
 
+### Interrupted native child across a Gateway restart
+
+On 2026-10-23, the isolated `delegate-restart` fixture qualified the restart
+boundary against the same official 2026.10.6 image digest above, using exact
+app source `2f301494` (not the subsequently deployed production image).
+`openclawConversation.js` SHA-256 was
+`df7fbf649d27b9625b33f8387bf2e5192922cc987a2d9eb350e48442dcd5ce20`;
+the projection remained the `c77efcd6...` hash recorded above.
+
+The actual adapter dispatched a parent which used `sessions_spawn`. The child
+entered a scripted model request, whose response the fixture withheld. After
+the parent's visible reply, the fixture killed only its disposable Gateway
+with SIGKILL, restarted it against the same temporary state, released the mock
+response and observed it for ten seconds without resubmitting either task.
+Cron was disabled, networking was disabled outside container loopback, and no
+production state, credentials, model or effect was involved.
+
+| Observation | Measured result |
+|---|---|
+| Parent transcript | Original reply, run correlation, session ID and child-session link survived. |
+| Child identity | Session ID, `spawnedBy`, `parentSessionKey` and `controlOwnerSessionKey` survived. |
+| Child execution | Changed from `running`/`active` to `interrupted`/`historical`, `abortedLastRun:true`, `hasActiveRun:false`; native error: `Run interrupted by a Gateway restart.` |
+| Child completion | No assistant completion; one child model request total. No automatic model continuation was observed in this bounded interval. |
+| Native terminal recovery | `agent.wait` for the accepted child returned only `{runId,status:"timeout"}`; this is not a successful terminal receipt or evidence of a still-running child. |
+| App recovery | Same-parent snapshot returned `turn.status:"unknown"`, reason `terminal_outcome_not_retained_or_pending`, while still exposing session-only child observations. A retained transcript is not a retained native outcome. |
+| Foreign reservation | A random run ID against the same session remained `unknown`, without inherited reply text. |
+| Failing control | A separate assertion requiring recovered child completion failed with exit 1; the overall bounded qualification exited 0. |
+
+This qualifies truthful interruption reporting and retained session/transcript
+identity, **not automatic continuation, descendant settlement or result delivery
+after restart**. The fixture never calls `chat.send` to replay the interrupted
+child and adds no app-owned recovery layer. A different explicit continuation
+workflow remains unqualified; this observation does not establish that every
+possible native continuation API is unsupported. Because the correct run also
+has no retained terminal outcome, the foreign-run check establishes no false
+reply inheritance here, not discrimination between a valid retained receipt
+and an injected stale receipt. No stale native completion was injected.
+
+Reproduce after exporting `2f301494` with the source paths above and staging
+`current-boot.sh`, `current-model.mjs`, `current-restart.mjs` into a separate
+fixture directory (normalize the shell file to LF when staging from Windows):
+
+```powershell
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter `
+  -Case delegate-restart -Candidate 2f301494 -Fixture current-restart-2f301494
+```
+
+Require `RESTART_PASS`, `RESTART_FALSE_SUCCESS_CONTROL` with exit 1, and
+`NATIVE_CURRENT_EXIT=0`. The runner still defaults to the original immutable
+fixture and candidate for all earlier cases.
+
 Before enabling any real tool, validate the composed candidate against the
 exact installed OpenClaw SDK and Keeper schema, and exercise only isolated
 services/test data. These tests do not authorize production enablement, schema

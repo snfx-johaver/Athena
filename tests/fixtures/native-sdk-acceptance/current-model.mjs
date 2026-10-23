@@ -47,13 +47,13 @@ http.createServer((req, res) => {
           }) },
         }] });
         chunk({}, 'tool_calls');
-      } else if (scenario === 'delegate' && !isChild && tools.length === 0) {
+      } else if (scenario.startsWith('delegate') && !isChild && tools.length === 0) {
         chunk({ role: 'assistant', content: null, tool_calls: [{
           index: 0, id: `search-${index}`, type: 'function',
           function: { name: 'tool_search', arguments: JSON.stringify({ query: 'sessions_spawn' }) },
         }] });
         chunk({}, 'tool_calls');
-      } else if (scenario === 'delegate' && !isChild && tools.length === 1) {
+      } else if (scenario.startsWith('delegate') && !isChild && tools.length === 1) {
         chunk({ role: 'assistant', content: null, tool_calls: [{
           index: 0, id: `spawn-${index}`, type: 'function',
           function: { name: 'tool_call', arguments: JSON.stringify({
@@ -78,7 +78,19 @@ http.createServer((req, res) => {
       }
       res.end('data: [DONE]\n\n');
     };
-    if (scenario === 'cancel') setTimeout(emit, 15000);
+    const childRequest = request.messages.some(message => message.role === 'user'
+      && JSON.stringify(message.content).includes('CHILD_NATIVE_COMPLETE'));
+    if (scenario === 'delegate-restart' && childRequest) {
+      fs.appendFileSync('/tmp/restart-child-requests.jsonl', `${JSON.stringify({ index })}\n`);
+      const pending = setInterval(() => {
+        if (res.destroyed) clearInterval(pending);
+        else if (fs.existsSync('/tmp/restart-release')) {
+          clearInterval(pending);
+          emit();
+        }
+      }, 100);
+      res.on('close', () => clearInterval(pending));
+    } else if (scenario === 'cancel') setTimeout(emit, 15000);
     else emit();
   });
 }).listen(9101, '127.0.0.1');
