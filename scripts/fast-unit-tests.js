@@ -15,6 +15,7 @@ const suites = [
   'frost-simple-commands.js',
   'frost-native-entry.js',
   'openclaw-conversation.js',
+  'keeper-inventory-sources.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

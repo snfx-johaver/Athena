@@ -75,6 +75,88 @@ indexing. `tool_search` was not exposed by the production operator API during
 read-only discovery; do not infer that all deferred model tools are available
 through this RPC.
 
+## Fresh native UniFi initial ingestion
+
+`scripts/prepare-keeper-native-inventory.js` performs one read-only native
+`unifi_network__read` (`operation: devices`) through the existing authenticated
+CLI helper. It accepts only the real successful `unifi-direct` / `network`
+receipt, an explicit non-truncated complete count, stable `_id` identities and
+the source's own `observedAt`. Missing provenance, stale/future evidence,
+duplicate IDs, partial responses and malformed metadata fail explicitly.
+`lib/keeperInventorySources.js` projects only inventory name/model/MAC/type/
+version metadata; it excludes health, uptime, credentials and inferred
+locations. Source-specific entity IDs and typed `device` concepts remain the
+existing repository's responsibility.
+
+The preparer creates unique mode-0600 source/payload files in a private staging
+directory, preserving the original native receipt and its SHA-256 separately
+from canonical facts. It performs **zero Keeper writes**. Batches contain at
+most 40 records and **less than 16,384 UTF-8 bytes including their full envelope**.
+Stable sorted content and source observation time determine idempotency keys:
+an identical response/order-independent replay yields identical batches;
+refreshed evidence or changed content yields new keys. Empty complete inventory
+produces no write, not a deletion.
+
+After the runtime owner has reviewed/serialized the v1.4.0 app/plugin rollout,
+these are the explicit operator phases (the helper obtains authentication
+privately; no credential flags or model-run identities are supplied):
+
+```sh
+umask 077
+node scripts/prepare-keeper-native-inventory.js \
+  --helper "$STAGE/native-cli.cjs" --output-dir "$STAGE/prepared"
+# Set PAYLOAD to the exact payload_path printed by the preparer.
+node scripts/keeper-native-import.js \
+  --helper "$STAGE/native-cli.cjs" --payload "$PAYLOAD" --phase snapshot
+node scripts/keeper-native-import.js \
+  --helper "$STAGE/native-cli.cjs" --payload "$PAYLOAD" --phase write
+node scripts/keeper-native-import.js \
+  --helper "$STAGE/native-cli.cjs" --payload "$PAYLOAD" --phase verify
+# Optional, separately reported provider-backed semantic indexing/retrieval:
+node scripts/keeper-native-import.js \
+  --helper "$STAGE/native-cli.cjs" --payload "$PAYLOAD" --phase index
+```
+
+Refresh the source immediately before this sequence, not continuously while a
+rollout is pending. Snapshot exports the native-readable private knowledge
+entities/identities, state, observations and complete returned histories to
+`$PAYLOAD.before.private.json` before any writes. A saturated 100-row response
+fails instead of pretending to be a complete backup. This is a **logical
+knowledge snapshot**, not a PostgreSQL restore archive: embeddings and
+idempotency receipts are not exposed by native reads. Retain a normal scoped
+Keeper database backup too when full database recovery is required. Re-running
+snapshot never overwrites the original backup.
+
+Write verifies the exact preserved source/payload hashes and requires its
+corresponding prior snapshot. It uses only `keeper_inventory_reconcile`, saves
+each confirmed receipt privately, then uses a distinct deterministic verification
+key to prove unchanged reconciliation adds zero canonical revisions.
+Ambiguous/partial failures stop; retry the **same payload and original keys**,
+not a freshly manufactured snapshot/key. New-key replay updates
+`inventory_seen` but does not manufacture device health or duplicate facts.
+
+Verify reads every imported identity and canonical fact, checking values,
+source/timestamps, remembered-observation labels and separate `inventory_seen`
+freshness. It invokes actual bounded `apache_age` traversal on a returned
+entity. UniFi device inventory supplies no proven relationships: zero paths
+are valid and are never described as a populated relationship graph.
+Index runs verify first, indexes current observation IDs in groups of 50 with
+the configured provider, then performs native pgvector retrieval. Missing
+AGE/pgvector/provider or a failed read/write is an explicit error; canonical
+write receipts remain separate from indexing success.
+
+This initializer covers **managed UniFi network devices only**. The current
+operator catalogue exposed no Home Assistant source tool; the former
+`homeassistant__ha_list_floors_areas` name returned `not_found`. It does not
+invent HA locations/edges, bypass native tools using integration credentials,
+scan NAS/OneDrive/documents, enable schedules, or claim whole-fabric ingestion.
+Local disposable PGlite tests exercise mapper-to-repository persistence and the
+snapshot/write/readback phases; their graph reply is explicitly stubbed.
+Actual extension behavior remains separately qualified by the real
+PostgreSQL/AGE/pgvector suite. Preparation from a fresh native UniFi receipt
+succeeded (10 devices, one 2,174-byte batch); no production ingestion or
+deployment is implied by that preparation.
+
 ## OWL/RDF vocabulary (plugin v1.3.0)
 
 `keeper_ontology` accepts optional `format: "json" | "turtle" | "shacl"`.

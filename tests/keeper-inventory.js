@@ -6,7 +6,9 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { normalizeInventory } = require('../lib/keeperInventory');
+const { unifiInventoryBatches } = require('../lib/keeperInventorySources');
 const { buildKeeperInventoryAutomation } = require('../integrations/openclaw/frost-core/keeper-inventory.cjs');
+const { snapshot, write, verify } = require('../scripts/keeper-native-import');
 
 (async () => {
   const db = new PGlite();
@@ -103,6 +105,63 @@ const { buildKeeperInventoryAutomation } = require('../integrations/openclaw/fro
       { records: [{ ...input.records[0], facts: { password: 'not-accepted' } }] },
       { records: [{ ...input.records[0], facts: { health: 'online' } }] },
     ]) assert.throws(() => normalizeInventory({ ...input, ...invalid }));
+    const nativeReceipt = { ok: true, toolName: 'unifi_network__read', output: { structuredContent: {
+      source: 'unifi-direct', domain: 'network', operation: 'devices', observedAt: input.observed_at,
+      data: { count: 1, truncated: false, items: [
+        { _id: 'native-source', name: 'Native fixture', model: 'Fixture', state: 1, uptime: 123 },
+      ] },
+    } } };
+    const [nativeBatch] = unifiInventoryBatches(nativeReceipt).batches;
+    const nativeStored = await repo.inventory('native-source-owner', nativeBatch);
+    assert.equal(nativeStored.changed_observations, 1);
+    assert.deepEqual(await repo.inventory('native-source-owner', nativeBatch), nativeStored);
+    assert.equal((await repo.inventory('native-source-owner', {
+      ...nativeBatch, idempotency_key: nativeBatch.idempotency_key + ':verify',
+    })).changed_observations, 0);
+    const [nativeObservation] = await repo.listObservations('native-source-owner', {
+      entity_id: nativeStored.entities[0].id,
+    });
+    assert.equal(nativeObservation.source_key, 'device:native-source');
+    assert.equal(nativeObservation.source_system, 'unifi-network');
+    assert.equal(new Date(nativeObservation.observed_at).toISOString(), input.observed_at);
+    assert.deepEqual(nativeObservation.value, {
+      name: 'Native fixture', model: 'Fixture', source_type: 'device',
+    });
+    assert.equal(nativeObservation.knowledge_type, 'remembered_observation');
+    assert.equal(nativeObservation.live, false);
+    const invoke = async (name, args) => {
+      const owner = 'native-source-owner';
+      switch (name) {
+        case 'keeper_capabilities': return { capabilities: { graph: { available: true } } };
+        case 'keeper_entities_search': return { entities: await repo.listEntities(owner, args) };
+        case 'keeper_observations_search': return { observations: await repo.listObservations(owner, args) };
+        case 'keeper_observation_history': return { revisions: await repo.history(owner, args.observation_id) };
+        case 'keeper_state_list': return { state: await repo.listState(owner, args) };
+        case 'keeper_inventory_reconcile': return repo.inventory(owner, args);
+        case 'keeper_graph_traverse': return { graph: { engine: 'apache_age', paths: [] } };
+        default: throw new Error('Unexpected orchestration tool ' + name);
+      }
+    };
+    const before = await snapshot(invoke);
+    assert.equal(before.entities.length, 1);
+    assert.equal(before.histories.length, 1);
+    const receipts = [];
+    await write(invoke, { batches: [nativeBatch] }, receipt => receipts.push(receipt));
+    assert.equal(receipts.length, 2, 'A bounded native write records original and unchanged new-key receipts');
+    const readback = await verify(invoke, { batches: [nativeBatch] });
+    assert.equal(readback.verified_entities, 1);
+    assert.equal(readback.relationships_inferred, 0);
+    assert.deepEqual(readback.observation_ids, [nativeObservation.id]);
+    await assert.rejects(snapshot(async name => name === 'keeper_capabilities' ? {}
+      : { entities: Array(100).fill({ id: nativeStored.entities[0].id }) }), /saturated/);
+    await assert.rejects(verify(async (name, args) => name === 'keeper_observations_search'
+      ? { observations: [] } : invoke(name, args), { batches: [nativeBatch] }), /fact not confirmed/);
+    await assert.rejects(verify(async (name, args) => name === 'keeper_state_list'
+      ? { state: [] } : invoke(name, args), { batches: [nativeBatch] }), /freshness missing/);
+    await assert.rejects(verify(async (name, args) => name === 'keeper_graph_traverse'
+      ? { graph: { engine: 'keyword', paths: [] } } : invoke(name, args), { batches: [nativeBatch] }));
+    await assert.rejects(verify(async (name, args) => name === 'keeper_capabilities'
+      ? { capabilities: { graph: { available: false } } } : invoke(name, args), { batches: [nativeBatch] }), /AGE capability is unavailable/);
     console.log('Keeper inventory: real PostgreSQL atomicity, replay, duplicate-free reruns, revisions, '
       + 'scope/source separation, typed locations, partial-scan safety, freshness and invalid-input controls passed');
   } finally { await db.close(); }
