@@ -20,6 +20,7 @@
     "test:keeper": "node tests/keeper-structured-knowledge.js && node tests/keeper-extensions.js && node tests/keeper-inventory.js && node tests/keeper-inventory-sources.js && node tests/keeper-ontology.js",
     "ontology:export": "node scripts/export-keeper-ontology.js",
     "test:keeper:postgres": "node tests/keeper-extensions.js --postgres",
+    "test:keeper:refresh:postgres": "node tests/keeper-native-unifi-refresh-postgres.js",
     "test:keeper:image-compatibility": "node tests/keeper-image-compatibility.js",
     "test:keeper:composed": "node tests/keeper-composed-acceptance.js",
     "test:keeper:real-gateway": "node tests/keeper-real-gateway-acceptance.js",

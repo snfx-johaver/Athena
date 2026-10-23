@@ -552,16 +552,33 @@ tool, or malformed-output results. Positive and negative envelope controls,
 credential-ancestry ambiguity controls, bounded PGlite recovery tests, and
 stage/code-only error reporting pass.
 
-That is a source-contract qualification, not an observed call against the
-installed Gateway. The earlier raw UniFi receipt is not retained in this
-workspace, and no local Docker/PostgreSQL runtime is available here to inspect
-the deployed module exports or perform a disposable real-PostgreSQL
-source-to-write run. No replacement source call was made. Consequently the
-installed RPC adapter, real PostgreSQL/AGE/pgvector path, and native source
-receipt still require isolated qualification before activation. There has been
-no production source write, job registration or activation; normal PostgreSQL
-backup/restore and private-state retention remain prerequisites. Home
-Assistant remains separate and uncovered.
+The parent performed a separate isolated NAS runtime qualification on inert
+package `5c7efb5d`: `createNativeInvoker({startPid:1})` used the installed
+Gateway modules and password-file loader; native `keeper_capabilities` reported
+semantic retrieval available. One authorized UniFi devices read returned a
+complete 10-record, one-batch receipt through the unchanged source adapter.
+That private receipt remains only on the NAS qualification mount. No Keeper
+write was made. This qualifies one native auth/source-read path, not an
+unattended process or write.
+
+Running the candidate through `docker exec` is not evidence of Gateway process
+ancestry: the parent measured `GATEWAY_PASSWORD_FILE_NOT_FOUND`, as expected
+outside the Gateway child process tree. The runner keeps this fail-closed and
+does not fall back to PID 1. A real native-command child ancestry and complete
+scheduled execution remain unqualified.
+
+`npm run test:keeper:refresh:postgres` adds a guarded, synthetic-source
+database-stage qualification using the actual runner, repository, AGE
+traversal and pgvector storage/retrieval. Its injected invoker does not invent
+an SDK identity or exercise Gateway authentication; its deterministic fixture
+embedding does not qualify provider quality. Run it only against the pinned
+disposable PostgreSQL 17.8/AGE/pgvector image. The real database-stage result
+must be joined with the separate NAS evidence; together they still do not
+qualify scheduled process ancestry or full unattended job execution.
+
+There has been no production Keeper write, job registration or activation;
+normal PostgreSQL backup/restore and private-state retention remain
+prerequisites. Home Assistant remains separate and uncovered.
 
 `tests/keeper-inventory.js` exercises real disposable PostgreSQL transactions:
 atomic failure, exact replay, unchanged reruns, metadata revisions, owner/source
