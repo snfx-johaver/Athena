@@ -524,8 +524,8 @@ then check embedding readiness, index identity, positive/empty controls and a
 separate private source/destination conversation with a unique synthetic code.
 Retain unavailable/timeout outcomes rather than guessing remembered facts.
 Recalled infrastructure claims still need current source verification before
-becoming Keeper evidence or action targets. This change does not populate the
-still-unqualified Keeper inventory or add a new document ingestion pipeline.
+becoming Keeper evidence or action targets. This memory change does not itself
+populate Keeper inventory or add a new document ingestion pipeline.
 
 ### Keeper inventory ingestion
 
@@ -621,6 +621,36 @@ substitute for the database backup. Home Assistant remains separate and uncovere
 atomic failure, exact replay, unchanged reruns, metadata revisions, owner/source
 separation, ontology validation, stale evidence and partial-scan safety. Native
 plugin and HTTP tests exercise ordinary write authority and read-token denial.
+
+### Remaining NAS and document source contracts
+
+The repository-only source audit does not establish an installed native NAS
+inventory tool or its absence. `unraid-metrics/worker.js` exposes GPU/disk
+percentages, and `lib/widgetData.js` combines volatile CPU, memory, disk and
+uptime measurements. These are not an inventory receipt with stable identities,
+observation timestamps and completeness. `lib/architectureStatus.js` reads
+bounded Loki container/host label series in a time window. Those establish
+log observations only: missing logs do not mean a container is absent or down,
+and names do not prove immutable container or physical host identity. The
+HA/UniFi inventory mapper must not accept a fabricated NAS source. A true
+adapter still needs a verified read-only native source contract and existing
+authority, not new Docker/socket grants.
+
+The existing publisher markdown projector accepts an explicit local manifest
+and exact headings; its shipped manifest contains agent execution contracts,
+not a document corpus. That legacy knowledge sync/search service is deliberately
+not registered in native-primary mode. Re-enabling it would not qualify native
+document ingestion. Its duplicate-heading ambiguity and file-mtime timestamps
+also prevent assuming authoritative document revision history.
+
+`knowledge_documents` and the existing document embedding repository can store
+explicitly selected content without converting whole documents into entity
+facts. Before native ingestion, establish the actual native-primary write/read
+interface, intended private source corpus and existing authentication. Document
+acceptance alone does not prove embedding readiness; indexing failures are
+reported separately. Partial imports must not use runtime-wide `replace:true`,
+which deletes other missing source keys. No NAS/document source read, new grant,
+legacy sync activation or document import was performed by this offline audit.
 
 ### Wake capture and rendering cost
 
