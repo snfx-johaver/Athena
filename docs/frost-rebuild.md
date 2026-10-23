@@ -164,3 +164,12 @@ tests and separately installed plugins. Retrieval used deterministic
 three-dimensional fixture vectors, not live semantic-quality measurements.
 Interactive effect approval/recovery and actual SNFX-to-Gateway persisted
 invocation binding remain separate acceptance gates.
+
+The PostgreSQL container also serves a separate database. Its custom-format
+backup and cluster-global role backup were captured privately before any
+image transition. An isolated restore of that database on the compatible
+candidate completed with `--exit-on-error` and reproduced its nineteen user
+tables. The disposable container had no network or production mounts, ran
+non-root with capabilities dropped, and was removed afterward. Its entrypoint
+requires writing `/etc/postgresql/postgresql.conf`, so the successful restore
+used a disposable writable container layer rather than a read-only root.
