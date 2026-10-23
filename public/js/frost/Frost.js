@@ -8,7 +8,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=5';
-import { VoiceController } from './VoiceController.js?v=96';
+import { VoiceController } from './VoiceController.js?v=97';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { mountFrostHologram } from './hologram.js?v=6';
@@ -5316,7 +5316,7 @@ async function setupVoice() {
       // now calls suspend(), which makes mute -> unmute the ordinary path
       // straight through here. resumeFromSuspend() is the only way back, and
       // rearm() is the only caller that knows it.
-      if (armedTrigger.suspended) {
+      if (armedTrigger.suspended || armedTrigger.state === 'unavailable') {
         return await voiceController.rearm();
       }
       await voiceController.resumeListening();

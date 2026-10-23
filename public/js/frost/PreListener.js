@@ -189,6 +189,7 @@ export class PreListener {
 
     this._state = null;
     this._generation = 0;
+    this._starting = null;
     this._pendingTranscriptions = 0;
   }
 
@@ -220,7 +221,24 @@ export class PreListener {
    */
   async start() {
     if (this.running) return true;
+    const generation = this._generation;
+    if (this._starting) {
+      const attempt = this._starting;
+      const started = await attempt.promise;
+      if (attempt.generation === generation) return started;
+      if (generation !== this._generation || this.suspended) return false;
+      return this.start();
+    }
+    const attempt = { generation, promise: this._acquire(generation) };
+    this._starting = attempt;
+    try {
+      return await attempt.promise;
+    } finally {
+      if (this._starting === attempt) this._starting = null;
+    }
+  }
 
+  async _acquire(generation) {
     const hub = typeof this._getAudioHub === 'function' ? this._getAudioHub() : null;
     if (!hub) return false;
 
@@ -229,6 +247,12 @@ export class PreListener {
       // rather than forcing a second one into existence. Everything below
       // reads the context at whatever rate the device supplies.
       const claim = await hub.acquire(AUDIO_CONSUMER_ID);
+      // Permission can resolve after mute, pause or stop. Serialize claims so
+      // releasing this retired acquisition cannot release a newer recorder.
+      if (generation !== this._generation || this.suspended) {
+        hub.release(AUDIO_CONSUMER_ID);
+        return false;
+      }
       this._hub = hub;
       this._claim = claim;
 
@@ -247,6 +271,7 @@ export class PreListener {
       this._setState(PRE_LISTENER_STATES.IDLE);
       return true;
     } catch (err) {
+      if (generation !== this._generation || this.suspended) return false;
       console.warn('[Frost] Pre-listener could not start:', err && err.message);
       this._teardown();
       this._setState(PRE_LISTENER_STATES.UNAVAILABLE);
@@ -279,7 +304,7 @@ export class PreListener {
    * releases -- see suspend().
    */
   pause() {
-    if (!this.running) return;
+    if (!this.running && !this._starting) return;
     this.running = false;
     this._generation++;
     this._pendingTranscriptions = 0;
@@ -341,6 +366,7 @@ export class PreListener {
       // before the listener ever armed still sees the honest state, rather
       // than the null that means "never ran".
       this.suspended = true;
+      this._generation++;
       this._setState(PRE_LISTENER_STATES.SUSPENDED);
       return;
     }

@@ -9,6 +9,12 @@ const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/PreListe
   .replace(/^import .*;$/gm, '').replace(/^export \{.*;$/gm, '').replace(/^export /gm, '');
 const errors = fs.readFileSync(path.join(__dirname, '../public/js/frost/errors.js'), 'utf8')
   .replace(/^export /gm, '');
+const controllerSource = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+const resumeSource = controllerSource.match(/^  async resumeListening\(\) \{[^]*?^  \}/m)?.[0];
+assert.ok(resumeSource, 'The shipped controller resume path must be executed');
+const resumeListening = vm.runInNewContext('({' + resumeSource + '}).resumeListening', {
+  PRE_LISTENER_STATES: { PAUSED: 'paused' },
+});
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -16,9 +22,9 @@ const deferred = () => {
 };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(fetch, { recorder = true, timeout = 200, acquisitionError = null } = {}) {
+function fixture(fetch, { recorder = true, timeout = 200, acquisitionError = null, acquisition = null } = {}) {
   const states = [], heard = [], triggers = [], warnings = [];
-  let releases = 0;
+  let releases = 0, acquisitions = 0;
   class Recorder {
     state = 'inactive';
     start() { this.state = 'recording'; }
@@ -27,6 +33,8 @@ function fixture(fetch, { recorder = true, timeout = 200, acquisitionError = nul
   const analyser = { fftSize: 2048, getByteTimeDomainData: data => data.fill(128) };
   const claim = { stream: {}, context: { createAnalyser: () => analyser }, source: { connect() {} } };
   const hub = { acquire: async () => {
+    acquisitions++;
+    if (acquisition) await acquisition;
     if (acquisitionError) throw acquisitionError;
     return claim;
   }, trackNode() {}, release() { releases++; } };
@@ -43,7 +51,7 @@ function fixture(fetch, { recorder = true, timeout = 200, acquisitionError = nul
     onState: state => states.push(state), onHeard: value => heard.push(value),
     onTrigger: value => triggers.push(value) });
   listener._blobToBase64 = async () => 'fixture-audio';
-  return { listener, states, heard, triggers, warnings, releases: () => releases };
+  return { listener, states, heard, triggers, warnings, releases: () => releases, acquisitions: () => acquisitions };
 }
 
 async function main() {
@@ -52,6 +60,71 @@ async function main() {
   assert.equal(stateFromFlags({ preListenerState: 'idle' }), 'idle');
   assert.equal(stateFromFlags({ preListenerState: 'unavailable' }), 'degraded');
   assert.equal(stateFromFlags({ preListenerState: 'unavailable', isSpeaking: true }), 'speaking');
+
+  for (const action of ['suspend', 'pause', 'stop']) {
+    const device = deferred();
+    const pending = fixture(() => { throw new Error('No fetch expected'); }, { acquisition: device.promise });
+    const start = pending.listener.start();
+    pending.listener[action]();
+    device.resolve();
+    try {
+      assert.equal(await start, false, `${action} must cancel permission acquisition in flight`);
+      assert.equal(pending.listener.running, false, `${action} cannot leave a late recorder running`);
+      assert.equal(pending.listener._claim, null);
+      assert.equal(pending.releases(), 1, 'A late device claim must be released');
+      assert.equal(pending.listener.state, { suspend: 'suspended', pause: 'paused', stop: null }[action]);
+    } finally { pending.listener.stop(); }
+  }
+
+  const permission = deferred();
+  const rearming = fixture(() => { throw new Error('No fetch expected'); }, { acquisition: permission.promise });
+  const firstArm = rearming.listener.start();
+  const duplicateArm = rearming.listener.start();
+  assert.equal(rearming.acquisitions(), 1, 'Concurrent arm calls share a single device acquisition');
+  rearming.listener.suspend();
+  const freshArm = rearming.listener.resumeFromSuspend();
+  assert.equal(rearming.acquisitions(), 1, 'Rearming must wait for the retired claim to be released');
+  permission.resolve();
+  try {
+    assert.equal(await firstArm, false);
+    assert.equal(await duplicateArm, false);
+    assert.equal(await freshArm, true);
+    assert.equal(rearming.acquisitions(), 2);
+    assert.equal(rearming.releases(), 1, 'Retired acquisition releases before the fresh claim');
+    assert.equal(rearming.listener.running, true);
+  } finally { rearming.listener.stop(); }
+  assert.equal(rearming.releases(), 2);
+
+  const refused = deferred();
+  const retiredError = fixture(() => { throw new Error('No fetch expected'); }, { acquisition: refused.promise });
+  const refusedArm = retiredError.listener.start();
+  retiredError.listener.suspend();
+  refused.reject(new Error('Late permission denial'));
+  assert.equal(await refusedArm, false);
+  assert.equal(retiredError.listener.state, 'suspended', 'A late failure cannot overwrite mute');
+  assert.equal(retiredError.heard.length, 0, 'A canceled permission request cannot publish a stale error');
+
+  const pausedDevice = deferred();
+  const paused = fixture(() => { throw new Error('No fetch expected'); }, { acquisition: pausedDevice.promise });
+  const pausedArm = paused.listener.start();
+  paused.listener.pause();
+  const controller = { preListener: paused.listener, muted: false, conversationActive: true,
+    _setState(key, value) { this[key] = value; } };
+  await resumeListening.call(controller);
+  assert.equal(paused.acquisitions(), 1, 'An active conversation cannot restart wake capture');
+  controller.conversationActive = false;
+  const resumed = resumeListening.call(controller);
+  pausedDevice.resolve();
+  try {
+    assert.equal(await pausedArm, false);
+    await resumed;
+    assert.equal(controller.isListening, true, 'Wake capture returns after a paused pending acquisition');
+    assert.equal(paused.acquisitions(), 2);
+    paused.listener.suspend();
+    await resumeListening.call(controller);
+    assert.equal(controller.isListening, false, 'Resume cannot override mute suspension');
+    assert.equal(paused.acquisitions(), 2);
+  } finally { paused.listener.stop(); }
 
   const noDevice = fixture(() => { throw new Error('No fetch expected'); },
     { acquisitionError: new Error('Requested device not found') });
@@ -125,6 +198,6 @@ async function main() {
     assert.match(stalled.heard[0].message, /Timed out after 15ms/);
     assert.equal(stalled.listener._pendingTranscriptions, 0);
   } finally { stalled.listener.stop(); }
-  console.log('Wake capture lifecycle: actual recorder failures, overlapping state, stale callbacks and body-deadline controls passed.');
+  console.log('Wake capture lifecycle: pending permission cancellation/recovery, recorder failures, overlapping state, stale callbacks and body-deadline controls passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

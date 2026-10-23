@@ -613,6 +613,19 @@ check('resuming a failed trigger cannot report a live microphone', async () => {
   assert.strictEqual(await h.api.startVoice(), false);
 });
 
+check('an explicit retry reacquires a previously unavailable wake microphone', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted' });
+  await h.api.armVoice();
+  const trigger = h.voiceController.activeTrigger();
+  trigger.running = false;
+  trigger.state = 'unavailable';
+  h.voiceController.resumeListening = async () => {
+    throw new Error('Unavailable triggers need acquisition, not a paused-recorder resume');
+  };
+  assert.strictEqual(await h.api.startVoice(), true);
+  assert.strictEqual(trigger.running, true);
+});
+
 // ---------------------------------------------------------------------------
 // CONTROL ARMS
 //

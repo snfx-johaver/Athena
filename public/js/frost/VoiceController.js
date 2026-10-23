@@ -1,6 +1,6 @@
 import { VOICE_CONFIG } from './config.js?v=15';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=13';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=14';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=3';
 
@@ -1092,6 +1092,11 @@ export class VoiceController {
           return;
         }
         const ok = this.preListener.resume();
+        if (!ok && !this.preListener.suspended && this.preListener.state === PRE_LISTENER_STATES.PAUSED) {
+          const started = await this.preListener.start();
+          this._setState('isListening', started === true && !this.muted && this.preListener.running === true);
+          return;
+        }
         // The listener's own account of itself, not the call we just made.
         // resume() refuses on a suspended listener, and asserting `true` here
         // would light a listening indicator over a released device.
