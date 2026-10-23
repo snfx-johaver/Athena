@@ -9,19 +9,22 @@ const { sessionKeyFor } = require('../lib/openclawAgent');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
-function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal } = {}) {
+function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
   const task = { objective: 'Original public-only user intent', repository_context: { nativeAgent: native } };
   class GatewayClient {
     constructor(options) { this.options = options; }
-    start() { this.options.onHelloOk(mutateHello ? mutateHello(hello()) : hello()); }
+    start() {
+      calls.push({ method: 'connect', params: { caps: this.options.caps } });
+      this.options.onHelloOk(mutateHello ? mutateHello(hello()) : hello());
+    }
     stop() { calls.push({ method: 'stop' }); }
     async request(method, params) {
       calls.push({ method, params });
       if (failure === method) throw new Error('inert transport failure');
-      if (method === 'sessions.describe') return { session: { key: native.sessionKey, sessionId: 'physical-session' } };
+      if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
       if (method === 'sessions.patch') return { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
       if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'main',
         approvalReplay: { sessionKey: native.sessionKey, approvals: pending, truncated: false, ...replay } };
@@ -73,6 +76,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const f = fixture();
     assert.equal((await f.adapter.admitNativeTurn(f.task)).ok, true);
     assert.equal(f.calls.some(call => call.method === 'chat.send'), false, 'Qualification must not infer');
+    assert.deepEqual(f.calls.find(call => call.method === 'connect').params.caps, ['tool-events'],
+      'Metadata qualification does not advertise an approval delivery route');
     const result = await f.run();
     assert.equal(result.ok, true);
     assert.equal(result.outcome, 'reply');
@@ -82,6 +87,12 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(sent.idempotencyKey, 'reserved-run');
     assert.equal(f.calls.some(call => call.method === 'agent'), false);
     assert.equal(f.calls.some(call => call.method === 'sessions.patch'), true);
+    for (const describe of [{}, { session: {} }, { session: { key: 'foreign', sessionId: 'physical' } }]) {
+      const invalid = fixture({ describe });
+      assert.equal((await invalid.run()).ok, false);
+      assert.equal(invalid.calls.some(call => ['sessions.create', 'chat.send'].includes(call.method)), false,
+        'A malformed description is not an absent session and cannot authorize metadata creation');
+    }
   });
   await check('foreign run/session, duplicate ordering, unknown submission and reconnect never become success', async () => {
     for (const settings of [{ mutateChat: value => ({ ...value, runId: 'foreign' }) },
