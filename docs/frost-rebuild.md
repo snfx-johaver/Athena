@@ -157,8 +157,9 @@ values, not new application states.
 
 When the existing listener is available but no conversation, recording,
 transcription, processing, playback or claimed error is active, the header
-shows an animated `Say: Hi Frost` invitation with a sparkle icon. The idle core
-occasionally emits a gentle attention pulse. Measured input activity suppresses
+shows an animated italic `Hi Frost..` invitation. The entire idle composition
+floats, sways and periodically grows with an attention pulse, not just a
+brightness change in the nucleus. Measured input activity suppresses
 the invitation, and existing active/error status text remains unchanged beneath
 the presentation overlay. Muted or unavailable microphones never show the
 spoken invitation.

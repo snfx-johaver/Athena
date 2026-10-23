@@ -125,8 +125,11 @@ check('idle invitation requires an available microphone and yields to real activ
   }
   assert.equal(f.invitationAvailable({ inviting: false }, 0), false);
   assert.equal(f.invitationAvailable(idle, .2), false);
-  assert.match(css, /Say: Hi Frost/);
+  assert.match(css, /content: 'Hi Frost\.\.'/);
+  assert.match(css, /font-style: italic/);
+  assert.match(source, /p -= vec2\(sin\(uTime\*\.9\)\*\.07,sin\(uTime\*1\.35\)\*\.12\)\*uInvite/);
   assert.match(css, /@keyframes frostInvite/);
+  assert.match(css, /vertical-align: top/);
   assert.match(frost, /Date\.now\(\) >= statusClaimUntil/);
   assert.match(frost, /visualResponseControl\?\.hidden === false/);
   assert.match(frost, /visualResponseControl\?\.hidden !== false/);

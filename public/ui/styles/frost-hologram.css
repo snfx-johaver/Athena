@@ -74,16 +74,18 @@ body[data-frost-standalone="true"] .frost-panel.frost-hologram-mounted .frost-pa
 }
 
 .frost-hologram-invitation::after {
-  content: 'Say: Hi Frost  \2727';
+  content: 'Hi Frost..';
   display: inline-block;
+  vertical-align: top;
   color: #a3eaff;
   font-size: 11px;
   font-weight: 500;
+  font-style: italic;
   text-transform: none;
   animation: frostInvite 6s ease-in-out infinite;
 }
 
 @keyframes frostInvite {
-  0%, 38%, 100% { opacity: .55; transform: translateY(0); text-shadow: 0 0 0 transparent; }
-  50%, 62% { opacity: 1; transform: translateY(-1px); text-shadow: 0 0 9px rgba(90, 210, 255, .65); }
+  0%, 38%, 100% { opacity: .55; transform: translateY(0) scale(1); text-shadow: 0 0 0 transparent; }
+  50%, 62% { opacity: 1; transform: translateY(-3px) scale(1.06); text-shadow: 0 0 12px rgba(90, 210, 255, .8); }
 }

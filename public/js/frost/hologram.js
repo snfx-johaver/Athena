@@ -31,12 +31,14 @@ float light(float distance, float width) {
 }
 void main() {
   vec2 p = (vUv-.5)*vec2(uSize.x/uSize.y,1.0)*2.0;
+  float invitationPulse = pow(max(0.,sin(uTime*.65)),18.)*uInvite;
+  p -= vec2(sin(uTime*.9)*.07,sin(uTime*1.35)*.12)*uInvite;
+  p = turn(sin(uTime*.65)*.065*uInvite)*p/(1.+uInvite*.045+invitationPulse*.07);
   vec3 ice = mix(vec3(.035,.55,1.),vec3(.65,.18,1.),uProcessing);
   ice = mix(ice,vec3(1.,.055,.095),uSpeaking);
   ice = mix(ice,vec3(.76,.3,1.),uError);
   vec3 white = mix(ice,vec3(1.),.32);
   float radius = length(p);
-  float invitationPulse = pow(max(0.,sin(uTime*.65)),18.)*uInvite;
   float breath = sin(uTime*1.3)*(.015+uProcessing*.02);
   vec2 crystal = turn(uTime*.12)*p/(1.+breath+uLevel*.07);
   crystal.x /= .94+.06*cos(uTime*.55);
@@ -251,7 +253,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=3';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=4';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);

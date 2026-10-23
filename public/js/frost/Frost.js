@@ -11,7 +11,7 @@ import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
 import { VoiceController } from './VoiceController.js?v=94';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
-import { mountFrostHologram } from './hologram.js?v=4';
+import { mountFrostHologram } from './hologram.js?v=5';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
 
 // ---- FROST VOICE INTEGRATION ----
