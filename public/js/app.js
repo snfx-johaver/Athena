@@ -8348,6 +8348,10 @@
       }
       function renderInteractionMode() {
         if (!providerSelect || !modeSelect) return;
+        var nativeConversation = window.SNFXNativeAgentModeEnabled === true
+          && interactionMode === 'agent' && currentProvider === 'openclaw';
+        providerSelect.hidden = nativeConversation;
+        modeSelect.hidden = nativeConversation;
         var candidates = interactionMode === 'agent'
           ? configuredAgentRuntimes
           : PROVIDER_ORDER.map(function(id) {
@@ -8383,6 +8387,16 @@
           publishFrostChatRoute();
           return;
         }
+        if (!current && nativeConversation) {
+          providerSelect.disabled = true;
+          modeSelect.value = interactionMode;
+          modelSelect.hidden = false;
+          modelSelect.disabled = true;
+          reconcileChatModelState();
+          renderChatModelOptions();
+          publishFrostChatRoute();
+          return;
+        }
         if (!current) {
           current = candidates.find(function(runtime) {
             return runtime.enabled !== false && runtime.configured === true
@@ -8391,6 +8405,7 @@
           currentProvider = current ? current.id : '';
         }
         providerSelect.disabled = !current;
+        modelSelect.disabled = false;
         modeSelect.value = interactionMode;
         modelSelect.hidden = interactionMode === 'agent' && currentProvider !== 'openclaw';
         reconcileChatModelState();
@@ -8460,18 +8475,31 @@
         if (interactionMode === 'agent') {
           var defaultOption = document.createElement('option');
           defaultOption.value = '';
-          defaultOption.textContent = openclawModelError
-            ? 'OpenClaw default (catalogue unavailable)' : 'OpenClaw default';
+          var nativeModels = window.SNFXNativeAgentModeEnabled === true && currentProvider === 'openclaw';
+          defaultOption.textContent = nativeModels ? 'Auto (default)' : 'OpenClaw default';
           modelSelect.appendChild(defaultOption);
+          if (nativeModels) {
+            var localAvailable = !openclawModelError && openclawModelEntries.some(function(entry) {
+              return entry.id === 'vllm/nemotron';
+            });
+            var localOption = document.createElement('option');
+            localOption.value = 'vllm/nemotron';
+            localOption.textContent = 'Local · Nemotron 3 Nano' + (localAvailable ? '' : ' (unavailable)');
+            localOption.disabled = !localAvailable;
+            modelSelect.appendChild(localOption);
+          }
           openclawModelEntries.forEach(function(entry) {
+            if (nativeModels && (entry.id === 'vllm/nemotron' || entry.dataBoundary !== 'cloud')) return;
             var option = document.createElement('option');
             option.value = entry.id;
-            option.textContent = entry.name + (entry.dataBoundary === 'cloud' ? ' (Cloud)' : '');
+            option.textContent = nativeModels
+              ? 'Cloud · ' + entry.name
+              : entry.name + (entry.dataBoundary === 'cloud' ? ' (Cloud)' : '');
             option.title = entry.id;
             modelSelect.appendChild(option);
           });
-          if (selectedOpenclawModel && !openclawModelEntries.some(function(entry) {
-            return entry.id === selectedOpenclawModel;
+          if (selectedOpenclawModel && !Array.prototype.some.call(modelSelect.options, function(option) {
+            return option.value === selectedOpenclawModel;
           })) {
             var unavailableOption = document.createElement('option');
             unavailableOption.value = selectedOpenclawModel;
@@ -8496,8 +8524,9 @@
           }
         }
         modelSelect.value = currentModel;
+        modelSelect.setAttribute('aria-label', 'Conversation model');
         modelSelect.title = openclawModelError && interactionMode === 'agent'
-          ? openclawModelError : 'Select a model';
+          ? openclawModelError : 'Applies to this conversation and its text/voice tasks only. Auto uses OpenClaw configuration.';
       }
 
       function loadOpenclawModelOptions() {
@@ -8540,9 +8569,11 @@
         // re-written to localStorage here. If the stored provider becomes
         // configured again later (e.g. OpenClaw re-paired), this browser's
         // original preference is honoured again without the user re-picking.
-        interactionMode = storedMode || ((stored || adminDefault) === 'openclaw' ? 'agent' : 'direct');
+        interactionMode = window.SNFXNativeAgentModeEnabled === true
+          ? 'agent' : storedMode || ((stored || adminDefault) === 'openclaw' ? 'agent' : 'direct');
         currentProvider = interactionMode === 'agent'
-          ? ((stored === 'openclaw' || stored === 'copilot') ? stored : 'openclaw')
+          ? (window.SNFXNativeAgentModeEnabled === true ? 'openclaw'
+            : ((stored === 'openclaw' || stored === 'copilot') ? stored : 'openclaw'))
           : ((stored && configuredDirectProviders.indexOf(stored) !== -1)
             ? stored
             : (configuredDirectProviders.indexOf(adminDefault) !== -1 ? adminDefault : 'local'));
@@ -9340,6 +9371,7 @@
           var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
           interactionMode = resumed.mode;
           currentProvider = resumed.provider || (interactionMode === 'agent' ? 'openclaw' : 'local');
+          selectedOpenclawModel = typeof conversation.model === 'string' ? conversation.model : '';
           frostWriteStoredMode(interactionMode);
           frostWriteStoredProvider(currentProvider);
           renderInteractionMode();
@@ -9382,6 +9414,7 @@
             title: currentConversationTitle,
             mode: interactionMode,
             provider: currentProvider,
+            model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
           }),
         }).then(function(response) {
           if (!response.ok) throw new Error('Conversation could not be saved');
@@ -9391,6 +9424,7 @@
           if (conversationGeneration !== browserConversationGeneration) return savedId;
           currentConversationId = payload.conversation.id;
           activeConversationStore.write(currentConversationId);
+          updateConversationMetadata();
           return refreshConversationList(currentConversationId).then(function() {
             return savedId;
           });
@@ -9454,17 +9488,29 @@
       }
 
       function updateConversationMetadata() {
-        if (!currentConversationId) return;
-        window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(currentConversationId), {
-          method: 'PATCH',
-          headers: historyHeaders(),
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            title: currentConversationTitle,
-            mode: interactionMode,
-            provider: currentProvider,
-          }),
-        }).catch(function() {});
+        if (!currentConversationId) return Promise.resolve();
+        var conversationId = currentConversationId;
+        var metadata = {
+          title: currentConversationTitle, mode: interactionMode, provider: currentProvider,
+          model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
+        };
+        historyWriteChain = historyWriteChain.then(function() {
+          return window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(conversationId), {
+            method: 'PATCH',
+            headers: historyHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify(metadata),
+          }).then(function(response) {
+            if (!response.ok) throw new Error('Conversation settings could not be saved');
+          });
+        }).catch(function(error) {
+          console.error('[Frost] Conversation settings save failed:', error.message);
+          if (currentConversationId === conversationId) {
+            historyStatus.hidden = false;
+            historyStatus.textContent = 'Conversation settings could not be saved. The current selection applies to new tasks, but may not survive reopening.';
+          }
+        });
+        return historyWriteChain;
       }
 
       window._frostPersistChatMessage = function(role, content, metadata) {
@@ -9487,6 +9533,12 @@
         browserConversationGeneration += 1;
         currentConversationId = '';
         currentConversationTitle = '';
+        selectedOpenclawModel = '';
+        if (window.SNFXNativeAgentModeEnabled === true) {
+          interactionMode = 'agent';
+          currentProvider = 'openclaw';
+        }
+        renderInteractionMode();
         activeConversationStore.clear();
         chatHistory = [{ role: 'system', content: systemPrompt }];
         renderConversationList(conversationCache);
@@ -9521,6 +9573,12 @@
               }
               currentConversationId = '';
               currentConversationTitle = '';
+              selectedOpenclawModel = '';
+              if (window.SNFXNativeAgentModeEnabled === true) {
+                interactionMode = 'agent';
+                currentProvider = 'openclaw';
+              }
+              renderInteractionMode();
               conversationCache = [];
               activeConversationStore.clear();
               chatHistory = [{ role: 'system', content: systemPrompt }];
@@ -9587,6 +9645,7 @@
         currentModel = modelSelect.value;
         if (interactionMode === 'agent' && currentProvider === 'openclaw') {
           selectedOpenclawModel = currentModel;
+          updateConversationMetadata();
         } else {
           lastDirectModel = currentModel;
         }
@@ -11348,6 +11407,12 @@
         var taskRuntime = runtimeId || currentProvider;
         var nativeTurn = window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && taskRuntime === 'openclaw';
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
+        if (nativeTurn && taskModel && (openclawModelError || !openclawModelEntries.some(function(entry) {
+          return entry.id === taskModel && (entry.id === 'vllm/nemotron' || entry.dataBoundary === 'cloud');
+        }))) {
+          appendMessage('assistant', 'The selected model is unavailable. No task was started. Select Auto or another available model.');
+          return Promise.resolve(null);
+        }
         if (taskRuntime === 'openclaw' && !openclawConfigured) {
           appendMessage('assistant', 'Agent execution is unavailable because the OpenClaw runtime is not configured.');
           return Promise.resolve(null);

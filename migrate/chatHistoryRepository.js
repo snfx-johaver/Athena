@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { modelRoute } = require('../lib/openclawModels');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MODES = new Set(['direct', 'agent']);
@@ -8,6 +9,15 @@ const ROLES = new Set(['user', 'assistant']);
 
 function text(value, max) {
   return String(value || '').trim().slice(0, max);
+}
+
+function conversationModel(input) {
+  if (input.model === undefined || input.model === '') return '';
+  modelRoute(input.model);
+  if (input.mode !== 'agent' || input.provider !== 'openclaw') {
+    throw new Error('Conversation model overrides require OpenClaw Agent mode');
+  }
+  return input.model;
 }
 
 function createChatHistoryRepository(pool) {
@@ -128,11 +138,12 @@ function createChatHistoryRepository(pool) {
     const title = text(input.title, 120) || 'New conversation';
     const mode = MODES.has(input.mode) ? input.mode : 'direct';
     const provider = text(input.provider, 80);
+    const model = conversationModel(input);
     const { rows } = await pool.query(
-      `INSERT INTO frost_chat_conversations (id, owner, title, mode, provider)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, title, mode, provider, created_at, updated_at`,
-      [id, owner, title, mode, provider],
+      `INSERT INTO frost_chat_conversations (id, owner, title, mode, provider, model)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, title, mode, provider, model, created_at, updated_at`,
+      [id, owner, title, mode, provider, model],
     );
     return rows[0];
   }
@@ -140,7 +151,7 @@ function createChatHistoryRepository(pool) {
   async function list(owner, limit = 30) {
     const bounded = Math.max(1, Math.min(Number(limit) || 30, 50));
     const { rows } = await pool.query(
-      `SELECT id, title, mode, provider, created_at, updated_at
+      `SELECT id, title, mode, provider, model, created_at, updated_at
        FROM frost_chat_conversations
        WHERE owner = $1
        ORDER BY updated_at DESC
@@ -161,7 +172,7 @@ function createChatHistoryRepository(pool) {
   async function get(owner, id) {
     if (!UUID_RE.test(id)) return null;
     const conversation = await pool.query(
-      `SELECT id, title, mode, provider, created_at, updated_at
+      `SELECT id, title, mode, provider, model, created_at, updated_at
        FROM frost_chat_conversations
        WHERE id = $1 AND owner = $2`,
       [id, owner],
@@ -182,12 +193,13 @@ function createChatHistoryRepository(pool) {
   async function update(owner, id, input = {}) {
     if (!UUID_RE.test(id)) return null;
     const mode = MODES.has(input.mode) ? input.mode : 'direct';
+    const model = conversationModel(input);
     const { rows } = await pool.query(
       `UPDATE frost_chat_conversations
-       SET title = $3, mode = $4, provider = $5, updated_at = NOW()
+       SET title = $3, mode = $4, provider = $5, model = $6, updated_at = NOW()
        WHERE id = $1 AND owner = $2
-       RETURNING id, title, mode, provider, created_at, updated_at`,
-      [id, owner, text(input.title, 120) || 'New conversation', mode, text(input.provider, 80)],
+       RETURNING id, title, mode, provider, model, created_at, updated_at`,
+      [id, owner, text(input.title, 120) || 'New conversation', mode, text(input.provider, 80), model],
     );
     return rows[0] || null;
   }

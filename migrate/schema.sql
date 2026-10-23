@@ -669,7 +669,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_agent_approvals_source
 
 -- ============================================================================
 -- >>> FROST CHAT HISTORY BEGIN
--- Per-user durable conversations. No existing table is altered or backfilled:
+-- Per-user durable conversations with a conversation-local model override.
 -- historical Agent tasks remain authoritative in frost_agent_tasks and are not
 -- rewritten into fictional chat turns.
 -- ============================================================================
@@ -687,6 +687,8 @@ CREATE TABLE IF NOT EXISTS frost_chat_conversations (
 
 CREATE INDEX IF NOT EXISTS idx_frost_chat_conversations_owner
   ON frost_chat_conversations(owner, updated_at DESC);
+
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS model VARCHAR(200) NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS frost_chat_messages (
   id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

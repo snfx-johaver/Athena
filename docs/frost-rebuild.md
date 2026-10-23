@@ -34,6 +34,35 @@ Run `node tests/frost-rebuild.js` and `node tests/openclaw-guidance-sync.cjs`. T
 
 When the explicit native mode flag is selected, the server mounts the service-authenticated presentation catalogue before interactive Frost middleware and mounts the session-authenticated Keeper API. Presentation and native result projection share the same effective widget availability, including the weather exclusion. Keeper reuses the existing server-owned embedding provider/model/dimensions only when embedding integration is enabled; missing schema, extension or provider remains unavailable. Selecting the flag does not apply Keeper migrations, install extensions or prove provider health.
 
+## Conversation model selection
+
+Native conversations default to **Auto**: SNFX omits a model override and leaves
+configured model selection to OpenClaw. **Local · Nemotron 3 Nano** selects the
+available native `vllm/nemotron` route; **Cloud · [model]** selects an explicitly
+cloud-labelled model from the authenticated native catalogue (currently the
+GitHub Copilot routes). Unclassified runtime models are not guessed to be cloud.
+The legacy Direct/Agent/provider controls are hidden for native conversations;
+legacy conversations and default-off rollback retain their existing controls.
+
+The override is stored on the owner-scoped conversation, restored on reopen,
+and captured separately for each typed or voice task. New chats and cleared
+history start in Auto; changing one conversation does not alter another or
+write Gateway/global model settings. The repeatable application schema adds
+an empty-by-default `model` column to existing conversations. An unavailable
+explicit choice remains visible and blocks task dispatch rather than silently
+becoming Auto. Server-side catalogue admission still runs for explicit models.
+Auto sends no model override, including after returning from an explicit pick.
+
+This UI does not invent an SNFX model router or change OpenClaw's global
+fallback policy. The installed OpenClaw image's actual fallback resolver was
+executed in a disposable, networkless, read-only container with fixture
+configuration: a user-pinned model returns an empty fallback override and
+`disabled_by_model_override`, while the distinguishing Auto control retains
+the configured ladder. The installed command source maps explicit per-run
+models to that user-pinned path. No live model/provider call or production
+configuration change was made; full native connection/dispatch qualification
+remains a separate cutover gate.
+
 ## Critical changes before cutover
 
 The native Agent path already exists behind `SNFX_NATIVE_AGENT_MODE_ENABLED`, with runtime capability admission and durable run identity. The flag alone is not a deployment or qualification receipt.

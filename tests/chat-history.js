@@ -45,7 +45,7 @@ class MemoryPool {
     }
     if (normalized.startsWith('INSERT INTO frost_chat_conversations')) {
       const row = {
-        id: params[0], owner: params[1], title: params[2], mode: params[3], provider: params[4],
+        id: params[0], owner: params[1], title: params[2], mode: params[3], provider: params[4], model: params[5],
         created_at: ++this.clock, updated_at: this.clock,
       };
       this.conversations.push(row);
@@ -101,6 +101,7 @@ class MemoryPool {
       row.title = params[2];
       row.mode = params[3];
       row.provider = params[4];
+      row.model = params[5];
       row.updated_at = ++this.clock;
       return { rows: [{ ...row }] };
     }
@@ -165,6 +166,7 @@ async function testClearAndCancelControls() {
       renderConversationList: items => effects.push(['list', items]),
       renderEmptyConversation: text => effects.push(['empty', text]),
       setHistoryDrawer() {}, hideTyping() {}, endChatTurn() {},
+      selectedOpenclawModel: 'vllm/nemotron', renderInteractionMode() {},
       window: {
         confirm(text) { assert.match(text, /will not be cancelled/); return choice !== 'decline'; },
         async snfxCsrfFetch(url, init) {
@@ -640,6 +642,7 @@ async function testRealOwnerClear() {
   try {
     await db.waitReady;
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '002_auth_audit.sql'), 'utf8'));
     const query = async (sql, params) => {
       const result = await db.query(sql, params);
@@ -651,13 +654,35 @@ async function testRealOwnerClear() {
     });
     const alice = await repository.create('alice', { title: 'Erase me' });
     const bob = await repository.create('bob', { title: 'Keep me' });
+    const localConversation = await repository.create('alice', {
+      title: 'Local only', mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron',
+    });
+    assert.strictEqual((await repository.get('alice', localConversation.id)).model, 'vllm/nemotron');
+    assert.strictEqual(await repository.get('bob', localConversation.id), null);
+    const cloudConversation = await repository.create('alice', {
+      title: 'Cloud only', mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini',
+    });
+    assert.strictEqual((await repository.get('alice', cloudConversation.id)).model, 'github-copilot/gpt-5-mini');
+    assert.strictEqual((await repository.get('alice', alice.id)).model, '', 'Other conversations remain in Auto');
+    assert.strictEqual((await repository.get('bob', bob.id)).model, '', 'Other accounts remain in Auto');
+    assert.strictEqual(await repository.update('bob', localConversation.id, {
+      title: 'Not mine', mode: 'agent', provider: 'openclaw', model: '',
+    }), null);
+    await repository.update('alice', localConversation.id, {
+      title: 'Auto again', mode: 'agent', provider: 'openclaw', model: '',
+    });
+    assert.strictEqual((await repository.get('alice', localConversation.id)).model, '');
+    assert.strictEqual((await repository.get('alice', cloudConversation.id)).model, 'github-copilot/gpt-5-mini');
+    for (const model of [null, 12, '../bad', 'vllm/../nemotron']) {
+      await assert.rejects(repository.create('alice', { mode: 'agent', provider: 'openclaw', model }));
+    }
     await repository.append('alice', alice.id, { role: 'user', content: 'Old history' });
     await repository.append('bob', bob.id, { role: 'user', content: 'Other user history' });
     await db.query(`INSERT INTO frost_agent_tasks
       (owner, title, objective, runtime_id, agent_id, correlation_id)
       VALUES ('alice', 'Keep task', 'Read-only check', 'openclaw', 'grid', $1)`, [alice.id]);
     await db.query("INSERT INTO audit_log (username, action) VALUES ('alice', 'keep-record')");
-    assert.deepStrictEqual(await repository.clear('alice'), { deleted: 1 });
+    assert.deepStrictEqual(await repository.clear('alice'), { deleted: 3 });
     assert.strictEqual(await repository.get('alice', alice.id), null);
     assert.strictEqual((await repository.get('bob', bob.id)).messages.length, 1);
     const remaining = await db.query('SELECT owner FROM frost_chat_messages');
