@@ -2,6 +2,17 @@
 
 ## Scope and current state
 
+**Periodic refresh qualification, 2026-10-23:** the disabled
+UniFi command candidate and corrected direct RPC-envelope validation are
+integrated. An inert, hash-verified five-file package used the actual installed
+Gateway modules and existing password-file to read Keeper capabilities and one
+complete UniFi device inventory: ten records, one validated batch, zero Keeper
+writes. The receipt remains private on the NAS. Separately, fifteen extension
+controls passed against network-isolated disposable PostgreSQL 17 with actual
+AGE 1.7.0 and pgvector 0.8.1; embeddings were synthetic. Neither result proves
+the candidate's complete write/recovery cycle or scheduler execution context.
+The candidate remains unregistered and inactive.
+
 **Widget rollout and qualification update, 2026-10-23 23:16 Amsterdam:**
 application payload `4cbe820a` includes the modern recovery wording and native
 widget source-refresh/dismiss handlers. The complete twenty-file standalone
