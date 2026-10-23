@@ -929,11 +929,16 @@ Current boundaries remain explicit:
 - Microsoft Graph access is mediated by OpenClaw's native plugin and resource
   policy; integration scripts must not assign tools by persona. On OpenClaw
   2026.10.6, `main` completed
-  a read-only ToDo list query (14 items, not truncated, no mutation), while a
-  main-native OneDrive list request returned `forbidden` with an unresolved
-  session/context keyword. Do not claim successful OneDrive, mail or calendar
-  operations from tool admission or another agent's prior result; keep the
-  plugin's default-deny policy and warning approvals authoritative.
+  a read-only ToDo list query (14 items, not truncated, no mutation). A direct
+  `tools.invoke` OneDrive list returned `forbidden`
+  (`trusted_session_identity_required`: no native session identity), while a
+  real `main` run recorded successful `onedrive_agents_instructions` and
+  `onedrive_list` in its native terminal receipt; the reported item count is
+  unverified. Mail and calendar were not exercised. Do not claim broader
+  Microsoft 365 health from tool admission or another agent's prior result;
+  keep the plugin's default-deny policy and warning approvals authoritative.
+- `cron.triggers.enabled: false` (`triggersEnabled: false` in `cron.status`)
+  disables only stream/script triggers; ordinary scheduled jobs are unaffected.
 - ABN-AMRO, credit-card and Fidelity connectors are not installed.
 - Wearable and Google Health connectors are not verified.
 - KEEPER must use bounded memory reads/proposals. Broad SQL execution is not an

@@ -9,11 +9,19 @@ An earlier HEARTH request using the `documents` root succeeded; that does not
 prove access for the native `main` identity. On OpenClaw 2026.10.6, `main`
 exposed `onedrive_list` and its read policy included `documents`, but the
 read-only `tools.invoke` request (`rootLabel: documents`, empty relative path,
-limit 1) returned `forbidden` before plugin output. The sanitized error had a
-session/context keyword; its exact cause is unresolved. No provider, consent,
-network or resource-policy failure was established. Do not retry as another
-agent or expand grants to work around this result; qualify it in an
-acknowledged native `main` session or obtain runtime-owner diagnosis.
+limit 1) returned `forbidden` before plugin output. The block reason was
+`trusted_session_identity_required`: the Graph plugin's OneDrive preflight
+requires a native session identity in the hook context, which a direct
+`tools.invoke` call does not supply. It was not a provider, consent, network or
+resource-policy denial.
+
+A single real `main` run (fresh session, no delivery) then completed with
+native terminal-receipt `successfulToolNames` of `tool_search`,
+`onedrive_agents_instructions`, `tool_call` and `onedrive_list`: the
+instruction acknowledgement and the `documents` list succeeded in the same
+owned run. The item count the model reported (0) is unverified; the receipt
+carries no count. This does not establish broader Microsoft 365 health. Qualify
+OneDrive through a real native session, not direct `tools.invoke`.
 
 Use `integrations/openclaw/configure-microsoft-root-hints.js` to project existing
 read grants into the selected agent's managed instruction block. It includes

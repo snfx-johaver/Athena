@@ -702,10 +702,18 @@ surfaces. On OpenClaw 2026.10.6, the native `main` catalog exposes Graph,
 ToDo, OneDrive, mail and calendar tools; tool admission alone does not prove
 end-to-end access. A read-only `microsoft_todo_read` `list_lists` call
 completed with 14 items, `truncated: false`, and no mutation. A read-only
-`onedrive_list` call for the `documents` root returned `forbidden`; the
-sanitized error included a session/context keyword, but the exact cause remains
-unresolved. Do not infer OneDrive access from another agent's prior success or
-change grants to bypass the denial. Mail/calendar operations were not exercised.
+`onedrive_list` call for the `documents` root returned `forbidden` with block
+reason `trusted_session_identity_required` (the plugin's OneDrive preflight
+needs a native session identity that direct `tools.invoke` does not supply). A
+real `main` run then recorded successful `onedrive_agents_instructions` and
+`onedrive_list` in its native terminal receipt; the model-reported item count
+(0) is unverified. Do not infer OneDrive access from another agent's prior
+success. Mail/calendar operations were not exercised.
+
+`cron.status` reports `triggersEnabled: false` when `cron.triggers.enabled` is
+`false`. That gates only stream/script/condition-watcher triggers; ordinary
+cron schedules and `agentTurn` jobs remain governed by `cron.enabled`. Do not
+treat it as a paused scheduler or change it to run plain daily jobs.
 Financial account connectors, wearables/Google Health and repository-driven
 Scout execution remain unverified integrations rather than advertised
 capabilities.
