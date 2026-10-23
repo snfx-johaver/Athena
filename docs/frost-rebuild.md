@@ -179,3 +179,73 @@ restored on the candidate image with `--exit-on-error`: thirteen blog posts,
 two administrators and ten Keeper tables were preserved. This independently
 checks the current application database, not just the earlier pre-migration
 backup or the synthetic same-data-directory compatibility fixture.
+
+## Production cutover, 2026-10-23
+
+The native target, compatible database image and application were deployed.
+The application payload is commit `6bc36a4a`, including the approval-route
+capability and exact terminal-denial confirmation fixes. The standard app-only
+deployment rebuilt the live image as
+`sha256:cbbdc4104501bbbf7e8fc63cd28f05d4c169b14061a7f07c20204ab9217a58ac`;
+it is distinct from the earlier staging image. OpenClaw retains its installed
+image and main account directory. PostgreSQL now uses the qualified
+Immich-derived AGE image, retains PostgreSQL 17.8/vector 0.8.1, and has AGE
+1.7.0 plus explicit Keeper migration 005 installed. The other database's
+nineteen user tables remain present.
+
+One initial native activation failed: the CLI-generated display snapshot had
+redacted a secret-store reference, despite passing schema validation. The
+readiness guard restored the original native configuration, and the existing
+application was restarted before another attempt. The corrected target was
+generated from private raw configuration with its includes resolved locally,
+preserving original secret references. `createTarget` now rejects the native
+redaction marker with a regression control. Corrected validation and plugin
+doctor passed with the original state root explicitly selected; the second
+activation succeeded. No redacted references remain in active configuration.
+
+Full native-state archives were taken and integrity-checked while the app and
+Gateway were stopped. These supplement the verified database restores and
+original configuration/plugin backups. The old user-owned Envoy preview job
+was disabled through the native CLI and read back. The API rejects edits to
+system-owned monitor jobs; those are retired through the target's disabled
+heartbeat, memory-core and global cron settings, not by bypassing that guard.
+The retained managed dreaming definition is not an active schedule while
+global cron is disabled. No replacement cadence has been invented.
+
+Post-cutover measurements:
+
+- App, Gateway and database health passed; native plugin doctor passed with
+  the installed integration state and no degraded plugins. Signal reports
+  configured; this is not proof of message delivery.
+- Harmless no-tool turns through the deployed app's real native client returned
+  `READY` in Auto, explicitly pinned Local (`vllm/nemotron`) and explicitly
+  pinned Cloud (`github-copilot/claude-sonnet-5`). This establishes working
+  transport and preserved native account auth. It is not model-quality
+  benchmarking or independently measured actual-used-model attribution.
+- Public content, blog posts and public settings responses have identical byte
+  lengths and SHA-256 hashes before and after cutover. The public HTTPS page
+  loads without browser console errors.
+- The live Keeper GET capabilities endpoint returns 401 without a read token
+  and 403 for a valid read token with an unbound native run. The actual native
+  container reaches that endpoint over verified HTTPS and receives the same
+  owner-binding denial. The authenticated presentation catalogue returns 200.
+- Real-Gateway disposable acceptance proved native identity reaches the
+  persisted owner-bound Keeper route. Its Fabric fixture adapter dispatches
+  through the Gateway CLI; the production WebSocket adapter was independently
+  qualified for model turns and plugin/MCP approvals. These are complementary
+  measurements, not one authenticated browser-to-Keeper recording.
+
+Authenticated browser interaction and physical microphone/speaker acceptance
+still require a signed-in user. Typed/voice routing and conversation model
+persistence have automated coverage, but no live browser or audio success is
+claimed here. Native board schedules remain disabled until explicit cadences
+and trusted background-owner binding are supplied; unbound background Keeper
+access still fails closed. MCP's long default expiry was not waited out
+directly; plugin expiry and unanswered MCP-call denial were measured
+separately. Existing unrelated full-regression failures are not reported as
+green.
+
+After acceptance, the two owned disposable Keeper database containers, their
+single synthetic compatibility volume and internal fixture network were
+removed by exact name. Verified rollback backups, image pins and committed
+qualification fixtures remain available.
