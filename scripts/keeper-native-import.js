@@ -130,9 +130,14 @@ async function main() {
   assert.equal(fingerprint(payload.batches), fingerprint(expected.batches), 'Prepared source batches changed');
   async function invoke(name, input) {
     const params = { name, args: input, agentId: 'main', conversationReadOrigin: 'direct-operator' };
-    const { stdout } = await execute(process.execPath, [helper, 'gateway', 'call', 'tools.invoke',
-      '--params', JSON.stringify(params), '--json', '--timeout', '25000'],
-    { timeout: 35000, maxBuffer: 1024 * 1024 });
+    let stdout;
+    try {
+      ({ stdout } = await execute(process.execPath, [helper, 'gateway', 'call', 'tools.invoke',
+        '--params', JSON.stringify(params), '--json', '--timeout', '25000'],
+      { timeout: 35000, maxBuffer: 1024 * 1024 }));
+    } catch (error) {
+      throw new Error(`${name}: native helper ${error.killed ? 'timed out' : 'process failed'}; no result confirmed`);
+    }
     const start = stdout.indexOf('{\n');
     if (start < 0) throw new Error(`${name}: no native JSON result`);
     const rpc = JSON.parse(stdout.slice(start));

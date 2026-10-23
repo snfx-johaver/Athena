@@ -162,6 +162,24 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
       ? { graph: { engine: 'keyword', paths: [] } } : invoke(name, args), { batches: [nativeBatch] }));
     await assert.rejects(verify(async (name, args) => name === 'keeper_capabilities'
       ? { capabilities: { graph: { available: false } } } : invoke(name, args), { batches: [nativeBatch] }), /AGE capability is unavailable/);
+    let attemptedWrites = 0;
+    await assert.rejects(write(async () => { attemptedWrites++; }, {
+      batches: [{ ...nativeBatch, observed_at: '2000-01-01T00:00:00Z' }],
+    }, () => {}), /within the last hour/);
+    assert.equal(attemptedWrites, 0, 'Stale prepared source is rejected before any native effect');
+    await assert.rejects(write(async () => ({ ...nativeStored, entities: [] }),
+      { batches: [nativeBatch] }, () => { throw new Error('Invalid receipt must not be recorded'); }));
+    let receiptCalls = 0;
+    const uncertain = [];
+    await assert.rejects(write(async () => {
+      receiptCalls++;
+      if (receiptCalls === 2) throw new Error('Synthetic ambiguous native transport');
+      return nativeStored;
+    }, { batches: [nativeBatch] }, receipt => uncertain.push(receipt)), /ambiguous native transport/);
+    assert.equal(uncertain.length, 1, 'Confirmed original receipt survives a later replay failure');
+    await assert.rejects(write(async () => nativeStored, {
+      batches: [nativeBatch],
+    }, () => {}), /Unchanged new-key reconciliation/);
     console.log('Keeper inventory: real PostgreSQL atomicity, replay, duplicate-free reruns, revisions, '
       + 'scope/source separation, typed locations, partial-scan safety, freshness and invalid-input controls passed');
   } finally { await db.close(); }

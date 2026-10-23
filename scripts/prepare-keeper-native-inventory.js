@@ -18,9 +18,14 @@ async function main() {
   const directory = path.resolve(args[3]);
   const params = { name: 'unifi_network__read', args: { operation: 'devices' },
     agentId: 'main', conversationReadOrigin: 'direct-operator' };
-  const { stdout } = await execute(process.execPath, [helper, 'gateway', 'call', 'tools.invoke',
-    '--params', JSON.stringify(params), '--json', '--timeout', '25000'],
-  { timeout: 35000, maxBuffer: 1024 * 1024 });
+  let stdout;
+  try {
+    ({ stdout } = await execute(process.execPath, [helper, 'gateway', 'call', 'tools.invoke',
+      '--params', JSON.stringify(params), '--json', '--timeout', '25000'],
+    { timeout: 35000, maxBuffer: 1024 * 1024 }));
+  } catch (error) {
+    throw new Error(`Native source helper failed (${error.killed ? 'timeout' : 'process error'}); no payload confirmed`);
+  }
   const start = stdout.indexOf('{\n');
   if (start < 0) throw new Error('Native source returned no JSON RPC result; no payload prepared');
   const receipt = JSON.parse(stdout.slice(start));
