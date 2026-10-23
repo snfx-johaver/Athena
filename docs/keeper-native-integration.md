@@ -89,18 +89,16 @@ limits are documented in [Keeper structured knowledge](keeper-structured-knowled
 
 ## Question grounding in native guidance
 
-Canonical `frost-core/guidance/FROST.md` and the `frost-context` skill now direct
-main and workers to retrieve relevant Keeper meanings, entities and source
-identities before choosing targets for private/home cross-tool investigations.
-They use selective ontology/entity/observation/graph retrieval, optional semantic
-retrieval, then current source reads. Exact direct requests without unresolved
-identity or dependency and unrelated questions do not require this extra hop.
+Canonical `frost-core/guidance/FROST.md` and the `frost-context` skill describe
+Keeper as useful reasoning context for meanings, entities and source identities,
+not a mandatory gate before source tools. Main and workers can use selective
+ontology/entity/observation/graph or semantic retrieval when it helps resolve
+the question. Fully specified requests can go directly to current source tools.
 No new router, pre-agent interceptor, automatic question indexing or automatic
 knowledge writes are introduced. OWL parsing is not required on each turn.
-Initial guidance limits are 5 entity matches, 10 observations, 10 graph entities
-at depth 1 or 5 semantic hits, selecting only the necessary tools. These are
-model instructions, not new enforced token quotas: individual payloads, tool
-schemas and prior conversation still consume context. Native exact-context
+There are no fixed guidance-level retrieval quotas. Select only the necessary
+tools and evidence: individual payloads, tool schemas and prior conversation
+still consume context. Native exact-context
 checks and reasoning settings remain authoritative; real context usage and
 latency require live measurement.
 
