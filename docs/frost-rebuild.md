@@ -4,6 +4,8 @@
 
 Frost is the identity, guidance and skills of OpenClaw's primary native agent. It is not a separate agent service, planner, router or orchestration layer above OpenClaw. Council personas supply context within that agent; OpenClaw supplies sessions, tools, optional workers, approvals and execution. SNFX supplies authenticated interface and presentation. This replaces the legacy policy/routing design rather than adding another agent or policy engine on top.
 
+The agreed interpretation is one consistent identity, not an endless transcript or globally shared conversation. Use bounded sessions and selective retrieval. Permissions and approvals are enforced by the native runtime/integrations, not a model-operated policy gate. Existing deterministic collectors continue to measure health and changes; agent runs add interpretation and meaningful briefings rather than replacing every polling tick. PostgreSQL records remain canonical, with AGE and pgvector as derived graph and semantic projections. SNFX's restriction on autonomous domain decisions does not remove ordinary authenticated widget adapters or explicit Curator/Grid/site controls.
+
 The baseline generator is an **isolated guidance rehearsal**, not a completed rebuild or a production-ready configuration. It generates fresh workspaces for every configured agent, the shared identity and voice, a persona catalogue and one contextual skill. It does not enable native Agent mode on the SNFX server or modify a running Gateway.
 
 YouTube/QR, the social scheduler, Curator and Grid sections, the blog, unrelated administration and useful existing widgets remain outside the replacement scope. Shared modules cannot be removed merely because Frost stops using them. Scout/work changes are deferred.
@@ -29,6 +31,8 @@ Native schema acceptance establishes configuration compatibility, not reasoning 
 Pair native schema validation with an invalid-key control and check the native process exit code, `valid: false` and the exact planted-key issue. A successful CLI launch alone is not a passing measurement.
 
 Run `node tests/frost-rebuild.js` and `node tests/openclaw-guidance-sync.cjs`. The former is enrolled through `test:guidance-sync` in `test:unit`. Use Node 24.20.0 or later.
+
+When the explicit native mode flag is selected, the server mounts the service-authenticated presentation catalogue before interactive Frost middleware and mounts the session-authenticated Keeper API. Presentation and native result projection share the same effective widget availability, including the weather exclusion. Keeper reuses the existing server-owned embedding provider/model/dimensions only when embedding integration is enabled; missing schema, extension or provider remains unavailable. Selecting the flag does not apply Keeper migrations, install extensions or prove provider health.
 
 ## Critical changes before cutover
 

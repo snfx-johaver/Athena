@@ -7,10 +7,58 @@ const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const express = require('express');
 const { presentationCatalog, createFrostPresentationRouter } = require('../lib/frostPresentation');
-const { CATALOG } = require('../lib/widgetCatalog');
+const { createKeeperRouter } = require('../lib/keeperRouter');
+const { CATALOG, normalizeEnabled: normalizeWidgetIds } = require('../lib/widgetCatalog');
+const { resolveWeatherConfig } = require('../lib/weather');
 const coordinator = require('../public/js/frost/widgetCoordinator');
 
 async function main() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  function serverFunction(name) {
+    const match = source.match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'));
+    assert.ok(match, `Execute the shipped ${name} function`);
+    return match[0];
+  }
+  let settings = { frostWidgets: { enabled: ['clock', 'weather'] }, integrations: { weatherEnabled: false } };
+  const effectiveWidgets = vm.runInNewContext(`${serverFunction('frostEnabledWidgetIds')}; frostEnabledWidgetIds`, {
+    readJSON: () => settings, normalizeSettingsStore: value => ({ settings: value }),
+    defaultIntegrations: () => ({ weatherEnabled: true }), normalizeWidgetIds, resolveWeatherConfig,
+  });
+  assert.deepEqual(Array.from(effectiveWidgets()), ['clock']);
+  settings.integrations.weatherEnabled = true;
+  assert.deepEqual(Array.from(effectiveWidgets()), ['clock', 'weather']);
+  settings.frostWidgets.enabled = ['clock'];
+  assert.deepEqual(Array.from(effectiveWidgets()), ['clock']);
+  const widgetRouteStart = source.indexOf("app.get('/api/frost/widgets',");
+  assert.ok(widgetRouteStart > 0);
+  assert.match(source.slice(widgetRouteStart, widgetRouteStart + 400), /const enabled = frostEnabledWidgetIds\(settings\)/);
+
+  const pool = { query: async () => { throw new Error('Unexpected fixture database call'); } };
+  let embeddingSettings = { embeddings: { enabled: false, model: 'fixture-model', dimensions: 3 } };
+  const embeddingConfig = vm.runInNewContext(`${serverFunction('getKeeperEmbeddingConfig')}; getKeeperEmbeddingConfig`, {
+    loadSocialSettings: () => embeddingSettings, dal: { getPool: () => pool },
+    getConfiguredLocalAIBase: () => '', getLocalAIKey: () => 'fixture-key',
+    siteEmbeddings: { resolveConfig: value => value },
+  });
+  assert.equal(embeddingConfig(), null, 'Disabled embedding integration stays disabled');
+  embeddingSettings.embeddings.enabled = true;
+  assert.equal(embeddingConfig().baseUrl, '', 'An unconfigured provider must not inherit the site proxy fallback URL');
+  assert.equal(embeddingConfig().embeddingModel, 'fixture-model');
+  assert.equal(embeddingConfig().embeddingDimensions, 3);
+  assert.equal(embeddingConfig().db, pool);
+
+  const mountStart = source.indexOf("if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {");
+  const mountEnd = source.indexOf("\napp.use('/api/frost', frostInteractiveAuth", mountStart);
+  assert.ok(mountStart > 0 && mountEnd > mountStart, 'Native service mounts precede interactive Frost authentication');
+  const mounts = source.slice(mountStart, mountEnd);
+  for (const flag of [undefined, 'false', 'TRUE', true]) {
+    let mounted = 0;
+    vm.runInNewContext(mounts, {
+      process: { env: { SNFX_NATIVE_AGENT_MODE_ENABLED: flag } }, app: { use: () => { mounted++; } },
+    });
+    assert.equal(mounted, 0, 'Only the exact native opt-in exposes new routes');
+  }
+
   const catalog = presentationCatalog(['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']);
   assert.deepEqual(catalog.catalog.map(widget => widget.id), CATALOG.map(widget => widget.id));
   assert.equal(catalog.catalog.find(widget => widget.id === 'weather').enabled, false);
@@ -92,18 +140,33 @@ async function main() {
   const app = express();
   const token = 'presentation-fixture-token'.padEnd(40, 'x');
   let reads = 0;
-  app.use('/api/frost/presentation', createFrostPresentationRouter({
-    requireToken: (req, res, next) => req.headers.authorization === `Bearer ${token}`
-      ? next() : res.status(401).json({ error: 'Unauthorized' }),
-    readEnabledWidgets: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
-  }));
+  const fixtureProcess = { env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FROST_INGEST_TOKEN: token } };
+  const requireToken = vm.runInNewContext(
+    `${serverFunction('frostIngestToken')}\n${serverFunction('requireFrostToken')}\nrequireFrostToken`, {
+      process: fixtureProcess, Buffer, crypto: require('node:crypto'), logger: { security() {} },
+    });
+  vm.runInNewContext(mounts, {
+    process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
+    requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
+    frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
+    dal: { getPool: () => pool }, getKeeperEmbeddingConfig: embeddingConfig,
+    requireAuth: (_req, res) => res.status(401).json({ error: 'Session required' }),
+    verifyCsrfUnsafe: () => { throw new Error('Unauthenticated Keeper request reached CSRF middleware'); },
+  });
+  app.use('/api/frost', (_req, res) => res.status(418).json({ error: 'Interactive authentication control' }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   try {
     const endpoint = `http://127.0.0.1:${server.address().port}/api/frost/presentation/catalog`;
     assert.equal((await fetch(endpoint, { method: 'POST' })).status, 401);
     assert.equal(reads, 0, 'Authentication must run before private catalog reads');
-    assert.equal((await fetch(endpoint)).status, 404, 'No public GET catalog');
+    assert.equal((await fetch(endpoint)).status, 418, 'GET falls through to interactive authentication, not a public catalog');
+    assert.equal((await fetch(endpoint, {
+      method: 'POST', headers: { authorization: `Bearer ${token}wrong` },
+    })).status, 401);
+    assert.equal((await fetch(endpoint.replace('/presentation/catalog', '/keeper/status'), {
+      headers: { authorization: `Bearer ${token}` },
+    })).status, 401, 'The ingest token is not a Keeper owner credential');
     const response = await fetch(endpoint, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('cache-control'), /no-store/);

@@ -2,8 +2,9 @@
 
 Keeper is a PostgreSQL data capability for OpenClaw's native main reasoning
 identity, not another agent layer or mandatory specialist hop. Personas can
-use the same capability. This change does not activate routes, run a migration,
-change deployment, import existing knowledge, or modify existing integrations.
+use the same capability. The integrated server mounts the browser API only when
+`SNFX_NATIVE_AGENT_MODE_ENABLED=true`; this does not run a migration, change
+deployment, import existing knowledge, or activate embedding integration.
 Production cutover still requires explicit owner approval.
 
 ## Integration contract
@@ -24,7 +25,8 @@ app.use('/api/frost/keeper', createKeeperRouter({
 }));
 ```
 
-Only mount this in the approved isolated staging environment. The router invokes
+Keep this native opt-in in the approved isolated staging environment until
+cutover is authorized. The router invokes
 both middleware functions itself; it does not accept a shared ingest bearer
 token. The owner comes exclusively from the authenticated session's `username`,
 matching existing Agent/chat ownership. No `userId` backfill is required.

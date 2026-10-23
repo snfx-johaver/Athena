@@ -24,6 +24,8 @@ const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const siteEmbeddings = require('./social/embeddings');
 const agentBoardContext = require('./lib/agentBoardContext');
 const sharedKnowledge = require('./lib/sharedKnowledge');
+const { createKeeperRouter } = require('./lib/keeperRouter');
+const { createFrostPresentationRouter } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
@@ -317,7 +319,7 @@ const agentFabricService = createAgentFabric({
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).get(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
-  readEnabledWidgets: () => normalizeWidgetIds(readJSON('settings.json').frostWidgets?.enabled),
+  readEnabledWidgets: () => frostEnabledWidgetIds(),
   adapters: createRuntimeAdapters({
     nativeAgentAdmission: createNativeAgentAdmission({
       dataDir: DATA_DIR, clientVersion: pkg.version, env: process.env,
@@ -1296,6 +1298,20 @@ function frostInteractiveAuth(req, res, next) {
     return requireChatMessageSaveAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
   }
   return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
+}
+
+if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
+  app.use('/api/frost/presentation', createFrostPresentationRouter({
+    requireToken: requireFrostToken,
+    writeLimiter: frostIngestLimiter,
+    readEnabledWidgets: () => frostEnabledWidgetIds(),
+  }));
+  app.use('/api/frost/keeper', createKeeperRouter({
+    pool: dal.getPool(),
+    requireAuth,
+    verifyCsrfUnsafe,
+    embeddingConfig: getKeeperEmbeddingConfig,
+  }));
 }
 
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
@@ -2297,13 +2313,18 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
 // administrator-disabled feature are intentionally different states: local
 // removal is reversible in the catalogue, while an admin-disabled widget is
 // not offered to any client.
+function frostEnabledWidgetIds(settings = normalizeSettingsStore(readJSON('settings.json')).settings) {
+  const enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+  return resolveWeatherConfig(integrations).enabled ? enabled : enabled.filter(id => id !== 'weather');
+}
+
 app.get('/api/frost/widgets', requireAuth, (req, res) => {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
-  let enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  const enabled = frostEnabledWidgetIds(settings);
   const widgetSettings = settings.frostWidgets || {};
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const weather = resolveWeatherConfig(integrations);
-  if (!weather.enabled) enabled = enabled.filter((id) => id !== 'weather');
   const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
   const githubToken = widgetSettings.githubTokenDisabled === true
     ? ''
@@ -5836,6 +5857,18 @@ function getSiteRagConfig(settings = loadSocialSettings()) {
     embeddingModel: settings.embeddings?.model,
     embeddingDimensions: settings.embeddings?.dimensions,
   };
+}
+
+function getKeeperEmbeddingConfig() {
+  const settings = loadSocialSettings();
+  if (settings.embeddings?.enabled !== true) return null;
+  return siteEmbeddings.resolveConfig({
+    db: dal.getPool(),
+    baseUrl: getConfiguredLocalAIBase(),
+    apiKey: getLocalAIKey(),
+    embeddingModel: settings.embeddings.model,
+    embeddingDimensions: settings.embeddings.dimensions,
+  });
 }
 
 async function syncBlogPostEmbedding(postId, ownerUsername) {
