@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { PERSONAS } = require('./personas.cjs');
+const { AUTOMATIONS } = require('./automations.cjs');
 const { project } = require('../guidance-sync.cjs');
 
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -108,6 +109,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
   const sources = sourceGuidance();
   const files = {
     'openclaw.stage.json': JSON.stringify(config, null, 2) + '\n',
+    'automation-plan.json': JSON.stringify(AUTOMATIONS, null, 2) + '\n',
   };
   const context = JSON.stringify({
     reasoningOwner: 'frost', grantsAuthority: false, personas: PERSONAS,
@@ -125,6 +127,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
     files[`workspaces/${id}/AGENTS.md`] = project(sources, instructions);
     for (const sourceFile of sources) files[`workspaces/${id}/${sourceFile.name}`] = sourceFile.text;
     files[`workspaces/${id}/PERSONAS.json`] = context;
+    files[`workspaces/${id}/AUTOMATIONS.json`] = files['automation-plan.json'];
     files[`workspaces/${id}/skills/frost-context/SKILL.md`] = skill;
   }
   const manifest = {

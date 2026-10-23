@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-core/personas.cjs');
 const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
+const { AUTOMATIONS, buildNativeAutomation } = require('../integrations/openclaw/frost-core/automations.cjs');
 const { main } = require('../scripts/stage-frost-rebuild');
 
 const fixture = {
@@ -54,6 +55,48 @@ check('personas compose context without tool authority or worker claims', () => 
   assert.throws(() => personaContext([]), /distinct/);
 });
 
+check('native automation outputs match Council boards, not conflicting diagram labels', () => {
+  assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
+  const expected = {
+    nexus: ['daily-brief', 'open-loops'],
+    grid: ['infrastructure-pulse', 'graphs-insights'],
+    sentinel: ['risk-assurance', 'boundary-watch'],
+    hearth: ['household-pulse', 'communication'],
+    forge: ['build-delivery', 'repository-status'],
+    atlas: ['cto-pulse', 'learning-readiness'],
+    aureus: ['wealth-risk'],
+    curator: ['media-pulse'],
+    pulse: ['wellbeing-trends'],
+    envoy: ['draft-queue', 'social-engagement', 'events-appearances'],
+    keeper: ['database-health', 'source-coverage', 'knowledge-browser'],
+    hub: [],
+  };
+  for (const automation of AUTOMATIONS) {
+    assert.deepEqual(automation.boards.map(board => board.id), expected[automation.persona]);
+    assert.equal(automation.actingAgent, 'main');
+    assert.equal(automation.enabled, false);
+    assert.equal(automation.schedule, null);
+    assert(Object.isFrozen(automation.boards));
+  }
+  assert.deepEqual(AUTOMATIONS.find(entry => entry.persona === 'aureus').deferredWorkBoards, ['Work AI Spend']);
+});
+check('automation preparation uses native scheduling with explicit cadence and no activation', () => {
+  const job = buildNativeAutomation('nexus', { cron: '0 8 * * *' });
+  assert.equal(job.enabled, false);
+  assert.deepEqual(job.schedule, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' });
+  assert(job.nativeArguments.includes('--disabled'));
+  assert(job.nativeArguments.includes('--no-deliver'));
+  assert(job.nativeArguments.includes('--declaration-key'));
+  assert.match(job.nativeArguments.at(-1), /boardId=daily-brief/);
+  assert.match(job.nativeArguments.at(-1), /boardId=open-loops/);
+  assert(!job.nativeArguments.at(-1).includes('boardId=research-queue'));
+  assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Work-only/);
+  assert.throws(() => buildNativeAutomation('unknown', { cron: '0 8 * * *' }), /Unknown/);
+  assert.throws(() => buildNativeAutomation('nexus'), /explicit native cron/);
+  assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *\n--announce' }), /cron/);
+  assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *', timeZone: 'not-a-zone' }), RangeError);
+});
+
 const before = structuredClone(fixture);
 const stage = createStage(fixture, { token });
 check('staging does not mutate integrations, identities or the source configuration', () => {
@@ -87,6 +130,8 @@ check('channels, automation, integrations, delegation and execution are inactive
   assert.equal(stage.config.tools.fs.workspaceOnly, true);
   assert.equal(stage.manifest.productionCutover, false);
   assert.equal(stage.manifest.integrations.activeInStage, false);
+  assert.deepEqual(JSON.parse(stage.files['automation-plan.json']), AUTOMATIONS);
+  assert.equal(stage.files['workspaces/main/AUTOMATIONS.json'], stage.files['automation-plan.json']);
 });
 check('no production credentials appear in active staging files', () => {
   const active = JSON.stringify(stage.files);

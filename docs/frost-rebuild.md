@@ -44,4 +44,14 @@ Remaining acceptance includes one native consequential-effect approval boundary 
 
 Keep obsolete policies and workspaces only as an inert rollback snapshot. Do not feed them into the replacement prompt, memory retrieval, skills or bootstrapping. Retire their active loaders and unused components only after replacement acceptance and a reverse-dependency check. Preserve live data, account credentials, receipts and unrelated site components.
 
+## Automations follow the boards
+
+`frost-core/automations.cjs` is the single output catalogue, based on the boards at the top of architecture slide 5 and the fuller Council board definitions on slide 2 of the supplied deck. Those board definitions take precedence over conflicting automation labels lower in the diagram. NEXUS produces Daily Brief and Open Loops, not a research queue; GRID produces Infrastructure Pulse and Graphs & Insights; the other personas likewise produce their defined board set.
+
+The rehearsal writes that catalogue to `automation-plan.json` and each workspace's `AUTOMATIONS.json`. All entries remain disabled and have no assumed cadence. `buildNativeAutomation(persona, { cron, timeZone })` prepares native `cron add` argument arrays using OpenClaw's verified `--agent main`, `--session isolated`, `--declaration-key`, `--disabled` and `--no-deliver` interface. It does not execute a command, invent a new scheduler or activate jobs. The native runtime must validate the supplied cron expression.
+
+Background runs use native main with persona context and publish durable typed boards. A topical Council grouping is not a claim that a specialist worker ran. Job declaration keys are stable so repeated preparation need not create duplicate automation identities. Inventory existing jobs and settle their retirement before enabling replacements.
+
+HUB work boards and AUREUS Work AI Spend remain explicitly deferred with the work plane. Private research/learning does not grant access to work systems. Board refreshes read sources and prepare private board content; they do not themselves authorize external publishing, sending messages, financial transactions or infrastructure changes.
+
 **Production cutover requires Joris's explicit approval.** A complete backup, fresh runtime identity checks, accepted integration/voice/worker controls, compatible SNFX deployment and verified rollback are prerequisites. This rehearsal is not authority to reset production approvals or remove live access controls before their replacement is ready.
