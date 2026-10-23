@@ -212,8 +212,8 @@ check('WebGL failure, visibility and disposal remain handled; user requested con
   for (const fragment of ['webglcontextlost', 'document.hidden', '!inView',
     'cancelAnimationFrame(frame)', 'geometry?.dispose()', 'material?.dispose()',
     'renderer?.dispose()', 'Math.min(window.devicePixelRatio || 1, 1.75)',
-    'now-measuredAt < 250', 'level = state.muted ? 0',
-    'elapsed += seconds*(1+level*.4)', 'frame = requestAnimationFrame(draw)']) {
+    'now-measuredAt < 250', 'level = smoothLevel(level, target, seconds)',
+    'elapsed += seconds*(1+level*.85)', 'frame = requestAnimationFrame(draw)']) {
     assert.ok(source.includes(fragment), fragment);
   }
   assert.doesNotMatch(source, /motion\.matches|matchMedia/);
@@ -223,6 +223,8 @@ check('wiring consumes existing microphone callback and error presentation only'
   assert.match(frost, /onError: \(msg\) => \{\s*console\.warn\('\[Frost\]', msg\);\s*if \(hologram\) hologram\.error\(\)/);
   assert.doesNotMatch(source, /getUserMedia|AudioContext|createAnalyser|dispatchEvent|fetch\(|setInterval|_frostSetAudioLevel/);
   assert.match(source, /import\('three'\)/);
-  assert.match(source, /Mirrored recent measured amplitudes; these are not frequency bins/);
+  assert.match(source, /Mirrored measured frequency bands/);
+  assert.match(source, /const audio = readAudio\?\.\(\)/);
+  assert.match(source, /uniforms\.uSpeaking\.value = audio\?\.speaking/);
 });
 console.log(`\n${passed} Frost hologram checks passed`);

@@ -1,7 +1,5 @@
-// Presentation only: audio() accepts Frost.js's existing measured microphone
-// callback, never the mixed global level (which also carries typing/token pulses).
-// No output analyser/frequency bins or success event exist at this UI boundary,
-// so output audio, spectral bars and success pulses are deliberately not invented.
+// Presentation only: readAudio observes existing capture/playback audio.
+// No typing/token pulses or fabricated success events feed these effects.
 const vertexShader = `
 varying vec2 vUv;
 void main() {
@@ -17,6 +15,7 @@ uniform float uTime;
 uniform float uLevel;
 uniform float uProcessing;
 uniform float uListening;
+uniform float uSpeaking;
 uniform float uError;
 uniform float uHistory[12];
 const float PI = 3.14159265359;
@@ -31,7 +30,7 @@ float light(float distance, float width) {
 }
 void main() {
   vec2 p = (vUv-.5)*vec2(uSize.x/uSize.y,1.0)*2.0;
-  vec3 ice = mix(vec3(.035,.55,1.),vec3(.76,.3,1.),uError);
+  vec3 ice = mix(mix(vec3(.035,.55,1.),vec3(.12,.8,1.),uSpeaking),vec3(.76,.3,1.),uError);
   vec3 white = vec3(.36,.87,1.);
   float radius = length(p);
   float breath = sin(uTime*1.3)*.015;
@@ -52,11 +51,11 @@ void main() {
     facet += (1.-smoothstep(.0,max(.001,.052*taper),abs(q.x)))*step(.0,q.y)*step(q.y,.52);
   }
   float snow = light(edge,.014);
-  float glow = light(edge,.055)*(.48+uLevel*.3);
-  vec3 color = white*snow*(.9+uLevel*.25)+ice*glow;
-  color += ice*facet*.14;
+  float glow = light(edge,.055+uLevel*.025)*(.48+uLevel*.9+uListening*.12);
+  vec3 color = white*snow*(.9+uLevel*.6)+ice*glow;
+  color += ice*facet*(.14+uLevel*.25);
 
-  float shellRadius = .665+breath+uLevel*.018;
+  float shellRadius = .665+breath+uLevel*.065;
   float rim = light(abs(radius-shellRadius),.012);
   float sphereZ = sqrt(max(0.,shellRadius*shellRadius-radius*radius));
   float refract = sin(atan(p.y,p.x)*12.+sphereZ*27.-uTime*1.2)*.5+.5;
@@ -76,8 +75,10 @@ void main() {
     float dash = smoothstep(.16,.23,fract(angle*(6.+index)/PI-uTime*.22+index*.3));
     float line = light(abs(length(q)-r),.008)*dash;
     float scan = pow(max(0.,cos(angle-uTime*(1.1+uProcessing*.9)-index*2.)),24.);
+    float voicePulse = light(abs(length(q)-(.72+fract(uTime*.9)*.25)),.025)*uLevel;
     color += ice*line*(.48+scan*(.9+uProcessing*.35));
     color += ice*light(abs(length(q)-r),.032)*dash*.12;
+    color += ice*voicePulse*.35;
     float ticks = pow(abs(cos(angle*30.)),52.);
     color += white*ticks*step(r-.022,length(q))*step(length(q),r+.022)*.3;
   }
@@ -98,8 +99,8 @@ void main() {
   }
 
   float nucleus = light(radius,.052+uLevel*.012);
-  color += white*nucleus*(.65+uLevel*.35);
-  color += ice*light(radius,.17)*(.26+uLevel*.15);
+  color += white*nucleus*(.65+uLevel*.8+uListening*.12);
+  color += ice*light(radius,.17+uLevel*.05)*(.26+uLevel*.5);
 
   for (int particle=0; particle<18; particle++) {
     float index = float(particle);
@@ -112,13 +113,14 @@ void main() {
     color += ice*light(distance,.04)*glint*.18;
   }
 
-  // Mirrored recent measured amplitudes; these are not frequency bins.
+  // Mirrored measured frequency bands; callback-only callers use amplitude history.
   for (int bar=0; bar<12; bar++) {
-    float x = .98+float(bar)*.095;
-    float height = uHistory[bar]*(.10+.10*(1.-float(bar)/12.));
+    float x = .96+float(bar)*.095;
+    float height = uHistory[bar]*.48;
     float line = 1.-smoothstep(.006,.016,abs(abs(p.x)-x));
     float envelope = 1.-smoothstep(height,height+.018,abs(p.y));
-    color += ice*line*envelope*step(.004,height)*(.28+uListening*.18);
+    color += ice*line*envelope*step(.004,height)*(.65+uListening*.25+uSpeaking*.25);
+    color += ice*light(abs(p.y),.018)*step(.95,abs(p.x))*step(abs(p.x),2.05)*uLevel*.2;
   }
   float alpha = clamp(max(color.r,max(color.g,color.b)),0.,1.);
   gl_FragColor = vec4(color/max(alpha,.001),alpha);
@@ -149,7 +151,7 @@ export function presentationMode(name) {
 
 const pendingMounts = new WeakMap();
 
-export function mountFrostHologram({ panel, readState, isIdleStatus }) {
+export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio }) {
   if (pendingMounts.has(panel)) return pendingMounts.get(panel);
   if (panel.classList.contains('frost-hologram-mounted')) return null;
   const orb = panel.querySelector('.frost-panel-orb');
@@ -170,7 +172,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus }) {
       if (!panel.isConnected) { handle.dispose(); return; }
       if (!panel.clientWidth) return;
       stopWaiting();
-      mounted = mountFrostHologram({ panel, readState, isIdleStatus });
+      mounted = mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio });
     };
     const waitingResize = new ResizeObserver(retry);
     waitingResize.observe(panel);
@@ -185,6 +187,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus }) {
         cancelled = true;
         stopWaiting();
         mounted?.dispose();
+        if (!mounted) disposeAudio?.();
       },
     };
     pendingMounts.set(panel, handle);
@@ -221,7 +224,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus }) {
   const history = new Float32Array(12);
   const uniforms = {
     uSize: { value: null }, uTime: { value: 0 }, uLevel: { value: 0 },
-    uProcessing: { value: 0 }, uListening: { value: 0 }, uError: { value: 0 },
+    uProcessing: { value: 0 }, uListening: { value: 0 }, uSpeaking: { value: 0 }, uError: { value: 0 },
     uHistory: { value: history },
   };
 
@@ -250,22 +253,26 @@ export function mountFrostHologram({ panel, readState, isIdleStatus }) {
     previous = now;
     const state = readState();
     const mode = presentationMode(state.name);
+    const audio = readAudio?.();
     if (state.muted) {
       measured = 0;
       measuredAt = -Infinity;
     }
-    const target = !state.muted && now-measuredAt < 250 ? measured : 0;
-    level = state.muted ? 0 : smoothLevel(level, target, seconds);
-    if (state.muted) history.fill(0);
+    const target = audio ? normalizeLevel(audio.level) : !state.muted && now-measuredAt < 250 ? measured : 0;
+    level = smoothLevel(level, target, seconds);
+    if (audio?.bands) {
+      for (let band = 0; band < 12; band++) history[band] = smoothLevel(history[band], normalizeLevel(audio.bands[band]), seconds);
+    } else if (state.muted) history.fill(0);
     else if (now >= nextHistory) {
       history.copyWithin(1, 0, 11);
       history[0] = level;
       nextHistory = now+45;
     }
-    elapsed += seconds*(1+level*.4);
+    elapsed += seconds*(1+level*.85);
     uniforms.uTime.value = elapsed;
     uniforms.uLevel.value = level;
-    uniforms.uListening.value = mode.listening;
+    uniforms.uListening.value = !state.muted && (state.listening || mode.listening) ? 1 : 0;
+    uniforms.uSpeaking.value = audio?.speaking ? 1 : 0;
     uniforms.uProcessing.value = mode.processing;
     uniforms.uError.value = Math.max(0, 1-(now-errorAt)/900);
     status.classList.toggle('frost-hologram-idle-label', isIdleStatus());
@@ -304,6 +311,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus }) {
 
   function fail() {
     releaseWebGL();
+    disposeAudio?.();
     host.classList.remove('frost-hologram-ready');
   }
 
@@ -369,6 +377,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus }) {
     document.removeEventListener('visibilitychange', wake);
     canvas?.removeEventListener('webglcontextlost', contextLost);
     releaseWebGL();
+    disposeAudio?.();
     stylesheet.remove();
     host.remove();
     panel.classList.remove('frost-hologram-mounted');

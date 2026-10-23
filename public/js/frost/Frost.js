@@ -8,10 +8,11 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
-import { VoiceController } from './VoiceController.js?v=93';
+import { VoiceController } from './VoiceController.js?v=94';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
-import { mountFrostHologram } from './hologram.js?v=2';
+import { mountFrostHologram } from './hologram.js?v=3';
+import { createVisualAudioMeter } from './visualAudio.js?v=1';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -5088,11 +5089,18 @@ async function setupVoice() {
     },
   });
 
+  const visualAudio = createVisualAudioMeter({
+    readSources: () => voiceController.getVisualAudioSources(),
+  });
   hologram = mountFrostHologram({
     panel,
+    readAudio: () => visualAudio.read(),
+    disposeAudio: () => visualAudio.dispose(),
     readState: () => ({
       name: window._frostGetVisualState ? window._frostGetVisualState() : 'idle',
       muted: voiceController.muted,
+      listening: voiceController.isListening || voiceController.isRecording,
+      speaking: voiceController.isSpeaking,
     }),
     isIdleStatus: () => statusIsIdle,
   });

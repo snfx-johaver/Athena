@@ -1877,6 +1877,7 @@ export class VoiceController {
       this.audioContext = claim.context;
       const source = claim.source;
       const analyser = this.audioContext.createAnalyser();
+      this._visualRecordingAnalyser = analyser;
       analyser.fftSize = 2048;
       source.connect(analyser);
       // The context is shared and outlives this recording, so the analyser has
@@ -2445,6 +2446,7 @@ export class VoiceController {
   }
 
   _cleanupRecording() {
+    this._visualRecordingAnalyser = null;
     this._httpBargeInMonitor = false;
     this._setState('isRecording', false);
     this._stopSttStream();
@@ -3504,6 +3506,18 @@ export class VoiceController {
         this.resumeListening();
       }
     }
+  }
+
+  getVisualAudioSources() {
+    return {
+      muted: this.muted,
+      input: this.isRecording ? this._visualRecordingAnalyser
+        : this.preListener?.running ? this.preListener._analyser
+          : this.wakeWordDetector?.analyser,
+      audio: this.currentAudio,
+      realtimeContext: this.realtimeAudioCtx,
+      sources: (this._scheduledSources || []).map(entry => entry.source),
+    };
   }
 
   // ---- Utility ----

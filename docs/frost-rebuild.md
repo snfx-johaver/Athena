@@ -110,13 +110,26 @@ at 320 by 128 CSS pixels and the available panel width, with effects clipped
 inside it. The header reserves 128 pixels; this intentionally takes additional
 conversation height. Original visuals and layout remain available on removal.
 
-The visual reads the existing visual state and mute property, the existing
-measured microphone-level callback, and the existing error callback. Side bars
-represent recent measured amplitudes, not frequency bins. No new audio stream,
-analyser, lifecycle event, backend, tool policy or orchestration is added.
-Assistant output amplitude, frequency data and an authoritative success signal
-are not exposed at this presentation boundary, so those effects are omitted
-rather than simulated.
+The initial implementation missed recorder and assistant-output reactivity and
+did not use available frequency data. The user explicitly approved read-only
+audio metering hooks on 2026-10-23 to correct those omissions.
+`VoiceController.getVisualAudioSources()` exposes existing input analysers,
+the current playback element and scheduled realtime output nodes without
+changing their lifecycle. `visualAudio.js` reads the existing microphone
+analyser without acquiring a stream. HTTP playback is metered from the audio
+element's `captureStream()` into an owned analysis-only context; realtime output
+gets a parallel analyser tap, never a replacement audible connection.
+Unsupported playback capture reports an explicit console warning.
+
+Actual amplitude and twelve measured frequency bands drive the core, shell,
+crystal illumination, ring speed/pulses, mirrored bars and particle highlights.
+Display-only gain makes quiet speech visible; it does not change audio gain,
+capture thresholds or recognition. Listening reads existing listening/recording
+flags, speaking reads actual playing audio, and processing/error use existing
+state/callbacks. Microphone mute suppresses input, not speaker metering.
+No authoritative success signal exists here, so no success event is invented.
+No microphone permission, backend, policy, orchestration or lifecycle event is
+added. Disposing the visual disconnects only its own output taps/context.
 
 The user explicitly requested animation even when the browser reports reduced
 motion. Frost's decorative snowflake, segmented rings, orbit paths and particles
@@ -126,8 +139,12 @@ Hidden/offscreen panels stop rendering.
 WebGL/context failure falls back to a static vector snowflake. Rendering caps
 device pixel ratio and releases its frame, observers, listeners and GPU
 resources when removed. Inert browser qualification covers real shader
-rendering and desktop/mobile bounds; physical voice reactivity still requires
-the user's microphone acceptance.
+rendering and desktop/mobile bounds. A generated quiet input measured 0.394
+in the shader and real audio-element playback measured 0.684 with speaking
+enabled. Frequency bands changed with input frequency; silence and stopped
+playback decayed below 0.01. Removing the visual left audio playback and the
+source context running. These are controlled audio-to-GPU measurements, not
+physical microphone/speaker acceptance.
 
 These corrections are deployed, not just generator changes. Application
 payload `64e001af` runs as image
