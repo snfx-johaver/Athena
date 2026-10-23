@@ -2,12 +2,23 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { normalizeInventory } = require('../lib/keeperInventory');
 const { unifiInventoryBatches } = require('../lib/keeperInventorySources');
-const { buildKeeperInventoryAutomation } = require('../integrations/openclaw/frost-core/keeper-inventory.cjs');
+const {
+  buildKeeperInventoryAutomation,
+  buildKeeperUnifiCommandAutomation,
+  UNIFI_COMMAND,
+} = require('../integrations/openclaw/frost-core/keeper-inventory.cjs');
+const { packageKeeperNativeRefresh, FILES: refreshPackageFiles } = require('../scripts/package-keeper-native-refresh');
+const {
+  acquireLock,
+  gatewayPasswordFile,
+  runUnifiRefresh,
+} = require('../scripts/keeper-native-unifi-refresh');
 const { snapshot, write, verify } = require('../scripts/keeper-native-import');
 
 (async () => {
@@ -15,6 +26,7 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
   await db.waitReady;
   const pool = { query: (...args) => db.query(...args),
     async connect() { return { query: (...args) => db.query(...args), release() {} }; } };
+  const refreshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-refresh-test-'));
   try {
     const automation = buildKeeperInventoryAutomation();
     assert.ok(automation.nativeArguments.includes('--disabled'), 'No unattended activation before qualification');
@@ -22,6 +34,35 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     assert.ok(automation.nativeArguments.includes('0 7 * * *'));
     assert.ok(automation.nativeArguments.at(-1).includes('skills/keeper-inventory/SKILL.md'));
     assert.equal(automation.nativeArguments.includes('--model'), false, 'Native model defaults remain authoritative');
+    const commandAutomation = buildKeeperUnifiCommandAutomation();
+    assert.equal(commandAutomation.enabled, false, 'Candidate command job is never registered enabled');
+    assert.equal(commandAutomation.source, 'unifi-network');
+    assert.ok(commandAutomation.nativeArguments.includes('--disabled'));
+    assert.ok(commandAutomation.nativeArguments.includes('--no-deliver'));
+    assert.ok(commandAutomation.nativeArguments.includes('0 7 * * *'));
+    assert.ok(commandAutomation.nativeArguments.includes('600'));
+    assert.equal(commandAutomation.nativeArguments.includes('--model'), false);
+    const commandArgv = JSON.parse(commandAutomation.nativeArguments[
+      commandAutomation.nativeArguments.indexOf('--command-argv') + 1]);
+    assert.deepEqual(commandArgv, ['node', UNIFI_COMMAND]);
+    assert.equal(UNIFI_COMMAND, '/home/node/.openclaw/keeper-inventory/scripts/keeper-native-unifi-refresh.js');
+    assert.deepEqual(gatewayPasswordFile(['node', 'openclaw.mjs', 'gateway', '--password-file', '/run/secrets/gateway']),
+      '/run/secrets/gateway');
+    assert.throws(() => gatewayPasswordFile(['node', '--password-file', 'relative']), /absolute/);
+    assert.throws(() => gatewayPasswordFile(['node']), /missing or ambiguous/);
+    assert.throws(() => gatewayPasswordFile(['node', '--password-file', '/one', '--password-file', '/two']), /missing or ambiguous/);
+
+    const packagePath = path.join(refreshRoot, 'package');
+    const packageResult = packageKeeperNativeRefresh(packagePath);
+    assert.equal(packageResult.files, 5);
+    assert.equal(packageResult.includes_secrets, false);
+    const manifest = JSON.parse(fs.readFileSync(path.join(packagePath, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.includesSecrets, false);
+    assert.deepEqual(Object.keys(manifest.files).sort(), [...refreshPackageFiles].sort());
+    if (process.platform !== 'win32') for (const file of refreshPackageFiles) {
+      assert.equal(fs.statSync(path.join(packagePath, file)).mode & 0o077, 0, 'Staged refresh source is private');
+    }
+    assert.throws(() => packageKeeperNativeRefresh(packagePath), /must not already exist/);
     for (const file of ['003_keeper.sql', '004_keeper_ontology.sql']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
     }
@@ -129,6 +170,85 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     });
     assert.equal(nativeObservation.knowledge_type, 'remembered_observation');
     assert.equal(nativeObservation.live, false);
+
+    const refreshOwner = `scheduled-unifi-${require('node:crypto').randomUUID()}`;
+    let sourceReads = 0;
+    let failAfterCommit = true;
+    const attemptedKeys = [];
+    const refreshInvoke = async (name, args) => {
+      switch (name) {
+        case 'unifi_network__read':
+          sourceReads++;
+          return nativeReceipt;
+        case 'keeper_capabilities':
+          return { capabilities: { graph: { available: true }, semantic: { available: true } } };
+        case 'keeper_inventory_reconcile': {
+          attemptedKeys.push(args.idempotency_key);
+          const result = await repo.inventory(refreshOwner, args);
+          if (failAfterCommit) {
+            failAfterCommit = false;
+            throw new Error('Synthetic lost response after committed isolated write');
+          }
+          return result;
+        }
+        case 'keeper_entities_search':
+          return { entities: await repo.listEntities(refreshOwner, args) };
+        case 'keeper_observations_search':
+          return { observations: await repo.listObservations(refreshOwner, args) };
+        case 'keeper_observation_history':
+          return { revisions: await repo.history(refreshOwner, args.observation_id) };
+        case 'keeper_state_list':
+          return { state: await repo.listState(refreshOwner, args) };
+        case 'keeper_graph_traverse':
+          return { graph: { engine: 'apache_age', paths: [] } };
+        case 'keeper_semantic_index':
+          return { engine: 'pgvector', indexed: args.observation_ids.map(observation_id => ({ observation_id })) };
+        default:
+          throw new Error('Unexpected scheduled refresh tool ' + name);
+      }
+    };
+    const pendingPath = path.join(refreshRoot, 'state', 'unifi-refresh.pending.json');
+    await assert.rejects(runUnifiRefresh({
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+    }), /lost response/);
+    assert.equal(sourceReads, 1);
+    assert.equal(fs.existsSync(pendingPath), true, 'Ambiguous committed batch retains the exact source payload');
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(pendingPath).mode & 0o077, 0, 'Pending source evidence is private');
+    }
+    const pending = JSON.parse(fs.readFileSync(pendingPath, 'utf8'));
+    assert.equal(pending.source_receipt_sha256, require('../lib/keeperKnowledge').fingerprint(nativeReceipt));
+    const recovery = await runUnifiRefresh({
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+    });
+    assert.equal(sourceReads, 1, 'Recovery reuses its exact source receipt instead of collecting new evidence');
+    assert.equal(attemptedKeys[0], attemptedKeys[1], 'Ambiguous recovery retries the identical idempotency key');
+    assert.equal(recovery.verified_entities, 1);
+    assert.equal(recovery.graph_engine, 'apache_age');
+    assert.equal(recovery.indexed_observations, 1);
+    assert.equal(fs.existsSync(pendingPath), false, 'Pending evidence is removed only after readback/index success');
+    const auditPath = path.join(path.dirname(pendingPath), 'unifi-refresh-receipts.json');
+    const audit = JSON.parse(fs.readFileSync(auditPath, 'utf8'));
+    if (process.platform !== 'win32') assert.equal(fs.statSync(auditPath).mode & 0o077, 0);
+    assert.equal(audit.rows.length, 1);
+    assert.equal(Object.hasOwn(audit.rows[0], 'source_receipt'), false,
+      'Retained audit contains only bounded summary, never raw inventory');
+    const release = acquireLock(path.dirname(pendingPath), Date.now());
+    await assert.rejects(runUnifiRefresh({
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+    }), /already running/);
+    release();
+    const refreshed = await runUnifiRefresh({
+      invoke: refreshInvoke, stateDirectory: path.dirname(pendingPath),
+    });
+    assert.equal(sourceReads, 2);
+    assert.equal(refreshed.verified_entities, 1);
+    assert.equal((await repo.listEntities(refreshOwner, {})).length, 1);
+    assert.equal((await repo.listObservations(refreshOwner, {
+      entity_id: (await repo.listEntities(refreshOwner, {}))[0].id,
+    })).filter(row => row.predicate === 'inventory').length, 1,
+    'Same-source scheduled refresh does not duplicate canonical facts');
+
     const invoke = async (name, args) => {
       const owner = 'native-source-owner';
       switch (name) {
@@ -184,5 +304,8 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     }, () => {}), /Unchanged new-key reconciliation/);
     console.log('Keeper inventory: real PostgreSQL atomicity, replay, duplicate-free reruns, revisions, '
       + 'scope/source separation, typed locations, partial-scan safety, freshness and invalid-input controls passed');
-  } finally { await db.close(); }
+  } finally {
+    await db.close();
+    fs.rmSync(refreshRoot, { recursive: true, force: true });
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });

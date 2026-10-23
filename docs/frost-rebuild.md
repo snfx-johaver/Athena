@@ -514,14 +514,30 @@ retraction mechanism, preserving historical relationship identity. An unknown
 parent or stale source snapshot rejects the entire batch. Removed assignments
 must be reported, not silently treated as unchanged.
 
-`frost-core/keeper-inventory.cjs` generates a disabled native agent automation
+`frost-core/keeper-inventory.cjs` retains the disabled native agent automation
 for 07:00 Europe/Amsterdam, separately from the 08:00 board refresh. It loads
-the domain skill and inherits native model settings. Enable only after actual
-native source reads, write receipts, retrieval and repeated-import checks.
-Headless native scripts were investigated but rejected: this installed runtime
-does not give their plugin calls admitted invocation authority. The disposable
-job was removed and `cron.triggers.enabled` restored to its original false
-value; no authority bypass or second scheduler was added.
+the domain skill and inherits native model settings. The script-job route was
+rejected because this installed runtime does not give its plugin calls admitted
+invocation authority; `cron.triggers.enabled` remains false.
+
+A separate, disabled UniFi-only native command-job candidate now uses the
+installed Gateway password-file loader and native `tools.invoke` RPC, without
+copying credentials or registering a job. Its durable runner packages only the
+existing mapper, repository and import helpers. It locks concurrent runs,
+retains a private source receipt and idempotency keys across ambiguous writes,
+then verifies entity/observation/state/graph readback and the configured
+pgvector index before recording a bounded private audit history. Stale pending
+receipts and locks fail closed for operator review; the receipt store is not a
+database backup.
+
+The candidate has only passed isolated PGlite repository/runner tests. The
+earlier native UniFi source-call response was not retained, so its exact
+envelope and the installed RPC adapter are not yet qualified end to end.
+There has been no production source write, job registration or activation.
+Before any activation, qualify against a disposable PostgreSQL database and
+capture the actual native source receipt, then arrange normal PostgreSQL
+backup/restore and private-state retention. Home Assistant remains separate
+and uncovered; no HA coverage is implied by the UniFi candidate.
 
 `tests/keeper-inventory.js` exercises real disposable PostgreSQL transactions:
 atomic failure, exact replay, unchanged reruns, metadata revisions, owner/source
