@@ -100,7 +100,12 @@ requirements below; an unqualified candidate is not a completed deployment.
 
 The native Agent path already exists behind `SNFX_NATIVE_AGENT_MODE_ENABLED`, with runtime capability admission and durable run identity. The flag alone is not a deployment or qualification receipt.
 
-Some integration implementations enforce specialist ownership internally. UniFi reads, for example, currently require GRID invocation identity inside the plugin. Removing an agent's allowlist cannot make Frost perform those reads. These guards need a deliberate replacement aligned with native invocation authority before the cross-domain target can work.
+Removing an agent's allowlist does not remove integration-internal ownership
+guards. The reviewed UniFi plugin's explicit primary-native mode accepts trusted
+`main` invocation authority; its default-off legacy path retains GRID ownership.
+Both paths retain read/write separation, current invocation checks and native
+approval enforcement for effects. Other preserved integrations still require
+their own native-boundary qualification before being counted as operational.
 
 Remaining acceptance includes one native consequential-effect approval boundary for concrete MCP calls, reconnection of preserved integrations without old policy baggage, unified typed/spoken routing, existing widget/board contracts, structured Keeper provenance and durable worker recovery. Inventory automation owners so old and new schedules cannot both execute. Do not automatically replay an ambiguous external effect.
 
@@ -120,4 +125,33 @@ Background runs use native main with persona context and publish durable typed b
 
 HUB work boards and AUREUS Work AI Spend remain explicitly deferred with the work plane. Private research/learning does not grant access to work systems. Board refreshes read sources and prepare private board content; they do not themselves authorize external publishing, sending messages, financial transactions or infrastructure changes.
 
-**Production cutover requires Joris's explicit approval.** A complete backup, fresh runtime identity checks, accepted integration/voice/worker controls, compatible SNFX deployment and verified rollback are prerequisites. This rehearsal is not authority to reset production approvals or remove live access controls before their replacement is ready.
+**Production cutover was explicitly authorized on 2026-10-23.** A complete
+backup, fresh runtime identity checks, accepted integration/voice/worker
+controls, compatible SNFX deployment and verified rollback remain prerequisites.
+That authorization does not permit resetting production approvals or removing
+live access controls before their replacement is ready.
+
+## Deployment preparation, 2026-10-23
+
+The reviewed application image was built from `a39d170a`; later acceptance
+fixtures and documentation do not change its application bytes. The complete
+target, including all three reviewed plugin schemas, passed validation against
+the installed native runtime. The corresponding invalid-key control failed.
+An actual restore of the pre-cutover PostgreSQL backup reproduced the live
+blog and administrator counts.
+
+Additive Keeper core and ontology migrations (003 and 004) have been applied to
+the production `snfx` database, creating the ten expected Keeper tables.
+This step did not install AGE, change the PostgreSQL image, or activate the
+new application/runtime. The versioned native tree has also been installed
+without activating its configuration: twelve fresh workspaces and twenty-seven
+hash-verified plugin files, with no private target-config copy in that tree.
+
+The existing paired SNFX operator device has read, write, administrator and
+approval scopes. The native catalogue reports the local Nemotron route
+available and eighteen Copilot routes. Existing read/presentation service
+tokens match, and a neutral call to the configured embedding provider returned
+768 finite values. These are readiness measurements, not proof of successful
+cloud inference, semantic retrieval quality, or complete runtime cutover.
+Interactive effect approval/recovery and the composed AGE/vector path remain
+separate acceptance gates.
