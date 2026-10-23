@@ -257,7 +257,7 @@ async function main() {
     const staleDirectory = path.join(stateDirectory, 'stale');
     fs.mkdirSync(staleDirectory, { recursive: true, mode: 0o700 });
     const stalePreparedAt = Date.now() - 3600001;
-    const staleSource = syntheticUniFiReceipt(new Date(Date.now() - 10000).toISOString());
+    const staleSource = syntheticUniFiReceipt(new Date(stalePreparedAt - 10000).toISOString());
     const stalePending = {
       format: 'keeper-native-inventory-v1',
       source_receipt_sha256: fingerprint(staleSource),
@@ -315,6 +315,7 @@ if (require.main === module) {
       ? { stage: error.stage, code: error.code }
       : { stage: 'qualification', code: typeof error?.code === 'string' ? error.code : 'FAILED' };
     console.error(JSON.stringify({ event: 'keeper_unifi_postgres_qualification_failed', ...summary }));
+    if (error instanceof assert.AssertionError) console.error(error.stack);
     process.exitCode = 1;
   });
 }
