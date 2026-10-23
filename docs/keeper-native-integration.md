@@ -82,7 +82,7 @@ service bearer.
 Native responses are private/no-store and vary on Authorization. The actual
 server registration is exercised over isolated HTTP with its existing service
 token middleware: ingest credentials and Scout identities cannot read Keeper;
-OpenClaw credentials without a bound main invocation also fail. A greater-than-
+OpenClaw invocations do not need a persisted SNFX task. A greater-than-
 16KB JSON request is rejected even when the general application limit is 5MB.
 
 Install/enable the plugin only in an isolated candidate after the parent
@@ -104,6 +104,14 @@ database migration, indexing, credentials/provider health, or successful
 retrieval; missing extension/provider readiness is returned as an explicit
 error by the existing service. Semantic indexing, entity resolution, and all
 observation/state writes remain unavailable here.
+
+The simplified route was deployed as application payload `64e001af`. Verified
+HTTPS from both the app and native container returned 200 for a new native
+background identity with no SNFX task, versus 401 without authentication.
+An actual native model turn discovered and invoked `keeper_capabilities`;
+its exact prompt, concrete tool call and nested tool result were read back
+from the Gateway transcript. AGE and pgvector were available. The live
+disposable acceptance was read-only; it did not insert production knowledge.
 
 `npm run test:keeper-native` creates a real disposable Keeper store without
 any SNFX task/run tables. Native cron-context reads and two authenticated

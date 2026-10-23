@@ -80,6 +80,14 @@ async function main() {
     await assert.rejects(byName.keeper_graph_traverse.execute('call-3', {
       entity_id: 'e', owner: 'attacker',
     }), /not tool inputs/);
+    const workerTool = pluginModule.createKeeperTools({
+      config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
+      context: { ...context, agentId: 'keeper', sessionKey: 'agent:keeper:worker' },
+      fetchImpl: fakeFetch,
+    })[0];
+    await workerTool.execute('worker-call', {});
+    assert.equal(requests.at(-1).init.headers['x-openclaw-agent-id'], 'keeper');
+    assert.equal(requests.at(-1).init.headers['x-openclaw-session-key'], 'agent:keeper:worker');
   } finally {
     if (envToken === undefined) delete process.env.SNFX_KNOWLEDGE_READ_TOKEN;
     else process.env.SNFX_KNOWLEDGE_READ_TOKEN = envToken;

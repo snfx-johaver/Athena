@@ -17,6 +17,32 @@ native skills remain discoverable. Historical preparation/cutover records below
 describe the original deployment and are not the corrected capability policy.
 The requested board-refresh cadence is daily at 08:00 Europe/Amsterdam.
 
+These corrections are deployed, not just generator changes. Application
+payload `64e001af` runs as image
+`sha256:96df873a7f0a4ff488126f8783c0f29a30c1bc9cba40ac4ce02826ce07e6fe8b`.
+Native config and the installed Keeper plugin were backed up separately,
+validated against the installed runtime, and activated after an idle check.
+The original native shell/elevation settings and configured skills were
+restored without restoring old policy prompts or persona tool silos.
+
+The remaining legacy Memory Dreaming job was disabled through the native
+API. All fifteen old definitions are now disabled. Eleven private Council
+refresh jobs are enabled through OpenClaw's native scheduler, main agent,
+isolated sessions and no channel delivery, at exactly `0 8 * * *` in
+`Europe/Amsterdam`. Authoritative readback reports the first scheduled run
+at 2026-10-24 08:00 local time (06:00 UTC), with no other jobs enabled.
+No immediate refresh/model batch was requested as a scheduling test.
+The first complete scheduled board batch is therefore not yet observed.
+
+App, native runtime and PostgreSQL health passed after deployment. An actual
+native model turn without an SNFX task discovered and called Keeper; readback
+of the exact Gateway transcript confirmed the concrete call and returned
+AGE/pgvector capabilities. Existing native approval transport correlation,
+conversation model choices and ambiguous-run replay protection were retained:
+those preserve actual execution semantics, rather than adding a second policy
+or planner. SNFX's native exec-approval UI remains an unqualified integration,
+not a reason to force all native shell commands into always-ask mode.
+
 Frost is the identity, guidance and skills of OpenClaw's primary native agent. It is not a separate agent service, planner, router or orchestration layer above OpenClaw. Council personas supply context within that agent; OpenClaw supplies sessions, tools, optional workers, approvals and execution. SNFX supplies authenticated interface and presentation. This replaces the legacy policy/routing design rather than adding another agent or policy engine on top.
 
 The agreed interpretation is one consistent identity, not an endless transcript or globally shared conversation. Use bounded sessions and selective retrieval. Permissions and approvals are enforced by the native runtime/integrations, not a model-operated policy gate. Existing deterministic collectors continue to measure health and changes; agent runs add interpretation and meaningful briefings rather than replacing every polling tick. PostgreSQL records remain canonical, with AGE and pgvector as derived graph and semantic projections. SNFX's restriction on autonomous domain decisions does not remove ordinary authenticated widget adapters or explicit Curator/Grid/site controls.
