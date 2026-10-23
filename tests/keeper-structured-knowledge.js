@@ -64,9 +64,9 @@ async function main() {
     await check('dedicated migration runs twice in disposable PostgreSQL', async () => {
       await applyKeeperMigration(pool);
       await applyKeeperMigration(pool);
-      assert.deepEqual(await repository.status(), { ready: true, schema_version: 1 });
+      assert.deepEqual(await repository.status(), { ready: true, schema_version: 2 });
       const tables = await db.query("SELECT tablename FROM pg_tables WHERE schemaname='keeper'");
-      assert.equal(tables.rows.length, 8);
+      assert.equal(tables.rows.length, 10);
     });
     await check('explicit identities resolve one entity without fuzzy name merges', async () => {
       const input = entityInput('Test service', 'service-1');
@@ -89,6 +89,21 @@ async function main() {
       const listed = await repository.listEntities(owner);
       assert.equal(listed.length, 2);
       assert.equal(listed.find(row => row.id === entity.id).identities.length, 2);
+    });
+    await check('shared ontology explicitly types concepts and directed relationship endpoints', async () => {
+      const ontology = await repository.ontology();
+      assert.equal(ontology.inference, false);
+      assert(ontology.concepts.some(item => item.key === 'service' && item.description));
+      assert(ontology.relationship_types.some(item => item.key === 'member_of'
+        && item.domain_concepts.includes('person') && item.range_concepts.includes('organization')));
+      await assert.rejects(repository.resolveEntity(owner, { ...entityInput('Unknown', 'unknown'), kind: 'imagined_type' }), /Unknown ontology concept/);
+      for (const predicate of ['unknown_relation', 'member_of']) {
+        await assert.rejects(repository.writeObservation(owner, {
+          idempotency_key: operation(), expected_revision: 0, entity_id: entity.id,
+          kind: 'relationship', target_id: target.id, predicate, value: null, source,
+          observed_at: iso(-1000), valid_from: iso(-1000),
+        }), /relationship type or incompatible/);
+      }
     });
 
     const observation = overrides => ({
@@ -208,6 +223,13 @@ async function main() {
     });
     await check('SQL constraints independently reject missing provenance, invalid validity and cross-owner endpoints', async () => {
       await assert.rejects(db.query(
+        `INSERT INTO keeper.entities(owner,id,kind,name) VALUES ($1,$2,'unknown_concept','Invalid')`,
+        [owner, crypto.randomUUID()]), /foreign key/);
+      await assert.rejects(db.query(
+        `INSERT INTO keeper.observations(owner,id,entity_id,predicate,kind,target_id,revision)
+         VALUES ($1,$2,$3,'member_of','relationship',$4,1)`,
+        [owner, crypto.randomUUID(), entity.id, target.id]), /incompatible concept endpoints/);
+      await assert.rejects(db.query(
         'INSERT INTO keeper.identities(owner,namespace,source_key,entity_id,observed_at) VALUES ($1,$2,$3,$4,now())',
         [other, 'fixture', 'cross-owner', entity.id]), /foreign key/);
       await assert.rejects(db.query(
@@ -282,6 +304,27 @@ async function main() {
       assert.deepEqual((await api('/state?entity_id=' + entity.id, { session: 'other' })).data.state, []);
       assert.equal((await api('/entities/resolve', { method: 'POST', body: [] })).status, 400);
     });
+    await check('extension HTTP boundaries never pretend unavailable engines succeeded', async () => {
+      const unavailable = await api('/capabilities');
+      assert.equal(unavailable.data.ontology.available, true);
+      assert.equal(unavailable.data.graph.engine, 'apache_age');
+      assert.equal(unavailable.data.graph.available, false);
+      assert.equal(unavailable.data.semantic.available, false);
+      for (const [url, payload] of [
+        ['/graph/traverse', { entity_id: entity.id }],
+        ['/semantic/index', { observation_ids: [fact.id] }],
+        ['/semantic/search', { query: 'north' }],
+      ]) {
+        assert.equal((await api(url, { method: 'POST', body: payload, session: 'anonymous' })).status, 401);
+        assert.equal((await api(url, { method: 'POST', body: payload, csrfToken: '' })).status, 403);
+        const result = await api(url, { method: 'POST', body: payload });
+        assert.equal(result.status, 503);
+        assert.match(result.data.error, /unavailable/);
+      }
+      const vocabulary = await api('/ontology');
+      assert.equal(vocabulary.status, 200);
+      assert(vocabulary.data.concepts.length >= 8);
+    });
     await check('HTTP writes and reads provide real persisted owner-scoped results', async () => {
       const resolved = await api('/entities/resolve', { method: 'POST', body: entityInput('HTTP service', 'http') });
       assert.equal(resolved.status, 200);
@@ -292,7 +335,7 @@ async function main() {
       assert.equal(read.data.observations.length, 1);
       assert.equal(read.data.observations[0].value, 'persisted');
       assert.equal(read.data.retrieval, 'keyword');
-      assert.equal((await api('/status')).data.semantic_search, false);
+      assert.equal((await api('/capabilities')).data.semantic.available, false);
       const stateWritten = await api('/state', {
         method: 'PUT', body: { ...state, source, expected_revision: 0, idempotency_key: operation(),
           entity_id: resolved.data.entity.id, observed_at: iso(-1000), expires_at: iso(60000), owner: undefined },
@@ -332,6 +375,9 @@ async function main() {
         const response = await api('/status');
         assert.equal(response.status, 503);
         assert.equal(response.data.ready, false);
+        const capabilities = (await api('/capabilities')).data;
+        assert.equal(capabilities.core_schema.ready, false);
+        assert.equal(capabilities.ontology.available, false);
       } finally {
         await db.exec('ALTER TABLE keeper.unavailable_operations RENAME TO operations');
       }

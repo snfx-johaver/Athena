@@ -15,6 +15,12 @@ The parent application owns mounting. Inject the **existing** `pg.Pool`,
 const { createKeeperRouter } = require('./lib/keeperRouter');
 app.use('/api/frost/keeper', createKeeperRouter({
   pool, requireAuth, verifyCsrfUnsafe,
+  embeddingConfig: () => ({
+    baseUrl: serverOwnedSettings.localaiUrl,
+    apiKey: serverOwnedSettings.localaiKey,
+    model: serverOwnedSettings.embeddingModel,
+    dimensions: serverOwnedSettings.embeddingDimensions,
+  }),
 }));
 ```
 
@@ -28,13 +34,14 @@ The repository is a trusted server API, never an arbitrary SQL/model tool.
 
 Before mounting, the staging coordinator must explicitly call
 `require('./migrate/keeperMigration').applyKeeperMigration(pool)` **with the
-disposable/staging pool**. It applies `migrate/003_keeper.sql` in one transaction,
+disposable/staging pool**. It applies `migrate/003_keeper.sql` and
+`migrate/004_keeper_ontology.sql` in one transaction,
 on a leased connection, into the dedicated `keeper` schema. It is repeatable,
 and is deliberately not enrolled in `migrate/run.js`, `schema.sql`, application
 startup, or a production migration command. This runner has no implicit DB
 configuration. No existing table or record is modified.
 
-`GET /status` checks all eight tables and schema version 1. Missing tables/version
+`GET /status` checks all ten core tables and schema version 2. Missing tables/version
 return 503 with `ready:false`; database failures also return 503. Other storage
 failures are logged and return an explicit unconfirmed-operation error, not an
 empty result or fake successful save. Invalid input returns 400, missing owned
@@ -44,7 +51,9 @@ All paths below are relative to `/api/frost/keeper`:
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/status` | Schema readiness; `staged:true`, `semantic_search:false` |
+| GET | `/status` | Core schema readiness; `staged:true`, capability discovery path |
+| GET | `/capabilities` | Explicit AGE/pgvector installation and provider configuration availability |
+| GET | `/ontology` | Shared concept descriptions and directed relationship domain/range semantics |
 | POST | `/entities/resolve` | Resolve explicit source identities; optionally attach aliases to `entity_id` |
 | GET | `/entities` | Owned entities with source identities and identity observation/recording timestamps |
 | POST | `/observations` | Create, correct, or retract a fact or relationship |
@@ -52,6 +61,9 @@ All paths below are relative to `/api/frost/keeper`:
 | GET | `/observations/:id/history` | Ordered revision history with `superseded` and `latest_revision` flags |
 | PUT | `/state` | Compare-and-swap an independently expiring operational-state value |
 | GET | `/state` | State with explicitly calculated freshness, including stale rows |
+| POST | `/graph/traverse` | Bounded actual Apache AGE traversal, never a relational fallback |
+| POST | `/semantic/index` | Explicitly index owned immutable active revisions with pgvector |
+| POST | `/semantic/search` | pgvector cosine retrieval joined to owned current asserted valid revisions |
 
 Lists accept `limit` (1-100, default 50); observations/state accept `entity_id`.
 Observations match either endpoint of a relationship. Entities/observations
@@ -149,24 +161,138 @@ are retained for idempotency, but there is no separate state-history API.
 The existing shared knowledge publisher, `lib/sharedKnowledge.js`,
 `knowledge_documents`, and `social/embeddings.js` pgvector index/retrieval remain
 unchanged. Existing semantic retrieval continues to enforce its configured model,
-exact embedding dimension, visibility, and trust-domain constraints. Keeper does
-not add Apache AGE, a second vector platform, or an unscoped automatic export of
-private structured records into that index.
+exact embedding dimension, visibility, and trust-domain constraints.
+`lib/keeperExtensions.js` reuses its `resolveConfig`, `generateEmbedding`, and
+`assertEmbedding` implementation. It uses **the same PostgreSQL/pgvector
+platform**, with a dedicated owner/revision-keyed table to prevent the existing
+mutable document index or admin visibility bypass from erasing Keeper's source
+revision and owner invariants. There is no automatic export of private facts to
+the existing shared index.
 
-This slice deliberately provides **keyword structured retrieval only**, reported
-as `retrieval:"keyword"` and `semantic_search:false`. A future explicitly approved
-owner-aware projection should reuse the existing pgvector pipeline, retain its
-exact model/dimension checks, reference immutable Keeper revision identities, and
-hydrate authorized latest revisions before returning facts. Existing document
-results must not be presented as live state or as current corrected facts.
-No pgvector or embedding-provider acceptance is claimed by this workstream.
+### Shared ontology
+
+`004_keeper_ontology.sql` seeds shared concept semantics for service, device,
+person, organization, project, place, document, and concept; directed relationship
+semantics for `depends_on`, `member_of`, `located_in`, `documents`, and
+`related_to`; and explicit domain/range concept constraints. `/ontology` returns
+these definitions, not personal records. Foreign keys validate concept identity;
+a PostgreSQL trigger and the repository both reject unknown/incompatible
+relationship types. A migration rejects incompatible pre-existing staged data
+instead of silently rewriting it. Vocabulary changes require a reviewed schema
+change; this is not an arbitrary ontology editor or new policy engine. Fact
+predicates remain source-described rather than universally inferred.
+
+Relationships are directed even for `related_to`; no symmetry, equivalence,
+transitivity, or OWL inference/reasoner is implied. Apache AGE traversal, below,
+follows the actual asserted edges, not ontological deductions.
+
+### Actual Apache AGE graph
+
+`POST /graph/traverse` accepts `entity_id`, integer `depth` (1-3, default 2),
+integer `limit` (1-50, default 20), `direction` (`outgoing` or `incoming`), and
+optional typed `predicate`. It uses actual `ag_catalog.cypher`, never recursive
+SQL labeled as AGE and never caller-supplied Cypher. Results include paths with
+owned canonical entities, immutable relationship revision IDs and full provenance.
+
+A SHA-256-derived private graph namespace is built from the authenticated owner.
+Each traversal locks that owner's same write-serialization row and transactionally
+rebuilds a bounded graph from the latest asserted, within-validity relationship
+revisions. The snapshot is limited to 500 entities and 1000 active relationships;
+larger owners return 413, not a silently incomplete graph. Fixed Cypher statements
+bind values through AGE's `agtype` parameter map, check the owner of every node
+and edge, reject repeated nodes in paths, and hydrate IDs against the authorized
+canonical snapshot. There is no raw graph-name, arbitrary Cypher or SQL endpoint.
+Queries have five-second statement and three-second lock deadlines. Snapshot
+rebuilds eliminate stale correction/retraction edges without relying on a
+background worker. Returned relationships remain remembered observations, not
+live state. `snapshot.as_of` explicitly names the database time used for edge
+validity and returned relationship validity labels; it is not a live-state probe.
+
+### Actual pgvector semantic retrieval
+
+`POST /semantic/index` accepts `observation_ids` (1-50 owned active UUIDs).
+The server-owned embedding configuration is passed at router creation, optionally
+as a getter for current settings; model/URL/dimensions are not accepted from
+request bodies. Provider generation happens before a locked transaction that
+rechecks current revision identity, assertion status, and validity. Concurrent
+correction/retraction returns 409 and inserts no stale rows.
+
+`005_keeper_extensions.sql` stores immutable revision-keyed pgvector embeddings
+with exact model/dimension identity and a SHA-256 of the complete canonical
+revision/provenance. Revision foreign keys and a `vector_dims` constraint protect
+the SQL boundary independently of client checks. Existing model defaults and
+dimension validation are reused unchanged. Zero vectors are explicitly rejected
+because cosine distance is undefined.
+
+`POST /semantic/search` accepts `query` (up to 500 characters) and integer `limit`
+(1-12, default 6). It performs a real pgvector cosine-distance query with
+owner/model/dimension/current-head/status/validity joins **before** ordering and
+limiting, then verifies canonical content/provenance hashes. Results carry the
+latest authorized revision, similarity, source timestamps, and provenance; old
+indexed revisions cannot reappear after a correction or retraction. A corrected
+revision remains absent until explicitly reindexed. State snapshots are never
+automatically indexed as remembered facts.
+
+`GET /observations?query=...` remains explicitly keyword retrieval. Missing AGE,
+pgvector, migrations or provider configuration produce explicit capability
+unavailability/503; failed generation/querying is an error, never a successful
+keyword fallback. `/capabilities` distinguishes semantic storage from configured
+provider availability and reports installed extension versions. Provider URLs,
+credentials and other secrets are never returned. Availability is explicitly based on installed
+extensions, complete core schema and server configuration, not a provider health
+probe; `provider.health:"not_probed"` makes that limit visible.
+
+## Isolated extension prerequisites and acceptance
+
+The verified build starting point is PostgreSQL **17**, Apache AGE **1.7.0** from
+`release/PG17/1.7.0` (commit
+`b7143d72f60db63d2d92081c5571a85df2ae8031`), and pgvector **0.8.1** (commit
+`778dacf20c07caf904557a88705142631818d8cb`). Build extensions against the same
+PG17 `pg_config` and Linux PostgreSQL server headers. The generic
+`apache/age:latest` tag alone does not prove PostgreSQL17 or pgvector inclusion.
+Historical architecture labels are not measurements of the production version.
+
+The disposable operator must install AGE in `ag_catalog` and vector in `public`
+using extension-install privileges. AGE requires `LOAD 'age'` on every leased
+connection and transaction-local `search_path=ag_catalog,keeper,public`; the
+service sets these on its lease, not an unrelated pooled connection. Deployment
+roles also need schema/graph creation and AGE library-load privileges in the
+isolated DB. Do not grant production superuser rights to work around setup errors.
+After core migration and explicit operator installation, call
+`applyKeeperExtensionsMigration(disposableOrApprovedStagingPool)` to create the
+revision-vector table. It does not install extensions or modify service settings.
+Production extension installation/cutover requires separate explicit approval.
+
+Source references: [AGE pinned control/version](https://github.com/apache/age/blob/b7143d72f60db63d2d92081c5571a85df2ae8031/age.control),
+[AGE session setup](https://age.apache.org/age-manual/master/intro/setup.html),
+[AGE prepared parameter maps](https://age.apache.org/age-manual/master/advanced/prepared_statements.html),
+[pgvector 0.8.1](https://github.com/pgvector/pgvector/tree/v0.8.1).
 
 Run `npm run test:keeper` using Node v24.20.0 or newer. It is enrolled in
 `test:unit`, not the pure-function fast allowlist: its disposable PGlite database
 and short-lived loopback Express harness exercise real PostgreSQL DDL, actual
 repository SQL, real session guard and application CSRF middleware, corrections,
 replay, owner isolation, staleness, rollback and explicit failure controls.
-PGlite has one connection, so concurrent test requests use queued pool leases;
-multi-connection PostgreSQL lock scheduling and pgvector remain staging
-acceptance work. No live database, external provider, production configuration,
-or running application service is required or contacted.
+PGlite has one connection, so concurrent test requests use queued pool leases.
+Its extension-negative controls assert absence, not AGE/pgvector acceptance.
+This default suite never connects to an external DB even if a URL is in the
+environment.
+
+Run `npm run test:keeper:postgres` only with
+`KEEPER_TEST_ALLOW_DISPOSABLE=yes` and `KEEPER_TEST_DATABASE_URL` supplied through
+the execution environment, never committed or pasted into reports. The runner
+requires an actual `keeper_test_*` database on PostgreSQL17, AGE1.7.0/vector0.8.1,
+applies only Keeper's opt-in migrations, and creates unique fixture owners.
+It exercises real AGE paths, directions and bounds, ontology rejection,
+owner isolation, graph correction/retraction freshness, actual pgvector cosine
+ordering, immutable provenance, generation races, model/dimension constraints,
+and retraction/validity exclusion. It uses deterministic fixture embeddings:
+extension acceptance is not a claim about a live embedding provider.
+
+Measured on 2026-10-23 in an isolated disposable PostgreSQL17.11 database:
+AGE1.7.0/vector0.8.1 passed the real extension acceptance suite using a
+restricted non-root Node24.21 client container. This included a native
+multi-connection revision race. The first real AGE run exposed that
+`agtype::text` returns unquoted scalar strings; decoding was corrected and the
+suite rerun successfully. No production database or live embedding provider was
+used. VectorChord is not installed or claimed by this workstream.

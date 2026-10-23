@@ -59,6 +59,8 @@ function createKeeperRepository(pool) {
       key: text(identity?.key, 'identity.key'),
     })).sort((a, b) => a.namespace.localeCompare(b.namespace) || a.key.localeCompare(b.key));
     return write(owner, input, 'entity', payload, async (client, scope) => {
+      const concept = await client.query('SELECT key FROM keeper.concepts WHERE key=$1', [payload.kind]);
+      if (!concept.rows.length) throw new KeeperError('Unknown ontology concept', 400);
       const matched = new Set(payload.entity_id ? [payload.entity_id] : []);
       for (const identity of payload.identities) {
         const result = await client.query(
@@ -113,7 +115,15 @@ function createKeeperRepository(pool) {
     if (payload.valid_until && payload.valid_until <= payload.valid_from) throw new KeeperError('valid_until must follow valid_from');
     return write(owner, input, 'observation', payload, async (client, scope) => {
       await assertEntity(client, scope, payload.entity_id);
-      if (payload.target_id) await assertEntity(client, scope, payload.target_id);
+      if (payload.target_id) {
+        await assertEntity(client, scope, payload.target_id);
+        const typed = await client.query(
+          `SELECT t.key FROM keeper.relationship_types t
+           JOIN keeper.entities a ON a.owner=$1 AND a.id=$2 AND a.kind=ANY(t.domain_concepts)
+           JOIN keeper.entities b ON b.owner=$1 AND b.id=$3 AND b.kind=ANY(t.range_concepts)
+           WHERE t.key=$4`, [scope, payload.entity_id, payload.target_id, payload.predicate]);
+        if (!typed.rows.length) throw new KeeperError('Unknown relationship type or incompatible concept endpoints');
+      }
       const id = payload.id || randomUUID();
       const previous = await client.query('SELECT * FROM keeper.observations WHERE owner = $1 AND id = $2', [scope, id]);
       if ((previous.rows[0]?.revision || 0) !== revision) throw new KeeperError('Observation revision conflict', 409);
@@ -231,13 +241,20 @@ function createKeeperRepository(pool) {
     const present = await pool.query(
       `SELECT bool_and(to_regclass('keeper.' || name) IS NOT NULL) AS present
        FROM unnest($1::text[]) AS name`,
-      [['owners', 'entities', 'identities', 'observations', 'revisions', 'live_state', 'operations', 'schema_version']]);
+      [['owners', 'entities', 'identities', 'observations', 'revisions', 'live_state', 'operations',
+        'schema_version', 'concepts', 'relationship_types']]);
     if (!present.rows[0]?.present) return { ready: false, schema_version: null };
     const version = await pool.query('SELECT version FROM keeper.schema_version ORDER BY version DESC LIMIT 1');
-    return { ready: version.rows[0]?.version === 1, schema_version: version.rows[0]?.version || null };
+    return { ready: version.rows[0]?.version === 2, schema_version: version.rows[0]?.version || null };
   }
 
-  return { resolveEntity, listEntities, writeObservation, listObservations, history, writeState, listState, status };
+  async function ontology() {
+    const concepts = await pool.query('SELECT * FROM keeper.concepts ORDER BY key');
+    const relationships = await pool.query('SELECT * FROM keeper.relationship_types ORDER BY key');
+    return { concepts: concepts.rows, relationship_types: relationships.rows, inference: false };
+  }
+
+  return { resolveEntity, listEntities, writeObservation, listObservations, history, writeState, listState, status, ontology };
 }
 
 module.exports = { createKeeperRepository };
