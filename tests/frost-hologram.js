@@ -66,7 +66,7 @@ function fixture() {
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   };
   vm.runInNewContext(source.replace(/^export /gm, '') +
-    '\nglobalThis.api = { normalizeLevel, smoothLevel, hologramBounds, presentationMode, mountFrostHologram };',
+    '\nglobalThis.api = { normalizeLevel, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, mountFrostHologram };',
   context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
   return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, imports: () => imports };
 }
@@ -87,15 +87,49 @@ check('attack is faster than release and smoothing is frame-rate independent', (
   assert.equal(f.smoothLevel(.4, 1, 0), .4);
   assert.equal(f.smoothLevel(.4, 1, -1), .4);
 });
-check('user-selected 128px centerpiece remains bounded by available panel width', () => {
+check('enlarged overlapping centerpiece remains bounded by available panel width', () => {
   for (const panelWidth of [100, 180, 320, 390, 720]) {
     const size = f.hologramBounds(panelWidth);
-    assert.equal(size.height, 128);
-    assert.ok(size.width <= 320);
+    assert.equal(size.height, 176);
+    assert.ok(size.width <= 400);
     assert.ok(size.width <= panelWidth-32);
   }
-  assert.equal(f.hologramBounds(390).width, 320);
+  assert.equal(f.hologramBounds(390).width, 358);
   assert.equal(f.hologramBounds(20).width, 0);
+});
+check('state colors and intensity ease continuously at any frame rate', () => {
+  assert.equal(f.smoothState(0, 1, 0), 0);
+  assert.equal(f.smoothState(.3, 1, -1), .3);
+  assert.ok(f.smoothState(0, 1, .1) > 0 && f.smoothState(0, 1, .1) < .5);
+  let split = 0;
+  for (let i=0; i<10; i++) split = f.smoothState(split, 1, .01);
+  assert.ok(Math.abs(split-f.smoothState(0, 1, .1)) < 1e-10);
+  assert.ok(f.smoothState(0, 1, 2) > .99);
+  assert.match(source, /vec3\(\.65,\.18,1\.\),uProcessing/);
+  assert.match(source, /vec3\(1\.,\.055,\.095\),uSpeaking/);
+});
+check('glass bars interpolate measured bands and taper smoothly to a contained endpoint', () => {
+  assert.match(source, /bar<24/);
+  assert.match(source, /bandValue \+= uHistory\[band\]\*blend/);
+  assert.match(source, /float taper = pow\(1\.-t,1\.6\)/);
+  assert.match(source, /min\(2\.32,uSize\.x\/uSize\.y-\.12\)/);
+  assert.match(source, /ice\*body\*\.2\+white\*rim\*\.45/);
+  assert.match(source, /particle<42/);
+  assert.match(source, /uniforms\.uProcessing\.value\*2\.6/);
+});
+check('idle invitation requires an available microphone and yields to real activity', () => {
+  const idle = { inviting: true, muted: false };
+  assert.equal(f.invitationAvailable(idle, 0), true);
+  for (const flag of ['muted', 'processing', 'speaking']) {
+    assert.equal(f.invitationAvailable({ ...idle, [flag]: true }, 0), false);
+  }
+  assert.equal(f.invitationAvailable({ inviting: false }, 0), false);
+  assert.equal(f.invitationAvailable(idle, .2), false);
+  assert.match(css, /Say: Hi Frost/);
+  assert.match(css, /@keyframes frostInvite/);
+  assert.match(frost, /Date\.now\(\) >= statusClaimUntil/);
+  assert.match(frost, /visualResponseControl\?\.hidden === false/);
+  assert.match(frost, /visualResponseControl\?\.hidden !== false/);
 });
 check('only existing states map to listening and processing; idle is not success', () => {
   assert.equal(f.presentationMode('listening').listening, 1);
@@ -153,7 +187,7 @@ check('initially hidden header waits for measured layout and mounts once opened'
   hidden.observers[0].callback();
   hidden.observers[1].callback();
   assert.equal(hidden.orb.children.length, 1);
-  assert.equal(hidden.orb.children[0].style.height, '128px');
+  assert.equal(hidden.orb.children[0].style.height, '176px');
   assert.equal(hidden.panel.classList.contains('frost-hologram-mounted'), true);
   assert.ok(hidden.observers.slice(0, 2).every(observer => observer.disconnected));
   handle.dispose();
@@ -187,7 +221,7 @@ check('entrance transforms do not shrink the permanent render footprint', () => 
   const handle = entering.mountFrostHologram({
     panel: entering.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
   });
-  assert.equal(entering.orb.children[0].style.height, '128px');
+  assert.equal(entering.orb.children[0].style.height, '176px');
   handle.dispose();
 });
 check('removal observer disposes a detached widget automatically', () => {
@@ -207,13 +241,15 @@ check('effects are clipped inside the explicitly enlarged header without a backd
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /flex: 0 0 128px/);
   assert.match(css, /height: 128px/);
+  assert.match(css, /top: 48px/);
+  assert.match(css, /max-height: 176px/);
 });
 check('WebGL failure, visibility and disposal remain handled; user requested continuous animation', () => {
   for (const fragment of ['webglcontextlost', 'document.hidden', '!inView',
     'cancelAnimationFrame(frame)', 'geometry?.dispose()', 'material?.dispose()',
     'renderer?.dispose()', 'Math.min(window.devicePixelRatio || 1, 1.75)',
     'now-measuredAt < 250', 'level = smoothLevel(level, target, seconds)',
-    'elapsed += seconds*(1+level*.85)', 'frame = requestAnimationFrame(draw)']) {
+    'elapsed += seconds*(1+level*.85+uniforms.uProcessing.value*2.6)', 'frame = requestAnimationFrame(draw)']) {
     assert.ok(source.includes(fragment), fragment);
   }
   assert.doesNotMatch(source, /motion\.matches|matchMedia/);
@@ -225,6 +261,7 @@ check('wiring consumes existing microphone callback and error presentation only'
   assert.match(source, /import\('three'\)/);
   assert.match(source, /Mirrored measured frequency bands/);
   assert.match(source, /const audio = readAudio\?\.\(\)/);
-  assert.match(source, /uniforms\.uSpeaking\.value = audio\?\.speaking/);
+  assert.match(source, /const speaking = \(audio \? audio\.speaking : state\.speaking\)/);
+  assert.match(source, /uniforms\.uSpeaking\.value = smoothState/);
 });
 console.log(`\n${passed} Frost hologram checks passed`);

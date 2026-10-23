@@ -105,9 +105,9 @@ live model interpretation or physical microphone behavior.
 The snowflake and idle model heading are replaced by an isolated procedural
 WebGL visual using the existing Three.js import. Following live feedback on
 2026-10-23, the user explicitly selected a prominent 128-pixel-tall centerpiece
-instead of the original unchanged-header constraint. Its footprint is capped
-at 320 by 128 CSS pixels and the available panel width, with effects clipped
-inside it. The header reserves 128 pixels; this intentionally takes additional
+instead of the original unchanged-header constraint. That first enlarged
+footprint was 320 by 128 CSS pixels; the later overlap refinement below is the
+current size. The header reserves 128 pixels; this intentionally takes additional
 conversation height. Original visuals and layout remain available on removal.
 
 The initial implementation missed recorder and assistant-output reactivity and
@@ -145,6 +145,29 @@ enabled. Frequency bands changed with input frequency; silence and stopped
 playback decayed below 0.01. Removing the visual left audio playback and the
 source context running. These are controlled audio-to-GPU measurements, not
 physical microphone/speaker acceptance.
+
+The subsequent visual refinement interpolates the twelve measured bands into
+24 mirrored glass-like bars with a continuous outer taper and softened
+highlights. Listening remains blue, active answer preparation uses violet and
+stronger scanning/orbital/particle motion, and actual speaker playback turns
+red. State weights ease over time rather than switching color abruptly.
+Forty-two fading particles and short trails remain clipped inside the same
+visual footprint. These colors and motion are local presentation
+values, not new application states.
+
+When the existing listener is available but no conversation, recording,
+transcription, processing, playback or claimed error is active, the header
+shows an animated `Say: Hi Frost` invitation with a sparkle icon. The idle core
+occasionally emits a gentle attention pulse. Measured input activity suppresses
+the invitation, and existing active/error status text remains unchanged beneath
+the presentation overlay. Muted or unavailable microphones never show the
+spoken invitation.
+
+The user's next sizing refinement enlarges the visual to 400 by 176 pixels
+(bounded by panel width), while retaining the 128-pixel header reservation.
+The lower portion overlays the existing top-of-history fade instead of taking
+additional conversation height. Pointer events pass through it, and the
+invitation/status line sits immediately below the visual within that fade.
 
 These corrections are deployed, not just generator changes. Application
 payload `64e001af` runs as image

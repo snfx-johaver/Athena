@@ -17,6 +17,7 @@ uniform float uProcessing;
 uniform float uListening;
 uniform float uSpeaking;
 uniform float uError;
+uniform float uInvite;
 uniform float uHistory[12];
 const float PI = 3.14159265359;
 
@@ -30,10 +31,13 @@ float light(float distance, float width) {
 }
 void main() {
   vec2 p = (vUv-.5)*vec2(uSize.x/uSize.y,1.0)*2.0;
-  vec3 ice = mix(mix(vec3(.035,.55,1.),vec3(.12,.8,1.),uSpeaking),vec3(.76,.3,1.),uError);
-  vec3 white = vec3(.36,.87,1.);
+  vec3 ice = mix(vec3(.035,.55,1.),vec3(.65,.18,1.),uProcessing);
+  ice = mix(ice,vec3(1.,.055,.095),uSpeaking);
+  ice = mix(ice,vec3(.76,.3,1.),uError);
+  vec3 white = mix(ice,vec3(1.),.32);
   float radius = length(p);
-  float breath = sin(uTime*1.3)*.015;
+  float invitationPulse = pow(max(0.,sin(uTime*.65)),18.)*uInvite;
+  float breath = sin(uTime*1.3)*(.015+uProcessing*.02);
   vec2 crystal = turn(uTime*.12)*p/(1.+breath+uLevel*.07);
   crystal.x /= .94+.06*cos(uTime*.55);
   float edge = 10.;
@@ -51,7 +55,7 @@ void main() {
     facet += (1.-smoothstep(.0,max(.001,.052*taper),abs(q.x)))*step(.0,q.y)*step(q.y,.52);
   }
   float snow = light(edge,.014);
-  float glow = light(edge,.055+uLevel*.025)*(.48+uLevel*.9+uListening*.12);
+  float glow = light(edge,.055+uLevel*.025)*(.48+uLevel*.9+uListening*.12+uProcessing*.4+invitationPulse*.65);
   vec3 color = white*snow*(.9+uLevel*.6)+ice*glow;
   color += ice*facet*(.14+uLevel*.25);
 
@@ -74,11 +78,13 @@ void main() {
     float r = .75+index*.07;
     float dash = smoothstep(.16,.23,fract(angle*(6.+index)/PI-uTime*.22+index*.3));
     float line = light(abs(length(q)-r),.008)*dash;
-    float scan = pow(max(0.,cos(angle-uTime*(1.1+uProcessing*.9)-index*2.)),24.);
+    float scan = pow(max(0.,cos(angle-uTime*1.1-index*2.)),24.);
     float voicePulse = light(abs(length(q)-(.72+fract(uTime*.9)*.25)),.025)*uLevel;
     color += ice*line*(.48+scan*(.9+uProcessing*.35));
     color += ice*light(abs(length(q)-r),.032)*dash*.12;
     color += ice*voicePulse*.35;
+    float workPulse = light(abs(length(q)-(.6+fract(uTime*.6+index*.33)*.34)),.022);
+    color += ice*workPulse*uProcessing*.65;
     float ticks = pow(abs(cos(angle*30.)),52.);
     color += white*ticks*step(r-.022,length(q))*step(length(q),r+.022)*.3;
   }
@@ -101,27 +107,53 @@ void main() {
   float nucleus = light(radius,.052+uLevel*.012);
   color += white*nucleus*(.65+uLevel*.8+uListening*.12);
   color += ice*light(radius,.17+uLevel*.05)*(.26+uLevel*.5);
+  color += ice*light(abs(radius-(.62+invitationPulse*.27)),.035)*invitationPulse*.55;
+  color += white*nucleus*invitationPulse*.5;
 
-  for (int particle=0; particle<18; particle++) {
+  for (int particle=0; particle<42; particle++) {
     float index = float(particle);
     float phase = index*2.39996+uTime*(.13+mod(index,3.)*.045);
-    float r = .73+fract(index*.618)*.7;
-    vec2 point = vec2(cos(phase),sin(phase)*.6)*r;
+    float drift = fract(index*.618+uTime*.045);
+    float r = .73+drift*1.45;
+    vec2 point = vec2(cos(phase),sin(phase)*.36)*r;
+    float life = smoothstep(0.,.15,drift)*(1.-smoothstep(.75,1.,drift));
     float glint = .3+.6*pow(sin(index*5.+uTime*1.4)*.5+.5,8.);
     float distance = length(p-point);
-    color += white*light(distance,.012+mod(index,3.)*.003)*(glint+uLevel*.3);
-    color += ice*light(distance,.04)*glint*.18;
+    float brightness = life*(glint+uLevel*.4+uProcessing*.65);
+    color += white*light(distance,.012+mod(index,3.)*.003)*brightness;
+    color += ice*light(distance,.045)*brightness*.25;
+    vec2 tangent = normalize(vec2(-sin(phase),cos(phase)*.36));
+    float streak = segment(p,point,point-tangent*(.02+uProcessing*.09));
+    color += ice*light(streak,.007)*brightness*(.15+uProcessing*.4);
   }
 
   // Mirrored measured frequency bands; callback-only callers use amplitude history.
-  for (int bar=0; bar<12; bar++) {
-    float x = .96+float(bar)*.095;
-    float height = uHistory[bar]*.48;
-    float line = 1.-smoothstep(.006,.016,abs(abs(p.x)-x));
-    float envelope = 1.-smoothstep(height,height+.018,abs(p.y));
-    color += ice*line*envelope*step(.004,height)*(.65+uListening*.25+uSpeaking*.25);
-    color += ice*light(abs(p.y),.018)*step(.95,abs(p.x))*step(abs(p.x),2.05)*uLevel*.2;
+  float barEnd = min(2.32,uSize.x/uSize.y-.12);
+  for (int bar=0; bar<24; bar++) {
+    float t = float(bar)/23.;
+    float position = t*11.;
+    float bandValue = 0.;
+    float weight = 0.;
+    for (int band=0; band<12; band++) {
+      float blend = max(0.,1.-abs(position-float(band)));
+      bandValue += uHistory[band]*blend;
+      weight += blend;
+    }
+    float taper = pow(1.-t,1.6);
+    float x = mix(.97,barEnd,t);
+    float height = bandValue/max(weight,.001)*.48*taper;
+    float dx = abs(abs(p.x)-x);
+    float cap = 1.-smoothstep(max(0.,height-.014),height+.01,abs(p.y));
+    float body = (1.-smoothstep(.007,.019,dx))*cap;
+    float rim = light(abs(dx-.011),.004)*cap;
+    float tip = light(abs(abs(p.y)-height),.009)*(1.-smoothstep(.009,.018,dx));
+    float sheen = light(p.y-height*.35,.012)*body;
+    float visible = smoothstep(.001,.015,height)*sqrt(taper);
+    color += (ice*body*.2+white*rim*.45+white*tip*.28+white*sheen*.25)*visible;
   }
+  float side = clamp((abs(p.x)-.95)/max(.01,barEnd-.95),0.,1.);
+  float baseline = smoothstep(.92,1.,abs(p.x))*pow(1.-side,1.6);
+  color += ice*light(p.y,.009)*baseline*uLevel*.3;
   float alpha = clamp(max(color.r,max(color.g,color.b)),0.,1.);
   gl_FragColor = vec4(color/max(alpha,.001),alpha);
 }`;
@@ -135,10 +167,18 @@ export function smoothLevel(current, target, seconds) {
   return current + (target-current)*(1-Math.exp(-Math.max(0, seconds)/duration));
 }
 
+export function smoothState(current, target, seconds) {
+  return current + (target-current)*(1-Math.exp(-Math.max(0, seconds)/.32));
+}
+
+export function invitationAvailable(state, level) {
+  return !!state.inviting && !state.muted && !state.processing && !state.speaking && level < .08;
+}
+
 export function hologramBounds(panelWidth) {
   return {
-    height: 128,
-    width: Math.max(0, Math.min(320, panelWidth-32)),
+    height: 176,
+    width: Math.max(0, Math.min(400, panelWidth-32)),
   };
 }
 
@@ -195,7 +235,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   }
   const host = document.createElement('span');
   host.className = 'frost-hologram';
-  host.style.cssText = 'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:block;overflow:hidden;contain:strict;pointer-events:none';
+  host.style.cssText = 'position:absolute;top:0;left:50%;transform:translateX(-50%);display:block;overflow:hidden;contain:strict;pointer-events:none';
   host.setAttribute('aria-hidden', 'true');
   const fallback = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   fallback.setAttribute('viewBox', '-100 -40 200 80');
@@ -211,7 +251,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=2';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=3';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -225,6 +265,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   const uniforms = {
     uSize: { value: null }, uTime: { value: 0 }, uLevel: { value: 0 },
     uProcessing: { value: 0 }, uListening: { value: 0 }, uSpeaking: { value: 0 }, uError: { value: 0 },
+    uInvite: { value: 0 },
     uHistory: { value: history },
   };
 
@@ -268,12 +309,18 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       history[0] = level;
       nextHistory = now+45;
     }
-    elapsed += seconds*(1+level*.85);
+    const speaking = (audio ? audio.speaking : state.speaking) ? 1 : 0;
+    const processing = !speaking && (state.processing || mode.processing) ? 1 : 0;
+    const inviting = invitationAvailable(state, target) && !speaking && !processing && now-errorAt > 900;
+    status.classList.toggle('frost-hologram-invitation', inviting);
+    uniforms.uInvite.value = smoothState(uniforms.uInvite.value, inviting ? 1 : 0, seconds);
+    uniforms.uSpeaking.value = smoothState(uniforms.uSpeaking.value, speaking, seconds);
+    uniforms.uProcessing.value = smoothState(uniforms.uProcessing.value, processing, seconds);
+    uniforms.uListening.value = smoothState(uniforms.uListening.value,
+      !state.muted && (state.listening || mode.listening) && !speaking && !processing ? 1 : 0, seconds);
+    elapsed += seconds*(1+level*.85+uniforms.uProcessing.value*2.6);
     uniforms.uTime.value = elapsed;
     uniforms.uLevel.value = level;
-    uniforms.uListening.value = !state.muted && (state.listening || mode.listening) ? 1 : 0;
-    uniforms.uSpeaking.value = audio?.speaking ? 1 : 0;
-    uniforms.uProcessing.value = mode.processing;
     uniforms.uError.value = Math.max(0, 1-(now-errorAt)/900);
     status.classList.toggle('frost-hologram-idle-label', isIdleStatus());
     try {
@@ -382,6 +429,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     host.remove();
     panel.classList.remove('frost-hologram-mounted');
     status.classList.remove('frost-hologram-idle-label');
+    status.classList.remove('frost-hologram-invitation');
   }
 
   return {

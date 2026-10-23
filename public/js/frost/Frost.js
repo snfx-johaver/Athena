@@ -11,7 +11,7 @@ import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
 import { VoiceController } from './VoiceController.js?v=94';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
-import { mountFrostHologram } from './hologram.js?v=3';
+import { mountFrostHologram } from './hologram.js?v=4';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -5092,6 +5092,7 @@ async function setupVoice() {
   const visualAudio = createVisualAudioMeter({
     readSources: () => voiceController.getVisualAudioSources(),
   });
+  const visualResponseControl = panel.querySelector('.frost-stop-response');
   hologram = mountFrostHologram({
     panel,
     readAudio: () => visualAudio.read(),
@@ -5101,6 +5102,13 @@ async function setupVoice() {
       muted: voiceController.muted,
       listening: voiceController.isListening || voiceController.isRecording,
       speaking: voiceController.isSpeaking,
+      processing: voiceController.isProcessing || voiceController.isTranscribing
+        || voiceController.isSynthesizing || voiceController.isStreaming
+        || visualResponseControl?.hidden === false,
+      inviting: voiceController.isListening && !voiceController.isRecording
+        && !voiceController.conversationActive && voiceController.preListenerState !== 'capturing'
+        && voiceController.preListenerState !== 'transcribing' && Date.now() >= statusClaimUntil
+        && visualResponseControl?.hidden !== false,
     }),
     isIdleStatus: () => statusIsIdle,
   });

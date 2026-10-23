@@ -6,11 +6,11 @@
 
 .frost-hologram {
   position: absolute;
-  top: 50%;
+  top: 0;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
   display: block;
-  max-height: 100%;
+  max-height: 176px;
   overflow: hidden;
   overflow: clip;
   contain: strict;
@@ -51,10 +51,39 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-hologram-
   display: flex;
   flex: 0 0 128px;
   height: 128px;
+  z-index: 2;
 }
 
 .frost-panel.frost-hologram-mounted .frost-panel-orb,
 body[data-frost-standalone="true"] .frost-panel.frost-hologram-mounted .frost-panel-orb {
   width: 128px;
   height: 128px;
+}
+
+.frost-hologram-mounted .frost-header-status {
+  position: relative;
+  top: 48px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.frost-hologram-mounted .frost-header-status.frost-hologram-invitation {
+  visibility: visible;
+  font-size: 0;
+  line-height: 14px;
+}
+
+.frost-hologram-invitation::after {
+  content: 'Say: Hi Frost  \2727';
+  display: inline-block;
+  color: #a3eaff;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  animation: frostInvite 6s ease-in-out infinite;
+}
+
+@keyframes frostInvite {
+  0%, 38%, 100% { opacity: .55; transform: translateY(0); text-shadow: 0 0 0 transparent; }
+  50%, 62% { opacity: 1; transform: translateY(-1px); text-shadow: 0 0 9px rgba(90, 210, 255, .65); }
 }
