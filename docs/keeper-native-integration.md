@@ -109,6 +109,22 @@ database (optionally override only its hostname with
 CA. The deterministic local embedding endpoint exercises the production
 embedding HTTP client but does not measure live-provider quality.
 
+The composed test also admits a native task through `createAgentFabric` and
+the PostgreSQL `createAgentFabricRepository`, then executes it through the
+real `createOpenClawRuntimeAdapter.startNativeTurn` and
+`runOpenclawAgentTurn` path. Its injected Gateway client is a disposable
+transport/model fixture: during the `agent` RPC it invokes the shipped Keeper
+tool factory over the same verified HTTPS router. The test checks the
+persisted native session/run identity against the separately claimed SNFX run
+row, proves the owner-scoped result is returned during that turn, and rejects
+unbound and completed-run identities. Agent Fabric deliberately leaves the
+native root pending its separately owned lifecycle reconciliation after the
+SNFX run finishes; the fixture verifies that the completed SNFX run is no
+longer an active Keeper owner and does not reproduce that reconciliation path.
+This exercises the real admission, persistence, claim, adapter, and turn
+orchestration code without contacting a Gateway or using its credentials; it
+is not evidence from a running Gateway process or a live model invocation.
+
 For database-image compatibility, run
 `npm run test:keeper:image-compatibility -- --prepare` against a disposable
 database on the pinned base image, then restart that same isolated data
