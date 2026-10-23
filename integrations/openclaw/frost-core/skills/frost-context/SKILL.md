@@ -23,6 +23,10 @@ establish current device state or cross-source identity.
 Use native `memory_search` and `memory_get` when needed, respecting the runtime's
 private recall scope; do not widen session visibility or substitute unrestricted
 session history if recall is denied. Report unavailable recall explicitly.
+For earlier conversations, omit `corpus` to search configured sources, or use
+`corpus: "sessions"` for transcript recall. `corpus: "memory"` excludes
+conversation transcripts. An empty memory-file search is not a transcript
+search result. Deferred tools use the native discovery/invocation contract.
 Learn or modify Workshop skills only on an explicit user request, including
 `/learn`; preserve native versioning. Do not run autonomous review, dreaming,
 consolidation or memory flush. Do not store personal facts in procedures.

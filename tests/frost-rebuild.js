@@ -230,6 +230,8 @@ check('every native agent receives architecture-led knowledge methods without a 
   for (const id of stage.manifest.retainedAgents) {
     const guidance = stage.files[`workspaces/${id}/AGENTS.md`];
     const skill = stage.files[`workspaces/${id}/skills/frost-context/SKILL.md`];
+    assert.match(guidance, /`corpus: "memory"` excludes conversation transcripts/);
+    assert.match(skill, /`corpus: "sessions"` for transcript recall/);
     assert.match(guidance, /not a mandatory lookup before every source read/);
     assert.match(guidance, /Read the `frost-context` skill/);
     assert.match(guidance, /main and delegated workers/);

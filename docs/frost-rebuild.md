@@ -2,6 +2,40 @@
 
 ## Scope and current state
 
+**Modern native cutover, 2026-10-23 22:07 Amsterdam:** application payload
+`e99a5b06` and the complete Keeper native plugin v1.4.0 are deployed on the
+official OpenClaw 2026.10.6 image. The supported `openclaw-chat-v1` adapter
+replaces the old custom-fork admission for new native conversations. Exact-source
+isolated acceptance covered eleven positive cases and a failing planted
+read-control; a real deployed conversation then returned a visible reply and
+recovered its exact retained native run after disconnect. Completion means a
+reply, not proof of physical effects or descendant settlement; cancellation
+confirms native lifecycle only. Old task rows are not rewritten or replayed.
+
+Initial native ingestion has persisted and independently read back ten UniFi
+entities and ten canonical observations, with no duplicate canonical revisions
+on an unchanged new-key replay. Apache AGE traversal ran successfully with zero
+paths; no relationships were inferred. Ten observations were indexed with the
+configured local 768-dimensional embedding model, and semantic results matched
+their indexed IDs, revisions and content hashes. This does not qualify HA,
+NAS or document ingestion. The supported graph-direction advertisement is
+corrected in the follow-up v1.4.1 source.
+
+Main-native ToDo reads and OneDrive instruction/list tools succeeded. A direct
+operator OneDrive probe lacked the session context required by Graph's
+preflight; it was not a resource-grant denial. No broad M365 health, mail/calendar
+operation or mutation is claimed. Eleven ordinary daily board schedules remain
+enabled; `cron.triggers.enabled: false` disables separate script/stream triggers,
+not those schedules. Genuine unattended publication still awaits the scheduled
+batch. Physical wake and authenticated browser acceptance remain unqualified.
+
+Private recall remains main-only and local, with autonomous learning disabled.
+A real conversational test chose `corpus: "memory"` and found no transcript
+marker; that corpus deliberately excludes transcripts. Guidance now explains
+the native configured-source default and `corpus: "sessions"` instead of treating
+a memory-file miss as evidence that no prior conversation exists. General
+automatic recall is not established by the earlier explicit retrieval proof.
+
 **Architecture-led modernization, 2026-10-23:** the user explicitly prefers a
 fresh implementation from the supplied architecture and guidance over carrying
 forward old rules, boundaries or compatibility layers. The original
@@ -28,7 +62,8 @@ hello does not advertise `mcp.final_effect_approval.v1` or
 `subagents.spawn_parent_outcome.v1`. Both declarations exist in the retained
 custom 2026.9.8 runtime, not the new official base. Direct native CLI/model
 success therefore did not establish end-to-end SNFX upgrade compatibility.
-The conversational adapter changes described below remain undeployed.
+At this initial audit the conversational adapter changes were still undeployed;
+the supported native cutover above supersedes that blocker.
 
 Do not port those declarations alone or remove admission merely to get a
 successful turn. The installed runtime has native approval and subagent
@@ -55,8 +90,9 @@ The read-only live configuration/catalogue review distinguishes:
 | Recall tuning | Active Memory's 60000 ms budget is a diagnostic override of the installed 15000 ms API-route default, not an established requirement or proof of successful automatic recall. Revisit it with conversational acceptance. |
 
 No live configuration, permissions, integration credentials, channel bindings
-or schedules were changed by this review. Compatibility remediation remains
-open; a valid configuration and a loaded tool catalogue are not a release gate.
+or schedules were changed by this review. Compatibility remediation was still
+open at that point; a valid configuration and a loaded tool catalogue alone
+were not a release gate.
 
 **Native control integration, 2026-10-23:** the single-route controls, explicit
 voice interruption and consolidated Activity presentation below were deployed
