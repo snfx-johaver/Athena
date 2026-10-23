@@ -101,8 +101,8 @@ check('hidden Frost canvases do not render their particle fields', () => {
   );
   assert.match(
     appJs,
-    /if \(!panel\.classList\.contains\('open'\)\) \{\s*requestAnimationFrame\(drawPanelParticles\);\s*return;/,
-    'the closed 600x600 chat canvas still renders on the main page',
+    /if \(!panel\.classList\.contains\('open'\) \|\| panel\.classList\.contains\('frost-hologram-mounted'\)\) \{\s*requestAnimationFrame\(drawPanelParticles\);\s*return;/,
+    'the closed or replaced 600x600 chat canvas still renders its particle field',
   );
 });
 

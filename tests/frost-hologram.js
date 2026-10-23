@@ -1,0 +1,224 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/hologram.js'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '../public/ui/styles/frost-hologram.css'), 'utf8');
+const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+let passed = 0;
+function check(name, run) {
+  run();
+  console.log(`ok ${++passed} - ${name}`);
+}
+
+function fixture() {
+  const observers = [];
+  const listeners = new Map();
+  let imports = 0;
+  function element() {
+    const classes = new Set();
+    return {
+      children: [], style: {}, isConnected: true, offsetHeight: 32, clientWidth: 800,
+      classList: {
+        add: value => classes.add(value),
+        remove: value => classes.delete(value),
+        contains: value => classes.has(value),
+        toggle(value, on) { if (on) classes.add(value); else classes.delete(value); },
+      },
+      setAttribute() {},
+      appendChild(child) { this.children.push(child); return child; },
+      remove() { this.isConnected = false; },
+      getBoundingClientRect: () => ({ width: 800, height: 64 }),
+    };
+  }
+  class Observer {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  }
+  const orb = element();
+  orb.offsetHeight = 64;
+  const icon = element();
+  const status = element();
+  status.offsetHeight = 12;
+  const panel = element();
+  panel.classList.add('open');
+  panel.querySelector = selector => ({
+    '.frost-panel-orb': orb, '.frost-panel-icon': icon, '.frost-header-status': status,
+  })[selector];
+  const document = {
+    head: element(), body: element(), hidden: false,
+    createElement: element, createElementNS: element,
+    addEventListener: name => listeners.set(name, true),
+    removeEventListener: name => listeners.delete(name),
+  };
+  const motion = {
+    matches: false,
+    addEventListener: name => listeners.set(`motion:${name}`, true),
+    removeEventListener: name => listeners.delete(`motion:${name}`),
+  };
+  const context = {
+    document, window: { matchMedia: () => motion, devicePixelRatio: 2 },
+    ResizeObserver: Observer, IntersectionObserver: Observer, MutationObserver: Observer,
+    Float32Array, performance: { now: () => 100 },
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+  };
+  vm.runInNewContext(source.replace(/^export /gm, '') +
+    '\nglobalThis.api = { normalizeLevel, smoothLevel, hologramBounds, presentationMode, mountFrostHologram };',
+  context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
+  return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, imports: () => imports };
+}
+
+const f = fixture();
+check('audio accepts only finite normalized measured values', () => {
+  for (const value of [NaN, Infinity, -Infinity, undefined, '0.5', -4]) {
+    assert.equal(f.normalizeLevel(value), 0);
+  }
+  assert.equal(f.normalizeLevel(.4), .4);
+  assert.equal(f.normalizeLevel(4), 1);
+});
+check('attack is faster than release and smoothing is frame-rate independent', () => {
+  assert.ok(f.smoothLevel(0, 1, .05) > 1-f.smoothLevel(1, 0, .05));
+  let split = 0;
+  for (let i=0; i<10; i++) split = f.smoothLevel(split, .8, .01);
+  assert.ok(Math.abs(split-f.smoothLevel(0, .8, .1)) < 1e-10);
+  assert.equal(f.smoothLevel(.4, 1, 0), .4);
+  assert.equal(f.smoothLevel(.4, 1, -1), .4);
+});
+check('all render bounds obey twice original icon plus label and existing header', () => {
+  for (const icon of [12, 28, 32, 72]) {
+    for (const header of [24, 52, 64, 280]) {
+      const size = f.hologramBounds(icon, 12, header, 390);
+      assert.ok(size.height <= (icon+12)*2);
+      assert.ok(size.height <= header);
+      assert.ok(size.height <= 64);
+      assert.ok(size.width <= 176);
+    }
+  }
+  assert.equal(f.hologramBounds(28, 12, 52, 180).width, 52);
+  assert.equal(f.hologramBounds(28, 12, 52, 100).width, 0);
+});
+check('only existing states map to listening and processing; idle is not success', () => {
+  assert.equal(f.presentationMode('listening').listening, 1);
+  for (const state of ['arming', 'thinking', 'transcribing', 'executing', 'synthesizing', 'streaming']) {
+    assert.equal(f.presentationMode(state).processing, 1);
+  }
+  for (const state of ['idle', 'speaking', 'unknown', 'success', 'error']) {
+    assert.equal(f.presentationMode(state).processing, 0);
+    assert.equal(f.presentationMode(state).listening, 0);
+  }
+});
+check('fallback mounts without changing or removing original icon and status', () => {
+  const handle = f.mountFrostHologram({ panel: f.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true });
+  assert.ok(handle);
+  assert.equal(f.orb.children.length, 1);
+  assert.equal(f.orb.children[0].children[0].children.length, 6);
+  assert.equal(f.panel.classList.contains('frost-hologram-mounted'), true);
+  assert.equal(f.status.classList.contains('frost-hologram-idle-label'), true);
+  assert.equal(f.icon.isConnected, true);
+  assert.equal(f.status.isConnected, true);
+  assert.equal(f.mountFrostHologram({ panel: f.panel }), null);
+  handle.audio(.8);
+  handle.error();
+  handle.dispose();
+  handle.dispose();
+  assert.equal(f.orb.children[0].isConnected, false);
+  assert.equal(f.document.head.children[0].isConnected, false);
+  assert.equal(f.panel.classList.contains('frost-hologram-mounted'), false);
+  assert.equal(f.status.classList.contains('frost-hologram-idle-label'), false);
+  assert.ok(f.observers.every(observer => observer.disconnected));
+  assert.equal(f.listeners.size, 0);
+});
+check('initially hidden header waits for measured layout and mounts once opened', () => {
+  const hidden = fixture();
+  hidden.panel.classList.remove('open');
+  hidden.icon.offsetHeight = 0;
+  hidden.orb.offsetHeight = 0;
+  const handle = hidden.mountFrostHologram({
+    panel: hidden.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
+  });
+  assert.ok(handle);
+  assert.equal(hidden.orb.children.length, 0);
+  assert.equal(hidden.document.head.children.length, 0);
+  assert.equal(hidden.panel.classList.contains('frost-hologram-mounted'), false);
+  assert.equal(hidden.mountFrostHologram({ panel: hidden.panel }), handle);
+  handle.audio(.8);
+  handle.error();
+  hidden.observers[0].callback();
+  assert.equal(hidden.orb.children.length, 0);
+  hidden.icon.offsetHeight = 32;
+  hidden.orb.offsetHeight = 64;
+  hidden.panel.classList.add('open');
+  hidden.observers[0].callback();
+  hidden.observers[1].callback();
+  assert.equal(hidden.orb.children.length, 1);
+  assert.equal(hidden.orb.children[0].style.height, '64px');
+  assert.equal(hidden.panel.classList.contains('frost-hologram-mounted'), true);
+  assert.ok(hidden.observers.slice(0, 2).every(observer => observer.disconnected));
+  handle.dispose();
+  assert.ok(hidden.observers.every(observer => observer.disconnected));
+  assert.equal(hidden.listeners.size, 0);
+  assert.equal(hidden.panel.classList.contains('frost-hologram-mounted'), false);
+});
+check('pending hidden mount cleans up on removal or explicit disposal without mounting', () => {
+  for (const remove of [true, false]) {
+    const hidden = fixture();
+    hidden.icon.offsetHeight = 0;
+    const handle = hidden.mountFrostHologram({ panel: hidden.panel });
+    if (remove) {
+      hidden.panel.isConnected = false;
+      hidden.observers[1].callback();
+    } else {
+      handle.dispose();
+    }
+    hidden.icon.offsetHeight = 32;
+    hidden.observers[0].callback();
+    assert.equal(hidden.orb.children.length, 0);
+    assert.ok(hidden.observers.every(observer => observer.disconnected));
+    assert.equal(hidden.listeners.size, 0);
+  }
+});
+check('entrance transforms do not shrink the permanent render footprint', () => {
+  const entering = fixture();
+  entering.orb.getBoundingClientRect = () => ({ width: 19.2, height: 19.2 });
+  const handle = entering.mountFrostHologram({
+    panel: entering.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
+  });
+  assert.equal(entering.orb.children[0].style.height, '64px');
+  handle.dispose();
+});
+check('removal observer disposes a detached widget automatically', () => {
+  const detached = fixture();
+  detached.mountFrostHologram({ panel: detached.panel, readState: () => ({ name: 'idle' }), isIdleStatus: () => true });
+  detached.orb.children[0].isConnected = false;
+  detached.observers.at(-1).callback();
+  assert.ok(detached.observers.every(observer => observer.disconnected));
+  assert.equal(detached.listeners.size, 0);
+});
+check('effects are clipped and do not change original layout or add a backdrop', () => {
+  assert.match(css, /overflow: clip/);
+  assert.match(css, /contain: strict/);
+  assert.match(css, /pointer-events: none/);
+  assert.match(css, /visibility: hidden/);
+  assert.doesNotMatch(css, /display: none|box-shadow|filter:|padding:|margin:|flex:/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+});
+check('WebGL failure, visibility, reduced motion and disposal are explicitly handled', () => {
+  for (const fragment of ['webglcontextlost', 'document.hidden', '!inView',
+    'cancelAnimationFrame(frame)', 'geometry?.dispose()', 'material?.dispose()',
+    'renderer?.dispose()', 'Math.min(window.devicePixelRatio || 1, 1.75)',
+    'now-measuredAt < 250', 'motion.matches || state.muted ? 0',
+    'if (!motion.matches) frame = requestAnimationFrame(draw)']) {
+    assert.ok(source.includes(fragment), fragment);
+  }
+});
+check('wiring consumes existing microphone callback and error presentation only', () => {
+  assert.match(frost, /onAudioLevel: \(level\) => \{\s*if \(hologram\) hologram\.audio\(level\)/);
+  assert.match(frost, /onError: \(msg\) => \{\s*console\.warn\('\[Frost\]', msg\);\s*if \(hologram\) hologram\.error\(\)/);
+  assert.doesNotMatch(source, /getUserMedia|AudioContext|createAnalyser|dispatchEvent|fetch\(|setInterval|_frostSetAudioLevel/);
+  assert.match(source, /import\('three'\)/);
+  assert.match(source, /Mirrored recent measured amplitudes; these are not frequency bins/);
+});
+console.log(`\n${passed} Frost hologram checks passed`);

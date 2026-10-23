@@ -11,6 +11,7 @@ import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
 import { VoiceController } from './VoiceController.js?v=93';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
+import { mountFrostHologram } from './hologram.js?v=1';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -131,6 +132,7 @@ async function setupVoice() {
   }
 
   const statusEl = panel.querySelector('.frost-header-status');
+  let hologram = null;
   const wakeHandoffKey = 'frost:wake-handoff';
   let micEnabledByDefault = false;
   try {
@@ -5022,6 +5024,7 @@ async function setupVoice() {
 
     onError: (msg) => {
       console.warn('[Frost]', msg);
+      if (hologram) hologram.error();
 
       // The message area, not just the header.
       //
@@ -5070,6 +5073,7 @@ async function setupVoice() {
     },
 
     onAudioLevel: (level) => {
+      if (hologram) hologram.audio(level);
       // Visualize mic input level on the orb ring
       if (micLevelRing) {
         const scale = 1 + level * 0.4;
@@ -5082,6 +5086,15 @@ async function setupVoice() {
       }
       if (window._frostSetAudioLevel) window._frostSetAudioLevel(level);
     },
+  });
+
+  hologram = mountFrostHologram({
+    panel,
+    readState: () => ({
+      name: window._frostGetVisualState ? window._frostGetVisualState() : 'idle',
+      muted: voiceController.muted,
+    }),
+    isIdleStatus: () => statusIsIdle,
   });
 
   // Hand the controller to the readouts declared above. They were defined

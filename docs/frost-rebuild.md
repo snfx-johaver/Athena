@@ -100,6 +100,30 @@ Gateway/model processes, native media and state were disposable. This proves
 the native text-document transport and model reset, not every document format,
 live model interpretation or physical microphone behavior.
 
+### Compact Frost hologram
+
+The snowflake and idle model heading are replaced by an isolated procedural
+WebGL visual using the existing Three.js import. It is centered and clipped
+inside the existing orb; the original header and conversation dimensions are
+unchanged. Its footprint is capped at 176 by 64 CSS pixels, the existing orb
+height, and twice the measured original icon-plus-label height, whichever
+height is smallest. Original visuals remain available on removal.
+
+The visual reads the existing visual state and mute property, the existing
+measured microphone-level callback, and the existing error callback. Side bars
+represent recent measured amplitudes, not frequency bins. No new audio stream,
+analyser, lifecycle event, backend, tool policy or orchestration is added.
+Assistant output amplitude, frequency data and an authoritative success signal
+are not exposed at this presentation boundary, so those effects are omitted
+rather than simulated.
+
+Reduced motion renders a static frame; hidden/offscreen panels stop rendering.
+WebGL/context failure falls back to a static vector snowflake. Rendering caps
+device pixel ratio and releases its frame, observers, listeners and GPU
+resources when removed. Inert browser qualification covered real shader
+rendering and desktop/mobile bounds; physical voice reactivity still requires
+the user's microphone acceptance.
+
 These corrections are deployed, not just generator changes. Application
 payload `64e001af` runs as image
 `sha256:96df873a7f0a4ff488126f8783c0f29a30c1bc9cba40ac4ce02826ce07e6fe8b`.

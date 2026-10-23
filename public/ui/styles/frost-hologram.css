@@ -1,0 +1,47 @@
+.frost-hologram-mounted .frost-panel-icon,
+.frost-hologram-mounted .frost-panel-canvas,
+.frost-hologram-mounted .frost-hologram-idle-label {
+  visibility: hidden;
+}
+
+.frost-hologram {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: block;
+  max-height: 100%;
+  overflow: hidden;
+  overflow: clip;
+  contain: strict;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.frost-hologram-canvas,
+.frost-hologram-fallback {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.frost-hologram-fallback {
+  fill: none;
+  stroke: #9beaff;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.frost-hologram-ready .frost-hologram-fallback {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frost-hologram-mounted .frost-panel-orb {
+    transition: none;
+  }
+}

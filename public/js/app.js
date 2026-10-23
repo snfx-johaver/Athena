@@ -9076,7 +9076,7 @@
         var glowTime = 0;
 
         function drawPanelParticles(time) {
-          if (!panel.classList.contains('open')) {
+          if (!panel.classList.contains('open') || panel.classList.contains('frost-hologram-mounted')) {
             requestAnimationFrame(drawPanelParticles);
             return;
           }
