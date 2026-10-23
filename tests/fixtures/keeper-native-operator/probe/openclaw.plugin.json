@@ -1,0 +1,6 @@
+{
+  "id": "keeper-operator-probe",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["keeper_operator_probe"] },
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}

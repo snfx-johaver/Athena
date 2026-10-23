@@ -65,6 +65,69 @@ async function main() {
     assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/keeper-native/ontology?format=turtle');
     await ontologyTool.execute('ontology-default', {});
     assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/keeper-native/ontology');
+    async function operatorTests() {
+      const start = requests.length;
+      const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+      const savedWrite = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+      let current = true;
+      let runtimeEndpoint = endpoint;
+      const operatorContext = {
+        agentId: 'main', sessionKey: 'agent:main:operator-fixture',
+        senderIsOwner: false, conversationReadOrigin: 'direct-operator',
+        assertInvocationCurrent() { if (!current) throw new Error('operator request expired'); },
+        getRuntimeConfig: () => ({ plugins: { entries: {
+          'snfx-keeper-native': { enabled: true, config: { endpoint: runtimeEndpoint } },
+        } } }),
+      };
+      const make = ctx => Object.fromEntries(pluginModule.createKeeperTools({
+        config: { endpoint }, context: ctx, fetchImpl: fakeFetch,
+      }).map(tool => [tool.name, tool]));
+      const input = { idempotency_key: 'operator-inventory', source: 'homeassistant',
+        observed_at: new Date().toISOString(), records: [
+          { key: 'area:operator', kind: 'place', name: 'Operator fixture', facts: {} },
+        ] };
+      try {
+        const operator = make(operatorContext);
+        await operator.keeper_capabilities.execute('rpc-operator-read', {});
+        assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], 'operator');
+        await operator.keeper_inventory_reconcile.execute('rpc-operator-write', input);
+        assert.deepEqual(JSON.parse(requests.at(-1).init.body), input);
+        assert.equal(requests.at(-1).init.headers['x-openclaw-tool-call-id'], 'rpc-operator-write');
+        assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], undefined,
+          'An operator request is never attributed to an invented model run');
+        const hook = { agentId: 'main', sessionKey: operatorContext.sessionKey, toolCallId: 'rpc-operator-write' };
+        assert.equal(hooks[0].handler({ toolName: 'keeper_inventory_reconcile', params: input }, hook), undefined);
+        const retraction = { idempotency_key: 'retract', entity_id: '123e4567-e89b-42d3-a456-426614174001',
+          kind: 'fact', predicate: 'note', value: null, source: { system: 'fixture', key: '1' },
+          observed_at: input.observed_at, valid_from: input.observed_at, expected_revision: 1, status: 'retracted' };
+        assert.deepEqual(hooks[0].handler({ toolName: 'keeper_observation_write', params: retraction }, hook)
+          .requireApproval.allowedDecisions, ['allow-once', 'deny']);
+        const count = requests.length;
+        for (const extra of [{ conversationReadOrigin: undefined },
+          { assertInvocationCurrent: undefined }, { runId: context.runId }]) {
+          await assert.rejects(make({ ...operatorContext, ...extra }).keeper_inventory_reconcile
+            .execute('rpc-forged', input), /native OpenClaw invocation|native final effect authority/);
+        }
+        for (const extra of [{ conversationReadOrigin: 'direct-operator' }, { senderIsOwner: true },
+          { owner: 'another' }, { toolCallId: 'forged' }]) {
+          await assert.rejects(operator.keeper_inventory_reconcile.execute('rpc-forged', { ...input, ...extra }),
+            /not tool inputs|Invalid Keeper write input/);
+        }
+        await assert.rejects(operator.keeper_inventory_reconcile.execute('bad call id', input), /native OpenClaw invocation/);
+        current = false;
+        await assert.rejects(operator.keeper_inventory_reconcile.execute('rpc-expired', input), /operator request expired/);
+        current = true;
+        runtimeEndpoint = 'https://other.invalid/api/frost/keeper-native';
+        await assert.rejects(operator.keeper_inventory_reconcile.execute('rpc-endpoint-change', input), /native final effect authority/);
+        assert.equal(requests.length, count, 'Forged, stale or reconfigured requests cannot reach the service');
+      } finally {
+        requests.splice(start);
+        if (savedWrite === undefined) delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+        else process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedWrite;
+      }
+    }
+    await operatorTests();
     async function writeApprovalTests() {
     const writeToken = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
     const savedReadToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;

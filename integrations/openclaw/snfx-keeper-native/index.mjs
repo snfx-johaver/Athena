@@ -98,8 +98,7 @@ function effectInput(name, input) {
 
 export function keeperWriteApproval(event, context, config = {}) {
   if (!Object.hasOwn(WRITE_TOOLS, event.toolName)) return;
-  if (!context?.agentId || !context.sessionId || !context.sessionKey || !context.runId
-      || !context.toolCallId || context.abortSignal?.aborted) {
+  if (!context?.agentId || !context.sessionKey || !context.toolCallId || context.abortSignal?.aborted) {
     return { block: true, blockReason: 'Keeper write requires a current native tool invocation' };
   }
   let params;
@@ -135,17 +134,26 @@ function endpointFor(config = {}) {
   return url;
 }
 
-function invocationIdentity(context) {
+function isDirectOperator(context) {
+  return context?.conversationReadOrigin === 'direct-operator';
+}
+
+function invocationIdentity(context, toolCallId) {
+  const operator = isDirectOperator(context);
   if (typeof context?.agentId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(context.agentId)
       || typeof context.sessionKey !== 'string'
       || !context.sessionKey.trim() || context.sessionKey !== context.sessionKey.trim() || context.sessionKey.length > 255
       || /[\u0000-\u001f\u007f]/.test(context.sessionKey)
-      || typeof context.runId !== 'string' || !new RegExp(UUID, 'i').test(context.runId)
+      || (operator
+        ? context.runId !== undefined || typeof toolCallId !== 'string'
+          || !/^[\x21-\x7e]{1,255}$/.test(toolCallId)
+        : typeof context.runId !== 'string' || !new RegExp(UUID, 'i').test(context.runId))
       || typeof context.assertInvocationCurrent !== 'function') {
     throw new Error('Keeper requires a current native OpenClaw invocation');
   }
   context.assertInvocationCurrent();
-  return { agentId: context.agentId, sessionKey: context.sessionKey, runId: context.runId.toLowerCase() };
+  return { agentId: context.agentId, sessionKey: context.sessionKey,
+    ...(operator ? { kind: 'operator', toolCallId } : { runId: context.runId.toLowerCase() }) };
 }
 
 function queryString(params) {
@@ -162,8 +170,8 @@ function validateBody(params) {
 }
 
 async function requestKeeper({ config, context, method, path, params = {}, signal, fetchImpl = fetch,
-  write = false, assertAllowed = () => {} }) {
-  const identity = invocationIdentity(context);
+  write = false, assertAllowed = () => {}, toolCallId }) {
+  const identity = invocationIdentity(context, toolCallId);
   if (signal?.aborted) throw signal.reason || new Error('Keeper request cancelled');
   const token = String(process.env[write ? 'SNFX_KNOWLEDGE_WRITE_TOKEN' : 'SNFX_KNOWLEDGE_READ_TOKEN'] || '').trim();
   if (token.length < 32) throw new Error(`Keeper native ${write ? 'write' : 'read'} credential is not configured`);
@@ -179,7 +187,10 @@ async function requestKeeper({ config, context, method, path, params = {}, signa
       'content-type': 'application/json',
       'x-openclaw-agent-id': identity.agentId,
       'x-openclaw-session-key': identity.sessionKey,
-      'x-openclaw-run-id': identity.runId,
+      ...(identity.kind === 'operator' ? {
+        'x-openclaw-invocation-kind': 'operator',
+        'x-openclaw-tool-call-id': identity.toolCallId,
+      } : { 'x-openclaw-run-id': identity.runId }),
     },
     ...(method === 'GET' ? {} : { body: JSON.stringify(validateBody(params)) }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
@@ -203,7 +214,8 @@ async function requestKeeper({ config, context, method, path, params = {}, signa
 
 function inputObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Keeper input must be an object');
-  if (['owner', 'owner_id', 'plane', 'trust_domain', 'agentId', 'sessionKey', 'runId']
+  if (['owner', 'owner_id', 'plane', 'trust_domain', 'agentId', 'sessionKey', 'runId', 'invocationKind', 'toolCallId',
+    'conversationReadOrigin', 'senderIsOwner']
     .some(key => Object.hasOwn(value, key))) {
     throw new Error('Keeper owner and native identity are not tool inputs');
   }
@@ -215,9 +227,10 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
   const prepared = new WeakMap();
   const finalized = new WeakMap();
   const configuredEndpoint = () => endpointFor(config).toString();
-  function assertCurrent() {
-    invocationIdentity(context);
-    if (!context.sessionId || typeof context.getRuntimeConfig !== 'function') effectDenied();
+  function assertCurrent(toolCallId) {
+    invocationIdentity(context, toolCallId);
+    if ((!isDirectOperator(context) && !context.sessionId)
+        || typeof context.getRuntimeConfig !== 'function') effectDenied();
     const entry = context.getRuntimeConfig()?.plugins?.entries?.['snfx-keeper-native'];
     if (!entry || entry.enabled === false
         || endpointFor(entry.config || {}).toString() !== configuredEndpoint()) effectDenied();
@@ -258,8 +271,14 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       return params;
     },
     async execute(toolCallId, params, signal) {
-      const binding = finalized.get(params);
+      let binding = finalized.get(params);
       finalized.delete(params);
+      if (isDirectOperator(context)) {
+        // tools.invoke has authenticated request authority, not an agent-run effect lifecycle.
+        assertCurrent(toolCallId);
+        params = effectInput(name, params);
+        binding = { toolCallId, assertAllowed: () => assertCurrent(toolCallId) };
+      }
       if (!binding || binding.toolCallId !== toolCallId) effectDenied();
       const combinedSignal = signal && binding.signal
         ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal;
@@ -269,7 +288,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       };
       assertAllowed();
       const result = await requestKeeper({ config, context, method: definition.method, path: definition.path,
-        params, signal: combinedSignal, fetchImpl, write: true, assertAllowed });
+        params, signal: combinedSignal, fetchImpl, write: true, assertAllowed, toolCallId });
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
     },
   };
@@ -283,7 +302,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
       const mapped = map(inputObject(input || {}));
       return { content: [{ type: 'text', text: JSON.stringify(await requestKeeper({
         config, context, method: 'GET', path: mapped.path || route,
-        params: mapped.params || mapped, signal, fetchImpl,
+        params: mapped.params || mapped, signal, fetchImpl, toolCallId: callId,
       })) }] };
     },
   });
@@ -297,7 +316,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
         throw new Error('Unknown Keeper tool input');
       }
       return { content: [{ type: 'text', text: JSON.stringify(await requestKeeper({
-        config, context, method: 'POST', path: route, params, signal, fetchImpl,
+        config, context, method: 'POST', path: route, params, signal, fetchImpl, toolCallId: callId,
       })) }] };
     },
   });

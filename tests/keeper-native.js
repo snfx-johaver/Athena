@@ -99,6 +99,33 @@ async function main() {
       'x-openclaw-run-id': identity.runId,
     };
     const get = (route, overrides = {}) => fetch(base + route, { headers: { ...headers, ...overrides } });
+    const operatorHeaders = { ...headers };
+    delete operatorHeaders['x-openclaw-run-id'];
+    Object.assign(operatorHeaders, {
+      'x-openclaw-invocation-kind': 'operator', 'x-openclaw-tool-call-id': 'rpc-operator-fixture',
+    });
+    {
+      let result = await fetch(base + '/native/entities', { headers: operatorHeaders });
+      assert.equal(result.status, 200);
+      assert.deepEqual((await result.json()).entities.map(row => row.id), [entity.id]);
+      for (const invalid of [
+        { authorization: '' }, { 'x-openclaw-invocation-kind': 'other' },
+        { 'x-openclaw-tool-call-id': '' }, { 'x-openclaw-run-id': identity.runId },
+      ]) {
+        result = await fetch(base + '/native/entities', { headers: { ...operatorHeaders, ...invalid } });
+        assert.equal(result.status, invalid.authorization === '' ? 401 : 403,
+          'Attribution headers are never a substitute for authenticated service authority');
+      }
+      result = await fetch(base + '/native/inventory', {
+        method: 'POST', headers: { ...operatorHeaders, authorization: 'Bearer write-fixture',
+          'content-type': 'application/json' },
+        body: JSON.stringify({ idempotency_key: 'operator-native-inventory', source: 'homeassistant',
+          observed_at: new Date().toISOString(),
+          records: [{ key: 'area:operator', kind: 'place', name: 'Operator fixture', facts: {} }] }),
+      });
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).entities.length, 1);
+    }
     for (const format of ['json', 'turtle', 'shacl']) {
       const nativeOntology = await get('/native/ontology?format=' + format);
       assert.equal(nativeOntology.status, 200);
@@ -193,7 +220,8 @@ async function main() {
       domains = ['private', 'shared'];
       response = await mutate(route, body, { method, 'x-openclaw-run-id': 'invalid' });
       assert.equal(response.status, 403);
-      for (const untrusted of [{ owner: 'other-scope' }, { runId: identity.runId }, { unexpected: true }]) {
+      for (const untrusted of [{ owner: 'other-scope' }, { runId: identity.runId },
+        { conversationReadOrigin: 'direct-operator' }, { senderIsOwner: true }, { unexpected: true }]) {
         response = await mutate(route, { ...body, ...untrusted }, { method });
         assert.equal(response.status, 400);
       }

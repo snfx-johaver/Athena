@@ -10,6 +10,71 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
+## Authenticated operator invocation (plugin v1.4.0)
+
+OpenClaw 2026.10.6 supports an authenticated `tools.invoke` RPC without a model
+turn. Its input is `{name, args, agentId?, sessionKey?, confirm?,
+idempotencyKey?, conversationReadOrigin: "direct-operator"}`. The Gateway
+normalizes the origin from authenticated transport context: a server-attested
+agent runtime remains delegated even if it requests an operator marker. It
+authorizes the selected session/agent and applies native tool policy before
+dispatch. Keeper accepts this native context, not an origin or owner inside
+tool arguments. SDK `senderIsOwner` can be false for a legitimate operator;
+it is not a substitute for the Gateway's authorization.
+
+The version-2 plugin context must provide a live `assertInvocationCurrent`
+guard. Before an operator write, Keeper also checks the current enabled plugin
+configuration and exact HTTPS endpoint. Arguments are bounded, canonicalized
+and frozen before dispatch. Native cancellation, request/plugin retirement,
+service write authentication and private-domain checks remain authoritative.
+Native retraction approval is unchanged: an unconfirmed `tools.invoke`
+retraction returns `requiresApproval` without sending an HTTP effect.
+Ordinary writes introduce no new approval record or task admission.
+
+An operator request has **no model run ID**. Its transport sends
+`x-openclaw-invocation-kind: operator`, the actual
+`x-openclaw-tool-call-id`, and SDK agent/session attribution. It omits
+`x-openclaw-run-id`. Existing agent-run transport still uses the actual run UUID
+and its original single-use prepare/finalize binding. The service accepts
+exactly one identity shape, rejecting mixed operator/run attribution.
+These headers are provenance, **never authority**: both shapes still require
+the existing authenticated OpenClaw service credential and private domain.
+There is no body-supplied owner, native identity, or origin override, and no
+change to `PRIVATE_KEEPER_OWNER`. Source keys/observation times still describe
+the actual source evidence, not the operator as an invented model/source run.
+
+Rollout requires **both** `lib/keeperNativeRouter.js` and the complete v1.4.0
+plugin package. Deploy/restart only through the runtime owner. No database
+migration, credential rotation, new grant store or production ingestion is
+part of this change. An old service rejects operator attribution instead of
+silently fabricating a run. The configured app endpoint, distinct existing
+read/write tokens and native private scope remain unchanged.
+
+`tests/fixtures/keeper-native-operator/` qualifies this path with the unmodified
+plugin against real OpenClaw 2026.10.6 (image
+`sha256:c9773327185f1ab31f9788f303a98940207af575f763aabbf7689b731c2da058`).
+Run `sh /fx/boot.sh` with that fixture at `/fx`, the complete plugin at
+`/plugin`, and a **fresh** uid-1000-owned directory at `/work`. Source mounts
+are read-only; use `--network none --read-only --cap-drop ALL
+--security-opt no-new-privileges --user 1000:1000 --tmpfs /tmp:rw,size=256m`.
+Normalize shell CRLF to LF and remove world-writable mode bits from staged
+source files; neither condition is a plugin failure. Do not reuse prior state
+leases or mount production state. All credentials are synthetic and the only
+effect endpoint is a loopback HTTPS recorder.
+
+The six real-Gateway cases verify an exact inventory body and write credential,
+operator attribution with no run ID, three forged argument shapes, a delegated
+invocation, and unapproved retraction. Only the valid operator write reaches
+HTTPS; no model runs occur. An independent context probe verifies actual SDK
+origin/config availability. Local plugin tests additionally cover missing or
+expired guards, malformed attribution, endpoint changes and body forgery;
+real disposable PGlite/HTTP tests cover service authentication, owner isolation
+and inventory persistence. This does not prove production ingestion,
+source-tool availability through `tools.invoke`, or provider-backed semantic
+indexing. `tool_search` was not exposed by the production operator API during
+read-only discovery; do not infer that all deferred model tools are available
+through this RPC.
+
 ## OWL/RDF vocabulary (plugin v1.3.0)
 
 `keeper_ontology` accepts optional `format: "json" | "turtle" | "shacl"`.
