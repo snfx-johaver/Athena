@@ -8354,6 +8354,10 @@
         }
         var nativeConversation = window.SNFXNativeAgentModeEnabled === true
           && interactionMode === 'agent' && currentProvider === 'openclaw';
+        if (typeof nativeComposer !== 'undefined' && nativeComposer) {
+          nativeComposer.setNative(nativeConversation);
+          syncStopResponseControl();
+        }
         providerSelect.hidden = nativeConversation;
         modeSelect.hidden = nativeConversation;
         var candidates = interactionMode === 'agent'
@@ -9226,6 +9230,9 @@
       var voiceResponseBusy = false;
       function syncStopResponseControl() {
         stopResponseBtn.hidden = !activeClientTurn && !voiceResponseBusy;
+        if (typeof nativeComposer !== 'undefined' && nativeComposer) {
+          nativeComposer.setBusy(!!activeClientTurn || voiceResponseBusy);
+        }
       }
       window._frostSetVoiceResponseState = function(state) {
         voiceResponseBusy = !!(state.isSpeaking || state.isSynthesizing || state.isProcessing || state.isStreaming);
@@ -9243,6 +9250,8 @@
       var providerSelect = panel.querySelector('.frost-provider-select');
       var modeSelect = panel.querySelector('.frost-mode-select');
       var capabilitySelect = panel.querySelector('.frost-capability-select');
+      var nativeComposer = window.SNFXNativeComposer.mount(panel);
+      nativeComposer.setNative(window.SNFXNativeAgentModeEnabled === true);
       var historyToggle = panel.querySelector('.frost-history-toggle');
       var historyDrawer = panel.querySelector('.frost-history-drawer');
       var historyBackdrop = panel.querySelector('.frost-history-backdrop');
@@ -9401,6 +9410,7 @@
           if (clearGeneration !== historyClearGeneration || historyClearing
               || conversationGeneration !== browserConversationGeneration) return;
           var conversation = payload.conversation;
+          nativeComposer.reset();
           currentConversationId = conversation.id;
           currentConversationTitle = conversation.title;
           activeConversationStore.write(currentConversationId);
@@ -9566,6 +9576,7 @@
       historyBackdrop.addEventListener('click', function() { setHistoryDrawer(false); });
       newConversationBtn.addEventListener('click', function() {
         if (historyClearing) return;
+        nativeComposer.reset();
         browserConversationGeneration += 1;
         currentConversationId = '';
         currentConversationTitle = '';
@@ -9607,6 +9618,7 @@
               if (!body || !Number.isInteger(body.deleted) || body.deleted < 0) {
                 throw new Error('Chat history clearing returned no deletion result');
               }
+              nativeComposer.reset();
               currentConversationId = '';
               currentConversationTitle = '';
               selectedOpenclawModel = '';
@@ -11188,16 +11200,26 @@
       function sendMessage() {
         var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
-        if (!text || isStreaming || historyClearing) return;
+        if (isStreaming || historyClearing) return;
         if (window.SNFXNativeAgentModeEnabled === true) {
-          inputEl.value = '';
-          inputEl.style.height = 'auto';
-          appendMessage('user', text);
-          chatHistory.push({ role: 'user', content: text, channel: 'agent' });
-          persistDurableMessage('user', text, { mode: 'agent', provider: 'openclaw' });
-          doAgentTask(text, 'text', 'openclaw');
+          var attachments;
+          try {
+            attachments = typeof nativeComposer !== 'undefined' && nativeComposer ? nativeComposer.prepare() : [];
+          } catch (error) {
+            nativeComposer.report(error.message);
+            return;
+          }
+          if (!text && !attachments.length) return;
+          var objective = text || 'Please review the attached files.';
+          var displayed = objective + (attachments.length
+            ? '\n\nAttached: ' + attachments.map(function(file) { return file.fileName; }).join(', ') : '');
+          appendMessage('user', displayed);
+          chatHistory.push({ role: 'user', content: displayed, channel: 'agent' });
+          persistDurableMessage('user', displayed, { mode: 'agent', provider: 'openclaw' });
+          doAgentTask(objective, 'text', 'openclaw', null, { attachments: attachments, draftText: inputEl.value });
           return;
         }
+        if (!text) return;
         var publicSources = window.FrostSourcePolicy.sourceRequestPolicy(text);
         var widgetResult = !publicSources.publicOnly && globalThis.window && globalThis.window.SNFXHandleWidgetCommand
           ? globalThis.window.SNFXHandleWidgetCommand(text)
@@ -11446,7 +11468,7 @@
       }
       window._frostCreateAgentTaskCancelControl = createAgentTaskCancelControl;
 
-      function doAgentTask(objective, surface, runtimeId, signal) {
+      function doAgentTask(objective, surface, runtimeId, signal, nativeInput) {
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
         var conversationGeneration = browserConversationGeneration;
@@ -11576,6 +11598,8 @@
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
               ...(nativeTurn ? { mode: 'native-agent', conversationId: conversationId, turnId: nativeTurnId } : {}),
+              ...(nativeTurn && nativeInput && nativeInput.attachments.length
+                ? { attachments: nativeInput.attachments } : {}),
               ...(!nativeTurn && explicitAgentTaskExecution(objective)
                 ? { execution: explicitAgentTaskExecution(objective) } : {}),
               ...(taskModel ? { model: taskModel } : {}),
@@ -11599,6 +11623,13 @@
           });
         }).then(function(task) {
           createdTask = task;
+          if (task && nativeTurn && nativeInput && ownsConversation()) {
+            nativeComposer.commit(nativeInput.attachments);
+            if (inputEl.value === nativeInput.draftText) {
+              inputEl.value = '';
+              inputEl.style.height = 'auto';
+            }
+          }
           if (task) taskExecution = agentTaskVisibility(task, false);
           if (turn.interrupted) {
             if (task) requestInterruptedTaskCancellation(task);

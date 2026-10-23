@@ -1,0 +1,166 @@
+(function(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.SNFXNativeComposer = api;
+}(typeof globalThis !== 'undefined' ? globalThis : this, function() {
+  'use strict';
+  function mount(panel, win = window) {
+    const doc = panel.ownerDocument;
+    const box = panel.querySelector('.frost-input-box');
+    const input = panel.querySelector('.frost-input');
+    const modelRow = panel.querySelector('.frost-model-row');
+    const micRow = panel.querySelector('.frost-mic-row');
+    const send = panel.querySelector('.frost-send-btn');
+    const stop = panel.querySelector('.frost-stop-response');
+    const original = { placeholder: input.placeholder, sendText: send.textContent,
+      sendLabel: send.getAttribute('aria-label') };
+    const policy = win.SNFXNativeAttachments;
+    const positions = [modelRow, micRow, send, stop].map(node => ({
+      node, parent: node.parentNode, next: node.nextSibling,
+    }));
+    const toolbar = doc.createElement('div');
+    toolbar.className = 'frost-composer-toolbar';
+    const attach = doc.createElement('button');
+    attach.type = 'button';
+    attach.className = 'frost-attach-btn';
+    attach.textContent = '+';
+    attach.setAttribute('aria-label', 'Attach files');
+    attach.title = 'Attach files (3 MB total per message)';
+    const picker = doc.createElement('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.hidden = true;
+    const chips = doc.createElement('div');
+    chips.className = 'frost-attachments';
+    chips.setAttribute('aria-label', 'Attached files');
+    const status = doc.createElement('div');
+    status.className = 'frost-composer-status';
+    status.setAttribute('role', 'status');
+    const nativeLabel = doc.createElement('span');
+    nativeLabel.className = 'frost-composer-runtime';
+    nativeLabel.textContent = 'OpenClaw';
+    nativeLabel.title = 'Native main owns tools, workers and approvals';
+    toolbar.append(attach, nativeLabel);
+    let enabled = false;
+    let generation = 0;
+    let pending = 0;
+    let files = [];
+    let busy = false;
+    function report(message) { status.textContent = message; }
+    function render() {
+      chips.replaceChildren();
+      for (const file of files) {
+        const chip = doc.createElement('span');
+        chip.className = 'frost-attachment';
+        const name = doc.createElement('span');
+        name.textContent = file.fileName;
+        name.title = file.fileName + ' (' + Math.ceil(file.sizeBytes / 1024) + ' KB)';
+        const remove = doc.createElement('button');
+        remove.type = 'button';
+        remove.textContent = '\u00d7';
+        remove.setAttribute('aria-label', 'Remove ' + file.fileName);
+        remove.addEventListener('click', () => { files = files.filter(item => item !== file); render(); });
+        chip.append(name, remove);
+        chips.append(chip);
+      }
+      chips.hidden = !files.length;
+    }
+    async function addFiles(selected) {
+      if (!enabled || !selected.length) return;
+      const version = generation;
+      pending++;
+      report('Reading attachments...');
+      try {
+        const additions = [];
+        let bytes = files.reduce((sum, file) => sum + file.sizeBytes, 0);
+        for (const file of selected) {
+          bytes += file.size;
+          if (!file.size) throw new Error('Empty files cannot be attached: ' + file.name);
+          if (bytes > policy.MAX_TOTAL_BYTES) throw new Error('Attachments exceed the 3 MB total message upload limit');
+          const content = await new Promise((resolve, reject) => {
+            const reader = new win.FileReader();
+            reader.onload = () => resolve(String(reader.result).split(',')[1]);
+            reader.onerror = () => reject(new Error('Could not read ' + file.name));
+            reader.onabort = () => reject(new Error('Reading was cancelled: ' + file.name));
+            reader.readAsDataURL(file);
+          });
+          additions.push({ type: file.type.startsWith('image/') ? 'image' : 'file',
+            origin: 'file', fileName: file.name, mimeType: file.type || 'application/octet-stream',
+            content, sizeBytes: file.size });
+        }
+        if (version !== generation) return;
+        const normalized = policy.normalize(additions);
+        policy.normalize([...files, ...normalized]);
+        files = [...files, ...normalized];
+        report('');
+        render();
+      } catch (error) {
+        if (version === generation) report(error.message);
+      } finally {
+        if (version === generation) pending--;
+      }
+    }
+    attach.addEventListener('click', () => picker.click());
+    picker.addEventListener('change', () => {
+      void addFiles(Array.from(picker.files || []));
+      picker.value = '';
+    });
+    box.addEventListener('dragover', event => {
+      if (enabled && Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault();
+    });
+    box.addEventListener('drop', event => {
+      if (!enabled || !event.dataTransfer?.files?.length) return;
+      event.preventDefault();
+      void addFiles(Array.from(event.dataTransfer.files));
+    });
+    input.addEventListener('paste', event => {
+      if (!enabled || !event.clipboardData?.files?.length) return;
+      event.preventDefault();
+      void addFiles(Array.from(event.clipboardData.files));
+    });
+    return {
+      setNative(value) {
+        if (enabled === value) return;
+        enabled = value;
+        panel.toggleAttribute('data-native-composer', enabled);
+        if (enabled) {
+          input.placeholder = 'Message Frost';
+          panel.querySelector('.frost-model-select').setAttribute('aria-label', 'Conversation model');
+          box.append(chips, status, picker, toolbar);
+          toolbar.append(modelRow, micRow, send, stop);
+          send.textContent = '\u2191';
+          send.setAttribute('aria-label', 'Send message');
+          send.hidden = busy;
+        } else {
+          for (const { node, parent, next } of [...positions].reverse()) {
+            parent.insertBefore(node, next);
+          }
+          toolbar.remove();
+          chips.remove();
+          status.remove();
+          picker.remove();
+          this.reset();
+          send.hidden = false;
+          send.textContent = original.sendText;
+          input.placeholder = original.placeholder;
+          if (original.sendLabel === null) send.removeAttribute('aria-label');
+          else send.setAttribute('aria-label', original.sendLabel);
+        }
+      },
+      setBusy(value) { busy = value; send.hidden = enabled && busy; },
+      prepare() {
+        if (pending) throw new Error('Attachments are still being read. Wait before sending.');
+        policy.normalize(files);
+        return [...files];
+      },
+      commit(sent) {
+        files = files.filter(file => !sent.includes(file));
+        report('');
+        render();
+      },
+      reset() { generation++; pending = 0; files = []; report(''); render(); },
+      report,
+    };
+  }
+  return { mount };
+}));

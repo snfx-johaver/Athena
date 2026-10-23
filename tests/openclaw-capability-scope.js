@@ -51,6 +51,9 @@ function fixture(settings = {}) {
         created = true;
         return { ok: true, key: params.key, sessionId, runStarted: false, ...settings.creation };
       }
+      if (method === 'sessions.patch' && Object.hasOwn(params, 'model')) {
+        return { ok: true, key: params.key, entry: { sessionId } };
+      }
       if (method === 'sessions.messages.subscribe') return settings.subscription || {
         subscribed: true, key: params.key, agentId: params.agentId,
         approvalReplay: { sessionKey: params.key, updatedAtMs: 1, truncated: false, approvals: [] },
@@ -129,7 +132,8 @@ async function check(name, run) {
     assert.equal(request.expectedExistingSessionId, sessionId);
     assert.equal(request.expectedExistingSessionLifecycleRevision, revision);
     assert.deepEqual(request.capabilityScope, result.nativeCapabilityScopeReceipt.appliedScope);
-    assert.equal(methods.includes('sessions.patch'), false);
+    assert.equal(f.calls.some(call => call.method === 'sessions.patch'
+      && Object.hasOwn(call.params, 'toolOverrides')), false);
     assert.equal(methods.includes('sessions.abort'), false);
   });
   await check('absent scope is legacy, present empty is deny-all, present undefined is invalid before connection', async () => {
@@ -299,7 +303,7 @@ async function check(name, run) {
     assert.equal((await runOpenclawAgentTurn(f.options)).ok, true);
     assert.deepEqual(f.calls.filter(call => ['sessions.describe', 'sessions.create', 'sessions.messages.subscribe', 'agent']
       .includes(call.method)).map(call => call.method),
-    ['sessions.describe', 'sessions.create', 'sessions.describe', 'sessions.messages.subscribe', 'agent']);
+    ['sessions.describe', 'sessions.create', 'sessions.describe', 'sessions.describe', 'sessions.messages.subscribe', 'agent']);
     for (const creation of [{ sessionId: crypto.randomUUID() }, { runStarted: true }, { key: 'other' }]) {
       const invalid = fixture({ fresh: true, creation });
       const result = await runOpenclawAgentTurn(invalid.options);

@@ -11,6 +11,7 @@ const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { nativeAgentModeEnabled, ORIGIN } = require('../lib/nativeAgentMode');
 const { bindNativePresentation } = require('../lib/nativeAgentPresentation');
 const { sessionKeyFor } = require('../lib/openclawAgent');
+const { normalize: normalizeAttachments, MAX_TOTAL_BYTES } = require('../public/js/frost/nativeAttachments');
 
 const conversationId = crypto.randomUUID();
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -88,8 +89,9 @@ function nativeInput(objective) {
 }
 
 function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false,
-  attempts = 1, unavailable = false } = {}) {
+  attempts = 1, unavailable = false, modelMismatch = false, wrongChatRun = false } = {}) {
   const calls = [];
+  const connections = [];
   const lifecycle = [];
   const sessionId = crypto.randomUUID();
   const task = {
@@ -103,7 +105,7 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
     behavior: ['open', 'focus'], reason: 'runtime-request', source: 'openclaw',
     requestId: 'model-supplied-request', taskId: 'model-task', runId: 'model-run', ttlMs: 10000 };
   class GatewayClient {
-    constructor(options) { this.options = options; }
+    constructor(options) { this.options = options; connections.push(options); }
     start() {
       this.options.onHelloOk({
         type: 'hello-ok', server: { buildId: 'fixture', bootId: 'fixture', connId: 'fixture' },
@@ -116,6 +118,12 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
       if (method === 'sessions.describe') return {
         session: { key: params.key, sessionId, lifecycleRevision: 'fixture-revision' },
       };
+      if (method === 'sessions.patch') return {
+        ok: true, key: params.key, entry: { sessionId,
+          ...(params.model ? { modelOverride: modelMismatch ? 'wrong-model' : params.model.split('/').slice(1).join('/') || params.model,
+            providerOverride: params.model.includes('/') ? params.model.split('/')[0] : undefined } : {}),
+        },
+      };
       if (method === 'chat.history') return { messages: [] };
       if (method === 'sessions.messages.subscribe') return {
         subscribed: true, key: params.key, agentId: 'main',
@@ -125,7 +133,12 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
       if (method === 'sessions.list') return {
         sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null,
       };
-      if (method === 'agent') {
+      if (method === 'agent' || method === 'chat.send') {
+        if (method === 'chat.send') {
+          this.options.onEvent({ event: 'chat', payload: { state: 'final',
+            runId: wrongChatRun ? 'foreign-run' : params.idempotencyKey, sessionKey: params.sessionKey } });
+          return { status: 'started', runId: params.idempotencyKey };
+        }
         for (let attempt = 0; attempt < attempts; attempt++) {
           for (const [offset, phase] of [[1, 'start'], [2, 'result'], [2, 'result']]) {
             this.options.onEvent({ event: 'agent', payload: {
@@ -157,7 +170,7 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
     deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
     nativeAgentAdmission: async () => ({ ok: true }),
   });
-  return { task, calls, lifecycle, async run() {
+  return { task, calls, connections, lifecycle, async run() {
     return adapter.startNativeTurn(task, { onLifecycleEvent: async event => lifecycle.push(event) });
   } };
 }
@@ -253,6 +266,76 @@ async function voiceTransportControl(source, native) {
     assert.equal(f.tasks.size, 0);
     const legacy = await routeFixture({ enabled: false }).post({
       runtimeId: 'openclaw', objective: 'Hello', agentId: 'main',
+    });
+    const file = { type: 'file', origin: 'file', fileName: 'brief.txt', mimeType: 'text/plain',
+      content: Buffer.from('An inert attachment fixture.').toString('base64') };
+    await check('file payload validation measures decoded bytes and refuses malformed or oversized data', () => {
+      const normalized = normalizeAttachments([file]);
+      assert.equal(normalized[0].sizeBytes, Buffer.byteLength('An inert attachment fixture.'));
+      assert.equal(normalizeAttachments([{ ...file, content: Buffer.alloc(MAX_TOTAL_BYTES).toString('base64') }])[0].sizeBytes,
+        MAX_TOTAL_BYTES);
+      for (const files of [null, [{ ...file, content: 'not-base64' }], [{ ...file, fileName: '../other.txt' }],
+        [{ ...file, content: '====' }], [{ ...file, content: '' }], [{ ...file, sizeBytes: 1 }],
+        [{ ...file, path: '/a/native/path' }], [{ ...file, content: Buffer.alloc(MAX_TOTAL_BYTES + 1).toString('base64') }]]) {
+        assert.throws(() => normalizeAttachments(files));
+      }
+    });
+    await check('actual owned task POST binds files to replay identity and omits binary data from browser payloads', async () => {
+      const f = routeFixture();
+      const input = { ...nativeInput('Review this file'), attachments: [file] };
+      const result = await f.post(input);
+      assert.equal(result.status, 202);
+      assert.equal(result.task.repository_context.nativeAgent.attachments[0].fileName, 'brief.txt');
+      assert.equal(result.task.repository_context.nativeAgent.attachments[0].content, undefined);
+      assert.equal(f.tasks.get(result.task.id).repository_context.nativeAgent.attachments[0].content, file.content);
+      assert.equal((await f.post(input)).task.id, result.task.id);
+      for (const attachments of [[], [{ ...file, fileName: 'other.txt' }],
+        [{ ...file, content: Buffer.from('replacement').toString('base64') }]]) {
+        assert.equal((await f.post({ ...input, attachments })).status, 409);
+      }
+      assert.equal((await f.post({ ...nativeInput('Invalid'), attachments: [{ ...file, path: '/native/file' }] })).status, 400);
+      assert.equal((await f.post({ ...nativeInput('Not owned'), attachments: [file] }, 'bob')).status, 404);
+      assert.equal(f.queued.length, 1);
+      const legacy = routeFixture({ enabled: false });
+      assert.equal((await legacy.post({ runtimeId: 'openclaw', objective: 'Review', attachments: [file] })).status, 409);
+      assert.equal(legacy.queued.length, 0);
+    });
+    await check('native files use chat.send without inventing an agent upload or flattening file bytes into message text', async () => {
+      const f = runtimeFixture();
+      f.task.repository_context.nativeAgent.attachments = normalizeAttachments([file]);
+      f.task.repository_context.chatModel = 'mock/chosen-model';
+      const result = await f.run();
+      assert.equal(result.ok, true, JSON.stringify(result));
+      const dispatch = f.calls.find(call => call.method === 'chat.send').params;
+      assert.equal(f.calls.some(call => call.method === 'agent'), false);
+      assert.equal(dispatch.message, f.task.objective);
+      assert.equal(dispatch.attachments[0].content, file.content);
+      assert.equal(dispatch.idempotencyKey, f.task.repository_context.nativeAgent.runId);
+      assert.equal(dispatch.sessionKey, f.task.repository_context.nativeAgent.sessionKey);
+      assert.equal(dispatch.model, undefined, 'chat.send does not accept a model field');
+      assert.equal(dispatch.suppressCommandInterpretation, undefined,
+        'A native user send must not set admin-only system provenance fields');
+      assert.equal(f.calls.find(call => call.method === 'sessions.patch').params.model, 'mock/chosen-model');
+      const auto = runtimeFixture();
+      auto.task.repository_context.nativeAgent.attachments = normalizeAttachments([file]);
+      assert.equal((await auto.run()).ok, true);
+      assert.equal(auto.connections[0].scopes.includes('operator.admin'), false,
+        'Auto document uploads need ordinary operator authority, not added elevation');
+      assert.equal(auto.calls.find(call => call.method === 'sessions.patch').params.model, null,
+        'Auto clears native conversation overrides instead of inheriting the last pinned attachment model');
+      const mismatch = runtimeFixture({ modelMismatch: true });
+      mismatch.task.repository_context.chatModel = 'mock/chosen-model';
+      assert.equal((await mismatch.run()).nativeSubmission.state, 'not_submitted');
+      assert.equal(mismatch.calls.some(call => ['agent', 'chat.send'].includes(call.method)), false);
+      const foreign = runtimeFixture({ wrongChatRun: true });
+      foreign.task.repository_context.nativeAgent.attachments = normalizeAttachments([file]);
+      const unbound = await foreign.run();
+      assert.equal(unbound.toolAudit.status, 'invalid', 'foreign chat events cannot establish native audit identity');
+      const scoped = runtimeFixture();
+      scoped.task.repository_context.nativeAgent.attachments = normalizeAttachments([file]);
+      scoped.task.repository_context.nativeAgent.capabilityScope = { version: 1, allowedTools: [] };
+      assert.equal((await scoped.run()).nativeSubmission.state, 'not_submitted');
+      assert.equal(scoped.connections.length, 0, 'Unsupported file/scope composition cannot silently drop the scope');
     });
     assert.equal(legacy.status, 202);
     assert.equal(legacy.task.repository_context.execution.operation, 'turn.resolve');

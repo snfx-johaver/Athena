@@ -135,6 +135,13 @@ function fakePackages(scenario = {}) {
       }
       if (method === 'sessions.patch') {
         if (scenario.patchError) throw scenario.patchError;
+        if (Object.hasOwn(params, 'model')) return {
+          ok: true, key: params.key, entry: {
+            sessionId: 'prepared-session',
+            ...(params.model ? { modelOverride: params.model.split('/').slice(1).join('/') || params.model,
+              ...(params.model.includes('/') ? { providerOverride: params.model.split('/')[0] } : {}) } : {}),
+          },
+        };
         scenario.policyApplied = true;
         scenario.appliedOverrides = params.toolOverrides;
         return scenario.patchReceipt || {
@@ -1997,7 +2004,8 @@ async function httpTurnFixture(options = {}) {
       assert.equal(positive.result.nativeSubmission.state, 'terminal');
       assert.equal(positive.scenario.agentCalls.length, 1);
       assert.equal(positive.scenario.clients[0].calls.some(c =>
-        ['sessions.patch', 'tools.effective', 'sessions.abort'].includes(c.method)), false);
+        ['tools.effective', 'sessions.abort'].includes(c.method)
+        || c.method === 'sessions.patch' && Object.hasOwn(c.params, 'toolOverrides')), false);
       assert.equal(positive.lifecycle.filter(e => e.tool === 'tool_describe').length, 2);
       assert.deepEqual(positive.result.observedToolSources,
         [{ url: 'https://docs.example.org/native', toolName: 'web_search', toolCallId: 'nested' }]);
@@ -2070,7 +2078,8 @@ async function httpTurnFixture(options = {}) {
         assert.equal(scenario.agentParams.message, task.objective);
         assert.equal(scenario.agentParams.extraSystemPrompt, undefined,
           'native main receives no SNFX planner, receipt or response-policy system prompt');
-        assert.equal(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'), false,
+        assert.equal(scenario.clients[0].calls.some(call => call.method === 'sessions.patch'
+          && Object.hasOwn(call.params, 'toolOverrides')), false,
           'native config defaults are not replaced with a legacy empty routing cap');
         scenario.agentError = new packages.GatewayClientRequestError(
           `Session "${sessionKeyFor(seed)}" is archived. Restore it before starting new work.`,

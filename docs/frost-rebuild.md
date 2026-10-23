@@ -64,6 +64,42 @@ The correction disables manual capture while muted, refuses capture at the
 controller boundary, and ends in-flight microphone capture without cancelling
 native work or stopping ordinary speaker output.
 
+The native composer groups the message, model picker, microphone enable/mute,
+record button and Send/Stop in one box. Attachments can be selected, dropped or
+pasted, reviewed as removable filename chips and submitted with or without
+message text. They remain browser-local drafts until Send; a failed admission
+keeps the draft, and opening or starting another conversation clears its files.
+The current JSON transport allows 3 MiB of file contents per message. This is
+a transport ceiling, not a new file-access or approval policy.
+
+The installed Gateway's `agent` RPC accepts images but rejects documents.
+Attachment turns therefore use its native `chat.send`, on the same main-agent
+conversation and reserved run ID, with native media processing and retention.
+Text-only and voice turns retain `agent`; this is not a second interaction mode,
+worker or SNFX orchestration route. Native `agent.wait`, task recovery,
+approvals and Stop remain shared. The existing model selection is mirrored to
+the native conversation through `sessions.patch`, including clearing overrides
+for Auto; no global model defaults or tool permissions are changed.
+The attachment body and filename/MIME metadata are bound into the existing
+turn hash. Contents persist in the existing private task context for durable
+dispatch, not a second upload store, and browser task projections omit the
+base64 data. SNFX does not extract documents or claim that a model has read a
+file merely because the upload succeeded. The pinned native `chat.send`
+contract cannot carry the optional public-only capability scope; combining
+that scope with files reports an explicit unsupported result, without dispatch.
+No copied read-only permission picker or unconnected reasoning switch is added.
+
+An isolated acceptance against the pinned `openclaw:snfx-release-17c8d17a`
+Gateway (Node 24.21) exercised the actual adapter and native document parser:
+a text document reached the scripted model as file contents, returned a visible
+terminal answer with a pinned model, then with ordinary Auto authority, and a
+subsequent text-only `agent` turn used the default model again. Two `chat.send`
+requests and one `agent` request shared the exact native conversation. The
+fixture had no external network or production integrations, and its container,
+Gateway/model processes, native media and state were disposable. This proves
+the native text-document transport and model reset, not every document format,
+live model interpretation or physical microphone behavior.
+
 These corrections are deployed, not just generator changes. Application
 payload `64e001af` runs as image
 `sha256:96df873a7f0a4ff488126f8783c0f29a30c1bc9cba40ac4ce02826ce07e6fe8b`.
