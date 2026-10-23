@@ -33,7 +33,56 @@ native skills remain discoverable. Historical preparation/cutover records below
 describe the original deployment and are not the corrected capability policy.
 The requested board-refresh cadence is daily at 08:00 Europe/Amsterdam.
 
-### Native conversation controls
+### Request journeys and native delegation correction
+
+Activity includes the selected request's observed journey, restored from its
+owned task snapshot and durable event endpoint. The existing task refresh
+drives it; it adds no scheduler, dispatcher or execution route. Recent requests
+can be selected after reload. Gateway acceptance, main, native tools, observed
+model and terminal outcome appear only when reported. Repeated tool updates
+share one touchpoint; child-agent edges remain separate from the root's ordered
+touchpoints and require exact parent session/run attribution. Times are observed
+offsets from admission, not invented hop latencies. Missing coverage and refresh
+failures remain explicit. A completed model turn does not certify an action's
+effect. Hiding history leaves native audit records intact.
+
+The simplified native target accidentally removed `subagents.allowAgents`.
+The installed OpenClaw resolves an absent setting to self-only: a real Cloud
+`agents_list` call consequently returned only main. The target now inherits
+native `allowAgents: ["*"]` across retained agents, preserving native concurrency,
+depth and effect approvals rather than introducing a persona permission layer.
+The guarded native configuration command applied this change without a Gateway
+restart. Subsequent actual Auto listing returned all twelve configured agents.
+A real Cloud main-to-Grid diagnostic returned `GRID_NATIVE_READY`, with a
+settled native child whose spawn parent matched the exact root run. No device
+action was used for that qualification.
+
+The reported `type`/`text` JSON was already inside the local model's assistant
+text in native history; it was not an unrendered native content-block object
+at the SNFX boundary. Clean diagnostic turns returned plain prose. Existing
+history is not silently rewritten or parsed as if malformed model text were an
+execution receipt. This does not qualify Auto's behavior in that older
+conversation, nor prove that the earlier light requests operated a device.
+
+### Wake capture and rendering cost
+
+Pre-listener capture and transcription now participate in the existing visual
+state mapping. A completed transcription cannot overwrite a newer capture or
+another pending transcription with idle. Retired recorder/transcription
+callbacks cannot trigger a resumed listener, recorder failures report unavailable
+instead of listening, and the transcription deadline also covers reading the
+response body. These are capture/presentation corrections, not another agent
+loop. Consistent physical wake recognition still needs user acceptance.
+
+The avatar keeps its resolution, frame scheduling, forty-two particles and
+glass/state effects. Twelve-to-twenty-four frequency interpolation is computed
+once per frame instead of repeating the same twelve-band loop at every bar in
+every fragment; numerical controls compare it with the original calculation.
+Particle cores, halos and trails are larger. The transparent render has motion
+margins on narrow panels and a transparent outer edge, so floating geometry
+does not terminate at the canvas sides.
+
+### Single native conversation route
 
 Native mode has one conversation route through OpenClaw main, for both text
 and voice. The old Chat/Agent switch and provider/tool-grant pickers are not

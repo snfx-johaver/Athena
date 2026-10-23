@@ -18,7 +18,7 @@ uniform float uListening;
 uniform float uSpeaking;
 uniform float uError;
 uniform float uInvite;
-uniform float uHistory[12];
+uniform float uBars[24];
 const float PI = 3.14159265359;
 
 mat2 turn(float a) { return mat2(cos(a), -sin(a), sin(a), cos(a)); }
@@ -30,7 +30,9 @@ float light(float distance, float width) {
   return exp(-distance*distance/(width*width));
 }
 void main() {
-  vec2 p = (vUv-.5)*vec2(uSize.x/uSize.y,1.0)*2.0;
+  vec2 viewport = vec2(uSize.x/uSize.y,1.)*1.22;
+  float reach = min(1.,max(.1,(viewport.x-.28)/2.5));
+  vec2 p = (vUv-.5)*viewport*2.0;
   float invitationPulse = pow(max(0.,sin(uTime*.65)),18.)*uInvite;
   p -= vec2(sin(uTime*.9)*.07,sin(uTime*1.35)*.12)*uInvite;
   p = turn(sin(uTime*.65)*.065*uInvite)*p/(1.+uInvite*.045+invitationPulse*.07);
@@ -96,12 +98,12 @@ void main() {
     float index = float(orbit);
     float tilt = -.3+index*.6+sin(uTime*.28+index)*.12;
     vec2 q = turn(tilt)*p;
-    q /= vec2(1.72,.38+index*.07);
+    q /= vec2(1.72*reach,.38+index*.07);
     float angle = atan(q.y,q.x);
     float trail = .3+.7*pow(.5+.5*cos(angle-uTime*(.65-index*1.1)),3.);
     color += ice*light(abs(length(q)-1.),.009)*trail*.65;
     float phase = uTime*(.65-index*1.1)+index*PI;
-    vec2 point = turn(-tilt)*(vec2(cos(phase),sin(phase))*vec2(1.72,.38+index*.07));
+    vec2 point = turn(-tilt)*(vec2(cos(phase),sin(phase))*vec2(1.72*reach,.38+index*.07));
     float distance = length(p-point);
     color += white*light(distance,.022)*1.5+ice*light(distance,.07)*.45;
   }
@@ -117,33 +119,25 @@ void main() {
     float phase = index*2.39996+uTime*(.13+mod(index,3.)*.045);
     float drift = fract(index*.618+uTime*.045);
     float r = .73+drift*1.45;
-    vec2 point = vec2(cos(phase),sin(phase)*.36)*r;
+    vec2 point = vec2(cos(phase)*reach,sin(phase)*.36)*r;
     float life = smoothstep(0.,.15,drift)*(1.-smoothstep(.75,1.,drift));
-    float glint = .3+.6*pow(sin(index*5.+uTime*1.4)*.5+.5,8.);
+    float glint = .55+.75*pow(sin(index*5.+uTime*1.4)*.5+.5,8.);
     float distance = length(p-point);
     float brightness = life*(glint+uLevel*.4+uProcessing*.65);
-    color += white*light(distance,.012+mod(index,3.)*.003)*brightness;
-    color += ice*light(distance,.045)*brightness*.25;
-    vec2 tangent = normalize(vec2(-sin(phase),cos(phase)*.36));
+    color += white*light(distance,.027+mod(index,3.)*.006)*brightness;
+    color += ice*light(distance,.08)*brightness*.4;
+    vec2 tangent = normalize(vec2(-sin(phase)*reach,cos(phase)*.36));
     float streak = segment(p,point,point-tangent*(.02+uProcessing*.09));
-    color += ice*light(streak,.007)*brightness*(.15+uProcessing*.4);
+    color += ice*light(streak,.012)*brightness*(.25+uProcessing*.4);
   }
 
   // Mirrored measured frequency bands; callback-only callers use amplitude history.
-  float barEnd = min(2.32,uSize.x/uSize.y-.12);
+  float barEnd = min(2.32,viewport.x-.3);
   for (int bar=0; bar<24; bar++) {
     float t = float(bar)/23.;
-    float position = t*11.;
-    float bandValue = 0.;
-    float weight = 0.;
-    for (int band=0; band<12; band++) {
-      float blend = max(0.,1.-abs(position-float(band)));
-      bandValue += uHistory[band]*blend;
-      weight += blend;
-    }
     float taper = pow(1.-t,1.6);
     float x = mix(.97,barEnd,t);
-    float height = bandValue/max(weight,.001)*.48*taper;
+    float height = uBars[bar]*.48*taper;
     float dx = abs(abs(p.x)-x);
     float cap = 1.-smoothstep(max(0.,height-.014),height+.01,abs(p.y));
     float body = (1.-smoothstep(.007,.019,dx))*cap;
@@ -156,12 +150,23 @@ void main() {
   float side = clamp((abs(p.x)-.95)/max(.01,barEnd-.95),0.,1.);
   float baseline = smoothstep(.92,1.,abs(p.x))*pow(1.-side,1.6);
   color += ice*light(p.y,.009)*baseline*uLevel*.3;
+  color *= 1.-smoothstep(.96,1.,max(abs(vUv.x*2.-1.),abs(vUv.y*2.-1.)));
   float alpha = clamp(max(color.r,max(color.g,color.b)),0.,1.);
   gl_FragColor = vec4(color/max(alpha,.001),alpha);
 }`;
 
 export function normalizeLevel(value) {
   return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+}
+
+export function interpolateFrequencyBands(bands, output = new Float32Array(24)) {
+  for (let bar = 0; bar < 24; bar++) {
+    const position = bar*11/23;
+    const lower = Math.floor(position);
+    const blend = position-lower;
+    output[bar] = bands[lower]*(1-blend)+bands[Math.min(11, lower+1)]*blend;
+  }
+  return output;
 }
 
 export function smoothLevel(current, target, seconds) {
@@ -253,7 +258,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=4';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=5';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -268,7 +273,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     uSize: { value: null }, uTime: { value: 0 }, uLevel: { value: 0 },
     uProcessing: { value: 0 }, uListening: { value: 0 }, uSpeaking: { value: 0 }, uError: { value: 0 },
     uInvite: { value: 0 },
-    uHistory: { value: history },
+    uBars: { value: new Float32Array(24) },
   };
 
   function resize() {
@@ -311,6 +316,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       history[0] = level;
       nextHistory = now+45;
     }
+    interpolateFrequencyBands(history, uniforms.uBars.value);
     const speaking = (audio ? audio.speaking : state.speaking) ? 1 : 0;
     const processing = !speaking && (state.processing || mode.processing) ? 1 : 0;
     const inviting = invitationAvailable(state, target) && !speaking && !processing && now-errorAt > 900;

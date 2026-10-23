@@ -10,6 +10,7 @@
   left: 50%;
   transform: translateX(-50%);
   display: block;
+  background: transparent;
   max-height: 176px;
   overflow: hidden;
   overflow: clip;

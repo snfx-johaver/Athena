@@ -11623,6 +11623,7 @@
           });
         }).then(function(task) {
           createdTask = task;
+          if (task && nativeTurn) updateRequestPath(task.status, { taskId: task.id }, requestPath.id);
           if (task && nativeTurn && nativeInput && ownsConversation()) {
             nativeComposer.commit(nativeInput.attachments);
             if (inputEl.value === nativeInput.draftText) {

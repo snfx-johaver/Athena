@@ -3414,6 +3414,29 @@ async function httpTurnFixture(options = {}) {
         terminalReply: { disposition: 'suppressed', text: 'Hidden reply' },
       }), '');
     });
+    await check('observed model metadata requires an explicitly correlated assistant', async () => {
+      for (const correlation of ['current', 'foreign', 'absent']) {
+        const scenario = { terminal: {
+          status: 'ok', terminalReply: { disposition: 'visible', text: 'MODEL_OK' },
+        } };
+        scenario.afterMessages = () => [{
+          role: 'assistant', content: 'MODEL_OK', provider: 'vllm', model: 'nemotron',
+          __openclaw: { seq: 2, ...(correlation === 'absent' ? {} : {
+            runId: correlation === 'current' ? scenario.agentParams.idempotencyKey : 'previous-run',
+          }) },
+        }];
+        const result = await runOpenclawAgentTurn({
+          env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+            OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
+          messages: [{ role: 'user', content: 'Report the measured model.' }],
+          sessionId: 'model-evidence-' + correlation,
+          clientPackages: fakePackages(scenario),
+          deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-model-'))),
+        });
+        assert.equal(result.ok, true);
+        assert.equal(result.model, correlation === 'current' ? 'vllm/nemotron' : undefined);
+      }
+    });
     await check('a run receipt wins over delayed unrelated assistant history', async () => {
       const result = await runOpenclawAgentTurn({
         env: {

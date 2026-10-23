@@ -365,11 +365,11 @@ class FrostState {
  */
 function stateFromFlags(flags) {
   const f = flags || {};
-  if (f.isRecording) return STATES.LISTENING;
+  if (f.isRecording || f.preListenerState === 'capturing') return STATES.LISTENING;
   // BEFORE isProcessing, because the transcribe path sets both. Transcribing is
   // the more specific claim: it says which wait the user is in, where
   // `thinking` only says that some wait is happening.
-  if (f.isTranscribing) return STATES.TRANSCRIBING;
+  if (f.isTranscribing || f.preListenerState === 'transcribing') return STATES.TRANSCRIBING;
   if (f.isConfirming) return STATES.CONFIRMING;
   if (f.isSynthesizing) return STATES.SYNTHESIZING;
   if (f.isStreaming) return STATES.STREAMING;

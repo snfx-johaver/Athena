@@ -515,6 +515,35 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+.frost-cc-active .frost-request-flow-picker {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  color: var(--text);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+.frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-track {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: 320px;
+  overflow-y: auto;
+}
+.frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-connector { display: none; }
+.frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-request {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+.frost-cc-active .frost-request-flow-handoffs {
+  font-size: .72rem;
+  overflow-wrap: anywhere;
+}
 .frost-cc-active .frost-request-flow[data-status="completed"] .frost-request-flow-status { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
 .frost-cc-active .frost-request-flow[data-status="failed"] .frost-request-flow-status { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .frost-cc-active .frost-request-flow[data-status="interrupted"] .frost-request-flow-status { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }

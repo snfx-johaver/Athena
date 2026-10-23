@@ -7,11 +7,11 @@ import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=15';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
-import { VoiceController } from './VoiceController.js?v=94';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=5';
+import { VoiceController } from './VoiceController.js?v=95';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
-import { mountFrostHologram } from './hologram.js?v=5';
+import { mountFrostHologram } from './hologram.js?v=6';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
 
 // ---- FROST VOICE INTEGRATION ----
@@ -1346,6 +1346,7 @@ async function setupVoice() {
     function renderAgentTasks(allTasks, scope) {
       if (scope === layoutStore.accountScope) {
         const hidden = hiddenAgentTaskSignatures(scope);
+        nativeRequestView?.updateTasks(allTasks, hidden);
         agentTaskFlow.element.hidden = nativeActivityEnabled && !agentTaskFlows(allTasks, hidden).length;
         agentTaskFlow.update(allTasks, hidden);
         const tasks = allTasks.filter(task => !hidden.has(terminalTaskSignature(task)));
@@ -1482,6 +1483,7 @@ async function setupVoice() {
       } catch (error) {
         if (generation !== agentTasksGeneration || scope !== layoutStore.accountScope) return;
         agentTaskFlow.unavailable();
+        nativeRequestView?.unavailable('Task refresh failed; request journey is last known evidence: ' + error.message);
         agentTasksSummary.textContent = agentTasksList.childElementCount
           ? 'Refresh failed. Showing the last known agent task state: ' + error.message
           : 'Agent task state is unavailable: ' + error.message;
@@ -4899,7 +4901,7 @@ async function setupVoice() {
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         if (window._frostSetListening) window._frostSetListening(false);
       } else if (visualState === 'listening') {
-        setStatus('🎙️ Listening...');
+        setStatus(state.preListenerState === 'capturing' ? '🎙️ Capturing speech...' : '🎙️ Listening...');
         if (mic) mic.classList.add('active');
         if (micIcon) micIcon.textContent = '⏹️';
         if (window._frostSetListening) window._frostSetListening(true);
@@ -5103,6 +5105,7 @@ async function setupVoice() {
       listening: voiceController.isListening || voiceController.isRecording,
       speaking: voiceController.isSpeaking,
       processing: voiceController.isProcessing || voiceController.isTranscribing
+        || voiceController.preListenerState === 'transcribing'
         || voiceController.isSynthesizing || voiceController.isStreaming
         || visualResponseControl?.hidden === false,
       inviting: voiceController.isListening && !voiceController.isRecording

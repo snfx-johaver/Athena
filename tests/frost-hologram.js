@@ -66,7 +66,7 @@ function fixture() {
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   };
   vm.runInNewContext(source.replace(/^export /gm, '') +
-    '\nglobalThis.api = { normalizeLevel, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, mountFrostHologram };',
+    '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, mountFrostHologram };',
   context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
   return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, imports: () => imports };
 }
@@ -110,12 +110,35 @@ check('state colors and intensity ease continuously at any frame rate', () => {
 });
 check('glass bars interpolate measured bands and taper smoothly to a contained endpoint', () => {
   assert.match(source, /bar<24/);
-  assert.match(source, /bandValue \+= uHistory\[band\]\*blend/);
+  assert.match(source, /float height = uBars\[bar\]\*\.48\*taper/);
   assert.match(source, /float taper = pow\(1\.-t,1\.6\)/);
-  assert.match(source, /min\(2\.32,uSize\.x\/uSize\.y-\.12\)/);
+  assert.match(source, /min\(2\.32,viewport\.x-\.3\)/);
+  assert.match(source, /vec2\(uSize\.x\/uSize\.y,1\.\)\*1\.22/);
+  assert.match(source, /vec2\(cos\(phase\)\*reach,sin\(phase\)\*\.36\)\*r/);
+  assert.match(source, /vec2\(1\.72\*reach,\.38\+index\*\.07\)/);
+  assert.match(source, /light\(distance,\.027\+mod\(index,3\.\)\*\.006\)/);
+  assert.match(source, /color \*= 1\.-smoothstep\(\.96,1\./);
   assert.match(source, /ice\*body\*\.2\+white\*rim\*\.45/);
   assert.match(source, /particle<42/);
   assert.match(source, /uniforms\.uProcessing\.value\*2\.6/);
+});
+check('frequency interpolation matches the original shader without repeating it per pixel', () => {
+  const output = new Float32Array(24);
+  for (const bands of [new Float32Array(12), new Float32Array(12).fill(1),
+    Float32Array.from({ length: 12 }, (_, i) => i/11),
+    Float32Array.from({ length: 12 }, (_, i) => i%2)]) {
+    assert.equal(f.interpolateFrequencyBands(bands, output), output);
+    for (let bar = 0; bar < 24; bar++) {
+      let value = 0, weight = 0;
+      for (let band = 0; band < 12; band++) {
+        const blend = Math.max(0, 1-Math.abs(bar*11/23-band));
+        value += bands[band]*blend;
+        weight += blend;
+      }
+      assert.ok(Math.abs(output[bar]-value/weight) < 1e-7);
+    }
+  }
+  assert.doesNotMatch(source.slice(source.indexOf('for (int bar'), source.indexOf('float side =')), /for \(int band/);
 });
 check('idle invitation requires an available microphone and yields to real activity', () => {
   const idle = { inviting: true, muted: false };
