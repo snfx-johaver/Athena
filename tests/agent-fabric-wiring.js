@@ -24,6 +24,62 @@ function check(name, fn) {
 
 console.log('Agent fabric wiring\n');
 
+check('modern recovery renders reply state without inventing current-turn descendants', () => {
+  const vm = require('vm');
+  const app = read('public/js/app.js');
+  function renderer(source) {
+    const match = source.match(/onSnapshot: (function\(latest\) \{[^]*?)\n            \},\n            onEvent:/);
+    assert.ok(match, 'Execute the shipped recovery snapshot callback');
+    const message = { innerHTML: '', children: [], appendChild(child) { this.children.push(child); } };
+    const context = { turn: { interrupted: false }, nativeDecisionInFlight: false,
+      nativeDecisionNeedsRefresh: false, visibleNativeApproval: null,
+      task: { title: 'Recovered conversation' }, taskExecution: {}, cancelControl: {},
+      taskMessage: message, formatMarkdown: value => value,
+      appendExecutionVisibility() {}, renderVisibleApproval() {} };
+    vm.runInNewContext('this.snapshot = ' + match[1] + '\n}', context);
+    return { snapshot: context.snapshot, message, context };
+  }
+  function verify(source) {
+    const view = renderer(source);
+    for (const [status, label] of Object.entries({
+      reply_observed: 'Native reply received', aborted: 'Native reply stopped',
+      failed: 'Native reply failed', unknown: 'Native reply state unknown',
+    })) {
+      view.snapshot({ status: 'completed', native_projection: {
+        protocol: 'openclaw-chat-v1', turn: { status, delegation: {
+          status: 'observed', attribution: 'session-only', childSessionKeys: ['child-session'],
+          hasActiveSubagentRun: true,
+        } }, graph: { status: 'unavailable' }, approvals: { status: 'available' },
+      } });
+      assert.ok(view.message.innerHTML.includes(label), label);
+      assert.doesNotMatch(view.message.innerHTML, /undefined|attributed descendants|Current turn:|settled/i);
+      assert.match(view.message.innerHTML, /tool effects and delegated work are not confirmed complete/i);
+      assert.match(view.message.innerHTML, /session-only.*not current-turn/i);
+    }
+    view.snapshot({ native_projection: { protocol: 'openclaw-chat-v1',
+      turn: { status: 'reply_observed' }, graph: { status: 'unavailable' },
+      approvals: { status: 'unavailable' } } });
+    assert.match(view.message.innerHTML, /delegation coverage unavailable/i);
+    assert.match(view.message.innerHTML, /approval reconciliation unavailable/i);
+    view.snapshot({ status: 'running', native_projection: {
+      graph: { status: 'available', nodes: [{}, {}], activeCount: 1, unknownCount: 0 },
+      turn: { status: 'active', childCount: 1 }, approvals: { status: 'available' },
+    } });
+    assert.match(view.message.innerHTML, /Current turn: active; 1 attributed descendants/);
+    assert.match(view.message.innerHTML, /1 descendants; 1 active; 0 unknown/);
+    const previous = view.message.innerHTML;
+    view.context.turn.interrupted = true;
+    view.snapshot({ native_projection: { protocol: 'openclaw-chat-v1' } });
+    assert.equal(view.message.innerHTML, previous);
+    assert.ok(view.message.children.length > 0, 'The existing cancel control remains mounted');
+  }
+  verify(app);
+  const mutated = app.replace("latest.native_projection.protocol === 'openclaw-chat-v1'", 'false');
+  assert.notEqual(mutated, app, 'CONTROL: old recovery wording mutation must apply');
+  assert.throws(() => verify(mutated), assert.AssertionError,
+    'CONTROL: falling back to historical descendant wording must fail');
+});
+
 check('native approval snapshots preserve disabled in-flight controls and deduplicate unchanged rendering', () => {
   const vm = require('vm');
   const app = read('public/js/app.js');

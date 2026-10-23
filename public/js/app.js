@@ -11830,15 +11830,31 @@
               }
               if (nativeDecisionInFlight || nativeDecisionNeedsRefresh) return;
               visibleNativeApproval = null;
-              var graph = latest.native_projection.graph;
-              var state = graph && graph.status === 'available'
-                ? 'Current native session graph: ' + (graph.nodes.length - 1) + ' descendants; '
-                  + graph.activeCount + ' active; ' + graph.unknownCount + ' unknown.'
-                : 'Native session graph unavailable; descendant state is not settled.';
               var nativeTurn = latest.native_projection.turn;
-              state += nativeTurn && nativeTurn.status !== 'unavailable'
-                ? '\n\nCurrent turn: ' + nativeTurn.status + '; ' + nativeTurn.childCount + ' attributed descendants.'
-                : '\n\nExact turn settlement unavailable.';
+              var state;
+              if (latest.native_projection.protocol === 'openclaw-chat-v1') {
+                var replyLabels = {
+                  reply_observed: 'Native reply received',
+                  aborted: 'Native reply stopped',
+                  failed: 'Native reply failed',
+                  unknown: 'Native reply state unknown',
+                };
+                state = replyLabels[nativeTurn && nativeTurn.status] || replyLabels.unknown;
+                state += '. Conversation reply only; tool effects and delegated work are not confirmed complete.';
+                var delegation = latest.native_projection.delegation || nativeTurn && nativeTurn.delegation;
+                state += delegation && delegation.status === 'observed' && delegation.attribution === 'session-only'
+                  ? '\n\nDelegation observed at session-only scope, not current-turn completion or delivery proof.'
+                  : '\n\nNative delegation coverage unavailable.';
+              } else {
+                var graph = latest.native_projection.graph;
+                state = graph && graph.status === 'available'
+                  ? 'Current native session graph: ' + (graph.nodes.length - 1) + ' descendants; '
+                    + graph.activeCount + ' active; ' + graph.unknownCount + ' unknown.'
+                  : 'Native session graph unavailable; descendant state is not settled.';
+                state += nativeTurn && nativeTurn.status !== 'unavailable'
+                  ? '\n\nCurrent turn: ' + nativeTurn.status + '; ' + nativeTurn.childCount + ' attributed descendants.'
+                  : '\n\nExact turn settlement unavailable.';
+              }
               if (latest.native_projection.approvals && latest.native_projection.approvals.status !== 'available') {
                 state += '\n\nNative pending approval reconciliation unavailable.';
               }
