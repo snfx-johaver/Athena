@@ -1,3 +1,5 @@
+import { nativeTaskPresentation } from './nativeActivity.js?v=2';
+
 const ICONS = Object.freeze({
   user: '\u25ce',
   frost: '\u2726',
@@ -22,7 +24,7 @@ function iconFor(id) {
 }
 
 function statusLabel(detail) {
-  const status = String(detail?.status || 'ready').replace(/[_-]+/g, ' ');
+  const status = String(detail?.displayStatus || detail?.status || 'ready').replace(/[_-]+/g, ' ');
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
@@ -41,6 +43,7 @@ export function nativeRequestJourney(task, events) {
   if (!Array.isArray(events) || events.some(event => event.task_id !== task.id)) {
     throw new Error('Request evidence does not match the selected task');
   }
+  const presentation = nativeTaskPresentation(task);
   const path = [];
   const nodes = new Map();
   const add = (id, label, detail, at) => {
@@ -85,13 +88,16 @@ export function nativeRequestJourney(task, events) {
     }
     if (metadata.nativeTurn) turn = metadata.nativeTurn;
     if (['task.completed', 'task.failed', 'task.cancelled'].includes(event.event_type)) {
-      add('outcome', 'Turn ' + event.event_type.slice(5), event.safe_summary, at);
+      const status = event.event_type.slice(5);
+      const label = presentation.modern
+        ? nativeTaskPresentation({ ...task, status }).label : 'Turn ' + status;
+      add('outcome', label, event.safe_summary, at);
     }
   }
   if (task.native_projection?.turn) turn = task.native_projection.turn;
   const parents = new Map([[binding.sessionKey, { runId: binding.runId, agentId: 'main' }]]);
   const children = [];
-  let remaining = [...(turn?.children || [])];
+  let remaining = presentation.modern ? [] : [...(turn?.children || [])];
   while (remaining.length) {
     const unresolved = [];
     for (const child of remaining) {
@@ -112,11 +118,15 @@ export function nativeRequestJourney(task, events) {
     model ? 'Observed model: ' + model : 'Actual model was not reported in this request evidence.',
     tools.length ? `${tools.length} distinct native tool touchpoint${tools.length === 1 ? '' : 's'} observed.`
       : 'No native tool calls were observed. This does not confirm that a requested action ran.',
-    turn && turn.status !== 'unavailable' ? `${children.length} turn-correlated agent handoff${children.length === 1 ? '' : 's'} recorded.`
+    presentation.modern ? 'Delegation is owned by OpenClaw; child-run coverage is unavailable in this projection.'
+      : turn && turn.status !== 'unavailable' ? `${children.length} turn-correlated agent handoff${children.length === 1 ? '' : 's'} recorded.`
       : 'Agent handoff coverage is unavailable; an empty display is not proof of no delegation.',
   ];
-  if (audit?.coverageProven !== true) notes.push('Tool coverage is not exhaustive; turn completion is not effect verification.');
-  return { taskId: task.id, status: task.status, request: task.title, path, children, notes };
+  if (presentation.modern) notes.push(presentation.note
+    || 'Native reply state does not verify tool effects or completion of delegated work.');
+  else if (audit?.coverageProven !== true) notes.push('Tool coverage is not exhaustive; turn completion is not effect verification.');
+  return { taskId: task.id, status: task.status, displayStatus: presentation.label,
+    request: task.title, path, children, notes };
 }
 
 export function mountFrostRequestFlowWidget(host, signal, { native = false } = {}) {

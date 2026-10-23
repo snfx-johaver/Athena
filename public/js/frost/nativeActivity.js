@@ -17,3 +17,15 @@ export function nativeApprovalPending(task) {
   return task.pending_approval_metadata?.nativeApproval
     || task.native_pending_approvals?.length > 0;
 }
+
+export function nativeTaskPresentation(task) {
+  const modern = task.native_projection?.protocol === 'openclaw-chat-v1'
+    || task.repository_context?.nativeAgent?.transport === 'openclaw-chat-v1';
+  const labels = { completed: 'Reply received', cancelled: 'Reply stopped', failed: 'Reply failed' };
+  return {
+    modern,
+    label: modern && labels[task.status] || task.status,
+    note: modern && task.status === 'completed'
+      ? 'Conversation reply only; tool effects and delegated work are not confirmed complete.' : '',
+  };
+}

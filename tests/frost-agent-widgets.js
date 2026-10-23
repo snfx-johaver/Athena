@@ -136,7 +136,9 @@ function requestViewHarness(native) {
       const sandbox = vm.createContext({
         document: { createElement: tag => new RequestElement(tag) }, window,
       });
-      vm.runInContext(read('public/js/frost/requestFlowWidget.js').replace(/^export /gm, ''), sandbox);
+      vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
+      vm.runInContext(read('public/js/frost/requestFlowWidget.js')
+        .replace(/^import .*;$/gm, '').replace(/^export /gm, ''), sandbox);
       const host = new RequestElement('div');
       const view = sandbox.mountFrostRequestFlowWidget(host, undefined, { native });
       return { host, view, window, emit: (name, detail) => listeners.get(name)({ detail }) };

@@ -1,13 +1,13 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
-import { createVisualWidgets } from './visualWidgets.js?v=7';
+import { createVisualWidgets } from './visualWidgets.js?v=8';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=29';
 import './widgetCoordinator.js?v=32';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=15';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
-import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=5';
+import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
 import { VoiceController } from './VoiceController.js?v=97';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -1390,9 +1390,10 @@ async function setupVoice() {
           if (task.status === 'failed') item.setAttribute('data-failed', 'true');
           const head = document.createElement('div');
           head.className = 'frost-cc-act-head';
+          const presentation = nativeTaskPresentation(task);
           const indicator = statusDot(
             taskStatusTone(task),
-            `${task.title || task.agent_id || 'Agent task'}: ${task.status}`
+            `${task.title || task.agent_id || 'Agent task'}: ${presentation.label}`
           );
           const label = document.createElement('span');
           label.className = 'frost-cc-act-label';
@@ -1400,7 +1401,7 @@ async function setupVoice() {
           const status = document.createElement('span');
           status.className = 'frost-cc-agent-status';
           status.dataset.status = task.status;
-          status.textContent = task.status;
+          status.textContent = presentation.label;
           head.append(indicator, label, status);
           const detail = document.createElement('div');
           detail.className = 'frost-cc-act-detail';
@@ -1411,6 +1412,9 @@ async function setupVoice() {
           detail.textContent = detailParts.filter(Boolean).join(' · ');
           if (task.result_summary && ['completed', 'failed', 'cancelled'].includes(task.status)) {
             detail.textContent += (detail.textContent ? ' · ' : '') + task.result_summary;
+          }
+          if (presentation.note) {
+            detail.textContent += (detail.textContent ? ' · ' : '') + presentation.note;
           }
           item.append(head, detail);
           if (!['completed', 'failed', 'cancelled'].includes(task.status)) {

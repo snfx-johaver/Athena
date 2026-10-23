@@ -38,7 +38,8 @@ const context = { document, window, console: { warn() {} }, fetch: async url => 
   const value = replies.get(url);
   return { ok: value !== undefined, status: value === undefined ? 503 : 200, json: async () => value };
 } };
-vm.runInNewContext(source.replace(/^export /gm, '') +
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/frost/nativeActivity.js'), 'utf8')
+  .replace(/^export /gm, '') + '\n' + source.replace(/^import .*;$/gm, '').replace(/^export /gm, '') +
   '\nglobalThis.api = { nativeRequestJourney, mountFrostRequestFlowWidget };', context);
 const { nativeRequestJourney, mountFrostRequestFlowWidget } = context.api;
 const binding = { origin: 'openclaw-native-v1', runId: 'native-run', sessionKey: 'agent:main:current' };
@@ -83,6 +84,74 @@ assert.deepEqual(Array.from(nativeRequestJourney({ ...task, native_projection: {
 const otherTurn = { ...task, native_projection: { turn: { status: 'unavailable', children: [
   { ...child, spawnParentRunId: 'previous-run' }] } } };
 assert.equal(nativeRequestJourney(otherTurn, events).children.length, 0);
+
+const modern = { ...task, repository_context: { nativeAgent: { ...binding, transport: 'openclaw-chat-v1' } },
+  native_projection: { protocol: 'openclaw-chat-v1', status: 'available',
+    turn: { status: 'reply_observed', runId: binding.runId },
+    graph: { status: 'unavailable', reason: 'native_owns_delegation' }, effectVerification: 'unavailable' } };
+const modernEvents = [
+  event('task.created', {}, task.created_at),
+  event('task.started', { runId: 'dispatch-run' }),
+  event('task.progress', { runtimeRunId: binding.runId, stage: 'model' }),
+  event('task.completed', { protocol: 'openclaw-chat-v1', outcome: 'reply',
+    effectVerification: 'unavailable', childProjection: 'native-owned' }),
+];
+const reply = nativeRequestJourney(modern, modernEvents);
+assert.equal(reply.displayStatus, 'Reply received');
+assert.equal(reply.path.at(-1).label, 'Reply received');
+assert.equal(reply.path.filter(step => step.id.startsWith('tool-')).length, 0,
+  'A root reply cannot invent native tool touchpoints');
+assert.match(reply.notes.join(' '), /child-run coverage is unavailable/);
+assert.match(reply.notes.join(' '), /tool effects and delegated work are not confirmed complete/);
+assert.doesNotMatch(reply.notes.join(' '), /0 turn-correlated|\ball (?:tools|delegated work) completed\b/i);
+assert.equal(nativeRequestJourney({ ...modern, native_projection: {
+  ...modern.native_projection, turn: { status: 'settled', children: [child] },
+} }, events).children.length, 0, 'Modern delegation does not inherit historical child certificates');
+assert.equal(nativeRequestJourney({ ...modern, status: 'cancelled' }, [
+  event('task.cancelled', { protocol: 'openclaw-chat-v1' }),
+]).displayStatus, 'Reply stopped');
+assert.equal(nativeRequestJourney({ ...modern, status: 'failed' }, [
+  event('task.failed', { protocol: 'openclaw-chat-v1' }),
+]).displayStatus, 'Reply failed');
+assert.equal(nativeRequestJourney(task, events).displayStatus, 'completed',
+  'Historical non-chat task statuses retain their original meaning');
+
+const frostSource = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+const renderTasks = frostSource.match(/^    function renderAgentTasks\(allTasks, scope\) \{[^]*?^    \}/m)?.[0];
+assert.ok(renderTasks, 'Execute the shipped Activity task rows, not just their formatting helper');
+const taskRows = new Element('ol');
+const rowContext = {
+  document, nativeTaskPresentation: context.nativeTaskPresentation,
+  nativeApprovalPending: context.nativeApprovalPending,
+  layoutStore: { accountScope: 'fixture' }, hiddenAgentTaskSignatures: () => new Set(),
+  nativeRequestView: null, agentTaskFlow: { element: new Element('div'), update() {} },
+  nativeActivityEnabled: true, agentTaskFlows: () => [], terminalTaskSignature: () => null,
+  clearAgentTasksButton: null, agentTasksList: taskRows, agentTasksSummary: new Element('p'),
+  taskAttentionGroup: () => 'recent', limitAgentTaskGroups: groups => groups,
+  taskStatusTone: () => 'good', statusDot: () => new Element('span'),
+};
+vm.runInNewContext(renderTasks + "\nrenderAgentTasks([task], 'fixture');", { ...rowContext, task: modern });
+assert.match(taskRows.textContent, /Reply received/);
+assert.match(taskRows.textContent, /tool effects and delegated work are not confirmed complete/);
+assert.equal(taskRows.children[1].children[0].children[2].dataset.status, 'completed',
+  'Display wording must not rewrite durable task status or history controls');
+const legacyRows = new Element('ol');
+vm.runInNewContext(renderTasks + "\nrenderAgentTasks([task], 'fixture');", {
+  ...rowContext, task: modern, agentTasksList: legacyRows,
+  nativeTaskPresentation: task => ({ label: task.status, note: '' }),
+});
+assert.throws(() => assert.match(legacyRows.textContent, /Reply received/),
+  assert.AssertionError, 'CONTROL: reverting to completed-task wording must fail the actual row assertion');
+
+const oldGraph = source.replace('presentation.modern ? [] : [...(turn?.children || [])]', '[...(turn?.children || [])]');
+assert.notEqual(oldGraph, source, 'CONTROL: the child-certification mutation must apply');
+const graphControl = { nativeTaskPresentation: context.nativeTaskPresentation };
+vm.runInNewContext(oldGraph.replace(/^import .*;$/gm, '').replace(/^export /gm, '')
+  + '\nglobalThis.journey = nativeRequestJourney;', graphControl);
+assert.throws(() => assert.equal(graphControl.journey({ ...modern,
+  native_projection: { ...modern.native_projection, turn: { status: 'settled', children: [child] } },
+}, events).children.length, 0), assert.AssertionError,
+'CONTROL: reusing historical child certificates in modern projections must fail');
 
 const host = new Element('host');
 const view = mountFrostRequestFlowWidget(host, undefined, { native: true });
@@ -130,6 +199,13 @@ async function main() {
   view.updateTasks([task], new Set([JSON.stringify([task.id, task.status, task.updated_at])]));
   assert.equal(track.children.length, 0);
   assert.match(host.textContent, /No visible native task history/);
+  replies.set('/api/frost/tasks/task-a', { task: modern });
+  replies.set('/api/frost/tasks/task-a/events', { events: modernEvents });
+  view.updateTasks([modern]);
+  await flush();
+  assert.match(host.textContent, /Reply received/);
+  assert.match(host.textContent, /delegated work are not confirmed complete/);
+  assert.doesNotMatch(host.textContent, /Turn completed|main \u2192 grid|0 turn-correlated/);
   assert.doesNotMatch(source, /innerHTML/);
   assert.ok(requests.length >= 8, 'Controls actually fetched task snapshots and durable events');
   view.destroy();
