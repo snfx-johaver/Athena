@@ -42,6 +42,11 @@ assert.equal(candidate.tools.byProvider, undefined);
 assert.equal(candidate.tools.profile, 'full');
 assert.deepEqual(candidate.tools.alsoAllow, ['copilot', 'snfx-unifi']);
 assert.deepEqual(candidate.tools.exec, source.tools.exec);
+assert.deepEqual(candidate.tools.toolSearch, { enabled: true, mode: 'tools' });
+const directory = structuredClone(source);
+directory.tools.toolSearch = { enabled: true, mode: 'directory', searchDefaultLimit: 4, maxSearchLimit: 12 };
+assert.deepEqual(buildNativeCandidate(directory).tools.toolSearch,
+  { enabled: true, mode: 'tools', searchDefaultLimit: 4, maxSearchLimit: 12 });
 assert.equal(candidate.tools.elevated, undefined);
 assert.equal(candidate.agents.defaults.elevatedDefault, undefined);
 assert.deepEqual(candidate.agents.defaults.subagents, { allowAgents: ['*'] });

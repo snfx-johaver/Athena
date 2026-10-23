@@ -71,6 +71,7 @@ function buildNativeCandidate(source) {
   }
   candidate.tools = resetTools(candidate.tools);
   candidate.tools.profile = 'full';
+  candidate.tools.toolSearch = { ...candidate.tools.toolSearch, enabled: true, mode: 'tools' };
   // Plugin IDs select native optional capabilities, not persona-specific permission silos.
   const plugins = candidate.plugins?.entries || {};
   object(plugins, 'plugins.entries');

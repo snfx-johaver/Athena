@@ -64,6 +64,89 @@ history is not silently rewritten or parsed as if malformed model text were an
 execution receipt. This does not qualify Auto's behavior in that older
 conversation, nor prove that the earlier light requests operated a device.
 
+### Native model prompt normalization and tool qualification
+
+The 2026-10-23 investigation found actual prompt corruption at the vLLM
+template boundary, not at SNFX's display boundary. Captured OpenClaw requests
+send assistant text as strings. vLLM's multimodal content normalization turns
+those strings into text-part arrays before rendering the Nemotron template.
+The deployed template flattened user parts, but stringified the initial system
+message and assistant history as literal `[{'type': 'text', 'text': ...}]`
+structures. Both the behavioral instructions and earlier replies were affected.
+The active `/tokenize` plus `/detokenize` endpoints reproduced that corruption;
+the same payload after correction rendered ordinary system and assistant text.
+This establishes prompt corruption, not a deterministic explanation for every
+previous model response.
+
+`integrations/openclaw/nemotron-template.cjs` generates a surgical correction
+from the installed model's original template. It normalizes only initial system,
+assistant and tool text, including multipart text and reasoning-associated
+assistant content. User audio/image/video handling, tool-call XML and thinking
+toggles remain unchanged. Unsupported non-text content in those text-only
+positions fails explicitly. Intentional JSON inside text remains literal text;
+neither SNFX nor the template parses or rewrites existing assistant replies.
+Exact anchors reject an incompatible upstream template or a second application.
+The CLI writes a new file exclusively and cannot overwrite its input.
+
+The corrected mounted `/model/chat_template.jinja` is active in
+`vllm-nemotron-test`, after restarting only that model container. Original
+SHA256: `41428e0c65e312c359df2495ef5284769a9520b15a693deda4c34a1538208faa`.
+Corrected SHA256:
+`ade1f8be498e62c2692a06cb78b0407d269426d097e887c853000993bd523473`.
+The original is retained beside the mounted file as
+`chat_template.jinja.pre-snfx-content-20261023`. A model replacement must
+requalify its own template rather than assuming this generated file still
+applies. To generate and qualify against the original, without loading weights:
+
+```sh
+node integrations/openclaw/nemotron-template.cjs original.jinja patched.jinja
+python3 tests/nemotron-template-render.py --original original.jinja --patched patched.jinja
+```
+
+Run the rendering test in the model image, where Transformers/Jinja are already
+installed. Its original-template control must reproduce wrapper pollution.
+The corrected block rendering must equal the original string rendering exactly,
+including literal JSON, empty/multipart text, reasoning, native tool cycles and
+multimodal placeholders. Pure patcher/drift controls run in `test:guidance-sync`,
+which is enrolled in `test:unit`. Native isolated-Gateway captures also verified
+plain multi-turn replies and actual Local tool-search/execution round trips.
+
+The native candidate now uses OpenClaw's supported
+`tools.toolSearch: { enabled: true, mode: "tools" }`, retaining other search
+settings and the complete effective catalogue. This is native
+search/describe/call presentation, not a new router or a tool-permission layer.
+The change was hot-applied without restarting the Gateway. With the same
+specific read-only lookup prompt, directory mode produced unsuccessful argument
+validation attempts, whereas tools mode completed an actual Home Assistant
+floors-and-areas read. That run
+`6ef5b7e5-0679-4b7c-8cbc-aa02bddf9417` settled on `vllm/nemotron`, with
+`homeassistant__ha_list_floors_areas` in its successful native tool receipt.
+
+Broader Local planning is **not qualified** by that result. The same
+multi-objective discovery request in fresh Local sessions still stopped after
+discovery rather than completing the lookup; a Local delegation diagnostic
+looped in searches and was explicitly cancelled. A directory-mode diagnostic
+also exceeded the 32K context window. These are observed model/tool-selection
+failures, not evidence that the Home Assistant backend is unavailable.
+In a dedicated Cloud diagnostic, the identical multi-objective request
+successfully called both `agents_list` and the Home Assistant listing tool.
+A separate Cloud main-to-HEARTH run
+`ff45ba8d-632f-49a9-af22-3b3fcde4715e` spawned child run
+`7553c18a-9e5d-4ecf-a451-6ce9089b7087` and returned through its native
+yield/continuation chain. The diagnostic child was pinned to Cloud only for
+that run. No global model default changed, no device write was tested and the
+previous conversation/history were not reset. The affected conversation retains
+its earlier user-approved Cloud selection.
+
+The deployed SNFX adapter was separately exercised with native admission,
+tool audit and Cloud delegation enabled, not just the Gateway CLI. Root run
+`ba9024ca-a6e6-4ba2-9ac4-c663dddc4c15` received HEARTH child
+`38dee94b-e994-4a23-9f27-e3a43612a6f9` through its bound native continuation;
+`runOpenclawAgentTurn` returned `ok: true`, terminal submission state and the
+child's counts as visible text. This qualifies that reply-delivery path without
+rewriting child output or adding another executor. It does not qualify the
+Local model's broader planning or real device effects.
+
 ### Wake capture and rendering cost
 
 Pre-listener capture and transcription now participate in the existing visual
