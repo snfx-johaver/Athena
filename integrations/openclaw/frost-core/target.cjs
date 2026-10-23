@@ -29,22 +29,16 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
       'Use native tools and approvals. Automation definitions do not mean schedules are active.',
     );
   }
-  const credentialCopies = [];
   for (const [id, entry] of Object.entries(config.agents.entries)) {
     const oldAgentDir = entry.agentDir || `${STATE_ROOT}/agents/${id}/agent`;
     if (!path.posix.isAbsolute(oldAgentDir) || path.posix.normalize(oldAgentDir) !== oldAgentDir) {
       throw new Error('Agent credential source must be an absolute normalized native path');
     }
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
-    entry.agentDir = `${runtimeRoot}/agents/${id}/agent`;
+    entry.agentDir = id === 'main' ? oldAgentDir : `${runtimeRoot}/agents/${id}/agent`;
     entry.skills = ['frost-context'];
     delete entry.memory;
     if (entry.subagents) delete entry.subagents.allowAgents;
-    credentialCopies.push({
-      agentId: id,
-      source: `${oldAgentDir}/auth-profiles.json`,
-      destination: `${entry.agentDir}/auth-profiles.json`,
-    });
   }
   config.agents.defaults.workspace = config.agents.entries.main.workspace;
   config.agents.defaults.skills = ['frost-context'];
@@ -89,12 +83,16 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
       runtimeRoot,
       retainedAgents: Object.keys(config.agents.entries),
       guidance: rehearsal.manifest.guidance,
-      credentialCopies,
+      authProfileHandling: {
+        mainAgentDir: config.agents.entries.main.agentDir,
+        workers: 'native-inherit-main',
+        fileCopies: [],
+      },
       disabledLoaders: ['snfx-private-instruction-guidance', 'memory-core'],
       schedulesEnabled: false,
       files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, digest(content)])),
       requiresBeforeCutover: [
-        'Copy only declared native auth profiles into fresh agent directories; never old prompts or memory.',
+        'Preserve the main native auth store; qualify worker profile inheritance without copying old prompts or memory.',
         'Install the reviewed plugin sources into the candidate and validate with the installed native build.',
         'Qualify native invocation, owner binding, final-effect approvals, recovery and typed/voice routing.',
         'Inventory and retire old schedules before enabling replacement jobs with explicit cadences.',

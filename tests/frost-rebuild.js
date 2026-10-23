@@ -209,14 +209,17 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.tools.exec.ask, 'always');
   for (const [id, entry] of Object.entries(target.config.agents.entries)) {
     assert.equal(entry.workspace, `/home/node/.openclaw/frost-native-fixture/workspaces/${id}`);
-    assert.equal(entry.agentDir, `/home/node/.openclaw/frost-native-fixture/agents/${id}/agent`);
+    assert.equal(entry.agentDir, id === 'main' ? '/home/node/.openclaw/agents/main/agent'
+      : `/home/node/.openclaw/frost-native-fixture/agents/${id}/agent`);
     assert.deepEqual(entry.skills, ['frost-context']);
     assert.equal(entry.memory, undefined);
     assert.doesNotMatch(target.files[`workspaces/${id}/AGENTS.md`], /This isolated rehearsal/);
     assert.match(target.files[`workspaces/${id}/AGENTS.md`], /Use native tools and approvals/);
   }
-  assert(target.manifest.credentialCopies.every(copy =>
-    copy.source.endsWith('/auth-profiles.json') && copy.destination.endsWith('/auth-profiles.json')));
+  assert.deepEqual(target.manifest.authProfileHandling, {
+    mainAgentDir: '/home/node/.openclaw/agents/main/agent',
+    workers: 'native-inherit-main', fileCopies: [],
+  });
   assert.equal(target.files['openclaw.stage.json'], undefined);
   assert.equal(target.manifest.productionCutover, false);
   for (const [name, content] of Object.entries(target.files)) {
