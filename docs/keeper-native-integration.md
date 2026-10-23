@@ -22,6 +22,33 @@ No reasoner, schema migration, public endpoint or external import is enabled.
 The committed portable artifacts, regeneration command, semantics and validation
 limits are documented in [Keeper structured knowledge](keeper-structured-knowledge.md#owlrdf-exchange-vocabulary).
 
+## Question grounding in native guidance
+
+Canonical `frost-core/guidance/FROST.md` and the `frost-context` skill now direct
+main and workers to retrieve relevant Keeper meanings, entities and source
+identities before choosing targets for private/home cross-tool investigations.
+They use selective ontology/entity/observation/graph retrieval, optional semantic
+retrieval, then current source reads. Exact direct requests without unresolved
+identity or dependency and unrelated questions do not require this extra hop.
+No new router, pre-agent interceptor, automatic question indexing or automatic
+knowledge writes are introduced. OWL parsing is not required on each turn.
+Initial guidance limits are 5 entity matches, 10 observations, 10 graph entities
+at depth 1 or 5 semantic hits, selecting only the necessary tools. These are
+model instructions, not new enforced token quotas: individual payloads, tool
+schemas and prior conversation still consume context. Native exact-context
+checks and reasoning settings remain authoritative; real context usage and
+latency require live measurement.
+
+Generated `AGENTS.md` projections include this instruction for every retained
+agent, so discovering an optional skill is not the only entry point. Read-only
+source discovery remains useful when Keeper is empty/unavailable; ambiguous
+action targets require clarification, not name-based cross-source guesses.
+Native approvals and private/work separation remain unchanged.
+Projection tests verify instruction distribution, not model compliance:
+live acceptance must show the actual Keeper tool receipts, explicit source
+target mapping and subsequent source reads. Ontology availability or a final
+answer alone is not evidence that the agent used retrieval.
+
 ## Native writes and indexing (2026-10-23)
 
 | Native tool | Service operation | Existing implementation |
