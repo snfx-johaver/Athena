@@ -242,13 +242,18 @@ executed real native turns. Measured:
   MCP, is therefore approval-gated by SNFX unless the server annotates it read-only.
 - Deny receipt: the Gateway answers a deny's `plugin.approval.resolve` with
   `INVALID_REQUEST unknown or expired approval id` while the denial is applied
-  (item gone from the next snapshot, run `approval_denied`, no effect, replay
-  `native_approval_unavailable`). `decideApproval` therefore returns 409 for a
-  deny that took effect and leaves the stored approval row `pending`, but
-  `readTask` builds `native_pending_approvals` only from the live projection, so
-  the pending UI clears at the next read (post-turn snapshot: 0 pending). Allow
-  resolves return ok. Not changed.
-
+  (run `approval_denied`, no effect, replay `native_approval_unavailable`).
+  `resolveNativeApproval` now treats a failed deny receipt as confirmed only when
+  the resolve client receives the Gateway's terminal `session.approval` record for
+  the same approval id with `status: denied` and `decision: deny` (measured: it
+  does, within the 1.5 s deadline -> `ok`, `denyConfirmed`). A vanished item alone,
+  an expired/allowed record or another approval id is not evidence: the result is
+  `native_decision_unconfirmed` (409, `code`, refreshed projection, stored row
+  untouched, no `decisionSubmitted`). A failed allow is never confirmed this way.
+  The router no longer throws on a native success (no `result.approval`); it returns
+  `{decisionSubmitted: true}`. The browser already disables the buttons and shows
+  "Check pending approval before retry" on a native failure, re-renders only from an
+  authoritative projection, and shows the exact args as "Native detail".
 Reproduce (NAS, disposable, `--network none`): stage `tests/fixtures/native-sdk-acceptance`
 to `/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/fx`
 (`boot.sh` sources `/fx/scenario.sh`, so copy the wanted `scenario-*.sh` as

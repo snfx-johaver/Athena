@@ -553,6 +553,7 @@ function memoryRepository() {
     let release;
     let reads = 0;
     const actions = [];
+    let resolveReply = { ok: true };
     const waiting = new Promise(resolve => { release = resolve; });
     const conversationId = crypto.randomUUID();
     let source;
@@ -562,7 +563,7 @@ function memoryRepository() {
       adapters: new Map([['openclaw', {
         capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
         reconcileNativeTurn: async (_task, _context, action) => {
-          if (action?.kind) { actions.push(action); return { ok: true }; }
+          if (action?.kind) { actions.push(action); return resolveReply; }
           reads++;
           await waiting;
           return { ok: true, nativeProjection: {
@@ -601,6 +602,16 @@ function memoryRepository() {
     assert.equal(actions.length, 0);
     assert.equal((await service.decideApproval(created.task.id, envelope.approvalId,
       'approved', 'alice', { actionId: 'forged-local-id' })).status, 409);
+    resolveReply = { ok: false, reason: 'native_decision_unconfirmed' };
+    const unconfirmed = await service.decideApproval(created.task.id, envelope.approvalId,
+      'rejected', 'alice', { actionId: envelope.approvalId });
+    assert.equal(unconfirmed.status, 409);
+    assert.equal(unconfirmed.code, 'native_decision_unconfirmed');
+    assert.equal(unconfirmed.decisionSubmitted, undefined, 'an unconfirmed decision never claims submission');
+    assert.equal((await repository.getApproval(created.task.id, envelope.approvalId)).status, 'pending',
+      'stored pending metadata is cleared only on an authoritative outcome');
+    resolveReply = { ok: true };
+    actions.length = 0;
     const decision = await service.decideApproval(created.task.id, envelope.approvalId,
       'approved', 'alice', { actionId: envelope.approvalId, fingerprint: 'not-authority' });
     assert.equal(decision.decisionSubmitted, true);
@@ -618,6 +629,23 @@ function memoryRepository() {
       'approved', 'alice', { actionId: envelope.approvalId })).status, 409);
   });
 
+  await check('approval route answers a submitted native decision and an unconfirmed one without throwing or claiming success', async () => {
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const crypto = require('crypto');
+    let reply;
+    const router = createAgentRouter({ service: { decideApproval: async () => reply },
+      repository: {}, audit() {} });
+    const call = () => new Promise((resolve, reject) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+      router.handle({ method: 'POST', url: `/tasks/${crypto.randomUUID()}/reject`, session: { username: 'alice' },
+        body: { approvalId: crypto.randomUUID(), actionId: 'a' } }, res, error => reject(error || new Error('no response')));
+    });
+    reply = { ok: true, decisionSubmitted: true };
+    assert.deepEqual(await call(), { status: 200, decisionSubmitted: true });
+    reply = { ok: false, status: 409, code: 'native_decision_unconfirmed', error: 'unconfirmed' };
+    assert.deepEqual(await call(), { status: 409, error: 'unconfirmed', code: 'native_decision_unconfirmed' });
+  });
   await check('native root answers settle only after authoritative current-turn children, never from unknown submission or historical graph', async () => {
     const crypto = require('crypto');
     for (const state of ['active', 'unavailable', 'settled', 'failed']) {

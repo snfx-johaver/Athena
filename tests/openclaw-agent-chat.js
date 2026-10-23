@@ -2428,7 +2428,31 @@ async function httpTurnFixture(options = {}) {
       assert.equal((await resolveNativeApproval(async (method, params) =>
         method === 'plugin.approval.resolve' ? { ok: false } : request(method, params), root, 'main',
       { id: pending.id, sourceSessionKey: root, kind: 'plugin' }, 'allow-once')).ok, false);
-      for (const length of [16384, 16385]) {
+      const failingReceipt = (decision) => async (method, params) => (method === 'plugin.approval.resolve'
+        ? Promise.reject(Object.assign(new Error('unknown or expired approval id'), { code: 'INVALID_REQUEST' }))
+        : request(method, params));
+      const binding = { id: pending.id, sourceSessionKey: root, kind: 'plugin' };
+      const terminal = (status, decision) => [{ sessionKey: root, phase: 'terminal', updatedAtMs: Date.now() + 1,
+        approval: { id: pending.id, status, ...(decision ? { decision } : {}) } }];
+      const liveEvents = [];
+      setTimeout(() => liveEvents.push(...terminal('denied', 'deny')), 60);
+      const confirmed = await resolveNativeApproval(failingReceipt('deny'), root, 'main', binding, 'deny', liveEvents, 1000);
+      assert.equal(confirmed.ok, true, 'a failed deny receipt is confirmed only by the Gateway terminal denied record');
+      assert.equal(confirmed.denyConfirmed, true);
+      for (const late of [[], terminal('expired'), terminal('allowed', 'allow-once'),
+        [{ ...terminal('denied', 'deny')[0], approval: { id: 'another-approval', status: 'denied', decision: 'deny' } }]]) {
+        const events = [];
+        setTimeout(() => events.push(...late), 20);
+        const unconfirmed = await resolveNativeApproval(failingReceipt('deny'), root, 'main', binding, 'deny', events, 150);
+        assert.equal(unconfirmed.ok, false, 'absence, expiry, another approval or an allow is not deny evidence');
+        assert.equal(unconfirmed.reason, 'native_decision_unconfirmed');
+        assert.ok(unconfirmed.projection?.approvals, 'the refreshed projection accompanies an unconfirmed decision');
+      }
+      const lateDenied = [];
+      setTimeout(() => lateDenied.push(...terminal('denied', 'deny')), 20);
+      const allowAfterDeniedEvent = await resolveNativeApproval(failingReceipt('allow-once'), root, 'main', binding,
+        'allow-once', lateDenied, 150);
+      assert.equal(allowAfterDeniedEvent.ok, false, 'a failed allow is never confirmed by absence or by a different outcome');      for (const length of [16384, 16385]) {
         const preview = await readNativeProjection(async (method, params) => {
           const value = await request(method, params);
           if (method === 'sessions.messages.subscribe') value.approvalReplay.approvals = [{

@@ -54,7 +54,7 @@ for (let i = 0; i < 30 && turnDone === null; i += 1) {
     await new Promise((r) => setTimeout(r, Number(process.env.RESOLVE_DELAY_MS || 0)));
     const res = await adapter.reconcileNativeTurn(task, { env, dataDir }, { kind: 'resolve', decision,
       binding: { id: pending.id, sourceSessionKey: pending.sourceSessionKey, kind: pending.kind } });
-    out('resolve', { ok: res?.ok, reason: res?.reason, submitted: res?.decisionSubmitted, code: res?.code });
+    out('resolve', { ok: res?.ok, reason: res?.reason, submitted: res?.decisionSubmitted, denyConfirmed: res?.denyConfirmed, code: res?.code });
     if (process.env.REPLAY === '1') {
       const again = await adapter.reconcileNativeTurn(task, { env, dataDir }, { kind: 'resolve', decision,
         binding: { id: pending.id, sourceSessionKey: pending.sourceSessionKey, kind: pending.kind } });
