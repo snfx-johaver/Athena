@@ -3,5 +3,10 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
-  "description": "Native OpenClaw read-only tools for owner-bound SNFX Keeper knowledge."
+  "description": "Native OpenClaw read-only tools for owner-bound SNFX Keeper knowledge.",
+  "openclaw": {
+    "extensions": [
+      "./index.mjs"
+    ]
+  }
 }

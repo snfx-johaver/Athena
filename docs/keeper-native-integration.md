@@ -125,15 +125,37 @@ This exercises the real admission, persistence, claim, adapter, and turn
 orchestration code without contacting a Gateway or using its credentials; it
 is not evidence from a running Gateway process or a live model invocation.
 
+`npm run test:keeper:real-gateway` is a separate process-level qualification.
+Run it only inside the pinned OpenClaw `ff1f792f` image, with
+`tests/fixtures/native-sdk-acceptance/mock-services.mjs` mounted at `/fx`,
+the complete shipped plugin package (including `package.json` and
+`openclaw.plugin.json`) mounted read-only at `/plugin` with no world-writable
+plugin files, and the disposable PostgreSQL 17 fixture available. The test
+starts the real Gateway and the existing scripted loopback model in that
+isolated container. A real Agent
+Fabric admission and PostgreSQL `claimRun` bind the stored native identity;
+the fixture's Gateway CLI submits that exact session key and run ID to the
+running Gateway. The Gateway's version-2 plugin context then calls the shipped
+tool over verified HTTPS to the actual owner router. The test compares the
+router's received identity and owner-scoped result to persisted rows and
+denies unbound and completed-run controls. Its small CLI adapter is a fixture
+driver, not the production `createOpenClawRuntimeAdapter`; that adapter remains
+covered by the separate composed test above. The model is scripted and
+loopback-only, and this is not a live provider, channel, approval, or lifecycle
+reconciliation test. Its real Gateway tool call exercises Keeper entity
+search; AGE graph traversal and pgvector search are exercised by the separate
+composed fixture, not by this Gateway turn.
+
 For database-image compatibility, run
 `npm run test:keeper:image-compatibility -- --prepare` against a disposable
 database on the pinned base image, then restart that same isolated data
 directory with the AGE-derived image and run
 `npm run test:keeper:image-compatibility`. This verifies a persisted synthetic
 VectorChord index and data through the image transition; it is not a production
-backup/restore test or cutover authorization. Native SDK registration and an
-actual Gateway turn supplying SNFX's persisted invocation identity remain
-separate acceptance gates.
+backup/restore test or cutover authorization. The real-Gateway acceptance
+qualifies the installed native SDK context and persisted invocation identity;
+it does not qualify production deployment, channel behavior, live-provider
+retrieval quality, or native lifecycle reconciliation.
 
 On 2026-10-23, the installed OpenClaw image
 `sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`
@@ -261,13 +283,16 @@ to `/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/fx`
 `boot.sh` in the pinned image with `AUTH_MODE=password INERT_MCP=1` and a
 `MODEL_SCRIPT` of `tool_search` then `tool_call {id:"mcp:inert:inert__record",args:{value}}`
 then text, using `scenario-snfx-adapter-mcp.sh`, `-mcp-substitute.sh` or `-mcp-deny.sh`.
-Not qualified: persisted SNFX task/run to native `runId` binding through the real
-Gateway. Composed AGE/vector reads and injected-transport admission/persistence
-are qualified separately above. SNFX's `runId` must equal the Gateway run ID it receives;
-this was measured through Gateway clients, not through the SNFX server.
+The installed image was also inspected in a disposable networkless, read-only, non-root container with
+no production mounts. Its `resolveOpenClawPluginToolInputs` passes `agentId`,
+`sessionKey` and `options.runId` into plugin context. Its version-2 factory adds
+`assertInvocationCurrent`, combining plugin lifecycle validity with admitted
+request/run authority; absent authority is rejected. This is source-contract
+evidence, supplemented by the process-level `test:keeper:real-gateway`
+acceptance when it passes.
 
 Before enabling any real tool, validate the composed candidate against the
 exact installed OpenClaw SDK and Keeper schema, and exercise only isolated
-services/test data. The composed fixture still does not prove actual Gateway
-invocation-to-persisted-owner binding. This implementation does not deploy,
-migrate, connect to, or modify a production Keeper database.
+services/test data. These tests do not authorize production enablement, schema
+installation, or cutover. This implementation does not deploy, migrate,
+connect to, or modify a production Keeper database.

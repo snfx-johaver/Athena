@@ -21,6 +21,7 @@
     "test:keeper:postgres": "node tests/keeper-extensions.js --postgres",
     "test:keeper:image-compatibility": "node tests/keeper-image-compatibility.js",
     "test:keeper:composed": "node tests/keeper-composed-acceptance.js",
+    "test:keeper:real-gateway": "node tests/keeper-real-gateway-acceptance.js",
     "test:native-entry": "node tests/frost-native-entry.js && node tests/conversation-model-modes.js",
     "test:guidance-sync": "node tests/openclaw-guidance-sync.cjs && node tests/frost-rebuild.js",
     "test:unifi": "node tests/unifi-direct.js && node tests/openclaw-native-candidate.js",
