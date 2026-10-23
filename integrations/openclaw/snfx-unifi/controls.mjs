@@ -1,17 +1,23 @@
 import { CAMERA_VALUES, CHANGES, validateChange } from './client.mjs';
 
+export function ownsUnifi(agentId, configuration = {}) {
+  if (configuration.authorityMode === undefined) return agentId === 'grid';
+  if (configuration.authorityMode === 'frost-primary') return agentId === 'main';
+  return false;
+}
+
 const WINDOW_MS = 120000;
 const domainFor = name => name === 'unifi_network__manage' ? 'network'
   : name === 'unifi_protect__configure' ? 'protect' : null;
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const denied = () => { throw new Error('UniFi control requires current native GRID effect authority'); };
+const denied = () => { throw new Error('UniFi control requires current native invocation effect authority'); };
 
 export function approvalForChange(event, context, enabled, configuration = {}) {
   const domain = domainFor(event.toolName);
   if (!domain) return;
-  if (!enabled || context.agentId !== 'grid' || !context.sessionId || !context.sessionKey
+  if (!enabled || !ownsUnifi(context.agentId, configuration) || !context.sessionId || !context.sessionKey
       || !context.runId || !context.toolCallId || context.abortSignal?.aborted) {
-    return { block: true, blockReason: 'UniFi control requires a current private GRID tool run' };
+    return { block: true, blockReason: 'UniFi control requires a current private owning tool run' };
   }
   let effect;
   try { effect = validateChange(domain, event.params); }
@@ -37,10 +43,10 @@ export function createControlTool({ domain, context, client, enabled,
   const prepared = new WeakMap();
   const finalized = new WeakMap();
   const scope = config => [config?.origin, config?.site || 'default', config?.certificateSha256,
-    config?.credentialFiles?.network, config?.credentialFiles?.protect];
+    config?.credentialFiles?.network, config?.credentialFiles?.protect, config?.authorityMode];
   const configuredScope = scope(configuration);
   function assertOwner() {
-    if (!enabled || context.agentId !== 'grid' || !context.sessionId || !context.sessionKey
+    if (!enabled || !ownsUnifi(context.agentId, configuration) || !context.sessionId || !context.sessionKey
         || typeof context.assertInvocationCurrent !== 'function'
         || typeof context.getRuntimeConfig !== 'function') denied();
     const entry = context.getRuntimeConfig()?.plugins?.entries?.['snfx-unifi'];
@@ -64,7 +70,7 @@ export function createControlTool({ domain, context, client, enabled,
     },
     prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
       assertOwner();
-      if (!toolCallId || hookContext?.agentId !== 'grid'
+      if (!toolCallId || !ownsUnifi(hookContext?.agentId, configuration)
           || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
           || !hookContext.runId || typeof hookContext.getPermissionMode !== 'function') denied();
       const effect = Object.freeze(validateChange(domain, params));

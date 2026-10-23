@@ -1,0 +1,76 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
+
+const source = {
+  agents: { ownership: 'explicit', defaults: { models: { 'github-copilot/auto': { agentRuntime: { id: 'copilot' } } } },
+    entries: {
+      main: { identity: { name: 'Frost' }, tools: { profile: 'minimal', deny: ['snfx-unifi'] } },
+      grid: { identity: { name: 'GRID' }, default: true, tools: { allow: ['unifi_network__read'] } },
+    } },
+  tools: { profile: 'messaging', allow: ['legacy'], byProvider: { old: { deny: ['*'] } },
+    exec: { host: 'sandbox', ask: 'off', security: 'full' },
+    github: { authProfile: 'existing' } },
+  auth: { profiles: { copilot: { provider: 'github-copilot', mode: 'oauth' } } },
+  models: { providers: { ollama: { baseUrl: 'http://local.invalid' }, vllm: { baseUrl: 'http://local.invalid/v1' } } },
+  channels: { signal: { account: 'fixture' }, whatsapp: { enabled: true } },
+  mcp: { servers: { m365: { command: 'existing', approval: 'always' } } },
+  plugins: { allow: ['snfx-unifi', 'copilot'], entries: {
+    copilot: { enabled: true },
+    'snfx-unifi': { enabled: true, config: { origin: 'https://console.invalid', enableWrites: true,
+      credentialFiles: { network: '/private/network.json' } } },
+    disabled: { enabled: false },
+  } },
+};
+const before = structuredClone(source);
+const candidate = buildNativeCandidate(source);
+assert.deepEqual(source, before, 'source must be untouched');
+for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(candidate[key], source[key]);
+assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
+assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models);
+assert.equal(candidate.agents.entries.main.default, true);
+assert.equal(candidate.agents.entries.grid.default, false);
+assert.deepEqual(candidate.agents.entries.grid.identity, source.agents.entries.grid.identity);
+assert.equal(candidate.agents.entries.main.tools.deny, undefined);
+assert.equal(candidate.agents.entries.grid.tools.allow, undefined);
+assert.equal(candidate.tools.byProvider, undefined);
+assert.equal(candidate.tools.profile, 'full');
+assert.deepEqual(candidate.tools.alsoAllow, ['copilot', 'snfx-unifi']);
+assert.deepEqual(candidate.tools.exec, { host: 'sandbox', ask: 'always', security: 'allowlist' });
+assert.equal(candidate.tools.elevated.enabled, false);
+assert.deepEqual(candidate.tools.github, source.tools.github);
+assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
+  { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
+assert.deepEqual(buildNativeCandidate(candidate), candidate, 'candidate reset is idempotent');
+for (const invalid of [
+  null, {}, { agents: { list: [] } }, { agents: { entries: [] } },
+  { agents: { entries: { grid: {} } } },
+  { ...source, plugins: { entries: { test: { config: { $include: 'private.json' } } } } },
+]) assert.throws(() => buildNativeCandidate(invalid));
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-candidate-'));
+const input = path.join(dir, 'source.json');
+const output = path.join(dir, 'candidate.json');
+const cli = path.join(__dirname, '..', 'integrations', 'openclaw', 'build-native-candidate.cjs');
+const run = (out = output) => spawnSync(process.execPath, [cli, '--source', input, '--output', out], { encoding: 'utf8' });
+try {
+  fs.writeFileSync(input, JSON.stringify(source));
+  assert.equal(run().status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(output)), candidate);
+  assert.notEqual(run().status, 0, 'existing output cannot be replaced');
+  assert.notEqual(run(input).status, 0, 'source cannot be replaced');
+  assert.deepEqual(JSON.parse(fs.readFileSync(input)), source);
+  fs.writeFileSync(input, '{"password":"private-fixture", broken');
+  const failure = run(path.join(dir, 'invalid.json'));
+  assert.notEqual(failure.status, 0);
+  assert.doesNotMatch(failure.stderr, /private-fixture/);
+} finally {
+  for (const file of [input, output]) fs.unlinkSync(file);
+  fs.rmdirSync(dir);
+}
+console.log('Native integration candidate: preservation, reset, rejection, CLI non-overwrite and redaction controls passed');

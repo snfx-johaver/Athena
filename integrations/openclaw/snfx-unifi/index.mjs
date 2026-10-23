@@ -1,11 +1,11 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createUnifiClient, loadCredentials, OPERATIONS } from './client.mjs';
-import { approvalForChange, createControlTool } from './controls.mjs';
+import { approvalForChange, createControlTool, ownsUnifi } from './controls.mjs';
 
 export default definePluginEntry({
   id: 'snfx-unifi',
   name: 'SNFX UniFi',
-  description: 'Direct Dream Wall Network and Protect integration owned by GRID.',
+  description: 'Direct Dream Wall Network and Protect integration with native invocation authority.',
   register(api) {
     const config = api.pluginConfig || {};
     const clients = new Map();
@@ -36,11 +36,11 @@ export default definePluginEntry({
                 || !OPERATIONS[domain].includes(params.operation)) throw new Error('Invalid UniFi read operation');
             const assertOwner = () => {
               signal?.throwIfAborted();
-              if (context?.agentId !== 'grid'
+              if (!ownsUnifi(context?.agentId, config)
                   || typeof context.sessionId !== 'string' || !context.sessionId.trim()
                   || typeof context.sessionKey !== 'string' || !context.sessionKey.trim()
                   || typeof context.assertInvocationCurrent !== 'function') {
-                throw new Error('UniFi read requires current native GRID invocation authority');
+                throw new Error('UniFi read requires current native owning invocation authority');
               }
               context.assertInvocationCurrent();
             };

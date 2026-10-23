@@ -5,13 +5,14 @@
   "activation": { "onStartup": true },
   "contracts": { "tools": ["unifi_network__read", "unifi_protect__read", "unifi_network__manage", "unifi_protect__configure"] },
   "name": "SNFX UniFi",
-  "description": "Bounded Dream Wall Network and Protect reads and human-approved GRID controls.",
+  "description": "Bounded Dream Wall Network and Protect reads and native human-approved controls.",
   "version": "1.1.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
     "required": ["origin"],
     "properties": {
+      "authorityMode": { "type": "string", "enum": ["frost-primary"] },
       "enableWrites": { "type": "boolean", "default": false },
       "origin": { "type": "string", "pattern": "^https://" },
       "certificateSha256": { "type": "string", "pattern": "^[a-fA-F0-9:]{64,95}$" },

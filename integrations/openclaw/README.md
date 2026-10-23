@@ -9,6 +9,73 @@ The private integration snapshot stays separate from active staging files.
 See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
+## Primary Frost native candidate (no live cutover)
+
+Frost is the identity/guidance of OpenClaw native `main`, not another agent
+service, planner, router or orchestration layer. `build-native-candidate.cjs`
+is offline configuration tooling: it creates a separate private candidate,
+never installs, restarts, applies configuration, copies prompts or executes
+integration actions. Export a **resolved** configuration using the installed
+native runtime first; nested `$include` directives are rejected, not guessed.
+Use a private directory outside the checkout with owner-only permissions/ACLs:
+both input and output can contain credentials.
+
+```bash
+node integrations/openclaw/build-native-candidate.cjs \
+  --source /private/resolved-openclaw.json \
+  --output /private/candidate-openclaw.json
+```
+
+The output must not already exist. The pure API is
+`require('./build-native-candidate.cjs').buildNativeCandidate(resolvedConfig)`.
+It leaves input untouched, is idempotent, and preserves parent-provided fresh
+workspace/agentDir pointers. The measured schema is OpenClaw 2026.9.8
+build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
+`agents.list`. `main` must already exist.
+
+The candidate preserves all identities, model/provider definitions (including
+Ollama/vLLM and native GitHub Copilot runtime mappings), auth profiles, MCP
+connections, Signal/WhatsApp channels, plugin configuration/credentials and
+native transport settings. It removes legacy global/per-agent tool profile
+and allow/deny/provider/sender selection overrides. It selects native
+`tools.profile: "full"` with enabled plugin IDs in `tools.alsoAllow`, makes
+`main` default, retains `agents.ownership: "explicit"`, and selects native
+`subagents.delegationMode: "suggest"` rather than automatic delegation.
+Workers remain available; these are not persona-specific permission lists.
+Native shell host/sandbox settings remain, with explicit
+`exec.security: "allowlist"`, `exec.ask: "always"`,
+`elevated.enabled: false` and `elevatedDefault: "off"`. Existing native
+exec-approval persistence is separate and must also be qualified.
+
+UniFi connection settings and `enableWrites` are preserved. Plugin
+`config.authorityMode: "frost-primary"` lets `main` use UniFi directly.
+Without it, legacy `grid` ownership remains; unknown modes fail closed.
+Optional tool discovery does not resolve credentials. Current-invocation,
+session/run/call binding, bounded arguments, parameter-finalization,
+cancellation, config-scope revocation and one-use execution checks remain.
+Each mutation still requires native plugin `allow-once`/`deny` approval,
+never a model-authored receipt. Do not rerun the legacy GRID installer over
+a primary-Frost candidate.
+
+**A generated candidate is not a qualified production reset.** In an isolated
+runtime matching production, validate configuration and prove optional-plugin
+discovery, main reads, and denied/expired/changed/replayed effect controls with
+fake credentials/transports. Qualify each MCP/plugin effect contract
+separately: `tools.exec.ask` covers shell execution, **not** MCP calls, Graph
+sends or other plugin mutations. `approvals.exec` and `approvals.plugin`
+configure separate native approval forwarding, not a universal effect gate.
+A missing MCP/plugin gate is a native-runtime/integration blocker, not
+permission to simulate enforcement in SNFX. Enabled plugin IDs do not
+override plugin-local authorization or plugin load allow/deny controls.
+
+Bindings, Talk, heartbeat/cron, channel sender gates, MCP/plugin-local
+authorization, skills and persona guidance are not rewritten by this
+integration-only builder. Parent target assembly must explicitly route owned
+surfaces to main and disable schedules during qualification. Preserved
+specialist routing or local plugin restrictions can still block primary
+operation. Compose this API with the fresh-guidance rehearsal, qualify those
+surfaces separately, and obtain owner approval before any live cutover.
+
 ## Direct UniFi ownership
 
 `snfx-unifi/` implements native GRID-owned Network and Protect API reads.

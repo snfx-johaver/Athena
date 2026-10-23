@@ -493,9 +493,12 @@ async function main() {
       } });
     let mode = 'guarded', current = true, clock = 0;
     const controller = new AbortController();
-    const context = { ...baseContext, assertInvocationCurrent() { if (!current) throw new Error('revoked'); } };
+    const configuration = { enableWrites: true, ...overrides.configuration };
+    const context = { ...baseContext, ...overrides.context,
+      getRuntimeConfig: () => ({ plugins: { entries: { 'snfx-unifi': { config: configuration } } } }),
+      assertInvocationCurrent() { if (!current) throw new Error('revoked'); } };
     const hookContext = { ...context, runId: 'run', getPermissionMode: () => mode };
-    const tool = createControlTool({ domain, enabled: true, context, client: () => {
+    const tool = createControlTool({ domain, enabled: true, context, configuration, client: () => {
       clientLoads++;
       return client;
     }, now: () => clock });
@@ -506,7 +509,7 @@ async function main() {
         { toolCallId: 'call', hookContext, signal: controller.signal });
       const event = { toolName: tool.name, params: structuredClone(prepared) };
       const approval = approvalForChange(event, { ...hookContext, toolCallId: 'call',
-        abortSignal: controller.signal }, true);
+        abortSignal: controller.signal }, true, configuration);
       assert.deepEqual(approval.requireApproval.allowedDecisions, ['allow-once', 'deny']);
       assert.match(approval.requireApproval.description, new RegExp(targetId));
       if (decision !== 'allow-once') return { denied: true };
@@ -519,6 +522,33 @@ async function main() {
       controller, mode: next => { mode = next; }, revoke: () => { current = false; },
       expire: () => { clock = 120000; } };
   }
+  await test('Primary Frost mode uses native main authority without granting a persona silo', async () => {
+      const configuration = { authorityMode: 'frost-primary' };
+      const options = { configuration, context: { agentId: 'main', sessionKey: 'agent:main:test' } };
+      const f = controlsFixture('network', 'wifi-enable', undefined, options);
+      assert.equal((await f.invoke()).structuredContent.status, 'verified');
+      assert.equal(f.mutations().length, 1);
+      await assert.rejects(f.tool.execute('call', f.params));
+      for (const agentId of ['grid', 'scout', 'frost', undefined]) {
+        const blocked = controlsFixture('network', 'wifi-enable', undefined,
+          { ...options, context: { ...options.context, agentId } });
+        await assert.rejects(blocked.invoke());
+        assert.equal(blocked.calls.length, 0);
+      }
+      for (const action of [g => g.mode('read-only'), g => g.expire(), g => g.revoke(),
+        g => g.controller.abort(), g => { g.context.getRuntimeConfig = () =>
+          ({ plugins: { entries: { 'snfx-unifi': { config: { enableWrites: true } } } } }); }]) {
+        const g = controlsFixture('network', 'wifi-enable', undefined, options);
+        await assert.rejects(g.invoke({ onApproval: () => action(g) }));
+        assert.equal(g.calls.length, 0);
+      }
+      const denied = controlsFixture('network', 'wifi-enable', undefined, options);
+      await denied.invoke({ decision: 'deny' });
+      assert.equal(denied.calls.length, 0);
+      const rewrite = controlsFixture('network', 'wifi-enable', undefined, options);
+      await assert.rejects(rewrite.invoke({ adjusted: { ...rewrite.params, targetId: 'fedcba987654321001234567' } }));
+      assert.equal(rewrite.calls.length, 0);
+    });
   await test('Every bounded real mutation has exact transport and separate independent readback', async () => {
     const cases = [
       ['network', 'client-block', undefined, 'POST', 'cmd/stamgr', { cmd: 'block-sta', mac }],
@@ -659,8 +689,8 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
         const tool = descriptor.create(context);
         assert.throws(() => tool.prepareBeforeToolCallParams(params, {
           toolCallId: 'call', hookContext: { ...context, runId: 'run', getPermissionMode: () => 'guarded' },
-        }), /current native GRID/);
-        await assert.rejects(tool.execute('call', params), /current native GRID/);
+        }), /current native invocation/);
+        await assert.rejects(tool.execute('call', params), /current native invocation/);
       }
       const context = { ...baseContext, runId: 'run', toolCallId: 'call' };
       const prepared = descriptor.create(context).prepareBeforeToolCallParams(params, {
@@ -778,7 +808,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
       const event = { toolName: tool.name, params };
       const decision = hooks[0].callback(event, { ...baseContext, runId: 'run', toolCallId: 'call' });
       assert.deepEqual(decision.requireApproval.allowedDecisions, ['allow-once', 'deny']);
-      await assert.rejects(tool.execute('call', params), /current native GRID/);
+      await assert.rejects(tool.execute('call', params), /current native invocation/);
       assert.equal(hooks[0].callback(event, { ...baseContext, agentId: 'main' }).block, true);
     }
     assert.equal(hooks[0].callback({ toolName: READ_TOOLS[0], params: { operation: 'health' } }, baseContext), undefined);
@@ -815,6 +845,27 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     assert.equal(probe.clients, 0);
     assert.deepEqual(probe.reads, []);
   };
+  await test('Opt-in primary mode reads every native operation as main and rejects legacy/unknown owners', async () => {
+    const { tools } = readFixture({ authorityMode: 'frost-primary' });
+    for (const { descriptor } of tools) {
+      const context = { ...readContext(), agentId: 'main', sessionKey: 'agent:main:test' };
+      for (const operation of descriptor.create(context).parameters.properties.operation.enum) {
+        const result = await descriptor.create(context).execute('read', { operation });
+        assert.equal(result.structuredContent.operation, operation);
+      }
+    }
+    assert.equal(probe.reads.length, Object.values(OPERATIONS).flat().length);
+    for (const authorityMode of ['frost-primary', 'unrecognized']) {
+      const fixture = readFixture({ authorityMode });
+      for (const { descriptor } of fixture.tools) {
+        for (const agentId of authorityMode === 'frost-primary' ? ['grid', 'scout', undefined] : ['grid', 'main']) {
+          await assert.rejects(descriptor.create({ ...readContext(), agentId })
+            .execute('read', { operation: 'health' }), /current native owning/);
+          noReadIo();
+        }
+      }
+    }
+  });
   await test('Read factory metadata remains discoverable without authority and does not load credentials', async () => {
     const fixture = readFixture();
     assert.equal(fixture.tools.length, 2);
@@ -838,7 +889,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
         { ...readContext(), sessionId: '' }, { ...readContext(), sessionKey: ' ' },
         { ...readContext(), assertInvocationCurrent: undefined },
       ]) {
-        await assert.rejects(descriptor.create(context).execute('read', { operation: 'health' }), /current native GRID/);
+        await assert.rejects(descriptor.create(context).execute('read', { operation: 'health' }), /current native owning/);
         noReadIo();
       }
       const stale = descriptor.create({ ...readContext(), assertInvocationCurrent() { throw new Error('run closed'); } });

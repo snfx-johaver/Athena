@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const SELECTORS = ['profile', 'allow', 'alsoAllow', 'deny', 'byProvider', 'toolsBySender'];
+function object(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object`);
+  }
+  return value;
+}
+function assertResolved(value) {
+  if (!value || typeof value !== 'object') return;
+  if (Object.hasOwn(value, '$include')) throw new Error('Resolve every $include with the native runtime before building a candidate');
+  for (const child of Object.values(value)) assertResolved(child);
+}
+function resetTools(value = {}) {
+  const tools = object(value, 'tools');
+  for (const key of SELECTORS) delete tools[key];
+  // These are native shell controls, not approval coverage for plugin or MCP effects.
+  tools.exec = { ...object(tools.exec || {}, 'tools.exec'), security: 'allowlist', ask: 'always' };
+  tools.elevated = { ...object(tools.elevated || {}, 'tools.elevated'), enabled: false };
+  return tools;
+}
+
+function buildNativeCandidate(source) {
+  object(source, 'config');
+  assertResolved(source);
+  const candidate = structuredClone(source);
+  const agents = object(candidate.agents, 'agents');
+  if (Object.hasOwn(agents, 'list')) throw new Error('Use native agents.entries, not legacy agents.list');
+  const entries = object(agents.entries, 'agents.entries');
+  object(entries.main, 'agents.entries.main');
+  agents.ownership = 'explicit';
+  agents.defaults = object(agents.defaults || {}, 'agents.defaults');
+  agents.defaults.elevatedDefault = 'off';
+  agents.defaults.subagents = {
+    ...object(agents.defaults.subagents || {}, 'agents.defaults.subagents'),
+    delegationMode: 'suggest',
+  };
+  for (const [id, value] of Object.entries(entries)) {
+    const entry = object(value, `agents.entries.${id}`);
+    entry.default = id === 'main';
+    if (entry.tools !== undefined) entry.tools = resetTools(entry.tools);
+    if (entry.subagents !== undefined) {
+      entry.subagents = { ...object(entry.subagents, `agents.entries.${id}.subagents`), delegationMode: 'suggest' };
+    }
+  }
+  candidate.tools = resetTools(candidate.tools);
+  candidate.tools.profile = 'full';
+  // Plugin IDs select native optional capabilities, not persona-specific permission silos.
+  const plugins = candidate.plugins?.entries || {};
+  object(plugins, 'plugins.entries');
+  candidate.tools.alsoAllow = Object.entries(plugins)
+    .filter(([, entry]) => entry?.enabled === true)
+    .map(([id]) => id).sort();
+  const unifi = plugins['snfx-unifi'];
+  if (unifi) {
+    unifi.config = { ...object(unifi.config || {}, 'snfx-unifi.config'), authorityMode: 'frost-primary' };
+  }
+  return candidate;
+}
+
+function main(argv) {
+  if (argv.length !== 4 || argv[0] !== '--source' || argv[2] !== '--output') {
+    throw new Error('Usage: build-native-candidate.cjs --source <resolved-private.json> --output <new-private.json>');
+  }
+  const input = path.resolve(argv[1]);
+  const output = path.resolve(argv[3]);
+  if (input === output) throw new Error('Candidate output must not replace its source');
+  const candidate = buildNativeCandidate(JSON.parse(fs.readFileSync(input, 'utf8')));
+  fs.writeFileSync(output, `${JSON.stringify(candidate, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  console.log('Native candidate created; no runtime configuration was applied. Treat output as credential-bearing.');
+}
+
+if (require.main === module) {
+  try { main(process.argv.slice(2)); }
+  catch (error) {
+    // Native parse errors can quote credential-bearing source text.
+    console.error(error instanceof SyntaxError ? 'Invalid source JSON' : error.message);
+    process.exitCode = 1;
+  }
+}
+module.exports = { buildNativeCandidate };
