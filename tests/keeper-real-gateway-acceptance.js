@@ -13,7 +13,8 @@ const vm = require('node:vm');
 const express = require('express');
 const { Pool } = require('pg');
 const { createAgentFabric } = require('../lib/agentFabric');
-const { resolveActiveNativeOwner } = require('../lib/keeperNativeRouter');
+const { resolveNativeKeeperScope } = require('../lib/keeperNativeRouter');
+const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
@@ -146,7 +147,7 @@ async function main() {
   const modelLogOutput = fs.createWriteStream(path.join(tempDir, 'model-process.log'));
   const gatewayToken = crypto.randomBytes(36).toString('base64url');
   const readToken = crypto.randomBytes(36).toString('base64url');
-  const owner = `keeper-real-gateway-${crypto.randomUUID()}`;
+  const owner = PRIVATE_KEEPER_OWNER;
   const foreignOwner = `keeper-real-gateway-foreign-${crypto.randomUUID()}`;
   const routeRequests = [];
   const routeResponses = [];
@@ -288,7 +289,7 @@ async function main() {
         runId: req.get('x-openclaw-run-id'),
       };
       try {
-        const resolvedOwner = await resolveActiveNativeOwner(pool, identity);
+        const resolvedOwner = resolveNativeKeeperScope(identity);
         const record = { path: req.path, identity, owner: resolvedOwner, status: null };
         routeRequests.push(record);
         const sendJson = res.json.bind(res);
@@ -443,18 +444,18 @@ async function main() {
     const unbound = await getJson(`${baseUrl}?query=${encodeURIComponent(entityName)}&limit=5`, {
       identity: { ...native, agentId: 'main', runId: unboundRunId }, token: readToken, ca,
     });
-    assert.equal(unbound.status, 403, 'A valid service token cannot bind an unpersisted native run');
-    assert.match(unbound.body.error, /No active SNFX native task/);
+    assert.equal(unbound.status, 200, 'A native background run needs no persisted SNFX task');
+    assert.deepEqual(unbound.body.entities.map(item => item.id), [entity.id]);
     assert(routeRequests.some(record => record.identity.runId === unboundRunId
-      && record.owner === null && record.status === 403));
+      && record.owner === PRIVATE_KEEPER_OWNER && record.status === 200));
     const completed = await getJson(`${baseUrl}?query=${encodeURIComponent(entityName)}&limit=5`, {
       identity: { ...native, agentId: 'main' }, token: readToken, ca,
     });
-    assert.equal(completed.status, 403, 'A completed SNFX run cannot continue authorizing Keeper reads');
-    assert.match(completed.body.error, /No active SNFX native task/);
+    assert.equal(completed.status, 200, 'SNFX task completion does not disable native service access');
+    assert.deepEqual(completed.body.entities.map(item => item.id), [entity.id]);
     assert(routeRequests.some(record => record.identity.runId === native.runId
-      && record.owner === null && record.status === 403));
-    console.log('Keeper real Gateway acceptance: persisted native task/run identity reached the pinned real Gateway, v2 plugin context invoked the shipped HTTPS Keeper tool during the active owner binding, owner-scoped result matched, and unbound/completed controls were denied.');
+      && record.owner === PRIVATE_KEEPER_OWNER && record.status === 200));
+    console.log('Keeper real Gateway acceptance: v2 plugin reached the shared private store over HTTPS; native runs remain usable without active SNFX tasks.');
   } finally {
     await waitForChild(gatewayProcess);
     await waitForChild(modelProcess);

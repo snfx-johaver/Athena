@@ -11,7 +11,8 @@ const express = require('express');
 const { Pool } = require('pg');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { createNativeAgentAdmission, createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
-const { resolveActiveNativeOwner } = require('../lib/keeperNativeRouter');
+const { resolveNativeKeeperScope } = require('../lib/keeperNativeRouter');
+const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
@@ -133,7 +134,7 @@ async function main() {
     };
     const repository = createKeeperRepository(pool);
     const extensions = createKeeperExtensions(pool, { embeddingConfig });
-    owner = `keeper-composed-${crypto.randomUUID()}`;
+    owner = PRIVATE_KEEPER_OWNER;
     const identity = {
       agentId: 'main',
       sessionKey: `agent:main:${crypto.randomUUID()}`,
@@ -318,13 +319,14 @@ async function main() {
     const unboundTools = Object.fromEntries(pluginModule.createKeeperTools({
       config: { endpoint }, context: unboundContext,
     }).map(tool => [tool.name, tool]));
-    await assert.rejects(invoke('keeper_capabilities', {}, unboundTools), /No active SNFX native task/);
+    assert.equal((await invoke('keeper_capabilities', {}, unboundTools)).capabilities.graph.available, true,
+      'Native background runs do not require an SNFX task');
 
     duplicateTaskId = await insertTask(`keeper-composed-other-${crypto.randomUUID()}`, {
       ...nativeAgent, conversationId: crypto.randomUUID(),
     });
-    await assert.rejects(invoke('keeper_capabilities'), /No active SNFX native task/,
-      'Two active owners with the same native identity must be ambiguous and denied');
+    assert.equal((await invoke('keeper_capabilities')).capabilities.graph.available, true,
+      'SNFX task ownership does not gate the authenticated private service');
     await pool.query('DELETE FROM frost_agent_tasks WHERE id=$1', [duplicateTaskId]);
     duplicateTaskId = null;
     assert.equal((await invoke('keeper_capabilities')).capabilities.graph.available, true,
@@ -334,11 +336,11 @@ async function main() {
       `UPDATE frost_agent_tasks SET status='completed',completed_at=NOW() WHERE id=$1`,
       [taskId],
     );
-    await assert.rejects(invoke('keeper_capabilities'), /No active SNFX native task/,
-      'A completed task cannot continue reading through an active-looking plugin context');
+    assert.equal((await invoke('keeper_capabilities')).capabilities.graph.available, true,
+      'A completed SNFX task does not disable current native invocations');
 
     const fabricRepository = createAgentFabricRepository(pool);
-    fabricOwner = `keeper-fabric-composed-${crypto.randomUUID()}`;
+    fabricOwner = PRIVATE_KEEPER_OWNER;
     fabricForeignOwner = `keeper-fabric-foreign-${crypto.randomUUID()}`;
     const fabricEntityName = `Fabric admitted entity ${crypto.randomUUID()}`;
     async function createScopedEntity(entityOwner) {
@@ -386,21 +388,19 @@ async function main() {
           assert.equal(params.agentId, 'main');
           assert.equal(nativeIdentity.sessionKey, admittedNative.sessionKey);
           assert.equal(nativeIdentity.runId, admittedNative.runId);
-          assert.equal(await resolveActiveNativeOwner(pool, nativeIdentity), fabricOwner,
-            'A live Gateway turn must resolve through the persisted admitted task and claimed SNFX run');
+          assert.equal(resolveNativeKeeperScope(nativeIdentity), PRIVATE_KEEPER_OWNER,
+            'A live Gateway turn uses the shared private store');
 
           const unboundIdentity = { ...nativeIdentity, runId: crypto.randomUUID() };
           const unboundTools = Object.fromEntries(pluginModule.createKeeperTools({
             config: { endpoint },
             context: { ...unboundIdentity, assertInvocationCurrent() {} },
           }).map(tool => [tool.name, tool]));
-          await assert.rejects(
-            unboundTools.keeper_entities_search.execute('keeper-fabric-unbound', {
+          const backgroundResult = await unboundTools.keeper_entities_search.execute('keeper-fabric-unbound', {
               query: fabricEntityName, limit: 5,
-            }),
-            /No active SNFX native task/,
-            'The active task must deny a Gateway identity with an unbound native run ID',
-          );
+            });
+          assert.deepEqual(JSON.parse(backgroundResult.content[0].text).entities.map(item => item.id),
+            [fabricEntity.id], 'A native run without SNFX admission reads the same private store');
 
           const runtimeTools = Object.fromEntries(pluginModule.createKeeperTools({
             config: { endpoint },
@@ -518,24 +518,21 @@ async function main() {
     });
     assert.deepEqual(toolExecution.entities.map(item => item.id), [fabricEntity.id]);
     assert.notEqual(foreignEntity.id, fabricEntity.id);
-    assert.equal(await resolveActiveNativeOwner(pool, toolExecution.identity), null,
-      'The exact native identity must stop resolving after Agent Fabric completes the SNFX run');
+    assert.equal(resolveNativeKeeperScope(toolExecution.identity), PRIVATE_KEEPER_OWNER,
+      'SNFX completion does not revoke the native service credential');
     const completedTools = Object.fromEntries(pluginModule.createKeeperTools({
       config: { endpoint },
       context: { ...toolExecution.identity, assertInvocationCurrent() {} },
     }).map(tool => [tool.name, tool]));
-    await assert.rejects(
-      completedTools.keeper_entities_search.execute('keeper-fabric-completed', {
+    const completedResult = await completedTools.keeper_entities_search.execute('keeper-fabric-completed', {
         query: fabricEntityName, limit: 5,
-      }),
-      /No active SNFX native task/,
-      'A completed SNFX run from the real Fabric path must no longer authorize Keeper reads',
-    );
+      });
+    assert.deepEqual(JSON.parse(completedResult.content[0].text).entities.map(item => item.id), [fabricEntity.id]);
     assert(gatewayCalls.some(call => call.kind === 'request' && call.method === 'agent'),
       'The real OpenClaw adapter must dispatch a Gateway agent turn');
     assert.equal(gatewayCalls.filter(call => call.kind === 'client').length, 2,
       'One Gateway connection qualifies admission and another runs the admitted turn');
-    console.log('Keeper Fabric admission acceptance: actual native conversation admission, PostgreSQL persistence and claimRun, OpenClaw adapter turn, shipped HTTPS plugin tool, exact identity owner resolution, and unbound/completed denials passed through a disposable Gateway transport.');
+    console.log('Keeper Fabric acceptance: native conversation persistence, OpenClaw adapter, HTTPS plugin and independent background reads passed through a disposable Gateway transport.');
     console.log('Keeper composed acceptance: verified HTTPS, existing read-token middleware, AGE paths, pgvector retrieval, and denial controls passed.');
   } finally {
     if (previousReadToken === undefined) delete process.env.SNFX_KNOWLEDGE_READ_TOKEN;

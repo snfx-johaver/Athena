@@ -41,8 +41,10 @@ assert.equal(candidate.agents.entries.grid.tools.allow, undefined);
 assert.equal(candidate.tools.byProvider, undefined);
 assert.equal(candidate.tools.profile, 'full');
 assert.deepEqual(candidate.tools.alsoAllow, ['copilot', 'snfx-unifi']);
-assert.deepEqual(candidate.tools.exec, { host: 'sandbox', ask: 'always', security: 'allowlist' });
-assert.equal(candidate.tools.elevated.enabled, false);
+assert.deepEqual(candidate.tools.exec, source.tools.exec);
+assert.equal(candidate.tools.elevated, undefined);
+assert.equal(candidate.agents.defaults.elevatedDefault, undefined);
+assert.equal(candidate.agents.defaults.subagents, undefined);
 assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });

@@ -39,17 +39,17 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
     }
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
     entry.agentDir = id === 'main' ? oldAgentDir : `${runtimeRoot}/agents/${id}/agent`;
-    entry.skills = ['frost-context'];
+    delete entry.skills;
     delete entry.memory;
     if (entry.subagents) delete entry.subagents.allowAgents;
   }
   config.agents.defaults.workspace = config.agents.entries.main.workspace;
-  config.agents.defaults.skills = ['frost-context'];
+  delete config.agents.defaults.skills;
   config.agents.defaults.systemAgent = { agentId: 'main' };
   config.agents.defaults.heartbeat = { agentId: 'main', every: '0m' };
-  delete config.agents.defaults.subagents.allowAgents;
+  if (config.agents.defaults.subagents) delete config.agents.defaults.subagents.allowAgents;
   config.agents.entries.main.identity = { name: 'Frost' };
-  config.skills = { allowBundled: [], workshop: { autonomous: { mode: 'propose' } } };
+  config.skills = structuredClone(source.skills || {});
   config.memory = { search: { enabled: false } };
   config.cron = { ...config.cron, enabled: false, triggers: { enabled: false } };
   config.bindings = (config.bindings || []).map(binding => ({ ...binding, agentId: 'main' }));

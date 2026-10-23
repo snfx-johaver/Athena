@@ -2,6 +2,21 @@
 
 ## Scope and current state
 
+**Usability correction, 2026-10-23:** the user explicitly rejected additional
+assistant-designed policy layers. Keeper now uses one private/home namespace
+for authenticated cockpit and native service access, without SNFX task/run
+admission as a read prerequisite. Native workers can read it too. Existing
+authentication and work/private separation remain. Production Keeper had no
+entities, observations or live-state rows before the correction.
+
+The production target no longer forces shell `ask=always`, an exec allowlist,
+disabled elevation or suggest-only delegation over existing native settings.
+It also no longer suppresses all bundled skills or restricts every agent to
+`frost-context`; the fresh workspaces keep the new guidance, while configured
+native skills remain discoverable. Historical preparation/cutover records below
+describe the original deployment and are not the corrected capability policy.
+The requested board-refresh cadence is daily at 08:00 Europe/Amsterdam.
+
 Frost is the identity, guidance and skills of OpenClaw's primary native agent. It is not a separate agent service, planner, router or orchestration layer above OpenClaw. Council personas supply context within that agent; OpenClaw supplies sessions, tools, optional workers, approvals and execution. SNFX supplies authenticated interface and presentation. This replaces the legacy policy/routing design rather than adding another agent or policy engine on top.
 
 The agreed interpretation is one consistent identity, not an endless transcript or globally shared conversation. Use bounded sessions and selective retrieval. Permissions and approvals are enforced by the native runtime/integrations, not a model-operated policy gate. Existing deterministic collectors continue to measure health and changes; agent runs add interpretation and meaningful briefings rather than replacing every polling tick. PostgreSQL records remain canonical, with AGE and pgvector as derived graph and semantic projections. SNFX's restriction on autonomous domain decisions does not remove ordinary authenticated widget adapters or explicit Curator/Grid/site controls.

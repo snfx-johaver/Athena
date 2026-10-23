@@ -18,15 +18,16 @@ function endpointFor(config = {}) {
 }
 
 function invocationIdentity(context) {
-  if (context?.agentId !== 'main' || typeof context.sessionKey !== 'string'
+  if (typeof context?.agentId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(context.agentId)
+      || typeof context.sessionKey !== 'string'
       || !context.sessionKey.trim() || context.sessionKey.length > 255
       || /[\u0000-\u001f\u007f]/.test(context.sessionKey)
       || typeof context.runId !== 'string' || !new RegExp(UUID, 'i').test(context.runId)
       || typeof context.assertInvocationCurrent !== 'function') {
-    throw new Error('Keeper requires a current native OpenClaw main invocation');
+    throw new Error('Keeper requires a current native OpenClaw invocation');
   }
   context.assertInvocationCurrent();
-  return { agentId: 'main', sessionKey: context.sessionKey, runId: context.runId.toLowerCase() };
+  return { agentId: context.agentId, sessionKey: context.sessionKey, runId: context.runId.toLowerCase() };
 }
 
 function queryString(params) {
@@ -116,7 +117,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch } = 
   return [
     get('keeper_capabilities', '/capabilities', 'Read Keeper feature and extension availability.'),
     get('keeper_ontology', '/ontology', 'Read the typed Keeper ontology and relationship domain/range definitions.'),
-    get('keeper_entities_search', '/entities', 'Search only entities owned by the current SNFX native task.',
+    get('keeper_entities_search', '/entities', 'Search entities in the shared private/home Keeper store.',
       { type: 'object', additionalProperties: false, properties: {
         query: { type: 'string', maxLength: 500 }, limit,
       } }, params => ({ query: params.query, limit: params.limit })),
@@ -144,7 +145,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch } = 
 export default definePluginEntry({
   id: 'snfx-keeper-native',
   name: 'SNFX Keeper Native',
-  description: 'Read-only, owner-bound Keeper tools for active native main runs.',
+  description: 'Read-only private/home Keeper tools for native main, including background runs.',
   register(api) {
     const config = api.pluginConfig || {};
     const names = [

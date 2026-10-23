@@ -297,7 +297,8 @@ async function main() {
       }
       const response = await api('/entities?owner=' + other);
       assert.equal(response.status, 200);
-      assert.equal(response.data.entities.length, 2);
+      assert.equal(response.data.entities.length, 0,
+        'The home store is separate from historical per-account repository fixtures');
       assert.match(response.headers.get('cache-control'), /no-store/);
       assert.match(response.headers.get('vary'), /Cookie/);
       assert.equal((await api('/observations/' + fact.id + '/history', { session: 'other' })).status, 404);
@@ -325,7 +326,7 @@ async function main() {
       assert.equal(vocabulary.status, 200);
       assert(vocabulary.data.concepts.length >= 8);
     });
-    await check('HTTP writes and reads provide real persisted owner-scoped results', async () => {
+    await check('HTTP writes and reads share the private home store across cockpit accounts', async () => {
       const resolved = await api('/entities/resolve', { method: 'POST', body: entityInput('HTTP service', 'http') });
       assert.equal(resolved.status, 200);
       const input = observation({ entity_id: resolved.data.entity.id, predicate: 'http_fact', value: 'persisted' });
@@ -335,6 +336,8 @@ async function main() {
       assert.equal(read.data.observations.length, 1);
       assert.equal(read.data.observations[0].value, 'persisted');
       assert.equal(read.data.retrieval, 'keyword');
+      assert.deepEqual((await api('/observations?query=http_fact', { session: 'other' })).data.observations,
+        read.data.observations);
       assert.equal((await api('/capabilities')).data.semantic.available, false);
       const stateWritten = await api('/state', {
         method: 'PUT', body: { ...state, source, expected_revision: 0, idempotency_key: operation(),

@@ -9,7 +9,28 @@ Keeper's existing `resolveEntity` mutates entities and identity links. Any
 future write surface needs its own native effect approval and explicit current
 user-request semantics.
 
-## Owner identity
+## Private/home access (corrected 2026-10-23)
+
+Keeper is one shared private/home store, using the stable internal namespace
+`private`. Authenticated cockpit accounts and the existing OpenClaw read service
+credential access that same store. A native invocation does **not** require an
+SNFX task, conversation, claim or running database row. Native cron and delegated
+workers therefore use Keeper directly. No default administrator is selected.
+
+The plugin retains current SDK invocation checks and sends native identity for
+attribution. The server retains service authentication, the private/work boundary,
+bounded input and private/no-store responses. Scout credentials do not grant
+access to the home store. Browser writes still use existing login and CSRF.
+Repository owner columns remain as storage namespaces, not a new per-chat policy.
+Production inventory before this correction found zero entities, observations
+and live-state rows; no existing account data was merged or reassigned.
+
+The task-bound design documented below was an assistant-added restriction, not
+a user requirement. It was removed after the user explicitly requested simpler,
+native-first operation. The historical acceptance records later in this document
+describe what was measured at the time, not the current access requirement.
+
+## Superseded task-bound design
 
 The plugin takes `agentId`, `sessionKey`, `runId`, cancellation and current
 invocation authority only from OpenClaw SDK context version 2. They are never
@@ -84,16 +105,12 @@ retrieval; missing extension/provider readiness is returned as an explicit
 error by the existing service. Semantic indexing, entity resolution, and all
 observation/state writes remain unavailable here.
 
-`npm run test:keeper-native` applies the actual application schema in disposable
-PGlite and executes the production owner-resolution SQL against persisted
-task/run rows. Twenty boundary controls cover inactive, unstarted, delegated,
-non-private and incorrectly bound tasks; missing, invalid and ambiguous runs;
-invalid owners; and cross-owner identity ambiguity. Each matrix mutation rolls
-back and must restore a passing binding. Native run IDs are deliberately
-different from SNFX run-row IDs, and substituting the latter is denied. This
-does not test multi-connection concurrency, AGE or pgvector in PGlite. The
-separate HTTP routing and plugin transport controls still use synthetic
-repositories and fake transports.
+`npm run test:keeper-native` creates a real disposable Keeper store without
+any SNFX task/run tables. Native cron-context reads and two authenticated
+cockpit accounts return the same private entity; other namespaces remain out
+of scope. Missing credentials, Scout credentials, malformed identity and
+model-supplied scope changes are rejected. It does not qualify AGE or vector
+extensions, which have separate disposable composed tests.
 
 `npm run test:keeper:composed` is the real-service acceptance path. It runs the
 shipped plugin tool factory with Node's normal verified HTTPS fetch, mounts the

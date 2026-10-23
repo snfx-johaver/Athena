@@ -175,6 +175,7 @@ check('complete native target preserves connections but replaces active guidance
   };
   source.plugins.load = { paths: ['/retained/plugin', '/home/node/.openclaw/extensions/snfx-board-publisher'] };
   source.memory = { search: { enabled: true, model: 'old-memory' } };
+  source.skills = { entries: { github: { enabled: true } } };
   const original = structuredClone(source);
   const target = createTarget(source, {
     runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
@@ -208,12 +209,15 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, true);
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.endpoint,
     source.plugins.entries['snfx-board-publisher'].config.endpoint);
-  assert.equal(target.config.tools.exec.ask, 'always');
+  assert.equal(target.config.tools.exec, undefined);
+  assert.equal(target.config.agents.defaults.elevatedDefault, source.agents.defaults.elevatedDefault);
+  assert.deepEqual(target.config.skills, source.skills);
+  assert.equal(target.config.agents.defaults.skills, undefined);
   for (const [id, entry] of Object.entries(target.config.agents.entries)) {
     assert.equal(entry.workspace, `/home/node/.openclaw/frost-native-fixture/workspaces/${id}`);
     assert.equal(entry.agentDir, id === 'main' ? '/home/node/.openclaw/agents/main/agent'
       : `/home/node/.openclaw/frost-native-fixture/agents/${id}/agent`);
-    assert.deepEqual(entry.skills, ['frost-context']);
+    assert.equal(entry.skills, undefined);
     assert.equal(entry.memory, undefined);
     assert.doesNotMatch(target.files[`workspaces/${id}/AGENTS.md`], /This isolated rehearsal/);
     assert.match(target.files[`workspaces/${id}/AGENTS.md`], /Use native tools and approvals/);

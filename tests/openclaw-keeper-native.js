@@ -118,12 +118,12 @@ async function main() {
   });
   await assert.rejects(stale.execute('call', {}), /invocation closed/);
   for (const context of [
-    { agentId: 'keeper', sessionKey: 'x', runId: '123e4567-e89b-42d3-a456-426614174000', assertInvocationCurrent() {} },
+    { agentId: '', sessionKey: 'x', runId: '123e4567-e89b-42d3-a456-426614174000', assertInvocationCurrent() {} },
     { agentId: 'main', sessionKey: 'x', runId: 'bad', assertInvocationCurrent() {} },
     { agentId: 'main', sessionKey: 'x', runId: '123e4567-e89b-42d3-a456-426614174000' },
   ]) {
     const tool = definitions[0].definition.create(context);
-    await assert.rejects(tool.execute('call', {}), /current native OpenClaw main invocation/);
+    await assert.rejects(tool.execute('call', {}), /current native OpenClaw invocation/);
   }
   console.log('OpenClaw Keeper plugin: trusted context, tool schemas, bounded reads and transport identity passed');
 }

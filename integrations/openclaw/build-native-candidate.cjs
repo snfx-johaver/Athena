@@ -19,9 +19,6 @@ function assertResolved(value) {
 function resetTools(value = {}) {
   const tools = object(value, 'tools');
   for (const key of SELECTORS) delete tools[key];
-  // These are native shell controls, not approval coverage for plugin or MCP effects.
-  tools.exec = { ...object(tools.exec || {}, 'tools.exec'), security: 'allowlist', ask: 'always' };
-  tools.elevated = { ...object(tools.elevated || {}, 'tools.elevated'), enabled: false };
   return tools;
 }
 
@@ -35,18 +32,10 @@ function buildNativeCandidate(source) {
   object(entries.main, 'agents.entries.main');
   agents.ownership = 'explicit';
   agents.defaults = object(agents.defaults || {}, 'agents.defaults');
-  agents.defaults.elevatedDefault = 'off';
-  agents.defaults.subagents = {
-    ...object(agents.defaults.subagents || {}, 'agents.defaults.subagents'),
-    delegationMode: 'suggest',
-  };
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
     delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id
     if (entry.tools !== undefined) entry.tools = resetTools(entry.tools);
-    if (entry.subagents !== undefined) {
-      entry.subagents = { ...object(entry.subagents, `agents.entries.${id}.subagents`), delegationMode: 'suggest' };
-    }
   }
   candidate.tools = resetTools(candidate.tools);
   candidate.tools.profile = 'full';
