@@ -509,6 +509,12 @@ qualifies the installed native SDK context and persisted invocation identity;
 it does not qualify production deployment, channel behavior, live-provider
 retrieval quality, or native lifecycle reconciliation.
 
+## Historical 2026.9.8 runtime qualification
+
+These measurements apply only to the image below. In particular, its custom
+MCP final-effect and parent-outcome contracts are not requirements for the
+official 2026.10.6 conversation path.
+
 On 2026-10-23, the installed OpenClaw image
 `sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`
 (OpenClaw 2026.9.8) was run in disposable `--rm` containers: `--network none`,
@@ -642,6 +648,112 @@ no production mounts. Its `resolveOpenClawPluginToolInputs` passes `agentId`,
 request/run authority; absent authority is rejected. This is source-contract
 evidence, supplemented by the process-level `test:keeper:real-gateway`
 acceptance when it passes.
+
+## Official 2026.10.6 conversation acceptance
+
+The opt-in `current-*` fixtures in `tests/fixtures/native-sdk-acceptance` exercise
+the official conversation APIs against image
+`sha256:c9773327185f1ab31f9788f303a98940207af575f763aabbf7689b731c2da058`
+(`openclaw:snfx-2026.10.6-exact-v3`). They use a real Gateway, real SDK clients
+and the actual candidate SNFX adapter, with only a scripted loopback model.
+Containers are disposable, network-none, nonroot, capability-dropped and
+no-new-privileges; no production config, credentials, state or model inference
+is used. Cron and heartbeat are disabled. The model's statements alone do not
+count as tool evidence.
+
+Measured through `startNativeTurn` and `reconcileNativeTurn`:
+
+- Plain typed input, base64 text-file attachment, Auto and pinned model selection
+  produce native replies with the reserved `runId`. Attachment bytes must reach
+  the model, not merely appear in a `chat.send` envelope. A pinned-to-Auto
+  same-session case requires `sessions.patch` to clear the previous override.
+  Each turn uses one `chat.send` and zero legacy `agent` dispatches.
+- Read-only file access requires the sentinel in an actual tool result delivered
+  to the next model request. The planted `read-control` emits identical answer
+  text without reading; it must fail with exit 1.
+- After dispatch-client disconnect, a new client reads the persisted assistant
+  message with the same `__openclaw.runId`. Reconciliation requires the matching
+  native terminal outcome; a different reserved run must not inherit that answer.
+  This is adapter/native-history evidence, not a browser or PostgreSQL acceptance
+  claim.
+- Exec approval uses `node /fx/current-effect.mjs`, whose only effect is a local
+  log append. The actual adapter holds the native pending approval, rejects an
+  allow with a foreign source binding, resolves deny, and observes an explicit
+  `denied`/`deny` record for that id. No effect occurs and replay is rejected.
+  Allow-once of the same command must append exactly once as a positive control.
+  Shell redirection was rejected before approval because the installed native
+  command binder could not bind it; that rejection is not an interactive-deny pass.
+- MCP approval uses the inert stdio server and a **fixture-only** plugin with the
+  supported `before_tool_call.requireApproval` hook for `inert__record`.
+  The pending description includes the exact JSON args. The real adapter's
+  unified `approval.resolve` denies without an MCP log entry; allow-once writes
+  exactly the approved args once. The server's actual log path is checked, and
+  the allow control must pass. This proves the app approval route for a supported
+  approval producer, not a universal approval policy for all production MCP tools.
+- Cancellation interrupts an already-started model request. The adapter reports
+  an acknowledged abort with `physicalQuiescence:false`; reconciliation observes
+  an aborted run, and native history shows no active run. No physical-device or
+  descendant-quiescence claim is made.
+- Delegation goes through Tool Search and `tool_call` to native `sessions_spawn`.
+  A separate observer verifies the accepted child run's terminal result,
+  persisted answer and exact `spawnedBy` root. A root reply can precede child
+  completion; root `agent.wait:ok` is not proof of descendant settlement or
+  result delivery. The adapter reports `outcome:reply`, unavailable effect
+  verification and no fabricated graph certificate.
+
+Two coupled adapter blockers were found by this harness and fixed by the runtime
+owner: missing `exec-approvals` routing caused an immediate native `no-route`
+deny, and closing at `chat.final` before native terminal retention made recovery
+unknown. Native clients must keep the connection through the bounded terminal
+read; absent evidence still remains unknown.
+
+Reproduce from Windows after staging the fixture sources under
+`/mnt/fast-cache/snfx-frost-rebuild-20261023-0156/native-sdk-acceptance/current`
+(including `current-mcp-guard/` and `inert-mcp.mjs`), with the SDK fixture under
+`.../adapter` and an exact committed source archive at
+`.../candidates/cc2cce85`. Include `lib`, `migrate`, `config`, `integrations`,
+`social`, `public/js`, `public/utils` and `package.json`, not only the adapter
+files: shared browser-source modules are imported by the server libraries.
+Create an empty `node_modules` mountpoint there; the runner mounts the existing
+fixture dependencies read-only and uses the candidate source as `/repo`.
+
+```powershell
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case plain
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case file
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case pinned
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case switch
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case read
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case deny
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case allow
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case mcp-deny
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case mcp-allow
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case cancel
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case delegate
+& tests\fixtures\native-sdk-acceptance\current-run.ps1 -Mode adapter -Case read-control
+```
+
+Positive cases require `ADAPTER_PASS` and `NATIVE_CURRENT_EXIT=0`; the planted
+`read-control` requires an assertion failure and `NATIVE_CURRENT_EXIT=1`.
+`ADAPTER_SOURCES` records SHA-256 hashes of the candidate modules and the harness
+rejects changes to those bytes during a run. `-Mode probe` separately inventories
+native RPC/event shapes; it is not evidence of the app's approval route.
+These are explicitly remote integration tests, not offline unit-suite fixtures.
+
+The final isolated candidate is runtime commit
+`cc2cce85985b54bef9316f5102835a465c3a2bf4`, exported directly with `git archive`
+and frozen at `.../native-sdk-acceptance/candidates/cc2cce85`. The runner defaults
+to `-Candidate cc2cce85`; it never reads mutable staging. Its
+`openclawConversation.js` SHA-256 is
+`7081431a3cf91574c454043a92a40c06bb03bee9693894315f912dbffa1ab35e`;
+`nativeAgentProjection.js` is
+`c77efcd605d8f717d401d05d72e864a362a3b0a8c966cdfd510d8bd53b216adc`.
+All eleven positive cases above passed on that exact source; the no-read control
+failed its actual tool-result assertion with exit 1. Qualification compared all
+seven recorded source hashes against the exported commit, not a mutable-stage label.
+
+Still unqualified here: browser rendering, production model quality, production
+MCP tool policy/expiry, descendant settlement/delivery, physical cancellation,
+and composed Keeper AGE/vector reads. Other workstreams own their own evidence.
 
 Before enabling any real tool, validate the composed candidate against the
 exact installed OpenClaw SDK and Keeper schema, and exercise only isolated

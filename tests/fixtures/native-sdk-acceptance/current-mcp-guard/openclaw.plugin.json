@@ -1,0 +1,10 @@
+{
+  "id": "snfx-current-mcp-guard",
+  "name": "Isolated MCP approval fixture",
+  "description": "Acceptance-only approval producer for an inert local log; never deploy.",
+  "version": "1.0.0",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}
