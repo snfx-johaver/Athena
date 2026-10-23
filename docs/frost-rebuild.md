@@ -18,6 +18,44 @@ live scheduler inventory, not that summary, remains authoritative. Board
 content and native provenance need readback before claiming a reliable daily
 register. The deployment records below retain their historical payload IDs.
 
+**Read-only daily-board audit, 2026-10-23 18:36–18:39 Amsterdam:** live native
+`cron list --all --json` reports eleven enabled private board jobs, all native
+main, isolated, daily `0 8 * * *` in Europe/Amsterdam, with no model override
+and delivery mode `none`. The other fifteen jobs are disabled. Scheduler status
+is enabled; the next board batch is 2026-10-24 at 08:00 Amsterdam. Only Keeper
+has recorded runs among these new board jobs; its five history entries are
+manual diagnostics, not a successful scheduled batch.
+
+PostgreSQL readback in a read-only transaction confirms all four requested
+Keeper presentation boards persisted at 10:16:39 Amsterdam. Their native
+session provenance matches the 10:13:17 Cloud diagnostic (`claude-sonnet-5`);
+their acting agent is main. The earlier 10:08:37 Nemotron run has scheduler
+status `ok`, but its summary claims a different Nexus/job-name board, which is
+absent from current board storage. That status is not evidence of the four
+required publications. The history also contains malformed-tool-call,
+tool-loop-recovery and aborted diagnostics. `chat.history` returned zero
+messages for both completed diagnostic sessions, so it did not supply
+per-tool receipt evidence.
+
+The persisted policy board still incorrectly says only one automation is
+live, citing `automations list (total:1)`. Native runtime implementation
+`cron-tool-fBb4eetB.mjs` explains the trap: restricted automation runs expose
+only their current job, rewriting `total`, `limit` and `hasMore` to that
+filtered view. Other caller-scoped listings also are not Gateway-wide.
+Thus reading a real inventory is insufficient without checking its scope;
+the existing catalogue-versus-live warning alone does not address this.
+
+Local automation preparation now explicitly distinguishes self/caller scope
+from Gateway-wide inventory, requires unknown coverage rather than inferred
+disabled jobs, and rejects another persona/job-name publication as completion.
+These prompt changes and their regression assertions are **not deployed**;
+no production configuration, schedules or boards were changed by this audit.
+Unattended Auto reliability remains unqualified. Acceptance still requires
+the next genuine scheduled batch plus durable readback of every expected
+persona/board identity, native provenance and freshness—not merely `ok`
+run summaries. The incorrect policy-board claim still needs correction by the
+production owner.
+
 **Usability correction, 2026-10-23:** the user explicitly rejected additional
 assistant-designed policy layers. Keeper now uses one private/home namespace
 for authenticated cockpit and native service access, without SNFX task/run
@@ -213,6 +251,72 @@ as visible prose without tool errors. Reasoning text was not published.
 This qualifies Local thinking and that read-only multi-tool path. The off
 control also succeeded, so it does not establish that thinking is universally
 more reliable, nor does it qualify delegation or device writes.
+
+### OpenClaw 2026.10.6 upgrade qualification
+
+`integrations/openclaw/upgrade-runtime.Dockerfile` pins upstream 2026.10.6
+by digest and ports the exact Nemotron guard to both final fetch paths of
+that release. It does not replace the SDK with an older copy. The patcher
+refuses other versions, missing/ambiguous anchors and repeat application.
+`tests/nemotron-exact-fetch.js` covers those controls, the exact context
+boundary, unchanged thinking/tool payloads and rejection before completion.
+The separate offline installed-image check
+`tests/nemotron-upgrade-runtime.cjs <installed-ai-dist-directory>` executes
+both actual compiled client functions with mocked dependencies and HTTP,
+including the failing overflow control and tokenizer/SSE separation.
+
+Build using the integration directory as context:
+
+```sh
+docker build -f integrations/openclaw/upgrade-runtime.Dockerfile \
+  -t openclaw:snfx-2026.10.6-exact-v3 integrations/openclaw
+```
+
+The isolated Gateway requires matching external Signal/Copilot packages.
+Microsoft Graph 3.5.3 imports a removed SDK export; upstream plugin 3.17.0
+supports OpenClaw >=2026.10.5 and loads in the candidate without changing
+existing resource grants. Gateway health must report empty plugin errors
+and unavailable lists, not merely `ok: true`.
+
+The former Workshop `propose` value is invalid in this release: use `off`
+pending an explicit decision about autonomous learning. Preserve disabled
+memory search and the `none` memory slot; persisted conversations are not
+active recall. Never promote the qualification config, which intentionally
+disables channels, MCP and scheduling. Production cutover additionally needs
+a quiesced complete state backup, supported plugin installation and
+authenticated checks with the real config; isolated health alone is not
+production or model-execution qualification.
+
+The fetch guard clones a `Request` input before inspection. Constructing a
+new request directly from the SDK's original request transfers its body:
+tokenization can succeed while completion then fails with a consumed-body
+error. Both standalone and installed-client controls include this input
+shape, rather than testing only URL-plus-options calls.
+Tokenization explicitly uses `stream: false`: the native host otherwise
+converts a JSON tokenizer response into SSE when the completion payload's
+streaming flag is forwarded. Completion bytes remain unchanged. The installed
+check also exercises the actual host fetch against a disposable loopback
+HTTP server, not only mocked client dependencies.
+
+Production now uses `openclaw:snfx-2026.10.6-exact-v3`
+(`sha256:c9773327185f1ab31f9788f303a98940207af575f763aabbf7689b731c2da058`),
+OpenClaw 2026.10.6 (`fe06181`) and Node 24.22.1. Signal/Copilot are pinned
+to 2026.10.6; Microsoft Graph is 3.17.0, built from upstream release
+`v3.17.0` using its locked dependencies and native plugin build, then
+installed through the supported local-archive installer. Its upstream
+634 tests and package-content check passed. No Microsoft 365 resource grant
+changed; loading the plugin does not qualify its external reads or writes.
+The complete quiesced native state, old Compose/environment and image
+metadata were retained privately before migration.
+
+Authenticated production health has no plugin errors/unavailable entries.
+Read-only native run `e0f9ec5f-3967-47c9-9061-da36c65ed9b1` completed
+with effective `vllm/nemotron`, `rerouted: false`, two reasoning blocks
+and a successful `agents_list` receipt. This establishes the upgraded
+Local reasoning/tool path, not delegation or all integrations. Earlier
+v1/v2 diagnostics rerouted to Cloud and are not Local success evidence.
+Agent, channel, binding, MCP, cron and memory configuration remained
+unchanged; Workshop alone migrated from invalid `propose` to `off`.
 
 ### Keeper inventory ingestion
 

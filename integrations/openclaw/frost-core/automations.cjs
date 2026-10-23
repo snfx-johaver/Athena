@@ -49,6 +49,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' 
     'Use configured private sources only. Work/Scout systems remain out of scope.',
     'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.',
     'Keep current observations separate from remembered facts. Preserve source and observation time. Show unavailable or stale sources explicitly, never as a healthy empty result.',
+    'AUTOMATIONS.json describes intended outputs, not live scheduler state. Native automations list may be restricted to the current job or caller; total and hasMore describe that visible scope, not the whole Gateway. A one-job result does not prove other jobs are disabled or absent. Report estate-wide schedule coverage as unknown unless a current explicitly Gateway-wide read-only inventory is available; do not widen authority or change schedules to obtain it.',
     'Update each following durable board through presentation_publish_board. The persona is its topical grouping; the actual acting agent remains main.',
     ...automation.boards.map(board => `persona=${personaId}; boardId=${board.id}; title=${board.title}`),
     ...(personaId === 'keeper' ? [
@@ -64,7 +65,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' 
       'Use executive metadata v1 with a useful headline, as_of, stale_after at the next daily refresh, concise items and source_sections for each area. Use stable item IDs. Keep technical evidence in body_md; do not publish credentials, tokens, secret references, private account details or raw configuration.',
       'Executive format example (replace all example text/times with observations): {"schema_version":1,"headline":"Current rules at a glance","as_of":"2026-10-23T06:00:00Z","stale_after":"2026-10-24T06:00:00Z","items":[],"source_sections":[{"id":"native-runtime","label":"Frost and OpenClaw","source":"Current native settings and guidance","state":"available","detail":"Plain-English current rules and guidelines, including those working as intended.","observed_at":"2026-10-23T06:00:00Z"}]}. Optional executive items use id,type,title,detail,status,priority, not label or severity. The version field is schema_version, not version.',
     ] : []),
-    'Confirm each returned board identity and publication result. Report any unconfirmed update, do not claim completion for all boards after only some succeed.',
+    'Confirm each returned board identity and publication result against the exact persona and boardId listed above. A persisted result for another persona or a job-name board is not completion of any requested board. Report any unconfirmed update, do not claim completion for all boards after only some succeed.',
     'Do not create new schedules or fall back to sending chat/channel announcements.',
   ].join('\n');
   return {

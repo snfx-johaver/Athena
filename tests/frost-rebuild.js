@@ -93,6 +93,13 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
   assert.match(job.nativeArguments.at(-1), /Tool search finds tools, not skills/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
+  assert.match(job.nativeArguments.at(-1), /restricted to the current job or caller/);
+  assert.match(job.nativeArguments.at(-1), /total and hasMore describe that visible scope/);
+  assert.match(job.nativeArguments.at(-1), /one-job result does not prove other jobs are disabled or absent/);
+  assert.match(job.nativeArguments.at(-1), /schedule coverage as unknown unless a current explicitly Gateway-wide read-only inventory/);
+  assert.match(job.nativeArguments.at(-1), /do not widen authority or change schedules/);
+  assert.match(job.nativeArguments.at(-1), /exact persona and boardId listed above/);
+  assert.match(job.nativeArguments.at(-1), /another persona or a job-name board is not completion/);
   assert(!job.nativeArguments.at(-1).includes('boardId=research-queue'));
   assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Work-only/);
   assert.throws(() => buildNativeAutomation('unknown', { cron: '0 8 * * *' }), /Unknown/);
@@ -116,6 +123,8 @@ check('Keeper daily policy overview actively inventories controls without adding
   assert.match(message, /Never call the inventory complete/);
   assert.match(message, /do not publish credentials/);
   assert.match(message, /source_sections/);
+  assert.match(message, /restricted to the current job or caller/);
+  assert.match(message, /one-job result does not prove other jobs are disabled or absent/);
   assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
     /For Boundries and policies/);
 });
