@@ -8,7 +8,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending } from './nativeActivity.js?v=1';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
-import { VoiceController } from './VoiceController.js?v=92';
+import { VoiceController } from './VoiceController.js?v=93';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 
@@ -5103,6 +5103,10 @@ async function setupVoice() {
   if (micBtn) {
     micBtn.addEventListener('click', (e) => {
       e.stopImmediatePropagation(); // Prevent app.js mic handler from firing
+      if (voiceController.muted) {
+        setStatus('Microphone is off. Enable it before recording.');
+        return;
+      }
       voiceTriggered = true;
 
       if (voiceController.conversationActive) {
@@ -5547,6 +5551,7 @@ async function setupVoice() {
    */
   function muteVoice() {
     voiceController.muted = true;
+    voiceController.stopCapture();
     // Suspends WHICHEVER trigger is armed. Mute is the master switch and the
     // only remaining teardown path, so a mute that reached one trigger and
     // not the other would leave the microphone open for the life of the tab

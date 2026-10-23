@@ -8772,6 +8772,9 @@
         voiceMuteBtn.setAttribute('aria-pressed', String(muted));
         voiceMuteBtn.setAttribute('aria-label', muted ? 'Enable microphone' : 'Mute microphone');
         voiceMuteBtn.title = muted ? 'Microphone off - click to enable' : 'Mute microphone';
+        var captureBtn = panel.querySelector('.frost-mic-btn');
+        captureBtn.disabled = muted;
+        captureBtn.title = muted ? 'Enable microphone first' : 'Voice input';
       }
       voiceMuteBtn.addEventListener('click', function() { muteBtn.click(); });
       syncVoiceMuteControl();

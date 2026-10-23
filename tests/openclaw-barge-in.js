@@ -144,6 +144,29 @@ try {
     assert.strictEqual(explicitStop.conversationActive, false);
     assert.strictEqual(recorderStopped, 'responseStopped');
     assert.strictEqual(explicitStop._pendingModelTurn, null);
+    const mutedCapture = new VoiceController({}, { onStateChange() {} });
+    mutedCapture.muted = true;
+    mutedCapture._pauseTriggerSources = () => { throw new Error('Muted capture reached microphone setup'); };
+    await mutedCapture.startRecording();
+    await mutedCapture.startRealtimeSession();
+    assert.equal(mutedCapture.isRecording, false, 'Manual capture cannot bypass Mic off');
+    const captureOnly = new VoiceController({}, { onStateChange() {} });
+    let captureReason;
+    let captureReleased = 0;
+    captureOnly.conversationActive = true;
+    captureOnly._activeTranscription = {};
+    captureOnly._stopRecorder = reason => { captureReason = reason; };
+    captureOnly._cleanupRecording = () => { captureReleased++; };
+    captureOnly._activeSpeech = { stop() { throw new Error('Muting capture stopped speaker output'); } };
+    const nativePending = { cancel() { throw new Error('Muting capture cancelled native work'); } };
+    captureOnly._pendingModelTurn = nativePending;
+    captureOnly.stopCapture();
+    assert.equal(captureReason, 'muted');
+    assert.equal(captureReleased, 1);
+    assert.equal(captureOnly._activeTranscription, null);
+    assert.equal(captureOnly.conversationActive, false);
+    assert.equal(captureOnly._pendingModelTurn, nativePending,
+      'Mute controls microphone capture, not native task cancellation');
 
     let armedWith = null;
     httpVoice.startRecording = async (options) => { armedWith = options; };

@@ -1157,6 +1157,7 @@ export class VoiceController {
   // instruments, then the pipeline. Never the pipeline alone.
 
   async startRealtimeSession() {
+    if (this.muted) return;
     if (typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
         && window.SNFXFrostChatRouteSelection?.mode === 'agent'
         && window.SNFXFrostChatRouteSelection?.provider === 'openclaw') {
@@ -1841,7 +1842,7 @@ export class VoiceController {
   // ---- HTTP Fallback: Record + Transcribe ----
 
   async startRecording(options = {}) {
-    if (this.isRecording) return;
+    if (this.muted || this.isRecording) return;
     const responseStopGeneration = this._responseStopGeneration || 0;
     const bargeInMode = options.bargeIn === true;
     let acquiringMicrophone = false;
@@ -1858,7 +1859,7 @@ export class VoiceController {
       acquiringMicrophone = true;
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
       acquiringMicrophone = false;
-      if (responseStopGeneration !== (this._responseStopGeneration || 0) ||
+      if (this.muted || responseStopGeneration !== (this._responseStopGeneration || 0) ||
           (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))) {
         hub.release(RECORDER_CONSUMER_ID);
         this._setState('isRecording', false);
@@ -1907,6 +1908,7 @@ export class VoiceController {
       };
 
       mediaRecorder.onstop = async () => {
+        if (this.mediaRecorder !== mediaRecorder) return;
         this._cleanupRecording();
         if (bargeInMode) this._httpBargeInMonitor = false;
 
@@ -2267,6 +2269,16 @@ export class VoiceController {
     this.onInterrupted({ transport: 'http', ...(manual ? { manual: true } : {}) });
     this._setStates({ isSpeaking: false, isProcessing: false, isStreaming: false });
     if (window._frostSetListening) window._frostSetListening(true);
+  }
+
+  stopCapture() {
+    this.conversationActive = false;
+    this._responseStopGeneration = (this._responseStopGeneration || 0) + 1;
+    this._activeTranscription = null;
+    this._stopRecorder('muted');
+    this._cleanupRecording();
+    if (this.realtimeWs) this.endRealtimeSession();
+    this._setState('isTranscribing', false);
   }
 
   stopResponse() {

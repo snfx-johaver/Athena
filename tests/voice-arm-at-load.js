@@ -150,6 +150,23 @@ const WAKE_HANDOFF_KEY = "const wakeHandoffKey = 'frost:wake-handoff';";
 
 section('extraction: every region the harness runs was actually found');
 
+check('the panel mute disables capture without changing the microphone preference', () => {
+  const capture = {};
+  const control = { setAttribute() {} };
+  let muted = true;
+  const sync = new Function('muteBtn', 'voiceMuteBtn', 'panel',
+    'return (' + extractBlock(appSource, 'function syncVoiceMuteControl() {') + ');')(
+    { classList: { contains: () => muted } }, control,
+    { querySelector: () => capture });
+  sync();
+  assert.equal(capture.disabled, true);
+  assert.equal(control.textContent, 'Mic off');
+  muted = false;
+  sync();
+  assert.equal(capture.disabled, false, 'Unmute must make manual input reachable again');
+  assert.equal(control.textContent, 'Mic on');
+});
+
 check('CONTROL: all six source anchors resolve in Frost.js', () => {
   for (const [name, anchor] of Object.entries(ANCHORS)) {
     assert.notStrictEqual(frostSource.indexOf(anchor), -1, `${name} anchor missing`);
@@ -314,6 +331,7 @@ function buildHarness(source, opts) {
       const d = this.wakeWordDetector;
       if (d && typeof d.pause === 'function') d.pause();
     },
+    stopCapture() {},
 
     async resumeListening() {
       if (this.muted) return;

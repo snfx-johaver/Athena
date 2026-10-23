@@ -3,8 +3,8 @@
 ## Scope and current state
 
 **Native control integration, 2026-10-23:** the single-route controls, explicit
-voice interruption and consolidated Activity presentation below are implemented
-and awaiting application deployment. Keeper v1.1.1 is installed in the native
+voice interruption and consolidated Activity presentation below were deployed
+as application payload `9f8370ce`. Keeper v1.1.1 is installed in the native
 runtime. Its fifteen real-Gateway write controls passed; ordinary writes use
 native policy rather than an added always-ask gate. Native exec approval API
 allow/deny and binding controls passed, but no model-issued shell command was
@@ -52,8 +52,17 @@ re-arm must not restart an interrupted response.
 
 In signed-in acceptance on 2026-10-23 the user confirmed microphone
 transcription and audible native replies. The old stop control failed during
-that acceptance. The corrections above require a fresh deployed-browser stop
-check before physical interruption is qualified.
+that acceptance. After deployment of `9f8370ce`, the user confirmed playback
+stopped and stayed stopped; the browser showed interrupted request state with
+no recording, playback or active conversation remaining. A later live attempt
+transcribed "Hey Frost!" and matched the wake trigger, and the user confirmed
+hearing its greeting. Earlier attempts did not respond, so consistent wake
+sensitivity is not established.
+
+That acceptance also found the manual microphone could bypass Mic off.
+The correction disables manual capture while muted, refuses capture at the
+controller boundary, and ends in-flight microphone capture without cancelling
+native work or stopping ordinary speaker output.
 
 These corrections are deployed, not just generator changes. Application
 payload `64e001af` runs as image
