@@ -8,6 +8,9 @@ const { pathToFileURL } = require('node:url');
 const express = require('express');
 const { presentationCatalog, createFrostPresentationRouter } = require('../lib/frostPresentation');
 const { createKeeperRouter } = require('../lib/keeperRouter');
+const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
+const { createKeeperRepository } = require('../migrate/keeperRepository');
+const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { CATALOG, normalizeEnabled: normalizeWidgetIds } = require('../lib/widgetCatalog');
 const { resolveWeatherConfig } = require('../lib/weather');
 const coordinator = require('../public/js/frost/widgetCoordinator');
@@ -139,14 +142,32 @@ async function main() {
   assert.equal(ended, 1);
   const app = express();
   const token = 'presentation-fixture-token'.padEnd(40, 'x');
+  const readToken = 'openclaw-read-fixture-token'.padEnd(40, 'x');
+  const scoutToken = 'scout-read-fixture-token'.padEnd(40, 'x');
   let reads = 0;
-  const fixtureProcess = { env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FROST_INGEST_TOKEN: token } };
+  const fixtureProcess = { env: {
+    SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FROST_INGEST_TOKEN: token,
+    FROST_OPENCLAW_KNOWLEDGE_READ_TOKEN: readToken, FROST_SCOUT_KNOWLEDGE_READ_TOKEN: scoutToken,
+  } };
   const requireToken = vm.runInNewContext(
     `${serverFunction('frostIngestToken')}\n${serverFunction('requireFrostToken')}\nrequireFrostToken`, {
       process: fixtureProcess, Buffer, crypto: require('node:crypto'), logger: { security() {} },
     });
+  const readAuth = vm.runInNewContext(
+    `${serverFunction('frostKnowledgeToken')}\n${serverFunction('requireFrostKnowledgeAccess')}\nrequireFrostKnowledgeAccess`, {
+      process: fixtureProcess, Buffer, crypto: require('node:crypto'), logger: { security() {} },
+      sharedKnowledge: require('../lib/sharedKnowledge'),
+    });
+  const nativeParser = "app.use('/api/frost/keeper-native', express.json({ limit: '16kb' }));";
+  assert.ok(source.indexOf(nativeParser) > 0
+    && source.indexOf(nativeParser) < source.indexOf("app.use(express.json({ limit: '5mb' }))"),
+  'The 16KB parser must precede the general parser, not silently accept its already-parsed body');
+  vm.runInNewContext(nativeParser, { app, express });
+  app.use(express.json({ limit: '5mb' }));
   vm.runInNewContext(mounts, {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
+    createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
+    requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
     frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
     dal: { getPool: () => pool }, getKeeperEmbeddingConfig: embeddingConfig,
@@ -154,6 +175,7 @@ async function main() {
     verifyCsrfUnsafe: () => { throw new Error('Unauthenticated Keeper request reached CSRF middleware'); },
   });
   app.use('/api/frost', (_req, res) => res.status(418).json({ error: 'Interactive authentication control' }));
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ error: error.type || error.message }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   try {
@@ -167,6 +189,21 @@ async function main() {
     assert.equal((await fetch(endpoint.replace('/presentation/catalog', '/keeper/status'), {
       headers: { authorization: `Bearer ${token}` },
     })).status, 401, 'The ingest token is not a Keeper owner credential');
+    const nativeEndpoint = endpoint.replace('/presentation/catalog', '/keeper-native/ontology');
+    assert.equal((await fetch(nativeEndpoint, {
+      headers: { authorization: `Bearer ${token}` },
+    })).status, 401, 'The native bridge cannot use the broad ingest token');
+    assert.equal((await fetch(nativeEndpoint, {
+      headers: { authorization: `Bearer ${scoutToken}` },
+    })).status, 403, 'Real service middleware must identify OpenClaw, not Scout');
+    const unbound = await fetch(nativeEndpoint, { headers: { authorization: `Bearer ${readToken}` } });
+    assert.equal(unbound.status, 403, 'A valid native service token alone cannot borrow an owner');
+    assert.match(unbound.headers.get('cache-control'), /private.*no-store/);
+    assert.match(unbound.headers.get('vary'), /Authorization/);
+    assert.equal((await fetch(nativeEndpoint.replace('/ontology', '/semantic/search'), {
+      method: 'POST', headers: { authorization: `Bearer ${readToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'x'.repeat(16 * 1024) }),
+    })).status, 413, 'The real mounted native path enforces 16KB despite the general 5MB parser');
     const response = await fetch(endpoint, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('cache-control'), /no-store/);

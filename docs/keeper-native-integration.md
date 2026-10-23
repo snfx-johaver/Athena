@@ -34,8 +34,8 @@ task/run binding cannot use these tools; it fails closed.
 
 ## Parent mount contract
 
-This branch intentionally does not edit `server.js`; the parent mounts it
-after integrating the Keeper storage and optional extension modules:
+The integrated server mounts this before interactive Frost authentication,
+under the same explicit native-mode opt-in as the browser Keeper API:
 
 ```js
 const keeperRepository = createKeeperRepository(pool);
@@ -46,7 +46,8 @@ const keeperNative = createKeeperNativeRouter({
   extensions: keeperExtensions,
   requireReadAuth: requireFrostKnowledgeAccess('read'),
 });
-app.use(express.json({ limit: '16kb' }));
+// Register this path-specific parser BEFORE any general JSON parser.
+app.use('/api/frost/keeper-native', express.json({ limit: '16kb' }));
 app.use('/api/frost/keeper-native', keeperNative);
 ```
 
@@ -56,6 +57,12 @@ anything other than OpenClaw with private-domain access. The parent supplies
 the existing OpenClaw knowledge read-token identity. It must not replace this
 with `requireAuth` alone or make the ordinary browser Keeper router accept a
 service bearer.
+
+Native responses are private/no-store and vary on Authorization. The actual
+server registration is exercised over isolated HTTP with its existing service
+token middleware: ingest credentials and Scout identities cannot read Keeper;
+OpenClaw credentials without a bound main invocation also fail. A greater-than-
+16KB JSON request is rejected even when the general application limit is 5MB.
 
 Install/enable the plugin only in an isolated candidate after the parent
 integrates and validates both Keeper schema migrations and extensions. Set

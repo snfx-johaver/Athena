@@ -25,6 +25,9 @@ const siteEmbeddings = require('./social/embeddings');
 const agentBoardContext = require('./lib/agentBoardContext');
 const sharedKnowledge = require('./lib/sharedKnowledge');
 const { createKeeperRouter } = require('./lib/keeperRouter');
+const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
+const { createKeeperRepository } = require('./migrate/keeperRepository');
+const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const { createFrostPresentationRouter } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
@@ -967,6 +970,8 @@ app.use(helmet({
 app.disable('x-powered-by');
 
 // --- SECURITY: Reduced body size limit — 5MB is sufficient for base64 uploads ---
+// A route parser cannot re-limit JSON after the general parser has consumed it.
+app.use('/api/frost/keeper-native', express.json({ limit: '16kb' }));
 app.use(express.json({ limit: '5mb' }));
 // --- SECURITY: Limit URL-encoded body size ---
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -1301,16 +1306,23 @@ function frostInteractiveAuth(req, res, next) {
 }
 
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
+  const keeperPool = dal.getPool();
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
     readEnabledWidgets: () => frostEnabledWidgetIds(),
   }));
   app.use('/api/frost/keeper', createKeeperRouter({
-    pool: dal.getPool(),
+    pool: keeperPool,
     requireAuth,
     verifyCsrfUnsafe,
     embeddingConfig: getKeeperEmbeddingConfig,
+  }));
+  app.use('/api/frost/keeper-native', frostIngestLimiter, createKeeperNativeRouter({
+    pool: keeperPool,
+    repository: createKeeperRepository(keeperPool),
+    extensions: createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig }),
+    requireReadAuth: requireFrostKnowledgeAccess('read'),
   }));
 }
 
