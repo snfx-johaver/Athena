@@ -2,6 +2,36 @@
 
 ## Scope and current state
 
+**Widget rollout and qualification update, 2026-10-23 23:16 Amsterdam:**
+application payload `4cbe820a` includes the modern recovery wording and native
+widget source-refresh/dismiss handlers. The complete twenty-file standalone
+publisher package was installed and byte-verified. Windows tar extraction
+introduced unsafe directory/file modes; these were corrected to 755/644 under
+the existing runtime owner before loading. The existing publisher entry was
+explicitly disabled. After the user's approval, only its `enabled` flag was
+changed to true, with a private configuration rollback copy. Following restart,
+the healthy Gateway's authenticated `tools.catalog` listed
+`presentation_update_widget` and `presentation_clear_widget` alongside the
+existing catalog, present and publish tools. This proves registration, not an
+authenticated browser refresh or a completed publication.
+
+The early dashboard batch stopped after two distinct failures and zero verified
+updates; nine jobs remain unrun and the ordinary schedules are unchanged.
+Keeper's first generation was prematurely limited from 8192 to 847 output
+tokens by native heuristic context estimation; a separate finalization exhausted
+8192 tokens without a visible answer. Curator generated an undeclared direct
+publisher callable instead of the declared native `tool_call` wrapper. Offline
+installed-parser/terminal-decoder controls preserve nested objects for the
+declared wrapper; historical raw request/SSE bytes are unavailable. No model,
+context-window or output-ceiling changes, dashboard reruns or production native
+budget patch are claimed.
+
+Periodic UniFi refresh remains disabled and unregistered. The Gateway's existing
+startup password-file, not the different literal in `openclaw.json`, supplies
+the runtime credential. A disabled runner candidate still needs its actual RPC
+envelope and disposable PostgreSQL end-to-end qualification; fixture/PGlite
+controls do not establish live native execution or pgvector acceptance.
+
 **Modern native cutover, 2026-10-23 22:07 Amsterdam:** application payload
 `e99a5b06` and the complete Keeper native plugin v1.4.0 are deployed on the
 official OpenClaw 2026.10.6 image. The supported `openclaw-chat-v1` adapter
