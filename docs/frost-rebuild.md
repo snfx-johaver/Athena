@@ -133,8 +133,9 @@ live access controls before their replacement is ready.
 
 ## Deployment preparation, 2026-10-23
 
-The reviewed application image was built from `a39d170a`; later acceptance
-fixtures and documentation do not change its application bytes. The complete
+The current reviewed application image was built from `25985658`, including
+the composed qualification's native semantic-search response-shape correction.
+The complete
 target, including all three reviewed plugin schemas, passed validation against
 the installed native runtime. The corresponding invalid-key control failed.
 An actual restore of the pre-cutover PostgreSQL backup reproduced the live
@@ -153,5 +154,13 @@ available and eighteen Copilot routes. Existing read/presentation service
 tokens match, and a neutral call to the configured embedding provider returned
 768 finite values. These are readiness measurements, not proof of successful
 cloud inference, semantic retrieval quality, or complete runtime cutover.
-Interactive effect approval/recovery and the composed AGE/vector path remain
-separate acceptance gates.
+The composed AGE/vector path passed against the compatible Immich-derived
+PostgreSQL image, including retained VectorChord data/index access across the
+same-data-directory transition. The rebuilt application modules and exact
+staged Keeper plugin also passed the HTTPS/authentication/persisted-owner
+composition against that disposable database. The test harness and plugin
+were mounted read-only because the application image intentionally excludes
+tests and separately installed plugins. Retrieval used deterministic
+three-dimensional fixture vectors, not live semantic-quality measurements.
+Interactive effect approval/recovery and actual SNFX-to-Gateway persisted
+invocation binding remain separate acceptance gates.

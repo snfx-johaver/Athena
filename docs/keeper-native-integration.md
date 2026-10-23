@@ -152,7 +152,8 @@ executed real native turns. Measured:
   `sessionKey=agent:main:snfx-web-<hex>` and a caller-chosen UUID
   `idempotencyKey` returned `runId == idempotencyKey`; Keeper saw the same
   session key and run id. Replaying the key returned `in_flight` with the same
-  `runId` (no second dispatch).
+  `runId`. Keeper request counts were not measured, so this does not establish
+  that there was no second dispatch.
 - Interactive approval: not qualified. In the token-auth, no-device fixture the
   embedded agent's `exec.approval.request` fails with
   `missing scope: operator.approvals` (two runs, plus one with a shared
