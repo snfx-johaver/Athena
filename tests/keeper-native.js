@@ -1,7 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
+const path = require('node:path');
 const express = require('express');
 const {
   createKeeperNativeRouter, nativeIdentity, resolveActiveNativeOwner,
@@ -36,7 +38,114 @@ const extensions = {
   async search(owner, input) { repositoryCalls.push(['semantic', owner, input]); return []; },
 };
 
+async function testPersistedOwnerBinding() {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    const context = {
+      nativeAgent: { origin: 'openclaw-native-v1', sessionKey: identity.sessionKey, runId: identity.runId },
+    };
+    const { rows: [task] } = await db.query(
+      `INSERT INTO frost_agent_tasks
+       (owner,title,objective,status,runtime_id,agent_id,correlation_id,repository_context,started_at)
+       VALUES ('owner-a','Fixture','Isolated owner binding','running','openclaw','main',
+               'keeper-native-fixture',$1::jsonb,NOW()) RETURNING id`,
+      [JSON.stringify(context)],
+    );
+    const { rows: [run] } = await db.query(
+      "INSERT INTO frost_agent_runs(task_id,runtime_id,status) VALUES ($1,'openclaw','running') RETURNING id",
+      [task.id],
+    );
+    assert.notEqual(run.id, identity.runId, 'SNFX run IDs and native run IDs are distinct identities');
+    assert.equal(await resolveActiveNativeOwner(db, identity), 'owner-a');
+    assert.equal(await resolveActiveNativeOwner(db, { ...identity, runId: run.id }), null,
+      'an SNFX run ID cannot substitute for the persisted native run ID');
+
+    const cases = [
+      ['queued task', "UPDATE frost_agent_tasks SET status='queued'"],
+      ['completed task', "UPDATE frost_agent_tasks SET status='completed',completed_at=NOW()"],
+      ['cancelled task', "UPDATE frost_agent_tasks SET status='cancelled'"],
+      ['unstarted task', 'UPDATE frost_agent_tasks SET started_at=NULL'],
+      ['different task runtime', "UPDATE frost_agent_tasks SET runtime_id='copilot'"],
+      ['specialist task', "UPDATE frost_agent_tasks SET agent_id='keeper'"],
+      ['shared task', "UPDATE frost_agent_tasks SET sensitivity='shared'"],
+      ['missing native context', "UPDATE frost_agent_tasks SET repository_context='{}'::jsonb"],
+      ['wrong origin', `UPDATE frost_agent_tasks SET repository_context=
+        jsonb_set(repository_context,'{nativeAgent,origin}','"legacy"'::jsonb)`],
+      ['wrong session', `UPDATE frost_agent_tasks SET repository_context=
+        jsonb_set(repository_context,'{nativeAgent,sessionKey}','"agent:main:another"'::jsonb)`],
+      ['wrong native run', `UPDATE frost_agent_tasks SET repository_context=
+        jsonb_set(repository_context,'{nativeAgent,runId}','"223e4567-e89b-42d3-a456-426614174000"'::jsonb)`],
+      ['no SNFX run', 'DELETE FROM frost_agent_runs'],
+      ['wrong run runtime', "UPDATE frost_agent_runs SET runtime_id='copilot'"],
+      ['failed run', "UPDATE frost_agent_runs SET status='failed'"],
+      ['completed run with stale running status', 'UPDATE frost_agent_runs SET completed_at=NOW()'],
+      ['ambiguous run history', `INSERT INTO frost_agent_runs(task_id,runtime_id,status)
+        SELECT task_id,runtime_id,'failed' FROM frost_agent_runs`],
+      ['blank owner', "UPDATE frost_agent_tasks SET owner=' '"],
+      ['invalid owner', "UPDATE frost_agent_tasks SET owner=E'owner\\ninvalid'"],
+    ];
+    for (const [label, sql] of cases) {
+      await db.query('BEGIN');
+      try {
+        await db.exec(sql);
+        assert.equal(await resolveActiveNativeOwner(db, identity), null, label);
+      } finally {
+        await db.query('ROLLBACK');
+      }
+      assert.equal(await resolveActiveNativeOwner(db, identity), 'owner-a',
+        `${label}: rollback restores the distinguishing positive control`);
+    }
+
+    await db.query('BEGIN');
+    try {
+      const { rows: [parent] } = await db.query(
+        `INSERT INTO frost_agent_tasks(owner,title,objective,runtime_id,agent_id,correlation_id)
+         VALUES ('owner-a','Parent','Fixture','openclaw','main','fixture-parent') RETURNING id`,
+      );
+      await db.query('UPDATE frost_agent_tasks SET parent_task_id=$1 WHERE id=$2', [parent.id, task.id]);
+      assert.equal(await resolveActiveNativeOwner(db, identity), null, 'delegated tasks are not admitted roots');
+    } finally {
+      await db.query('ROLLBACK');
+    }
+
+    await db.query('BEGIN');
+    try {
+      const { rows: [other] } = await db.query(
+        `INSERT INTO frost_agent_tasks
+         (owner,title,objective,status,runtime_id,agent_id,correlation_id,repository_context,started_at)
+         VALUES ('owner-b','Other','Fixture','running','openclaw','main',
+                 'keeper-native-other',$1::jsonb,NOW()) RETURNING id`,
+        [JSON.stringify(context)],
+      );
+      await db.query(
+        "INSERT INTO frost_agent_runs(task_id,runtime_id,status) VALUES ($1,'openclaw','running')", [other.id],
+      );
+      assert.equal(await resolveActiveNativeOwner(db, identity), null,
+        'two independently active owners with the same native identity are ambiguous, not first-owner wins');
+      await db.query(
+        `UPDATE frost_agent_tasks SET repository_context=
+         jsonb_set(repository_context,'{nativeAgent,sessionKey}','"agent:main:owner-b"'::jsonb)
+         WHERE id=$1`, [other.id],
+      );
+      assert.equal(await resolveActiveNativeOwner(db, identity), 'owner-a');
+      assert.equal(await resolveActiveNativeOwner(db, { ...identity, sessionKey: 'agent:main:owner-b' }), 'owner-b');
+      await db.query("UPDATE frost_agent_tasks SET status='completed' WHERE id=$1", [task.id]);
+      assert.equal(await resolveActiveNativeOwner(db, identity), null,
+        'an ended owner-a task cannot borrow owner-b through a matching run ID alone');
+    } finally {
+      await db.query('ROLLBACK');
+    }
+    console.log('Keeper native persisted binding: real PostgreSQL task/run SQL and 20 boundary controls passed');
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
+  await testPersistedOwnerBinding();
   assert.deepEqual(nativeIdentity({ get: key => ({
     'x-openclaw-agent-id': identity.agentId,
     'x-openclaw-session-key': identity.sessionKey,

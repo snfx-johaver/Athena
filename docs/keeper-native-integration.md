@@ -84,8 +84,29 @@ retrieval; missing extension/provider readiness is returned as an explicit
 error by the existing service. Semantic indexing, entity resolution, and all
 observation/state writes remain unavailable here.
 
-Validation is source-level with synthetic owner/run records and fake HTTP
-transports. Before enabling any real tool, validate the composed candidate
-against the exact installed OpenClaw SDK and Keeper schema, and exercise only
-isolated services/test data. This implementation does not deploy, migrate,
-connect to, or modify a production Keeper database.
+`npm run test:keeper-native` applies the actual application schema in disposable
+PGlite and executes the production owner-resolution SQL against persisted
+task/run rows. Twenty boundary controls cover inactive, unstarted, delegated,
+non-private and incorrectly bound tasks; missing, invalid and ambiguous runs;
+invalid owners; and cross-owner identity ambiguity. Each matrix mutation rolls
+back and must restore a passing binding. Native run IDs are deliberately
+different from SNFX run-row IDs, and substituting the latter is denied. This
+does not test multi-connection concurrency, AGE or pgvector in PGlite. The
+separate HTTP routing and plugin transport controls still use synthetic
+repositories and fake transports.
+
+On 2026-10-23, the installed OpenClaw image
+`sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`
+was inspected in a disposable networkless, read-only, non-root container with
+no production mounts. Its `resolveOpenClawPluginToolInputs` passes `agentId`,
+`sessionKey` and `options.runId` into plugin context. Its version-2 factory adds
+`assertInvocationCurrent`, combining plugin lifecycle validity with admitted
+request/run authority; absent authority is rejected. This is source-contract
+evidence, not an executed native tool invocation or proof that an actual
+Gateway turn supplies the exact values stored by SNFX.
+
+Before enabling any real tool, validate the composed candidate against the
+exact installed OpenClaw SDK and Keeper schema, and exercise only isolated
+services/test data. Actual native invocation-to-persisted-owner binding and
+composed AGE/vector reads remain acceptance gates. This implementation does
+not deploy, migrate, connect to, or modify a production Keeper database.
