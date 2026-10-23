@@ -31,6 +31,19 @@ pending receipt or held lock. Only then was the schedule enabled. Its first
 time-triggered occurrence remains future evidence, not an already observed
 success. Home Assistant and cross-source relationships remain unqualified.
 
+**Publisher connection correction, 2026-10-23 23:58 Amsterdam:** the first
+post-budget dashboard attempt exposed a real configuration omission:
+`presentation_catalog` failed with `SNFX presentation access is not configured`.
+The publisher's existing token was present, but neither its endpoint config nor
+`SNFX_BOARD_INGEST_URL` existed. Independent board timestamp/content-hash
+comparison showed zero changes. After native jobs were inactive, a private
+rollback was saved and only `snfx-board-publisher.config.endpoint` was added,
+using `/api/frost/boards` on the existing Keeper HTTPS app origin. No token,
+permission, model or schedule changed. Both authenticated native operator
+invocation and the next controlled model run actually obtained the version-1
+presentation catalogue. Registration alone had not established this access;
+publication still requires its own persisted board readback.
+
 **Widget rollout and qualification update, 2026-10-23 23:16 Amsterdam:**
 application payload `4cbe820a` includes the modern recovery wording and native
 widget source-refresh/dismiss handlers. The complete twenty-file standalone
