@@ -14,6 +14,7 @@ const suites = [
   'kometa-sort.js',
   'frost-simple-commands.js',
   'frost-native-entry.js',
+  'openclaw-conversation.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

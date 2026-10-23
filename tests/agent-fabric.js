@@ -301,7 +301,6 @@ function memoryRepository() {
     let queued = 0;
     let legacyCalls = 0;
     let admissions = 0;
-    let publicScopeAvailable = false;
     const observed = [];
     const conversationId = crypto.randomUUID();
     const input = { mode: 'native-agent', runtimeId: 'openclaw', conversationId,
@@ -322,12 +321,8 @@ function memoryRepository() {
         capabilities: { supportsApprovals: true },
         admitNativeTurn: async task => {
           admissions++;
-          const native = task.repository_context.nativeAgent;
-          return native.capabilityScope && publicScopeAvailable ? { ok: true, nativeScopeAvailability: {
-            version: 1, capability: 'agents.capability_scope.v1', scope: native.capabilityScope,
-            runId: native.runId, sessionKey: native.sessionKey,
-            server: { buildId: 'fixture-build', bootId: 'fixture-boot', connId: 'fixture-connection' },
-          } } : { ok: true };
+          assert.equal(task.repository_context.nativeAgent.capabilityScope, undefined);
+          return { ok: true };
         },
         startTask: async () => { legacyCalls++; throw new Error('Fabric planner must not execute'); },
         startNativeTurn: async task => {
@@ -390,19 +385,18 @@ function memoryRepository() {
     for (const objective of ['Research official public documentation.',
       'Use only public sources. Do not access private integrations.']) {
       const before = { admissions, queued };
-      const denied = await service.createTask({ ...input, turnId: crypto.randomUUID(), objective,
+      const sent = await service.createTask({ ...input, turnId: crypto.randomUUID(), objective,
         sourcePolicy: { publicOnly: false } }, 'alice');
-      assert.equal(denied.status, 409);
-      assert.match(denied.error, /authoritative public-tool boundary/);
-      assert.deepEqual({ admissions, queued }, { admissions: before.admissions + 1, queued: before.queued },
-        'public-only request may qualify metadata but cannot queue from an ACK or client false override');
+      assert.equal(sent.ok, true);
+      assert.equal(sent.task.objective, objective);
+      assert.equal(sent.task.repository_context.nativeAgent.capabilityScope, undefined);
+      assert.deepEqual({ admissions, queued }, { admissions: before.admissions + 1, queued: before.queued + 1 },
+        'Public-source instructions reach native unchanged, not an SNFX tool classifier');
     }
-    publicScopeAvailable = true;
     const publicTurn = await service.createTask({ ...input, turnId: crypto.randomUUID(),
       objective: 'Research official public documentation.', sourcePolicy: { publicOnly: false } }, 'alice');
     assert.equal(publicTurn.ok, true);
-    assert.deepEqual(publicTurn.task.repository_context.nativeAgent.capabilityScope,
-      { version: 1, allowedTools: ['web_fetch'], network: 'public-only' });
+    assert.equal(publicTurn.task.repository_context.nativeAgent.capabilityScope, undefined);
     const disabled = createAgentFabric({
       env: {}, repository,
       adapters: new Map([['openclaw', { capabilities: {}, startTask: async () => { legacyCalls++; } }]]),

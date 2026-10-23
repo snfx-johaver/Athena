@@ -399,6 +399,64 @@ function createAgentFabricRepository(pool) {
       return rows.length === 1 ? rows[0] : null;
     },
 
+    async isLatestNativeConversationTask(taskId, owner, sessionKey) {
+      const { rows } = await pool.query(
+        `SELECT id FROM frost_agent_tasks
+         WHERE owner = $1 AND runtime_id = 'openclaw'
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND repository_context->'nativeAgent'->>'sessionKey' = $2
+         ORDER BY created_at DESC, id DESC LIMIT 1`, [owner, sessionKey]);
+      return rows[0]?.id === taskId;
+    },
+
+    async settleNativeConversation(taskId, runId, turn) {
+      if (turn?.runId !== runId || !['reply_observed', 'failed', 'aborted'].includes(turn.status)
+          || typeof turn.sessionId !== 'string'
+          || turn.status === 'reply_observed' && (turn.receipt?.runId !== runId
+            || turn.receipt.sessionId !== turn.sessionId
+            || typeof turn.text !== 'string' || !turn.text.trim())) {
+        throw new TypeError('Native conversation recovery requires a bound runtime outcome');
+      }
+      const status = turn.status === 'reply_observed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed';
+      const summary = status === 'completed' ? turn.text
+        : status === 'cancelled' ? 'Native conversation stopped; physical effects unverified'
+          : turn.error || 'Native conversation failed';
+      const { rows } = await pool.query(
+        `WITH candidate AS (
+           SELECT t.id, t.sensitivity, r.id AS run_id FROM frost_agent_tasks t
+           JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = 'openclaw'
+           WHERE t.id = $1 AND t.status IN ('running', 'cancellation_requested')
+             AND (t.status = 'running' OR $3::varchar IN ('cancelled', 'failed'))
+             AND t.runtime_id = 'openclaw' AND t.parent_task_id IS NULL
+             AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'
+             AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')
+             AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+           FOR UPDATE OF t, r
+         ), settled_run AS (
+           UPDATE frost_agent_runs r SET status = $3, result_summary = $4,
+             error_code = $5, completed_at = NOW()
+           FROM candidate c WHERE r.id = c.run_id RETURNING c.id
+         ), evidence AS (
+           INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata, sensitivity)
+           SELECT c.id, 'task.native_projection', 'Retained native conversational outcome',
+             jsonb_build_object('runId', c.run_id, 'protocol', 'openclaw-chat-v1',
+               'nativeSubmission', jsonb_build_object('runId', $2::text, 'state', 'terminal'),
+               'nativeOutcome', $7::jsonb, 'effectVerification', 'unavailable'),
+             c.sensitivity FROM candidate c JOIN settled_run s ON s.id = c.id RETURNING task_id
+         )
+         UPDATE frost_agent_tasks t SET status = $3, result_summary = $4, error_code = $5,
+           current_activity = $6, progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE t.progress END,
+           cancellation_state = CASE WHEN $3::varchar = 'cancelled' THEN 'lifecycle_confirmed' ELSE t.cancellation_state END,
+           completed_at = NOW(), updated_at = NOW()
+         FROM evidence e WHERE t.id = e.task_id RETURNING ${taskProjection('t')}`,
+        [taskId, runId, status, summary, status === 'completed' ? null : `native_chat_${status}`,
+          status === 'completed' ? 'Native reply received' : summary, JSON.stringify(turn)],
+      );
+      return rows[0] || null;
+    },
+
     async settleNativeTask(taskId, runId, failed, nativeScopeEvidence) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks

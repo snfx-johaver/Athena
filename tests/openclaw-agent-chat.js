@@ -47,6 +47,41 @@ async function check(name, fn) {
   }
 }
 
+// Historical custom-fork consumers remain regression tested separately from
+// the official adapter exercised in openclaw-conversation/native-entry suites.
+function historicalNativeAdmission(options) {
+  return (task, evidence) => evidence?.hello
+    ? require('../lib/openclawAgent').nativeAdmissionFromHello(evidence.hello)
+    : runOpenclawAgentTurn({ ...options, agentId: 'main',
+      sessionId: task.repository_context.nativeAgent.sessionSeed,
+      reservedRunId: task.repository_context.nativeAgent.runId,
+      requireNativeAdmission: true, nativeAction: { kind: 'qualify' } });
+}
+
+function historicalNativeAdapter(options) {
+  const invoke = (task, extra) => runOpenclawAgentTurn({ ...options,
+    agentId: 'main', sessionId: task.repository_context.nativeAgent.sessionSeed,
+    reservedRunId: task.repository_context.nativeAgent.runId, ...extra });
+  return {
+    startNativeTurn(task, context = {}) {
+      if (!options.nativeAgentAdmission) return Promise.resolve({ ok: false, code: 'native_policy_unverified' });
+      return invoke(task, { requireNativeAdmission: true, nativeToolDiscovery: true,
+        checkNativeAdmission: hello => options.nativeAgentAdmission(task, { hello }),
+        model: task.repository_context.chatModel, onLifecycleEvent: context.onLifecycleEvent,
+        messages: [{ role: 'user', content: task.objective }] });
+    },
+    reconcileNativeTurn(task, context = {}, action = { kind: 'snapshot' }) {
+      const requireNativeAdmission = action.kind === 'resolve' && action.decision !== 'deny';
+      return invoke(task, { nativeAction: { ...action,
+        ...(action.kind === 'snapshot' && task.status === 'cancellation_requested'
+          ? { cancellationRequested: true } : {}) }, requireNativeAdmission,
+        ...(requireNativeAdmission ? {
+          checkNativeAdmission: hello => options.nativeAgentAdmission(task, { hello }),
+        } : {}) });
+    },
+  };
+}
+
 function fakePackages(scenario = {}) {
   class GatewayClientRequestError extends Error {
     constructor(message, details) {
@@ -1963,7 +1998,7 @@ async function httpTurnFixture(options = {}) {
       );
       assert.match(scenario.agentParams.sessionKey, /^agent:media-curator:/);
     });
-    await check('native discovery controls associate nested results without a legacy frozen surface', async () => {
+    await check('historical native discovery controls associate nested results without a legacy frozen surface', async () => {
       const runId = crypto.randomUUID();
       const physicalSession = crypto.randomUUID();
       const seed = 'native-discovery-test';
@@ -1989,7 +2024,7 @@ async function httpTurnFixture(options = {}) {
         const packages = fakePackages(scenario);
         const lifecycle = [];
         const options = optionsFor(scenario, { agentId: 'main', clientPackages: packages, ...extra });
-        const result = native ? await createOpenClawRuntimeAdapter({
+        const result = native ? await historicalNativeAdapter({
           ...options, nativeAgentAdmission: async () => ({ ok: true }),
         }).startNativeTurn(task, { onLifecycleEvent: e => lifecycle.push(e) })
           : await runOpenclawAgentTurn({ ...options, onLifecycleEvent: e => lifecycle.push(e) });
@@ -2047,7 +2082,7 @@ async function httpTurnFixture(options = {}) {
       }
     });
 
-    await check('native turns dispatch raw input and reserved identity without a Fabric receipt or archived replay', async () => {
+    await check('historical native turns dispatch raw input and reserved identity without a Fabric receipt or archived replay', async () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-turn-'));
       const seed = 'server-owned-conversation-binding';
       const runId = crypto.randomUUID();
@@ -2059,7 +2094,7 @@ async function httpTurnFixture(options = {}) {
       try {
         const scenario = {};
         const packages = fakePackages(scenario);
-        const adapter = createOpenClawRuntimeAdapter({
+        const adapter = historicalNativeAdapter({
           env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
           clientPackages: packages, deviceStore: createDeviceStore(directory),
           nativeAgentAdmission: async () => ({ ok: true }),
@@ -2093,7 +2128,7 @@ async function httpTurnFixture(options = {}) {
         assert.equal(scenario.agentCalls.length, 2, 'second user turn was attempted once, never rotated/replayed');
         const invalid = await runOpenclawAgentTurn({ reservedRunId: 'not-a-native-id' });
         assert.equal(invalid.reason, 'invalid_reserved_run');
-        const unqualified = createOpenClawRuntimeAdapter({
+        const unqualified = historicalNativeAdapter({
           env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
           clientPackages: packages, deviceStore: createDeviceStore(directory),
         });
@@ -2105,8 +2140,8 @@ async function httpTurnFixture(options = {}) {
       }
     });
 
-    await check('production native admission qualifies live semantic hello and actual granted scopes before dispatch', async () => {
-      const { createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
+    await check('historical custom-fork admission qualifies semantic hello and granted scopes before dispatch', async () => {
+      const createNativeAgentAdmission = historicalNativeAdmission;
       const { nativeAdmissionFromHello } = require('../lib/openclawAgent');
       const hello = { type: 'hello-ok',
         server: { version: 'not-an-authority', buildId: 'build', bootId: 'boot', connId: 'connection' },
@@ -2143,7 +2178,7 @@ async function httpTurnFixture(options = {}) {
             'qualification is not a plugin approval reviewer');
           assert.ok(scenario.clients[0].options.scopes.includes('operator.approvals'),
             'native path explicitly requests approval authority without relying on the legacy event flag');
-          const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: admission });
+          const adapter = historicalNativeAdapter({ ...options, nativeAgentAdmission: admission });
           const result = await adapter.startNativeTurn(task);
           assert.equal(result.ok, !mutate);
           assert.equal(scenario.clients.length, 2, 'dispatch qualifies its own connection without another probe client');
@@ -2273,7 +2308,7 @@ async function httpTurnFixture(options = {}) {
         const noAdminAdmission = createNativeAgentAdmission(noAdminOptions);
         assert.equal((await noAdminAdmission(task)).ok, true,
           'base native admission does not require admin authority');
-        const noAdminAdapter = createOpenClawRuntimeAdapter({ ...noAdminOptions,
+        const noAdminAdapter = historicalNativeAdapter({ ...noAdminOptions,
           nativeAgentAdmission: noAdminAdmission });
         const approvalRoute = await noAdminAdapter.startNativeTurn(task);
         assert.equal(approvalRoute.ok, true);
@@ -2283,7 +2318,7 @@ async function httpTurnFixture(options = {}) {
         const options = { env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
           OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' }, clientPackages: fakePackages(scenario),
         deviceStore: createDeviceStore(directory) };
-        const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: async () => {
+        const adapter = historicalNativeAdapter({ ...options, nativeAgentAdmission: async () => {
           scenario.clients.at(-1).options.onHelloOk({ ...hello,
             server: { ...hello.server, connId: 'replacement-connection' } });
           return { ok: true };
@@ -2293,7 +2328,7 @@ async function httpTurnFixture(options = {}) {
         assert.equal(scenario.agentCalls, undefined);
         assert.equal(scenario.clients[0].stopped, true);
         const disconnectedScenario = { hello: structuredClone(hello) };
-        const disconnected = createOpenClawRuntimeAdapter({ ...options,
+        const disconnected = historicalNativeAdapter({ ...options,
           clientPackages: fakePackages(disconnectedScenario), nativeAgentAdmission: async () => {
             const client = disconnectedScenario.clients.at(-1);
             client.options.onClose(1006, 'fixture lost transport', { phase: 'post-hello' });
@@ -2307,7 +2342,7 @@ async function httpTurnFixture(options = {}) {
         const staleAdmission = createNativeAgentAdmission(staleOptions);
         assert.equal((await staleAdmission(task)).ok, true);
         staleScenario.hello.features.capabilities = [];
-        const staleAdapter = createOpenClawRuntimeAdapter({ ...staleOptions, nativeAgentAdmission: staleAdmission });
+        const staleAdapter = historicalNativeAdapter({ ...staleOptions, nativeAgentAdmission: staleAdmission });
         assert.equal((await staleAdapter.startNativeTurn(task)).ok, false,
           'a prior compatible connection cannot admit a changed runtime');
         assert.equal(staleScenario.agentCalls, undefined);
@@ -2649,7 +2684,7 @@ async function httpTurnFixture(options = {}) {
           } };
           return { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
         } };
-        const adapter = createOpenClawRuntimeAdapter({
+        const adapter = historicalNativeAdapter({
           env: { OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003', OPENCLAW_GATEWAY_PASSWORD: 'fixture-password' },
           clientPackages: fakePackages(scenario), deviceStore: createDeviceStore(directory),
         });
@@ -2679,7 +2714,7 @@ async function httpTurnFixture(options = {}) {
       const { PGlite } = require('@electric-sql/pglite');
       const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
       const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
-      const { createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
+      const createNativeAgentAdmission = historicalNativeAdmission;
       const db = new PGlite({ extensions: { uuid_ossp } });
       try {
         await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
@@ -2716,7 +2751,7 @@ async function httpTurnFixture(options = {}) {
           } };
         const options = optionsFor(scenario, { sessionId: seed, agentId: 'main', messages: undefined });
         const admission = createNativeAgentAdmission(options);
-        const adapter = createOpenClawRuntimeAdapter({ ...options, nativeAgentAdmission: admission });
+        const adapter = historicalNativeAdapter({ ...options, nativeAgentAdmission: admission });
         assert.equal((await admission(task)).ok, true, 'qualification is metadata-only');
         const snapshot = await adapter.reconcileNativeTurn(task);
         assert.equal(snapshot.ok, true);

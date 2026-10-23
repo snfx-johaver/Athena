@@ -247,18 +247,19 @@ async function check(name, run) {
       sessionKey: sessionKeyFor('scope-fixture', 'main'), capabilityScope: scope };
     const task = { agent_id: 'main', objective: 'Inspect inert fixture', repository_context: { nativeAgent } };
     const result = await adapter.startNativeTurn(task);
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.ok(result.nativeCapabilityScopeReceipt);
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.equal(result.reason, 'native_scope_unavailable');
+    assert.equal(f.calls.length, 0, 'Official adapter cannot silently drop a historical restriction');
     assert.equal((await adapter.reconcileNativeTurn(task)).reason, 'native_scope_recovery_unavailable');
     assert.equal((await adapter.reconcileNativeTurn(task, {}, { kind: 'resolve', decision: 'allow-once' })).ok, false);
     nativeAgent.origin = 'client-supplied';
     assert.equal((await adapter.startNativeTurn(task)).reason, 'native_scope_authority_unavailable');
   });
-  await check('public-only HTTP-context guard and untrusted scope creation remain blocked', async () => {
+  await check('public-only intent is native-owned while untrusted scope creation remains blocked', async () => {
     const input = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(),
       objective: 'Use only public sources to research RFC 9110' };
     const read = async () => ({ mode: 'agent' });
-    assert.equal((await nativeAgentContext(input, 'fixture-owner', read)).status, 409);
+    assert.equal((await nativeAgentContext(input, 'fixture-owner', read)).context.nativeAgent.capabilityScope, undefined);
     for (const change of [{ capabilityScope: scope }, { repositoryContext: { nativeAgent: { capabilityScope: scope } } }]) {
       assert.equal((await nativeAgentContext({ ...input, objective: 'Inspect fixture', ...change },
         'fixture-owner', read)).status, 409);
@@ -266,7 +267,7 @@ async function check(name, run) {
     const legacy = await nativeAgentContext({ ...input, objective: 'Inspect fixture' }, 'fixture-owner', read);
     assert.equal(Object.hasOwn(legacy.context.nativeAgent, 'capabilityScope'), false);
   });
-  await check('server derives public fetch scope only after real metadata-only hello qualification; ACK-only is not qualification', async () => {
+  await check('server no longer derives a custom public fetch scope or calls its retired qualifier', async () => {
     const input = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(),
       objective: 'Use only public sources to research RFC 9110' };
     const read = async () => ({ mode: 'agent' });
@@ -275,23 +276,15 @@ async function check(name, run) {
       const admission = createNativeAgentAdmission(f.options);
       const context = await nativeAgentContext(input, 'fixture-owner', read,
         repository_context => admission({ repository_context }));
-      if (!advertised) {
-        assert.equal(context.status, 409);
-      } else {
-        assert.deepEqual(context.context.nativeAgent.capabilityScope,
-          { version: 1, allowedTools: ['web_fetch'], network: 'public-only' });
-        assert.equal(context.scopeAdmission.nativeScopeAvailability.runId, context.context.nativeAgent.runId);
-        assert.equal(context.scopeAdmission.nativeScopeAvailability.sessionKey, context.context.nativeAgent.sessionKey);
-        const adapter = createOpenClawRuntimeAdapter({ ...f.options, nativeAgentAdmission: admission });
-        const result = await adapter.startNativeTurn({ objective: input.objective, repository_context: context.context });
-        assert.equal(result.ok, true, JSON.stringify(result));
-        assert.deepEqual(result.nativeCapabilityScopeReceipt.appliedScope, context.context.nativeAgent.capabilityScope);
-      }
+      assert.equal(context.context.nativeAgent.capabilityScope, undefined);
+      assert.equal(context.context.nativeAgent.transport, 'openclaw-chat-v1');
       const qualifierCalls = f.calls.filter(call => call.method === 'agent');
-      assert.equal(qualifierCalls.length, advertised ? 1 : 0);
+      assert.equal(qualifierCalls.length, 0);
       assert.equal(f.calls.filter(call => call.method === 'sessions.create').length, 0);
     }
-    assert.equal((await nativeAgentContext(input, 'fixture-owner', read, async () => ({ ok: true }))).status, 409);
+    assert.equal((await nativeAgentContext(input, 'fixture-owner', read, async () => {
+      throw new Error('Retired classifier qualifier must not run');
+    })).context.nativeAgent.capabilityScope, undefined);
     let called = false;
     assert.equal((await nativeAgentContext({ ...input, capabilityScope: scope }, 'fixture-owner', read, async () => {
       called = true;
@@ -337,8 +330,33 @@ async function check(name, run) {
       const repository = createAgentFabricRepository(db);
       const prepare = async (settings = {}, objective = 'Use only public sources to research RFC 9110') => {
         const f = fixture(settings);
-        const admission = createNativeAgentAdmission(f.options);
-        const adapter = createOpenClawRuntimeAdapter({ ...f.options, nativeAgentAdmission: admission });
+        // Retain historical producer/consumer tests without routing them through
+        // the official adapter, which correctly refuses this retired contract.
+        const historicalTurn = (task, extra = {}) => {
+          const options = { ...f.options, sessionId: task.repository_context.nativeAgent.sessionSeed,
+            reservedRunId: task.repository_context.nativeAgent.runId, ...extra };
+          if (!options.capabilityScope) delete options.capabilityScope;
+          return runOpenclawAgentTurn(options);
+        };
+        const adapter = {
+          capabilities: {},
+          admitNativeTurn(task) {
+            if (objective !== 'Inspect supplied fixture') task.repository_context.nativeAgent.capabilityScope = {
+              version: 1, allowedTools: ['web_fetch'], network: 'public-only',
+            };
+            delete task.repository_context.nativeAgent.transport;
+            return historicalTurn(task, { nativeAction: { kind: 'qualify' },
+              capabilityScope: task.repository_context.nativeAgent.capabilityScope });
+          },
+          startNativeTurn(task) {
+            return historicalTurn(task, { capabilityScope: task.repository_context.nativeAgent.capabilityScope });
+          },
+          reconcileNativeTurn(task, context = {}) {
+            return historicalTurn(task, { nativeAction: { kind: 'snapshot' },
+              capabilityScope: task.repository_context.nativeAgent.capabilityScope,
+              nativeScopeEvidence: context.nativeScopeEvidence });
+          },
+        };
         const factory = () => createAgentFabric({
           env: { ...f.options.env, SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
           readConversation: async () => ({ mode: 'agent' }),
@@ -444,8 +462,14 @@ async function check(name, run) {
           : { key: params.key, sessionId, lifecycleRevision: revision },
         children: params => params.spawnedBy === native.sessionKey ? [child] : [],
       });
-      const childAdapter = createOpenClawRuntimeAdapter({ ...childFixture.options,
-        nativeAgentAdmission: createNativeAgentAdmission(childFixture.options) });
+      const childAdapter = {
+        reconcileNativeTurn(task, context) {
+          return runOpenclawAgentTurn({ ...childFixture.options, sessionId: native.sessionSeed,
+            reservedRunId: native.runId, nativeAction: { kind: 'snapshot' },
+            capabilityScope: task.repository_context.nativeAgent.capabilityScope,
+            nativeScopeEvidence: context.nativeScopeEvidence });
+        },
+      };
       const childService = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
         adapters: new Map([['openclaw', childAdapter]]) });
       child.subagentExecutionStatus = 'running';

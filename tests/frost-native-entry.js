@@ -11,6 +11,7 @@ const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
 const { nativeAgentModeEnabled, ORIGIN } = require('../lib/nativeAgentMode');
 const { bindNativePresentation } = require('../lib/nativeAgentPresentation');
 const { sessionKeyFor } = require('../lib/openclawAgent');
+const { METHODS } = require('../lib/openclawConversation');
 const { normalize: normalizeAttachments, MAX_TOTAL_BYTES } = require('../public/js/frost/nativeAttachments');
 
 const conversationId = crypto.randomUUID();
@@ -89,7 +90,7 @@ function nativeInput(objective) {
 }
 
 function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false,
-  attempts = 1, unavailable = false, modelMismatch = false, wrongChatRun = false } = {}) {
+  attempts = 1, unavailable = false, modelMismatch = false, wrongChatRun = false, deferred = false } = {}) {
   const calls = [];
   const connections = [];
   const lifecycle = [];
@@ -110,7 +111,7 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
       this.options.onHelloOk({
         type: 'hello-ok', server: { buildId: 'fixture', bootId: 'fixture', connId: 'fixture' },
         auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
-        features: { capabilities: ['mcp.final_effect_approval.v1', 'subagents.spawn_parent_outcome.v1'] },
+        features: { methods: METHODS },
       });
     }
     async request(method, params) {
@@ -134,25 +135,24 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
         sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null,
       };
       if (method === 'agent' || method === 'chat.send') {
-        if (method === 'chat.send') {
-          this.options.onEvent({ event: 'chat', payload: { state: 'final',
-            runId: wrongChatRun ? 'foreign-run' : params.idempotencyKey, sessionKey: params.sessionKey } });
-          return { status: 'started', runId: params.idempotencyKey };
-        }
         for (let attempt = 0; attempt < attempts; attempt++) {
           for (const [offset, phase] of [[1, 'start'], [2, 'result'], [2, 'result']]) {
             this.options.onEvent({ event: 'agent', payload: {
               runId: wrongRun ? 'foreign-run' : params.idempotencyKey, sessionKey: params.sessionKey,
               sessionId, seq: attempt * 2 + offset, stream: 'tool', data: {
-                phase, toolName: tool, toolCallId: `fixture-call-${attempt}`,
+                phase, name: deferred ? 'tool_call' : tool, toolCallId: `fixture-call-${attempt}`,
                 ...(phase === 'start' ? { args: { widgetId: 'clock' } }
-                  : { result: { details: unavailable
-                    ? { ok: false, error: 'capability_unavailable' } : { presentation } } }),
+                  : { result: { details: deferred ? { tool: { id: `openclaw:plugin:${tool}`, name: tool },
+                    result: { details: unavailable ? { ok: false, error: 'capability_unavailable' } : { presentation } } }
+                    : unavailable ? { ok: false, error: 'capability_unavailable' } : { presentation } } }),
               },
             } });
           }
         }
-        return { status: 'accepted', runId: params.idempotencyKey, sessionKey: params.sessionKey, agentId: 'main' };
+        this.options.onEvent({ event: 'chat', payload: { state: 'final', seq: 1,
+          runId: wrongChatRun ? 'foreign-run' : params.idempotencyKey, sessionKey: params.sessionKey,
+          message: { content: [{ type: 'text', text: '**Native-owned answer**\n\nNo SNFX receipt.' }] } } });
+        return { status: 'started', runId: params.idempotencyKey };
       }
       if (method === 'agent.wait') return {
         runId: params.runId, status: 'ok',
@@ -165,7 +165,8 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
     async stopAndWait() {}
   }
   const adapter = createOpenClawRuntimeAdapter({
-    env: { OPENCLAW_GATEWAY_URL: 'ws://inert-fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
+    env: { OPENCLAW_GATEWAY_URL: 'ws://inert-fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture',
+      OPENCLAW_AGENT_TIMEOUT_MS: '30' },
     clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
     deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
     nativeAgentAdmission: async () => ({ ok: true }),
@@ -332,7 +333,8 @@ async function voiceTransportControl(source, native) {
       const foreign = runtimeFixture({ wrongChatRun: true });
       foreign.task.repository_context.nativeAgent.attachments = normalizeAttachments([file]);
       const unbound = await foreign.run();
-      assert.equal(unbound.toolAudit.status, 'invalid', 'foreign chat events cannot establish native audit identity');
+      assert.equal(unbound.ok, false, 'foreign chat events cannot establish a completed native reply');
+      assert.equal(unbound.nativeSubmission.state, 'submission_unknown');
       const scoped = runtimeFixture();
       scoped.task.repository_context.nativeAgent.attachments = normalizeAttachments([file]);
       scoped.task.repository_context.nativeAgent.capabilityScope = { version: 1, allowedTools: [] };
@@ -349,7 +351,8 @@ async function voiceTransportControl(source, native) {
     const result = await f.run();
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.text, '**Native-owned answer**\n\nNo SNFX receipt.');
-    const dispatch = f.calls.find(call => call.method === 'agent').params;
+    const dispatch = f.calls.find(call => call.method === 'chat.send').params;
+    assert.equal(f.calls.some(call => call.method === 'agent'), false);
     assert.equal(dispatch.message, f.task.objective);
     assert.equal(dispatch.agentId, 'main');
     const presentations = f.lifecycle.filter(event => event.presentation);
@@ -364,7 +367,12 @@ async function voiceTransportControl(source, native) {
     assert.equal(bindNativePresentation({ repository_context: {} }, presentations[0].presentation, ['clock']).ok, false);
   });
   await check('foreign-run and other-tool presentation-shaped results cannot present widgets', async () => {
-    for (const settings of [{ tool: 'untrusted_tool' }, { wrongRun: true }]) {
+    const deferred = runtimeFixture({ deferred: true });
+    assert.equal((await deferred.run()).ok, true);
+    assert.equal(deferred.lifecycle.filter(event => event.presentation).length, 1,
+      'Official deferred tool_call metadata unwraps the registered typed widget result');
+    for (const settings of [{ tool: 'untrusted_tool' }, { wrongRun: true },
+      { deferred: true, tool: 'untrusted_tool' }, { deferred: true, wrongRun: true }]) {
       const f = runtimeFixture(settings);
       await f.run();
       assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);

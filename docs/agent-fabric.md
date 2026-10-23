@@ -1,6 +1,75 @@
 # SNFX agent fabric
 
-## Native Agent migration (disabled)
+## Official OpenClaw conversational adapter
+
+`SNFX_NATIVE_AGENT_MODE_ENABLED=true` selects the thin conversational adapter
+for Agent/OpenClaw typed and voice turns. Default-off and unselected paths,
+Scout, explicit widget controls and unrelated site sections are unchanged.
+Frost is OpenClaw main's identity/guidance, not a second agent or policy loop.
+New owned tasks carry `nativeAgent.transport: "openclaw-chat-v1"` in addition
+to the existing origin, session key, reserved run UUID and conversation binding.
+
+The authenticated Gateway must grant operator read/write/approvals and expose
+the supported chat, session, wait and unified approval methods. This checks API
+availability, not effectiveness of native tool policies or external effects.
+The official 2026.10.6 runtime does **not** need custom semantic capabilities
+`mcp.final_effect_approval.v1` or `subagents.spawn_parent_outcome.v1`.
+Creation qualifies metadata only; submission rechecks its own connection.
+Session metadata is created without inference, then explicit model or Auto is
+applied with `sessions.patch` before `chat.send`. Auto clears prior overrides.
+Original text and typed attachments are sent unchanged; no application domain
+classifier, specialist handoff, execution receipt or injected policy prompt is
+part of this path. Public-only language remains original intent for native main,
+not an SNFX-derived tool boundary. Explicit client scope/context overrides are
+rejected. Historical custom-scoped tasks cannot silently execute without their
+unsupported restriction.
+
+`chat.send` uses the owned physical session and reserved idempotency key.
+Only matching run/session/agent chat events with increasing sequence numbers
+can complete it. `final` means a **reply received**, not verified task fulfillment,
+successful tool effects or settled descendants. Native error is failed;
+`final.yielded`, lost transport and ambiguous acceptance remain unresolved and
+are never automatically replayed. A reconnect invalidates the connection.
+Native owns reasoning, tools, approval policy, delegation and continuation.
+SNFX does not reconstruct their former custom-fork guarantees.
+
+Approvals use `sessions.messages.subscribe(includeApprovals:true)` and its
+complete, canonical session replay. Pending child approvals retain native
+source-session attribution. Before resolving, SNFX refreshes that replay and
+checks exact ID, kind, source, expiry and native allowed decisions, then sends
+`approval.resolve`. The canonical recorded decision wins races. Denial does not
+imply a tool action happened; allow does not imply it succeeded. Native pending
+approvals remain readable even after a conversational reply is received.
+
+Cancellation sends exact `chat.abort(sessionKey,agentId,runId)`. An ACK is not a
+terminal result. A correlated aborted chat event confirms conversational
+lifecycle stop only; physical effects and descendant quiescence remain unverified.
+Durable recovery uses `agent.wait` with its matching run/physical-session
+terminal receipt and reply, bracketed by current session/incarnation reads.
+It does not use the last assistant message, absent custom graph fields or
+model-written success claims. Missing retained evidence stays unknown.
+
+Useful native widget requests still flow through the correlated
+`presentation_present_widget` tool result into the existing typed presentation
+validator with server-owned task/run/request IDs. This is a presentation request,
+not a claim that a widget rendered. Voice uses the same conversational task path
+and existing STT/TTS providers.
+
+`node tests/openclaw-conversation.js` and `node tests/frost-native-entry.js`
+exercise supported shapes, actual task routing, negative ownership/replay/
+approval/transport controls, and voice/presentation. Both are pure bounded
+offline suites enrolled in `test:unit` and the fast allowlist. Actual isolated
+2026.10.6 Gateway + mock-model acceptance separately proves conversation sends,
+real attached-document reading and explicit/Auto model selection, without
+production inference or deployment.
+
+## Historical custom-fork contracts (not the selected conversational path)
+
+The following records the older migration's contracts and retained historical
+consumers/tests. They do not qualify or gate new `openclaw-chat-v1` turns and
+must not be reintroduced as requirements for the official runtime.
+
+### Earlier Native Agent migration
 
 `SNFX_NATIVE_AGENT_MODE_ENABLED=true` selects the new OpenClaw Agent origin
 before every legacy intent handler for both typed and voice turns when
