@@ -53,7 +53,8 @@ connections, Signal/WhatsApp channels, plugin configuration/credentials and
 native transport settings. It removes legacy global/per-agent tool profile
 and allow/deny/provider/sender selection overrides. It selects native
 `tools.profile: "full"` with enabled plugin IDs in `tools.alsoAllow`, makes
-`main` default, retains `agents.ownership: "explicit"`, and selects native
+`main` the native default agent id (legacy `default` markers are removed because
+installed OpenClaw rejects them under explicit ownership), retains `agents.ownership: "explicit"`, and selects native
 `subagents.delegationMode: "suggest"` rather than automatic delegation.
 Workers remain available; these are not persona-specific permission lists.
 Native shell host/sandbox settings remain, with explicit

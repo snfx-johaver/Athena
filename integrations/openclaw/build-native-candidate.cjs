@@ -42,7 +42,7 @@ function buildNativeCandidate(source) {
   };
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
-    entry.default = id === 'main';
+    delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id
     if (entry.tools !== undefined) entry.tools = resetTools(entry.tools);
     if (entry.subagents !== undefined) {
       entry.subagents = { ...object(entry.subagents, `agents.entries.${id}.subagents`), delegationMode: 'suggest' };

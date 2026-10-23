@@ -97,13 +97,38 @@ repositories and fake transports.
 
 On 2026-10-23, the installed OpenClaw image
 `sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`
-was inspected in a disposable networkless, read-only, non-root container with
-no production mounts. Its `resolveOpenClawPluginToolInputs` passes `agentId`,
-`sessionKey` and `options.runId` into plugin context. Its version-2 factory adds
-`assertInvocationCurrent`, combining plugin lifecycle validity with admitted
-request/run authority; absent authority is rejected. This is source-contract
-evidence, not an executed native tool invocation or proof that an actual
-Gateway turn supplies the exact values stored by SNFX.
+(OpenClaw 2026.9.8) was run in disposable `--rm` containers: `--network none`,
+non-root uid 1000, `--cap-drop ALL`, `no-new-privileges`, a writable
+disposable layer only (read-only root fails with EROFS at plugin loading), no
+production mounts or credentials. `tests/fixtures/native-sdk-acceptance/`
+holds the loopback scripted model, recording HTTPS Keeper endpoint and
+scenario scripts. A real Gateway booted with only the Keeper plugin
+(no channels; `memory-core` disabled) and `openclaw agent --agent main`
+executed real native turns. Measured:
+
+- The Gateway HTTP `/tools/invoke` path supplies `agentId`/`sessionKey` but no
+  `runId`; the plugin correctly refuses (`requires a current native OpenClaw
+  main invocation`). Only real agent runs satisfy the contract.
+- A real run reached the plugin's v2 factory. Keeper saw `agent=main`,
+  `session=agent:main:main`, and `run` equal to the run ID the Gateway returned
+  for that turn (a UUID), with the read bearer present. The tool result was
+  bound to the model's `tool_call` ID. Plugin tools are exposed through Tool
+  Search (`tool_search`/`tool_describe`/`tool_call`), not as direct tool names.
+- Cancellation: a run timeout during a delayed Keeper request produced
+  `Tool Call failed` and the late result never reached the model.
+- Revocation: disabling the plugin by config hot reload during an in-flight
+  request produced `Plugin "snfx-keeper-native" tool runtime is no longer
+  active` and the model did not receive the result (the plugin also logged a
+  forced retirement after 5000 ms).
+- Approval: with `tools.exec.security=allowlist, ask=always`, a headless
+  `exec` was denied (`Headless runs cannot wait for interactive exec approval`)
+  and its side-effect marker file was not created.
+
+Not qualified: interactive approval grant/deny, MCP/plugin effect approval,
+Gateway restart recovery of an interrupted run, persisted SNFX task/run to
+native `runId` binding through the server, and composed AGE/vector reads.
+SNFX's own `runId` must equal the Gateway run ID it receives; this was
+measured only with the CLI Gateway client, not through the SNFX server.
 
 Before enabling any real tool, validate the composed candidate against the
 exact installed OpenClaw SDK and Keeper schema, and exercise only isolated
