@@ -232,6 +232,12 @@ check('complete native target preserves connections but replaces active guidance
   }
 });
 check('complete target rejects ambiguous roots and unsafe Keeper endpoints', () => {
+  assert.throws(() => createTarget({
+    ...fixture, auth: { nested: { id: '__OPENCLAW_REDACTED__' } },
+  }, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+  }), /private unredacted/);
   for (const runtimeRoot of [
     undefined, '/home/node/.openclaw', '/home/node/.openclaw/frost-native-x/../workspace',
     '/home/node/.openclaw/frost-native-x\n', 'C:\\native', '/tmp/frost-native-x',

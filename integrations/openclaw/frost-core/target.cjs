@@ -9,6 +9,9 @@ const STATE_ROOT = '/home/node/.openclaw';
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 
 function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
+  if (JSON.stringify(source).includes('__OPENCLAW_REDACTED__')) {
+    throw new Error('Complete target requires private unredacted configuration, not a CLI display snapshot');
+  }
   if (typeof runtimeRoot !== 'string'
       || runtimeRoot !== runtimeRoot.trim()
       || !/^\/home\/node\/\.openclaw\/frost-native-[a-z0-9-]+$/.test(runtimeRoot)) {
