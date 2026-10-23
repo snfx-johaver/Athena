@@ -195,17 +195,24 @@ ambiguous/repeated anchor or already-patched release. The preceding model
 `maxTokens` clamp remains intact. Exact tokenization still enforces
 `min(model.contextWindow, server max_model_len)` and rejects overflow before
 completion; it does not silently truncate or alter reasoning, tools or payload.
-Direct mode, other models/providers and an unwrapped managed client retain the
-native heuristic (the release patch fails closed if its wrapper anchor is
-absent). The pinned package ships compiled `.mjs` transport files, not the
+Other managed requests that enter this native explicit-proxy heuristic retain
+it unless all four target conditions match. The compiled direct request builder
+does not run that heuristic; its output budget is unchanged, and the patched
+direct client still rejects exact-token overflow before completion. The image
+patch fails closed if either exact-token wrapper anchor is absent. The pinned
+package ships compiled `.mjs` transport files, not the
 upstream TypeScript source, so no TypeScript source file is patched.
 
 Offline controls cover the Keeper-measured 24481-input/8192-output case, the
-24577+8192 overflow, configured model output ceiling, direct/other-provider
-heuristic retention, missing-wrapper and upstream-drift refusal, repeat
-application, and unchanged thinking/tool payloads. This corrects premature
-context estimation only; it does not solve Curator's wrong tool route or
-finalization exhausting its reasoning budget. The patch is source-controlled
+24577+8192 overflow, configured model output ceiling, heuristic retention for
+non-target managed requests on explicit-proxy endpoints, missing-wrapper and
+upstream-drift refusal, repeat application, and unchanged thinking/tool payloads. The offline
+`tests/nemotron-budget-builder-runtime.cjs <disposable-extracted-app-root>`
+qualifier applies the patch to a pristine extracted image copy and runs the
+actual compiled builder with both patched clients and mocked tokenizer/HTTP;
+it is not a production deployment or inference test. This corrects premature
+managed context estimation only; it does not solve Curator's wrong tool route
+or finalization exhausting its reasoning budget. The patch is source-controlled
 for image builds, not itself evidence of deployment.
 
 Ordinary conversation in Agent mode uses the existing intent classifier's

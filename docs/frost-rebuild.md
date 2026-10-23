@@ -393,16 +393,26 @@ that release. It does not replace the SDK with an older copy. The managed
 Nemotron context estimate clamp is bypassed only when the build also installs
 the exact-token wrapper on that managed client; the model output ceiling,
 exact 32768 context check and rejection-before-completion remain in force.
-Direct mode and unrelated providers keep the native heuristic. The patcher
-refuses other versions, missing/ambiguous anchors, an absent wrapper, model
-ceiling drift and repeat application.
+Other managed requests that enter this explicit-proxy heuristic keep it. The
+compiled direct request builder has no such heuristic clamp; its patched client
+still uses exact tokenization and rejects overflow. The patcher refuses other
+versions, missing/ambiguous anchors, an absent wrapper, model ceiling drift and
+repeat application.
 `tests/nemotron-exact-fetch.js` covers those controls, the exact context
 boundary, the measured 24481+8192 case, unchanged thinking/tool payloads,
-direct/other-provider heuristic retention and rejection before completion.
+non-target managed heuristic retention and rejection before completion.
 The separate offline installed-image check
 `tests/nemotron-upgrade-runtime.cjs <installed-ai-dist-directory>` executes
 both actual compiled client functions with mocked dependencies and HTTP,
 including the failing overflow control and tokenizer/SSE separation.
+`tests/nemotron-budget-builder-runtime.cjs <disposable-extracted-app-root>`
+applies the patch to pristine compiled files and composes the actual compiled
+builder with the managed and direct clients. On the digest-pinned 2026.10.6
+image it reproduced estimate 31920/output 847 before patching, retained
+configured output 8192 after patching, accepted synthetic exact input 24481
+plus output 8192, and rejected 24577 plus 8192 before the mocked completion
+request. The direct builder itself did not use the heuristic clamp; no model
+inference, production config change, image build or deployment was performed.
 
 Build using the integration directory as context:
 

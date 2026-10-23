@@ -16,7 +16,7 @@ function checkReleasePatcher() {
   const managedSource = `function createManagedCompletionsClient() {
   const client = { fetch: doneDetectingFetch, };
 }
-if (clampedMaxTokens > modelMaxTokens) {
+  if (maxTokenBudget.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens) {
   clampedMaxTokens = modelMaxTokens;
 }
 const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);
@@ -53,7 +53,7 @@ if (clampedMaxTokens > remainingBudget) {
       /withNemotronExactBudget\(model, doneDetectingFetch, baseFetch\)/);
     assert.match(patchedManaged,
       /clampedMaxTokens > remainingBudget && !\(policy\.mode === "managed" && model\.api === "openai-completions" && model\.provider === "vllm" && model\.id === "nemotron"\)/);
-    assert.match(patchedManaged, /if \(clampedMaxTokens > modelMaxTokens\) \{/,
+    assert.match(patchedManaged, /if \(maxTokenBudget\.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens\) \{/,
       'The configured model output ceiling remains enforced');
     const condition = patchedManaged.match(/clampedMaxTokens > remainingBudget && !\(policy\.mode === "managed" && model\.api === "openai-completions" && model\.provider === "vllm" && model\.id === "nemotron"\)/)?.[0];
     assert.ok(condition, 'Managed-only bypass condition must be present');
@@ -64,7 +64,7 @@ if (clampedMaxTokens > remainingBudget) {
     'Managed Nemotron keeps its configured output for the exact tokenizer');
     assert.equal(shouldClamp({ mode: 'direct' },
       { api: 'openai-completions', provider: 'vllm', id: 'nemotron' }, 8192, 847), true,
-    'Direct Nemotron retains heuristic clamping');
+    'The managed bypass predicate does not cover direct mode');
     assert.equal(shouldClamp({ mode: 'managed' },
       { api: 'openai-completions', provider: 'other', id: 'nemotron' }, 8192, 847), true,
     'Other managed providers retain heuristic clamping');
@@ -76,7 +76,7 @@ if (clampedMaxTokens > remainingBudget) {
       managedSource.replace('if (clampedMaxTokens > remainingBudget) {', 'if (true) {'),
       managedSource + managedSource,
       managedSource.replace('const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);', ''),
-      managedSource.replace('if (clampedMaxTokens > modelMaxTokens) {', 'if (true) {'),
+      managedSource.replace('if (maxTokenBudget.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens) {', 'if (true) {'),
       patchedManaged,
     ]) assert.throws(() => patchManagedNemotronContextClamp(broken), /Expected unmodified/);
     assert.equal(fs.readFileSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs'), 'utf8'),

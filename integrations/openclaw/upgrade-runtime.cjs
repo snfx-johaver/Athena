@@ -17,7 +17,7 @@ function patchManagedNemotronContextClamp(source) {
       || source.split(anchor).length !== 2
       || !source.includes('const remainingBudget = Math.max(0, effectiveContextTokens - estimatedInputTokens - 1);')
       || !source.includes('const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);')
-      || !source.includes('if (clampedMaxTokens > modelMaxTokens) {')
+      || !source.includes('if (maxTokenBudget.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens) {')
       || source.includes('managed Nemotron exact-token guard')) {
     throw new Error('Expected unmodified OpenClaw 2026.10.6 context-budget clamp');
   }
