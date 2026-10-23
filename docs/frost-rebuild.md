@@ -103,11 +103,12 @@ live model interpretation or physical microphone behavior.
 ### Compact Frost hologram
 
 The snowflake and idle model heading are replaced by an isolated procedural
-WebGL visual using the existing Three.js import. It is centered and clipped
-inside the existing orb; the original header and conversation dimensions are
-unchanged. Its footprint is capped at 176 by 64 CSS pixels, the existing orb
-height, and twice the measured original icon-plus-label height, whichever
-height is smallest. Original visuals remain available on removal.
+WebGL visual using the existing Three.js import. Following live feedback on
+2026-10-23, the user explicitly selected a prominent 128-pixel-tall centerpiece
+instead of the original unchanged-header constraint. Its footprint is capped
+at 320 by 128 CSS pixels and the available panel width, with effects clipped
+inside it. The header reserves 128 pixels; this intentionally takes additional
+conversation height. Original visuals and layout remain available on removal.
 
 The visual reads the existing visual state and mute property, the existing
 measured microphone-level callback, and the existing error callback. Side bars
@@ -117,10 +118,14 @@ Assistant output amplitude, frequency data and an authoritative success signal
 are not exposed at this presentation boundary, so those effects are omitted
 rather than simulated.
 
-Reduced motion renders a static frame; hidden/offscreen panels stop rendering.
+The user explicitly requested animation even when the browser reports reduced
+motion. Frost's decorative snowflake, segmented rings, orbit paths and particles
+therefore animate while visible, including when the microphone is muted. This
+does not override reduced-motion behavior elsewhere or invent microphone input.
+Hidden/offscreen panels stop rendering.
 WebGL/context failure falls back to a static vector snowflake. Rendering caps
 device pixel ratio and releases its frame, observers, listeners and GPU
-resources when removed. Inert browser qualification covered real shader
+resources when removed. Inert browser qualification covers real shader
 rendering and desktop/mobile bounds; physical voice reactivity still requires
 the user's microphone acceptance.
 

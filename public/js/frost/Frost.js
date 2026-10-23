@@ -11,7 +11,7 @@ import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=4';
 import { VoiceController } from './VoiceController.js?v=93';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
-import { mountFrostHologram } from './hologram.js?v=1';
+import { mountFrostHologram } from './hologram.js?v=2';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing

@@ -87,18 +87,15 @@ check('attack is faster than release and smoothing is frame-rate independent', (
   assert.equal(f.smoothLevel(.4, 1, 0), .4);
   assert.equal(f.smoothLevel(.4, 1, -1), .4);
 });
-check('all render bounds obey twice original icon plus label and existing header', () => {
-  for (const icon of [12, 28, 32, 72]) {
-    for (const header of [24, 52, 64, 280]) {
-      const size = f.hologramBounds(icon, 12, header, 390);
-      assert.ok(size.height <= (icon+12)*2);
-      assert.ok(size.height <= header);
-      assert.ok(size.height <= 64);
-      assert.ok(size.width <= 176);
-    }
+check('user-selected 128px centerpiece remains bounded by available panel width', () => {
+  for (const panelWidth of [100, 180, 320, 390, 720]) {
+    const size = f.hologramBounds(panelWidth);
+    assert.equal(size.height, 128);
+    assert.ok(size.width <= 320);
+    assert.ok(size.width <= panelWidth-32);
   }
-  assert.equal(f.hologramBounds(28, 12, 52, 180).width, 52);
-  assert.equal(f.hologramBounds(28, 12, 52, 100).width, 0);
+  assert.equal(f.hologramBounds(390).width, 320);
+  assert.equal(f.hologramBounds(20).width, 0);
 });
 check('only existing states map to listening and processing; idle is not success', () => {
   assert.equal(f.presentationMode('listening').listening, 1);
@@ -134,6 +131,7 @@ check('fallback mounts without changing or removing original icon and status', (
 check('initially hidden header waits for measured layout and mounts once opened', () => {
   const hidden = fixture();
   hidden.panel.classList.remove('open');
+  hidden.panel.clientWidth = 0;
   hidden.icon.offsetHeight = 0;
   hidden.orb.offsetHeight = 0;
   const handle = hidden.mountFrostHologram({
@@ -150,11 +148,12 @@ check('initially hidden header waits for measured layout and mounts once opened'
   assert.equal(hidden.orb.children.length, 0);
   hidden.icon.offsetHeight = 32;
   hidden.orb.offsetHeight = 64;
+  hidden.panel.clientWidth = 390;
   hidden.panel.classList.add('open');
   hidden.observers[0].callback();
   hidden.observers[1].callback();
   assert.equal(hidden.orb.children.length, 1);
-  assert.equal(hidden.orb.children[0].style.height, '64px');
+  assert.equal(hidden.orb.children[0].style.height, '128px');
   assert.equal(hidden.panel.classList.contains('frost-hologram-mounted'), true);
   assert.ok(hidden.observers.slice(0, 2).every(observer => observer.disconnected));
   handle.dispose();
@@ -165,6 +164,7 @@ check('initially hidden header waits for measured layout and mounts once opened'
 check('pending hidden mount cleans up on removal or explicit disposal without mounting', () => {
   for (const remove of [true, false]) {
     const hidden = fixture();
+    hidden.panel.clientWidth = 0;
     hidden.icon.offsetHeight = 0;
     const handle = hidden.mountFrostHologram({ panel: hidden.panel });
     if (remove) {
@@ -174,6 +174,7 @@ check('pending hidden mount cleans up on removal or explicit disposal without mo
       handle.dispose();
     }
     hidden.icon.offsetHeight = 32;
+    hidden.panel.clientWidth = 390;
     hidden.observers[0].callback();
     assert.equal(hidden.orb.children.length, 0);
     assert.ok(hidden.observers.every(observer => observer.disconnected));
@@ -186,7 +187,7 @@ check('entrance transforms do not shrink the permanent render footprint', () => 
   const handle = entering.mountFrostHologram({
     panel: entering.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
   });
-  assert.equal(entering.orb.children[0].style.height, '64px');
+  assert.equal(entering.orb.children[0].style.height, '128px');
   handle.dispose();
 });
 check('removal observer disposes a detached widget automatically', () => {
@@ -197,22 +198,25 @@ check('removal observer disposes a detached widget automatically', () => {
   assert.ok(detached.observers.every(observer => observer.disconnected));
   assert.equal(detached.listeners.size, 0);
 });
-check('effects are clipped and do not change original layout or add a backdrop', () => {
+check('effects are clipped inside the explicitly enlarged header without a backdrop', () => {
   assert.match(css, /overflow: clip/);
   assert.match(css, /contain: strict/);
   assert.match(css, /pointer-events: none/);
   assert.match(css, /visibility: hidden/);
-  assert.doesNotMatch(css, /display: none|box-shadow|filter:|padding:|margin:|flex:/);
+  assert.doesNotMatch(css, /display: none|box-shadow|filter:|padding:|margin:/);
   assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /flex: 0 0 128px/);
+  assert.match(css, /height: 128px/);
 });
-check('WebGL failure, visibility, reduced motion and disposal are explicitly handled', () => {
+check('WebGL failure, visibility and disposal remain handled; user requested continuous animation', () => {
   for (const fragment of ['webglcontextlost', 'document.hidden', '!inView',
     'cancelAnimationFrame(frame)', 'geometry?.dispose()', 'material?.dispose()',
     'renderer?.dispose()', 'Math.min(window.devicePixelRatio || 1, 1.75)',
-    'now-measuredAt < 250', 'motion.matches || state.muted ? 0',
-    'if (!motion.matches) frame = requestAnimationFrame(draw)']) {
+    'now-measuredAt < 250', 'level = state.muted ? 0',
+    'elapsed += seconds*(1+level*.4)', 'frame = requestAnimationFrame(draw)']) {
     assert.ok(source.includes(fragment), fragment);
   }
+  assert.doesNotMatch(source, /motion\.matches|matchMedia/);
 });
 check('wiring consumes existing microphone callback and error presentation only', () => {
   assert.match(frost, /onAudioLevel: \(level\) => \{\s*if \(hologram\) hologram\.audio\(level\)/);

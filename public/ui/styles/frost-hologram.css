@@ -45,3 +45,16 @@
     transition: none;
   }
 }
+.frost-panel.frost-hologram-mounted .frost-panel-top,
+.frost-cc-active .frost-cc-main > .frost-panel.frost-hologram-mounted .frost-panel-top,
+body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-hologram-mounted .frost-panel-top {
+  display: flex;
+  flex: 0 0 128px;
+  height: 128px;
+}
+
+.frost-panel.frost-hologram-mounted .frost-panel-orb,
+body[data-frost-standalone="true"] .frost-panel.frost-hologram-mounted .frost-panel-orb {
+  width: 128px;
+  height: 128px;
+}
