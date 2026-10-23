@@ -60,11 +60,16 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
     publisher.config = { ...publisher.config, nativePrimary: true };
   }
   plugins.slots = { ...plugins.slots, memory: 'none' };
-  const keeperPath = `${runtimeRoot}/extensions/snfx-keeper-native`;
   plugins.entries['snfx-keeper-native'] = { enabled: true, config: { endpoint: endpoint.toString() } };
+  const reviewedPlugins = ['snfx-board-publisher', 'snfx-unifi', 'snfx-keeper-native']
+    .filter(id => plugins.entries[id]?.enabled === true);
   plugins.load = {
     ...plugins.load,
-    paths: [...new Set([...(plugins.load?.paths || []), keeperPath])],
+    paths: [
+      ...reviewedPlugins.map(id => `${runtimeRoot}/extensions/${id}`),
+      ...(plugins.load?.paths || []).filter(value =>
+        !reviewedPlugins.some(id => value.replace(/\/+$/, '').endsWith(`/${id}`))),
+    ],
   };
   if (plugins.allow) {
     plugins.allow = [...new Set([...plugins.allow, 'snfx-keeper-native'])]
@@ -89,6 +94,7 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
         fileCopies: [],
       },
       disabledLoaders: ['snfx-private-instruction-guidance', 'memory-core'],
+      reviewedPlugins,
       schedulesEnabled: false,
       files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, digest(content)])),
       requiresBeforeCutover: [

@@ -173,7 +173,7 @@ check('complete native target preserves connections but replaces active guidance
   source.plugins.entries['snfx-board-publisher'] = {
     enabled: true, config: { endpoint: 'https://snfx.example.test/api/frost/boards' },
   };
-  source.plugins.load = { paths: ['/retained/plugin'] };
+  source.plugins.load = { paths: ['/retained/plugin', '/home/node/.openclaw/extensions/snfx-board-publisher'] };
   source.memory = { search: { enabled: true, model: 'old-memory' } };
   const original = structuredClone(source);
   const target = createTarget(source, {
@@ -202,6 +202,8 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
   assert(target.config.plugins.load.paths.includes('/retained/plugin'));
   assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-keeper-native'));
+  assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-board-publisher'));
+  assert(!target.config.plugins.load.paths.includes('/home/node/.openclaw/extensions/snfx-board-publisher'));
   assert(target.config.tools.alsoAllow.includes('snfx-keeper-native'));
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, true);
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.endpoint,
