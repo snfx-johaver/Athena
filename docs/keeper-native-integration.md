@@ -95,6 +95,30 @@ does not test multi-connection concurrency, AGE or pgvector in PGlite. The
 separate HTTP routing and plugin transport controls still use synthetic
 repositories and fake transports.
 
+`npm run test:keeper:composed` is the real-service acceptance path. It runs the
+shipped plugin tool factory with Node's normal verified HTTPS fetch, mounts the
+actual native router behind the existing `requireFrostKnowledgeAccess('read')`
+middleware, and uses PostgreSQL-persisted task/run ownership plus real AGE and
+pgvector queries. It also checks missing/Scout credentials, unbound and
+ambiguous identities, completed runs, and the native JSON body limit. Configure
+`KEEPER_TEST_ALLOW_DISPOSABLE=yes`,
+`KEEPER_TEST_DATABASE_URL` for a disposable `keeper_test_*` PostgreSQL 17
+database (optionally override only its hostname with
+`KEEPER_TEST_DATABASE_HOST`), `KEEPER_FIXTURE_TLS_KEY_FILE`,
+`KEEPER_FIXTURE_TLS_CERT_FILE`, and `NODE_EXTRA_CA_CERTS` for a fixture-only
+CA. The deterministic local embedding endpoint exercises the production
+embedding HTTP client but does not measure live-provider quality.
+
+For database-image compatibility, run
+`npm run test:keeper:image-compatibility -- --prepare` against a disposable
+database on the pinned base image, then restart that same isolated data
+directory with the AGE-derived image and run
+`npm run test:keeper:image-compatibility`. This verifies a persisted synthetic
+VectorChord index and data through the image transition; it is not a production
+backup/restore test or cutover authorization. Native SDK registration and an
+actual Gateway turn supplying SNFX's persisted invocation identity remain
+separate acceptance gates.
+
 On 2026-10-23, the installed OpenClaw image
 `sha256:ff1f792f39aedc8a76f15543ee5e95c6832ac9e542b3590c77380f95ab40cef3`
 (OpenClaw 2026.9.8) was run in disposable `--rm` containers: `--network none`,
@@ -149,6 +173,6 @@ this was measured through Gateway clients, not through the SNFX server.
 
 Before enabling any real tool, validate the composed candidate against the
 exact installed OpenClaw SDK and Keeper schema, and exercise only isolated
-services/test data. Actual native invocation-to-persisted-owner binding and
-composed AGE/vector reads remain acceptance gates. This implementation does
-not deploy, migrate, connect to, or modify a production Keeper database.
+services/test data. The composed fixture still does not prove actual Gateway
+invocation-to-persisted-owner binding. This implementation does not deploy,
+migrate, connect to, or modify a production Keeper database.

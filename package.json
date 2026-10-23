@@ -19,6 +19,8 @@
     "test:unit": "npm run test:unit:a && npm run test:unit:b && npm run test:native-entry && npm run test:widget-persistence && npm run test:agent-widgets && npm run test:lifecycle && npm run test:hub-action-team && npm run test:ci-controls && node tests/openclaw-readonly-health.js && node tests/frost-simple-commands.js && npm run test:guidance-sync && npm run test:envoy-draft && node tests/isolated-talk-profile.cjs && node tests/transcription-language.js && node tests/stale-actions.js && node tests/openclaw-models.js && node tests/openclaw-copilot-auth.js && node tests/routed-capability-evidence.js && node tests/public-source-routing.js && node tests/mcp-request-lifecycle.js && node tests/sse-compression.js && node tests/static-html-cache.js && npm run test:unifi && node tests/exec-policy-rebuild.js && node tests/openclaw-capability-scope.js && npm run test:keeper && npm run test:frost-presentation && npm run test:keeper-native",
     "test:keeper": "node tests/keeper-structured-knowledge.js && node tests/keeper-extensions.js",
     "test:keeper:postgres": "node tests/keeper-extensions.js --postgres",
+    "test:keeper:image-compatibility": "node tests/keeper-image-compatibility.js",
+    "test:keeper:composed": "node tests/keeper-composed-acceptance.js",
     "test:native-entry": "node tests/frost-native-entry.js && node tests/conversation-model-modes.js",
     "test:guidance-sync": "node tests/openclaw-guidance-sync.cjs && node tests/frost-rebuild.js",
     "test:unifi": "node tests/unifi-direct.js && node tests/openclaw-native-candidate.js",

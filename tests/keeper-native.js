@@ -35,7 +35,10 @@ const repository = {
 const extensions = {
   async capabilities() { repositoryCalls.push(['capabilities']); return { age: true, pgvector: true }; },
   async traverse(owner, input) { repositoryCalls.push(['traverse', owner, input]); return { edges: [] }; },
-  async search(owner, input) { repositoryCalls.push(['semantic', owner, input]); return []; },
+  async search(owner, input) {
+    repositoryCalls.push(['semantic', owner, input]);
+    return { engine: 'pgvector', retrieval: 'semantic', results: [{ id: 'observation-1' }], provenance: [] };
+  },
 };
 
 async function testPersistedOwnerBinding() {
@@ -206,6 +209,10 @@ async function main() {
       method: 'POST', body: JSON.stringify({ query: 'favourite colour', limit: 3 }),
     });
     assert.equal(response.status, 200);
+    const semantic = await response.json();
+    assert.equal(semantic.retrieval, 'pgvector');
+    assert.deepEqual(semantic.results, [{ id: 'observation-1' }],
+      'Native search should expose the service result list rather than nesting its response object');
     assert.ok(repositoryCalls.every(call => call[1] === undefined || call[1] === 'owner-a'));
     assert.deepEqual(repositoryCalls.find(call => call[0] === 'entities'),
       ['entities', 'owner-a', { query: 'me', limit: '2' }]);
