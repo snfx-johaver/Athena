@@ -72,6 +72,10 @@ function checkReleasePatcher() {
   }
   assert.deepEqual(await run(), { status: 200, sent: 1 });
   assert.deepEqual(await run({ requestInput: true }), { status: 200, sent: 1 });
+  assert.deepEqual(await run({ count: 24481, output: 847 }), { status: 200, sent: 1 },
+    'Fetch guard preserves an already-clamped request; it cannot recover the original budget');
+  assert.deepEqual(await run({ count: 24481, output: 8192 }), { status: 200, sent: 1 },
+    'Measured Keeper input fits the unchanged full output budget under exact tokenization');
   for (const options of [{ count: 24577 }, { output: 8193 }, { output: 0 }, { output: 1.5 },
     { invalid: true }, { truncated: true }]) {
     assert.deepEqual(await run(options), { status: 400, sent: 0 });

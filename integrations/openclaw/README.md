@@ -140,12 +140,64 @@ agent, with no automatic model fallback. Qwen is removed from OpenClaw's
 configured provider catalogue; this does not delete Ollama model files or
 change the separate SNFX Direct/local and Scout/work-agent configurations.
 Explicit native Copilot selections remain available. The Nemotron deployment
-retains its real 8192-token window; changing defaults does not make oversized
+was measured on 2026-10-23 with a 32768-token context and an 8192-token output
+ceiling, with reasoning enabled; changing defaults does not make oversized
 canonical agent prompts fit or install experimental compaction repairs.
 Native terminal context-overflow failures are surfaced as `context_overflow`
 with a bounded explanation, not a generic Gateway error or a claim that a new
 conversation necessarily fixes oversized runtime guidance. Raw provider
 diagnostics are not copied into the user-visible result.
+
+#### Native dashboard tool-calling qualification (2026-10-23)
+
+The first two one-off daily jobs did not update their five intended private
+boards. Keeper's four existing rows retained their old timestamps/provenance;
+Curator's board remained absent. Nine other jobs were not run. Their ordinary
+08:00 Europe/Amsterdam schedules, default model and grants were not changed.
+
+The exact native SQLite traces and correlated private runtime log distinguish
+two failures:
+
+- Keeper's normal generation was clamped from requested output 8192 to 847
+  because the native character heuristic estimated input 31920. Actual provider
+  usage was input 24481/output 847, finishing with `length`; the full 8192
+  would fit the 32768 context at that measured input. Isolated finalization
+  then used input 13383/output 8192, all reasoning, again ending with `length`.
+  The final `NO_REPLY` was the runtime delivery mirror, not a successful model
+  publication. No publication call occurred.
+- Curator called the discovered `presentation_publish_board` name directly
+  three times instead of `tool_call` with its discovered ID. Every call returned
+  `Tool presentation_publish_board not found`, before publisher validation.
+  Its `executive` argument was a JSON string rather than an object.
+
+An offline synthetic qualifier feeds XML through the installed vLLM
+`qwen3_coder` parser, then feeds its JSON through the installed OpenClaw terminal
+argument decoder. An undeclared direct function has no parameter schema, so
+the parser retains `executive` as a string. A declared `tool_call` with
+`args: object` preserves nested objects; a known direct object schema is the
+positive control. No tool dispatch or model inference occurs. Run
+`python3 tests/nemotron-tool-parser-replay.py` in the installed vLLM environment,
+then pass its JSON output (or a fixture file) to
+`node tests/nemotron-tool-replay.cjs <installed-ai-dist> <fixture>`.
+The no-argument unit variant checks synthetic wire fixtures only, not the
+installed parser. These controls do not recover historical raw HTTP/SSE or
+prove the exact model-generated XML; they do not justify SNFX coercion or
+publisher authorization changes.
+
+The existing exact-tokenizer fetch wrapper runs after native payload assembly.
+It validates the budget it receives without recovering a preceding clamp.
+The supported `onPayload` callback also runs after the clamp; no pre-estimation
+exact-tokenizer hook was found in this installed release. Proposed native-only
+delta, **not implemented or deployed**: extend the existing version-pinned
+2026.10.6 transport patch so only its already exact-guarded managed Nemotron
+path bypasses the character-estimate clamp. Preserve requested output, model
+ceiling, context, thinking and all other providers/direct paths; let the existing
+exact tokenizer reject overflow before completion. Require atomic patch-anchor
+checks and both boundary/overflow controls before considering application.
+An upstream pre-budget tokenizer hook would avoid this local transport patch.
+Do not restore a hardcoded budget in `onPayload`, increase limits, or bypass the
+clamp for an unguarded path. This would address the measured premature clamp,
+not Curator's wrong tool route or finalization exhausting its reasoning budget.
 
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
