@@ -89,20 +89,22 @@ export default definePluginEntry({
       || fileURLToPath(new URL("./knowledge-manifest.json", import.meta.url)),
     ).trim();
 
-    registerKnowledgeTools(api, {
-      endpoint: knowledgeEndpoint,
-      token: knowledgeReadToken,
-      timeoutMs,
-    });
+    if (config.nativePrimary !== true) {
+      registerKnowledgeTools(api, {
+        endpoint: knowledgeEndpoint,
+        token: knowledgeReadToken,
+        timeoutMs,
+      });
 
-    api.registerService(createKnowledgeSyncService({
-      endpoint: `${knowledgeEndpoint}/documents`,
-      token: knowledgeWriteToken,
-      manifestPath: knowledgeManifestPath,
-      intervalMs: config.knowledgeSyncMs,
-      timeoutMs,
-      logger: api.logger,
-    }));
+      api.registerService(createKnowledgeSyncService({
+        endpoint: `${knowledgeEndpoint}/documents`,
+        token: knowledgeWriteToken,
+        manifestPath: knowledgeManifestPath,
+        intervalMs: config.knowledgeSyncMs,
+        timeoutMs,
+        logger: api.logger,
+      }));
+    }
 
     api.registerService(createActionConsumer({
       endpoint: actionEndpoint,
@@ -123,7 +125,7 @@ export default definePluginEntry({
       logger: api.logger,
     }));
 
-    api.on("agent_end", async (event, context) => {
+    if (config.nativePrimary !== true) api.on("agent_end", async (event, context) => {
       const agentId = resolveAgentId(context);
       if (!allowedAgents.has(agentId)) return;
       const board = boardPayload({ agentId, event, context });

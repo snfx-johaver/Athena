@@ -49,6 +49,25 @@ async function main() {
         const consumer = await import(${JSON.stringify(consumerUrl)});
         assert.equal(entry.default.id, 'snfx-board-publisher');
         assert.equal(typeof consumer.createActionConsumer, 'function');
+        for (const nativePrimary of [false, true]) {
+          const tools = [], services = [], hooks = [], methods = [];
+          entry.default.register({
+            pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/boards', nativePrimary },
+            runtime: {},
+            logger: { error() {}, info() {} },
+            registerTool(definition, options) { tools.push(...(options?.names || [definition.name])); },
+            registerService(service) { services.push(service.id); },
+            registerGatewayMethod(name) { methods.push(name); },
+            on(name) { hooks.push(name); },
+          });
+          assert.ok(tools.includes('presentation_publish_board'));
+          assert.ok(tools.includes('presentation_present_widget'));
+          assert.equal(tools.includes('knowledge_search'), !nativePrimary);
+          assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
+          assert.equal(hooks.includes('agent_end'), !nativePrimary);
+          assert.equal(services.length, nativePrimary ? 2 : 3);
+          assert.equal(methods.length, 1, 'explicit site drafting adapter is retained');
+        }
         require(${JSON.stringify(path.join(extension, 'safe-mcp-catalogue.cjs'))}).loadPolicy();
         console.log('STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok');
       })().catch(error => { console.error(error); process.exitCode = 1; });

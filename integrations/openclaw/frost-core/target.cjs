@@ -61,6 +61,10 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
   plugins.entries = plugins.entries || {};
   plugins.entries['snfx-private-instruction-guidance'] = { enabled: false };
   plugins.entries['memory-core'] = { enabled: false };
+  if (plugins.entries['snfx-board-publisher']) {
+    const publisher = plugins.entries['snfx-board-publisher'];
+    publisher.config = { ...publisher.config, nativePrimary: true };
+  }
   plugins.slots = { ...plugins.slots, memory: 'none' };
   const keeperPath = `${runtimeRoot}/extensions/snfx-keeper-native`;
   plugins.entries['snfx-keeper-native'] = { enabled: true, config: { endpoint: endpoint.toString() } };
