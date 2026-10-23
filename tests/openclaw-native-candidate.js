@@ -44,7 +44,13 @@ assert.deepEqual(candidate.tools.alsoAllow, ['copilot', 'snfx-unifi']);
 assert.deepEqual(candidate.tools.exec, source.tools.exec);
 assert.equal(candidate.tools.elevated, undefined);
 assert.equal(candidate.agents.defaults.elevatedDefault, undefined);
-assert.equal(candidate.agents.defaults.subagents, undefined);
+assert.deepEqual(candidate.agents.defaults.subagents, { allowAgents: ['*'] });
+const delegation = structuredClone(source);
+delegation.agents.defaults.subagents = { allowAgents: [], maxSpawnDepth: 2 };
+delegation.agents.entries.main.subagents = { allowAgents: ['main'], thinking: 'off' };
+const delegated = buildNativeCandidate(delegation);
+assert.deepEqual(delegated.agents.defaults.subagents, { allowAgents: ['*'], maxSpawnDepth: 2 });
+assert.deepEqual(delegated.agents.entries.main.subagents, { thinking: 'off' });
 assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });

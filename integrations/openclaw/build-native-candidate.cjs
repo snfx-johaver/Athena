@@ -61,10 +61,13 @@ function buildNativeCandidate(source) {
   object(entries.main, 'agents.entries.main');
   agents.ownership = 'explicit';
   agents.defaults = object(agents.defaults || {}, 'agents.defaults');
+  // An absent allowAgents means self-only in OpenClaw, not unrestricted delegation.
+  agents.defaults.subagents = { ...agents.defaults.subagents, allowAgents: ['*'] };
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
     delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id
     if (entry.tools !== undefined) entry.tools = resetTools(entry.tools);
+    if (entry.subagents) delete entry.subagents.allowAgents;
   }
   candidate.tools = resetTools(candidate.tools);
   candidate.tools.profile = 'full';

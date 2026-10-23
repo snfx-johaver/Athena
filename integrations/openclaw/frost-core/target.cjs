@@ -47,7 +47,6 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
   delete config.agents.defaults.skills;
   config.agents.defaults.systemAgent = { agentId: 'main' };
   config.agents.defaults.heartbeat = { agentId: 'main', every: '0m' };
-  if (config.agents.defaults.subagents) delete config.agents.defaults.subagents.allowAgents;
   config.agents.entries.main.identity = { name: 'Frost' };
   config.skills = structuredClone(source.skills || {});
   config.memory = { search: { enabled: false } };
