@@ -71,6 +71,10 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
+  'keeper-native-unifi-refresh-postgres.js':
+    'Requires explicit disposable PostgreSQL 17.8 with AGE 1.7.0 and pgvector ' +
+    '0.8.1 and performs fixture writes. Run test:keeper:refresh:postgres with ' +
+    'KEEPER_TEST_ALLOW_DISPOSABLE=yes and a keeper_test_* database URL.',
   'site-rag.js':
     'Runs through npm test as the separate test:rag step. Keeping it outside the ' +
     'single Windows test:unit shell chain prevents that already-near-limit command ' +
