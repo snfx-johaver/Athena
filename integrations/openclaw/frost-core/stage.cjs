@@ -115,6 +115,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
     reasoningOwner: 'frost', grantsAuthority: false, personas: PERSONAS,
   }, null, 2) + '\n';
   const skill = fs.readFileSync(path.join(__dirname, 'skills', 'frost-context', 'SKILL.md'), 'utf8');
+  const inventorySkill = fs.readFileSync(path.join(__dirname, 'skills', 'keeper-inventory', 'SKILL.md'), 'utf8');
   for (const id of ids) {
     const persona = PERSONAS.find(entry => entry.id === id);
     const instructions = [
@@ -129,6 +130,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
     files[`workspaces/${id}/PERSONAS.json`] = context;
     files[`workspaces/${id}/AUTOMATIONS.json`] = files['automation-plan.json'];
     files[`workspaces/${id}/skills/frost-context/SKILL.md`] = skill;
+    files[`workspaces/${id}/skills/keeper-inventory/SKILL.md`] = inventorySkill;
   }
   const manifest = {
     version: 1,

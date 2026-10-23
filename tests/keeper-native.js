@@ -157,6 +157,8 @@ async function main() {
       ['/observations', observationInput, 'POST'],
       ['/state', stateInput, 'PUT'],
       ['/semantic/index', { observation_ids: [entity.id] }, 'POST'],
+      ['/inventory', { idempotency_key: 'native-inventory', source: 'homeassistant', observed_at: now,
+        records: [{ key: 'floor:test', kind: 'place', name: 'Test floor', facts: {} }] }, 'POST'],
     ];
     for (const [route, body, method] of writes) {
       response = await mutate(route, body, { method, authorization: headers.authorization });
@@ -179,6 +181,11 @@ async function main() {
       }
     }
     assert.equal(indexed.length, 0, 'Denied indexing must not call the configured extension');
+    response = await mutate('/inventory', { idempotency_key: 'native-inventory',
+      source: 'homeassistant', observed_at: now,
+      records: [{ key: 'floor:test', kind: 'place', name: 'Test floor', facts: {} }] });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).entities.length, 1);
     const deniedReceipts = await pool.query(
       "SELECT count(*)::integer AS count FROM keeper.operations WHERE idempotency_key IN ('native-write','native-observation','native-state')");
     assert.equal(deniedReceipts.rows[0].count, 0, 'Rejected writes create no repository receipts');

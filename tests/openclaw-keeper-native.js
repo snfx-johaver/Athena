@@ -24,6 +24,7 @@ async function main() {
     'keeper_capabilities', 'keeper_ontology', 'keeper_entities_search',
     'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
     'keeper_graph_traverse', 'keeper_semantic_search',
+    'keeper_inventory_reconcile',
     'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',
   ];
   assert.equal(definitions.length, names.length);
@@ -77,6 +78,10 @@ async function main() {
       config: { endpoint }, context: writeContext, fetchImpl: fakeFetch, now: () => clock,
     }).map(tool => [tool.name, tool]));
     const inputByName = {
+      keeper_inventory_reconcile: { idempotency_key: 'inventory-fixture', source: 'homeassistant',
+        observed_at: '2026-10-23T00:00:00Z', records: [
+          { key: 'floor:fixture', kind: 'place', name: 'Fixture floor', facts: {} },
+        ] },
       keeper_entity_resolve: { idempotency_key: 'entity-write', kind: 'service', name: 'Home service',
         observed_at: '2026-10-23T00:00:00Z', identities: [{ namespace: 'fixture', key: 'home' }] },
       keeper_observation_write: { idempotency_key: 'observation-write',

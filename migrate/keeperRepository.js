@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { normalizeInventory, reconcileInventory } = require('../lib/keeperInventory');
 const {
   KeeperError, text, uuid, timestamp, jsonValue, provenance, expectedRevision,
   fingerprint, observationProjection, stateProjection,
@@ -254,7 +255,12 @@ function createKeeperRepository(pool) {
     return { concepts: concepts.rows, relationship_types: relationships.rows, inference: false };
   }
 
-  return { resolveEntity, listEntities, writeObservation, listObservations, history, writeState, listState, status, ontology };
+  async function inventory(owner, input) {
+    const payload = normalizeInventory(input);
+    return write(owner, input, 'inventory', payload, (client, scope) => reconcileInventory(client, scope, payload));
+  }
+
+  return { resolveEntity, listEntities, writeObservation, listObservations, history, writeState, listState, status, ontology, inventory };
 }
 
 module.exports = { createKeeperRepository };

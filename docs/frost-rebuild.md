@@ -214,6 +214,45 @@ This qualifies Local thinking and that read-only multi-tool path. The off
 control also succeeded, so it does not establish that thinking is universally
 more reliable, nor does it qualify delegation or device writes.
 
+### Keeper inventory ingestion
+
+Keeper native v1.2.0 adds `keeper_inventory_reconcile`, using the same admitted
+native write authority and separate write credential as existing knowledge tools.
+SNFX performs bounded deterministic reconciliation, not agent routing. Each
+1-40 record batch commits entities, source identities, observations, inventory
+freshness and its idempotency receipt in one PostgreSQL transaction. No schema
+migration is needed. Repeating unchanged source data preserves entity IDs and
+observation/revision counts. Changed stable metadata appends a revision.
+
+The `keeper-inventory` domain skill maps Home Assistant floor/area/device IDs
+and UniFi managed-device IDs to typed entities. `located_in` comes only from
+explicit source relationships, never a device display name. Records are not
+merged across sources by name. Cross-source matching, clients and unobserved
+device-registry records must be reported as uncovered rather than invented.
+Stable metadata is allowlisted; health, uptime, raw payloads and credentials
+are rejected as inventory facts. A 26-hour `inventory_seen` record indicates
+an inventory observation, not current device health.
+
+Partial inventories do not delete anything. Changed location targets require
+explicit reconciliation of the old relationship through the existing native
+retraction mechanism, preserving historical relationship identity. An unknown
+parent or stale source snapshot rejects the entire batch. Removed assignments
+must be reported, not silently treated as unchanged.
+
+`frost-core/keeper-inventory.cjs` generates a disabled native agent automation
+for 07:00 Europe/Amsterdam, separately from the 08:00 board refresh. It loads
+the domain skill and inherits native model settings. Enable only after actual
+native source reads, write receipts, retrieval and repeated-import checks.
+Headless native scripts were investigated but rejected: this installed runtime
+does not give their plugin calls admitted invocation authority. The disposable
+job was removed and `cron.triggers.enabled` restored to its original false
+value; no authority bypass or second scheduler was added.
+
+`tests/keeper-inventory.js` exercises real disposable PostgreSQL transactions:
+atomic failure, exact replay, unchanged reruns, metadata revisions, owner/source
+separation, ontology validation, stale evidence and partial-scan safety. Native
+plugin and HTTP tests exercise ordinary write authority and read-token denial.
+
 ### Wake capture and rendering cost
 
 Pre-listener capture and transcription now participate in the existing visual

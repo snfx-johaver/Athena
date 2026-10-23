@@ -11,6 +11,23 @@ const revision = { type: 'integer', minimum: 0, maximum: 2147483646 };
 const source = { type: 'object', additionalProperties: false,
   properties: { system: string(80), key: string(240) }, required: ['system', 'key'] };
 const WRITE_TOOLS = {
+  keeper_inventory_reconcile: {
+    method: 'POST', path: '/inventory',
+    description: 'Atomically reconcile 1-40 freshly observed Home Assistant or UniFi inventory records. '
+      + 'Stable source keys deduplicate entities and facts across reruns; locations use keys from the same source. '
+      + 'No deletion, name-based merging, device actions or health inference. Import parent locations first. '
+      + 'Only submit exact source tool evidence; facts accept model,manufacturer,type,mac,version,source_type,floor_level '
+      + '(string/number/boolean only), never connectivity, health or secrets. '
+      + 'Reuse the same idempotency_key only for an identical batch and observation time.',
+    properties: { idempotency_key: string(160), source: { type: 'string', enum: ['homeassistant', 'unifi-network'] },
+      observed_at: timestamp, records: { type: 'array', minItems: 1, maxItems: 40,
+        items: { type: 'object', additionalProperties: false, properties: {
+          key: string(200), kind: { type: 'string', enum: ['device', 'service', 'place'] },
+          name: string(300), facts: { type: 'object', additionalProperties: true },
+          located_in: string(200),
+        }, required: ['key', 'kind', 'name', 'facts'] } } },
+    required: ['idempotency_key', 'source', 'observed_at', 'records'],
+  },
   keeper_entity_resolve: {
     method: 'POST', path: '/entities/resolve',
     description: 'Resolve or create one typed Keeper entity and source identity links.',
