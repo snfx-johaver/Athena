@@ -38,8 +38,6 @@ void main() {
   float reach = min(1.,max(.1,(viewport.x-.28)/2.5));
   vec2 p = (vUv-.5)*viewport*2.0;
   float invitationPulse = pow(max(0.,sin(uTime*.65)),18.)*uInvite;
-  p -= vec2(sin(uTime*.9)*.07,sin(uTime*1.35)*.12)*uInvite;
-  p = turn(sin(uTime*.65)*.065*uInvite)*p/(1.+uInvite*.045+invitationPulse*.07);
   vec3 ice = mix(uIdleColor,uWorkingColor,uProcessing);
   ice = mix(ice,uSpeakingColor,uSpeaking);
   ice = mix(ice,vec3(.76,.3,1.),uError);
@@ -471,9 +469,6 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     }).join(', ')})`;
     fallback.style.color = color;
     fallback.style.stroke = color;
-    const invite = uniforms.uInvite.value;
-    const pulse = Math.pow(Math.max(0, Math.sin(time * .65)), 18) * invite;
-    stage.setAttribute('transform', `translate(${Math.sin(time * .9) * .07 * invite} ${Math.sin(time * 1.35) * .12 * invite}) rotate(${Math.sin(time * .65) * .065 * invite * 180 / Math.PI}) scale(${1 + invite * .045 + pulse * .07})`);
     const breath = Math.sin(time * 1.3) * (.015 + uniforms.uProcessing.value * .02);
     const scale = 1 + breath + level * .07;
     crystal.setAttribute('transform', `rotate(${time * .12 * 180 / Math.PI}) scale(${scale * (.94 + .06 * Math.cos(time * .55))} ${scale})`);

@@ -344,9 +344,57 @@ check('idle invitation requires an available microphone and yields to real activ
   assert.equal(f.invitationAvailable(idle, .2), false);
   assert.match(css, /content: 'Hi Frost\.\.'/);
   assert.match(css, /font-style: italic/);
-  assert.match(source, /p -= vec2\(sin\(uTime\*\.9\)\*\.07,sin\(uTime\*1\.35\)\*\.12\)\*uInvite/);
+  const coordinates = source.slice(source.indexOf('  vec2 p = (vUv-.5)'), source.indexOf('  vec3 ice ='));
+  assert.match(coordinates, /invitationPulse/);
+  assert.doesNotMatch(coordinates.split('\n').slice(1).join('\n'), /\bp\s*[-+*/]?=/,
+    'Invitation must not translate, rotate or scale the whole shader avatar');
   assert.match(css, /@keyframes frostInvite/);
   assert.match(css, /vertical-align: top/);
+});
+check('idle invitation keeps the fallback stage anchored while internal rings animate', () => {
+  const g = fixture();
+  const handle = g.mountFrostHologram({
+    panel: g.panel, readState: () => ({ name: 'idle', inviting: true, muted: false }),
+    isIdleStatus: () => true,
+  });
+  const stage = g.orb.children[0].children[0].children[1];
+  const ring = stage.children.find(node => node.attributes['data-hologram-part'] === 'ring');
+  let priorRing;
+  let animated = false;
+  for (let frame = 1; frame <= 80; frame++) {
+    g.tick(frame * 100);
+    assert.equal(stage.attributes.transform, undefined,
+      'The full fallback avatar must stay anchored through the invitation cycle');
+    const nextRing = ring.children[0].attributes.transform;
+    if (priorRing && priorRing !== nextRing) animated = true;
+    priorRing = nextRing;
+  }
+  assert.equal(animated, true, 'Anchoring the avatar must retain internal animation');
+  handle.dispose();
+});
+check('transcription pill clears the corner avatar and stays inside narrow viewports', () => {
+  const start = frost.indexOf('  function ensureHeardEl()');
+  const end = frost.indexOf('\n  /**', start);
+  assert.ok(start >= 0 && end > start);
+  const context = {
+    document: {
+      body: { appendChild() {} },
+      createElement: () => ({ style: {}, setAttribute() {} }),
+    },
+  };
+  vm.runInNewContext('let heardEl = null;\n' + frost.slice(start, end)
+    + '\nglobalThis.pill = ensureHeardEl();', context);
+  const styles = Object.fromEntries(context.pill.style.cssText.split(';')
+    .map(rule => rule.split(/:(.*)/s).slice(0, 2)));
+  assert.equal(styles.left, '200px');
+  assert.equal(styles['box-sizing'], 'border-box');
+  assert.equal(styles['max-width'], 'min(420px, calc(100vw - 216px))');
+  const left = parseFloat(styles.left);
+  assert.ok(left - (28 + f.hologramBounds(800, 'corner').width) >= 16,
+    'The pill must have a real gap from the entire corner hologram');
+  for (const viewport of [320, 375, 768, 1920]) {
+    assert.ok(left + Math.min(420, viewport - 216) <= viewport - 16);
+  }
 });
 check('only existing states map to listening and processing; idle is not success', () => {
   assert.equal(f.presentationMode('listening').listening, 1);

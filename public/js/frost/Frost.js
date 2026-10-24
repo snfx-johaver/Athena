@@ -12,7 +12,7 @@ import { VoiceController } from './VoiceController.js?v=98';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=10';
+import { mountFrostHologram } from './hologram.js?v=11';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -4786,8 +4786,9 @@ async function setupVoice() {
     heardEl.className = 'frost-heard';
     heardEl.setAttribute('aria-live', 'polite');
     heardEl.style.cssText = [
-      'position:fixed', 'bottom:34px', 'left:170px', 'z-index:9001',
-      'max-width:min(420px, 50vw)', 'padding:6px 10px', 'border-radius:10px',
+      'position:fixed', 'bottom:34px', 'left:200px', 'z-index:9001',
+      'max-width:min(420px, calc(100vw - 216px))', 'box-sizing:border-box',
+      'padding:6px 10px', 'border-radius:10px',
       'font-size:11px', 'line-height:1.35', 'letter-spacing:0.3px',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
       'background:rgba(108, 140, 255, 0.08)', 'backdrop-filter:blur(16px)',

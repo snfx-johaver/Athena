@@ -70,6 +70,11 @@ The Ollama keep-warm loop skips Nemotron, which runs on the separate vLLM servic
 
 ## How a voice turn moves through it
 
+The corner and chat holograms stay anchored during the idle invitation: rings
+and audio-reactive details animate, but the invitation does not translate,
+tilt or scale the whole avatar. The corner transcription pill sits to its
+right with a 16px gap and a viewport-bounded width.
+
 Typing or sending text is not a voice interaction. Direct Chat, Agent tasks,
 search and follow-ups do not start microphone capture or re-arm listening,
 even when the microphone preference is enabled. Playback of a typed answer
