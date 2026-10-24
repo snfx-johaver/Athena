@@ -154,6 +154,48 @@ the pre-update backup, and perform an authenticated readback after restart.
 Local fixtures test 15 retained synthetic Boards (10 OpenClaw / 5 Scout); they are
 not a measurement of production.
 
+### Read-only restored-clone acceptance
+
+`scripts/accept-board-migration.js` captures fixed **pre-framework columns**
+from `frost_boards`, `frost_agents` and `frost_board_actions` in one repeatable-read,
+read-only transaction. It hashes the explicit projection, never the expanded
+whole row after additive columns appear. Board UUID, stable slug, complete
+Markdown/HTML, visibility, metadata, timestamps, organisation/synopsis, all legacy
+role fields and all legacy action fields participate. Files contain identities
+and SHA-256 fingerprints, not report bodies; still keep them inside the instance
+backup boundary.
+
+Only on a disposable restored clone, with publishers/workers stopped throughout:
+
+```powershell
+$env:PGHOST = '127.0.0.1'
+$env:PGDATABASE = 'explicit_disposable_restore'
+# Set PGPORT/PGUSER and the clone's existing secret connection settings as needed.
+node scripts\accept-board-migration.js snapshot before.json 15
+if ($LASTEXITCODE -ne 0) { throw 'Pre-upgrade capture failed' }
+# Parent applies the additive schema, then replays its Boards block as on restart.
+node scripts\accept-board-migration.js snapshot after.json 15
+if ($LASTEXITCODE -ne 0) { throw 'Post-upgrade capture failed' }
+node scripts\accept-board-migration.js compare before.json after.json
+if ($LASTEXITCODE -ne 0) { throw 'Migration acceptance failed' }
+```
+
+The script does not apply migrations, import roles, publish, call the app, or
+delete anything. Explicit `PGHOST`/`PGDATABASE` are mandatory, existing output
+files are never overwritten, and comparison is offline. Capture fails for a
+Board count other than the supplied expectation, an empty legacy role register,
+or any of the seven deleted seed IDs being present. Comparison requires exact
+identity sets and unchanged fingerprints for every captured Board, role and
+action; an empty action table is allowed, but any pre-existing action must remain.
+Exit 0 means these invariants passed, not application publishing acceptance.
+Run app/publication acceptance **after** comparison so intentional publications
+do not invalidate the preservation measurement. Capture any explicitly required
+missing-role import as a separate, explained operation, not inside this comparison.
+Instances still containing the documented `*-life` aliases or blank `role_key`
+will fail strict preservation because the legacy canonicalisation changes those
+fields; inspect and qualify that migration separately rather than waiving a hash
+mismatch. No automatic production target guard is inferred from a database name.
+
 Schema changes are additive and can remain when rolling application code back.
 **Do not boot an unpatched historical image:** its unconditional schema seeds
 would recreate deleted reports and reset Council presentation. A rollback image

@@ -82,8 +82,34 @@ async function main() {
       const before = (await db.query('SELECT * FROM frost_boards ORDER BY slug')).rows;
       const configBefore = (await db.query('SELECT * FROM frost_agents ORDER BY key')).rows;
       const actionsBefore = (await db.query('SELECT * FROM frost_board_actions ORDER BY id')).rows;
+      const acceptance = require('../scripts/accept-board-migration');
+      const baseline = await acceptance.snapshot(db, 15);
+      await assert.rejects(acceptance.snapshot(db, 14), /Unexpected Board count/);
+      for (const [table, field, value, original, where] of [
+        ['frost_boards', 'body_md', 'Changed content', before.find(row => row.slug === 'retained-0').body_md, "slug='retained-0'"],
+        ['frost_agents', 'name', 'Changed role', configBefore[0].name, `key='${configBefore[0].key}'`],
+        ['frost_board_actions', 'error', 'Changed action', actionsBefore[0].error, "idempotency_key='legacy-action'"],
+      ]) {
+        try {
+          await db.query(`UPDATE ${table} SET ${field}=$1 WHERE ${where}`, [value]);
+          const mutated = await acceptance.snapshot(db, 15);
+          assert.throws(() => acceptance.compare(baseline, mutated), /fingerprint changed/);
+        } finally {
+          await db.query(`UPDATE ${table} SET ${field}=$1 WHERE ${where}`, [original]);
+        }
+      }
       await db.exec(schema);
       await db.exec(schema);
+      const upgraded = await acceptance.snapshot(db, 15);
+      acceptance.compare(baseline, upgraded);
+      const changed = structuredClone(upgraded);
+      changed.tables.frost_boards[0].sha256 = 'f'.repeat(64);
+      assert.throws(() => acceptance.compare(baseline, changed), /fingerprint changed/);
+      for (const table of ['frost_agents', 'frost_board_actions']) {
+        const missing = structuredClone(upgraded);
+        missing.tables[table].pop();
+        assert.throws(() => acceptance.compare(baseline, missing), /Row count changed|must not be empty/);
+      }
       const originalFields = (after, old) => after.map((row, index) =>
         Object.fromEntries(Object.keys(old[index]).map(key => [key, row[key]])));
       assert.deepEqual(originalFields((await db.query('SELECT * FROM frost_boards ORDER BY slug')).rows, before), before);
@@ -97,6 +123,7 @@ async function main() {
       // Control: a genuinely reintroduced seed must be observable.
       await db.exec("INSERT INTO frost_boards(slug) VALUES ('pulse-mandate')");
       assert.equal((await db.query("SELECT slug FROM frost_boards WHERE slug='pulse-mandate'")).rows.length, 1);
+      await assert.rejects(acceptance.snapshot(db, 16), /Deleted seed is present/);
       await store.deleteBoard('pulse-mandate');
     });
     await check('explicit legacy instance import fills missing roles once without changing existing configuration or boards', async () => {
