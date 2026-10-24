@@ -7,11 +7,50 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/hologram.js'), 'utf8');
 const css = fs.readFileSync(path.join(__dirname, '../public/ui/styles/frost-hologram.css'), 'utf8');
 const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
 let passed = 0;
 function check(name, run) {
   run();
   console.log(`ok ${++passed} - ${name}`);
 }
+
+check('text submission uses working avatar hooks without mounting a legacy renderer', () => {
+  const stateStart = app.indexOf('      var FROST_STATE_HUE =');
+  const stateEnd = app.indexOf('      var messagesEl =', stateStart);
+  const typingStart = app.indexOf('      function showTyping()');
+  const typingEnd = app.indexOf('      // Markdown is substituted', typingStart);
+  assert(stateStart >= 0 && stateEnd > stateStart && typingStart >= 0 && typingEnd > typingStart);
+  const bridge = app.slice(stateStart, stateEnd);
+  const typing = app.slice(typingStart, typingEnd);
+  const nodes = [];
+  const window = { _frostSetAudioLevel() {} };
+  const context = {
+    window, performance, setInterval: () => 1, clearInterval() {},
+    document: {
+      createElement: () => ({ remove() { nodes.splice(nodes.indexOf(this), 1); } }),
+      getElementById: id => nodes.find(node => node.id === id),
+    },
+    messagesEl: { appendChild: node => nodes.push(node), scrollHeight: 100 },
+  };
+  vm.runInNewContext(bridge + typing, context);
+  context.showTyping();
+  assert.equal(nodes.length, 1, 'The actual text-dispatch prologue must reach its waiting indicator');
+  assert.equal(window._frostGetVisualState(), 'speaking');
+  context.hideTyping();
+  assert.equal(nodes.length, 0);
+  window._frostSetSpeaking(false);
+  assert.equal(window._frostGetVisualState(), 'idle');
+  window._frostSetListening(true);
+  assert.equal(window._frostGetVisualState(), 'listening');
+  window._frostSetSpeaking(false);
+  assert.equal(window._frostGetVisualState(), 'listening', 'An inactive speaking hook cannot retire listening');
+  window._frostSetVisualState('thinking');
+  window._frostSetListening(false);
+  assert.equal(window._frostGetVisualState(), 'thinking', 'An inactive listening hook cannot retire processing');
+  delete window._frostSetSpeaking;
+  assert.throws(() => context.showTyping(), /_frostSetSpeaking is not a function/,
+    'Removing the real bridge must reproduce the production submission failure');
+});
 
 function fixture() {
   const observers = [];

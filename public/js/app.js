@@ -8977,6 +8977,15 @@
         }
       };
       window._frostGetVisualState = function() { return frostVisualState; };
+      // Text and voice callers share these state hooks, independently of the renderer.
+      window._frostSetSpeaking = function(active) {
+        if (active) window._frostSetVisualState('speaking');
+        else if (frostVisualState === 'speaking') window._frostSetVisualState('idle');
+      };
+      window._frostSetListening = function(active) {
+        if (active) window._frostSetVisualState('listening');
+        else if (frostVisualState === 'listening') window._frostSetVisualState('idle');
+      };
 
       var messagesEl = panel.querySelector('.frost-messages');
       var inputEl = panel.querySelector('.frost-input');
