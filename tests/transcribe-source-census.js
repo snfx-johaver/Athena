@@ -83,6 +83,9 @@ const CALL_PATTERNS = [
   // a census that reports zero callers is indistinguishable from a clean one.
   /fetchWithDeadline\(\s*[\w.]+\s*,\s*['"`]\/api\/ai\/transcribe['"`]/g,
   /fetchWithDeadline\(\s*[\w.]+\s*,\s*[\w.]*WHISPER_ENDPOINT/g,
+  // Inline response-decoding adapters precede the endpoint; start at that
+  // endpoint so their inner fetch cannot truncate the request-body window.
+  /\},\s*[\w.]*WHISPER_ENDPOINT\s*,\s*\{/g,
 ];
 
 /**
@@ -125,6 +128,16 @@ check('CONTROL: the extractor reports a missing source as missing',
 const syntheticOk = "fetch('/api/ai/transcribe', { body: JSON.stringify({ source: 'chat-mic' }) })";
 check('CONTROL: the extractor reads a source that is present',
   sourceForCallAt(syntheticOk, syntheticOk.indexOf('fetch(')) === 'chat-mic');
+
+const wrapped = "fetchWithDeadline(async (url, options) => { return fetch(url, options); }, "
+  + "VOICE_CONFIG.WHISPER_ENDPOINT, { body: JSON.stringify({ source: 'frost-pre-listener' }) }, 1000)";
+const inlinePattern = CALL_PATTERNS[CALL_PATTERNS.length - 1];
+const inlineMatch = inlinePattern.exec(wrapped);
+check('CONTROL: an inline deadline adapter is counted at its endpoint',
+  Boolean(inlineMatch) && sourceForCallAt(wrapped, inlineMatch.index) === 'frost-pre-listener');
+check('CONTROL: an inline deadline adapter cannot invent a missing source',
+  Boolean(inlineMatch) && sourceForCallAt(wrapped.replace("source: 'frost-pre-listener'", 'audio: a'),
+    inlineMatch.index) === null);
 
 // A body with no source must not borrow the next caller's.
 const twoCalls = "fetch('/api/ai/transcribe', { body: JSON.stringify({ audio: a }) });"
