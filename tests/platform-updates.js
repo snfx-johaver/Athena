@@ -258,6 +258,7 @@ async function main() {
         updateAvailable: true, release, executor: { available: true, operation: null } };
       const fetchMock = async (url, options) => {
         calls.push([url, options]);
+        if (url === '/api/auth/check') return { status: 200, ok: true, json: async () => ({ authenticated: authorized }) };
         if (!authorized) return { status: 401, ok: false };
         const body = url === '/api/csrf' ? { token: 'local-test' }
           : url.endsWith('/apply') ? { state: 'queued', request: { id: 'local-request' } }
@@ -270,6 +271,7 @@ async function main() {
     }
     const anonymous = await renderUi(false);
     assert.equal(anonymous.inserted.length, 0);
+    assert.deepEqual(anonymous.calls.map(([url]) => url), ['/api/auth/check']);
     const admin = await renderUi(true);
     assert.equal(admin.inserted.length, 2);
     assert.ok(admin.inserted.every(b => b.href === '/admin#updates' && !b.hidden));

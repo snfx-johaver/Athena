@@ -2,7 +2,7 @@
   'use strict';
   const panel = document.getElementById('panel-updates');
   const message = document.getElementById('updates-message');
-  let latest = null, permitted = false, busy = false;
+  let latest = null, permitted = false, busy = false, authenticated = false;
   const badges = [];
   let authGeneration = 0;
   function hideBadges() { badges.forEach(b => { b.hidden = true; }); }
@@ -64,7 +64,7 @@
     });
   }
   async function refresh(action) {
-    if (busy) return;
+    if (busy || !authenticated) return;
     busy = true;
     const generation = authGeneration;
     try {
@@ -92,15 +92,31 @@
     });
   }
   // Recheck authorization after in-page login/logout; never fetch a release or publish a badge anonymously.
-  refresh();
+  const initialGeneration = authGeneration;
+  fetch('/api/auth/check', { credentials: 'same-origin', cache: 'no-store' })
+    .then(response => {
+      if (!response.ok) throw new Error('Cannot verify update authentication');
+      return response.json();
+    })
+    .then(data => {
+      if (initialGeneration !== authGeneration) return;
+      authenticated = data.authenticated === true;
+      if (authenticated) refresh();
+    })
+    .catch(error => {
+      hideBadges();
+      if (panel) text('updates-message', error.message);
+    });
   document.addEventListener('snfx-auth', event => {
     authGeneration++;
-    if (!event.detail?.authenticated) { permitted = false; hideBadges(); }
+    authenticated = event.detail?.authenticated === true;
+    if (!authenticated) { permitted = false; hideBadges(); }
     else refresh();
   });
   document.addEventListener('click', event => {
     if (event.target.closest('#logout-btn, #mainLogoutBtn')) {
       authGeneration++;
+      authenticated = false;
       permitted = false;
       hideBadges();
     }
