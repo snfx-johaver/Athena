@@ -99,6 +99,28 @@ configuration changes; it deliberately does not enable execution for new
 agents implicitly. Native execution policy is separate from plugin/device
 approvals and does not grant a camera, messaging, or other plugin write.
 
+## Conversational cancellation and admission (2026.10.6 contracts)
+
+Current `openclaw-chat-v1` turns use exact-run `chat.abort`. Older native agent
+tasks without that transport marker use advertised `sessions.abort` with their
+existing key, agent and run ID. A `no-active-run` result is not proof of
+cancellation, and neither acknowledgement proves physical effects have stopped.
+
+When `agent.wait`'s transient outcome has expired, recovery can use two stable
+`sessions.describe` snapshots only if the native session retains the exact
+cancelled run: `status:killed`, `abortedLastRun:true`, the same physical session
+and nonempty model or lifecycle revision, a positive terminal timestamp, and no active run IDs.
+Conflicting wait outcomes, replaced sessions, newer runs and missing evidence
+remain unconfirmed. This proves root lifecycle cancellation, not descendant or
+device quiescence. Legacy recovery additionally requires a cancellation-requested
+task with one persisted application run and no capability scope.
+
+Admission reads and reconciles an existing active conversation task before
+inserting another turn. An unsettled task returns `native_conversation_busy`
+and its task ID rather than a misleading capacity message; the PostgreSQL
+single-active-conversation constraint remains the final concurrency guard.
+Recovery never resends the original request or automatically cancels another run.
+
 ## 1. Why a probe on this host needs a control
 
 The single most expensive thing to learn here: **OpenClaw's HTTP surface is a

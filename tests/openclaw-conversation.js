@@ -10,7 +10,8 @@ const { sessionKeyFor } = require('../lib/openclawAgent');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
-function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe } = {}) {
+function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
+  abortReceipt } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -37,6 +38,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
           seq: 2, state: 'aborted' } });
         return { aborted: true };
       }
+      if (method === 'sessions.abort') return abortReceipt
+        || { ok: true, status: 'aborted', abortedRunId: native.runId };
       if (method === 'chat.send') {
         if (close) this.options.onClose();
         else if (signal) signal.abort();
@@ -168,6 +171,61 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const raced = fixture({ pending: [approval], resolve: { applied: false,
       approval: { id: approval.id, status: 'allowed', decision: 'allow-once', presentation: { kind: 'plugin' } } } });
     assert.equal((await raced.adapter.reconcileNativeTurn(raced.task, {}, action)).reason, 'native_decision_unconfirmed');
+  });
+  await check('legacy exact agent cancellation uses sessions.abort, not chat-only cancellation', async () => {
+    for (const receipt of [undefined, { ok: true, status: 'no-active-run', abortedRunId: null },
+      { ok: true, status: 'aborted', abortedRunId: 'other' },
+      { ok: true, status: 'aborted', abortedRunId: 'reserved-run', warning: 'history incomplete' }]) {
+      const f = fixture({ abortReceipt: receipt, mutateHello: value => ({
+        ...value, features: { methods: [...value.features.methods, 'sessions.abort'] },
+      }) });
+      delete f.task.repository_context.nativeAgent.transport;
+      const result = await f.adapter.reconcileNativeTurn(f.task, {}, { kind: 'cancel' });
+      assert.equal(result.cancellation.status, receipt ? 'unconfirmed' : 'acknowledged');
+      assert.equal(result.cancellation.physicalQuiescence, false);
+      assert.equal(f.calls.some(call => call.method === 'chat.abort'), false);
+      assert.deepEqual(f.calls.find(call => call.method === 'sessions.abort').params,
+        { key: f.task.repository_context.nativeAgent.sessionKey, agentId: 'main', runId: 'reserved-run' });
+    }
+  });
+  await check('expired wait cache can recover only exact stable persistent native cancellation', async () => {
+    const binding = { sessionKey: 'owned', agentId: 'main', runId: 'reserved' };
+    const session = { key: 'owned', agentId: 'main', sessionId: 'physical', sessionModelRevision: 'revision',
+      status: 'killed', lastRunId: 'reserved', abortedLastRun: true, hasActiveRun: false,
+      activeRunIds: [], endedAt: 100 };
+    const outcome = await readConversationOutcome(async method => method === 'sessions.describe'
+      ? { session } : { status: 'timeout' }, binding);
+    assert.equal(outcome.status, 'aborted');
+    assert.equal(outcome.evidenceSource, 'native-session-terminal');
+    assert.equal(outcome.physicalQuiescence, false);
+    for (const delta of [{ lastRunId: 'other' }, { status: 'done' }, { abortedLastRun: false },
+      { hasActiveRun: true }, { activeRunIds: ['active'] }, { activeRunIds: undefined },
+      { endedAt: undefined }, { agentId: 'other' }, { sessionId: 'recreated' },
+      { sessionModelRevision: 'changed' }]) {
+      let reads = 0;
+      const bad = await readConversationOutcome(async method => method === 'sessions.describe'
+        ? { session: ++reads === 1 ? session : { ...session, ...delta } }
+        : { status: 'timeout' }, binding);
+      assert.equal(bad.status, 'unknown', JSON.stringify(delta));
+    }
+    for (const delta of [{ sessionModelRevision: undefined }, { endedAt: 0 }]) {
+      const bad = await readConversationOutcome(async method => method === 'sessions.describe'
+        ? { session: { ...session, ...delta } } : { status: 'timeout' }, binding);
+      assert.equal(bad.status, 'unknown');
+    }
+    for (const wait of [{ runId: 'foreign', status: 'timeout' }, { status: 'ok' }, {}]) {
+      const bad = await readConversationOutcome(async method => method === 'sessions.describe'
+        ? { session } : wait, binding);
+      assert.equal(bad.status, 'unknown');
+    }
+    const source = readConversationOutcome.toString();
+    const mutation = source.replace('session.lastRunId === runId', 'true');
+    assert.notEqual(source, mutation, 'CONTROL must remove the actual persistent exact-run guard');
+    const broken = vm.runInNewContext(`(${mutation})`, { MAX_GRAPH_NODES: 128 });
+    const foreign = await broken(async method => method === 'sessions.describe'
+      ? { session: { ...session, lastRunId: 'foreign' } } : { status: 'timeout' }, binding);
+    assert.throws(() => assert.equal(foreign.status, 'unknown'),
+      'CONTROL: removing the persistent run guard incorrectly confirms another run cancellation');
   });
   await check('durable recovery requires matching native receipt and physical session, not last assistant text', async () => {
     const sessionKey = 'owned';

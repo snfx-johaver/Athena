@@ -171,6 +171,17 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async getActiveNativeConversationTask(owner, conversationId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('t')} FROM frost_agent_tasks t
+         WHERE t.owner = $1 AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'conversationId' = $2
+           AND t.status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested')
+         ORDER BY t.created_at DESC LIMIT 1`, [owner, conversationId]);
+      return rows[0] || null;
+    },
+
     async listTasks(owner, filters = {}) {
       await expireApprovals(owner);
       const params = [owner];
@@ -429,7 +440,11 @@ function createAgentFabricRepository(pool) {
              AND (t.status = 'running' OR $3::varchar IN ('cancelled', 'failed'))
              AND t.runtime_id = 'openclaw' AND t.parent_task_id IS NULL
              AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
-             AND t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'
+             AND (t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'
+               OR (t.status = 'cancellation_requested'
+                 AND NOT (t.repository_context->'nativeAgent' ? 'transport')
+                 AND $7::jsonb->>'status' = 'aborted'
+                 AND $7::jsonb->>'evidenceSource' = 'native-session-terminal'))
              AND t.repository_context->'nativeAgent'->>'runId' = $2
              AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')
              AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1

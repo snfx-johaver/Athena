@@ -22,6 +22,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     let snapshots = 0;
     let unknown = false;
     let pending = [];
+    let retainedCancellation = false;
     const persisted = [];
     const adapter = {
       capabilities: {},
@@ -38,7 +39,9 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
         snapshots++;
         const runId = task.repository_context.nativeAgent.runId;
         return { ok: true, nativeProjection: { protocol: 'openclaw-chat-v1', status: 'available',
-          turn: { status: 'reply_observed', runId, sessionId: 'physical',
+          turn: retainedCancellation ? { status: 'aborted', runId, sessionId: 'physical',
+            evidenceSource: 'native-session-terminal', endedAt: 100, physicalQuiescence: false }
+            : { status: 'reply_observed', runId, sessionId: 'physical',
             receipt: { runId, sessionId: 'physical' }, text: 'Retained native reply' },
           approvals: { status: 'available', complete: true, items: pending },
           graph: { status: 'unavailable', reason: 'native_owns_delegation' }, effectVerification: 'unavailable' } };
@@ -138,6 +141,40 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     assert.equal((await repository.getTask(protectedTask.id, 'alice')).status, 'running');
     count++;
     console.log('ok recovery rejects wrong run and ambiguous duplicate persisted application runs');
+    const legacy = await create(service);
+    await service.executeTask(legacy.id);
+    await db.query(`UPDATE frost_agent_tasks SET status='cancellation_requested',
+      repository_context=repository_context #- '{nativeAgent,transport}' WHERE id=$1`, [legacy.id]);
+    const legacyRun = legacy.repository_context.nativeAgent.runId;
+    const cancellation = { status: 'aborted', runId: legacyRun, sessionId: 'physical',
+      evidenceSource: 'native-session-terminal', endedAt: 100, physicalQuiescence: false };
+    assert.equal(await repository.settleNativeConversation(legacy.id, legacyRun,
+      { ...cancellation, evidenceSource: 'unverified' }), null);
+    assert.equal((await repository.settleNativeConversation(legacy.id, legacyRun, cancellation)).status, 'cancelled');
+    count++;
+    console.log('ok legacy cancellation requires persistent exact native terminal evidence, not an acknowledgement');
+    const blocked = await create(service);
+    await service.executeTask(blocked.id);
+    await repository.updateTask(blocked.id, { status: 'cancellation_requested' });
+    const blockedInput = { mode: 'native-agent', runtimeId: 'openclaw',
+      conversationId: blocked.repository_context.nativeAgent.conversationId,
+      turnId: crypto.randomUUID(), objective: 'Next user turn' };
+    const conflict = await service.createTask(blockedInput, 'alice');
+    assert.equal(conflict.ok, false);
+    assert.equal(conflict.code, 'native_conversation_busy');
+    assert.equal(conflict.taskId, blocked.id);
+    assert.equal((await repository.getTask(blocked.id, 'alice')).status, 'cancellation_requested');
+    const sendCount = sends;
+    retainedCancellation = true;
+    await db.query(`UPDATE frost_agent_tasks SET repository_context=
+      repository_context #- '{nativeAgent,transport}' WHERE id=$1`, [blocked.id]);
+    const next = await service.createTask(blockedInput, 'alice');
+    assert.equal(next.ok, true, JSON.stringify(next));
+    assert.equal((await repository.getTask(blocked.id, 'alice')).status, 'cancelled');
+    assert.equal((await service.createTask(blockedInput, 'alice')).task.id, next.task.id);
+    assert.equal(sends, sendCount, 'Admission recovery never resends or executes a turn');
+    count++;
+    console.log('ok conversation admission reports unsettled turn and recovers proven legacy abort without replay');
     console.log(`${count} PostgreSQL conversation recovery checks passed`);
   } finally {
     await db.close();
