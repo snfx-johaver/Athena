@@ -1,0 +1,128 @@
+# Architecture discovery
+
+Architecture is an authenticated infrastructure view, not another agent runtime.
+OpenClaw continues to own reasoning, native tools, identity and admission.
+Refresh never runs inference, scans subnets or mutates infrastructure.
+
+## Snapshot contract
+
+`GET /api/architecture/status` returns status plus `topology`, with the same
+opaque `revision` on status, topology and every tab. `POST
+/api/architecture/status/refresh` requires authentication, CSRF and the existing
+refresh limiter, and rebuilds that entire bundle. The legacy topology GET
+returns its topology projection from the same cache.
+
+The rebuild captures effective configuration, runs configured read-only sources,
+rebuilds both graph scopes and every tab, then publishes the bundle atomically.
+Concurrent refreshes of the same configuration share one sweep. Endpoint,
+instance-overlay or source-configuration changes invalidate the bundle; an
+older in-flight sweep cannot publish over the replacement.
+
+The browser and embedded routing widget consume one response, reject mixed
+revisions, and rebuild the active tab when its revision changes. A structural
+failure returns HTTP 503 rather than success with null. The browser retains
+the previous view with its original timestamp and an explicit error.
+
+Each source reports `id`, evidence `kind`, `state`, `complete`, `checkedAt`,
+`observedAt`, `count`, `reason` and derived `stale`. Overall coverage remains
+**partial**: completing one catalogue never proves a complete infrastructure
+inventory. Missing counts are null, not zero.
+
+| Source | Evidence and limits |
+| --- | --- |
+| Configured HTTP endpoints | Existing verified GET paths; reachability is not inventory. OpenClaw's app shell remains a weak reachability signal. |
+| MCP hub | Identified registry members/readiness, not target health, runtime policy or caller grants. At most 16 configured candidate origins. |
+| Loki | Container labels and Docker series within the existing bounded time window; at most 512 results and 128 characters per label. Neither presence nor absence establishes running state. |
+| UniFi Network | Optional existing authorized native `unifi_network__read` binding with exactly `{operation: "devices"}`. Reuses `keeperInventorySources.unifiInventoryBatches` receipt validation. |
+| NAS worker | `/metrics` exposes only `gpuPercent`, `gpuMemoryPercent` and `diskPercent`. Explicitly unsupported as an inventory source. |
+
+HTTP bodies are bounded to 1 MiB while streaming and the existing HTTP deadlines
+cover body reads. UniFi adds an eight-second deadline, abort signal, 1 MiB receipt
+limit and 200-device limit. Native receipts must confirm source, operation,
+freshness, complete count, no truncation and unique source identities. Raw
+receipts and errors are not returned.
+
+There is deliberately **no default UniFi invocation identity**. A configured
+checkbox without an authorized read binding reports `unsupported`, not a
+fabricated agent/session or an empty successful inventory. Injecting the binding
+is a separate runtime qualification; fixture acceptance is not evidence of
+production access. Protect, network clients, Docker inventory and host topology
+are not inferred from the device receipt.
+
+Device identity is stable and source-qualified. Inventory does not turn a
+device green, infer its host, infer links or promote its native state field to
+reachability. On source failure the last inventory for unchanged configuration
+is retained as stale with the original observation time; a complete empty
+receipt is distinguished from that failure. Curated descriptions and manual
+nodes/edges are never removed by discovery. Host-labelled logs add observations
+without overwriting curated hosting relationships.
+
+## Instance configuration and migration
+
+The shared PostgreSQL `instance_settings` repository owns
+`scope = system`, `setting_key = architecture`:
+
+```json
+{
+  "version": 1,
+  "instance": {
+    "version": 1,
+    "profile": "generic",
+    "system": {},
+    "routing": {},
+    "tabs": [],
+    "notes": {},
+    "endpointDefaults": {},
+    "hostLabels": {},
+    "manualNodes": [],
+    "manualEdges": []
+  },
+  "discovery": { "unifi": false },
+  "endpoints": {
+    "lokiUrl": "",
+    "grafanaUrl": "",
+    "alloyUrl": "",
+    "openclawHttpUrl": ""
+  }
+}
+```
+
+`createArchitectureConfig(repository).initialize({legacy, settings})` uses
+`setIfAbsent`; it never overwrites a previously saved instance. The legacy
+marker must be captured **before** startup creates default settings.
+`migrateLegacyInstance(topology.getTopology())` retains the deployed native
+graph, curated HTML, notes, dated capacity facts, host-label mapping and old
+fallback endpoints as explicit instance configuration. These are dated facts,
+not freshly discovered readings.
+
+Fresh instances use `genericInstance(...)`: platform components only, no
+personal hosts, camera counts, hardware inventory, role graph or LAN endpoint
+defaults. Infrastructure comes from explicit settings/environment, discovery or
+manual overlays. Historical application-getter address fallbacks are not
+Architecture discovery defaults.
+
+Admin integration saves store endpoint overrides and the UniFi option in this
+same PG key. `GET/PUT /api/admin/architecture/config` expose the profile,
+discovery options, endpoints and overlays (not runtime credentials); PUT requires
+CSRF. Overlay nodes require a unique `manual-*` ID, label and detail. Edges must
+reference existing nodes and use a supported kind. Limits are 100 nodes and 400
+edges. The catalogue cannot be replaced through this API.
+
+Configuration must persist successfully before a cache invalidation or success
+response. There is no JSON/disk fallback on PG failure. Runtime snapshots are
+derived process-local data and are intentionally not persisted. Preserve the
+PG key when updating or rolling back code; rolling back the release must not
+delete instance configuration. The enclosing release process owns backups and
+deployment rollback, not the discovery refresh route.
+
+## Offline qualification
+
+Run `node --require ./scripts/offline-unit-guard.js
+tests/architecture-status-honesty.js` on Node v24.20.0 or later. This includes the
+fixture-only discovery/config/cache/browser revision contracts in
+`tests/helpers/architecture-discovery.js`, alongside the original status tests.
+It exercises success, timeout, invalid receipt, stale inventory retention,
+complete-empty inventory, explicit unsupported binding, PG failure, concurrent
+refresh, changed-config race, manual overlay preservation, byte/row bounds and
+browser revision rejection. No live endpoints, credentials or native tool calls
+are used.

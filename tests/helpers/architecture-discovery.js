@@ -1,0 +1,338 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createArchitectureService, applyEndpointUpdates } = require('../../lib/architectureService');
+const { genericInstance, migrateLegacyInstance, validateOverlays } = require('../../lib/architecture/instance');
+const { createArchitectureConfig } = require('../../lib/architecture/config');
+const { discoverInfrastructure } = require('../../lib/architecture/discovery');
+const topology = require('../../lib/architecture/topology');
+const status = require('../../lib/architectureStatus');
+
+function receipt(items, now = Date.now()) {
+  return { ok: true, toolName: 'unifi_network__read', output: { structuredContent: {
+    source: 'unifi-direct', domain: 'network', operation: 'devices', observedAt: new Date(now).toISOString(),
+    data: { count: items.length, truncated: false, items },
+  } } };
+}
+const device = { _id: 'fixture', name: 'Fixture switch', model: 'fixture-model' };
+const raw = now => ({ checkedAt: now, probes: {}, loki: {
+  ok: true, containers: ['fixture-logs'], hosts: [], windowMs: 600000,
+} });
+const options = extra => ({
+  env: {}, readSettings: () => ({}), resolveMcpServers: () => [], endpointsFromApp: () => ({}),
+  probeAll: async ({ now }) => raw(now), ...extra,
+});
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+module.exports = async function architectureDiscoveryContracts() {
+  let count = 0;
+  async function check(name, fn) { await fn(); count++; console.log('  ok  discovery: ' + name); }
+  await check('fresh defaults never carry personal hosts, network facts or implicit endpoint probes', async () => {
+    const service = createArchitectureService(options({
+      endpointsFromApp: () => ({ ollamaUrl: 'http://personal.invalid', xttsUrl: 'http://personal.invalid' }),
+    }));
+    assert.equal(service.getEndpoints().ollamaUrl, '');
+    assert.equal(service.getEndpoints().lokiUrl, '');
+    const section = await service.getSection(false);
+    assert.equal(section.topology.system.inventory, null);
+    assert.ok(!section.topology.system.nodes.some(node => ['unraid', 'synology', 'protect-cameras', 'native-forge'].includes(node.id)));
+    assert.doesNotMatch(JSON.stringify(section), /Dream Wall|Ryzen|Blackwell|cameraCount|personal\.invalid/);
+    assert.ok(section.topology.tabs.every(tab => !/six cameras|Dream Wall/i.test(tab.html)));
+  });
+  await check('existing installation migration retains native model, manual catalogue and dated inventory', async () => {
+    const old = topology.getTopology();
+    const imported = migrateLegacyInstance(old);
+    assert.deepEqual(imported.system, old.system);
+    assert.deepEqual(imported.routing, old.routing);
+    assert.deepEqual(imported.tabs, old.tabs);
+    assert.ok(imported.endpointDefaults.lokiUrl);
+    const service = createArchitectureService(options({ readSettings: () => ({ architectureInstance: imported }) }));
+    assert.equal(service.getEndpoints().lokiUrl, imported.endpointDefaults.lokiUrl);
+    const section = await service.getSection(false);
+    assert.ok(section.topology.system.nodes.some(node => node.id === 'unraid'));
+    assert.deepEqual(section.topology.system.inventory, imported.system.inventory);
+  });
+  await check('one refresh publishes the same revision, discoveries and provenance across every view', async () => {
+    let name = 'Fixture one';
+    const service = createArchitectureService(options({
+      readSettings: () => ({ integrations: { architectureDiscovery: { unifi: true } } }),
+      readUnifiInventory: async input => {
+        assert.equal(input.toolName, 'unifi_network__read');
+        assert.deepEqual(input.args, { operation: 'devices' });
+        assert.ok(input.signal instanceof AbortSignal);
+        return receipt([{ ...device, name }]);
+      },
+    }));
+    const first = await service.getSection(true);
+    name = '<Fixture two>';
+    const next = await service.getSection(true);
+    assert.notEqual(first.revision, next.revision);
+    for (const section of [first, next]) {
+      assert.equal(section.status.revision, section.revision);
+      assert.equal(section.topology.revision, section.revision);
+      assert.deepEqual(section.status.system, section.topology.system);
+      const inventoryNode = section.topology.system.nodes.find(node => node.inventoryDiscovered);
+      assert.equal(section.status.nodes[inventoryNode.binding].state, 'unknown');
+      assert.equal(section.status.nodes[inventoryNode.binding].source, 'inventory');
+      assert.equal(section.topology.routing.nodes.find(node => node.id === inventoryNode.id).label, inventoryNode.label);
+      assert.ok(section.topology.tabs.every(tab => tab.revision === section.revision && tab.html.includes(section.revision)));
+      assert.equal(section.status.discovery.sources.find(source => source.id === 'unifi-network').complete, true);
+      assert.equal(section.status.discovery.completeness, 'partial', 'One complete inventory is not complete infrastructure');
+    }
+    assert.ok(next.topology.tabs.every(tab => tab.html.includes('&lt;Fixture two&gt;')));
+    assert.equal(next.topology.system.nodes.find(node => node.inventoryDiscovered).id,
+      first.topology.system.nodes.find(node => node.inventoryDiscovered).id);
+  });
+  await check('enabled UniFi without authority is unsupported, never an invented agent/session or silent zero', async () => {
+    const result = await discoverInfrastructure({
+      settings: { integrations: { architectureDiscovery: { unifi: true } } }, now: Date.now(),
+    });
+    assert.equal(result.sources[0].state, 'unsupported');
+    assert.equal(result.sources[0].count, null);
+    assert.deepEqual(result.nodes, []);
+  });
+  await check('invalid, stale, duplicate and truncated inventories fail closed with no secret leakage', async () => {
+    const now = Date.now();
+    const bad = [
+      receipt([device, device], now), receipt([device], now - 3600001),
+      { ok: false, secret: 'SECRET_SENTINEL' },
+    ];
+    const truncated = receipt([device], now);
+    truncated.output.structuredContent.data.truncated = true;
+    bad.push(truncated);
+    for (const value of bad) {
+      const result = await discoverInfrastructure({
+        settings: { integrations: { architectureDiscovery: { unifi: true } } }, now,
+        readUnifiInventory: async () => value,
+      });
+      assert.equal(result.sources[0].state, 'error');
+      assert.equal(result.sources[0].complete, false);
+      assert.deepEqual(result.nodes, []);
+      assert.doesNotMatch(JSON.stringify(result), /SECRET_SENTINEL/);
+    }
+  });
+  await check('source timeout returns a bounded explicit error and aborts the binding', async () => {
+    let signal;
+    const result = await discoverInfrastructure({
+      settings: { integrations: { architectureDiscovery: { unifi: true } } }, now: Date.now(), timeoutMs: 5,
+      readUnifiInventory: async input => { signal = input.signal; return new Promise(() => {}); },
+    });
+    assert.equal(signal.aborted, true);
+    assert.equal(result.sources[0].reason, 'source-deadline');
+  });
+  await check('source failure retains previous inventory as stale; complete empty receipt is not failure', async () => {
+    let fail = false;
+    let empty = false;
+    const service = createArchitectureService(options({
+      readSettings: () => ({ integrations: { architectureDiscovery: { unifi: true } } }),
+      readUnifiInventory: async () => {
+        if (fail) throw new Error('SECRET_SENTINEL');
+        return receipt(empty ? [] : [device]);
+      },
+    }));
+    await service.getSection(true);
+    fail = true;
+    const failed = await service.getSection(true);
+    assert.equal(failed.topology.system.nodes.find(node => node.inventoryDiscovered).stale, true);
+    assert.equal(failed.status.discovery.sources.find(source => source.id === 'unifi-network').state, 'error');
+    assert.doesNotMatch(JSON.stringify(failed), /SECRET_SENTINEL/);
+    fail = false; empty = true;
+    const cleared = await service.getSection(true);
+    assert.ok(!cleared.topology.system.nodes.some(node => node.inventoryDiscovered));
+    assert.equal(cleared.status.discovery.sources.find(source => source.id === 'unifi-network').count, 0);
+  });
+  await check('cache hits coalesce concurrent rebuilds rather than fanning out repeated source calls', async () => {
+    let calls = 0;
+    const block = deferred();
+    const service = createArchitectureService(options({ probeAll: async ({ now }) => {
+      calls++; await block.promise; return raw(now);
+    } }));
+    const pending = [service.getSection(true), service.getSection(true), service.getSection(false)];
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    block.resolve();
+    const sections = await Promise.all(pending);
+    assert.equal(new Set(sections.map(section => section.revision)).size, 1);
+    assert.equal((await service.getSection(false)).revision, sections[0].revision);
+  });
+  await check('an old in-flight sweep cannot overwrite a new configuration revision', async () => {
+    const settings = { integrations: { lokiUrl: 'http://first.invalid' } };
+    const block = deferred();
+    const service = createArchitectureService(options({
+      readSettings: () => settings,
+      probeAll: async ({ now, endpoints }) => {
+        if (endpoints.lokiUrl === 'http://first.invalid') await block.promise;
+        return raw(now);
+      },
+    }));
+    const old = service.getSection(true);
+    // Attach rejection before releasing it; no unhandled promise noise.
+    const rejected = assert.rejects(old, /configuration changed/);
+    await new Promise(resolve => setImmediate(resolve));
+    settings.integrations.lokiUrl = 'http://second.invalid';
+    const next = await service.getSection(true);
+    block.resolve();
+    await rejected;
+    assert.equal((await service.getSection(false)).revision, next.revision);
+  });
+  await check('structural sweep failure rejects explicitly and leaves last publication unchanged', async () => {
+    let fail = false;
+    const errors = [];
+    const service = createArchitectureService(options({
+      logError: (...args) => errors.push(args),
+      probeAll: async ({ now }) => { if (fail) throw new Error('fixture failure'); return raw(now); },
+    }));
+    const first = await service.getSection(true);
+    fail = true;
+    await assert.rejects(service.getSection(true), /fixture failure/);
+    assert.equal((await service.getSection(false)).revision, first.revision);
+    assert.equal(errors.length, 1);
+  });
+  await check('manual overlays and curated edges survive refresh without becoming measured health', async () => {
+    const instance = validateOverlays({
+      manualNodes: [{ id: 'manual-router', label: 'Curated router', detail: 'Owner supplied, not scanned' }],
+      manualEdges: [{ from: 'manual-router', to: 'direct', kind: 'request', label: 'Curated path' }],
+    }, genericInstance(topology.getTopology()));
+    const settings = { architectureInstance: instance };
+    const service = createArchitectureService(options({ readSettings: () => settings }));
+    const first = await service.getSection(true);
+    const next = await service.getSection(true);
+    assert.deepEqual(first.topology.system.edges, next.topology.system.edges);
+    const node = next.topology.system.nodes.find(item => item.id === 'manual-router');
+    assert.equal(next.status.nodes[node.binding].source, 'instance-overlay');
+    assert.equal(next.status.nodes[node.binding].state, 'unknown');
+    assert.throws(() => validateOverlays({ manualNodes: [
+      { id: 'direct', label: 'Overwrite platform', detail: 'bad' },
+    ], manualEdges: [] }, instance));
+  });
+  await check('PG configuration contract is idempotent, preserves migration and reports persistence errors', async () => {
+    let stored = null;
+    let writes = 0;
+    const repo = {
+      get: async (scope, key) => { assert.equal(scope, 'system'); assert.equal(key, 'architecture'); return stored && structuredClone(stored); },
+      setIfAbsent: async (_scope, _key, value) => { if (!stored) stored = structuredClone(value); },
+      set: async (_scope, _key, value) => { writes++; stored = structuredClone(value); },
+    };
+    const config = createArchitectureConfig(repo);
+    await config.initialize({ legacy: true });
+    assert.equal((await config.initialize({ legacy: false })).instance.profile, 'migrated');
+    await config.save({ discovery: { unifi: true }, endpoints: { lokiUrl: 'http://fixture.invalid' } }, 'fixture-user');
+    assert.equal((await config.read()).discovery.unifi, true);
+    assert.equal(writes, 1);
+    await assert.rejects(config.save({ discovery: { unifi: 'true' } }), /boolean/);
+    await assert.rejects(config.save({ endpoints: { lokiUrl: 'not a URL' } }), /HTTP/);
+    assert.equal(writes, 1);
+    repo.set = async () => { throw new Error('fixture PG unavailable'); };
+    await assert.rejects(config.save({ discovery: { unifi: false } }), /PG unavailable/);
+    assert.equal(config.peek().discovery.unifi, true);
+  });
+  await check('endpoint input validation rejects junk instead of probing a success-shaped fallback', async () => {
+    assert.throws(() => applyEndpointUpdates({ lokiUrl: 'http://user:secret@fixture.invalid' }, {}), /without credentials/);
+    assert.throws(() => applyEndpointUpdates({ lokiUrl: 'http://' }, {}), /HTTP/);
+    assert.deepEqual(applyEndpointUpdates({ lokiUrl: '' }, {}), { lokiUrl: '' });
+  });
+  await check('Loki observations never replace curated hosting and NAS telemetry never becomes inventory', async () => {
+    const imported = migrateLegacyInstance(topology.getTopology());
+    const graph = require('../../lib/architecture/system').buildSystem(['sonarr'], [
+      { container: 'sonarr', host: 'unraid' },
+    ], null, imported);
+    assert.ok(graph.edges.some(edge => edge.kind === 'hosting' && edge.from === 'synology' && edge.to === 'sonarr'));
+    assert.ok(graph.edges.some(edge => edge.observation && edge.from === 'unraid' && edge.to === 'sonarr'));
+    const section = await createArchitectureService(options()).getSection(true);
+    assert.equal(section.status.discovery.sources.find(source => source.id === 'nas-metrics').kind, 'telemetry');
+    assert.equal(section.status.discovery.sources.find(source => source.id === 'nas-metrics').complete, false);
+    assert.equal(section.status.nodes['system-observed-fixture-logs'].source, 'loki');
+  });
+  await check('HTTP response and Loki list limits have executable failing controls', async () => {
+    const over = new Response(JSON.stringify({ data: ['x'.repeat(1024 * 1024)] }));
+    const result = await status.probeHttp({ url: 'http://fixture.invalid', fetchImpl: async () => over, parse: data => data });
+    assert.equal(result.detail, null);
+    const loki = await status.probeLokiContainers({
+      baseUrl: 'http://fixture.invalid', fetchImpl: async url => new Response(JSON.stringify({
+        data: String(url).includes('/series') ? [] : Array.from({ length: 513 }, (_, index) => 'container-' + index),
+      })),
+    });
+    assert.equal(loki.ok, false);
+    assert.throws(() => assert.equal(loki.ok, true), 'positive-shaped negative control must fail');
+  });
+  await check('browser refuses mixed revisions rather than combining unrelated snapshots', async () => {
+    const file = path.join(__dirname, '..', '..', 'public', 'apps', 'architecture', 'architecture.js');
+    const source = fs.readFileSync(file, 'utf8');
+    const window = {};
+    vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, 'window.test = { sectionSnapshot }; })();'), { window });
+    const good = { revision: 'a', topology: { revision: 'a', tabs: [{ revision: 'a' }] } };
+    assert.equal(window.test.sectionSnapshot(good).status, good);
+    assert.throws(() => window.test.sectionSnapshot({ ...good, revision: 'b' }), /inconsistent/);
+    assert.throws(() => window.test.sectionSnapshot({ ...good, topology: { revision: 'a', tabs: [{ revision: 'b' }] } }), /inconsistent/);
+    assert.match(source, /panel\.dataset\.archRevision !== \(state\.topology\?\.revision/);
+    assert.match(source, /Object\.assign\(state, section, \{ error: null \}\)/);
+    assert.doesNotMatch(source, /getJSON\(TOPOLOGY_URL\)/);
+  });
+  await check('real routes require authentication/CSRF, share snapshot output and fail explicitly', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
+    const routes = new Map();
+    const auth = () => {};
+    const csrf = () => {};
+    const limiter = () => {};
+    let fail = false;
+    let invalidations = 0;
+    const logs = [];
+    const section = await createArchitectureService(options()).getSection(true);
+    const context = {
+      app: Object.fromEntries(['get', 'post', 'put'].map(method => [method, (route, ...handlers) =>
+        routes.set(method + ' ' + route, handlers)])),
+      requireAuth: auth, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
+      architecture: {
+        getSection: async () => { if (fail) throw new Error('fixture failure'); return section; },
+        invalidate: () => { invalidations++; },
+      },
+      architectureConfig: {
+        read: async () => ({ instance: { profile: 'generic', manualNodes: [], manualEdges: [] }, discovery: {}, endpoints: {} }),
+        save: async () => { if (fail) throw new Error('SECRET_PG_SENTINEL'); },
+      },
+      dal: { audit: { log() {} } }, logger: { error: (...args) => logs.push(args) },
+    };
+    const headers = source.slice(source.indexOf('function architectureHeaders(res)'), source.indexOf('function architectureConfiguration()'));
+    const body = source.slice(source.indexOf("app.get('/api/architecture/topology'"),
+      source.indexOf("app.patch('/api/admin/frost/boards/"));
+    vm.runInNewContext(headers + body, context);
+    function response() {
+      return {
+        code: 200, headers: {}, data: null,
+        set(key, value) { this.headers[key] = value; },
+        status(code) { this.code = code; return this; },
+        json(data) { this.data = data; return this; },
+      };
+    }
+    for (const [route, handlers] of routes) {
+      assert.equal(handlers[0], auth, route);
+      if (/^(put|post) /.test(route)) assert.ok(handlers.includes(csrf), route);
+    }
+    const refresh = routes.get('post /api/architecture/status/refresh');
+    assert.ok(refresh.includes(limiter));
+    const res = response();
+    await refresh.at(-1)({ session: { username: 'fixture' } }, res);
+    assert.equal(res.data.topology.revision, res.data.revision);
+    assert.match(res.headers['Cache-Control'], /private/);
+    assert.equal(res.headers.Vary, 'Cookie');
+    fail = true;
+    const failed = response();
+    await refresh.at(-1)({ session: { username: 'fixture' } }, failed);
+    assert.equal(failed.code, 503);
+    assert.equal(Object.hasOwn(failed.data, 'topology'), false);
+    const saved = response();
+    await routes.get('put /api/admin/architecture/config').at(-1)({ body: {}, session: { username: 'fixture' } }, saved);
+    assert.equal(saved.code, 503);
+    assert.equal(invalidations, 0);
+    assert.doesNotMatch(JSON.stringify(saved.data), /SECRET_PG_SENTINEL/);
+    assert.ok(logs.length > 0);
+  });
+  console.log('  ' + count + ' offline architecture discovery contracts passed');
+};

@@ -21,7 +21,6 @@
 // probes. Missing evidence is unknown, never an assumed healthy state.
 
 (function () {
-  const TOPOLOGY_URL = '/api/architecture/topology';
   const STATUS_URL = '/api/architecture/status';
   const REFRESH_URL = '/api/architecture/status/refresh';
   const POLL_MS = 60 * 1000;
@@ -103,6 +102,14 @@
     const r = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
+  }
+
+  function sectionSnapshot(status) {
+    if (!status?.revision || status.topology?.revision !== status.revision
+        || status.topology.tabs.some(tab => tab.revision !== status.revision)) {
+      throw new Error('Architecture returned inconsistent snapshot revisions');
+    }
+    return { status, topology: status.topology };
   }
 
   // Same reasoning as tubeqr.js: prefer app.js's live token, fall back to our
@@ -325,8 +332,10 @@
     el.innerHTML = '<span class="arch-age' + (s.stale ? ' is-stale' : '') + '">Checked '
       + esc(ago(s.ageMs)) + (s.stale ? ' — stale' : '') + '.</span>'
       + (s.loki && s.loki.ok
-        ? ' Container liveness over a ' + esc(windowLabel(s.loki.windowMs)) + ' log window.'
-        : ' <span class="arch-warn">Log plane unreachable — container liveness unknown.</span>');
+        ? ' Log observations over a ' + esc(windowLabel(s.loki.windowMs)) + ' window; quiet is not down.'
+        : ' <span class="arch-warn">Log observations unavailable; service health is not inferred.</span>')
+      + (s.discovery ? ' Discovery: ' + esc(s.discovery.completeness) + ' coverage. Revision ' + esc(s.revision) + '.' : '')
+      + (state.error ? ' <span class="arch-error" role="alert">' + esc(state.error) + '</span>' : '');
   }
 
   function paintCounts(host) {
@@ -418,6 +427,7 @@
     let evidence = snapshot?.nodes?.[node.binding]
       || { state: 'unknown', source: 'none', reason: 'not measured' };
     let checkedAt = snapshot?.checkedAt;
+    if (node.inventoryDiscovered) checkedAt = Date.parse(node.observedAt);
     let ttl = snapshot?.ttlMs || SNAPSHOT_TTL_MS;
     const rows = [];
     const add = (label, value) => {
@@ -431,8 +441,9 @@
     if (node.container) add('Runtime (catalogue)', 'Docker; running state is not polled');
     const graph = currentGraph(model);
     const hosts = graph?.edges.filter(e => e.kind === 'hosting' && e.to === node.id) || [];
-    for (const host of hosts) add(node.observedHosts?.length ? 'Host (log evidence)' : 'Host (dated catalogue)',
+    for (const host of hosts) add('Host (curated catalogue)',
       graph.nodes.find(n => n.id === host.from)?.label);
+    if (node.observedHosts?.length) add('Host labels (logs only)', node.observedHosts.join(', '));
     const inventory = model.topology.system?.inventory;
     if (inventory) add('Placement inventory date', inventory.checkedAt);
     for (const [key, value] of Object.entries(inventory?.hosts?.[node.id] || {})) {
@@ -446,8 +457,16 @@
     if (node.container || node.logNames) add('Recent log evidence', node.logObserved === true
       ? 'Seen in the ' + windowLabel(snapshot?.loki?.windowMs) + ' Loki window'
       : node.logObserved === false ? 'Quiet or not collected; this is not a failure verdict' : 'Not measured');
-    add('Inventory source', node.discovered ? 'Current Loki log window; host and role unclassified'
+    add('Inventory source', node.inventoryDiscovered ? node.source
+      : node.manual ? 'Manual instance overlay; not independently measured'
+        : node.discovered ? 'Current Loki log window; host and role unclassified'
       : node.container ? 'Component catalogue; recent log presence is measured separately' : 'Architectural component');
+    if (node.inventoryDiscovered) {
+      add('Source observed at', node.observedAt);
+      add('Source identity', node.sourceIdentity);
+      add('Inventory freshness', node.stale ? 'stale; source unavailable' : 'Current source receipt; not a health check');
+      for (const [key, value] of Object.entries(node.facts || {})) add('Inventory / ' + key, value);
+    }
     if (provider) {
       add('Configured', provider.configured ? 'yes (not a health check)' : 'no');
       add('Default model', provider.model || 'Gateway-owned; not read by SNFX');
@@ -637,7 +656,7 @@
       if (!response.ok) throw new Error(`Routing map HTTP ${response.status}`);
       return response.json();
     };
-    const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
+    const { topology, status } = sectionSnapshot(await read(STATUS_URL));
     signal.throwIfAborted();
     const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
     Object.assign(model.routing, {
@@ -673,7 +692,12 @@
       note.setAttribute('role', 'status');
       note.textContent = 'Refreshing routing map...';
       try {
-        const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
+        const response = await fetch(REFRESH_URL, {
+          method: 'POST', headers: await postHeaders(), credentials: 'same-origin',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        });
+        if (!response.ok) throw new Error('Architecture refresh HTTP ' + response.status);
+        const { topology, status } = sectionSnapshot(await response.json());
         signal.throwIfAborted();
         Object.assign(model, { topology, status });
         await readOperationalData(model);
@@ -1077,6 +1101,7 @@
     clearUniverses(host);
     panel.innerHTML = tab.html;
     panel.dataset.archTab = tab.id;
+    panel.dataset.archRevision = t.revision || '';
     compactArchitecturePanel(panel);
     paintRouting(host);
     panel.setAttribute('aria-labelledby', 'arch-tab-' + tab.id);
@@ -1116,7 +1141,7 @@
       paintFigures(host);
       paintLists(host);
       const panel = host.querySelector('.arch-panel');
-      if (!panel || panel.dataset.archTab !== state.tab) paintTab(host);
+      if (!panel || panel.dataset.archTab !== state.tab || panel.dataset.archRevision !== (state.topology?.revision || '')) paintTab(host);
       else { paintDots(host); paintRouting(host); paintStack(host); }
     });
   }
@@ -1162,15 +1187,14 @@
         method: 'POST',
         headers: await postHeaders(),
         credentials: 'same-origin',
+        signal: AbortSignal.timeout(15000),
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      const status = await r.json();
+      const section = sectionSnapshot(await r.json());
       if (state !== current) return;
-      state.status = status;
+      Object.assign(state, section, { error: null });
       await readOperationalData(current);
-      const topology = await getJSON(TOPOLOGY_URL);
       if (state !== current) return;
-      state.topology = topology;
     } catch (err) {
       if (state !== current) return;
       // A failed refresh must not repaint the page as healthy OR as dead. The
@@ -1178,9 +1202,12 @@
       // age, and the button says what happened. Rate limiting lands here too,
       // which is why the wording is about the refresh and not about the estate.
       btn.textContent = 'Refresh failed';
+      state.error = 'Architecture refresh failed: ' + err.message + '. Previous snapshot retained with its original age.';
+      paintAll();
       setTimeout(() => {
         btn.textContent = 'Refresh now';
         btn.disabled = false;
+        if (state !== current) return;
         state.busy = false;
       }, 4000);
       return;
@@ -1401,9 +1428,9 @@
     const current = state;
 
     try {
-      const topology = await getJSON(TOPOLOGY_URL);
+      const section = sectionSnapshot(await getJSON(STATUS_URL));
       if (state !== current) return;
-      state.topology = topology;
+      Object.assign(state, section, { error: null });
     } catch (err) {
       if (state !== current) return;
       list.forEach(host => {
@@ -1428,17 +1455,8 @@
       }
     });
 
-    // Status is fetched separately and is allowed to fail. Content without
-    // status is still worth reading; every dot is then `unknown`, which is
-    // exactly what it is.
-    try {
-      const [status] = await Promise.all([getJSON(STATUS_URL), readOperationalData(current)]);
-      if (state !== current) return;
-      state.status = status;
-    } catch (err) {
-      if (state !== current) return;
-      state.status = null;
-    }
+    await readOperationalData(current);
+    if (state !== current) return;
     paintAll();
 
     if (state !== current) return;
@@ -1461,15 +1479,15 @@
     pollTimer = setInterval(async () => {
       if (document.hidden || !Array.from(hosts()).some(host => host.getClientRects().length)) return;
       try {
-        const [status, topology] = await Promise.all([
-          getJSON(STATUS_URL), getJSON(TOPOLOGY_URL), readOperationalData(current),
+        const [status] = await Promise.all([
+          getJSON(STATUS_URL), readOperationalData(current),
         ]);
         if (state !== current) return;
-        state.status = status;
-        state.topology = topology;
+        Object.assign(state, sectionSnapshot(status), { error: null });
         paintAll();
       } catch (err) {
         if (state !== current) return;
+        state.error = 'Architecture update failed: ' + err.message + '. Previous snapshot retained.';
         hosts().forEach(host => {
           const button = host.querySelector('.arch-refresh');
           if (button) button.textContent = 'Update failed: ' + err.message;

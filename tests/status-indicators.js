@@ -89,7 +89,7 @@ check('Grid maps implementation facts to configured visuals and labels', () => {
 
 check('effective Grid endpoints expose only origins and name their authority', () => {
   assert.match(architectureService, /function describeEndpoints\(\)/);
-  assert.match(architectureService, /source: int\[key\] \? 'stored setting' : env\[ENV_KEYS\[key\]\] \? 'environment' : 'measured default'/);
+  assert.match(architectureService, /source: int\[key\] \? 'stored setting' : env\[ENV_KEYS\[key\]\] \? 'environment'[^]*?'imported instance default' : 'not configured'/);
   assert.match(server, /masked\.architectureEndpoints = architecture\.describeEndpoints\(\)/);
   assert.match(server, /endpointSources:/);
   assert.match(adminJs, /const evidence = data\.architectureEndpoints \|\| \{\}/);

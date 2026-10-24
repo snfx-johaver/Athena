@@ -46,6 +46,8 @@ const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
 const architectureService = require('./lib/architectureService');
 const architectureTopology = require('./lib/architecture/topology');
+const { createArchitectureConfig } = require('./lib/architecture/config');
+const { createInstanceSettingsRepository } = require('./lib/instanceSettingsRepository');
 const curatorServices = require('./lib/curatorServices');
 const {
   uploadExtension,
@@ -2812,8 +2814,13 @@ app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (re
 // resolution — lives in lib/architectureService.js. See that file, and the long
 // note at the top of lib/architecture/topology.js for why this content is
 // served from an API rather than shipped as a static page.
+const instanceSettingsRepository = createInstanceSettingsRepository(dal.getPool());
+const architectureConfig = createArchitectureConfig(instanceSettingsRepository);
 const architecture = architectureService.createArchitectureService({
   readSettings: () => readJSON('settings.json'),
+  readArchitectureState: () => architectureConfig.read(),
+  configuration: architectureConfiguration,
+  runtime: { appVersion: pkg.version, nodeVersion: process.version },
   resolveMcpServers,
   endpointsFromApp: () => ({
     ollamaUrl: getLocalAIBase(),
@@ -2903,26 +2910,65 @@ function architectureConfiguration() {
   };
 }
 
-app.get('/api/architecture/topology', requireAuth, (req, res) => {
+app.get('/api/architecture/topology', requireAuth, async (req, res) => {
   architectureHeaders(res);
-  res.json(architectureTopology.getTopology({
-    appVersion: pkg.version,
-    nodeVersion: process.version,
-    configuration: architectureConfiguration(),
-  }));
+  try {
+    const section = await architecture.getSection(false);
+    res.json(section.topology);
+  } catch (error) {
+    logger.error('app', 'Architecture topology rebuild failed', { message: error.message });
+    res.status(503).json({ error: 'Architecture discovery rebuild failed; previous view retained. Retry refresh.' });
+  }
 });
 
 app.get('/api/architecture/status', requireAuth, async (req, res) => {
-  const snapshot = await architecture.getSnapshot(false);
   architectureHeaders(res);
-  res.json(architectureTopology.describeSnapshot(snapshot, architectureConfiguration()));
+  try {
+    const section = await architecture.getSection(false);
+    res.json({ ...section.status, topology: section.topology });
+  } catch (error) {
+    logger.error('app', 'Architecture status rebuild failed', { message: error.message });
+    res.status(503).json({ error: 'Architecture discovery rebuild failed; previous view retained. Retry refresh.' });
+  }
 });
 
 app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
-  const snapshot = await architecture.getSnapshot(true);
-  dal.audit.log(req.session.username, 'architecture.refresh', null, req.ip);
   architectureHeaders(res);
-  res.json(architectureTopology.describeSnapshot(snapshot, architectureConfiguration()));
+  try {
+    const section = await architecture.getSection(true);
+    dal.audit.log(req.session.username, 'architecture.refresh', { revision: section.revision }, req.ip);
+    res.json({ ...section.status, topology: section.topology });
+  } catch (error) {
+    logger.error('app', 'Architecture manual rebuild failed', { message: error.message });
+    res.status(503).json({ error: 'Architecture discovery rebuild failed; previous view retained. Retry refresh.' });
+  }
+});
+
+app.get('/api/admin/architecture/config', requireAuth, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    const config = await architectureConfig.read();
+    res.json({ profile: config.instance.profile, discovery: config.discovery, endpoints: config.endpoints,
+      overlays: { manualNodes: config.instance.manualNodes, manualEdges: config.instance.manualEdges } });
+  } catch (error) {
+    logger.error('app', 'Architecture configuration read failed', { message: error.message });
+    res.status(503).json({ error: 'Architecture configuration could not be loaded' });
+  }
+});
+
+app.put('/api/admin/architecture/config', requireAuth, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    await architectureConfig.save(req.body || {}, req.session.username);
+    architecture.invalidate();
+    dal.audit.log(req.session.username, 'architecture.configuration.updated', null, req.ip);
+    res.json({ success: true });
+  } catch (error) {
+    logger.error('app', 'Architecture configuration save failed', { message: error.message });
+    res.status(error.status === 400 ? 400 : 503).json({
+      error: error.status === 400 ? error.message : 'Architecture configuration could not be persisted',
+    });
+  }
 });
 
 // Admin — flip visibility / remove a board.
@@ -5443,6 +5489,11 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   Object.assign(masked, curatorServices.maskSecrets(integrations));
   Object.assign(masked, maskGatewaySecrets(integrations));
   Object.assign(masked, maskCopilotSecrets(integrations));
+  const architectureState = await architecture.loadConfiguration();
+  Object.assign(masked, architectureState.endpoints);
+  masked.architectureDiscovery = architectureState.discovery;
+  masked.architectureOverlays = { manualNodes: architectureState.instance.manualNodes,
+    manualEdges: architectureState.instance.manualEdges };
   masked.architectureEndpoints = architecture.describeEndpoints();
   // Which providers CANNOT carry MCP tools, and why, served from the one place
   // that knows. The admin UI renders these reasons rather than holding its own
@@ -5638,11 +5689,22 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     updated.mcpDefaultEnabled = body.mcpDefaultEnabled === true;
   }
 
-  // Architecture page probe endpoints.
-  //
-  // Same rejection rule as searxngUrl above; see applyEndpointUpdates in
-  // lib/architectureService.js for why a typo must not be stored.
-  architectureService.applyEndpointUpdates(body, updated);
+  const architectureUpdates = {};
+  for (const key of architectureService.ARCHITECTURE_ENDPOINT_KEYS) {
+    if (Object.hasOwn(body, key)) {
+      architectureUpdates.endpoints ||= {};
+      architectureUpdates.endpoints[key] = body[key];
+    }
+  }
+  if (Object.hasOwn(body, 'architectureDiscovery')) architectureUpdates.discovery = body.architectureDiscovery;
+  // Validate before the existing model/Redis effects. PG persistence happens
+  // below, after other fallible configuration admission has completed.
+  try {
+    architectureService.applyEndpointUpdates(architectureUpdates.endpoints || {}, {});
+    require('./lib/architecture/instance').applyDiscoverySettings(body, {});
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
 
   try {
     Object.assign(updated, curatorServices.applyIntegrationUpdates(updated, body));
@@ -5704,6 +5766,19 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
       });
     }
   }
+
+  if (Object.keys(architectureUpdates).length) {
+    try {
+      await architectureConfig.save(architectureUpdates, req.session.username);
+      architecture.invalidate();
+    } catch (error) {
+      logger.error('app', 'Architecture integration save failed', { message: error.message });
+      return res.status(error.status === 400 ? 400 : 503).json({
+        error: error.status === 400 ? error.message : 'Architecture configuration could not be persisted',
+      });
+    }
+  }
+  for (const key of [...architectureService.ARCHITECTURE_ENDPOINT_KEYS, 'architectureDiscovery']) delete updated[key];
 
   if (body.redis && typeof body.redis === 'object') {
     const socialSettings = loadSocialSettings();
@@ -9094,6 +9169,7 @@ app.use((err, req, res, next) => {
 });
 
 // ---- START ----
+const architectureLegacySettings = readJSON('settings.json');
 initData().then(async () => {
   // Gateway wiring, FIRST, before anything can serve a request. A translation,
   // not a probe -- nothing is dialled, so lib/openclawGateway.js's "nothing
@@ -9111,6 +9187,11 @@ initData().then(async () => {
   // Initialize Data Access Layer (PostgreSQL — single source of truth)
   const { pgAvailable } = await dal.init();
   console.log('[DAL] PostgreSQL connected');
+  await instanceSettingsRepository.ensureSchema();
+  await architectureConfig.initialize({
+    legacy: architectureLegacySettings !== null,
+    settings: architectureLegacySettings || {},
+  });
   // Session persistence is a startup requirement, not a best-effort feature:
   // serving with a volatile fallback would log everyone out on the next deploy.
   await dal.getPool().query(SESSION_STORE_SCHEMA_SQL);

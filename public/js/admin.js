@@ -3827,6 +3827,8 @@
       document.getElementById('int-arch-grafana').value = data.grafanaUrl || '';
       document.getElementById('int-arch-alloy').value = data.alloyUrl || '';
       document.getElementById('int-arch-openclaw').value = data.openclawHttpUrl || '';
+      document.getElementById('int-arch-unifi').checked = data.architectureDiscovery?.unifi === true;
+      document.getElementById('int-arch-overlays').value = JSON.stringify(data.architectureOverlays || { manualNodes: [], manualEdges: [] }, null, 2);
 
       // Status badges
       updateSearchIntegrationStatus(data);
@@ -3858,7 +3860,7 @@
       'int-arch-status',
       effective ? 'configured' : 'unknown',
       effective ? `${effective} effective endpoint groups; ${overrides} stored probe override${overrides === 1 ? '' : 's'}`
-        : 'No effective Grid endpoint origins'
+        : 'No effective Architecture endpoint origins'
     );
     const list = document.getElementById('int-arch-effective');
     if (!list) return;
@@ -3873,6 +3875,40 @@
         + `<dd class="arch-endpoint-source">${escapeHtml(item?.source || 'unknown source')}</dd></div>`;
     }).join('');
   }
+
+  document.getElementById('int-arch-refresh').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const result = document.getElementById('int-arch-discovery-result');
+    button.disabled = true;
+    result.textContent = 'Rebuilding all views from saved source configuration...';
+    try {
+      const response = await fetch('/api/architecture/status/refresh', {
+        method: 'POST', headers: headers(), signal: AbortSignal.timeout(15000),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+      result.textContent = 'Revision ' + data.revision + '; ' + data.discovery.completeness + ' coverage. '
+        + data.discovery.sources.map(source => source.id + ': ' + source.state
+          + (source.stale ? ' (stale)' : '') + '; ' + source.reason).join(' | ');
+    } catch (error) {
+      result.textContent = 'Architecture discovery failed: ' + error.message;
+    } finally { button.disabled = false; }
+  });
+
+  document.getElementById('int-arch-save-overlays').addEventListener('click', async () => {
+    const result = document.getElementById('int-arch-discovery-result');
+    try {
+      const overlays = JSON.parse(document.getElementById('int-arch-overlays').value);
+      const response = await fetch('/api/admin/architecture/config', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({ overlays }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+      result.textContent = 'Manual overlays saved. Rebuild Architecture to observe configured sources.';
+    } catch (error) {
+      result.textContent = 'Manual overlays were not saved: ' + error.message;
+    }
+  });
 
   function updateSearchIntegrationStatus(data) {
     const endpoint = data.architectureEndpoints?.searxngUrl;
@@ -4272,6 +4308,7 @@
       grafanaUrl: document.getElementById('int-arch-grafana').value.trim(),
       alloyUrl: document.getElementById('int-arch-alloy').value.trim(),
       openclawHttpUrl: document.getElementById('int-arch-openclaw').value.trim(),
+      architectureDiscovery: { unifi: document.getElementById('int-arch-unifi').checked },
     };
 
     // Don't send empty keys (means keep current)

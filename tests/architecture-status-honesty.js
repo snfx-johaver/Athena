@@ -1223,7 +1223,7 @@ async function main() {
     let fail = false;
     const errors = [];
     const service = createArchitectureService({
-      readSettings: () => ({}), resolveMcpServers: () => [], env: {},
+      readSettings: () => ({ integrations: { localaiUrl: url } }), resolveMcpServers: () => [], env: {},
       endpointsFromApp: () => ({ ollamaUrl: url }),
       logError: message => errors.push(message),
       probeAll: async ({ now }) => {
@@ -1240,26 +1240,27 @@ async function main() {
     assert.strictEqual(sweeps, 2);
     fail = true;
     url = 'http://third.invalid';
-    assert.strictEqual(await service.getSnapshot(false), null);
+    await assert.rejects(service.getSnapshot(false), /fixture sweep failure/);
     assert.strictEqual(errors.length, 1);
   });
   control('an unredacted endpoint fails the secret control', () => {
     assert.strictEqual(topology.endpointOrigin('https://u:secret@example.test/?token=secret'),
       'https://u:secret@example.test/?token=secret');
   });
-  check('real authenticated topology route projects effective configuration without keys or URL secrets', () => {
+  await checkAsync('real authenticated topology route projects effective configuration without keys or URL secrets', async () => {
     const source = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
     const start = source.indexOf('function architectureConfiguration()');
     const end = source.indexOf("app.get('/api/architecture/status'", start);
     assert.ok(start >= 0 && end > start);
     const secretUrl = 'http://user:SECRET@example.test/token-SECRET?key=SECRET';
     let payload;
+    let pending;
     const auth = () => {};
     const context = {
       app: { get(route, middleware, handler) {
         assert.strictEqual(route, '/api/architecture/topology');
         assert.strictEqual(middleware, auth);
-        handler({}, { json: data => { payload = data; } });
+        pending = handler({}, { json: data => { payload = data; } });
       } },
       requireAuth: auth,
       readJSON: () => ({ integrations: { openaiApiKey: 'SECRET', localaiChatModel: 'model-test' } }),
@@ -1268,6 +1269,7 @@ async function main() {
         { name: 'invalid', url: 'not a URL' },
       ] }),
       architecture: {
+        getSection: async () => ({ topology: topology.getTopology({ configuration: context.architectureConfiguration() }) }),
         getEndpoints: () => ({ ollamaUrl: secretUrl }),
         describeEndpoints: () => ({
           ollamaUrl: { origin: 'http://example.test', source: 'application runtime' },
@@ -1294,6 +1296,7 @@ async function main() {
       pkg: { version: 'fixture' }, process: { version: 'v24.20.0', env: {} },
     };
     vm.runInNewContext(source.slice(start, end), context);
+    await pending;
     assert.strictEqual(payload.configuration.providers.local.model, 'model-test');
     assert.strictEqual(payload.configuration.providers.local.websiteMcp, true);
     assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
@@ -1311,6 +1314,7 @@ async function main() {
       context.readJSON = () => ({ integrations: { openclawEnabled: enabled, localaiChatModel: 'nemotron' } });
       context.process.env = { OPENCLAW_BROWSER_TALK_ENABLED: env, NEMOTRON_BASE_URL: secretUrl };
       vm.runInNewContext(source.slice(start, end), context);
+      await pending;
       assert.strictEqual(payload.configuration.voice.browserTalkEnabled, expected);
       assert.strictEqual(payload.configuration.localBackend, 'vllm');
       assert.strictEqual(payload.configuration.origins.vllm, 'http://example.test');
@@ -1574,7 +1578,7 @@ async function main() {
       nodeVersion: 'v24.20.0-test',
     });
     const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-    assert.ok(/getTopology\(\{\s*appVersion:\s*pkg\.version,\s*nodeVersion:\s*process\.version/s.test(server),
+    assert.ok(/runtime:\s*\{\s*appVersion:\s*pkg\.version,\s*nodeVersion:\s*process\.version/s.test(server),
       'the Architecture endpoint does not source version values from the running process');
   });
 
@@ -1644,6 +1648,7 @@ async function main() {
     assert.strictEqual(typeof d.checkedAt, 'number', 'inverse: a null snapshot has no age');
   });
 
+  await require('./helpers/architecture-discovery')();
   console.log('\n  ' + checks + ' checks passed');
 }
 

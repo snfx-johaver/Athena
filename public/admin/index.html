@@ -1127,10 +1127,10 @@
             </div>
           </div>
 
-          <!-- Grid page probes -->
+          <!-- Architecture discovery -->
           <div class="content-block" data-integration-section="tools">
-            <h3>🏗️ Grid page probes</h3>
-            <p class="block-desc">Endpoints the <strong>Architecture</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
+            <h3>🏗️ Architecture discovery and probes</h3>
+            <p class="block-desc">Refresh rebuilds all Architecture views from one versioned snapshot of configured read-only sources. Inventory, capability discovery, reachability and log observations are separate evidence. Discovery does not scan subnets, run inference or change infrastructure.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
             <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
             <div class="integration-status" id="int-arch-status"></div>
@@ -1138,7 +1138,7 @@
             <div class="form-group">
               <label for="int-arch-loki">Loki base URL</label>
               <input type="text" id="int-arch-loki" class="input" placeholder="http://server-host:7010" />
-              <small class="form-hint">Container liveness comes from Loki's log labels. This is the only source that can see containers with no HTTP endpoint at all.</small>
+              <small class="form-hint">Windowed log labels and series are observations, not host inventory or running state. No recent logs never means absent or down.</small>
             </div>
             <div class="form-group">
               <label for="int-arch-grafana">Grafana base URL</label>
@@ -1153,6 +1153,18 @@
               <input type="text" id="int-arch-openclaw" class="input" placeholder="http://server-host:10003" />
               <small class="form-hint">Probed for reachability only. It answers 200 with its app shell whether or not the gateway behind it is working, so this node is marked as a weak signal rather than proof of health.</small>
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-arch-unifi" /> Include configured UniFi device inventory</label>
+              <small class="form-hint">Requires an existing authorized native read binding. Enabling this does not grant a new identity or privilege. Unsupported bindings are reported explicitly; no credentials are copied here.</small>
+            </div>
+            <button type="button" class="btn btn-secondary" id="int-arch-refresh">Rebuild Architecture / test saved sources</button>
+            <p id="int-arch-discovery-result" role="status"></p>
+            <div class="form-group">
+              <label for="int-arch-overlays">Manual overlays (JSON)</label>
+              <textarea id="int-arch-overlays" class="input" rows="6" spellcheck="false"></textarea>
+              <small class="form-hint">manualNodes: unique manual-* id, label and detail. manualEdges: from, to, kind and label. Curated overlays survive discovery refresh; they are never treated as measured health.</small>
+            </div>
+            <button type="button" class="btn btn-secondary" id="int-arch-save-overlays">Save manual overlays</button>
           </div>
 
           <!-- Microsoft Auth -->
@@ -1810,7 +1822,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=95"></script>
+  <script src="/js/admin.js?v=96"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
