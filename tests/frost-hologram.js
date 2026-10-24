@@ -47,6 +47,7 @@ function fixture() {
   panel.classList.add('open');
   panel.querySelector = selector => ({
     '.frost-panel-orb': orb, '.frost-panel-icon': icon, '.frost-header-status': status,
+    '.frost-orb-cloud': orb, '.frost-orb-label': status,
   })[selector];
   const document = {
     head: element(), body: element(), hidden: false,
@@ -96,6 +97,24 @@ check('enlarged overlapping centerpiece remains bounded by available panel width
   }
   assert.equal(f.hologramBounds(390).width, 358);
   assert.equal(f.hologramBounds(20).width, 0);
+});
+check('corner uses the same hologram mount at a uniformly smaller aspect ratio', () => {
+  const corner = fixture();
+  corner.panel.classList.remove('open');
+  const bounds = corner.hologramBounds(200, 'corner');
+  assert.equal(bounds.width, 156);
+  assert.equal(bounds.height/176, bounds.width/400);
+  const handle = corner.mountFrostHologram({
+    panel: corner.panel, placement: 'corner',
+    readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
+  });
+  assert.ok(handle);
+  assert.equal(corner.orb.children[0].style.width, '156px');
+  assert.equal(corner.orb.children[0].style.height, '68.64px');
+  assert.equal(corner.panel.classList.contains('frost-hologram-mounted'), true);
+  handle.dispose();
+  assert.equal(corner.panel.classList.contains('frost-hologram-mounted'), false);
+  assert.ok(corner.observers.every(observer => observer.disconnected));
 });
 check('state colors and intensity ease continuously at any frame rate', () => {
   assert.equal(f.smoothState(0, 1, 0), 0);
@@ -277,8 +296,11 @@ check('WebGL failure, visibility and disposal remain handled; user requested con
   }
   assert.doesNotMatch(source, /motion\.matches|matchMedia/);
 });
-check('legacy hologram stays offline and is no longer mounted in the chat UI', () => {
-  assert.doesNotMatch(frost, /mountFrostHologram|hologram\.audio|hologram\.error/);
+check('both placements mount the original chat hologram with shared audio and lifecycle', () => {
+  assert.match(frost, /\[\[panel, 'chat'\], \[orb, 'corner'\]\]/);
+  assert.match(frost, /for \(const hologram of holograms\) hologram\.audio\(level\)/);
+  assert.match(frost, /for \(const hologram of holograms\) hologram\.error\(\)/);
+  assert.match(frost, /for \(const hologram of holograms\) hologram\.dispose\(\)/);
   assert.match(frost, /const readVisualAudio = \(\) => visualAudio\.read\(\)/);
   assert.match(frost, /window\._frostReadVisualAudio = readVisualAudio/);
   assert.match(frost, /if \(!panel\.isConnected\) disposeVisualAudio\(\)/);

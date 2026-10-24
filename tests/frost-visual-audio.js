@@ -84,6 +84,7 @@ for (const trigger of ['removal', 'navigation', 'new-owner']) {
   };
   vm.runInNewContext(wiring, {
     window, panel, document: { body: {} },
+    holograms: [{ dispose() {} }],
     visualAudio: { read: () => ({ level: .5 }), dispose: () => disposals++ },
     MutationObserver: class {
       constructor(callback) { this.callback = callback; observer = this; }

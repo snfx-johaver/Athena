@@ -1,7 +1,22 @@
 .frost-hologram-mounted .frost-panel-icon,
 .frost-hologram-mounted .frost-panel-canvas,
+.frost-hologram-mounted .frost-avatar-icon,
+.frost-hologram-mounted .frost-avatar-canvas,
 .frost-hologram-mounted .frost-hologram-idle-label {
   visibility: hidden;
+}
+
+.frost-hologram-mounted .frost-avatar::before {
+  visibility: hidden;
+}
+
+.frost-orb.frost-hologram-mounted .frost-orb-cloud {
+  width: 156px;
+  height: 68.64px;
+}
+
+.frost-orb.frost-hologram-mounted .frost-orb-label {
+  top: 0;
 }
 
 .frost-hologram {

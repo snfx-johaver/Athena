@@ -12,6 +12,7 @@ import { VoiceController } from './VoiceController.js?v=97';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
+import { mountFrostHologram } from './hologram.js?v=7';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -132,6 +133,7 @@ async function setupVoice() {
   }
 
   const statusEl = panel.querySelector('.frost-header-status');
+  const holograms = [];
   const wakeHandoffKey = 'frost:wake-handoff';
   let micEnabledByDefault = false;
   try {
@@ -5077,6 +5079,7 @@ async function setupVoice() {
 
     onError: (msg) => {
       console.warn('[Frost]', msg);
+      for (const hologram of holograms) hologram.error();
 
       // The message area, not just the header.
       //
@@ -5125,6 +5128,7 @@ async function setupVoice() {
     },
 
     onAudioLevel: (level) => {
+      for (const hologram of holograms) hologram.audio(level);
       // Visualize mic input level on the orb ring
       if (micLevelRing) {
         const scale = 1 + level * 0.4;
@@ -5148,6 +5152,7 @@ async function setupVoice() {
     if (!panel.isConnected) disposeVisualAudio();
   });
   function disposeVisualAudio() {
+    for (const hologram of holograms) hologram.dispose();
     visualAudio.dispose();
     visualAudioObserver.disconnect();
     if (window._frostReadVisualAudio === readVisualAudio) delete window._frostReadVisualAudio;
@@ -5158,6 +5163,30 @@ async function setupVoice() {
   }
   visualAudioObserver.observe(document.body, { childList: true, subtree: true });
   window.addEventListener('pagehide', onVisualPageHide);
+
+  const visualResponseControl = panel.querySelector('.frost-stop-response');
+  const readHologramState = () => ({
+    name: window._frostGetVisualState ? window._frostGetVisualState() : 'idle',
+    muted: voiceController.muted,
+    listening: voiceController.isListening || voiceController.isRecording,
+    speaking: voiceController.isSpeaking,
+    processing: voiceController.isProcessing || voiceController.isTranscribing
+      || voiceController.preListenerState === 'transcribing'
+      || voiceController.isSynthesizing || voiceController.isStreaming
+      || visualResponseControl?.hidden === false,
+    inviting: voiceController.isListening && !voiceController.isRecording
+      && !voiceController.conversationActive && voiceController.preListenerState !== 'capturing'
+      && voiceController.preListenerState !== 'transcribing' && Date.now() >= statusClaimUntil
+      && visualResponseControl?.hidden !== false,
+  });
+  for (const [surface, placement] of [[panel, 'chat'], [orb, 'corner']]) {
+    if (!surface) continue;
+    const hologram = mountFrostHologram({
+      panel: surface, placement, readState: readHologramState,
+      readAudio: readVisualAudio, isIdleStatus: () => statusIsIdle,
+    });
+    if (hologram) holograms.push(hologram);
+  }
 
   // Hand the controller to the readouts declared above. They were defined
   // before this point because they are wired into `reportVoiceState`, which

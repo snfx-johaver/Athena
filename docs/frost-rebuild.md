@@ -2,13 +2,13 @@
 
 ## Scope and current state
 
-The chat header and home-page Frost widget now reuse the same avatar markup,
-particle renderer and CSS in `public/js/app.js` and `public/css/style.css`.
-Chat keeps the original widget dimensions (96px orb, 156px canvas, 36px
-snowflake), on desktop and mobile. The corner uses the same component at 64px
-(104px canvas, 24px snowflake), controlled only by a CSS size variable.
-The duplicate panel particle renderer was removed; the old hologram and its
-"Hi Frost.." invitation are no longer mounted.
+The original Frost chat hologram is the canonical animation for both chat and
+the home-page launcher, using `public/js/frost/hologram.js` and
+`public/ui/styles/frost-hologram.css`. Chat retains its original 128px header
+and up-to-400x176px render footprint; the launcher renders the same shader at
+156x68.64px, preserving its aspect ratio. The prior particle-widget replacement
+was the wrong direction and has been removed. The original invitation, motion,
+state transitions and measured frequency bands are preserved in both placements.
 Both surfaces retain the existing state channel and measured microphone/playback
 audio; only the visible surface draws. This is a presentation change, not a
 change to wake-word availability or voice permissions.

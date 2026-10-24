@@ -182,7 +182,8 @@ export function invitationAvailable(state, level) {
   return !!state.inviting && !state.muted && !state.processing && !state.speaking && level < .08;
 }
 
-export function hologramBounds(panelWidth) {
+export function hologramBounds(panelWidth, placement = 'chat') {
+  if (placement === 'corner') return { width: 156, height: 156*176/400 };
   return {
     height: 176,
     width: Math.max(0, Math.min(400, panelWidth-32)),
@@ -198,12 +199,13 @@ export function presentationMode(name) {
 
 const pendingMounts = new WeakMap();
 
-export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio }) {
+export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio, placement = 'chat' }) {
   if (pendingMounts.has(panel)) return pendingMounts.get(panel);
   if (panel.classList.contains('frost-hologram-mounted')) return null;
-  const orb = panel.querySelector('.frost-panel-orb');
-  const icon = panel.querySelector('.frost-panel-icon');
-  const status = panel.querySelector('.frost-header-status');
+  const corner = placement === 'corner';
+  const orb = panel.querySelector(corner ? '.frost-orb-cloud' : '.frost-panel-orb');
+  const icon = panel.querySelector('.frost-avatar-icon') || panel.querySelector('.frost-panel-icon');
+  const status = panel.querySelector(corner ? '.frost-orb-label' : '.frost-header-status');
   if (!orb || !icon || !status) return null;
   // The user chose a fixed 128px header; only its available width needs layout.
   if (!panel.clientWidth) {
@@ -219,7 +221,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       if (!panel.isConnected) { handle.dispose(); return; }
       if (!panel.clientWidth) return;
       stopWaiting();
-      mounted = mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio });
+      mounted = mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio, placement });
     };
     const waitingResize = new ResizeObserver(retry);
     waitingResize.observe(panel);
@@ -258,7 +260,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=5';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=6';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -278,7 +280,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
 
   function resize() {
     if (disposed) return;
-    const bounds = hologramBounds(panel.clientWidth);
+    const bounds = hologramBounds(panel.clientWidth, placement);
     host.style.width = `${bounds.width}px`;
     host.style.height = `${bounds.height}px`;
     if (renderer && bounds.width && bounds.height) {
@@ -296,7 +298,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
 
   function draw(now) {
     frame = 0;
-    if (disposed || !renderer || document.hidden || !inView || !panel.classList.contains('open')) return;
+    if (disposed || !renderer || document.hidden || !inView || (!corner && !panel.classList.contains('open'))) return;
     const seconds = previous ? Math.min(.1, (now-previous)/1000) : 0;
     previous = now;
     const state = readState();
@@ -347,7 +349,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     if (!host.isConnected) { dispose(); return; }
     stopFrame();
     status.classList.toggle('frost-hologram-idle-label', isIdleStatus());
-    if (renderer && !document.hidden && inView && panel.classList.contains('open')) {
+    if (renderer && !document.hidden && inView && (corner || panel.classList.contains('open'))) {
       frame = requestAnimationFrame(draw);
     }
   }
