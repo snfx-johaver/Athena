@@ -570,7 +570,8 @@ check('browser routes are separate from chat and preserve request-scoped provide
   assert.ok(browserRoute > limiterDefinition, 'browser task limiter must be initialized before route registration');
   assert.match(server, /app\.post\('\/api\/ai\/chat', aiLimiter, requireAuth,/);
   assert.match(server, /let provider;\s*let routingReason;\s*if \('provider' in req\.body\)/);
-  assert.match(server, /setExecutionVisibilityHeaders\(res, executionVisibility\(provider, routingReason\)\)/);
+  assert.match(server, /const modelVisibility = executionVisibility\(provider, routingReason\);/);
+  assert.match(server, /setExecutionVisibilityHeaders\(res, modelVisibility\)/);
 });
 
 check('browser task creation rejects invalid initial URLs before ownership lookup or worker dispatch', () => {
