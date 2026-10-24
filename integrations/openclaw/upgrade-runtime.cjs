@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { patchDeferredResultProjection } = require('./deferred-result-projection.cjs');
+const { patchDeferredResultProjection, patchDeferredSearchExactOperation } = require('./deferred-result-projection.cjs');
 const { patchCompactionThinkingOverride } = require('./compaction-thinking-override.cjs');
 
 function replaceOnce(source, before, after) {
@@ -66,7 +66,8 @@ function patchRelease(root) {
     throw new Error('Exact Nemotron fetch guard is missing its model/context checks');
   }
   const deferredFile = path.join(root, 'dist', 'tool-search-D_s5U4af.mjs');
-  const deferredPatched = patchDeferredResultProjection(fs.readFileSync(deferredFile, 'utf8'));
+  const deferredPatched = patchDeferredSearchExactOperation(
+    patchDeferredResultProjection(fs.readFileSync(deferredFile, 'utf8')));
   const compactionFile = path.join(root, 'dist', 'compact-CtMGhqaR.mjs');
   const compactionPatched = patchCompactionThinkingOverride(fs.readFileSync(compactionFile, 'utf8'));
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),

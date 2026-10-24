@@ -53,4 +53,31 @@ function patchDeferredResultProjection(source) {
   return `${projectDeferredModelResult.toString()}\n${source.replace(ORIGINAL_MODEL_RESULT, replacement)}`;
 }
 
-module.exports = { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT };
+function exactDeferredSearchMatches(entries, spelling) {
+  const exactId = entries.find(entry => entry.id === spelling);
+  if (exactId) return [exactId];
+  const exact = spelling.toLowerCase();
+  const names = entries.filter(entry => entry.name.toLowerCase() === exact || entry.id.toLowerCase() === exact);
+  if (names.length) return names;
+  return entries.filter(entry => entry.source === 'mcp' && entry.mcp?.operation === 'tool'
+    && typeof entry.mcp.toolName === 'string' && entry.mcp.toolName.toLowerCase() === exact);
+}
+
+const ORIGINAL_SEARCH_EXACT = `const exact = spelling.toLowerCase();
+\t\t\tconst exactIdEntry = entries.find((entry) => entry.id === spelling);
+\t\t\tconst exactMatches = exactIdEntry ? [exactIdEntry] : entries.filter((entry) => entry.name.toLowerCase() === exact || entry.id.toLowerCase() === exact);`;
+
+function patchDeferredSearchExactOperation(source) {
+  if (typeof source !== 'string' || source.includes('exactDeferredSearchMatches')
+      || source.split(ORIGINAL_SEARCH_EXACT).length !== 2
+      || !source.includes('const entries = visibleCatalogEntries(catalog, options);')
+      || !source.includes('const exactMatchSet = new Set(exactMatches);')
+      || !source.includes('const hits = scoreLexical(index, tokenizeQuery(query));')) {
+    throw new Error('Expected unmodified OpenClaw 2026.10.6 deferred search ranking');
+  }
+  return `${exactDeferredSearchMatches.toString()}\n${source.replace(ORIGINAL_SEARCH_EXACT,
+    'const exactMatches = exactDeferredSearchMatches(entries, spelling);')}`;
+}
+
+module.exports = { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
+  exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT };

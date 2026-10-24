@@ -6,7 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { patchManagedNemotronContextClamp, patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
-const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT } =
+const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
+  exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT } =
   require('../integrations/openclaw/deferred-result-projection.cjs');
 const { resolveCompactionThinkingOverride, patchCompactionThinkingOverride,
   COMPACTION_APPLY_ANCHOR, COMPACTION_PREPARED_ANCHOR } =
@@ -134,6 +135,26 @@ function checkCompactionThinkingOverride() {
   }
 }
 
+const searchSource = `async function search(query, options) {
+  const catalog = resolveCatalog(this.ctx);
+  const limit = readToolSearchLimit(options?.limit, this.config);
+  const entries = visibleCatalogEntries(catalog, options);
+  const compactEntry = entry => entry.id;
+  const spelling = query.trim();
+  ${ORIGINAL_SEARCH_EXACT}
+  if (limit === 1 && exactMatches.length === 1) return exactMatches.slice(0, limit).map(compactEntry);
+  const index = getToolSearchLexicalIndex(catalog.entries, entries);
+  const hits = scoreLexical(index, tokenizeQuery(query));
+  const exactMatchSet = new Set(exactMatches);
+  const exactEntries = exactMatches.filter((entry) => !hits.some((hit) => entries[hit.value] === entry));
+  const remaining = limit - exactEntries.length;
+  const ranked = remaining > 0 ? sortAndLimitBy(hits, remaining, (a, b) =>
+    Number(exactMatchSet.has(entries[b.value])) - Number(exactMatchSet.has(entries[a.value]))
+    || Number(b.matchedLiteral) - Number(a.matchedLiteral) || b.score - a.score
+    || entries[a.value].id.localeCompare(entries[b.value].id)).map((hit) => entries[hit.value]) : [];
+  return [...exactEntries, ...ranked].slice(0, limit).map(compactEntry);
+}`;
+
 const deferredSource = `async function invoke(callResult, formatToolSearchControlResult,
     copyInternalToolResultState, resolveToolResultFailureKind) {
   const images = callResult.result.content.filter((block) => block.type === "image");
@@ -144,7 +165,52 @@ const deferredSource = `async function invoke(callResult, formatToolSearchContro
     ...controlResult,
     details: failureKind ? { ...callResult, status: failureKind } : callResult
   });
-}`;
+}
+${searchSource}`;
+
+async function checkDeferredSearch() {
+  const entry = (server, name, operation = 'tool') => ({
+    id: `${server}__${name}`, name: `${server}__${name}`, source: 'mcp',
+    mcp: { toolName: name, operation },
+  });
+  const listing = entry('homeassistant', 'ha_list_services');
+  const call = entry('homeassistant', 'ha_call_service');
+  const alternate = entry('alternate', 'ha_call_service');
+  const hidden = entry('hidden', 'ha_call_service');
+  const pseudo = entry('pseudo', 'ha_call_service', 'prompts_get');
+  const entries = [listing, call, alternate, pseudo];
+  const parameters = {
+    resolveCatalog: () => ({ entries: [...entries, hidden] }),
+    readToolSearchLimit: limit => limit || 4,
+    visibleCatalogEntries: () => entries,
+    getToolSearchLexicalIndex: (_all, visible) => visible,
+    scoreLexical: visible => visible.map((_entry, value) => ({ value, matchedLiteral: true, score: 100 - value })),
+    tokenizeQuery: value => value,
+    sortAndLimitBy: (hits, limit, compare) => hits.toSorted(compare).slice(0, limit),
+  };
+  const build = source => vm.compileFunction(`${source}\nreturn search;`, Object.keys(parameters))(...Object.values(parameters));
+  const original = build(searchSource);
+  assert.deepEqual(await original('ha_call_service'), entries.map(entry => entry.id),
+    'CONTROL: lexical description mentions can outrank the actual namespaced MCP operation');
+  const patched = patchDeferredSearchExactOperation(searchSource);
+  const search = build(patched);
+  assert.deepEqual(await search('ha_call_service'), [call.id, alternate.id, listing.id, pseudo.id]);
+  assert.equal((await search('  HA_CALL_SERVICE  '))[0], call.id);
+  assert.deepEqual(await search(call.id, { limit: 1 }), [call.id]);
+  assert.deepEqual(await search('service overview'), await original('service overview'));
+  assert.equal((await search('ha_call_service')).includes(hidden.id), false, 'Invisible tools remain invisible');
+  assert.deepEqual(exactDeferredSearchMatches(entries, 'ha_call_service'), [call, alternate],
+    'Ambiguous operation aliases retain all visible servers; search never resolves execution aliases');
+  const native = { id: 'native:ha_call_service', name: 'ha_call_service', source: 'openclaw' };
+  assert.deepEqual(exactDeferredSearchMatches([...entries, native], 'ha_call_service'), [native],
+    'Existing exact native tool name keeps precedence over MCP aliases');
+  assert.deepEqual(exactDeferredSearchMatches(entries, 'ha_call_service(domain="light")'), []);
+  for (const broken of [patched, searchSource + searchSource,
+    searchSource.replace(ORIGINAL_SEARCH_EXACT, ''),
+    searchSource.replace('visibleCatalogEntries(catalog, options)', 'catalog.entries')]) {
+    assert.throws(() => patchDeferredSearchExactOperation(broken), /Expected unmodified/);
+  }
+}
 
 async function checkDeferredProjection() {
   const details = { records: [{ id: 'record-1', source: 'fixture', status: 'unresolved',
@@ -265,6 +331,13 @@ if (clampedMaxTokens > remainingBudget) {
     assert.throws(() => patchRelease(root), /Expected unmodified/);
     assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
     assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
+    fs.writeFileSync(deferred, deferredSource.replace(ORIGINAL_SEARCH_EXACT, 'const exactMatches = [];'));
+    assert.throws(() => patchRelease(root), /deferred search ranking/);
+    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
+    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
+    assert.equal(fs.readFileSync(compaction, 'utf8'), compactionSource);
+    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false,
+      'Missing search-ranking anchors must prevent every release write');
     fs.writeFileSync(deferred, deferredSource);
     fs.writeFileSync(compaction, compactionSource.replace(COMPACTION_PREPARED_ANCHOR, ''));
     assert.throws(() => patchRelease(root), /Expected unmodified/);
@@ -308,7 +381,8 @@ if (clampedMaxTokens > remainingBudget) {
     ]) assert.throws(() => patchManagedNemotronContextClamp(broken), /Expected unmodified/);
     assert.equal(fs.readFileSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs'), 'utf8'),
       fs.readFileSync(path.join(__dirname, '../integrations/openclaw/nemotron-exact-fetch.mjs'), 'utf8'));
-    assert.equal(fs.readFileSync(deferred, 'utf8'), patchDeferredResultProjection(deferredSource));
+    assert.equal(fs.readFileSync(deferred, 'utf8'),
+      patchDeferredSearchExactOperation(patchDeferredResultProjection(deferredSource)));
     assert.equal(fs.readFileSync(compaction, 'utf8'), patchCompactionThinkingOverride(compactionSource));
     for (const file of [simple, managed, deferred, compaction, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
       const syntax = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
@@ -327,6 +401,7 @@ if (clampedMaxTokens > remainingBudget) {
 
 (async () => {
   checkCompactionThinkingOverride();
+  await checkDeferredSearch();
   await checkDeferredProjection();
   checkReleasePatcher();
   const { withNemotronExactBudget } = await import('../integrations/openclaw/nemotron-exact-fetch.mjs');
@@ -370,6 +445,7 @@ if (clampedMaxTokens > remainingBudget) {
   const fetch = () => {};
   assert.equal(withNemotronExactBudget({ provider: 'other' }, fetch), fetch);
   console.log('Native deferred projection: lossless JSON, nonidentical/adversarial/image/error/receipt and drift controls passed.');
+  console.log('Native discovery: exact MCP operation, native ID precedence, visibility, ambiguity and drift controls passed.');
   console.log('Native compaction: explicit off precedence, unchanged on/default/unknown-provider and anchor controls passed.');
   console.log('Nemotron exact fetch: exact boundary, unchanged thinking/tools, overflow and malformed/truncated controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

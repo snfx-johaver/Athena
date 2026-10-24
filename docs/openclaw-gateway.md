@@ -121,6 +121,22 @@ and its task ID rather than a misleading capacity message; the PostgreSQL
 single-active-conversation constraint remains the final concurrency guard.
 Recovery never resends the original request or automatically cancels another run.
 
+## Deferred tool discovery (2026.10.6 contracts)
+
+With native tool search enabled, concrete tools may be callable only through
+`tool_search`, `tool_describe` and `tool_call`. A direct invocation of a deferred
+tool name can legitimately return "Tool not found"; a search result is not a
+permission grant or execution receipt.
+
+The qualified image patch prioritizes a visible MCP tool's exact operation name
+over incidental mentions in other tool descriptions. Existing exact native IDs
+and names keep precedence. Multiple matching servers remain separate results;
+callers still describe and invoke the returned exact ID. Visibility, approval
+enforcement, argument schemas and execution lookup are unchanged. Non-exact
+queries retain native lexical ranking. This is an offline-qualified discovery
+fix, not proof that a model follows the deferred-call protocol or that effects
+have succeeded; deployment and controlled model/tool acceptance remain separate.
+
 ## 1. Why a probe on this host needs a control
 
 The single most expensive thing to learn here: **OpenClaw's HTTP surface is a
