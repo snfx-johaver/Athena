@@ -115,6 +115,14 @@ async function waitForHttp(url, child, label) {
   throw new Error(`${label} did not become ready`);
 }
 
+async function assertFreshKeeperFixture(pool) {
+  const { rows: [fixture] } = await pool.query(
+    "SELECT to_regnamespace('keeper')::text AS keeper_schema",
+  );
+  assert.equal(fixture.keeper_schema, null,
+    'Keeper acceptance requires a fresh dedicated database without an existing keeper schema; retained data must not be cleaned');
+}
+
 async function main() {
   if (process.env.KEEPER_REAL_GATEWAY_ACCEPTANCE !== 'yes'
       || process.env.KEEPER_TEST_ALLOW_DISPOSABLE !== 'yes'
@@ -165,6 +173,7 @@ async function main() {
       'Refusing schema installation outside a disposable keeper_test_* database');
     assert(database.version_num >= 170000 && database.version_num < 180000,
       'Real Gateway acceptance requires PostgreSQL 17');
+    await assertFreshKeeperFixture(pool);
     await pool.query(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
     await applyKeeperMigration(pool);
     await applyKeeperExtensionsMigration(pool);

@@ -51,6 +51,14 @@ function databaseConnectionString() {
   return url.toString();
 }
 
+async function assertFreshKeeperFixture(pool) {
+  const { rows: [fixture] } = await pool.query(
+    "SELECT to_regnamespace('keeper')::text AS keeper_schema",
+  );
+  assert.equal(fixture.keeper_schema, null,
+    'Keeper acceptance requires a fresh dedicated database without an existing keeper schema; retained data must not be cleaned');
+}
+
 async function main() {
   if (process.env.KEEPER_TEST_ALLOW_DISPOSABLE !== 'yes'
       || !process.env.KEEPER_TEST_DATABASE_URL) {
@@ -86,6 +94,7 @@ async function main() {
       'Refusing schema installation outside a disposable keeper_test_* database');
     assert(database.version_num >= 170000 && database.version_num < 180000,
       'Composed acceptance requires PostgreSQL 17');
+    await assertFreshKeeperFixture(pool);
     const { rows: extensionRows } = await pool.query(
       `SELECT e.extname,e.extversion,n.nspname FROM pg_extension e
        JOIN pg_namespace n ON n.oid=e.extnamespace
