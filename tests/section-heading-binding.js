@@ -365,7 +365,19 @@ const quill = html => ({ root: { innerHTML: html } });
 // Runs the shipped payload builder. Everything it closes over is injected, so
 // this exercises the real branching rather than a paraphrase of it.
 function buildSections(opts) {
+  const aboutFields = {
+    'ce-about-photo': '/uploads/profile.png',
+    'ce-about-photo-alt': 'Profile photo',
+    'ce-about-roles': 'Engineer\nWriter',
+    'ce-about-company': 'Example',
+  };
   const sandbox = {
+    document: {
+      getElementById(id) {
+        if (!Object.hasOwn(aboutFields, id)) throw new Error(`Unexpected section field: ${id}`);
+        return { value: aboutFields[id] };
+      },
+    },
     pages: opts.pages,
     builtinPages: new Set(['about']),
     aboutEditor: opts.aboutEditor || quill(''),
@@ -454,6 +466,11 @@ if (SAVE_MAP_SRC && FIELDS_SRC) {
     'about: the bio is still taken from the editor the user typed into');
   ok(aboutOut && aboutOut.label === 'About',
     'about: the label still reaches the payload, so the new input is wired through');
+  ok(aboutOut && aboutOut.photo === '/uploads/profile.png'
+    && aboutOut.photoAlt === 'Profile photo'
+    && JSON.stringify(aboutOut.roles) === '["Engineer","Writer"]'
+    && aboutOut.company === 'Example',
+  'about: saved profile fields travel alongside the preserved title and edited bio');
 
   // 5. A section with nothing stored yet (just added) must not invent content.
   const fresh = buildSections({
