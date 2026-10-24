@@ -136,7 +136,8 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-widget-heading\s*\{[^}]*padding-right:\s*100px[^}]*margin-bottom:\s*12px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-widget-controls\s*\{[^}]*top:\s*9px/);
-  assert.match(frost, /@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/);
+  assert.match(frost, /@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*calc\(var\(--frost-cc-viewport-height, 100dvh\) - var\(--frost-cc-nav-offset, 0px\) - 48px\)\s*max-content\s*max-content/);
+  assert.match(frostJs, /usesChatFirstMobileLayout = \(\) => window\.matchMedia\('\(max-width: 1120px\)'\)\.matches/);
   assert.doesNotMatch(frost, /@media \(max-width: 1120px\)[^]*?max-height:\s*34vh/);
   assert.match(frost, /@media \(max-width: 900px\)[^]*?\.frost-cc-widget-control\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/);
@@ -160,12 +161,13 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frostJs, /if \(!usesChatFirstMobileLayout\(\)\)\s*\{\s*panel\.scrollIntoView\(/);
 });
 
-check('CONTROL: the prior chat-dominant mobile grid fails discoverability', () => {
-  const prior = frost
-    .replace('clamp(360px, 58dvh, 560px) auto auto', 'minmax(70vh, 1fr) auto auto')
-    .replace('max-height: none;', 'max-height: 34vh;');
-  assert.doesNotMatch(prior, /grid-template-rows:\s*clamp\(360px, 58dvh, 560px\) auto auto/);
-  assert.match(prior, /max-height:\s*34vh/);
+check('CONTROL: shrinking auto rows cannot replace content-sized stacked widget rails', () => {
+  const prior = frost.replace(
+    /(- 48px\))\s*max-content\s*max-content/,
+    '$1 auto auto',
+  );
+  assert.notEqual(prior, frost, 'control must mutate the actual stacked layout');
+  assert.doesNotMatch(prior, /- 48px\)\s*max-content\s*max-content/);
 });
 
 check('embedded apps retain mobile-sized controls', () => {

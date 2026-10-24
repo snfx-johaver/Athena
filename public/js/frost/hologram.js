@@ -197,6 +197,15 @@ export function presentationMode(name) {
   };
 }
 
+export function hasRenderedAvatar(renderer) {
+  const gl = renderer.getContext();
+  if (gl.isContextLost()) return false;
+  const pixel = new Uint8Array(4);
+  gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), Math.floor(gl.drawingBufferHeight / 2),
+    1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  return gl.getError() === gl.NO_ERROR && pixel[3] > 0;
+}
+
 const pendingMounts = new WeakMap();
 
 export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio, placement = 'chat' }) {
@@ -284,6 +293,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     host.style.width = `${bounds.width}px`;
     host.style.height = `${bounds.height}px`;
     if (renderer && bounds.width && bounds.height) {
+      host.classList.remove('frost-hologram-ready');
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.setSize(bounds.width, bounds.height, false);
       uniforms.uSize.value.set(bounds.width, bounds.height);
@@ -336,6 +346,11 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     try {
       renderer.render(scene, camera);
       if (!renderer) return;
+      if (!host.classList.contains('frost-hologram-ready') && !hasRenderedAvatar(renderer)) {
+        console.warn('[Frost] Avatar GPU output is unavailable; showing the SVG fallback.');
+        fail();
+        return;
+      }
       host.classList.add('frost-hologram-ready');
     } catch {
       fail();

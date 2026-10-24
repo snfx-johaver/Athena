@@ -2445,7 +2445,11 @@
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(clamp(360px, 58dvh, 560px), auto) auto auto;
+    grid-template-rows:
+      calc(var(--frost-cc-viewport-height, 100dvh) - var(--frost-cc-nav-offset, 0px) - 48px)
+      max-content
+      max-content;
+    align-content: start;
     overflow-y: auto;
     scrollbar-width: none;
   }
@@ -2455,7 +2459,7 @@
   /* The conversation stays first. Source order puts the left rail before
      `.frost-cc-main`, which is right for a three-column desktop layout and
      wrong once they stack. */
-  .frost-cc-main { order: 0; }
+  .frost-cc-main { order: 0; height: 100%; }
   .frost-cc-rail { order: 1; }
 
   .frost-cc-rail {

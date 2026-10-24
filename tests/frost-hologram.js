@@ -67,12 +67,35 @@ function fixture() {
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   };
   vm.runInNewContext(source.replace(/^export /gm, '') +
-    '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, mountFrostHologram };',
+    '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, hasRenderedAvatar, mountFrostHologram };',
   context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
   return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, imports: () => imports };
 }
 
 const f = fixture();
+check('GPU readiness requires visible avatar pixels, not only a successful render call', () => {
+  let alpha = 255, lost = false, error = 0;
+  const gl = {
+    drawingBufferWidth: 400, drawingBufferHeight: 176,
+    RGBA: 6408, UNSIGNED_BYTE: 5121, NO_ERROR: 0,
+    isContextLost: () => lost, getError: () => error,
+    readPixels(x, y, width, height, format, type, pixel) {
+      assert.deepEqual([x, y, width, height, format, type], [200, 88, 1, 1, 6408, 5121]);
+      pixel[3] = alpha;
+    },
+  };
+  const renderer = { getContext: () => gl };
+  assert.equal(f.hasRenderedAvatar(renderer), true);
+  alpha = 0;
+  assert.equal(f.hasRenderedAvatar(renderer), false);
+  alpha = 255;
+  error = 1282;
+  assert.equal(f.hasRenderedAvatar(renderer), false);
+  error = 0;
+  lost = true;
+  assert.equal(f.hasRenderedAvatar(renderer), false);
+  assert.match(source, /!hasRenderedAvatar\(renderer\)[\s\S]*?fail\(\);[\s\S]*?return;[\s\S]*?host\.classList\.add\('frost-hologram-ready'\)/);
+});
 check('audio accepts only finite normalized measured values', () => {
   for (const value of [NaN, Infinity, -Infinity, undefined, '0.5', -4]) {
     assert.equal(f.normalizeLevel(value), 0);
