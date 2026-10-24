@@ -510,21 +510,25 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     );
   });
 
-  await check('admin integrations expose enablement, endpoints and secret fields', () => {
+  await check('admin exposes the native endpoint while retiring legacy Hermes editors without deleting saved values', () => {
     for (const id of [
       'int-openclaw-enabled', 'int-openclaw-url', 'int-openclaw-password',
-      'int-hermes-enabled', 'int-hermes-url', 'int-hermes-key',
     ]) {
       assert.ok(adminHtml.includes(`id="${id}"`), `${id} is missing from the integrations panel`);
       assert.ok(adminJs.includes(id), `${id} is not wired in admin.js`);
     }
+    for (const id of ['int-hermes-enabled', 'int-hermes-url', 'int-hermes-key']) {
+      assert.ok(!adminHtml.includes(`id="${id}"`), 'retired Hermes editors must not return');
+    }
+    assert.match(adminJs, /'hermesEnabled', 'hermesUrl', 'hermesApiKey', 'hermesTimeoutMs'/);
+    assert.match(adminJs, /for \(const key of FROST_LEGACY_KEYS\) delete payload\[key\]/);
     assert.match(serverJs, /openclawEnabled/);
     assert.match(serverJs, /hermesEnabled/);
   });
 
-  await check('admin provider selector exposes Hermes and OpenClaw chat choices', () => {
-    assert.match(adminHtml, /name="cloudProvider" value="hermes"/);
-    assert.match(adminHtml, /name="cloudProvider" value="openclaw"/);
+  await check('retired global provider selectors stay removed while stored-provider API compatibility remains', () => {
+    assert.doesNotMatch(adminHtml, /name="cloudProvider"/);
+    assert.match(adminJs, /'cloudProvider', 'aiProviderName', 'voiceChatProvider'/);
     assert.match(serverJs, /\['local', 'openai', 'anthropic', 'hermes', 'openclaw'\]/);
   });
 
@@ -583,7 +587,10 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.match(serverJs, /runOpenclawAgentTurn\(\{/);
     assert.match(serverJs, /X-SNFX-AI-Label/);
     assert.match(serverJs, /pairingRequestId/);
-    assert.doesNotMatch(serverJs, /OpenClaw[\s\S]{0,200}LOCALAI_BASE/);
+    const start = serverJs.indexOf("} else if (provider === 'openclaw') {");
+    const end = serverJs.indexOf('\n    } else {', start + 1);
+    assert.ok(start >= 0 && end > start, 'the actual OpenClaw chat branch must be bounded');
+    assert.doesNotMatch(serverJs.slice(start, end), /LOCALAI_BASE|localChatEndpoint/);
   });
 
   // -------------------------------------------------------------------------
