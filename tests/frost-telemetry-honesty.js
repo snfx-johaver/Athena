@@ -374,7 +374,7 @@ async function run() {
       'widget layout is not persisted');
   });
   check('constrained desktop and mobile widths keep chat first with usable widget rails', function () {
-    assert.ok(/@media \(max-width: 1120px\)[^]*?grid-template-rows:\s*minmax\(clamp\(360px, 58dvh, 560px\), auto\) auto auto/.test(css),
+    assert.ok(/@media \(max-width: 1120px\)[^]*?grid-template-columns:\s*1fr;[^]*?grid-template-rows:\s*calc\(var\(--frost-cc-viewport-height, 100dvh\) - var\(--frost-cc-nav-offset, 0px\) - 48px\)\s*max-content\s*max-content/.test(css),
       'the layout still compresses three tracks below their usable minimum width');
     assert.ok(/@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/.test(css),
       'phone chat does not stay bounded to the visual viewport');
