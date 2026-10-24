@@ -4034,9 +4034,16 @@ input:checked + .toggle-slider--auth {
 .admin-topnav {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 36px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.admin-topnav > a {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .admin-topnav a,
@@ -4481,7 +4488,7 @@ input:checked + .toggle-slider--auth {
     display: none;
   }
   .admin-topnav {
-    justify-content: center;
+    justify-content: flex-start;
     gap: 16px;
   }
   .admin-brand-menu {

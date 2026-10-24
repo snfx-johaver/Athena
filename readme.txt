@@ -18,6 +18,10 @@ Stable snfx/Frost storage and API identifiers remain for compatibility.
 Frost shows an in-chat warning when a message cannot be saved. Keep a copy
 before leaving that chat; failed saves are not automatically replayed.
 
+Admin's Layout & Theme section groups page order/visibility, theme selection,
+colors, visual feature defaults, and 3D models/textures. Playback and microphone defaults stay in
+Administration > Settings; editing them does not overwrite visual defaults.
+
 DEVELOPER VALIDATION
 --------------------
 ATHENA OS distribution lifecycle: docs/athena-lifecycle.md. The opt-in installer

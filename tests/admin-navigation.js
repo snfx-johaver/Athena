@@ -55,7 +55,7 @@ test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
   assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
-  for (const group of ['Overview', 'Content', 'Frost', 'Connections', 'Operations', 'Administration']) {
+  for (const group of ['Overview', 'Content', 'Frost', 'Layout &amp; Theme', 'Connections', 'Operations', 'Administration']) {
     assert(topbar[1].includes(`>${group}</a>`), `missing ${group} primary link`);
   }
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
@@ -120,10 +120,11 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
   const expected = {
     Overview: ['dashboard'],
     Content: ['content', 'blog', 'shortlinks'],
-    Frost: ['command', 'widgets', 'models3d'],
+    Frost: ['command', 'widgets'],
+    'Layout &amp; Theme': ['layout', 'design', 'appearance', 'models3d'],
     Connections: ['integrations', 'database'],
     Operations: ['logs', 'audit'],
-    Administration: ['users', 'settings', 'updates'],
+    Administration: ['users', 'identity', 'music', 'settings', 'updates'],
   };
   const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);
   assert(drawer, 'mobile sidebar navigation is missing');
@@ -144,8 +145,30 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
   assert.match(js, /menuReturnFocus/);
 });
 
+test('layout and visual controls live under Layout & Theme, not general settings', () => {
+  const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
+    .map(match => [match[1], match[2]]));
+  for (const id of ['set-accent', 'set-theme', 'set-default-jellyfish', 'set-default-bubbles',
+    'set-default-snowflakes', 'set-default-coderain', 'set-default-theme']) {
+    assert(panels.appearance.includes(`id="${id}"`), `${id} belongs in Colors & Effects`);
+    assert(!panels.settings.includes(`id="${id}"`), `${id} must leave general settings`);
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1, `${id} must not be duplicated`);
+  }
+  assert(panels.layout.includes('id="page-manager"'));
+  assert(!panels.content.includes('id="page-manager"'));
+  for (const panel of ['layout', 'design', 'appearance', 'models3d']) {
+    assert.match(js, new RegExp(`${panel}: 'appearance'`));
+  }
+  for (const id of ['set-default-music', 'set-default-frost-mic']) {
+    assert(panels.settings.includes(`id="${id}"`), `${id} remains independent of visual settings`);
+  }
+  assert.match(js, /getElementById\('save-layout-btn'\)\.addEventListener\('click', saveContentAndLayout\)/);
+  assert.match(css, /\.admin-topnav\s*\{[^}]*overflow-x: auto/);
+  assert.match(css, /\.admin-topnav > a\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap/);
+});
+
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=38'));
+  assert(Number(html.match(/\/css\/admin\.css\?v=(\d+)/)?.[1]) >= 40);
   assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);
   assert(html.includes('/ui/styles/navigation.css?v=4'));
   assert(html.includes('/ui/styles/status-indicators.css?v=1'));
@@ -251,4 +274,53 @@ test('public and Admin headers use one shared navigation contract', () => {
   assert.match(navigationCss, /@media \(max-width: 768px\)[^]*?\.snfx-nav-controls\s*\{[^}]*position:\s*fixed/);
 });
 
-console.log(`\n${passed} admin navigation checks passed.`);
+async function checkSplitDefaults() {
+  const nodes = {};
+  let current = { jellyfish: true, bubbles: false, snowflakes: true, coderain: false,
+    theme: 'auto', music: 'random', musicLoggedIn: true, frostMicEnabled: false };
+  let failRead = false;
+  let failWrite = false;
+  let writes = 0;
+  const context = {
+    document: { getElementById: id => nodes[id] ||= {} },
+    headers: () => ({}),
+    fetch: async (url, options) => {
+      assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
+      if (options.method !== 'PUT') return {
+        ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ defaults: current }),
+      };
+      writes++;
+      if (!failWrite) current = JSON.parse(options.body).defaults;
+      return { ok: !failWrite, status: failWrite ? 500 : 200 };
+    },
+  };
+  for (const name of ['saveVisualSettings', 'saveDefaultFields']) {
+    const body = js.match(new RegExp(`  async function ${name}\\([^]*?\\n  \\}`));
+    assert(body, `missing actual ${name} implementation`);
+    vm.runInNewContext(body[0], context);
+  }
+  await context.saveDefaultFields({ jellyfish: false }, 'visual-defaults-status');
+  assert.strictEqual(current.jellyfish, false);
+  assert.strictEqual(current.music, 'random');
+  assert.strictEqual(current.musicLoggedIn, true);
+  assert.strictEqual(current.frostMicEnabled, false);
+  await context.saveDefaultFields({ music: 'off', frostMicEnabled: true }, 'defaults-status');
+  assert.strictEqual(current.jellyfish, false);
+  assert.strictEqual(current.snowflakes, true);
+  assert.strictEqual(current.theme, 'auto');
+  assert.strictEqual(current.music, 'off');
+  const priorWrites = writes;
+  failRead = true;
+  await context.saveDefaultFields({ snowflakes: false }, 'visual-defaults-status');
+  assert.strictEqual(writes, priorWrites, 'failed reads must not overwrite other defaults');
+  assert.strictEqual(nodes['visual-defaults-status'].className, 'status-msg error');
+  failRead = false;
+  failWrite = true;
+  await context.saveDefaultFields({ snowflakes: false }, 'visual-defaults-status');
+  assert.strictEqual(current.snowflakes, true, 'failed writes must not claim persistence');
+  assert.strictEqual(nodes['visual-defaults-status'].className, 'status-msg error');
+  passed++;
+  console.log('  ✓ split visual and runtime saves preserve other defaults and surface read/write failures');
+  console.log(`\n${passed} admin navigation checks passed.`);
+}
+checkSplitDefaults().catch(error => { console.error(error); process.exitCode = 1; });

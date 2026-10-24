@@ -426,14 +426,16 @@
     shortlinks: 'content',
     command: 'frost',
     widgets: 'frost',
-    models3d: 'frost',
+    models3d: 'appearance',
+    appearance: 'appearance',
+    layout: 'appearance',
     integrations: 'connections',
     database: 'connections',
     logs: 'operations',
     audit: 'operations',
     users: 'administration',
     identity: 'administration',
-    design: 'administration',
+    design: 'appearance',
     music: 'administration',
     settings: 'administration',
     updates: 'administration',
@@ -453,6 +455,8 @@
     users: 'Users',
     identity: 'Identity',
     design: 'Design',
+    appearance: 'Colors & Effects',
+    layout: 'Pages & Order',
     music: 'Music',
     models3d: '3D Models',
     settings: 'Settings',
@@ -1572,6 +1576,7 @@
         // Custom editor block (gallery, timeline, etc.)
         const customBlock = document.getElementById('custom-block-' + pageId);
         if (customBlock) {
+          activateAdminPanel('content');
           customBlock.scrollIntoView({ behavior: 'smooth', block: 'start' });
           customBlock.classList.add('highlight-flash');
           setTimeout(() => customBlock.classList.remove('highlight-flash'), 1500);
@@ -1580,6 +1585,7 @@
         // Built-in section within content panel
         const section = document.getElementById('ce-section-' + pageId);
         if (section) {
+          activateAdminPanel('content');
           section.scrollIntoView({ behavior: 'smooth', block: 'start' });
           section.classList.add('highlight-flash');
           setTimeout(() => section.classList.remove('highlight-flash'), 1500);
@@ -1588,11 +1594,7 @@
         // Separate panel (blog, tubeqr, etc.) — switch to that panel
         const panel = document.getElementById('panel-' + pageId);
         if (panel) {
-          document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-          panel.classList.add('active');
-          document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
-          const link = document.querySelector('.sidebar-link[data-panel="' + pageId + '"]');
-          if (link) link.classList.add('active');
+          activateAdminPanel(pageId);
         }
       });
     });
@@ -1802,7 +1804,10 @@
       document.getElementById('template-modal').classList.add('hidden');
       setTimeout(() => {
         const block = document.getElementById('custom-block-' + id);
-        if (block) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (block) {
+          activateAdminPanel('content');
+          block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       }, 100);
     }
   });
@@ -2504,8 +2509,9 @@
     }
   };
 
-  document.getElementById('save-content-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('content-status');
+  async function saveContentAndLayout(event) {
+    const saveBtn = event.currentTarget;
+    const statusEl = document.getElementById(saveBtn.id === 'save-layout-btn' ? 'layout-status' : 'content-status');
 
     // Build sections array from page manager + editors
     const pages = getPageData();
@@ -2520,7 +2526,6 @@
       sections,
     };
 
-    const saveBtn = document.getElementById('save-content-btn');
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
 
@@ -2555,11 +2560,13 @@
       // transient feedback about an action that finished; the warning is a
       // standing statement about what the site now serves.
       if (!statusEl.dataset.scrubWarning) statusEl.textContent = '';
-      saveBtn.textContent = '💾 Save All Content';
+      saveBtn.textContent = saveBtn.id === 'save-layout-btn' ? 'Save Layout & Content' : '💾 Save All Content';
       saveBtn.disabled = false;
       saveBtn.classList.remove('btn-saved');
     }, 2500);
-  });
+  }
+  document.getElementById('save-content-btn').addEventListener('click', saveContentAndLayout);
+  document.getElementById('save-layout-btn').addEventListener('click', saveContentAndLayout);
 
   // ---- BLOG POSTS ----
   // The list is rendered in the order the server sends, which is the order the
@@ -3601,8 +3608,6 @@
     const data = {
       siteName: document.getElementById('set-sitename').value,
       siteTagline: document.getElementById('set-tagline').value,
-      accentColor: document.getElementById('set-accent').value,
-      theme: document.getElementById('set-theme').value,
     };
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
     statusEl.textContent = res.ok ? '✓ Settings saved' : '✕ Failed';
@@ -3610,8 +3615,51 @@
     setTimeout(() => { statusEl.textContent = ''; }, 3000);
   });
 
+  async function saveVisualSettings(data, statusId) {
+    const statusEl = document.getElementById(statusId);
+    statusEl.textContent = 'Saving...';
+    try {
+      const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+      statusEl.textContent = 'Settings saved.';
+      statusEl.className = 'status-msg success';
+    } catch (error) {
+      statusEl.textContent = error.message;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  document.getElementById('save-appearance-btn').addEventListener('click', () => {
+    void saveVisualSettings({
+      accentColor: document.getElementById('set-accent').value,
+      theme: document.getElementById('set-theme').value,
+    }, 'appearance-status');
+  });
+
+  async function saveDefaultFields(fields, statusId) {
+    const statusEl = document.getElementById(statusId);
+    try {
+      const response = await fetch('/api/settings/public', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`Could not load current defaults (${response.status})`);
+      const settings = await response.json();
+      await saveVisualSettings({ defaults: { ...settings.defaults, ...fields } }, statusId);
+    } catch (error) {
+      statusEl.textContent = error.message;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  document.getElementById('save-visual-defaults-btn').addEventListener('click', () => {
+    void saveDefaultFields({
+      jellyfish: document.getElementById('set-default-jellyfish').value === 'on',
+      bubbles: document.getElementById('set-default-bubbles').value === 'on',
+      snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
+      coderain: document.getElementById('set-default-coderain').value === 'on',
+      theme: document.getElementById('set-default-theme').value,
+    }, 'visual-defaults-status');
+  });
+
   document.getElementById('save-defaults-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('defaults-status');
     const musicSel = document.getElementById('set-default-music').value;
     let musicValue;
     if (musicSel === 'specific') {
@@ -3619,22 +3667,11 @@
     } else {
       musicValue = musicSel; // 'off' or 'random'
     }
-    const data = {
-      defaults: {
-        jellyfish: document.getElementById('set-default-jellyfish').value === 'on',
-        bubbles: document.getElementById('set-default-bubbles').value === 'on',
-        snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
-        coderain: document.getElementById('set-default-coderain').value === 'on',
-        theme: document.getElementById('set-default-theme').value,
-        music: musicValue,
-        musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
-        frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
-      },
-    };
-    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
-    statusEl.textContent = res.ok ? '✓ Defaults saved' : '✕ Failed';
-    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
-    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+    await saveDefaultFields({
+      music: musicValue,
+      musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
+      frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
+    }, 'defaults-status');
   });
 
   // The old `save-infra-btn` handler lived here and PUT settings.infraLinks.

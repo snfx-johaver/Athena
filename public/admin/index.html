@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=39" />
+  <link rel="stylesheet" href="/css/admin.css?v=40" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=4" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=2" />
@@ -82,6 +82,7 @@
         <a href="#dashboard" class="admin-primary-link active" data-admin-group="overview" data-default-panel="dashboard">Overview</a>
         <a href="#content" class="admin-primary-link" data-admin-group="content" data-default-panel="content">Content</a>
         <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command">Frost</a>
+        <a href="#design" class="admin-primary-link" data-admin-group="appearance" data-default-panel="design">Layout &amp; Theme</a>
         <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Connections</a>
         <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
         <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
@@ -159,6 +160,11 @@
       <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
         <a href="#command" class="sidebar-link" data-panel="command">Boards</a>
         <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
+      </div>
+      <div class="admin-section-tablist" data-admin-tabs="appearance" hidden>
+        <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
+        <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
+        <a href="#appearance" class="sidebar-link" data-panel="appearance">Colors &amp; Effects</a>
         <a href="#models3d" class="sidebar-link" data-panel="models3d">3D Models</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
@@ -172,7 +178,6 @@
       <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
         <a href="#users" class="sidebar-link" data-panel="users">Users</a>
         <a href="#identity" class="sidebar-link" data-panel="identity">Identity</a>
-        <a href="#design" class="sidebar-link" data-panel="design">Design</a>
         <a href="#music" class="sidebar-link" data-panel="music">Music</a>
         <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
         <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
@@ -217,6 +222,12 @@
         <a href="#" class="sidebar-link" data-panel="widgets">
           <span class="icon" aria-hidden="true">🧩</span> Widgets
         </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Layout &amp; Theme</div>
+        <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
+        <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
+        <a href="#appearance" class="sidebar-link" data-panel="appearance">Colors &amp; Effects</a>
         <a href="#" class="sidebar-link" data-panel="models3d">
           <span class="icon fox-emoji" aria-hidden="true">🦊</span> 3D Models
         </a>
@@ -246,9 +257,6 @@
         </a>
         <a href="#" class="sidebar-link" data-panel="identity">
           <span class="icon" aria-hidden="true">🏷️</span> Identity
-        </a>
-        <a href="#" class="sidebar-link" data-panel="design">
-          <span class="icon" aria-hidden="true">🎨</span> Design
         </a>
         <a href="#" class="sidebar-link" data-panel="music">
           <span class="icon" aria-hidden="true">🎵</span> Music
@@ -467,6 +475,18 @@
         </div>
       </div>
 
+      <div class="panel" id="panel-layout">
+        <h2>Pages &amp; Order</h2>
+        <p class="panel-desc">Manage public-site layout, section visibility, access and page templates. Edit page text in Content.</p>
+        <div class="content-block">
+          <p class="block-desc">Toggle visibility and drag to reorder sections. Hero is always shown first. Saving includes pending page-content edits.</p>
+          <div id="page-manager" class="page-manager"></div>
+          <button class="btn btn-secondary" id="add-page-btn">+ Add Page</button>
+          <button class="btn btn-primary" id="save-layout-btn">Save Layout &amp; Content</button>
+          <div id="layout-status" class="status-msg" role="status"></div>
+        </div>
+      </div>
+
       <!-- Content Editor Panel -->
       <div class="panel" id="panel-content">
         <div class="panel-header-sticky">
@@ -481,16 +501,6 @@
         </div>
 
         <div class="content-sections">
-          <!-- Page Manager -->
-          <div class="content-block">
-            <h3>Pages & Order</h3>
-            <p class="block-desc">Toggle visibility and drag to reorder sections on the public site. Hero is always shown first.</p>
-            <div id="page-manager" class="page-manager">
-              <!-- Rendered dynamically -->
-            </div>
-            <button class="btn btn-secondary" id="add-page-btn">+ Add Page</button>
-          </div>
-
           <div class="content-block">
             <h3>Hero Section</h3>
             <div id="ce-hero-toolbar" class="section-toolbar"></div>
@@ -1494,7 +1504,7 @@
       <!-- Settings Panel -->
       <div class="panel" id="panel-settings">
         <h2>Settings</h2>
-        <p class="panel-desc">Configure your site and security settings.</p>
+        <p class="panel-desc">Configure site identity and playback or microphone startup behavior. Visual settings are in Layout &amp; Theme.</p>
 
         <div class="settings-sections">
           <div class="content-block">
@@ -1507,6 +1517,50 @@
               <label for="set-tagline">Site Tagline</label>
               <input type="text" id="set-tagline" class="input" />
             </div>
+            <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
+            <div id="settings-status" class="status-msg"></div>
+          </div>
+
+          <div class="content-block">
+            <h3>Playback &amp; Microphone Defaults</h3>
+            <div class="form-group">
+              <label for="set-default-music">Music</label>
+              <select id="set-default-music" class="input" title="Music default">
+                <option value="off">Off</option>
+                <option value="random">Random</option>
+                <option value="specific">Specific Song</option>
+              </select>
+            </div>
+            <div class="form-group music-song-group" id="music-song-group">
+              <label for="set-default-music-song">Song</label>
+              <select id="set-default-music-song" class="input" title="Default song"></select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-music-loggedin">Keep playing when logged in</label>
+              <select id="set-default-music-loggedin" class="input" title="Off pauses the background music when you log in; On leaves it playing">
+                <option value="off">Off</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-frost-mic">Frost microphone on by default</label>
+              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
+                <option value="off">Off</option>
+                <option value="on">On (default; requires microphone permission)</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
+            <div id="defaults-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-appearance">
+        <h2>Colors &amp; Effects</h2>
+        <p class="panel-desc">Configure visual colors and visitor startup effects. Select the active theme in the Theme tab.</p>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Colors</h3>
             <div class="form-group">
               <label for="set-accent">Accent Color</label>
               <input type="color" id="set-accent" class="input-color" />
@@ -1519,13 +1573,13 @@
                 <option value="auto">Auto (system)</option>
               </select>
             </div>
-            <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
-            <div id="settings-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="save-appearance-btn">Save Colors</button>
+            <div id="appearance-status" class="status-msg" role="status"></div>
           </div>
 
           <div class="content-block">
-            <h3>🎛️ Feature Defaults</h3>
-            <p class="block-desc">Set which features are on or off when the site first loads for a visitor.</p>
+            <h3>Visual Feature Defaults</h3>
+            <p class="block-desc">Set which visual effects are on or off when the site first loads for a visitor.</p>
             <div class="form-group">
               <label for="set-default-jellyfish">Jellyfish</label>
               <select id="set-default-jellyfish" class="input" title="Jellyfish default">
@@ -1562,35 +1616,8 @@
                 <option value="light">Light</option>
               </select>
             </div>
-            <div class="form-group">
-              <label for="set-default-music">Music</label>
-              <select id="set-default-music" class="input" title="Music default">
-                <option value="off">Off</option>
-                <option value="random">Random</option>
-                <option value="specific">Specific Song</option>
-              </select>
-            </div>
-            <div class="form-group music-song-group" id="music-song-group">
-              <label for="set-default-music-song">Song</label>
-              <select id="set-default-music-song" class="input" title="Default song">
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-music-loggedin">Keep playing when logged in</label>
-              <select id="set-default-music-loggedin" class="input" title="Off pauses the background music when you log in; On leaves it playing">
-                <option value="off">Off</option>
-                <option value="on">On</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-frost-mic">Frost microphone on by default</label>
-              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
-                <option value="off">Off</option>
-                <option value="on">On (default; requires microphone permission)</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
-            <div id="defaults-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="save-visual-defaults-btn">Save Visual Defaults</button>
+            <div id="visual-defaults-status" class="status-msg" role="status"></div>
           </div>
         </div>
       </div>
@@ -1634,7 +1661,7 @@
       </div>
 
       <div class="panel" id="panel-design">
-        <h2>Design</h2>
+        <h2>Layout &amp; Theme</h2>
         <p class="panel-desc">Select a shared visual theme and optional model overrides. Each theme uses the same application components and responsive layout.</p>
         <div class="settings-sections">
           <div class="content-block">
@@ -1988,7 +2015,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=96"></script>
+  <script src="/js/admin.js?v=97"></script>
   <script src="/js/platform-updates.js?v=2"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/instance-admin.js?v=1"></script>

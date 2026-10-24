@@ -397,7 +397,7 @@ ok(songGroupAt > -1 && newControlAt > songGroupAt,
   'the new control sits after the existing song sub-group, not between it and its select');
 
 // SAVE direction: run the shipped payload builder with stubbed inputs.
-const SAVE_SRC = (/^ {4}const musicSel = [^]*?^ {4}\};$/m.exec(ADMIN_JS) || [null])[0];
+const SAVE_SRC = (/^ {4}const musicSel = [^]*?^ {4}\}, 'defaults-status'\);$/m.exec(ADMIN_JS) || [null])[0];
 ok(typeof SAVE_SRC === 'string' && SAVE_SRC.includes('musicLoggedIn'),
   'the admin save payload builder was lifted out of admin.js',
   'either the block moved or musicLoggedIn is not being sent at all');
@@ -405,9 +405,10 @@ ok(typeof SAVE_SRC === 'string' && SAVE_SRC.includes('musicLoggedIn'),
 function buildPayload(values) {
   const sandbox = {
     document: { getElementById: (id) => ({ value: values[id] }) },
+    saveDefaultFields: fields => { sandbox.out = { defaults: fields }; },
   };
   vm.createContext(sandbox);
-  vm.runInContext(SAVE_SRC + '\nthis.out = data;', sandbox);
+  vm.runInContext(SAVE_SRC.replace('await saveDefaultFields(', 'saveDefaultFields('), sandbox);
   return sandbox.out;
 }
 
