@@ -2,6 +2,17 @@
 
 ## Scope and current state
 
+The chat header and home-page Frost widget now reuse the same avatar markup,
+particle renderer and CSS in `public/js/app.js` and `public/css/style.css`.
+Chat keeps the original widget dimensions (96px orb, 156px canvas, 36px
+snowflake), on desktop and mobile. The corner uses the same component at 64px
+(104px canvas, 24px snowflake), controlled only by a CSS size variable.
+The duplicate panel particle renderer was removed; the old hologram and its
+"Hi Frost.." invitation are no longer mounted.
+Both surfaces retain the existing state channel and measured microphone/playback
+audio; only the visible surface draws. This is a presentation change, not a
+change to wake-word availability or voice permissions.
+
 **Corrected dashboard run outcome, 2026-10-24 00:20 Amsterdam:** exact manual
 run `manual:0bcab245-abe9-42fd-9bc4-f614d6265122:1792792701355:3`
 finished with `context_overflow`, not successful publication. The exact guard

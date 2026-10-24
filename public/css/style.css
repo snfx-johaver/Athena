@@ -2735,37 +2735,41 @@ body.cursor-hover .cursor-ring {
   align-items: center;
   transition: opacity 0.4s ease, transform 0.4s ease;
 }
-.frost-orb-cloud {
+.frost-avatar {
+  --frost-avatar-size: 96px;
   position: relative;
-  width: 96px;
-  height: 96px;
+  width: var(--frost-avatar-size);
+  height: var(--frost-avatar-size);
   transition: transform 0.3s ease, filter 0.3s ease;
 }
-.frost-orb-canvas {
+.frost-orb .frost-avatar {
+  --frost-avatar-size: 64px;
+}
+.frost-avatar-canvas {
   position: absolute;
-  top: -30px;
-  left: -30px;
-  width: 156px;
-  height: 156px;
+  top: -31.25%;
+  left: -31.25%;
+  width: 162.5%;
+  height: 162.5%;
   pointer-events: none;
 }
-.frost-orb-icon {
+.frost-avatar-icon {
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  font-size: 36px;
+  font-size: calc(var(--frost-avatar-size) * .375);
   filter: drop-shadow(0 0 10px rgba(140, 180, 255, 0.9)) drop-shadow(0 0 20px rgba(108, 99, 255, 0.4));
   z-index: 1;
 }
-.frost-orb::before {
+.frost-avatar::before {
   content: '';
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 80px;
-  height: 80px;
+  width: 83.333%;
+  height: 83.333%;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(108, 140, 255, 0.15) 0%, transparent 70%);
   animation: frostOrbPulse 3s ease-in-out infinite;
@@ -2790,7 +2794,7 @@ body.cursor-hover .cursor-ring {
   transition: transform 0.08s ease-out, opacity 0.08s ease-out, border-color 0.15s ease;
   z-index: 2;
 }
-.frost-orb:hover .frost-orb-cloud {
+.frost-orb:hover .frost-avatar {
   transform: scale(1.12);
   filter: brightness(1.2);
 }
@@ -3106,9 +3110,6 @@ body.cursor-hover .cursor-ring {
   margin-top: auto;
 }
 .frost-panel-orb {
-  position: relative;
-  width: 280px;
-  height: 280px;
   transform: scale(0.3);
   opacity: 0;
   transition: transform 0.7s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.5s ease;
@@ -3117,31 +3118,15 @@ body.cursor-hover .cursor-ring {
   transform: scale(1);
   opacity: 1;
 }
-.frost-panel-canvas {
-  position: absolute;
-  top: -60px;
-  left: -60px;
-  width: 400px;
-  height: 400px;
+
+.frost-panel.frost-widget-avatar .frost-panel-top,
+.frost-cc-active .frost-cc-main > .frost-panel.frost-widget-avatar .frost-panel-top,
+body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-avatar .frost-panel-top {
+  display: flex;
+  flex: 0 0 156px;
+  height: 156px;
+  margin: 0;
   pointer-events: none;
-}
-.frost-panel-icon {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 72px;
-  filter: drop-shadow(0 0 20px rgba(140, 180, 255, 0.9)) drop-shadow(0 0 40px rgba(108, 99, 255, 0.5));
-  z-index: 1;
-  will-change: transform, filter;
-}
-.frost-panel.open .frost-panel-icon {
-  animation: frostIconPop 0.8s ease-out forwards;
-}
-@keyframes frostIconPop {
-  0% { transform: translate(-50%, -50%) scale(0.5) rotate(-180deg); opacity: 0; }
-  60% { transform: translate(-50%, -50%) scale(1.1) rotate(10deg); opacity: 1; }
-  100% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; }
 }
 
 /* Mid: Status + messages */

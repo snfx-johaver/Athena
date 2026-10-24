@@ -153,9 +153,6 @@ check('idle invitation requires an available microphone and yields to real activ
   assert.match(source, /p -= vec2\(sin\(uTime\*\.9\)\*\.07,sin\(uTime\*1\.35\)\*\.12\)\*uInvite/);
   assert.match(css, /@keyframes frostInvite/);
   assert.match(css, /vertical-align: top/);
-  assert.match(frost, /Date\.now\(\) >= statusClaimUntil/);
-  assert.match(frost, /visualResponseControl\?\.hidden === false/);
-  assert.match(frost, /visualResponseControl\?\.hidden !== false/);
 });
 check('only existing states map to listening and processing; idle is not success', () => {
   assert.equal(f.presentationMode('listening').listening, 1);
@@ -280,9 +277,9 @@ check('WebGL failure, visibility and disposal remain handled; user requested con
   }
   assert.doesNotMatch(source, /motion\.matches|matchMedia/);
 });
-check('wiring consumes existing microphone callback and error presentation only', () => {
-  assert.match(frost, /onAudioLevel: \(level\) => \{\s*if \(hologram\) hologram\.audio\(level\)/);
-  assert.match(frost, /onError: \(msg\) => \{\s*console\.warn\('\[Frost\]', msg\);\s*if \(hologram\) hologram\.error\(\)/);
+check('legacy hologram stays offline and is no longer mounted in the chat UI', () => {
+  assert.doesNotMatch(frost, /mountFrostHologram|hologram\.audio|hologram\.error/);
+  assert.match(frost, /window\._frostReadVisualAudio = \(\) => visualAudio\.read\(\)/);
   assert.doesNotMatch(source, /getUserMedia|AudioContext|createAnalyser|dispatchEvent|fetch\(|setInterval|_frostSetAudioLevel/);
   assert.match(source, /import\('three'\)/);
   assert.match(source, /Mirrored measured frequency bands/);

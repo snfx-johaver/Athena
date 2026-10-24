@@ -8628,22 +8628,22 @@
       });
 
       // Build DOM
+      var frostAvatarMarkup = '<canvas class="frost-avatar-canvas" width="312" height="312" aria-hidden="true"></canvas>' +
+        '<span class="frost-avatar-icon" aria-hidden="true">❄️</span>';
       var orb = document.createElement('div');
       orb.className = 'frost-orb';
-      orb.innerHTML = '<div class="frost-orb-cloud">' +
-        '<canvas class="frost-orb-canvas" width="312" height="312"></canvas>' +
-        '<span class="frost-orb-icon">❄️</span>' +
+      orb.innerHTML = '<div class="frost-orb-cloud frost-avatar">' +
+        frostAvatarMarkup +
         '</div>' +
         '<div class="frost-orb-label"><i>\'Hey Frost\'</i></div>';
 
       var panel = document.createElement('div');
-      panel.className = 'frost-panel';
+      panel.className = 'frost-panel frost-widget-avatar';
       panel.innerHTML =
         '<button class="frost-close-btn" type="button" aria-label="Close Frost" title="Close">✕</button>' +
         '<div class="frost-panel-top">' +
-          '<div class="frost-panel-orb">' +
-            '<canvas class="frost-panel-canvas" width="600" height="600"></canvas>' +
-            '<span class="frost-panel-icon">❄️</span>' +
+          '<div class="frost-panel-orb frost-avatar">' +
+            frostAvatarMarkup +
           '</div>' +
         '</div>' +
         '<button class="frost-history-toggle" type="button" aria-expanded="false" aria-controls="frost-history-drawer" title="Open chat history">' +
@@ -8854,11 +8854,7 @@
 
       // ---- Particle animation (shared state for audio reactivity) ----
       var frostAudioLevel = 0; // 0-1, driven by voice
-      var frostIsSpeaking = false; // true when Frost TTS is playing (turns red)
-      var frostIsListening = false; // true when user mic is active
       window._frostSetAudioLevel = function(level) { frostAudioLevel = (isFinite(level) ? level : 0); };
-      window._frostSetSpeaking = function(v) { frostIsSpeaking = v; };
-      window._frostSetListening = function(v) { frostIsListening = v; };
 
       // ---- Frost's STATE, which is a different signal from her LEVEL ----
       //
@@ -8910,11 +8906,18 @@
       };
       window._frostGetVisualState = function() { return frostVisualState; };
 
-      // ---- Orb particles (small, in corner) ----
+      // Both placements share markup, renderer and styles; CSS controls scale.
       (function initFrostParticles() {
-        var canvas = orb.querySelector('.frost-orb-canvas');
+        initWidgetParticles(orb.querySelector('.frost-avatar-canvas'), false);
+        initWidgetParticles(panel.querySelector('.frost-avatar-canvas'), true);
+      })();
+      function initWidgetParticles(canvas, inPanel) {
         if (!canvas) return;
         var ctx = canvas.getContext('2d');
+        if (!ctx) {
+          console.warn('[Frost] Widget canvas unavailable; showing snowflake icon');
+          return;
+        }
         var W = canvas.width, H = canvas.height;
         var cx = W / 2, cy = H / 2;
         var particles = [];
@@ -8934,19 +8937,20 @@
           });
         }
 
-        var orbVisible = true;
         // Hue is eased rather than snapped. A hard jump reads as a glitch; a
         // ~200 ms glide reads as Frost changing her mind, and it also makes a
         // rapid state flap VISIBLE as an unsettled colour instead of hiding it
         // between two frames.
         var hueNow = FROST_STATE_HUE.idle;
         function drawParticles(time) {
-          if (!orbVisible || panel.classList.contains('open')) {
+          if (!canvas.isConnected) return;
+          if (document.hidden || panel.classList.contains('open') !== inPanel) {
             requestAnimationFrame(drawParticles);
             return;
           }
           ctx.clearRect(0, 0, W, H);
-          var lvl = frostAudioLevel || 0;
+          var measured = window._frostReadVisualAudio ? window._frostReadVisualAudio() : null;
+          var lvl = measured ? measured.level : (frostAudioLevel || 0);
           var hueTarget = FROST_STATE_HUE[frostVisualState];
           if (hueTarget === undefined) hueTarget = FROST_STATE_HUE.idle;
           // Shortest path around the colour wheel, so 350 -> 10 crosses zero
@@ -8961,7 +8965,7 @@
           grad.addColorStop(1, 'hsla(' + hueNow + ', 85%, 66%, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(cx, cy, 56 + frostAudioLevel * 12, 0, Math.PI * 2);
+          ctx.arc(cx, cy, 56 + lvl * 12, 0, Math.PI * 2);
           ctx.fill();
 
           // THE STATE RING. Drawn at a level-independent alpha, because the
@@ -9003,225 +9007,7 @@
           requestAnimationFrame(drawParticles);
         }
         requestAnimationFrame(drawParticles);
-        orb.addEventListener('click', function() { orbVisible = false; });
-        setTimeout(function() {
-          var cb = panel.querySelector('.frost-close-btn');
-          if (cb) cb.addEventListener('click', function() { orbVisible = true; });
-        }, 100);
-      })();
-
-      // ---- Panel particles (cloud-like, deep dust, alive) ----
-      (function initPanelParticles() {
-        var canvas = panel.querySelector('.frost-panel-canvas');
-        if (!canvas) return;
-        var ctx = canvas.getContext('2d');
-        var W = canvas.width, H = canvas.height;
-        var cx = W / 2, cy = H / 2;
-
-        // Multiple particle layers for depth
-        var dustParticles = []; // tiny background dust
-        var cloudParticles = []; // medium cloud/nebula particles
-        var coreParticles = []; // bright inner particles
-        var DUST_COUNT = 120;
-        var CLOUD_COUNT = 50;
-        var CORE_COUNT = 30;
-
-        // Dust layer — tiny, slow, everywhere
-        for (var i = 0; i < DUST_COUNT; i++) {
-          dustParticles.push({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            vx: (Math.random() - 0.5) * 0.15,
-            vy: (Math.random() - 0.5) * 0.15,
-            size: 0.5 + Math.random() * 1.5,
-            alpha: 0.1 + Math.random() * 0.25,
-            phase: Math.random() * Math.PI * 2,
-            drift: 0.3 + Math.random() * 0.5,
-          });
-        }
-
-        // Cloud layer — medium, nebula-like blobs
-        for (var i = 0; i < CLOUD_COUNT; i++) {
-          var angle = Math.random() * Math.PI * 2;
-          var dist = 40 + Math.random() * 100;
-          cloudParticles.push({
-            angle: angle, baseDist: dist,
-            speed: 0.0005 + Math.random() * 0.002,
-            size: 8 + Math.random() * 20,
-            alpha: 0.03 + Math.random() * 0.08,
-            hue: 200 + Math.random() * 60,
-            phase: Math.random() * Math.PI * 2,
-            drift: 1 + Math.random() * 2,
-            wobble: Math.random() * 0.5,
-          });
-        }
-
-        // Core layer — bright orbiting particles
-        for (var i = 0; i < CORE_COUNT; i++) {
-          var angle = Math.random() * Math.PI * 2;
-          var dist = 20 + Math.random() * 70;
-          coreParticles.push({
-            angle: angle, baseDist: dist,
-            speed: 0.002 + Math.random() * 0.006,
-            size: 1.5 + Math.random() * 3.5,
-            alpha: 0.4 + Math.random() * 0.6,
-            hue: 210 + Math.random() * 40,
-            phase: Math.random() * Math.PI * 2,
-            drift: 0.5 + Math.random() * 1.5,
-          });
-        }
-
-        // Snowflake glow state
-        var snowflakeIcon = panel.querySelector('.frost-panel-icon');
-        var glowTime = 0;
-
-        function drawPanelParticles(time) {
-          if (!panel.classList.contains('open') || panel.classList.contains('frost-hologram-mounted')) {
-            requestAnimationFrame(drawPanelParticles);
-            return;
-          }
-          ctx.clearRect(0, 0, W, H);
-
-          var lvl = frostAudioLevel || 0;
-          var audioBoost = 1 + lvl * 2;
-          // The red, voice-reactive cloud represents an active spoken signal:
-          // Frost's playback or the user's measured voice while the mic is in
-          // listening mode. `frostIsListening` used to be written but never
-          // read, which left user speech blue even though amplitude still moved
-          // the particles.
-          var speaking = frostIsSpeaking || (frostIsListening && lvl > 0.03);
-
-          // Slow color cycling (alive feel)
-          var colorCycle = time * 0.0001;
-          var baseHue = speaking ? 350 : (210 + Math.sin(colorCycle) * 20);
-
-          // === Background nebula glow ===
-          var nebulaSize = 150 + Math.sin(time * 0.0003) * 20 + lvl * 40;
-          var ng = ctx.createRadialGradient(cx, cy, 0, cx, cy, nebulaSize);
-          if (speaking) {
-            ng.addColorStop(0, 'rgba(255, 60, 60, ' + (0.06 + lvl * 0.08) + ')');
-            ng.addColorStop(0.4, 'rgba(200, 40, 80, 0.03)');
-            ng.addColorStop(1, 'rgba(100, 20, 40, 0)');
-          } else {
-            ng.addColorStop(0, 'rgba(80, 120, 255, ' + (0.05 + lvl * 0.06) + ')');
-            ng.addColorStop(0.3, 'rgba(60, 100, 200, 0.03)');
-            ng.addColorStop(0.6, 'rgba(100, 60, 200, 0.02)');
-            ng.addColorStop(1, 'rgba(40, 40, 100, 0)');
-          }
-          ctx.fillStyle = ng;
-          ctx.beginPath();
-          ctx.arc(cx, cy, nebulaSize, 0, Math.PI * 2);
-          ctx.fill();
-
-          // === Dust layer ===
-          for (var i = 0; i < dustParticles.length; i++) {
-            var d = dustParticles[i];
-            d.x += d.vx + Math.sin(time * 0.0005 + d.phase) * d.drift * 0.1;
-            d.y += d.vy + Math.cos(time * 0.0004 + d.phase) * d.drift * 0.1;
-            // Wrap around
-            if (d.x < 0) d.x = W; if (d.x > W) d.x = 0;
-            if (d.y < 0) d.y = H; if (d.y > H) d.y = 0;
-
-            var distFromCenter = Math.sqrt((d.x - cx) * (d.x - cx) + (d.y - cy) * (d.y - cy));
-            var proximity = Math.max(0, 1 - distFromCenter / (W * 0.45));
-            var da = d.alpha * (0.5 + 0.5 * Math.sin(time * 0.001 + d.phase * 5)) * (1 + proximity * 0.5);
-
-            var dustHue = speaking ? (baseHue + Math.random() * 20) : (baseHue + (d.phase * 10) % 60);
-            ctx.beginPath();
-            ctx.arc(d.x, d.y, d.size * (1 + lvl * 0.3), 0, Math.PI * 2);
-            ctx.fillStyle = 'hsla(' + dustHue + ', 60%, 70%, ' + da + ')';
-            ctx.fill();
-          }
-
-          // === Cloud layer (nebula blobs) ===
-          for (var i = 0; i < cloudParticles.length; i++) {
-            var c = cloudParticles[i];
-            c.angle += c.speed * (1 + lvl);
-            var breathe = Math.sin(time * 0.0004 + c.phase) * c.drift * audioBoost;
-            var wobbleX = Math.sin(time * 0.0006 + c.phase * 2) * c.wobble * 20;
-            var wobbleY = Math.cos(time * 0.0005 + c.phase * 3) * c.wobble * 20;
-            var dist = (c.baseDist + breathe) * 1.8;
-            var px = cx + Math.cos(c.angle) * dist + wobbleX;
-            var py = cy + Math.sin(c.angle) * dist + wobbleY;
-
-            var cloudAlpha = c.alpha * (0.6 + 0.4 * Math.sin(time * 0.0008 + c.phase)) * audioBoost;
-            var cloudHue = speaking ? (350 + (c.hue - 200) * 0.3) : (c.hue + Math.sin(colorCycle + c.phase) * 15);
-            var cloudSize = c.size * (1 + Math.sin(time * 0.0006 + c.phase) * 0.3) * audioBoost;
-
-            var cg = ctx.createRadialGradient(px, py, 0, px, py, cloudSize);
-            cg.addColorStop(0, 'hsla(' + cloudHue + ', 70%, 60%, ' + cloudAlpha + ')');
-            cg.addColorStop(0.5, 'hsla(' + cloudHue + ', 60%, 50%, ' + (cloudAlpha * 0.4) + ')');
-            cg.addColorStop(1, 'hsla(' + cloudHue + ', 50%, 40%, 0)');
-            ctx.fillStyle = cg;
-            ctx.beginPath();
-            ctx.arc(px, py, cloudSize, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          // === Core particles ===
-          for (var i = 0; i < coreParticles.length; i++) {
-            var p = coreParticles[i];
-            p.angle += p.speed * (1 + lvl * 2);
-            var breathe = Math.sin(time * 0.001 + p.phase) * p.drift * audioBoost;
-            var dist = (p.baseDist + breathe) * 1.6;
-            var px = cx + Math.cos(p.angle) * dist;
-            var py = cy + Math.sin(p.angle) * dist;
-            var flickerAlpha = p.alpha * (0.4 + 0.6 * Math.sin(time * 0.003 + p.phase * 3)) * (0.6 + lvl * 0.8);
-
-            var hue = speaking ? (350 + (p.hue - 210) * 0.5) : (p.hue + Math.sin(colorCycle * 2 + p.phase) * 25);
-            var pSize = p.size * 2 * (1 + lvl * 0.6);
-
-            ctx.beginPath();
-            ctx.arc(px, py, pSize, 0, Math.PI * 2);
-            ctx.fillStyle = 'hsla(' + hue + ', 85%, 75%, ' + flickerAlpha + ')';
-            ctx.fill();
-
-            // Glow halo
-            var pg = ctx.createRadialGradient(px, py, 0, px, py, pSize * 4);
-            pg.addColorStop(0, 'hsla(' + hue + ', 85%, 75%, ' + (flickerAlpha * 0.3) + ')');
-            pg.addColorStop(1, 'hsla(' + hue + ', 85%, 75%, 0)');
-            ctx.fillStyle = pg;
-            ctx.beginPath();
-            ctx.arc(px, py, pSize * 4, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          // === Inner core glow (breathing) ===
-          var coreBreath = 60 + Math.sin(time * 0.001) * 15 + lvl * 30;
-          var ig = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreBreath);
-          if (speaking) {
-            ig.addColorStop(0, 'rgba(255, 100, 80, ' + (0.12 + lvl * 0.12) + ')');
-            ig.addColorStop(0.6, 'rgba(255, 60, 60, 0.04)');
-            ig.addColorStop(1, 'rgba(200, 40, 40, 0)');
-          } else {
-            var innerHue1 = baseHue;
-            var innerHue2 = baseHue + 30;
-            ig.addColorStop(0, 'hsla(' + innerHue1 + ', 80%, 70%, ' + (0.1 + lvl * 0.1) + ')');
-            ig.addColorStop(0.6, 'hsla(' + innerHue2 + ', 70%, 60%, 0.03)');
-            ig.addColorStop(1, 'hsla(' + innerHue1 + ', 60%, 50%, 0)');
-          }
-          ctx.fillStyle = ig;
-          ctx.beginPath();
-          ctx.arc(cx, cy, coreBreath, 0, Math.PI * 2);
-          ctx.fill();
-
-          // === Animate snowflake icon (glow, breathe, color) ===
-          if (snowflakeIcon) {
-            glowTime = time;
-            var breathScale = 1 + Math.sin(time * 0.0015) * 0.06 + lvl * 0.1;
-            var glowIntensity = 15 + Math.sin(time * 0.002) * 8 + lvl * 15;
-            var glowColor = speaking ? 'rgba(255, 80, 80,' : 'rgba(140, 180, 255,';
-            var glowColor2 = speaking ? 'rgba(255, 60, 60,' : 'rgba(108, 99, 255,';
-            var rotateAngle = Math.sin(time * 0.0005) * 3;
-
-            snowflakeIcon.style.transform = 'translate(-50%, -50%) scale(' + breathScale + ') rotate(' + rotateAngle + 'deg)';
-            snowflakeIcon.style.filter = 'drop-shadow(0 0 ' + glowIntensity + 'px ' + glowColor + ' 0.9)) drop-shadow(0 0 ' + (glowIntensity * 2) + 'px ' + glowColor2 + ' 0.5))';
-          }
-
-          requestAnimationFrame(drawPanelParticles);
-        }
-        requestAnimationFrame(drawPanelParticles);
-      })();
+      }
 
       var messagesEl = panel.querySelector('.frost-messages');
       var inputEl = panel.querySelector('.frost-input');

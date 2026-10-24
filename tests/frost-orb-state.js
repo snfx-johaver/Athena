@@ -36,6 +36,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
@@ -80,30 +81,88 @@ check('the state setter does not write the level, and vice versa', () => {
     'the level setter writes the visual state');
 });
 
-check('the panel turns red and moves with measured user speech', () => {
-  assert.match(
-    appJs,
-    /var speaking = frostIsSpeaking \|\| \(frostIsListening && lvl > 0\.03\);/,
-    'the listening flag is written but never restores the red voice-reactive state',
-  );
-  assert.match(
-    appJs,
-    /var audioBoost = 1 \+ lvl \* 2;[\s\S]*var speaking = frostIsSpeaking/,
-    'microphone amplitude no longer drives the panel particle motion',
-  );
+check('chat and corner share markup, renderer and backing canvas size', () => {
+  assert.match(appJs, /initWidgetParticles\(orb\.querySelector\('\.frost-avatar-canvas'\), false\)/);
+  assert.match(appJs, /initWidgetParticles\(panel\.querySelector\('\.frost-avatar-canvas'\), true\)/);
+  assert.match(appJs, /class="frost-avatar-canvas" width="312" height="312"/);
+  assert.equal((appJs.match(/frostAvatarMarkup \+/g) || []).length, 2);
+  assert.match(appJs, /panel\.className = 'frost-panel frost-widget-avatar'/);
+  assert.doesNotMatch(appJs, /initPanelParticles|drawPanelParticles/);
+  assert.doesNotMatch(frostJs, /mountFrostHologram/);
 });
 
 check('hidden Frost canvases do not render their particle fields', () => {
   assert.match(
     appJs,
-    /if \(!orbVisible \|\| panel\.classList\.contains\('open'\)\) \{\s*requestAnimationFrame\(drawParticles\);\s*return;/,
-    'the hidden corner orb still renders behind the open panel',
+    /if \(document\.hidden \|\| panel\.classList\.contains\('open'\) !== inPanel\) \{\s*requestAnimationFrame\(drawParticles\);\s*return;/,
+    'the shared renderer must draw only the visible widget or header',
   );
-  assert.match(
-    appJs,
-    /if \(!panel\.classList\.contains\('open'\) \|\| panel\.classList\.contains\('frost-hologram-mounted'\)\) \{\s*requestAnimationFrame\(drawPanelParticles\);\s*return;/,
-    'the closed or replaced 600x600 chat canvas still renders its particle field',
-  );
+  assert.match(appJs, /if \(!canvas\.isConnected\) return/);
+});
+
+check('actual shared renderer switches canvases, preserves measured audio and stops hidden drawing', () => {
+  const start = appJs.indexOf('      function initWidgetParticles(');
+  const end = appJs.indexOf('      var messagesEl', start);
+  assert.ok(start > 0 && end > start);
+  const colors = appJs.match(/var FROST_STATE_HUE = \{[\s\S]*?\n {6}\};/)[0];
+  let open = false, hidden = false, level = 0;
+  function canvas() {
+    const result = { width: 312, height: 312, clears: 0, radii: [], isConnected: true };
+    result.getContext = () => ({
+      clearRect() { result.clears++; },
+      createRadialGradient() { return { addColorStop() {} }; },
+      beginPath() {}, fill() {}, stroke() {},
+      arc(x, y, radius) { result.radii.push(radius); },
+    });
+    return result;
+  }
+  const frames = [];
+  const context = vm.createContext({
+    window: { _frostReadVisualAudio: () => ({ level }) },
+    document: { get hidden() { return hidden; } },
+    panel: { classList: { contains: () => open } },
+    frostAudioLevel: 1, frostVisualState: 'idle', console,
+    requestAnimationFrame: callback => frames.push(callback),
+  });
+  vm.runInContext(colors + appJs.slice(start, end) + '\nglobalThis.mount = initWidgetParticles;', context);
+  const corner = canvas(), chat = canvas();
+  context.mount(corner, false);
+  context.mount(chat, true);
+  function frame() {
+    frames.splice(0).forEach(callback => callback(1000));
+  }
+  frame();
+  assert.equal(corner.clears, 1);
+  assert.equal(chat.clears, 0);
+  assert.equal(corner.radii[0], 56, 'measured silence must override stale legacy amplitude');
+  open = true;
+  level = .5;
+  frame();
+  assert.equal(corner.clears, 1);
+  assert.equal(chat.clears, 1);
+  assert.equal(chat.radii[0], 62);
+  hidden = true;
+  frame();
+  assert.equal(chat.clears, 1);
+  assert.equal(corner.clears, 1);
+  open = false;
+  hidden = false;
+  frame();
+  assert.equal(corner.clears, 2, 'closing chat resumes the corner without a timer or click assumption');
+  corner.isConnected = false;
+  chat.isConnected = false;
+  frame();
+  assert.equal(frames.length, 0, 'detached avatars stop scheduling work');
+});
+
+check('one stylesheet scales the same avatar to 96px in chat and 64px in the corner', () => {
+  const css = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
+  const pageCss = fs.readFileSync(path.join(root, 'public/frost/page.css'), 'utf8');
+  assert.match(css, /\.frost-avatar\s*\{[^}]*--frost-avatar-size: 96px/);
+  assert.match(css, /\.frost-orb \.frost-avatar\s*\{[^}]*--frost-avatar-size: 64px/);
+  assert.match(css, /\.frost-avatar-canvas\s*\{[^}]*width: 162\.5%;[^}]*height: 162\.5%/);
+  assert.match(css, /\.frost-avatar-icon\s*\{[^}]*font-size: calc\(var\(--frost-avatar-size\) \* \.375\)/);
+  assert.doesNotMatch(pageCss, /\.frost-panel-(?:orb|canvas|icon)\s*\{/);
 });
 
 check('an unknown state name is ignored, not silently rendered as idle', () => {

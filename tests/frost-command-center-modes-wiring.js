@@ -51,6 +51,7 @@ const css = read('public/ui/styles/frost-command-center.css');
 const html = read('public/index.html');
 const frostPage = read('public/frost/index.html');
 const frostPageCss = read('public/frost/page.css');
+const avatarCss = read('public/css/style.css');
 const server = read('server.js');
 
 console.log('\nfrost command center: modes wiring\n' + '\u2500'.repeat(52));
@@ -148,17 +149,17 @@ check(
   'the standalone page loads the Frost application and hides launcher chrome',
   /\/js\/app\.js\?v=[1-9]\d*/.test(frostPage)
     && /\/js\/frost\/Frost\.js\?v=[1-9]\d*/.test(frostPage)
-    && /\/frost\/page\.css\?v=3/.test(frostPage)
+    && /\/frost\/page\.css\?v=4/.test(frostPage)
     && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
     && /\.frost-mute-btn[\s\S]{0,80}?display:\s*none\s*!important/.test(frostPageCss)
     && /cursor:\s*default/.test(frostPageCss)
 );
 
 check(
-  'the standalone chat restores the animated snowflake at compact size',
-  /\.frost-panel-top\s*\{[^}]*display:\s*flex;[^}]*height:\s*64px;/.test(frostPageCss)
-    && /\.frost-panel-canvas\s*\{[^}]*width:\s*92px;[^}]*height:\s*92px;/.test(frostPageCss)
-    && /\.frost-panel-icon\s*\{[^}]*font-size:\s*28px;/.test(frostPageCss)
+  'standalone chat uses the shared avatar without separate size overrides',
+  /\.frost-avatar\s*\{[^}]*--frost-avatar-size:\s*96px;/.test(avatarCss)
+    && !/\.frost-panel-(?:orb|canvas|icon)\s*\{/.test(frostPageCss)
+    && /frost-panel\.frost-widget-avatar \.frost-panel-top\s*\{[^}]*height:\s*156px;/.test(avatarCss)
 );
 
 check(
