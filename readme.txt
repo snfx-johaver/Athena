@@ -1511,6 +1511,7 @@ snfx-online/
       modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
+    athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
     athena-host.js            Host-only named checkpoints, updates and full-state recovery
     athena-install.js         Generic opt-in installation artifacts and verified bootstrap
     validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance

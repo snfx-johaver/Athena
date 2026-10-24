@@ -11,7 +11,9 @@ are private administrator-only status, not public configuration.
 ## Supported boundary
 
 The new lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
-container and a dedicated PostgreSQL database** provisioned by the new installer.
+container and a dedicated PostgreSQL database**. Fresh instances use the managed
+driver. An existing deployment requires the explicit reviewed driver below;
+having a compatible database is not itself permission to adopt it.
 Use root for host installation/checkpoints; recovery files contain credentials.
 Docker is exclusively host-owned. The app receives only a writable request
 directory and a **read-only host status** directory, never a Docker socket,
@@ -189,6 +191,109 @@ access controls as appropriate to that host. Never expose the database/cache.
 Infrastructure image tags in the generated Compose are explicit versions;
 operators should review/pin infrastructure digests separately. App updates do
 not upgrade PostgreSQL/Redis or run database-major upgrades.
+
+## Explicit adoption of an existing deployment
+
+`driver: "existing-compose"` selects a **host-only driver of the same updater**,
+not another update API, installer, release mechanism, or automatic adoption.
+Do not use the managed driver with a shared/external PostgreSQL server.
+Only an operator can prepare/review this configuration. The app still only
+queues a signed version; it cannot choose driver settings or commands.
+
+Keep the tools, `host.json`, `active-image.json`, `recovery/`, and private native
+connection cache in a separate private operator root. Prepare `requests/` for the
+app UID and `status/` as host-owned `0755`; status files/public key are `0644`.
+Mount requests writable, status and release trust read-only. Adding those mounts
+and trust environment to an old deployment requires a controlled **old-image-only
+app recreate**, not a quiet code update. Review the actual resulting inventory
+before enabling the executor. Keep the explicitly selected legacy Compose path
+and its original project; never substitute the new root Compose topology.
+
+The ordinary host configuration fields (`root`, `project`, `port`, `repository`,
+`manifestUrl`, and `root/release-public.pem`) still apply. For this mode add:
+
+| `existing` field | Required private operator review |
+| --- | --- |
+| `service`, `appContainerId`, `applicationSha256` | Exact Compose service, initial full container ID, SHA-256 of `JSON.stringify(applicationInvariant(dockerInspectResult))` exported by `scripts/athena-existing-driver.js` |
+| `projectDirectory`, `composeFiles` | Absolute original project directory and ordered absolute Compose paths; all Compose files must also appear in `files` |
+| `files` | Array of `{path, sha256}` for every Compose/environment/configuration input, including transitively referenced env/config files; no automatic repinning |
+| `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
+| `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
+| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory |
+| `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
+
+`applicationInvariant` hashes environment **values** without publishing them.
+It pins the container name, command/user, host settings, full mount inventory,
+network IDs and persistent network configuration. Equivalent ordering of
+environment keys/bind specifications is normalized; duplicate environment keys
+are rejected. The operator must independently review the real inventory, not
+blindly accept a generated hash. Do not print `docker inspect` environment or
+private configuration into tickets/logs. The app's actual PG connection is also
+checked against the separately observed server/database identity.
+
+Every mount must be classified. Read-only mounts use `policy: "readonly"`.
+Writable directory bind mounts use `"checkpoint"` or explicit `"external"`;
+`/app/data` and `/app/public/uploads` **must** be checkpointed. All other
+application-owned mutable persistent paths also need checkpoint coverage.
+Unsupported overlapping paths and symlinked checkpoint sources are rejected.
+Writable named volumes cannot silently be treated as directory checkpoints.
+External operator resources require a meaningful `reason`: independently
+written media/runner queues, for example, are neither checkpointed nor restored.
+Their writers must not write the application DB/checkpointed paths during the
+operation. Request-spool coordination is likewise not application state.
+An exclusion is a declared rollback boundary, not a claim that its state is
+transactionally recoverable.
+
+The native gate reuses the trusted checkout's `scripts/openclaw-native-cli.cjs`
+PG-backed credential bridge and `assertOwnerIdle`. It only calls
+`sessions.list({limit:100,offset})` and `status({})`, with bounded RPCs and at most
+50 pages. It requires complete coherent global pagination, unique session keys,
+no active runs, all five zero active-work counters, empty write custody and no
+degraded plugins. Native Docker ID/start time are checked before and after.
+Missing credentials, missing bridge, incomplete status or active work disables
+execution; HTTP health alone never establishes idle.
+
+Before app shutdown the driver privately caches the authoritative native
+connection in host-only `native-gate-secret.json` (`0600`), bound to the review.
+Stopped-app/crash recovery can therefore use the same bridge without starting
+the app merely to read its settings. The cache must be owned by the host worker,
+never mounted into the app or published with status. Invalid permissions,
+configuration binding, credentials, or native identity fail closed; credential
+rotation during a stopped operation requires operator recovery. A running app
+refreshes the cache from PostgreSQL. Credentials are streamed privately, not
+included in host command arguments or error/status messages.
+
+Updates select only a separate image override for the reviewed app service and
+use `--no-deps`; they never restart/replace the external DB/cache/native/worker
+services. Recovery stops only the exact reviewed app and any separately recorded
+owned migration one-off, not all containers carrying inherited Compose labels.
+Checkpoint manifests bind the deployment review, image and archive checksums.
+Archives include the exact dedicated DB, checkpointed directories and private
+configuration evidence. Full restore uses the host-created archive to recreate
+**only that verified dedicated application DB**, including its definition/ACLs;
+it never restores a cluster, drops roles, or touches unrelated databases.
+Successful recreation records the new DB OID under the host lock. Displaced
+directories are retained alongside their original sources under unique private
+names, and displaced DB contents are retained in recovery.
+
+The driver fails closed on external inventory/configuration drift. It does not
+overwrite newly edited Compose/env files from a checkpoint. An interruption
+between dropping/recreating the dedicated DB and recording its new OID can
+require explicit operator identity inspection/review before retry; it must not
+be bypassed by weakening identity checks. Interrupted app recreation and a
+missing checkpoint directory during directory restoration have explicit
+host-owned transition records. All failed rollback validation/stop/restore
+phases remain `rollback_failed`, keeping unsafe HTTP writes blocked.
+
+Disposable qualification uses actual Docker, application, external PostgreSQL,
+authenticated Admin requests, signed synthetic manifests and a synthetic
+two-page native CLI owner. It proves image update/version readback, named full
+rollback, destructive migration failure/automatic rollback, unchanged independent
+container IDs/start times, unrelated DB preservation, encrypted settings/upload
+preservation and excluded operator-resource preservation. This is **not** proof
+of a particular production native runtime, scene assets, or an actually
+published release. Production adoption still requires the operator's real
+inventory/native-idle check, tested checkpoint and reviewed release.
 
 ## Host worker and Admin UI
 

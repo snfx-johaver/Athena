@@ -21,21 +21,21 @@ function digest(file) {
   } finally { fs.closeSync(fd); }
 }
 
-function command(program, args, { outputFile, inputFile, timeout = 300000, capture = true } = {}) {
+function command(program, args, { outputFile, inputFile, input, timeout = 300000, capture = true } = {}) {
   const out = outputFile ? fs.openSync(outputFile, 'wx', 0o600) : null;
-  const input = inputFile ? fs.openSync(inputFile, 'r') : null;
+  const inputFd = inputFile ? fs.openSync(inputFile, 'r') : null;
   try {
     const result = spawnSync(program, args, {
       shell: false, timeout, maxBuffer: 1024 * 1024,
-      stdio: [input ?? 'ignore', out ?? (capture ? 'pipe' : 'ignore'), 'pipe'],
-      encoding: 'utf8',
+      stdio: [inputFd ?? (input !== undefined ? 'pipe' : 'ignore'), out ?? (capture ? 'pipe' : 'ignore'), 'pipe'],
+      encoding: 'utf8', ...(input !== undefined ? { input } : {}),
     });
     // Do not include stdout/stderr or args: database tools can echo credentials/content.
     if (result.error || result.status !== 0) throw new Error(`${program} failed (${result.error?.code || result.status})`);
     return result.stdout?.trim() || '';
   } finally {
     if (out !== null) { fs.fsyncSync(out); fs.closeSync(out); }
-    if (input !== null) fs.closeSync(input);
+    if (inputFd !== null) fs.closeSync(inputFd);
   }
 }
 
@@ -44,13 +44,30 @@ function loadConfig(file) {
   if (!config || !path.isAbsolute(config.root) || !REPOSITORY.test(config.repository)
       || !/^[a-z][a-z0-9_-]{0,40}$/.test(config.project)
       || !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535
-      || !/^[a-f0-9]{64}$/.test(config.composeSha256)) throw new Error('Invalid host configuration');
+      || ![undefined, 'existing-compose'].includes(config.driver)
+      || (config.driver !== 'existing-compose' && !/^[a-f0-9]{64}$/.test(config.composeSha256))) throw new Error('Invalid host configuration');
   const url = new URL(config.manifestUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('Invalid manifest URL');
   config.root = fs.realpathSync(config.root);
   config.publicKey = fs.readFileSync(path.join(config.root, 'release-public.pem'), 'utf8');
   config.url = url.href;
+  if (config.driver === 'existing-compose') require('./athena-existing-driver').validateReview(config);
   return config;
+}
+
+async function waitForHealth(config, version, verifyDatabase) {
+  for (let i = 0; i < 30; i++) {
+    try {
+      const base = `http://127.0.0.1:${config.port}`;
+      const h = await readBoundedJson(`${base}/api/health`, { timeoutMs: 2000 });
+      const v = await readBoundedJson(`${base}/api/version`, { timeoutMs: 2000 });
+      if (h.status === 'ok' && v.version === version) { verifyDatabase(); return; }
+    } catch {
+      // Retry bounded readiness probes; final failure is surfaced to the journal.
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('Health/version/database verification failed');
 }
 
 function createDockerDriver(config, run = command) {
@@ -82,21 +99,8 @@ function createDockerDriver(config, run = command) {
     atomicJson(path.join(root, 'active-image.json'), { services: { app: { image } } });
   }
   async function health(version) {
-    for (let i = 0; i < 30; i++) {
-      try {
-        const base = `http://127.0.0.1:${config.port}`;
-        const h = await readBoundedJson(`${base}/api/health`, { timeoutMs: 2000 });
-        const v = await readBoundedJson(`${base}/api/version`, { timeoutMs: 2000 });
-        if (h.status === 'ok' && v.version === version) {
-          compose('exec', '-T', 'db', 'psql', '-U', 'athena', '-d', 'athena', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1');
-          return;
-        }
-      } catch {
-        // Retry bounded readiness probes; final failure is surfaced to the journal.
-      }
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-    throw new Error('Health/version/database verification failed');
+    return waitForHealth(config, version, () => compose('exec', '-T', 'db', 'psql', '-U', 'athena', '-d', 'athena',
+      '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1'));
   }
   return {
     preflight, validateConfig, select, health,
@@ -159,7 +163,13 @@ function createDockerDriver(config, run = command) {
   };
 }
 
-function createHostUpdater(config, driver = createDockerDriver(config), getRelease = fetchRelease) {
+function createHostDriver(config) {
+  const base = createDockerDriver(config);
+  return config.driver === 'existing-compose'
+    ? require('./athena-existing-driver').createExistingDriver(config, command, digest, base, waitForHealth) : base;
+}
+
+function createHostUpdater(config, driver = createHostDriver(config), getRelease = fetchRelease) {
   const root = config.root, statusDir = path.join(root, 'status'), requestDir = path.join(root, 'requests');
   const journalFile = path.join(statusDir, 'operation.json');
   let journal = readJson(journalFile);
@@ -208,11 +218,12 @@ function createHostUpdater(config, driver = createDockerDriver(config), getRelea
     return name;
   }
   async function restore(name) {
-    const { dir, manifest } = validateCheckpoint(name);
-    driver.validateConfig(true);
+    if (!CHECKPOINT.test(name)) throw new Error('Explicit valid checkpoint name required');
     record({ state: 'running', phase: 'rollback', checkpoint: name });
-    driver.stop(true);
     try {
+      const { dir, manifest } = validateCheckpoint(name);
+      driver.validateConfig(true);
+      driver.stop(true);
       driver.restore(dir, manifest);
       driver.start();
       await driver.health(manifest.version);
@@ -335,4 +346,4 @@ async function main() {
   console.log(`Host ${action} completed`);
 }
 if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { command, loadConfig, createDockerDriver, createHostUpdater, CHECKPOINT };
+module.exports = { command, digest, loadConfig, createDockerDriver, createHostDriver, createHostUpdater, waitForHealth, CHECKPOINT };

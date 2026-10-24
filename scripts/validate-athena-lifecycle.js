@@ -153,7 +153,7 @@ async function main() {
       const dockerfile = [
         `FROM ${baseTag}`, 'USER root',
         `RUN node -e "const fs=require('fs');const p=require('/app/package.json');p.version='${imageVersion}';fs.writeFileSync('/app/package.json',JSON.stringify(p))"`,
-        ...(broken ? ['COPY failing-migration.js /app/migrate/platform.js'] : []),
+        ...(broken ? ['COPY --chmod=644 failing-migration.js /app/migrate/platform.js'] : []),
         'USER snfx', '',
       ].join('\n');
       fs.writeFileSync(path.join(context, 'Dockerfile'), dockerfile);

@@ -16,6 +16,7 @@ const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
 const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
+const { applicationInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -59,7 +60,177 @@ function instance(name, failure) {
   return { root, events, driver, selected: () => selected, updater: createHostUpdater({ root }, driver, async () => release) };
 }
 
+function existingFixture(name) {
+  const root = path.join(temp, name);
+  fs.mkdirSync(root);
+  for (const dir of ['requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
+  const appId = '1'.repeat(64), dbId = '2'.repeat(64), nativeId = '3'.repeat(64);
+  const startedAt = '2026-10-24T10:00:00.000Z', calls = [];
+  const mounts = ['data', 'uploads', 'operator'].map((dir, i) => {
+    const source = path.join(root, dir); fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'canary'), dir);
+    return { Source: source, Destination: ['/app/data', '/app/public/uploads', '/operator'][i],
+      Type: 'bind', RW: true, Propagation: 'rprivate' };
+  });
+  const app = { Id: appId, Name: '/reviewed-app', Image: `sha256:${'4'.repeat(64)}`,
+    Config: { Env: ['PG_DATABASE=application_db', 'PG_USER=app_owner'], User: 'snfx',
+      Cmd: ['node', 'server.js'], Entrypoint: ['docker-entrypoint.sh'], WorkingDir: '/app',
+      Labels: { 'com.docker.compose.project': 'reviewed-project', 'com.docker.compose.service': 'web' } },
+    HostConfig: { PortBindings: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '19999' }] } },
+    Mounts: mounts, State: { Running: true, StartedAt: startedAt },
+    NetworkSettings: { Networks: { external: { NetworkID: '5'.repeat(64), IPAMConfig: null } } } };
+  const identity = { systemIdentifier: '12345678', oid: '16384', name: 'application_db', owner: 'app_owner' };
+  const files = ['legacy.yml', 'environment'].map(file => {
+    const full = path.join(root, file); fs.writeFileSync(full, 'reviewed ' + file);
+    return { path: full, sha256: crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') };
+  });
+  const config = { driver: 'existing-compose', root, project: 'reviewed-project', port: 19999, existing: {
+    service: 'web', appContainerId: appId,
+    applicationSha256: crypto.createHash('sha256').update(JSON.stringify(applicationInvariant(app))).digest('hex'),
+    projectDirectory: root, composeFiles: [files[0].path], files,
+    database: { containerId: dbId, ...identity, user: 'app_owner', dedicatedApplicationDatabase: true },
+    preservedContainers: [dbId, nativeId], preservedStartedAt: { [dbId]: startedAt, [nativeId]: startedAt },
+    nativeGate: { containerId: nativeId, pid: 77 },
+    mounts: mounts.map((m, i) => ({ source: m.Source, target: m.Destination, type: m.Type, writable: m.RW,
+      policy: i < 2 ? 'checkpoint' : 'external',
+      ...(i === 2 ? { reason: 'Independent operator resource; never restored or modified by updater' } : {}) })),
+  } };
+  const observedStartedAt = { ...config.existing.preservedStartedAt };
+  const status = { pid: 77, shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0,
+    terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] }, degradedPlugins: [] };
+  const page = { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
+  let changedOid = identity.oid, currentAppId = appId;
+  const run = (program, args, options = {}) => {
+    calls.push({ program, args, options });
+    if (program === 'docker' && args[0] === 'inspect') {
+      if ([appId, currentAppId].includes(args[1])) return JSON.stringify([{ ...app, Id: currentAppId }]);
+      return JSON.stringify([{ Id: args[1], State: { Running: true,
+        StartedAt: observedStartedAt[args[1]] } }]);
+    }
+    if (program === 'docker' && args.includes('native-read')) {
+      const input = JSON.parse(options.input);
+      return JSON.stringify(input.args.includes('status') ? status : page);
+    }
+    if (program === 'docker' && args.includes('app-read')) return JSON.stringify({ url: 'ws://private.invalid', password: 'private-test-credential' });
+    if (program === 'docker' && args.includes('-p')) return product.version;
+    if (program === 'docker' && args.includes('-e')) return JSON.stringify({ ...identity, oid: changedOid });
+    if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('SELECT json_build_object')) {
+      return JSON.stringify({ ...identity, oid: changedOid });
+    }
+    if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('CREATE DATABASE')) changedOid = '16385';
+    if (program === 'docker' && args[0] === 'compose') {
+      if (args.includes('up')) { currentAppId = '6'.repeat(64); app.State.Running = true; }
+      if (args.includes('ps')) return currentAppId;
+    }
+    if (program === 'docker' && args[0] === 'stop' && args[1] === currentAppId) app.State.Running = false;
+    if (options.outputFile) fs.writeFileSync(options.outputFile, 'private checkpoint');
+    if (program === 'tar' && args[0] === '-czf') fs.writeFileSync(args[1], 'private archive');
+    if (program === 'tar' && args[0] === '-xzf' && args[1].endsWith('state.tar.gz')) {
+      fs.copyFileSync(path.join(path.dirname(args[1]), 'mounts/review.json'), path.join(args[3], 'review.json'));
+    }
+    return '';
+  };
+  const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const bridge = { main(args, execute) {
+    execute('docker', ['exec', appId, 'app-read'], {});
+    execute('docker', ['exec', nativeId, 'native-read'], { input: JSON.stringify({ args }) });
+    return 0;
+  } };
+  const driver = () => createExistingDriver(config, run, digest, { pull: () => release.version },
+    async (_c, _v, verify) => verify(), () => bridge);
+  return { root, config, app, status, page, calls, driver, identity, observedStartedAt };
+}
+
 async function main() {
+  check('existing deployment requires explicit complete dedicated database, mounts and native review', () => {
+    const f = existingFixture('existing-schema');
+    assert.equal(validateReview(f.config), f.config.existing);
+    for (const mutate of [
+      r => { r.database.dedicatedApplicationDatabase = false; },
+      r => { r.database.name = 'postgres'; },
+      r => { r.mounts[0].policy = 'external'; },
+      r => { r.mounts[2].reason = ''; },
+      r => { r.composeFiles.push(path.join(f.root, 'unreviewed.yml')); },
+      r => { delete r.nativeGate; },
+      r => { delete r.preservedStartedAt; },
+      r => { r.mounts[2].source = r.mounts[0].source; },
+      r => { r.mounts[2].source = f.root; },
+      r => { r.mounts[2].target = '/run/docker.sock'; },
+    ]) {
+      const copy = structuredClone(f.config); mutate(copy.existing);
+      assert.throws(() => validateReview(copy));
+    }
+  });
+  check('existing invariant ignores unordered Docker serialization, not changed values or duplicate environment', () => {
+    const f = existingFixture('existing-canonical');
+    f.app.HostConfig.Binds = ['b:b', 'a:a'];
+    f.app.HostConfig.OomKillDisable = null;
+    const expected = applicationInvariant(f.app);
+    f.app.Config.Env.reverse(); f.app.HostConfig.Binds.reverse(); f.app.HostConfig.OomKillDisable = false;
+    assert.deepEqual(applicationInvariant(f.app), expected);
+    f.app.Config.Env.push('PG_DATABASE=other');
+    assert.throws(() => applicationInvariant(f.app), /Duplicate/);
+  });
+  check('existing preflight rejects configuration, mounts, networks, database and active native drift before writes', () => {
+    const f = existingFixture('existing-drift'), driver = f.driver();
+    assert.equal(driver.preflight().version, product.version);
+    for (const [apply, revert] of [
+      [() => { f.app.Config.Env.push('INJECTED=changed'); }, () => { f.app.Config.Env.pop(); }],
+      [() => { f.app.Mounts[0].RW = false; }, () => { f.app.Mounts[0].RW = true; }],
+      [() => { f.app.NetworkSettings.Networks.external.NetworkID = 'wrong'; },
+        () => { f.app.NetworkSettings.Networks.external.NetworkID = '5'.repeat(64); }],
+      [() => { f.identity.systemIdentifier = '999'; }, () => { f.identity.systemIdentifier = '12345678'; }],
+      [() => { f.status.shutdownBudget.activeWork.rootRequests = 1; },
+        () => { f.status.shutdownBudget.activeWork.rootRequests = 0; }],
+      [() => { f.page.totalCount = 1; }, () => { f.page.totalCount = 0; }],
+      [() => { f.status.pid = 78; }, () => { f.status.pid = 77; }],
+      [() => { f.observedStartedAt[f.config.existing.nativeGate.containerId] = '2026-10-24T11:00:00Z'; },
+        () => { f.observedStartedAt[f.config.existing.nativeGate.containerId] = '2026-10-24T10:00:00.000Z'; }],
+    ]) {
+      apply(); assert.throws(() => driver.preflight()); revert();
+    }
+    fs.appendFileSync(f.config.existing.files[1].path, 'drift');
+    assert.throws(() => driver.preflight(), /file drift/);
+    assert.equal(f.calls.some(c => ['stop', 'up', 'run', 'pg_dump'].some(arg => c.args.includes(arg))), false);
+  });
+  check('stopped-app native gate requires private config-bound credentials and complete real idle proof', () => {
+    const f = existingFixture('existing-cached-native'), driver = f.driver();
+    driver.preflight();
+    driver.stop();
+    const file = path.join(f.root, 'native-gate-secret.json'), good = readJson(file);
+    atomicJson(file, { ...good, reviewHash: 'wrong' });
+    assert.throws(() => driver.stop(true), /recovery credential/);
+    atomicJson(file, { ...good, connection: {} });
+    assert.throws(() => driver.stop(true), /recovery connection/);
+    atomicJson(file, good);
+    f.status.shutdownBudget.writeCustody.push('active-writer');
+    assert.throws(() => driver.stop(true), /unverifiable owner/);
+    f.status.shutdownBudget.writeCustody.pop();
+    driver.stop(true);
+    assert.equal(f.app.State.Running, false);
+  });
+  await test('existing driver checkpoints only app mounts and dedicated DB, preserves independent services through restore', async () => {
+    const f = existingFixture('existing-restore'), driver = f.driver();
+    const installed = driver.preflight(), checkpoint = path.join(f.root, 'recovery/checkpoint');
+    fs.mkdirSync(checkpoint);
+    driver.stop(); driver.backup(checkpoint, installed); driver.snapshot(checkpoint);
+    driver.select(release.image); driver.migrate(); driver.start(); await driver.health(release.version);
+    driver.stop(true);
+    assert.throws(() => driver.restore(checkpoint, { ...installed, existingReviewSha256: 'wrong' }), /different reviewed/);
+    driver.restore(checkpoint, installed); driver.start(); await driver.health(product.version);
+    assert.equal(fs.readFileSync(path.join(f.root, 'operator/canary'), 'utf8'), 'operator');
+    for (const c of f.calls.filter(c => c.program === 'docker' && c.args[0] === 'compose'
+      && ['up', 'run'].some(arg => c.args.includes(arg)))) {
+      assert.ok(c.args.includes('--no-deps'));
+      assert.ok(c.args.includes('web'));
+      assert.equal(c.args.includes('db'), false);
+    }
+    const drops = f.calls.filter(c => c.args.some(arg => arg.startsWith('DROP DATABASE')));
+    assert.equal(drops.length, 1);
+    assert.equal(drops[0].args.at(-1), 'DROP DATABASE "application_db" WITH (FORCE)');
+    assert.equal(f.calls.some(c => c.program === 'tar' && c.args.includes(path.join(f.root, 'operator'))), false);
+    assert.ok(fs.readdirSync(f.root).some(name => name.startsWith('data.athena-displaced-')));
+  });
   check('single authoritative product version and numeric semantic comparison', () => {
     assert.equal(product.version, require('../package.json').version);
     assert.equal(compareVersions('5.9.0', '5.10.0'), -1);
@@ -209,6 +380,20 @@ async function main() {
     atomicJson(path.join(i.root, 'requests', 'pending.json'), { id: crypto.randomUUID(), version: release.version, image: 'evil/image:latest' });
     await assert.rejects(i.updater.tick(), /no longer valid/);
     assert.equal(i.events.includes('stop'), false);
+  });
+  await test('rollback prevalidation failure keeps maintenance active instead of a success-shaped failed journal', async () => {
+    const i = instance('rollback-prevalidation', 'migration');
+    i.driver.validateConfig = () => { throw new Error('reviewed topology drift'); };
+    atomicJson(path.join(i.root, 'requests', 'pending.json'),
+      { id: crypto.randomUUID(), version: release.version, image: release.image });
+    await assert.rejects(i.updater.tick(), /reviewed topology drift/);
+    const journal = readJson(path.join(i.root, 'status/operation.json'));
+    assert.equal(journal.state, 'rollback_failed');
+    let status;
+    updateMaintenance({ ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') })({ method: 'POST' }, {
+      status(code) { status = code; return this; }, json() {},
+    }, () => assert.fail('unsafe writes must remain blocked'));
+    assert.equal(status, 503);
   });
   check('maintenance pauses unsafe writes and fails closed when host status is corrupt', () => {
     const i = instance('maintenance');
