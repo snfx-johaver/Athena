@@ -164,7 +164,6 @@
       <div class="admin-section-tablist" data-admin-tabs="appearance" hidden>
         <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
-        <a href="#appearance" class="sidebar-link" data-panel="appearance">Colors &amp; Effects</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
         <a href="#integrations" class="sidebar-link" data-panel="integrations">Integrations</a>
@@ -226,7 +225,6 @@
           <div class="sidebar-group-label">Layout &amp; Theme</div>
         <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
-        <a href="#appearance" class="sidebar-link" data-panel="appearance">Colors &amp; Effects</a>
         </div>
         <div class="sidebar-group">
           <div class="sidebar-group-label">Connections</div>
@@ -1423,73 +1421,6 @@
         </div>
       </div>
 
-      <div class="panel" id="panel-appearance">
-        <h2>Colors &amp; Effects</h2>
-        <p class="panel-desc">Configure visual colors and visitor startup effects. Select the active theme in the Theme tab.</p>
-        <div class="settings-sections">
-          <div class="content-block">
-            <h3>Colors</h3>
-            <div class="form-group">
-              <label for="set-accent">Accent Color</label>
-              <input type="color" id="set-accent" class="input-color" />
-            </div>
-            <div class="form-group">
-              <label for="set-theme">Theme</label>
-              <select id="set-theme" class="input" title="Site theme">
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-                <option value="auto">Auto (system)</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" id="save-appearance-btn">Save Colors</button>
-            <div id="appearance-status" class="status-msg" role="status"></div>
-          </div>
-
-          <div class="content-block">
-            <h3>Visual Feature Defaults</h3>
-            <p class="block-desc">Set which visual effects are on or off when the site first loads for a visitor.</p>
-            <div class="form-group">
-              <label for="set-default-jellyfish">Jellyfish</label>
-              <select id="set-default-jellyfish" class="input" title="Jellyfish default">
-                <option value="on">On (default)</option>
-                <option value="off">Off</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-bubbles">Soap Bubbles</label>
-              <select id="set-default-bubbles" class="input" title="Bubbles default">
-                <option value="off">Off (default)</option>
-                <option value="on">On</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-snowflakes">Snowflakes</label>
-              <select id="set-default-snowflakes" class="input" title="Snowflakes default">
-                <option value="off">Off (default)</option>
-                <option value="on">On</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-coderain">Code Rain</label>
-              <select id="set-default-coderain" class="input" title="Code Rain default">
-                <option value="off">Off (default)</option>
-                <option value="on">On</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-theme">Theme</label>
-              <select id="set-default-theme" class="input" title="Theme default">
-                <option value="auto">Auto (follow system)</option>
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" id="save-visual-defaults-btn">Save Visual Defaults</button>
-            <div id="visual-defaults-status" class="status-msg" role="status"></div>
-          </div>
-        </div>
-      </div>
-
       <div class="panel" id="panel-identity">
         <h2>System Identity</h2>
         <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
@@ -1529,8 +1460,8 @@
       </div>
 
       <div class="panel" id="panel-design">
-        <h2>Layout &amp; Theme</h2>
-        <p class="panel-desc">Select a theme to edit its own models, texture and visual settings. Save Design applies the selected theme; other themes retain their settings.</p>
+        <h2>Theme</h2>
+        <p class="panel-desc">Select a theme to edit its own models, texture and visual settings. Save Design applies the selected theme; other themes retain their settings. Colors and visitor startup effects are configured here too.</p>
         <div class="settings-sections">
           <div class="content-block">
             <h3>Theme</h3>
@@ -1574,6 +1505,65 @@
             <div id="instance-preview-status" class="status-msg" role="status"></div>
             <button type="button" class="btn btn-primary" id="instance-design-save">Save Design</button>
             <div id="instance-design-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Colors</h3>
+            <div class="form-group">
+              <label for="set-accent">Accent Color</label>
+              <input type="color" id="set-accent" class="input-color" />
+            </div>
+            <div class="form-group">
+              <label for="set-theme">Theme</label>
+              <select id="set-theme" class="input" title="Site theme">
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+                <option value="auto">Auto (system)</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="save-appearance-btn">Save Colors</button>
+            <div id="appearance-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Visual Feature Defaults</h3>
+            <p class="block-desc">Set which visual effects are on or off when the site first loads for a visitor.</p>
+            <div class="form-group">
+              <label for="set-default-jellyfish">Jellyfish</label>
+              <select id="set-default-jellyfish" class="input" title="Jellyfish default">
+                <option value="on">On (default)</option>
+                <option value="off">Off</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-bubbles">Soap Bubbles</label>
+              <select id="set-default-bubbles" class="input" title="Bubbles default">
+                <option value="off">Off (default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-snowflakes">Snowflakes</label>
+              <select id="set-default-snowflakes" class="input" title="Snowflakes default">
+                <option value="off">Off (default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-coderain">Code Rain</label>
+              <select id="set-default-coderain" class="input" title="Code Rain default">
+                <option value="off">Off (default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-theme">Theme</label>
+              <select id="set-default-theme" class="input" title="Theme default">
+                <option value="auto">Auto (follow system)</option>
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="save-visual-defaults-btn">Save Visual Defaults</button>
+            <div id="visual-defaults-status" class="status-msg" role="status"></div>
           </div>
         </div>
       </div>
@@ -1850,7 +1840,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=101"></script>
+  <script src="/js/admin.js?v=102"></script>
   <script src="/js/platform-updates.js?v=2"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=1"></script>

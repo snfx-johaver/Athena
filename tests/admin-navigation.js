@@ -30,6 +30,49 @@ function test(name, fn) {
 
 console.log('Admin navigation');
 
+test('old appearance links activate Theme on initial load and direct navigation', () => {
+  const nodes = new Map();
+  function node() {
+    return { dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, removeAttribute() {} };
+  }
+  for (const id of [...html.matchAll(/id="([^"]+)"/g)].map(match => match[1])) nodes.set(id, node());
+  const links = [...html.matchAll(/class="sidebar-link[^"]*" data-panel="([^"]+)"/g)]
+    .map(match => ({ ...node(), dataset: { panel: match[1] } }));
+  let hash = '#appearance';
+  const context = {
+    document: {
+      getElementById: id => nodes.get(id),
+      querySelectorAll: selector => selector.startsWith('.sidebar-link') ? links
+        : selector === '.panel' ? [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value) : [],
+      querySelector: selector => {
+        const panel = selector.match(/data-panel="([^"]+)"/)?.[1];
+        return panel ? links.find(link => link.dataset.panel === panel) : null;
+      },
+    },
+    window: {
+      location: { get hash() { return hash; } },
+      history: { replaceState: (_state, _title, value) => { hash = value; } },
+      scrollTo() {}, setTimeout: callback => callback(),
+    },
+    closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
+    loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {},
+    refreshCopilotAccount() {}, loadWidgets() {}, loadUsers() {},
+  };
+  const activate = js.match(/^  function activateAdminPanel\([^]*?^  \}/m)?.[0];
+  const dashboard = js.match(/^  function showDashboard\([^]*?^  \}/m)?.[0];
+  assert(activate && dashboard);
+  vm.runInNewContext(activate + '\n' + dashboard, context);
+  for (const link of links) link.click = () => context.activateAdminPanel(link.dataset.panel);
+  context.showDashboard();
+  assert.strictEqual(hash, '#design');
+  assert.strictEqual(nodes.get('admin-current-panel').textContent, 'Theme');
+  hash = '#appearance';
+  context.activateAdminPanel('appearance');
+  assert.strictEqual(hash, '#design');
+  assert.strictEqual(nodes.has('panel-appearance'), false);
+});
+
 test('admin pages are excluded from search indexing without hiding the public site', () => {
   assert.match(html, /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet"\s*\/>/);
   assert.match(publicHtml, /<meta name="robots" content="index, follow"\s*\/>/);
@@ -121,7 +164,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
     Overview: ['dashboard'],
     Content: ['content', 'blog', 'shortlinks'],
     Frost: ['command', 'widgets'],
-    'Layout &amp; Theme': ['layout', 'design', 'appearance'],
+    'Layout &amp; Theme': ['layout', 'design'],
     Connections: ['integrations', 'database'],
     Operations: ['logs', 'audit'],
     Administration: ['users', 'identity', 'music', 'settings', 'updates'],
@@ -150,15 +193,18 @@ test('layout and visual controls live under Layout & Theme, not general settings
     .map(match => [match[1], match[2]]));
   for (const id of ['set-accent', 'set-theme', 'set-default-jellyfish', 'set-default-bubbles',
     'set-default-snowflakes', 'set-default-coderain', 'set-default-theme']) {
-    assert(panels.appearance.includes(`id="${id}"`), `${id} belongs in Colors & Effects`);
+    assert(panels.design.includes(`id="${id}"`), `${id} belongs in Theme`);
     assert(!panels.settings.includes(`id="${id}"`), `${id} must leave general settings`);
     assert.strictEqual(html.split(`id="${id}"`).length - 1, 1, `${id} must not be duplicated`);
   }
   assert(panels.layout.includes('id="page-manager"'));
   assert(!panels.content.includes('id="page-manager"'));
-  for (const panel of ['layout', 'design', 'appearance']) {
+  for (const panel of ['layout', 'design']) {
     assert.match(js, new RegExp(`${panel}: 'appearance'`));
   }
+  assert.doesNotMatch(html, /id="panel-appearance"|data-panel="appearance"|href="#appearance"/);
+  assert.match(panels.design, /<h3>Colors<\/h3>/);
+  assert.match(panels.design, /<h3>Visual Feature Defaults<\/h3>/);
   assert.doesNotMatch(html, /data-panel="models3d"|id="panel-models3d"|id="set-main-model"/);
   for (const id of ['instance-model-override', 'instance-spine-model-override',
     'instance-texture-override', 'instance-glowing-eyes', 'instance-design-preview', 'model-preview-canvas']) {
@@ -287,18 +333,28 @@ async function checkSplitDefaults() {
   let failRead = false;
   let failWrite = false;
   let writes = 0;
+  const settings = { accentColor: '#123456', theme: 'light', siteName: 'Local instance',
+    themeProfiles: { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } } };
   const context = {
     window: { dispatchEvent() {} },
     CustomEvent: class {},
-    document: { getElementById: id => nodes[id] ||= {} },
+    document: { getElementById: id => nodes[id] ||= {
+      value: '', style: {}, addEventListener(name, handler) { this[name] = handler; },
+    } },
     headers: () => ({}),
     fetch: async (url, options) => {
+      if (url === '/api/admin/settings' && !options.method) return { json: async () => ({ ...settings, defaults: current }) };
+      if (url === '/api/songs') return { json: async () => [] };
       assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
       if (options.method !== 'PUT') return {
         ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ defaults: current }),
       };
       writes++;
-      if (!failWrite) current = JSON.parse(options.body).defaults;
+      if (!failWrite) {
+        const submitted = JSON.parse(options.body);
+        if (submitted.defaults) current = submitted.defaults;
+        else Object.assign(settings, submitted);
+      }
       return { ok: !failWrite, status: failWrite ? 500 : 200 };
     },
   };
@@ -327,8 +383,42 @@ async function checkSplitDefaults() {
   await context.saveDefaultFields({ snowflakes: false }, 'visual-defaults-status');
   assert.strictEqual(current.snowflakes, true, 'failed writes must not claim persistence');
   assert.strictEqual(nodes['visual-defaults-status'].className, 'status-msg error');
+  failWrite = false;
+  const load = js.match(/^  async function loadSettings\([^]*?^  \}/m);
+  assert(load);
+  vm.runInNewContext(load[0], context);
+  for (const id of ['save-appearance-btn', 'save-visual-defaults-btn']) {
+    const start = js.indexOf(`  document.getElementById('${id}').addEventListener`);
+    const end = js.indexOf('\n  });', start);
+    assert(start > 0 && end > start);
+    assert(html.includes(`id="${id}"`));
+    vm.runInNewContext(js.slice(start, end + '\n  });'.length), context);
+  }
+  await context.loadSettings();
+  assert.strictEqual(nodes['set-accent'].value, '#123456');
+  assert.strictEqual(nodes['set-theme'].value, 'light');
+  assert.strictEqual(nodes['set-default-snowflakes'].value, 'on');
+  nodes['set-accent'].value = '#abcdef';
+  nodes['set-theme'].value = 'dark';
+  nodes['save-appearance-btn'].click();
+  for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(settings.accentColor, '#abcdef');
+  assert.strictEqual(settings.theme, 'dark');
+  nodes['set-default-bubbles'].value = 'on';
+  nodes['set-default-coderain'].value = 'on';
+  nodes['save-visual-defaults-btn'].click();
+  for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(current.bubbles, true);
+  assert.strictEqual(current.coderain, true);
+  assert.strictEqual(current.music, 'off');
+  assert.strictEqual(current.frostMicEnabled, true);
+  assert.deepStrictEqual(settings.themeProfiles, { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } });
+  await context.loadSettings();
+  assert.strictEqual(nodes['set-accent'].value, '#abcdef');
+  assert.strictEqual(nodes['set-default-bubbles'].value, 'on');
+  assert.strictEqual(nodes['set-default-coderain'].value, 'on');
   passed++;
-  console.log('  ✓ split visual and runtime saves preserve other defaults and surface read/write failures');
+  console.log('  ✓ moved Theme controls load/save/reload values, retain profiles and runtime defaults, and surface failures');
   console.log(`\n${passed} admin navigation checks passed.`);
 }
 async function checkDatabaseStorage() {

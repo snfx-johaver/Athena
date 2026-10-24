@@ -233,7 +233,8 @@
     loadUsers();
     if (window.SNFXInstanceAdmin) void window.SNFXInstanceAdmin.load();
     window.setTimeout(() => {
-      const [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
+      let [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
+      if (requestedPanel === 'appearance') requestedPanel = 'design';
       const initialLink = document.querySelector(`.sidebar-link[data-panel="${requestedPanel || 'dashboard'}"]`);
       if (initialLink) initialLink.click();
     }, 0);
@@ -426,7 +427,6 @@
     shortlinks: 'content',
     command: 'frost',
     widgets: 'frost',
-    appearance: 'appearance',
     layout: 'appearance',
     integrations: 'connections',
     database: 'connections',
@@ -453,8 +453,7 @@
     audit: 'Audit Trail',
     users: 'Users',
     identity: 'Identity',
-    design: 'Design',
-    appearance: 'Colors & Effects',
+    design: 'Theme',
     layout: 'Pages & Order',
     music: 'Music',
     settings: 'Settings',
@@ -462,6 +461,7 @@
   };
 
   function activateAdminPanel(panel, updateLocation = true) {
+    if (panel === 'appearance') panel = 'design';
     const target = document.getElementById(`panel-${panel}`);
     if (!target) return;
 
