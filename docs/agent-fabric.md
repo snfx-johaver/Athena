@@ -64,7 +64,10 @@ first. Other widgets explicitly report refresh unavailable.
 
 `presentation_clear_widget` means `mode: dismiss`: it uses the existing widget
 close control and layout preference, preserving positions, source data, boards
-and task/audit history. Both tools require current native session/run context,
+and task/audit history. Both tools require current native agent/session identity
+and the V2 `assertInvocationCurrent` capability, which owns invocation/run
+currency. The native plugin factory does not expose a `runId` field; it must
+not be invented or required from model arguments. Both tools
 accept only `widgetId`, and return **requested**, never refreshed or cleared.
 Their direct/deferred tool results require exact tool/type/run/session binding;
 SNFX supplies task/run/request IDs and the browser's current owned conversation
@@ -73,6 +76,16 @@ reads, rejects results retired by account, conversation or newer chat turns,
 and reports source failures explicitly.
 No browser acknowledgement is sent back to the model; a tool result alone
 cannot certify that the browser applied the request.
+
+To qualify this binding against an installed native build, run
+`node integrations/openclaw/qualify-presentation-context.mjs DISPOSABLE_DIST PACKAGED_PRESENTATION_MODULE`
+in a disposable `--network none` container, without live configuration or data.
+The qualifier makes temporary export-only copies beside the installed modules,
+then runs the installed input, V2 factory, lifecycle and callback code with
+fixture grants and a fixture catalogue. It covers current invocation without
+`runId`, missing authority, retirement, session crossing, plugin unload and
+forged parameters. It is not model or browser acceptance; the pre-fix module
+must fail its current-invocation positive control.
 
 `node tests/openclaw-conversation.js` and `node tests/frost-native-entry.js`
 exercise supported shapes, actual task routing, negative ownership/replay/

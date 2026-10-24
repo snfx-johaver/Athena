@@ -326,7 +326,7 @@ async function main() {
   let fixture = catalog;
   let receipt;
   const requests = [];
-  const actor = { agentId: 'main', sessionKey: 'agent:main:fixture', runId: 'run-fixture', assertInvocationCurrent() {} };
+  const actor = { agentId: 'main', sessionKey: 'agent:main:fixture', assertInvocationCurrent() {} };
   function tools(options = {}, context = actor) {
     const registered = {};
     registerPresentationTools({ registerTool: registration => {
@@ -398,7 +398,11 @@ async function main() {
     for (const field of ['data', 'html', 'runId', 'sessionKey', 'owner', 'behavior']) {
       await assert.rejects(invoke(name, { widgetId: 'agent-grid', [field]: 'forged' }), /Invalid/);
     }
-    await assert.rejects(tools({}, {})[name].execute('x', { widgetId: 'agent-grid' }), /session\/run context/);
+    for (const context of [{}, { ...actor, agentId: '' }, { ...actor, sessionKey: '' },
+      { ...actor, assertInvocationCurrent: undefined }]) {
+      await assert.rejects(tools({}, context)[name].execute('x', { widgetId: 'agent-grid' }),
+        /native session invocation context/);
+    }
     await assert.rejects(tools({}, { ...actor, assertInvocationCurrent() { throw new Error('Retired'); } })[name]
       .execute('x', { widgetId: 'agent-grid' }), /Retired/);
     let checks = 0;

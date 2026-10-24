@@ -164,9 +164,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           const assertCurrent = () => {
             if (typeof context?.agentId !== "string" || !context.agentId.trim()
                 || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
-                || typeof context.runId !== "string" || !context.runId.trim()
                 || typeof context.assertInvocationCurrent !== "function") {
-              throw new Error("Widget operation requires current native session/run context");
+              throw new Error("Widget operation requires current native session invocation context");
             }
             context.assertInvocationCurrent();
           };
