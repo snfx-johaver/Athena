@@ -153,7 +153,7 @@ if (RETRY_SRC) {
 // ---------------------------------------------------------------------------
 
 function report() {
-  const chatCall = /CHAT_ENDPOINT[^]{0,1000}?\}\s*,\s*\{([^}]*)\}\s*\)/.exec(VOICE_SRC);
+  const chatCall = /this\._fetchWithRetry\(this\.config\.CHAT_ENDPOINT,[^]*?\}, \{([^}]*)\}\);/.exec(VOICE_SRC);
   check('the voice chat call still passes retry options', Boolean(chatCall));
   if (chatCall) {
     check('the voice chat call opts OUT of retrying a timeout',
@@ -188,7 +188,10 @@ function report() {
   // 3. an abandoned run is cancelled, not merely un-awaited
   // ---------------------------------------------------------------------------
 
-  const openclawBranch = (/provider === 'openclaw'[^]*?(?=\} else \{|\n\s*\} catch)/.exec(SERVER_SRC) || [''])[0];
+  const branchStart = SERVER_SRC.indexOf("} else if (provider === 'openclaw') {");
+  const branchEnd = SERVER_SRC.indexOf('\n    } else {', branchStart + 1);
+  const openclawBranch = branchStart >= 0 && branchEnd > branchStart
+    ? SERVER_SRC.slice(branchStart, branchEnd) : '';
   check('the /api/ai/chat openclaw branch was located', openclawBranch.length > 0);
   check('the openclaw branch binds genuine client-abandonment signals',
     /bindClientAbandonment/.test(openclawBranch),
@@ -205,7 +208,7 @@ function report() {
     /'sessions\.abort'/.test(AGENT_SRC),
     'this is the gateway method that actually stops a run and its tool calls');
   check('the abort is best-effort and cannot throw at a departed caller',
-    /sessions\.abort'[^]{0,200}?\.catch\(/.test(AGENT_SRC));
+    /async function confirmRemoteStop\(\) \{\s*try \{[^]*?await client\.request\('sessions\.abort'[^]*?\} catch \{[^]*?return false;\s*\}/.test(AGENT_SRC));
   check('the abort listener is removed before the gateway socket closes',
     /removeEventListener\(\s*'abort'/.test(AGENT_SRC),
     'otherwise a late abort fires down a client being torn down');
