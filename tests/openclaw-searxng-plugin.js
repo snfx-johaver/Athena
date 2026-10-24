@@ -129,13 +129,14 @@ check('the config patch uses an env SecretRef and selects web_search', () => {
   assert.doesNotMatch(patch, /192\.168\.|localhost|127\.0\.0\.1/);
 });
 
-check('architecture keeps the shared proxy but removes OpenClaw duplication', () => {
+check('architecture keeps bounded site search without inventing a removed MCP proxy', () => {
   const now = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'tabs', 'now.html'), 'utf8');
-  assert.match(now, /official SearXNG plugin/);
-  assert.match(now, /eight MCP proxies/);
+  assert.match(now, /bounded SearXNG endpoint\. OpenClaw uses the official plugin/);
+  assert.match(now, /no SearXNG MCP proxy was present/);
   assert.doesNotMatch(now, /all nine proxies by IP and port/);
   const topology = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'topology.js'), 'utf8');
-  assert.match(topology, /mcp-proxy-searxng/);
+  assert.match(topology, /'search', 'SearXNG search'/);
+  assert.doesNotMatch(topology, /mcp-proxy-searxng/);
 });
 
 check('the runbook requires the direct JSON GET API rather than an MCP endpoint', () => {
