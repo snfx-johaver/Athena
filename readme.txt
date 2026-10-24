@@ -1316,6 +1316,7 @@ snfx-online/
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
+    siteMetadata.js           Configured site metadata and safe server-rendered public identity
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
@@ -1405,6 +1406,7 @@ snfx-online/
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
+    homeAssistantWidgetConfig.js Explicit instance-owned Home Assistant entity mapping validation
     hermesAgent.js            Authenticated Hermes health and model probe
     aiStreamRelay.js         Shared semantic completion contract for direct AI SSE relays
     postOrder.js              Blog post read order & move-one-step arithmetic
@@ -1572,6 +1574,7 @@ snfx-online/
     frost-runtime-presentation.js Native widget presentation
     frost-visual-audio.js   Visual audio projection
     installation-defaults.js Generic installation defaults and missing configuration
+    instance-config-portability.js Generic defaults and saved instance identity/entity round trips
     instance-presentation.js Instance appearance and theme controls
     instance-settings-persistence.js Instance settings migration and persistence
     keeper-composed-acceptance.js Disposable composed Keeper integration
