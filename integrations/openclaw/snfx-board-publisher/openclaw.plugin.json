@@ -18,6 +18,12 @@
         "type": "boolean",
         "description": "Use explicit native presentation and Keeper; retire legacy contract-knowledge sync and automatic specialist board publishing."
       },
+      "envoyVoicePath": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^/",
+        "description": "Explicit local read-only canonical voice file for ENVOY drafting. No installation-specific default."
+      },
       "trustedSNFXDeviceId": {
         "type": "string",
         "pattern": "^[a-f0-9]{64}$"
@@ -80,6 +86,10 @@
     }
   },
   "uiHints": {
+    "envoyVoicePath": {
+      "label": "Local ENVOY voice file",
+      "help": "Absolute native path to preserved local public-writing guidance; alternatively set SNFX_ENVOY_VOICE_PATH."
+    },
     "endpoint": {
       "label": "SNFX board endpoint",
       "help": "HTTPS URL for the existing SNFX /api/frost/boards ingest route."

@@ -1,15 +1,12 @@
 'use strict';
 
+const { localEndpoint } = require('../local-endpoint.cjs');
+
 function configurePrivateMemory(source) {
   if (!source.agents?.entries?.main || !source.models?.providers?.ollama?.baseUrl) {
     throw new Error('Private memory requires the native main agent and a configured local Ollama provider');
   }
-  const endpoint = new URL(source.models.providers.ollama.baseUrl);
-  if (endpoint.protocol !== 'http:' || endpoint.hostname !== '192.168.1.5'
-      || endpoint.port !== '10000' || endpoint.username || endpoint.password
-      || endpoint.search || endpoint.hash || !['', '/'].includes(endpoint.pathname)) {
-    throw new Error('Private memory requires the reviewed local Ollama endpoint');
-  }
+  const endpoint = localEndpoint(source.models.providers.ollama.baseUrl, { label: 'Private memory' });
   const config = structuredClone(source);
   config.memory = {
     ...config.memory,
@@ -19,7 +16,7 @@ function configurePrivateMemory(source) {
       provider: 'ollama',
       model: 'nomic-embed-text:latest',
       fallback: 'none',
-      remote: { baseUrl: endpoint.origin, apiKey: 'ollama-local' },
+      remote: { baseUrl: endpoint, apiKey: 'ollama-local' },
       rememberAcrossConversations: false,
       sources: ['memory'],
       experimental: { sessionMemory: false },

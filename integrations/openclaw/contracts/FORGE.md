@@ -12,7 +12,7 @@ Every delegated task must provide:
 - the smallest relevant validation command;
 - timeout (default 30 minutes) and at most one retry for a transient runtime
   or transport failure;
-- approval boundary: Joris-approved exact private engineering scope and target
+- approval boundary: user-approved exact private engineering scope and target
   authorize existing implementation and shipping mechanics through verification.
   KEEPER review cannot create execution authority. Public-repository GitHub writes,
   new exposure, credentials, permissions, protected exports and cross-runtime

@@ -8,7 +8,7 @@ const { buildNativeCandidate } = require('../build-native-candidate.cjs');
 const STATE_ROOT = '/home/node/.openclaw';
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 
-function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
+function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGenericGuidance = false } = {}) {
   if (JSON.stringify(source).includes('__OPENCLAW_REDACTED__')) {
     throw new Error('Complete target requires private unredacted configuration, not a CLI display snapshot');
   }
@@ -22,15 +22,19 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
       || endpoint.search || endpoint.hash || !endpoint.pathname.endsWith('/api/frost/keeper-native')) {
     throw new Error('Keeper requires an HTTPS native bridge endpoint without embedded credentials');
   }
-  const rehearsal = createStage(source);
+  if (typeof useGenericGuidance !== 'boolean' || (guidance !== undefined && useGenericGuidance)
+      || (guidance === undefined && !useGenericGuidance)) {
+    throw new Error('Complete target requires explicit local guidance or useGenericGuidance: true for a new generic installation');
+  }
+  const rehearsal = createStage(source, { guidance });
   const config = buildNativeCandidate(source);
   const files = {};
   for (const [name, content] of Object.entries(rehearsal.files)) {
     if (name === 'openclaw.stage.json') continue;
-    files[name] = content.replaceAll(
+    files[name] = name.endsWith('/AGENTS.md') ? content.replace(
       'This isolated rehearsal has no live integration credentials, active channels or automation.',
       'Use native tools and approvals. Automation definitions do not mean schedules are active.',
-    );
+    ) : content;
   }
   for (const [id, entry] of Object.entries(config.agents.entries)) {
     const oldAgentDir = entry.agentDir || `${STATE_ROOT}/agents/${id}/agent`;
@@ -47,7 +51,7 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
   delete config.agents.defaults.skills;
   config.agents.defaults.systemAgent = { agentId: 'main' };
   config.agents.defaults.heartbeat = { agentId: 'main', every: '0m' };
-  config.agents.entries.main.identity = { name: 'Frost' };
+  config.agents.entries.main.identity = config.agents.entries.main.identity || { name: 'Frost' };
   config.skills = structuredClone(source.skills || {});
   config.memory = { search: { enabled: false } };
   config.cron = { ...config.cron, enabled: false, triggers: { enabled: false } };
@@ -90,6 +94,7 @@ function createTarget(source, { runtimeRoot, keeperEndpoint } = {}) {
       runtimeRoot,
       retainedAgents: Object.keys(config.agents.entries),
       guidance: rehearsal.manifest.guidance,
+      guidanceOrigin: rehearsal.manifest.guidanceOrigin,
       authProfileHandling: {
         mainAgentDir: config.agents.entries.main.agentDir,
         workers: 'native-inherit-main',

@@ -91,6 +91,76 @@ specialist routing or local plugin restrictions can still block primary
 operation. Compose this API with the fresh-guidance rehearsal, qualify those
 surfaces separately, and obtain owner approval before any live cutover.
 
+### Reusable defaults and private local guidance
+
+Repository `frost-core/guidance/FROST.md`, `VOICE.md`, personas and ENVOY
+instructions contain reusable architecture/methods, not a particular user's
+name, signature, employer alignment, newsletter format or personal voice.
+Personal identity and communication preferences belong in the installation's
+existing Admin-backed user settings or explicit untracked native deployment
+inputs. These builders do not read Admin tables, introduce a prompt loader or
+deploy anything.
+
+`createStage(source, { guidance })` accepts a complete object with exactly
+`'FROST.md'` and `'VOICE.md'` string values. Both files must be nonempty, valid
+text of at most 64,000 UTF-8 bytes each. Their exact bytes are shared across
+the native agents and hashed into the existing projection/manifest. Omitted
+guidance produces a generic isolated rehearsal, with
+`manifest.guidanceOrigin: "repository-generic"`; explicit inputs produce
+`"explicit-local"`. Empty or partial input fails, rather than silently
+falling back. The CLI equivalent is:
+
+```bash
+node scripts/stage-frost-rebuild.js \
+  --source /private/resolved-openclaw.json --output /private/new-rehearsal \
+  --guidance-directory /private/native-profile
+```
+
+`createTarget(source, options)` now requires either that complete local
+`guidance` object or `useGenericGuidance: true` for a deliberately generic new
+installation, never both. It preserves an existing configured main identity.
+It does not infer a personal profile from the repository author or replace
+installed identity/voice files as a side effect of an update.
+
+**Existing-installation migration is explicit and not executed here.** Before
+any coordinated candidate rollout, privately back up the currently effective
+native identity/voice files and projections, export any intended Admin-backed
+values through the existing settings mechanism and materialize the complete
+local `FROST.md`/`VOICE.md` pair outside the checkout. Retain the personal text
+and existing native authority; verify source hashes and review intended
+architecture changes before a fresh candidate is built. Do not deploy generic
+repository defaults over those installed files or commit the local profile.
+Existing schedules, credentials, permissions, conversations and Boards are
+not migrated by this source change.
+
+New disabled board/inventory candidates use generic UTC unless a local time
+zone is supplied. Inventory builders also accept an explicit `cron` expression.
+Existing installed jobs retain their actual cadence/time zone; do not recreate
+them from generic defaults during an upgrade.
+
+`configurePrivateMemory` takes its endpoint only from the explicitly configured
+`models.providers.ollama.baseUrl`; no installation IP or port is supplied.
+`createIsolatedTalkProfile` now requires `modelBaseUrl` explicitly. Both use
+`local-endpoint.cjs`: HTTP(S), no embedded credentials/query/fragment, an Ollama
+origin or Talk `/v1` path respectively, and a local literal address or local
+service name. Loopback, RFC1918, IPv6 ULA, Docker single-label names and
+`.local`/`.internal`/`.home.arpa`/`.localhost` names are supported. This syntax
+validation does not prove DNS routing or service readiness; keep local routing
+and egress under the deployment's control. Empty, external or malformed
+endpoints fail. Main-only recall, excluded chat types, no external fallback,
+and isolated Talk's disabled tools/schedules/memory remain unchanged.
+Copy the shared endpoint helper alongside these source builders when using
+them in a disposable qualifier.
+
+ENVOY draft preparation now requires an explicit absolute local voice path
+in publisher plugin `config.envoyVoicePath` or local
+`SNFX_ENVOY_VOICE_PATH`. Preserve the already-installed personal voice file and
+set that pointer before a future publisher reload. Missing configuration
+blocks drafting before voice reads, public research or model completion; it
+does not disable unrelated presentation tools. The native adapter still
+freshly hashes/rechecks the file before acknowledgement and never rewrites
+it. No generic voice file or another user's vault is an implicit fallback.
+
 ## Direct UniFi ownership
 
 `snfx-unifi/` implements native GRID-owned Network and Protect API reads.
@@ -248,8 +318,10 @@ cannot pass source-backed completion. No fabricated replacement or automatic
 retry is authorized by these source changes.
 
 For private operator observation, `scripts/openclaw-native-cli.cjs` replaces the
-stale disk-settings credential lookup. Run it on the Docker host with the same
-native CLI arguments as the retained helper. It reads only the authoritative
+stale disk-settings credential lookup. Run it on the Docker host with explicit
+local `SNFX_APP_CONTAINER` and `OPENCLAW_CONTAINER` environment values and the
+same native CLI arguments as the retained helper. No container discovery or
+installation-name default is used. It reads only the authoritative
 PostgreSQL `system/settings` and `secrets/integrations` rows in the app container,
 uses the app's `runtimeSettings` decryption and `gatewayRuntimeEnv` translation,
 and forwards only the resolved endpoint/password privately over stdin to the

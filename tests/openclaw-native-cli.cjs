@@ -46,20 +46,21 @@ async function test() {
   ] }) } }), { url: expected.url, password: 'fixture-old-password' });
 
   const args = ['gateway', 'call', 'cron.get', '--params', '{"id":"fixture"}', '--json'];
+  const env = { SNFX_APP_CONTAINER: 'fixture-app', OPENCLAW_CONTAINER: 'fixture-native' };
   const calls = [];
   const execute = (command, argv, opts) => {
     assert.equal(command, 'docker');
     calls.push({ argv, opts });
     return calls.length === 1 ? { status: 0, stdout: JSON.stringify(expected) } : { status: 0 };
   };
-  assert.equal(main(args, execute), 0);
+  assert.equal(main(args, execute, env), 0);
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0].argv.slice(0, 6), ['exec', '-w', '/app', 'snfx-online', 'node', '-e']);
+  assert.deepEqual(calls[0].argv.slice(0, 6), ['exec', '-w', '/app', 'fixture-app', 'node', '-e']);
   assert(!calls[0].argv[6].includes('settings.json'));
   assert(calls[0].argv[6].includes('runtimeSettings'));
   assert(calls[0].argv[6].includes('gatewayRuntimeEnv'));
   assert(calls[0].argv[6].includes('pool.end()'));
-  assert.deepEqual(calls[1].argv.slice(0, 5), ['exec', '-i', 'openclaw', 'node', '-e']);
+  assert.deepEqual(calls[1].argv.slice(0, 5), ['exec', '-i', 'fixture-native', 'node', '-e']);
   assert.deepEqual(JSON.parse(calls[1].opts.input), { ...expected, args });
   assert(!calls.flatMap(call => call.argv).join(' ').includes(expected.password));
 
@@ -81,12 +82,15 @@ async function test() {
   for (const response of [{ status: 1, stdout: expected.password }, { status: null }, { status: 0, stdout: 'bad' },
     { status: 0, stdout: '{}' }, { status: 0, stdout: 'null' }]) {
     let invoked = 0;
-    assert.throws(() => main(args, () => { invoked++; return response; }), /settings/);
+    assert.throws(() => main(args, () => { invoked++; return response; }, env), /settings/);
     assert.equal(invoked, 1, 'Failed authoritative settings must prevent the native call');
   }
   assert.throws(() => main([], execute), /arguments/);
+  for (const invalid of [{}, { ...env, SNFX_APP_CONTAINER: '' }, { ...env, OPENCLAW_CONTAINER: '--all' }]) {
+    assert.throws(() => main(args, () => { throw Error('Must not invoke Docker without explicit deployment names'); }, invalid), /deployment names/);
+  }
   let streamedCalls = 0;
-  const streamedProcess = { argv: ['node', '-', ...args] };
+  const streamedProcess = { argv: ['node', '-', ...args], env };
   const cliSource = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'openclaw-native-cli.cjs'), 'utf8');
   vm.runInNewContext(cliSource, {
     module: { id: '[stdin]', exports: {} }, console, process: streamedProcess,

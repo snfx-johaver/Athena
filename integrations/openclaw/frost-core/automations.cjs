@@ -44,7 +44,7 @@ const AUTOMATIONS = Object.freeze(PERSONAS.map(persona => Object.freeze({
   deferredWorkBoards: Object.freeze(deferredWork[persona.id] || []),
 })));
 
-function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' } = {}) {
+function buildNativeAutomation(personaId, { cron, timeZone = 'UTC' } = {}) {
   const automation = AUTOMATIONS.find(entry => entry.persona === personaId);
   if (!automation) throw new Error('Unknown automation persona');
   if (!automation.boards.length) throw new Error('Work-only automation remains deferred');

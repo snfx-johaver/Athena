@@ -92,7 +92,7 @@ must not copy operational narration into executive fields.
           "title": "Approve the insurance renewal option",
           "detail": "Option B is within the agreed budget.",
           "status": "open",
-          "owner": "Joris",
+          "owner": "Example user",
           "due_date": "2026-10-11",
           "priority": "high",
           "url": "https://example.test/source/renewal",
@@ -136,7 +136,7 @@ must not copy operational narration into executive fields.
           "section_key": "renewal-approval"
         },
         "immediate": false,
-        "owner": "Joris",
+        "owner": "Example user",
         "due_date": "2026-10-11",
         "priority": "high",
         "url": "https://example.test/source/renewal"
@@ -378,8 +378,8 @@ under the same action lock. Only a transactionally reread LinkedIn row with the
 authorized owner/action/content, `status=draft` and `scheduled_at=NULL` produces
 a completed receipt and `scheduler_post_id`. Rollback cannot leave completion.
 
-The existing Wednesday 08:30 Europe/Amsterdam preview cron and its exact
-eight-field JSON contract are separate and unchanged: never repurpose, replay
+Existing locally configured preview jobs retain their cadence, time zone and
+exact eight-field JSON contract. This separate lane is unchanged: never repurpose, replay
 or manually run it for saved-draft proof. The old Scout producer's disabled
 state requires independent live evidence; repository changes do not disable a
 canonical scheduler. No vault/source migration, dated scheduling, public send,

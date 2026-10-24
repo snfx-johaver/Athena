@@ -77,7 +77,8 @@ async function main() {
     assert.ok(boardTable);
     await boardDb.exec(boardTable[0].replace('uuid_generate_v4()', 'gen_random_uuid()'));
     await boardDb.exec(`ALTER TABLE frost_boards ADD COLUMN category TEXT,
-      ADD COLUMN pinned BOOLEAN, ADD COLUMN sort_order INTEGER, ADD COLUMN synopsis JSONB;`);
+      ADD COLUMN pinned BOOLEAN, ADD COLUMN sort_order INTEGER, ADD COLUMN synopsis JSONB,
+      ADD COLUMN presentation JSONB NOT NULL DEFAULT '{}';`);
     const persistBoard = new Function('getPool', 'createHash',
       `return ({${upsertSource[0]}}).upsertBoard;`)(() => boardDb, createHash);
     const readBoard = async slug => (await boardDb.query(
@@ -100,8 +101,9 @@ async function main() {
     await boardDb.close();
   }
   console.log('ENVOY actual DAL upsert: missing checksum binds exact UTF-8 body, stable repeats, source drift and legacy preservation passed.');
-  const { createEnvoyDraftAdapter } = await import(pathToFileURL(path.join(root,
+  const { createEnvoyDraftAdapter: createAdapter } = await import(pathToFileURL(path.join(root,
     'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs')).href);
+  const createEnvoyDraftAdapter = options => createAdapter({ voicePath: '/fixture/VOICE.md', ...options });
   const { createActionConsumer } = await import(pathToFileURL(path.join(root,
     'integrations', 'openclaw', 'snfx-board-publisher', 'action-consumer.mjs')).href);
   const { createDraftRpc, createDraftBridgeAdapter } = await import(pathToFileURL(path.join(root,
@@ -162,6 +164,11 @@ async function main() {
   let currentCalls = 0;
   const execute = createEnvoyDraftAdapter({ runtime, read });
   const input = { action, source, assertCurrent: async () => { currentCalls++; } };
+  for (const voicePath of [undefined, '', 'relative/VOICE.md', '/fixture/../other/VOICE.md', '/fixture/\u0000VOICE.md']) {
+    const before = [reads, searches, models];
+    await assert.rejects(createAdapter({ runtime, read, voicePath })(input), /explicit absolute local canonical voice path/);
+    assert.deepEqual([reads, searches, models], before);
+  }
   const result = await execute(input);
   const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'vllm/nemotron' } }] } };
   assert.equal((await createEnvoyDraftAdapter({

@@ -35,6 +35,14 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     assert.ok(automation.nativeArguments.includes('--disabled'), 'No unattended activation before qualification');
     assert.ok(automation.nativeArguments.includes('--no-deliver'));
     assert.ok(automation.nativeArguments.includes('0 7 * * *'));
+    assert.equal(automation.nativeArguments[automation.nativeArguments.indexOf('--tz') + 1], 'UTC');
+    for (const builder of [buildKeeperInventoryAutomation, buildKeeperUnifiCommandAutomation]) {
+      const custom = builder({ cron: '0 11 * * *', timeZone: 'Pacific/Auckland' }).nativeArguments;
+      assert.equal(custom[custom.indexOf('--cron') + 1], '0 11 * * *');
+      assert.equal(custom[custom.indexOf('--tz') + 1], 'Pacific/Auckland');
+      assert.throws(() => builder({ cron: '' }), /schedule/);
+      assert.throws(() => builder({ timeZone: 'not-a-time-zone' }), RangeError);
+    }
     assert.ok(automation.nativeArguments.at(-1).includes('skills/keeper-inventory/SKILL.md'));
     assert.equal(automation.nativeArguments.includes('--model'), false, 'Native model defaults remain authoritative');
     const commandAutomation = buildKeeperUnifiCommandAutomation();

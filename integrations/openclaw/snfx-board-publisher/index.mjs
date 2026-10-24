@@ -69,7 +69,10 @@ export default definePluginEntry({
       || endpoint.replace(/\/boards\/?$/, "/actions"),
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
-    const isolatedDraft = createEnvoyDraftAdapter({ runtime: api.runtime });
+    const isolatedDraft = createEnvoyDraftAdapter({
+      runtime: api.runtime,
+      voicePath: config.envoyVoicePath || process.env.SNFX_ENVOY_VOICE_PATH,
+    });
     const draftRpc = createDraftRpc({
       runtime: api.runtime, prepare: isolatedDraft, endpoint: actionEndpoint,
       token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId,

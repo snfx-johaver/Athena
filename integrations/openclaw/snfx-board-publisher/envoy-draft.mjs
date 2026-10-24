@@ -2,11 +2,11 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { posix } from "node:path";
 
 const require = createRequire(import.meta.url);
 const { PROVIDER, MODEL, validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
 const { publicUrl } = require("../../../lib/envoyPreviewResult");
-const VOICE_PATH = "/home/node/.openclaw/frostvault/40-Resources/frost-governance/frost-personality-and-voice.md";
 const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
 
 function admission(config) {
@@ -45,12 +45,16 @@ function searchProjection(search) {
 }
 
 export function createEnvoyDraftAdapter({
-  runtime, read = readFile, voicePath = VOICE_PATH,
+  runtime, read = readFile, voicePath,
   skillPath = fileURLToPath(new URL("./envoy-linkedin-SKILL.md", import.meta.url)),
   timeoutMs = 120000,
 }) {
   const prepare = async ({ action, source, signal, assertCurrent }) => {
     const input = validateSource(action, source);
+    if (typeof voicePath !== "string" || !posix.isAbsolute(voicePath)
+        || posix.normalize(voicePath) !== voicePath || /[\u0000-\u001f]/.test(voicePath)) {
+      throw new Error("An explicit absolute local canonical voice path is required");
+    }
     if (!runtime?.webSearch?.search || !runtime?.llm?.complete || !runtime?.config?.current) {
       throw new Error("Native isolated ENVOY draft runtime is unavailable");
     }

@@ -115,7 +115,7 @@ test('FORGE contract carries bounded execution and receipt requirements', () => 
     'allowed path scope',
     'timeout',
     'at most one retry',
-    'Joris-approved exact private engineering scope and target',
+    'user-approved exact private engineering scope and target',
     'KEEPER review cannot create execution authority',
     'Public-repository GitHub writes',
     'new exposure, credentials, permissions, protected exports and cross-runtime',

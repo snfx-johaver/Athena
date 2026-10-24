@@ -1,8 +1,9 @@
 'use strict';
 
 const path = require('node:path');
+const { localEndpoint } = require('./local-endpoint.cjs');
 
-function createIsolatedTalkProfile({ workspace, fixturePlugin, port = 18790 }) {
+function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, port = 18790 }) {
   if (typeof workspace !== 'string' || !path.posix.isAbsolute(workspace) ||
       workspace.split('/').includes('..') || !workspace.startsWith('/tmp/snfx-talk-')) {
     throw new Error('Talk test workspace must be contained in /tmp/snfx-talk-*');
@@ -14,6 +15,7 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, port = 18790 }) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 18789) {
     throw new Error('A non-production test gateway port is required');
   }
+  const endpoint = localEndpoint(modelBaseUrl, { label: 'Talk test model', pathname: '/v1' });
   return {
     gateway: {
       mode: 'local',
@@ -25,7 +27,7 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, port = 18790 }) {
     models: {
       providers: {
         vllm: {
-          baseUrl: 'http://192.168.1.5:18000/v1',
+          baseUrl: endpoint,
           apiKey: 'synthetic-local-test',
           api: 'openai-completions',
           timeoutSeconds: 90,

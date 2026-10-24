@@ -55,9 +55,15 @@ process.stdin.on('end', () => {
 });
 `;
 
-function main(args, execute = spawnSync) {
+function main(args, execute = spawnSync, env = process.env) {
   if (!args.length) throw new Error('Native CLI arguments are required');
-  const read = execute('docker', ['exec', '-w', '/app', 'snfx-online', 'node', '-e', appRead], {
+  const appContainer = env.SNFX_APP_CONTAINER;
+  const nativeContainer = env.OPENCLAW_CONTAINER;
+  if (![appContainer, nativeContainer].every(value =>
+    typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value))) {
+    throw new Error('Set explicit valid SNFX_APP_CONTAINER and OPENCLAW_CONTAINER deployment names');
+  }
+  const read = execute('docker', ['exec', '-w', '/app', appContainer, 'node', '-e', appRead], {
     encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024,
   });
   if (read.status !== 0) throw new Error('Authoritative Gateway settings read failed; no native call made');
@@ -71,7 +77,7 @@ function main(args, execute = spawnSync) {
       typeof connection.password !== 'string' || !connection.password) {
     throw new Error('Authoritative Gateway settings are incomplete; no native call made');
   }
-  const result = execute('docker', ['exec', '-i', 'openclaw', 'node', '-e', nativeCall], {
+  const result = execute('docker', ['exec', '-i', nativeContainer, 'node', '-e', nativeCall], {
     input: JSON.stringify({ ...connection, args }), stdio: ['pipe', 'inherit', 'inherit'],
   });
   return result.status ?? 1;

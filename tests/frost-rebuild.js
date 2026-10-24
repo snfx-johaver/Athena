@@ -48,7 +48,7 @@ function check(label, fn) {
 
 check('private memory stays local, main-only and non-consolidating without changing action authority', () => {
   const source = structuredClone(fixture);
-  source.models.providers.ollama = { baseUrl: 'http://192.168.1.5:10000', apiKey: 'fixture-local' };
+  source.models.providers.ollama = { baseUrl: 'http://10.23.45.67:11434', apiKey: 'fixture-local' };
   source.tools.alsoAllow = ['existing-tool'];
   source.plugins.slots = { memory: 'none' };
   const before = structuredClone(source);
@@ -56,6 +56,7 @@ check('private memory stays local, main-only and non-consolidating without chang
   assert.deepEqual(source, before);
   assert.equal(result.memory.search.provider, 'ollama');
   assert.equal(result.memory.search.fallback, 'none');
+  assert.equal(result.memory.search.remote.baseUrl, source.models.providers.ollama.baseUrl);
   assert.deepEqual(result.memory.search.extraPaths, []);
   assert.equal(result.memory.search.rememberAcrossConversations, false);
   assert.equal(result.agents.entries.main.memory.search.rememberAcrossConversations, true);
@@ -72,8 +73,19 @@ check('private memory stays local, main-only and non-consolidating without chang
   assert.deepEqual(result.agents.entries.main.tools, source.agents.entries.main.tools);
   const unsafe = structuredClone(source);
   unsafe.models.providers.ollama.baseUrl = 'https://embeddings.example.test';
-  assert.throws(() => configurePrivateMemory(unsafe), /reviewed local/);
+  assert.throws(() => configurePrivateMemory(unsafe), /local HTTP/);
   assert.throws(() => configurePrivateMemory(fixture), /requires/);
+  for (const endpoint of ['http://ollama:11434', 'https://embeddings.home.arpa:443', 'http://[::1]:11434']) {
+    const local = structuredClone(source);
+    local.models.providers.ollama.baseUrl = endpoint;
+    assert.equal(configurePrivateMemory(local).memory.search.remote.baseUrl, new URL(endpoint).toString().replace(/\/$/, ''));
+  }
+  for (const endpoint of ['', 'not-a-url', 'http://user:pass@ollama:11434', 'http://ollama/v1',
+    'http://ollama?key=secret', 'http://ollama/#fragment', 'http://8.8.8.8', 'file:///tmp/model', 'http://192.168.evil.test']) {
+    const invalid = structuredClone(source);
+    invalid.models.providers.ollama.baseUrl = endpoint;
+    assert.throws(() => configurePrivateMemory(invalid));
+  }
 });
 
 check('personas compose context without tool authority or worker claims', () => {
@@ -116,7 +128,9 @@ check('native automation outputs match Council boards, not conflicting diagram l
 check('automation preparation uses native scheduling with explicit cadence and no activation', () => {
   const job = buildNativeAutomation('nexus', { cron: '0 8 * * *' });
   assert.equal(job.enabled, false);
-  assert.deepEqual(job.schedule, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' });
+  assert.deepEqual(job.schedule, { cron: '0 8 * * *', timeZone: 'UTC' });
+  assert.deepEqual(buildNativeAutomation('nexus', { cron: '0 9 * * *', timeZone: 'Pacific/Auckland' }).schedule,
+    { cron: '0 9 * * *', timeZone: 'Pacific/Auckland' });
   assert(job.nativeArguments.includes('--disabled'));
   assert(job.nativeArguments.includes('--no-deliver'));
   assert(job.nativeArguments.includes('--declaration-key'));
@@ -277,8 +291,8 @@ check('all agents use one verified identity and voice, not legacy specialist pro
     assert.match(guidance, /cognitive partner and virtual Council lead/);
     assert.match(guidance, /identity and working style of OpenClaw's primary agent/);
     assert.match(guidance, /not another agent layer, router or orchestrator above OpenClaw/);
-    assert.match(guidance, /accomplished English butler/);
-    assert.match(guidance, /Best, Joris/);
+    assert.match(guidance, /clear, neutral language/);
+    assert.doesNotMatch(guidance, /Joris|Haverkort|English butler|Best, Joris|Microsoft-aligned|The Loop/);
     assert.match(guidance, /A persona changes the expertise/);
     assert.match(guidance, /discover the effective `memory_search` with `tool_search`/);
     assert.match(guidance, /returned ID through `tool_call` with object-valued `args`/);
@@ -297,6 +311,28 @@ check('staged guidance uses the declared native deferred-call envelope', () => {
     const skill = stage.files[`workspaces/${id}/skills/frost-context/SKILL.md`];
     assert.match(guidance, /exact returned ID through native `tool_call` with `args` as a JSON object/);
     assert.match(skill, /exact returned ID through `tool_call` with `args` as a JSON object/);
+  }
+});
+check('generic defaults contain no installation identity and explicit local guidance is shared and hashed', () => {
+  assert.equal(stage.manifest.guidanceOrigin, 'repository-generic');
+  assert.doesNotMatch(JSON.stringify(PERSONAS), /Joris|Haverkort|The Loop|Microsoft-aligned/);
+  const guidance = { 'FROST.md': '# Local identity\nFixture User uses a native cognitive partner.',
+    'VOICE.md': '# Local voice\nUse the fixture installation signature and language.' };
+  const local = createStage(fixture, { token, guidance });
+  assert.equal(local.manifest.guidanceOrigin, 'explicit-local');
+  for (const id of local.manifest.retainedAgents) {
+    for (const [name, text] of Object.entries(guidance)) {
+      assert.equal(local.files[`workspaces/${id}/${name}`], text);
+      const hash = crypto.createHash('sha256').update(text).digest('hex');
+      assert(local.files[`workspaces/${id}/AGENTS.md`].includes(hash));
+      assert(local.files[`workspaces/${id}/AGENTS.md`].includes(text));
+    }
+  }
+  for (const invalid of [null, {}, { 'VOICE.md': 'Only one file' },
+    { ...guidance, extra: 'Unexpected file' }, { ...guidance, 'VOICE.md': '' },
+    { ...guidance, 'FROST.md': ' \n' }, { ...guidance, 'FROST.md': '\u0000invalid' },
+    { ...guidance, 'VOICE.md': 'x'.repeat(64001) }]) {
+    assert.throws(() => createStage(fixture, { token, guidance: invalid }), /guidance/i);
   }
 });
 check('manifest hashes cover the exact generated bytes', () => {
@@ -336,6 +372,7 @@ check('every native agent receives architecture-led knowledge methods without a 
 });
 check('complete native target preserves connections but replaces active guidance and ownership', () => {
   const source = structuredClone(fixture);
+  source.agents.entries.main.identity = { name: 'Fixture native identity', emoji: 'F' };
   source.talk = { agentId: 'hearth', provider: 'existing-voice' };
   source.plugins.allow = ['existing-integration', 'snfx-private-instruction-guidance', 'memory-core'];
   source.plugins.entries['snfx-private-instruction-guidance'] = { enabled: true };
@@ -350,8 +387,10 @@ check('complete native target preserves connections but replaces active guidance
   const target = createTarget(source, {
     runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
     keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
   });
   assert.deepEqual(source, original);
+  assert.deepEqual(target.config.agents.entries.main.identity, source.agents.entries.main.identity);
   for (const key of ['models', 'auth', 'mcp', 'channels', 'gateway']) {
     assert.deepEqual(target.config[key], source[key], key);
   }
@@ -404,6 +443,21 @@ check('complete native target preserves connections but replaces active guidance
       assert.doesNotMatch(content, /fixture-(provider|signal|plugin|mcp)-credential/);
     }
   }
+});
+check('complete target requires an explicit local or generic identity choice', () => {
+  const options = { runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native' };
+  assert.throws(() => createTarget(fixture, options), /explicit local guidance/);
+  const preservedText = 'This isolated rehearsal has no live integration credentials, active channels or automation.';
+  const guidance = { 'FROST.md': `# Fixture local identity\nA quoted local note: ${preservedText}`,
+    'VOICE.md': `# Fixture local voice\nA quoted local note: ${preservedText}` };
+  const local = createTarget(fixture, { ...options, guidance });
+  assert.equal(local.files['workspaces/main/VOICE.md'], guidance['VOICE.md']);
+  assert.equal(local.files['workspaces/main/FROST.md'], guidance['FROST.md']);
+  assert(local.files['workspaces/main/AGENTS.md'].includes(guidance['FROST.md']));
+  assert(local.files['workspaces/main/AGENTS.md'].includes(guidance['VOICE.md']));
+  assert.equal(local.manifest.guidanceOrigin, 'explicit-local');
+  assert.throws(() => createTarget(fixture, { ...options, guidance, useGenericGuidance: true }), /explicit local guidance/);
 });
 check('complete target rejects ambiguous roots and unsafe Keeper endpoints', () => {
   assert.throws(() => createTarget({
@@ -468,6 +522,17 @@ try {
       assert.equal(fs.statSync(path.join(output, 'source.private.json')).mode & 0o777, 0o600);
       assert.equal(fs.statSync(output).mode & 0o777, 0o700);
     }
+  });
+  check('CLI accepts complete explicitly local guidance without rewriting it', () => {
+    const directory = path.join(root, 'local-guidance');
+    fs.mkdirSync(directory);
+    const guidance = { 'FROST.md': '# Fixture local identity', 'VOICE.md': '# Fixture local voice' };
+    for (const [name, text] of Object.entries(guidance)) fs.writeFileSync(path.join(directory, name), text);
+    const localOutput = path.join(root, 'local-stage');
+    main(['--source', sourcePath, '--output', localOutput, '--guidance-directory', directory]);
+    assert.equal(fs.readFileSync(path.join(localOutput, 'workspaces', 'main', 'VOICE.md'), 'utf8'), guidance['VOICE.md']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(localOutput, 'manifest.json'), 'utf8')).guidanceOrigin, 'explicit-local');
+    assert.throws(() => main(['--source', sourcePath, '--output', localOutput, '--unexpected', directory]), /Usage/);
   });
 } finally {
   fs.rmSync(root, { recursive: true });

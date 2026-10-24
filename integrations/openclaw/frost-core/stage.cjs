@@ -24,9 +24,19 @@ function assertResolved(value) {
   for (const child of Object.values(value)) assertResolved(child);
 }
 
-function sourceGuidance() {
+function sourceGuidance(guidance) {
+  if (guidance !== undefined && (Object.keys(object(guidance, 'Local guidance')).length !== 2
+      || !['FROST.md', 'VOICE.md'].every(name => Object.hasOwn(guidance, name)))) {
+    throw new Error('Supply both FROST.md and VOICE.md as complete local guidance');
+  }
   return ['FROST.md', 'VOICE.md'].map(name => {
-    const text = fs.readFileSync(path.join(__dirname, 'guidance', name), 'utf8');
+    const text = guidance === undefined
+      ? fs.readFileSync(path.join(__dirname, 'guidance', name), 'utf8')
+      : guidance[name];
+    if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text, 'utf8') > 64000
+        || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) {
+      throw new Error(`Invalid or empty local guidance: ${name}`);
+    }
     return { name, text, sha256: digest(text) };
   });
 }
@@ -52,7 +62,7 @@ function stageProviders(providers) {
   }));
 }
 
-function createStage(source, { port = 18790, token = crypto.randomBytes(32).toString('hex') } = {}) {
+function createStage(source, { port = 18790, token = crypto.randomBytes(32).toString('hex'), guidance } = {}) {
   object(source, 'Configuration');
   assertResolved(source);
   const agents = object(object(source.agents, 'agents').entries, 'agents.entries');
@@ -106,7 +116,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
   };
   // Integration credentials and legacy policies remain in the private snapshot,
   // not in an active staging channel, plugin, MCP connection or workspace.
-  const sources = sourceGuidance();
+  const sources = sourceGuidance(guidance);
   const files = {
     'openclaw.stage.json': JSON.stringify(config, null, 2) + '\n',
     'automation-plan.json': JSON.stringify(AUTOMATIONS, null, 2) + '\n',
@@ -148,6 +158,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
       activeInStage: false,
     },
     guidance: sources.map(({ name, sha256 }) => ({ name, sha256 })),
+    guidanceOrigin: guidance === undefined ? 'repository-generic' : 'explicit-local',
     files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, digest(content)])),
     requiresBeforeCutover: [
       'Qualify one native effect-approval boundary, including final concrete MCP calls.',
