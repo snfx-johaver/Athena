@@ -222,9 +222,9 @@ test('layout and visual controls live under Layout & Theme, not general settings
 test('admin navigation assets are cache-busted together', () => {
   assert(Number(html.match(/\/css\/admin\.css\?v=(\d+)/)?.[1]) >= 40);
   assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);
-  assert(html.includes('/ui/styles/navigation.css?v=4'));
+  assert(html.includes('/ui/styles/navigation.css?v=5'));
   assert(html.includes('/ui/styles/status-indicators.css?v=1'));
-  assert(publicHtml.includes('/ui/styles/navigation.css?v=4'));
+  assert(publicHtml.includes('/ui/styles/navigation.css?v=5'));
   assert(publicHtml.includes('/ui/styles/components.css?v=3'));
   assert(publicHtml.includes('/ui/styles/status-indicators.css?v=1'));
 });

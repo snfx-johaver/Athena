@@ -20,9 +20,9 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=40" />
+  <link rel="stylesheet" href="/css/admin.css?v=41" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
-  <link rel="stylesheet" href="/ui/styles/navigation.css?v=4" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
@@ -1346,19 +1346,37 @@
         <p class="panel-desc">Platform releases preserve instance configuration, content, assets and secrets. Updates run on the configured host, not in this web application.</p>
         <p class="form-hint">Host setup is required: pin the signed release source, public key and image repository through local <code>ATHENA_RELEASE_*</code> configuration, and mount the private updater request/status directories for the host executor. They are not editable web settings. “Unavailable” below means setup or executor health is missing, not that an update succeeded. Keep checkpoints and signing credentials outside the repository.</p>
         <div class="content-block">
-          <dl>
-            <dt>Installed version</dt><dd id="updates-installed">Loading</dd>
-            <dt>Latest verified version</dt><dd id="updates-latest">Not checked</dd>
-            <dt>Availability</dt><dd id="updates-availability">Unknown</dd>
-            <dt>Host executor</dt><dd id="updates-executor">Unknown</dd>
-            <dt>Current operation</dt><dd id="updates-operation">No recorded operation</dd>
-          </dl>
-          <p id="updates-message" role="status" aria-live="polite"></p>
-          <pre id="updates-release" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-          <button type="button" class="btn btn-secondary" id="updates-check">Check for updates</button>
-          <button type="button" class="btn btn-secondary" id="updates-preflight" disabled>Pre-update validation</button>
-          <button type="button" class="btn btn-primary" id="updates-apply" disabled>Update</button>
-          <p class="block-desc">Applying an update briefly stops the application. A named checkpoint includes the application image, database and persistent state. Failed updates attempt verified rollback; interrupted operations require host recovery. Checkpoints contain secrets and must remain private.</p>
+          <table class="updates-table">
+            <caption class="visually-hidden">Platform update status</caption>
+            <tbody>
+              <tr><th scope="row">Installed version</th><td id="updates-installed">Loading</td></tr>
+              <tr><th scope="row">Latest verified version</th><td id="updates-latest">Not checked</td></tr>
+              <tr><th scope="row">Availability</th><td id="updates-availability">Unknown</td></tr>
+              <tr><th scope="row">Host executor</th><td id="updates-executor">Unknown</td></tr>
+              <tr><th scope="row">Current operation</th><td id="updates-operation">No recorded operation</td></tr>
+            </tbody>
+          </table>
+          <p id="updates-message" class="updates-message" role="status" aria-live="polite"></p>
+          <div id="updates-release" class="updates-release" hidden>
+            <h3>Release details</h3>
+            <table class="updates-table">
+              <caption class="visually-hidden">Verified release details</caption>
+              <tbody>
+                <tr><th scope="row">Version</th><td id="updates-release-version"></td></tr>
+                <tr><th scope="row">Published</th><td id="updates-release-date"></td></tr>
+                <tr><th scope="row">Migration</th><td id="updates-release-migration"></td></tr>
+                <tr><th scope="row">Minimum version</th><td id="updates-release-minimum"></td></tr>
+                <tr id="updates-release-warnings-row" hidden><th scope="row">Warnings</th><td><ul id="updates-release-warnings" class="updates-warnings"></ul></td></tr>
+                <tr id="updates-release-notes-row" hidden><th scope="row">Notes</th><td id="updates-release-notes" class="updates-notes"></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="updates-actions">
+            <button type="button" class="btn btn-secondary" id="updates-check">Check for updates</button>
+            <button type="button" class="btn btn-secondary" id="updates-preflight" disabled>Pre-update validation</button>
+            <button type="button" class="btn btn-primary" id="updates-apply" disabled>Update</button>
+          </div>
+          <p class="block-desc updates-maintenance">Applying an update briefly stops the application. A named checkpoint includes the application image, database and persistent state. Failed updates attempt verified rollback; interrupted operations require host recovery. Checkpoints contain secrets and must remain private.</p>
         </div>
       </section>
 
@@ -1836,7 +1854,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/admin.js?v=103"></script>
-  <script src="/js/platform-updates.js?v=2"></script>
+  <script src="/js/platform-updates.js?v=3"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=1"></script>
   <script src="/js/instance-admin.js?v=3"></script>

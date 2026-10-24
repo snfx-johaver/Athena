@@ -469,35 +469,40 @@ async function main() {
     await assert.rejects(invalid.updater.backup('../escape'), /new explicit checkpoint name/);
     assert.equal(invalid.events.includes('stop'), false);
   });
+  const uiSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
+  async function renderUi(authorized, overrides) {
+    const listeners = {}, inserted = [], calls = [];
+    const element = () => ({ textContent: '', disabled: false, hidden: false, listeners: {},
+      addEventListener(type, listener) { this.listeners[type] = listener; },
+      setAttribute() {}, replaceChildren(...kids) { this.children = kids; }, insertAdjacentElement(_, child) { inserted.push(child); } });
+    const elements = Object.fromEntries(['panel-updates', 'updates-message', 'updates-installed', 'updates-latest',
+      'updates-availability', 'updates-executor', 'updates-operation', 'updates-release', 'updates-release-version',
+      'updates-release-date', 'updates-release-migration', 'updates-release-minimum', 'updates-release-warnings',
+      'updates-release-warnings-row', 'updates-release-notes', 'updates-release-notes-row', 'updates-check',
+      'updates-preflight', 'updates-apply', 'navLogoBtn', 'admin-brand-menu-button'].map(id => [id, element()]));
+    const document = {
+      hidden: false, getElementById: id => elements[id], createElement: element,
+      addEventListener: (type, listener) => { listeners[type] = listener; },
+    };
+    const status = { installedVersion: product.version, latestVersion: release.version, checkedAt: new Date().toISOString(),
+      updateAvailable: true, release: { ...release, ...overrides }, executor: { available: true, operation: null } };
+    const control = { failStatus: false };
+    const fetchMock = async (url, options) => {
+      calls.push([url, options]);
+      if (url === '/api/auth/check') return { status: 200, ok: true, json: async () => ({ authenticated: authorized }) };
+      if (!authorized || control.denied) return { status: 401, ok: false };
+      if (control.failStatus && !url.endsWith('/apply')) return { status: 500, ok: false, json: async () => ({ error: 'boom' }) };
+      const body = url === '/api/csrf' ? { token: 'local-test' }
+        : url.endsWith('/apply') ? { state: 'queued', request: { id: 'local-request' } }
+          : url.endsWith('/preflight') ? { ...status, preflight: { ready: true, errors: [] } } : status;
+      return { status: 200, ok: true, json: async () => body };
+    };
+    vm.runInNewContext(uiSource, { document, window: { confirm: () => true }, fetch: fetchMock, setInterval: () => 0 });
+    await new Promise(resolve => setImmediate(resolve));
+    return { elements, listeners, inserted, calls, status, control };
+  }
+  const uiHarness = overrides => renderUi(true, overrides);
   await test('Updates UI shows only authorized badges, queues honestly, and hides immediately on logout', async () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
-    async function renderUi(authorized) {
-      const listeners = {}, inserted = [], calls = [];
-      const element = () => ({ textContent: '', disabled: false, hidden: false, listeners: {},
-        addEventListener(type, listener) { this.listeners[type] = listener; },
-        setAttribute() {}, insertAdjacentElement(_, child) { inserted.push(child); } });
-      const elements = Object.fromEntries(['panel-updates', 'updates-message', 'updates-installed', 'updates-latest',
-        'updates-availability', 'updates-executor', 'updates-operation', 'updates-release', 'updates-check',
-        'updates-preflight', 'updates-apply', 'navLogoBtn', 'admin-brand-menu-button'].map(id => [id, element()]));
-      const document = {
-        hidden: false, getElementById: id => elements[id], createElement: element,
-        addEventListener: (type, listener) => { listeners[type] = listener; },
-      };
-      const status = { installedVersion: product.version, latestVersion: release.version, checkedAt: new Date().toISOString(),
-        updateAvailable: true, release, executor: { available: true, operation: null } };
-      const fetchMock = async (url, options) => {
-        calls.push([url, options]);
-        if (url === '/api/auth/check') return { status: 200, ok: true, json: async () => ({ authenticated: authorized }) };
-        if (!authorized) return { status: 401, ok: false };
-        const body = url === '/api/csrf' ? { token: 'local-test' }
-          : url.endsWith('/apply') ? { state: 'queued', request: { id: 'local-request' } }
-            : url.endsWith('/preflight') ? { ...status, preflight: { ready: true, errors: [] } } : status;
-        return { status: 200, ok: true, json: async () => body };
-      };
-      vm.runInNewContext(source, { document, window: { confirm: () => true }, fetch: fetchMock, setInterval: () => 0 });
-      await new Promise(resolve => setImmediate(resolve));
-      return { elements, listeners, inserted, calls };
-    }
     const anonymous = await renderUi(false);
     assert.equal(anonymous.inserted.length, 0);
     assert.deepEqual(anonymous.calls.map(([url]) => url), ['/api/auth/check']);
@@ -513,6 +518,84 @@ async function main() {
     assert.equal(submitted[1].body, JSON.stringify({ version: release.version }));
     admin.listeners['snfx-auth']({ detail: { authenticated: false } });
     assert.ok(admin.inserted.every(b => b.hidden));
+  });
+  await test('Updates UI renders structured release details without raw text blocks or markup injection', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
+    const panelHtml = html.slice(html.indexOf('id="panel-updates"'), html.indexOf('</section>', html.indexOf('id="panel-updates"')));
+    assert.match(panelHtml, /<table class="updates-table">/);
+    assert.doesNotMatch(panelHtml, /<dl>|<pre/);
+    for (const id of ['updates-installed', 'updates-latest', 'updates-availability', 'updates-executor', 'updates-operation',
+      'updates-release-version', 'updates-release-date', 'updates-release-migration', 'updates-release-minimum']) {
+      assert.match(panelHtml, new RegExp(`<th scope="row">[^<]+</th><td id="${id}"`), id);
+    }
+    assert.match(panelHtml, /class="updates-actions"/);
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
+    assert.doesNotMatch(source, /innerHTML/);
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'ui', 'styles', 'navigation.css'), 'utf8'), /\.snfx-update-badge\b/);
+    const ui = await uiHarness({ warnings: ['Back up first', '<img src=x onerror=1>'], notes: 'Line one\nLine two' });
+    const e = ui.elements;
+    assert.equal(e['updates-release'].hidden, false);
+    assert.equal(e['updates-release-version'].textContent, release.version);
+    assert.equal(e['updates-release-migration'].textContent, 'Required');
+    assert.equal(e['updates-release-minimum'].textContent, release.minimumVersion);
+    assert.deepEqual(e['updates-release-warnings'].children.map(li => li.textContent), ['Back up first', '<img src=x onerror=1>']);
+    assert.equal(e['updates-release-warnings-row'].hidden, false);
+    assert.equal(e['updates-release-notes'].textContent, 'Line one\nLine two');
+    assert.ok(ui.inserted.every(b => b.className === 'snfx-update-badge'));
+    const bare = await uiHarness({ warnings: [], notes: '' });
+    assert.equal(bare.elements['updates-release-warnings-row'].hidden, true);
+    assert.equal(bare.elements['updates-release-notes-row'].hidden, true);
+  });
+  await test('Preflight readiness survives unchanged polls and is invalidated by identity change, error, auth loss, check and apply', async () => {
+    const poll = async ui => { ui.listeners.visibilitychange(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
+    async function ready() {
+      const ui = await uiHarness({});
+      ui.elements['updates-preflight'].listeners.click();
+      await new Promise(r => setImmediate(r));
+      assert.equal(ui.elements['updates-apply'].disabled, false);
+      return ui;
+    }
+    let ui = await ready();
+    await poll(ui); await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, false, 'unchanged polls keep a verified preflight');
+    assert.match(ui.elements['updates-message'].textContent, /^Preflight passed/);
+    ui.status.release = { ...ui.status.release, image: 'registry.example.test/athena/app@sha256:' + 'c'.repeat(64) };
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'a different release identity invalidates');
+    ui = await ready();
+    ui.status.latestVersion = '9.9.9'; ui.status.release = { ...ui.status.release, version: '9.9.9' };
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'a newer release invalidates');
+    ui = await ready();
+    ui.status.executor = { available: false, reason: 'down', operation: null };
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'executor loss invalidates');
+    ui.status.executor = { available: true, operation: null };
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'recovery does not resurrect readiness');
+    ui = await ready();
+    ui.status.executor = { available: true, operation: { state: 'queued', phase: 'pending' } };
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'an active operation invalidates');
+    ui = await ready();
+    ui.control.failStatus = true;
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'a failed poll invalidates');
+    ui = await ready();
+    ui.control.denied = true;
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'auth loss invalidates');
+    ui = await ready();
+    ui.elements['updates-check'].listeners.click();
+    ui.status.updateAvailable = true;
+    await new Promise(r => setImmediate(r));
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'an explicit re-check requires a fresh preflight');
+    ui = await ready();
+    await ui.elements['updates-apply'].listeners.click();
+    await poll(ui);
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'apply consumes readiness');
+    ui = await uiHarness({});
+    assert.equal(ui.elements['updates-apply'].disabled, true, 'never ready without a service preflight');
   });
   check('clean-install artifacts are generic, persistent, secret-separated and non-overwriting', () => {
     const root = path.join(temp, 'install');

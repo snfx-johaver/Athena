@@ -5,7 +5,14 @@
   let latest = null, permitted = false, busy = false, authenticated = false;
   const badges = [];
   let authGeneration = 0;
+  let readyIdentity = null;
   function hideBadges() { badges.forEach(b => { b.hidden = true; }); }
+  function clearReady() { readyIdentity = null; }
+  function identityOf(data) {
+    const r = data.release, op = data.executor && data.executor.operation;
+    if (!r || !data.updateAvailable || !data.executor || !data.executor.available || op) return null;
+    return [r.version, r.image, data.latestVersion].join('|');
+  }
   function text(id, value) { const el = document.getElementById(id); if (el) el.textContent = value; }
   async function request(action, version) {
     const options = { credentials: 'same-origin', cache: 'no-store' };
@@ -21,6 +28,7 @@
     const response = await fetch('/api/admin/updates' + (action ? '/' + action : ''), options);
     if (response.status === 401 || response.status === 403) {
       permitted = false;
+      clearReady();
       hideBadges();
       throw new Error('Administrator permission required');
     }
@@ -37,13 +45,35 @@
     text('updates-executor', data.executor.available ? 'Ready' : data.executor.reason);
     const op = data.executor.operation;
     text('updates-operation', op ? `${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation');
-    text('updates-message', data.checkError || (data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : ''));
+    const preflightText = data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : '';
+    if (data.checkError || data.preflight) text('updates-message', data.checkError || preflightText);
+    else if (readyIdentity === null && message && /^Preflight passed/.test(message.textContent)) text('updates-message', '');
     const r = data.release;
-    text('updates-release', r ? `${r.version} - ${r.publishedAt}\nMigration: ${r.migrationRequired ? 'required' : 'not required'}\nMinimum version: ${r.minimumVersion}\n${r.warnings.join('\n')}\n\n${r.notes}` : '');
+    const details = document.getElementById('updates-release');
+    if (details) details.hidden = !r;
+    if (r) {
+      text('updates-release-version', r.version);
+      text('updates-release-date', r.publishedAt);
+      text('updates-release-migration', r.migrationRequired ? 'Required' : 'Not required');
+      text('updates-release-minimum', r.minimumVersion);
+      const warnings = Array.isArray(r.warnings) ? r.warnings : [];
+      const list = document.getElementById('updates-release-warnings');
+      if (list) list.replaceChildren(...warnings.map(w => { const li = document.createElement('li'); li.textContent = w; return li; }));
+      const warnRow = document.getElementById('updates-release-warnings-row');
+      if (warnRow) warnRow.hidden = warnings.length === 0;
+      text('updates-release-notes', r.notes || '');
+      const notesRow = document.getElementById('updates-release-notes-row');
+      if (notesRow) notesRow.hidden = !r.notes;
+    }
+    // A status poll carries no preflight; keep a passed one only while the exact verified release and idle executor are unchanged.
+    const identity = identityOf(data);
+    if (data.preflight) readyIdentity = data.preflight.ready && identity ? identity : null;
+    else if (readyIdentity !== identity) clearReady();
+    const ready = readyIdentity !== null;
     if (panel) {
       document.getElementById('updates-preflight').disabled = !data.updateAvailable;
       const apply = document.getElementById('updates-apply');
-      apply.disabled = !data.preflight?.ready;
+      apply.disabled = !ready;
       apply.textContent = latest ? `Update to ${latest}` : 'Update';
     }
     if (permitted && data.updateAvailable && badges.length === 0) {
@@ -52,7 +82,7 @@
         if (!brand) continue;
         const badge = document.createElement('a');
         badge.href = '/admin#updates';
-        badge.className = 'snfx-nav-link';
+        badge.className = 'snfx-update-badge';
         badge.setAttribute('aria-label', 'Platform update available; open Administration Updates');
         brand.insertAdjacentElement('afterend', badge);
         badges.push(badge);
@@ -68,10 +98,12 @@
     busy = true;
     const generation = authGeneration;
     try {
+      if (action === 'check' || action === 'preflight') clearReady();
       const data = await request(action, action === 'preflight' ? latest : null);
       if (generation !== authGeneration) return;
       render(data);
     } catch (e) {
+      clearReady();
       hideBadges();
       text('updates-message', e.message);
       if (panel) document.getElementById('updates-apply').disabled = true;
@@ -84,6 +116,7 @@
       if (busy || !window.confirm(`Update to ${latest}? The host will stop the app and create a recovery checkpoint first.`)) return;
       busy = true;
       document.getElementById('updates-apply').disabled = true;
+      clearReady();
       try {
         const result = await request('apply', latest);
         message.textContent = `Request ${result.request.id}: queued, not yet executed. Host progress will appear here.`;
@@ -110,7 +143,7 @@
   document.addEventListener('snfx-auth', event => {
     authGeneration++;
     authenticated = event.detail?.authenticated === true;
-    if (!authenticated) { permitted = false; hideBadges(); }
+    if (!authenticated) { permitted = false; clearReady(); hideBadges(); }
     else refresh();
   });
   document.addEventListener('click', event => {
@@ -118,6 +151,7 @@
       authGeneration++;
       authenticated = false;
       permitted = false;
+      clearReady();
       hideBadges();
     }
   }, true);
