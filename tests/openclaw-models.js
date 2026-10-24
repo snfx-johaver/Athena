@@ -86,9 +86,13 @@ const row = {
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   const routeSource = app.slice(routeStart, routeEnd);
   for (const fixture of [
-    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', calls: 0 },
-    { mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron', calls: 0 },
-    { mode: 'agent', provider: 'openclaw', model: '', calls: 0 },
+    { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron', calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: '', calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: '', publicOnly: true, calls: 0, route: 'agent' },
+    { mode: 'direct', provider: 'local', model: '', publicOnly: true, calls: 0 },
+    { mode: 'agent', provider: 'openclaw', model: '', delegation: true, calls: 0 },
+    { mode: 'agent', provider: 'openclaw', model: '', noRouter: true, calls: 0, route: 'agent' },
     { mode: 'direct', provider: 'local', model: 'qwen3:8b', calls: 1 },
     { mode: 'agent', provider: 'copilot', model: '', calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', telemetry: true, calls: 1 },
@@ -99,13 +103,15 @@ const row = {
     let calls = 0;
     const route = await vm.runInNewContext(routeSource + '; resolveMcpTurnRoute("fixture")', {
       window: { FrostPersona: { simpleCommandKind: () => null },
-        FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) } },
+        FrostSourcePolicy: { sourceRequestPolicy: () => ({
+          publicOnly: fixture.publicOnly === true, requestText: 'fixture',
+        }) } },
       interactionMode: fixture.mode, currentProvider: fixture.provider, currentModel: fixture.model,
       lastDirectModel: 'qwen3:8b',
-      isExplicitAgentDelegation: () => false,
+      isExplicitAgentDelegation: () => fixture.delegation === true,
       requiredConnectorTelemetryLabel: () => fixture.telemetry ? 'WhatsApp' : '',
       isExplicitHomeAssistantControlRequest: () => Boolean(fixture.homeControl),
-      resolveMcpRoutingProvider: () => 'local',
+      resolveMcpRoutingProvider: () => fixture.noRouter ? '' : 'local',
       isMcpRoutingFailure: () => false,
       AbortController, setTimeout, clearTimeout,
       fetch: async (_url, request) => {
@@ -116,7 +122,7 @@ const row = {
       },
     });
     assert.equal(calls, fixture.calls, JSON.stringify(fixture));
-    assert.equal(route === null, fixture.calls === 0);
+    assert.equal(route && route.route, fixture.calls ? 'mcp' : fixture.route || null);
   }
   assert.match(server, /validateModel: validateOpenclawModel/);
   assert.match(server, /modelVisibility\.privacyLabel = 'Copilot cloud via OpenClaw'/);
