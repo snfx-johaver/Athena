@@ -93,8 +93,14 @@ const MUTANTS = [
   {
     name: 'D3: the transcribe fetch loses its deadline (bare fetch, as on main)',
     file: 'pl',
-    from: `      const res = await fetchWithDeadline(fetch, VOICE_CONFIG.WHISPER_ENDPOINT, {`,
-    to: `      const res = await fetch(VOICE_CONFIG.WHISPER_ENDPOINT, {`,
+    from: `      const res = await fetchWithDeadline(async (url, options) => {
+        const response = await fetch(url, options);
+        return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+      }, VOICE_CONFIG.WHISPER_ENDPOINT, {`,
+    to: `      const res = await (async (url, options) => {
+        const response = await fetch(url, options);
+        return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+      })(VOICE_CONFIG.WHISPER_ENDPOINT, {`,
   },
   {
     name: 'D3: the deadline argument is dropped, so the wrapper bounds nothing '
