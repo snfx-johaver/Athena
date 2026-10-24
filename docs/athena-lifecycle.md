@@ -212,6 +212,16 @@ and its original project; never substitute the new root Compose topology.
 The ordinary host configuration fields (`root`, `project`, `port`, `repository`,
 `manifestUrl`, and `root/release-public.pem`) still apply. For this mode add:
 
+Optional host-level `healthHost` selects the reviewed existing app's bind IP
+without changing its port or topology, for example `"healthHost": "192.168.1.5"`.
+It is used only for the fixed `/api/health` and `/api/version` probes. Omission
+retains `127.0.0.1`, including managed installs. Only IPv4 loopback/RFC1918 and
+IPv6 loopback/unique-local literals are accepted; no DNS names, public or
+link-local addresses, wildcard binds, zones, URLs, credentials, paths or ports.
+IPv6 is bracketed when constructing the HTTP origin. The operator must select
+the actual local published bind address; a private IP is not automatic proof
+that it belongs to this host. Configuration is host-owned, never request input.
+
 | `existing` field | Required private operator review |
 | --- | --- |
 | `service`, `appContainerId`, `applicationSha256` | Exact Compose service, initial full container ID, SHA-256 of `JSON.stringify(applicationInvariant(dockerInspectResult))` exported by `scripts/athena-existing-driver.js` |

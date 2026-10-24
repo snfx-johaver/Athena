@@ -5,12 +5,27 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { isIP } = require('node:net');
 const { spawnSync } = require('node:child_process');
 const { atomicJson, readJson } = require('../lib/updateSpool');
 const { SEMVER, REPOSITORY, compareVersions, fetchRelease, readBoundedJson } = require('../lib/platformRelease');
 
 const CHECKPOINT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const IMAGE_ID = /^sha256:[a-f0-9]{64}$/;
+function healthOrigin(config) {
+  const host = config.healthHost === undefined ? '127.0.0.1' : config.healthHost;
+  const family = typeof host === 'string' ? isIP(host) : 0;
+  let permitted = false;
+  if (family === 4) {
+    const [a, b] = host.split('.').map(Number);
+    permitted = a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  } else if (family === 6 && !host.includes('%')) {
+    const normalized = new URL(`http://[${host}]`).hostname;
+    permitted = normalized === '[::1]' || /^\[f[cd][a-f0-9]{2}:/.test(normalized);
+  }
+  if (!permitted) throw new Error('Health host must be a private or loopback IP literal');
+  return `http://${family === 6 ? `[${host}]` : host}:${config.port}`;
+}
 function digest(file) {
   const hash = crypto.createHash('sha256'), buffer = Buffer.alloc(1024 * 1024);
   const fd = fs.openSync(file, 'r');
@@ -46,6 +61,7 @@ function loadConfig(file) {
       || !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535
       || ![undefined, 'existing-compose'].includes(config.driver)
       || (config.driver !== 'existing-compose' && !/^[a-f0-9]{64}$/.test(config.composeSha256))) throw new Error('Invalid host configuration');
+  healthOrigin(config);
   const url = new URL(config.manifestUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('Invalid manifest URL');
   config.root = fs.realpathSync(config.root);
@@ -55,12 +71,12 @@ function loadConfig(file) {
   return config;
 }
 
-async function waitForHealth(config, version, verifyDatabase) {
+async function waitForHealth(config, version, verifyDatabase, readHealthJson = readBoundedJson) {
+  const base = healthOrigin(config);
   for (let i = 0; i < 30; i++) {
     try {
-      const base = `http://127.0.0.1:${config.port}`;
-      const h = await readBoundedJson(`${base}/api/health`, { timeoutMs: 2000 });
-      const v = await readBoundedJson(`${base}/api/version`, { timeoutMs: 2000 });
+      const h = await readHealthJson(`${base}/api/health`, { timeoutMs: 2000 });
+      const v = await readHealthJson(`${base}/api/version`, { timeoutMs: 2000 });
       if (h.status === 'ok' && v.version === version) { verifyDatabase(); return; }
     } catch {
       // Retry bounded readiness probes; final failure is surfaced to the journal.
@@ -346,4 +362,4 @@ async function main() {
   console.log(`Host ${action} completed`);
 }
 if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { command, digest, loadConfig, createDockerDriver, createHostDriver, createHostUpdater, waitForHealth, CHECKPOINT };
+module.exports = { command, digest, loadConfig, healthOrigin, createDockerDriver, createHostDriver, createHostUpdater, waitForHealth, CHECKPOINT };

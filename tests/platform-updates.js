@@ -10,7 +10,7 @@ const express = require('express');
 const { product, compareVersions, validateManifest, readBoundedJson, trustFromEnv } = require('../lib/platformRelease');
 const { createUpdateService, createUpdatesRouter, updateMaintenance } = require('../lib/platformUpdates');
 const { atomicJson, executorStatus, enqueue, readJson } = require('../lib/updateSpool');
-const { createHostUpdater, command, createDockerDriver } = require('../scripts/athena-host');
+const { createHostUpdater, command, createDockerDriver, healthOrigin, waitForHealth, loadConfig } = require('../scripts/athena-host');
 const { generateInstall } = require('../scripts/athena-install');
 const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
@@ -142,6 +142,50 @@ function existingFixture(name) {
 }
 
 async function main() {
+  await test('health uses only the configured private IP and unchanged port; default remains loopback', async () => {
+    const calls = [];
+    let verified = false;
+    await waitForHealth({ healthHost: '192.168.1.5', port: 19999 }, product.version, () => { verified = true; },
+      async (url, options) => {
+        calls.push([url, options.timeoutMs]);
+        return url.endsWith('/api/health') ? { status: 'ok' } : { version: product.version };
+      });
+    assert.deepEqual(calls, [
+      ['http://192.168.1.5:19999/api/health', 2000], ['http://192.168.1.5:19999/api/version', 2000],
+    ]);
+    assert.equal(verified, true);
+    assert.equal(healthOrigin({ port: 9900 }), 'http://127.0.0.1:9900');
+    for (const host of ['10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.2.1', '127.0.0.2',
+      '::1', '0:0:0:0:0:0:0:1', 'fd12::1', 'fc00::2']) {
+      assert.match(healthOrigin({ healthHost: host, port: 9900 }), /:9900$/);
+    }
+    for (const host of ['', null, {}, 'localhost', 'https://192.168.1.5', '192.168.1.5:9900',
+      'user@192.168.1.5', '192.168.1.5/path', '192.168.1.5?x', '0.0.0.0', '8.8.8.8',
+      '169.254.169.254', '172.32.0.1', '172.15.0.1', '::', 'fe80::1', '::ffff:127.0.0.1',
+      '2001:4860:4860::8888', 'fd12::1%eth0', '[::1]']) {
+      assert.throws(() => healthOrigin({ healthHost: host, port: 9900 }), /Health host/);
+      await assert.rejects(waitForHealth({ healthHost: host, port: 9900 }, product.version,
+        () => assert.fail('invalid health host reached DB'), () => assert.fail('invalid health host sent request')), /Health host/);
+    }
+    const configRoot = path.join(temp, 'health-config');
+    fs.mkdirSync(configRoot);
+    fs.writeFileSync(path.join(configRoot, 'release-public.pem'), key);
+    const configFile = path.join(configRoot, 'host.json');
+    const config = { root: configRoot, repository: trust.repository, project: 'health-test', port: 19999,
+      composeSha256: 'a'.repeat(64), manifestUrl: trust.url, healthHost: '10.1.2.3' };
+    atomicJson(configFile, config);
+    assert.equal(loadConfig(configFile).healthHost, '10.1.2.3');
+    atomicJson(configFile, { ...config, healthHost: 'https://evil.invalid' });
+    assert.throws(() => loadConfig(configFile), /Health host/);
+    const server = require('node:http').createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(req.url === '/api/health' ? { status: 'ok' } : { version: product.version }));
+    }).listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      await waitForHealth({ healthHost: '127.0.0.1', port: server.address().port }, product.version, () => {});
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  });
   check('existing deployment requires explicit complete dedicated database, mounts and native review', () => {
     const f = existingFixture('existing-schema');
     assert.equal(validateReview(f.config), f.config.existing);
