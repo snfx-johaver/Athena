@@ -211,6 +211,12 @@ Use a service timeout of at least 30 minutes and `UMask=0077`; enable the timer
 only after manually running a successful idle tick. This documentation does
 not claim that generating files has installed/enabled a host service.
 
+The installer explicitly makes only the host-owned `status/` mount traversable
+(`0755`) and release public key readable (`0644`) by the non-root app.
+Atomic status records explicitly retain `0644` even with `UMask=0077`; private
+records/secrets remain `0600` and private directories `0700`. Do not compensate
+for an unreadable status mount by disabling the maintenance guard.
+
 Each tick runs Docker/Compose/database prevalidation and publishes a readiness
 heartbeat. Readiness older than **90 seconds** disables the web update action.
 A separate exclusive host lock protects all operations; the app has no access

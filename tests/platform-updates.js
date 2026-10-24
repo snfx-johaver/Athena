@@ -368,6 +368,27 @@ async function main() {
     assert.equal(released.services.app.build, undefined);
     assert.equal(released.services.app.image, release.image);
   });
+  check('private host umask cannot make app-readable lifecycle status and public key unreadable', () => {
+    const root = path.join(temp, 'private-umask');
+    const previous = process.umask(0o077);
+    try {
+      generateInstall({ root, trust, release });
+      atomicJson(path.join(root, 'status', 'executor.json'), { ready: true }, 0o644);
+      atomicJson(path.join(root, 'status', 'operation.json'), { state: 'succeeded' }, 0o644);
+      atomicJson(path.join(root, 'recovery', 'private.json'), { private: true });
+    } finally {
+      process.umask(previous);
+    }
+    if (process.platform !== 'win32') {
+      for (const [relative, mode] of [
+        ['status', 0o755], ['release-public.pem', 0o644],
+        ['status/executor.json', 0o644], ['status/operation.json', 0o644],
+        ['recovery/private.json', 0o600], ['state/secrets/runtime.env', 0o600],
+        ['state/secrets/database.env', 0o600], ['recovery', 0o700], ['state/secrets', 0o700],
+      ]) assert.equal(fs.statSync(path.join(root, ...relative.split('/'))).mode & 0o777, mode);
+    }
+    assert.equal(readJson(path.join(root, 'status', 'executor.json')).ready, true);
+  });
   check('host command observes nonzero exit and does not echo sensitive subprocess output', () => {
     assert.equal(command(process.execPath, ['-e', 'process.stdout.write("ok")']), 'ok');
     assert.throws(() => command(process.execPath, ['-e', 'process.stderr.write("PRIVATE");process.exit(7)']), e => !e.message.includes('PRIVATE') && e.message.includes('7'));

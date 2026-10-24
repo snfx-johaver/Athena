@@ -21,6 +21,8 @@ function generateInstall({ root, trust, release, port = 9900, source = false }) 
     'database', 'requests', 'status', 'recovery']) {
     fs.mkdirSync(path.join(root, dir), { mode: dir === 'status' ? 0o755 : 0o700 });
   }
+  // The non-root app reads this host-owned bind mount even when the installer uses umask 077.
+  fs.chmodSync(path.join(root, 'status'), 0o755);
   const secret = () => crypto.randomBytes(32).toString('hex');
   const password = secret();
   const runtimeEnv = [
@@ -55,6 +57,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false }) 
     delete compose.services.app.build;
     compose.services.app.image = release.image;
     fs.writeFileSync(path.join(root, 'release-public.pem'), trust.publicKey, { flag: 'wx', mode: 0o644 });
+    fs.chmodSync(path.join(root, 'release-public.pem'), 0o644);
     compose.services.app.volumes.push('./release-public.pem:/etc/athena/release-public.pem:ro');
   }
   const composeText = JSON.stringify(compose, null, 2) + '\n';
