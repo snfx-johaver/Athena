@@ -8821,15 +8821,15 @@
             '</div>' +
             '<div class="frost-mic-row">' +
               '<button class="frost-voice-mute" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">Mic off</button>' +
-              '<button class="frost-mic-btn" title="Voice input">' +
+              '<button class="frost-mic-btn" type="button" title="Voice input" aria-label="Voice input">' +
                 '<span class="frost-mic-icon">🎙️</span>' +
                 '<div class="frost-mic-particles"></div>' +
               '</button>' +
               '<button class="frost-stop-response" type="button" title="Stop response" aria-label="Stop response" hidden>Stop</button>' +
             '</div>' +
             '<div class="frost-input-box">' +
-              '<textarea class="frost-input" placeholder="Ask Frost..." rows="1"></textarea>' +
-              '<button class="frost-send-btn" title="Send">▶</button>' +
+              '<textarea class="frost-input" placeholder="Ask Frost..." aria-label="Message to Frost" rows="1"></textarea>' +
+              '<button class="frost-send-btn" type="button" title="Send" aria-label="Send message">▶</button>' +
             '</div>' +
           '</div>' +
           '<div class="frost-model-row">' +

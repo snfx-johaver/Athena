@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { mount } = require('../public/js/frost/nativeComposer');
 const policy = require('../public/js/frost/nativeAttachments');
 
@@ -48,6 +49,37 @@ class Element extends EventTarget {
 }
 
 async function main() {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const panelSource = app.slice(app.indexOf("panel.className = 'frost-panel frost-widget-avatar';"));
+  const assignment = panelSource.match(/panel\.innerHTML\s*=\s*([\s\S]*?);\s*\n/);
+  assert(assignment, 'Actual Frost panel markup must be found');
+  const markup = vm.runInNewContext(assignment[1], { frostAvatarMarkup: '' }, { timeout: 1000 });
+  function controlAttributes(html, className) {
+    const matches = html.match(new RegExp('<(?:button|textarea)\\b[^>]*class="' + className + '"[^>]*>', 'g')) || [];
+    assert.equal(matches.length, 1, 'Exactly one ' + className + ' control');
+    return Object.fromEntries([...matches[0].matchAll(/([\w-]+)="([^"]*)"/g)]
+      .map(match => [match[1], match[2]]));
+  }
+  const contracts = [
+    ['frost-input', 'Message to Frost'],
+    ['frost-mic-btn', 'Voice input'],
+    ['frost-send-btn', 'Send message'],
+  ];
+  function checkControl(html, className, label) {
+    const attributes = controlAttributes(html, className);
+    assert.equal(attributes['aria-label'], label);
+    if (className !== 'frost-input') assert.equal(attributes.type, 'button');
+  }
+  for (const [className, label] of contracts) {
+    checkControl(markup, className, label);
+    assert.throws(() => checkControl(markup.replace('aria-label="' + label + '"', ''), className, label),
+      assert.AssertionError, 'Missing explicit label must fail for ' + className);
+    if (className !== 'frost-input') {
+      const tag = markup.match(new RegExp('<button\\b[^>]*class="' + className + '"[^>]*>'))[0];
+      assert.throws(() => checkControl(markup.replace(tag, tag.replace('type="button"', 'type="submit"')), className, label),
+        assert.AssertionError, 'Implicit form submission must fail for ' + className);
+    }
+  }
   const readers = [];
   const win = { SNFXNativeAttachments: policy, FileReader: class {
     readAsDataURL(file) { this.file = file; readers.push(this); }
@@ -65,6 +97,9 @@ async function main() {
   input.placeholder = 'Ask Frost';
   const send = node('button', 'frost-send-btn');
   send.textContent = 'Send';
+  for (const [control, className] of [[input, 'frost-input'], [record, 'frost-mic-btn'], [send, 'frost-send-btn']]) {
+    for (const [key, value] of Object.entries(controlAttributes(markup, className))) control.setAttribute(key, value);
+  }
   const models = node('div', 'frost-model-row');
   const select = node('select', 'frost-model-select');
   models.append(select);
@@ -76,6 +111,9 @@ async function main() {
   record.addEventListener('click', () => microphoneClicks++);
   const composer = mount(panel, win);
   composer.setNative(true);
+  assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
+  assert.equal(record.getAttribute('aria-label'), 'Voice input');
+  assert.equal(send.getAttribute('aria-label'), 'Send message');
   const toolbar = panel.querySelector('.frost-composer-toolbar');
   assert.equal(toolbar.parentNode, box);
   assert.equal(models.parentNode, toolbar);
@@ -136,6 +174,9 @@ async function main() {
   assert.equal(send.parentNode, box);
   assert.equal(send.textContent, 'Send');
   assert.equal(input.placeholder, 'Ask Frost');
+  assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
+  assert.equal(record.getAttribute('aria-label'), 'Voice input');
+  assert.equal(send.getAttribute('aria-label'), 'Send message');
 
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   for (const file of ['public/index.html', 'public/frost/index.html']) {
@@ -144,7 +185,6 @@ async function main() {
     assert(html.indexOf('/js/frost/nativeComposer.js') < html.indexOf('/js/app.js'));
     assert.match(html, /native-composer\.css\?v=/);
   }
-  const app = read('public/js/app.js');
   assert.match(app, /nativeComposer\.commit\(nativeInput\.attachments\)/);
   assert.match(app, /inputEl\.value === nativeInput\.draftText/);
   assert.match(app, /attachments: nativeInput\.attachments/);
