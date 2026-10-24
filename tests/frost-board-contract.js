@@ -186,16 +186,12 @@ const STATIC_TAB_KEYS = (() => {
   return new Function(`${src}\nreturn FROST_STATIC_TABS;`)().map(t => t.key);
 })();
 
-const SEEDED_AGENT_KEYS = (() => {
-  const block = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\) DO UPDATE SET[\s\S]*?tools = EXCLUDED\.tools;/);
-  assert.ok(block, 'the frost_agents seed is gone from schema.sql');
-  return [...block[0].matchAll(/^\s*\('([a-z0-9-]+)',/gm)].map(m => m[1]);
-})();
+const INSTANCE_AGENT_KEYS = require('./fixtures/board-roles.json').map(role => role.key);
 
 // server.js builds this from dal.frost.agents() + FROST_STATIC_TABS. The seed is
 // the only thing that puts rows in frost_agents on a fresh deploy, so this is
 // the same set by construction.
-const knownTabKeys = new Set([...SEEDED_AGENT_KEYS, ...STATIC_TAB_KEYS]);
+const knownTabKeys = new Set([...INSTANCE_AGENT_KEYS, ...STATIC_TAB_KEYS]);
 
 // The contract as Scout publishes it. Typed out deliberately: this is the OTHER
 // side of the agreement, so it must NOT be derived from our own source, or the
@@ -732,6 +728,10 @@ check('real PostgreSQL preserves producer boards, active declarations and source
   const db = new PGlite({ extensions: { uuid_ossp } });
   try {
     await db.exec(schemaSql);
+    assert.strictEqual((await db.query('SELECT COUNT(*)::int AS count FROM frost_boards')).rows[0].count, 0,
+      'Fresh installations must not inherit instance reports');
+    await db.exec("INSERT INTO frost_agents(key, name, runtimes) VALUES ('aureus', 'AUREUS', '[\"scout\",\"openclaw\"]')");
+    await db.exec("INSERT INTO frost_boards(slug, source_path) VALUES ('pulse-mandate','system:council-roster'), ('envoy-linkedin-prompt-drafts','system:sentinel-linkedin-route')");
     const before = (await db.query("SELECT updated_at FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0];
     await db.exec(schemaSql);
     const after = (await db.query("SELECT updated_at FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0];
@@ -747,10 +747,8 @@ check('real PostgreSQL preserves producer boards, active declarations and source
       'VERIFIED_LIVE_SOURCE_CONTROL');
     assert.strictEqual((await db.query("SELECT metadata FROM frost_boards WHERE slug = 'envoy-linkedin-prompt-drafts'")).rows[0].metadata.action_items[0].id,
       'ACTIVE_DECLARATION_CONTROL');
-    const guard = /WHERE frost_boards\.source_path = EXCLUDED\.source_path[\s\S]*?EXCLUDED\.synopsis, EXCLUDED\.metadata\);/;
-    const oldOverwrite = schemaSql.replace(guard, ';');
-    assert.notStrictEqual(oldOverwrite, schemaSql, 'the destructive seed-overwrite mutation must apply');
-    await db.exec(oldOverwrite);
+    assert.doesNotMatch(schemaSql, /INSERT INTO frost_boards/);
+    await db.exec("UPDATE frost_boards SET summary = 'MUTANT_SEED_OVERWRITE', metadata = '{}' WHERE slug IN ('pulse-mandate','envoy-linkedin-prompt-drafts')");
     assert.notStrictEqual((await db.query("SELECT summary FROM frost_boards WHERE slug = 'pulse-mandate'")).rows[0].summary,
       'VERIFIED_LIVE_SOURCE_CONTROL', 'The planted old overwrite must destroy the control source');
     assert.strictEqual((await db.query("SELECT metadata FROM frost_boards WHERE slug = 'envoy-linkedin-prompt-drafts'")).rows[0].metadata.action_items,

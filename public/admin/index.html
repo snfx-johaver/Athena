@@ -606,7 +606,7 @@
         <div class="panel-header-sticky">
           <div>
             <h2>Boards</h2>
-            <p class="panel-desc">Boards pushed in by Frost. Private by default — flip a board to public only if it belongs on the open site.</p>
+            <p class="panel-desc">Persistent reports from authorized publishers. Private by default. Roles organize reports; they do not grant runtime authority.</p>
           </div>
           <div class="panel-header-actions">
             <button class="btn btn-primary btn-sm" id="command-refresh-btn">↻ Refresh</button>
@@ -614,6 +614,19 @@
         </div>
 
         <div class="logs-summary" id="command-summary"></div>
+        <details class="content-block" id="board-framework-config">
+          <summary>Roles and Board presentation</summary>
+          <p class="block-desc">Instance settings survive updates and publisher refreshes. Report content is supplied by publishers, not edited here.</p>
+          <p id="board-framework-status" role="status"></p>
+          <form id="board-settings-form">
+            <label>Role group label <input class="input" name="role_label" maxlength="80" required></label>
+            <button class="btn btn-primary btn-sm" type="submit">Save Board settings</button>
+          </form>
+          <label>Role <select id="board-role-select" class="input"></select></label>
+          <form id="board-role-form"></form>
+          <label>Board <select id="board-config-select" class="input"></select></label>
+          <form id="board-config-form"></form>
+        </details>
 
         <div class="logs-filters">
           <select id="command-filter-agent" class="input input-sm" title="Filter by tab">
@@ -622,6 +635,7 @@
           <select id="command-filter-visibility" class="input input-sm" title="Filter by visibility">
             <option value="">All visibility</option>
             <option value="private">Private</option>
+            <option value="authenticated">Authenticated</option>
             <option value="public">Public</option>
           </select>
         </div>
@@ -1846,6 +1860,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/admin.js?v=96"></script>
   <script src="/js/platform-updates.js?v=1"></script>
+  <script src="/js/admin-boards.js?v=1"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

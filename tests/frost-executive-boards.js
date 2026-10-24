@@ -100,6 +100,7 @@ function executiveRenderer() {
 function boardCardRenderer() {
   const bundle = [
     'frostBoardViewTabs',
+    'frostPublicationHistory',
     'frostBoardCard',
   ].map(name => extractNamedFunction(app, name)).join('\n');
   return new Function(
@@ -351,7 +352,7 @@ check('legacy boards always render exact tabs and honor empty Actions and Histor
     () => '<p class="fcc-exec-empty">No open actions.</p>',
     html => html,
     () => '',
-    { employeeViews: {} },
+    { employeeViews: {}, publicationHistory: { 'legacy-board': { items: [] } } },
   );
   const board = {
     slug: 'legacy-board',
@@ -361,7 +362,7 @@ check('legacy boards always render exact tabs and honor empty Actions and Histor
   };
   for (const [view, emptyText] of [
     ['actions', 'No open actions.'],
-    ['history', 'No previous reports.'],
+    ['history', 'No stored publication snapshots yet.'],
   ]) {
     const html = render(board, view);
     const labels = [...html.matchAll(/data-fcc-view="[^"]+">([^<]+)<\/button>/g)]

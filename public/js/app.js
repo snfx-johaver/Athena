@@ -1859,6 +1859,47 @@
 
   // Full board, used by the detail view. The durable source remains intact,
   // but Markdown and history are separate subviews and the default is executive.
+  function frostPublicationHistory(board) {
+    const history = frostState.publicationHistory && frostState.publicationHistory[board.slug];
+    if (!history || history.loading) return '<p class="fcc-exec-empty">Loading publication history...</p>';
+    if (history.error) return '<p class="fcc-exec-empty" role="alert">' + escapeHtml(history.error) +
+      '</p><button type="button" class="fcc-report-tab" data-fcc-history-retry>Retry history</button>';
+    if (!history.items.length) return '<p class="fcc-exec-empty">No stored publication snapshots yet.</p>';
+    return history.items.map((entry, index) =>
+      '<details class="fcc-action-history"><summary>' +
+        (index === 0 ? 'Current publication' : 'Previous publication') + ' - ' +
+        escapeHtml(new Date(entry.published_at || entry.received_at).toLocaleString()) +
+        '</summary><div class="fcc-board-body">' +
+        '<p>Received: ' + escapeHtml(new Date(entry.received_at).toLocaleString()) + '</p>' +
+        entry.body_html + '</div></details>').join('');
+  }
+
+  async function frostLoadPublicationHistory(board) {
+    if (!board) return;
+    const state = frostState;
+    const version = [board.checksum, board.published_at, board.updated_at].join(':');
+    if (!state.publicationHistory) state.publicationHistory = {};
+    const previous = state.publicationHistory[board.slug];
+    if (previous && previous.version === version) return;
+    state.publicationHistory[board.slug] = { version, loading: true };
+    try {
+      const response = await fetch('/api/boards/' + encodeURIComponent(board.slug) + '/history', {
+        cache: 'no-store', credentials: 'same-origin',
+      });
+      if (!response.ok) throw new Error('Publication history unavailable (HTTP ' + response.status + ').');
+      const data = await response.json();
+      if (!Array.isArray(data.publications)) throw new Error('Invalid publication history response.');
+      if (state !== frostState || state.publicationHistory[board.slug]?.version !== version) return;
+      state.publicationHistory[board.slug] = { version, items: data.publications };
+    } catch (error) {
+      if (state !== frostState || state.publicationHistory[board.slug]?.version !== version) return;
+      state.publicationHistory[board.slug] = { version, error: error.message };
+    }
+    if (state.activeBoard === board.slug && state.activeView === 'history') {
+      frostSetTab(state.activeTab, state.activeBoard, 'history', { preservePanelState: true });
+    }
+  }
+
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const report = frostReportParts(board.body_html || '');
@@ -1867,8 +1908,10 @@
     const content = view === 'executive' ? frostExecutiveView(board, report)
       : view === 'actions' ? board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub'
         ? frostHubTeamView(board, report) : frostBoardActionControls(board)
-        : view === 'history' && !report.history
-          ? '<p class="fcc-exec-empty">No previous reports.</p>'
+        : view === 'history'
+          ? frostPublicationHistory(board) + (report.history
+            ? frostEmployeeReport(report.history, board.body_html || '',
+              frostState.employeeViews.history || '', true, board.metadata && board.metadata.report_people) : '')
           : !String((view === 'history' ? report.history : report.current) || '').trim()
             ? '<div class="fcc-exec-empty"><strong>Under construction: source report</strong>' +
               '<p>The publisher has not supplied report content. Check the owning Scout or OpenClaw source and the last publication receipt.</p></div>'
@@ -1880,7 +1923,10 @@
       '<header class="fcc-board-head">' +
         '<h3 class="fcc-board-title">' + escapeHtml(board.title || board.slug) + '</h3>' +
         '<div class="fcc-board-meta">' + frostBadge(board) +
-          (when ? '<span class="fcc-board-time">' + escapeHtml(when) + '</span>' : '') +
+          (board.status ? '<span>' + escapeHtml(board.status) + '</span>' : '') +
+          (when ? '<span class="fcc-board-time" title="Publication age, not proof of source freshness">' + escapeHtml(when) + '</span>' : '') +
+          (board.last_received_at ? '<span class="fcc-board-time">Received ' +
+            escapeHtml(frostTimeAgo(board.last_received_at)) + '</span>' : '') +
         '</div>' +
       '</header>' +
       (!board.synopsis && board.summary
@@ -1940,6 +1986,8 @@
     const runtime = String(metadata.action_runtime || metadata.runtime || '').toLowerCase();
     if (runtime === 'openclaw' || metadata.producer === 'openclaw'
         || String(board && board.agent_key || '').endsWith('-life')) return 'openclaw';
+    if (metadata.publisher && typeof metadata.publisher === 'object' && runtime !== 'scout'
+        && metadata.producer !== 'scout') return '';
     return 'scout';
   }
 
@@ -2011,7 +2059,9 @@
 
     const sections = [
       frostRoleSection(tab, 'scout', 'WORK (Scout)', data),
-      frostRoleSection(tab, 'openclaw', 'PRIVATE (OpenClaw)', data)
+      frostRoleSection(tab, 'openclaw', 'PRIVATE (OpenClaw)', data),
+      ...(boards.some(board => !frostBoardRuntime(board))
+        ? [frostRoleSection(tab, '', 'Other authorized publishers', data)] : [])
     ].join('');
 
     const filter = boards.length > 6
@@ -2023,7 +2073,7 @@
       '<header class="fcc-index-head">' +
         '<div>' +
           '<h3 class="fcc-index-title">' + escapeHtml(label) + '</h3>' +
-          '<p class="fcc-index-tagline">One agent, two trust domains.</p>' +
+          '<p class="fcc-index-tagline">One role, two trust domains.</p>' +
         '</div>' +
         '<span class="fcc-index-count">' + frostCountLabel(boards.length) + '</span>' +
       '</header>' +
@@ -2128,7 +2178,8 @@
         // Counted in AGENTS, not tiles. The council really does have thirteen
         // members; nine is how many roles they occupy. Printing the tile count
         // here would make the merge look like agents had been deleted.
-        '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">Council</span></div>' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">' +
+          escapeHtml(data.boardSettings && data.boardSettings.role_label || 'Roles') + '</span></div>' +
         // Only worth a tile when there is something to attend to; a permanent
         // "0 Attention" is noise that trains you to ignore the number.
         (needsAttention
@@ -2157,7 +2208,9 @@
               '<li><button class="fcc-recent-item" data-fcc-tab="' + escapeHtml(frostTabOf(b)) + '"' +
                 ' data-fcc-open="' + escapeHtml(b.slug) + '">' +
                 '<span class="fcc-recent-title">' + escapeHtml(b.title || b.slug) + '</span>' +
-                '<span class="fcc-recent-agent">' + escapeHtml(frostTabOf(b).toUpperCase()) + '</span>' +
+                '<span class="fcc-recent-agent">' + escapeHtml(frostTabOf(b).toUpperCase()) +
+                  (b.metadata && typeof b.metadata.publisher === 'object' && b.metadata.publisher
+                    ? ' - ' + escapeHtml(b.metadata.publisher.name || b.metadata.publisher.id || '') : '') + '</span>' +
                 frostTimeTag(b.published_at || b.updated_at, 'fcc-recent-time') +
               '</button></li>').join('') +
           '</ul>'
@@ -2325,6 +2378,7 @@
       window.history.replaceState(window.history.state, '', url);
     }
     if (window.ScrollTrigger) window.ScrollTrigger.refresh();
+    if (frostState.activeView === 'history') frostLoadPublicationHistory(selectedBoard);
   }
 
   function frostActivateReportTab(button) {
@@ -2407,6 +2461,11 @@
       // Open a board from its index card or from the detail pager.
       const card = e.target.closest('[data-fcc-board]');
       if (card) { frostSetTab(frostState.activeTab, card.dataset.fccBoard); return; }
+      if (e.target.closest('[data-fcc-history-retry]') && frostState.activeBoard) {
+        if (frostState.publicationHistory) delete frostState.publicationHistory[frostState.activeBoard];
+        frostSetTab(frostState.activeTab, frostState.activeBoard, 'history');
+        return;
+      }
       const view = e.target.closest('[data-fcc-view], [data-fcc-person]');
       if (view && frostState.activeBoard) {
         frostActivateReportTab(view);

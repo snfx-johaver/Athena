@@ -1,5 +1,12 @@
 # SNFX executive board contract
 
+The generic [ATHENA publishing boundary](../../../docs/athena-boards.md) supports
+registered instance roles and attributed publishers with the same authorization,
+stable Board store and executive/action metadata below. Existing
+`POST /api/frost/boards` payloads and native OpenClaw publishers remain supported.
+The [ATHENA Board Publisher skill](../skills/athena-board-publisher/SKILL.md)
+is an optional report-publishing template, not a custom runtime router or a grant.
+
 ## Native runtime presentation
 
 Frost is identity, guidance and skills on native OpenClaw main, not a second

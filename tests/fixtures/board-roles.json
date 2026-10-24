@@ -1,0 +1,14 @@
+[
+  {"key":"nexus","name":"NEXUS","runtimes":["scout","openclaw"]},
+  {"key":"hub","name":"HUB","runtimes":["scout"]},
+  {"key":"atlas","name":"ATLAS","runtimes":["scout"]},
+  {"key":"sentinel","name":"SENTINEL","runtimes":["scout","openclaw"]},
+  {"key":"forge","name":"FORGE","runtimes":["scout","openclaw"]},
+  {"key":"keeper","name":"KEEPER","runtimes":["scout","openclaw"]},
+  {"key":"curator","name":"CURATOR","runtimes":["openclaw"]},
+  {"key":"grid","name":"GRID","runtimes":["openclaw"]},
+  {"key":"hearth","name":"HEARTH","runtimes":["openclaw"]},
+  {"key":"aureus","name":"AUREUS","runtimes":["scout","openclaw"]},
+  {"key":"pulse","name":"PULSE","runtimes":["openclaw"]},
+  {"key":"envoy","name":"ENVOY","runtimes":["scout","openclaw"]}
+]

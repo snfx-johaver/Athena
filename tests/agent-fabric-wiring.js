@@ -217,10 +217,10 @@ check('schema block contains every durable entity and boot applies the block', (
   assert.ok(server.includes("split('-- >>> AGENT FABRIC BEGIN')"));
   assert.ok(server.includes("split('-- <<< AGENT FABRIC END')"));
   assert.ok(!schema.includes("WHERE tagline LIKE '%(Scout)%'"));
-  assert.ok(schema.includes("'nexus',    'nexus',    'NEXUS'"));
-  assert.ok(schema.includes("'[\"scout\",\"openclaw\"]'"));
-  const rosterSeed = schema.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
-  assert.ok(!rosterSeed.includes("('nexus-life',"));
+  const roles = require('./fixtures/board-roles.json');
+  assert.ok(roles.some(role => role.key === 'nexus' && role.runtimes.includes('openclaw')));
+  assert.ok(!schema.includes('INSERT INTO frost_agents'));
+  assert.ok(!roles.some(role => role.key.endsWith('-life')));
 });
 
 check('agent API is authenticated, CSRF protected and rate limited on creation', () => {

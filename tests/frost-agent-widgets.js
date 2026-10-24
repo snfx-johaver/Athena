@@ -366,8 +366,7 @@ const snapshot = {
   });
 
   await check('all 12 canonical agents have catalogue and persistent-layout identities', () => {
-    const schema = read('migrate/schema.sql').match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\)/)[0];
-    const keys = [...schema.matchAll(/\('([^']+)',/g)].map(match => match[1]);
+    const keys = require('./fixtures/board-roles.json').map(role => role.key);
     assert.equal(keys.length, 12);
     assert.deepEqual(keys.slice(-3), ['aureus', 'pulse', 'envoy']);
     assert.ok(!keys.some(key => key.endsWith('-life')));
