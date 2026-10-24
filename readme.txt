@@ -1518,6 +1518,7 @@ snfx-online/
     validate-schema.js         Apply SQL twice in disposable offline PostgreSQL
     scan-secrets.js            Scan Git-tracked/unignored text with masked output
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
+    openclaw-native-cli.cjs   Private PG-backed connection settings for the native operator CLI
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -1593,6 +1594,7 @@ snfx-online/
     openclaw-keeper-native.js Native Keeper tool contracts
     openclaw-models.js      Native model catalogue
     openclaw-native-candidate.js Native runtime candidate controls
+    openclaw-native-cli.cjs   Authoritative settings and fail-closed native operator transport
     pre-listener-lifecycle.js Voice pre-listener lifecycle
     stale-actions.js        Stale action controls
     static-html-cache.js   HTML cache policy
