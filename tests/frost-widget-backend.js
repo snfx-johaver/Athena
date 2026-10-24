@@ -1048,6 +1048,15 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     assert.strictEqual(changedConfig.github.openIssues, null);
     assert.ok(requested.some(url => url.includes('owner%2Fchanged')));
   });
+  const beforeUnconfigured = requested.length;
+  const unconfigured = await isolated.exports.buildWidgetData({
+    ...options, env: { GITHUB_WIDGET_TOKEN: 'test-token' },
+  });
+  check('an unconfigured instance never queries an inherited personal GitHub repository', () => {
+    assert.strictEqual(unconfigured.github.repository, null);
+    assert.strictEqual(unconfigured.github.profile, null);
+    assert.ok(!requested.slice(beforeUnconfigured).some(url => url.startsWith('https://api.github.com/')));
+  });
   console.log(`\n  ${checks} checks passed\n`);
 })().catch((error) => {
   console.error(error);

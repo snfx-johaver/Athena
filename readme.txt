@@ -1461,6 +1461,7 @@ snfx-online/
     rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
   docs/
+    athena-instance-boundaries.md  Platform/instance classification, implicit-setting migration and rollback limits
     agent-fabric.md           Direct/Agent modes, APIs, persistence and operations
     openclaw-gateway.md       Measured gateway protocol and agent integration
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
@@ -2130,6 +2131,7 @@ snfx-online/
                              key resolves to its role instead of a blank pane, and
                              that no agent row is merged and no board repointed
     code-rain.js              GPU background lifecycle, adaptive density, motion and graphics failure controls
+    athena-instance-defaults.js  Fresh-instance authentication, weather and GitHub isolation controls
     frost-orb-state.js        The orb shows Frost's state, not the microphone level;
                              level and state are different signals
     frost-staleness-and-boundaries.js  A board whose producer died must not look

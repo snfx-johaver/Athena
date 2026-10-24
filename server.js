@@ -603,11 +603,11 @@ function defaultIntegrations(settings = {}) {
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
-    weatherEnabled: true,
-    weatherLocation: 'Naarden, Netherlands',
-    weatherLatitude: '52.29583',
-    weatherLongitude: '5.1625',
-    weatherTimezone: 'Europe/Amsterdam',
+    weatherEnabled: false,
+    weatherLocation: '',
+    weatherLatitude: '',
+    weatherLongitude: '',
+    weatherTimezone: 'Etc/UTC',
     weatherRefreshMinutes: '30',
     webSearchDefaultEnabled: false,
     webSearchAutoDefaultMigrated: true,
@@ -2479,7 +2479,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       githubRepository: String(
         widgetSettings.githubRepository
           || process.env.GITHUB_WIDGET_REPOSITORY
-          || 'snfx-johaver/snfx-online'
+          || ''
       ).trim(),
       githubToken: githubToken
         ? `••••••••${githubToken.slice(-4)}`
@@ -2555,8 +2555,8 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
   const rawGithubRepository = Object.prototype.hasOwnProperty.call(req.body, 'githubRepository')
     ? String(req.body.githubRepository || '').trim()
     : String(currentWidgetSettings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim();
-  const githubRepository = rawGithubRepository || 'snfx-johaver/snfx-online';
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
+  const githubRepository = rawGithubRepository;
+  if (githubRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(githubRepository)) {
     return res.status(400).json({ error: 'GitHub repository must use the owner/repository format' });
   }
   const storedGithubToken = decrypt(String(currentWidgetSettings.githubTokenEncrypted || ''));

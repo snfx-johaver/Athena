@@ -3153,10 +3153,10 @@
         typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
       setValue('widget-github-token',
         typeof settings.githubToken === 'string' ? settings.githubToken : '');
-      setValue('widget-weather-location', settings.weatherLocation || 'Naarden, Netherlands');
-      setValue('widget-weather-latitude', settings.weatherLatitude || '52.29583');
-      setValue('widget-weather-longitude', settings.weatherLongitude || '5.1625');
-      setValue('widget-weather-timezone', settings.weatherTimezone || 'Europe/Amsterdam');
+      setValue('widget-weather-location', settings.weatherLocation || '');
+      setValue('widget-weather-latitude', settings.weatherLatitude ?? '');
+      setValue('widget-weather-longitude', settings.weatherLongitude ?? '');
+      setValue('widget-weather-timezone', settings.weatherTimezone || 'Etc/UTC');
       setValue('widget-weather-refresh', settings.weatherRefreshMinutes || '30');
       const githubToken = document.getElementById('widget-github-token');
       if (githubToken) {

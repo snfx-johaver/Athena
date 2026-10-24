@@ -120,10 +120,12 @@ const publicPayload = getPublicMicrosoftAuthSettings(saved);
 eq(publicPayload.msClientId, clientId, 'the public payload exposes the effective Microsoft client ID');
 eq(Object.prototype.hasOwnProperty.call(publicPayload, 'msAllowedEmail'), false, 'the public payload has no msAllowedEmail key');
 eq(
-  JSON.stringify(getPublicMicrosoftAuthSettings({ integrations: {} })).includes(DEFAULT_MS_ALLOWED_EMAIL),
-  false,
-  'the public payload contains no allowed-email literal'
+  getPublicMicrosoftAuthSettings({ integrations: {} }).msClientId,
+  '',
+  'a fresh instance does not inherit a Microsoft application'
 );
+eq(DEFAULT_MS_ALLOWED_EMAIL, '', 'a fresh instance does not inherit an allowed account');
+eq(isMicrosoftEmailAllowed('', ''), false, 'unconfigured empty identities never authorize a user');
 
 const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 const publicRoute = serverSource.slice(
