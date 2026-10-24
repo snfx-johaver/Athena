@@ -1253,10 +1253,36 @@ snfx-online/
     temp/                     Temp files & server logs
 
   data/
-    content.json              Site page sections
-    settings.json             Global configuration
+    content.json              (git-ignored) Instance-owned site page sections
+    settings.json             (git-ignored) Instance-owned configuration
+    social-settings.json      (git-ignored) Instance-owned social configuration
 
   lib/                        Shared modules (COPYed into the image)
+    boardFramework.js         Board framework
+    boardFrameworkRouter.js   Board framework HTTP routes
+    envoyDraftContract.js     ENVOY draft contract
+    execPolicyRebuild.js      Native execution policy rebuild
+    frostPresentation.js      Native presentation projection
+    instanceMedia.js          Instance media
+    instancePresentation.js   Instance presentation
+    instancePresentationRouter.js Instance presentation routes
+    instanceSettingsPersistence.js Instance settings persistence
+    instanceSettingsRepository.js Instance settings repository
+    instanceThemes.js         Instance theme profiles
+    keeperExtensions.js       Keeper graph and vector extensions
+    keeperInventory.js        Keeper inventory
+    keeperInventorySources.js Keeper inventory sources
+    keeperKnowledge.js        Keeper knowledge
+    keeperNativeRouter.js     Native Keeper routes
+    keeperOntology.js         Keeper ontology
+    keeperRouter.js           Keeper routes
+    keeperScope.js            Keeper ownership scope
+    nativeAgentPresentation.js Native agent presentation
+    openclawConversation.js   Native OpenClaw conversations
+    openclawCopilotAuth.js     Paired Gateway provider authentication
+    openclawDraftBridge.js     Native draft bridge
+    openclawModels.js         Native model discovery
+    transcriptionLanguage.js Transcription language
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
     architectureService.js    Architecture page minute-scale demand-driven cache, endpoint-sensitive snapshots and cross-sweep MCP hub pin (stored -> env -> measured default)
@@ -1533,6 +1559,44 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
+    board-framework.js       Board persistence and HTTP controls
+    conversation-model-modes.js Native model selection and persistence
+    envoy-scheduler-draft.js ENVOY scheduler drafts
+    exec-policy-rebuild.js   Native execution policy rebuild
+    frost-admin-runtime.js   Admin runtime load/save controls
+    frost-hologram.js        Shared hologram rendering
+    frost-native-entry.js   Native chat and voice admission
+    frost-rebuild.js        Native guidance and staging
+    frost-request-journey.js Native request journey projection
+    frost-runtime-presentation.js Native widget presentation
+    frost-visual-audio.js   Visual audio projection
+    installation-defaults.js Generic installation defaults and missing configuration
+    instance-presentation.js Instance appearance and theme controls
+    instance-settings-persistence.js Instance settings migration and persistence
+    keeper-composed-acceptance.js Disposable composed Keeper integration
+    keeper-extensions.js    Keeper graph/vector contracts
+    keeper-image-compatibility.js Disposable database image compatibility
+    keeper-inventory-sources.js Keeper inventory source controls
+    keeper-inventory.js     Keeper inventory contracts
+    keeper-native-unifi-refresh-postgres.js Disposable native UniFi refresh
+    keeper-native.js        Native Keeper integration
+    keeper-ontology.js      Keeper ontology controls
+    keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
+    keeper-structured-knowledge.js Structured Keeper knowledge
+    native-composer.js      Native file and text composer
+    nemotron-budget.js      Native model context budgeting
+    nemotron-exact-fetch.js Exact model artifact fetch
+    nemotron-template.js    Model template contracts
+    openclaw-conversation-recovery.js Native conversation recovery
+    openclaw-conversation.js Native conversation transport
+    openclaw-copilot-auth.js Paired provider authentication
+    openclaw-keeper-native.js Native Keeper tool contracts
+    openclaw-models.js      Native model catalogue
+    openclaw-native-candidate.js Native runtime candidate controls
+    pre-listener-lifecycle.js Voice pre-listener lifecycle
+    stale-actions.js        Stale action controls
+    static-html-cache.js   HTML cache policy
+    transcription-language.js Transcription language controls
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
     agent-responsibility-projection.js Closed privacy projection, prompt denial and 50-run clean streak

@@ -25,11 +25,17 @@ No GPU? No voice services? Start without them.
 You need a Linux host with **Docker Compose v2** and **Node.js 24.20 or newer**
 for the installation tools.
 
-Follow the [installation guide](docs/athena-lifecycle.md). The managed installer
-creates a Compose stack containing Athena, PostgreSQL and Redis, with private
-database/cache networking, persistent database storage and generated credentials.
-It requires an operator-provided signed release manifest and app image; this
-repository does not supply a ready-to-use public release feed.
+From a trusted source checkout, choose an empty installation directory:
+
+```sh
+sudo node scripts/athena-install.js --local /srv/athena 9900 --start
+```
+
+The installer builds Athena and starts it with PostgreSQL and Redis, private
+database/cache networking, persistent storage and generated credentials.
+Open port **9900** on your host when it finishes. The
+[installation guide](docs/athena-lifecycle.md) also covers signed releases
+and updates; no public release feed is required for a local build.
 
 After installation:
 
@@ -40,10 +46,11 @@ After installation:
 **Existing installation?** Keep your data and configuration. The installer
 refuses nonempty destinations; it is not an upgrade shortcut.
 
-**Cloning the source?** The root `docker-compose.yml` still describes the older,
-NAS-oriented deployment. It is not the generic fresh-install stack described
-above. Follow the installation guide rather than blindly running `compose up`.
-Your future self would appreciate fewer surprise containers.
+The root `docker-compose.yml` is the generic app + database + cache template.
+Use the installer rather than a bare `compose up`: it creates the secrets,
+prepares storage and initializes the schema. The older NAS topology lives in
+`docker-compose.legacy.yml` for existing deployments. Your future self would
+appreciate fewer surprise containers.
 
 ## Your instance, your settings
 

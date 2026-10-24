@@ -34,6 +34,7 @@ function fixture(source = app, startup = false) {
     messagesEl: { innerHTML: '', querySelector: () => null, appendChild: node => effects.push(node) },
     newConversationBtn: { addEventListener(_event, callback) { c.newChat = callback; } },
     nativeComposer: { reset() { effects.push({ resetComposer: true }); } },
+    nativeBrowserView: null,
     updateConversationMetadata() { effects.push({ metadata: c.currentConversationId }); },
     inputEl: { focus() {} }, historyHeaders: () => ({}),
     frostWriteStoredMode() {}, frostWriteStoredProvider() {}, renderInteractionMode() {},
