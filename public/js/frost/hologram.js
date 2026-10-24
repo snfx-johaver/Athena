@@ -234,18 +234,20 @@ export function presentationMode(name) {
   };
 }
 
-export function avatarOutput(renderer) {
+export function avatarOutput(renderer, target) {
   const gl = renderer.getContext();
   if (gl.isContextLost()) return { ready: false, reason: 'context-lost' };
-  if (!gl.drawingBufferWidth || !gl.drawingBufferHeight) return { ready: false, reason: 'empty-buffer' };
+  const width = target ? target.width : gl.drawingBufferWidth;
+  const height = target ? target.height : gl.drawingBufferHeight;
+  if (!width || !height) return { ready: false, reason: 'empty-buffer' };
   const priorError = gl.getError();
   const pixel = new Uint8Array(4);
-  gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), Math.floor(gl.drawingBufferHeight / 2),
-    1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  if (target) renderer.readRenderTargetPixels(target, Math.floor(width / 2), Math.floor(height / 2), 1, 1, pixel);
+  else gl.readPixels(Math.floor(width / 2), Math.floor(height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
   const readError = gl.getError();
   return { ready: readError === gl.NO_ERROR && pixel[3] > 0,
     reason: readError !== gl.NO_ERROR ? 'pixel-read-error' : pixel[3] ? 'visible' : 'transparent-pixel',
-    priorError, readError, alpha: pixel[3], width: gl.drawingBufferWidth, height: gl.drawingBufferHeight };
+    priorError, readError, alpha: pixel[3], width, height, buffer: target ? 'render-target' : 'canvas' };
 }
 
 export function hasRenderedAvatar(renderer) {
@@ -273,6 +275,7 @@ export function avatarColor(style, key) {
 }
 
 const pendingMounts = new WeakMap();
+let fallbackSequence = 0;
 
 export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, disposeAudio, placement = 'chat' }) {
   if (pendingMounts.has(panel)) return pendingMounts.get(panel);
@@ -322,48 +325,106 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.style.cssText = 'position:absolute;top:0;left:50%;transform:translateX(-50%);display:block;overflow:hidden;contain:strict;pointer-events:none';
   host.setAttribute('aria-hidden', 'true');
   const fallback = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  fallback.setAttribute('viewBox', '-100 -40 200 80');
   fallback.setAttribute('width', '100%');
   fallback.setAttribute('height', '100%');
-  fallback.style.filter = 'drop-shadow(0 0 1.3px currentColor)';
   fallback.classList.add('frost-hologram-fallback');
-  for (let arm=0; arm<6; arm++) {
-    const branch = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    branch.setAttribute('d', 'M0 0V-24 M0-10L7-17 M0-10L-7-17 M0-17L5-22 M0-17L-5-22');
-    branch.setAttribute('transform', `rotate(${arm*60})`);
-    fallback.appendChild(branch);
-  }
   const svgNode = (name, attributes, parent = fallback) => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
     parent.appendChild(node);
     return node;
   };
-  const themeCenter = svgNode('path', { fill: 'none', 'stroke-width': '1.2' });
-  const crystal = svgNode('g', {});
-  for (const branch of [...fallback.children].slice(0, 6)) crystal.appendChild(branch);
-  crystal.appendChild(themeCenter);
-  svgNode('circle', { cx: 0, cy: 0, r: 24, 'stroke-width': '.6', opacity: '.55' });
-  const rings = [0, 1, 2].map(index => svgNode('circle', {
-    cx: 0, cy: 0, r: 26 + index * 3, 'stroke-width': '.5',
-    'stroke-dasharray': index === 1 ? '1 2' : '9 2 2 2',
-  }));
-  const orbits = [-18, 18].map(angle => svgNode('g', { transform: `rotate(${angle})` }));
-  for (const orbit of orbits) svgNode('ellipse', { cx: 0, cy: 0, rx: 62, ry: 15, 'stroke-width': '.45' }, orbit);
-  const glints = orbits.map(orbit => svgNode('circle', { r: '1.5', fill: 'currentColor', stroke: 'none' }, orbit));
-  const particles = Array.from({ length: 32 }, () => svgNode('circle', { r: '.65', fill: 'currentColor', stroke: 'none' }));
-  const bars = Array.from({ length: 24 }, () => [-1, 1].map(() => svgNode('path', { 'stroke-width': '.65' })));
+  const prefix = `frost-hologram-${++fallbackSequence}`;
+  const defs = svgNode('defs', {});
+  const bloom = svgNode('filter', {
+    id: `${prefix}-bloom`, filterUnits: 'userSpaceOnUse', x: -3, y: -1.5, width: 6, height: 3,
+    'color-interpolation-filters': 'sRGB',
+  }, defs);
+  svgNode('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: '.018', result: 'near' }, bloom);
+  svgNode('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: '.055', result: 'halo' }, bloom);
+  const merge = svgNode('feMerge', {}, bloom);
+  for (const input of ['halo', 'near', 'SourceGraphic']) svgNode('feMergeNode', { in: input }, merge);
+  const gradient = (name, stops) => {
+    const node = svgNode('radialGradient', { id: `${prefix}-${name}` }, defs);
+    for (const [offset, color, opacity] of stops) {
+      svgNode('stop', { offset, 'stop-color': color, 'stop-opacity': opacity }, node);
+    }
+    return `url(#${prefix}-${name})`;
+  };
+  const glintFill = gradient('glint', [
+    ['0%', '#fff', 1], ['18%', '#fff', .85], ['38%', 'currentColor', .6], ['100%', 'currentColor', 0],
+  ]);
+  const shellFill = gradient('shell', [
+    ['0%', 'currentColor', 0], ['65%', 'currentColor', .015],
+    ['92%', 'currentColor', .035], ['98%', 'currentColor', .2], ['100%', 'currentColor', 0],
+  ]);
+  const stage = svgNode('g', { filter: `url(#${prefix}-bloom)` });
+  const shell = svgNode('circle', { r: '.665', fill: shellFill, 'stroke-width': '.008', opacity: '.55' }, stage);
+  const seams = svgNode('g', { fill: 'none', 'stroke-width': '.006', opacity: '.13' }, stage);
+  for (const angle of [0, 60, 120]) {
+    svgNode('ellipse', { rx: '.65', ry: '.16', transform: `rotate(${angle})` }, seams);
+  }
+  const crystal = svgNode('g', { 'data-hologram-part': 'crystal' }, stage);
+  let branchPath = 'M0 0V-.52';
+  for (let branch = 0; branch < 3; branch++) {
+    const y = .19 + branch * .105;
+    const extent = .105 - branch * .018;
+    branchPath += `M0 ${-y}L${extent} ${-y - .1}M0 ${-y}L${-extent} ${-y - .1}`;
+  }
+  for (let arm = 0; arm < 6; arm++) {
+    const node = svgNode('g', { transform: `rotate(${arm * 60})` }, crystal);
+    svgNode('path', { d: 'M0 0L.052-.26L0-.52L-.052-.26Z', fill: 'currentColor', stroke: 'none', opacity: '.14' }, node);
+    svgNode('path', { d: branchPath, 'stroke-width': '.014' }, node);
+    svgNode('path', { d: branchPath, stroke: '#fff', 'stroke-width': '.005', opacity: '.65' }, node);
+  }
+  const themeCenter = svgNode('path', {
+    fill: 'none', 'stroke-width': '.65', transform: 'scale(.021666667)',
+  }, crystal);
+  const rings = [0, 1, 2].map(index => {
+    const radius = .75 + index * .07;
+    const node = svgNode('g', { 'data-hologram-part': 'ring' }, stage);
+    const line = svgNode('circle', {
+      r: radius, 'stroke-width': '.008', 'stroke-dasharray': '.12 .025 .03 .025', opacity: '.55',
+    }, node);
+    let ticks = '';
+    for (let tick = 0; tick < 60; tick++) {
+      const angle = tick * Math.PI / 30;
+      ticks += `M${Math.cos(angle) * (radius - .022)} ${Math.sin(angle) * (radius - .022)}L${Math.cos(angle) * (radius + .022)} ${Math.sin(angle) * (radius + .022)}`;
+    }
+    svgNode('path', { d: ticks, stroke: '#fff', 'stroke-width': '.005', opacity: '.3' }, node);
+    const scan = svgNode('circle', {
+      r: radius, 'stroke-width': '.012', 'stroke-dasharray': `.1 ${2 * Math.PI * radius - .1}`,
+      stroke: '#fff', opacity: '.8',
+    }, node);
+    return { node, line, scan };
+  });
+  const orbits = [0, 1].map(index => {
+    const node = svgNode('g', { 'data-hologram-part': 'orbit' }, stage);
+    const line = svgNode('ellipse', { rx: '1.72', ry: .38 + index * .07, 'stroke-width': '.007', opacity: '.5' }, node);
+    const glint = svgNode('circle', { r: '.07', fill: glintFill, stroke: 'none' }, node);
+    return { node, line, glint };
+  });
+  svgNode('circle', { r: '.12', fill: glintFill, stroke: 'none', opacity: '.8' }, stage);
+  const particles = Array.from({ length: 42 }, (_, index) => {
+    const node = svgNode('g', { 'data-hologram-part': 'particle' }, stage);
+    svgNode('circle', { r: .08 + index % 3 * .006, fill: glintFill, stroke: 'none' }, node);
+    const streak = svgNode('path', { 'stroke-width': '.008', opacity: '.45' }, node);
+    return { node, streak };
+  });
+  const spectrum = svgNode('g', { 'data-hologram-part': 'spectrum', 'stroke-width': '.012', stroke: '#fff' }, stage);
+  const bars = Array.from({ length: 24 }, () => [-1, 1].map(() => svgNode('path', {}, spectrum)));
+  let fallbackReach = 1, fallbackBarEnd = 2.32;
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=6';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=7';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
   panel.classList.add('frost-hologram-mounted');
 
   let disposed = false;
-  let renderer, geometry, material, scene, camera, canvas;
+  let renderer, geometry, material, scene, camera, canvas, renderTarget, displayScene, displayMaterial;
   let frame = 0, previous = 0, elapsed = 0, level = 0, measured = 0, measuredAt = -Infinity, errorAt = -Infinity;
   let nextHistory = 0, inView = true, initialized = false;
   let blankFrames = 0;
@@ -400,32 +461,59 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   function drawFallback() {
     if (host.classList.contains('frost-hologram-ready')) return;
     const time = elapsed;
-    const color = uniforms.uSpeaking.value > .5 ? visualStyle.speaking
-      : uniforms.uProcessing.value > .5 ? visualStyle.working : visualStyle.idle;
+    const idle = avatarColor(visualStyle, 'idle');
+    const working = avatarColor(visualStyle, 'working');
+    const speaking = avatarColor(visualStyle, 'speaking');
+    const color = `rgb(${idle.map((value, index) => {
+      const active = value + (working[index] - value) * uniforms.uProcessing.value;
+      const voiced = active + (speaking[index] - active) * uniforms.uSpeaking.value;
+      return Math.round((voiced + ([.76, .3, 1][index] - voiced) * uniforms.uError.value) * 255);
+    }).join(', ')})`;
     fallback.style.color = color;
     fallback.style.stroke = color;
-    crystal.setAttribute('transform', `rotate(${time * 6.875}) scale(${1 + Math.sin(time * 1.3) * .015 + level * .07})`);
-    rings.forEach((ring, index) => ring.setAttribute('transform', `rotate(${time * (index === 1 ? -22 : 16)})`));
-    glints.forEach((glint, index) => {
-      const angle = time * (index ? -.45 : .65) + index * Math.PI;
-      glint.setAttribute('cx', Math.cos(angle) * 62);
-      glint.setAttribute('cy', Math.sin(angle) * 15);
+    const invite = uniforms.uInvite.value;
+    const pulse = Math.pow(Math.max(0, Math.sin(time * .65)), 18) * invite;
+    stage.setAttribute('transform', `translate(${Math.sin(time * .9) * .07 * invite} ${Math.sin(time * 1.35) * .12 * invite}) rotate(${Math.sin(time * .65) * .065 * invite * 180 / Math.PI}) scale(${1 + invite * .045 + pulse * .07})`);
+    const breath = Math.sin(time * 1.3) * (.015 + uniforms.uProcessing.value * .02);
+    const scale = 1 + breath + level * .07;
+    crystal.setAttribute('transform', `rotate(${time * .12 * 180 / Math.PI}) scale(${scale * (.94 + .06 * Math.cos(time * .55))} ${scale})`);
+    shell.setAttribute('r', .665 + breath + level * .065);
+    seams.setAttribute('transform', `rotate(${time * .35 * 180 / Math.PI})`);
+    rings.forEach(({ node, line, scan }, index) => {
+      const rotation = time * (.25 + index * .09) * (index === 1 ? -1 : 1) * 180 / Math.PI;
+      node.setAttribute('transform', `scale(1 ${.84 + index * .045})`);
+      line.setAttribute('transform', `rotate(${rotation})`);
+      scan.setAttribute('transform', `rotate(${(time * 1.1 + index * 2) * 180 / Math.PI})`);
     });
-    particles.forEach((particle, index) => {
+    orbits.forEach(({ node, line, glint }, index) => {
+      const tilt = -.3 + index * .6 + Math.sin(time * .28 + index) * .12;
+      node.setAttribute('transform', `rotate(${tilt * 180 / Math.PI})`);
+      line.setAttribute('rx', 1.72 * fallbackReach);
+      const angle = time * (index ? -.45 : .65) + index * Math.PI;
+      glint.setAttribute('cx', Math.cos(angle) * 1.72 * fallbackReach);
+      glint.setAttribute('cy', Math.sin(angle) * (.38 + index * .07));
+    });
+    particles.forEach(({ node, streak }, index) => {
       const angle = index * 2.39996 + time * (.13 + index % 3 * .045);
       const drift = (index * .618 + time * .045) % 1;
-      const radius = 28 + drift * 50;
-      particle.setAttribute('cx', Math.cos(angle) * radius);
-      particle.setAttribute('cy', Math.sin(angle) * radius * .36);
-      particle.setAttribute('opacity', Math.sin(drift * Math.PI) * (.6 + level));
+      const radius = .73 + drift * 1.45;
+      const life = Math.min(1, drift / .15) * Math.min(1, (1 - drift) / .25);
+      const glint = .55 + .75 * Math.pow(Math.sin(index * 5 + time * 1.4) * .5 + .5, 8);
+      node.setAttribute('transform', `translate(${Math.cos(angle) * fallbackReach * radius} ${Math.sin(angle) * .36 * radius})`);
+      node.setAttribute('opacity', Math.min(1, life * (glint + level * .4 + uniforms.uProcessing.value * .65)));
+      const trail = .02 + uniforms.uProcessing.value * .09;
+      const tx = -Math.sin(angle) * fallbackReach, ty = Math.cos(angle) * .36;
+      const length = Math.hypot(tx, ty);
+      streak.setAttribute('d', `M0 0L${-tx / length * trail} ${-ty / length * trail}`);
     });
     bars.forEach((pair, index) => pair.forEach((bar, side) => {
-      const x = (side ? 1 : -1) * (38 + index * 2.1);
-      const height = uniforms.uBars.value[index] * 18 * Math.pow(1 - index / 24, 1.6);
+      const t = index / 23;
+      const x = (side ? 1 : -1) * (.97 + (fallbackBarEnd - .97) * t);
+      const taper = Math.pow(1 - t, 1.6);
+      const height = uniforms.uBars.value[index] * .48 * taper;
       bar.setAttribute('d', `M${x} ${-height}V${height}`);
-      bar.setAttribute('opacity', height > .05 ? 1 : 0);
+      bar.setAttribute('opacity', Math.min(1, Math.max(0, (height - .001) / .014)) * Math.sqrt(taper));
     }));
-    fallback.setAttribute('viewBox', '-100 -40 200 80');
   }
 
   function resize() {
@@ -433,11 +521,16 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     const bounds = hologramBounds(panel.clientWidth, placement);
     host.style.width = `${bounds.width}px`;
     host.style.height = `${bounds.height}px`;
+    const viewport = bounds.width / bounds.height * 1.22;
+    fallback.setAttribute('viewBox', `${-viewport} -1.22 ${viewport * 2} 2.44`);
+    fallbackReach = Math.min(1, Math.max(.1, (viewport - .28) / 2.5));
+    fallbackBarEnd = Math.min(2.32, viewport - .3);
     if (renderer && bounds.width && bounds.height) {
       host.classList.remove('frost-hologram-ready');
       blankFrames = 0;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.setSize(bounds.width, bounds.height, false);
+      renderTarget.setSize(canvas.width, canvas.height);
       uniforms.uSize.value.set(bounds.width, bounds.height);
     }
   }
@@ -491,10 +584,14 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       return;
     }
     try {
+      renderer.setRenderTarget(renderTarget);
       renderer.render(scene, camera);
       if (!renderer) return;
+      renderer.setRenderTarget(null);
+      renderer.render(displayScene, camera);
+      if (!renderer) return;
       if (!host.classList.contains('frost-hologram-ready')) {
-        const output = avatarOutput(renderer);
+        const output = avatarOutput(renderer, renderTarget);
         if (!output.ready) {
           if (++blankFrames >= 3 || output.reason === 'context-lost') {
             console.warn('[Frost] Avatar GPU output rejected; using animated SVG.', output);
@@ -527,10 +624,12 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     stopFrame();
     geometry?.dispose();
     material?.dispose();
+    displayMaterial?.dispose();
+    renderTarget?.dispose();
     canvas?.removeEventListener('webglcontextlost', contextLost);
     renderer?.dispose();
     renderer?.forceContextLoss();
-    geometry = material = renderer = null;
+    geometry = material = displayMaterial = renderTarget = renderer = null;
     canvas?.remove();
     canvas = null;
   }
@@ -574,7 +673,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     if (disposed || initialized) return;
     initialized = true;
     try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'low-power' });
       renderer.setClearColor(0x000000, 0);
       canvas = renderer.domElement;
       canvas.className = 'frost-hologram-canvas';
@@ -587,8 +686,18 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       uniforms.uIdleColor.value = new THREE.Color().setRGB(...avatarColor(visualStyle, 'idle'));
       uniforms.uWorkingColor.value = new THREE.Color().setRGB(...avatarColor(visualStyle, 'working'));
       uniforms.uSpeakingColor.value = new THREE.Color().setRGB(...avatarColor(visualStyle, 'speaking'));
-      material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, transparent: true, depthTest: false, depthWrite: false });
+      // Keep shader RGBA unblended until the final copy to the transparent canvas.
+      renderTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
+      material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, depthTest: false, depthWrite: false });
       scene.add(new THREE.Mesh(geometry, material));
+      displayMaterial = new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader: 'varying vec2 vUv; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, vUv); }',
+        uniforms: { image: { value: renderTarget.texture } },
+        transparent: true, depthTest: false, depthWrite: false,
+      });
+      displayScene = new THREE.Scene();
+      displayScene.add(new THREE.Mesh(geometry, displayMaterial));
       renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
         console.warn('[Frost] Avatar shader compilation failed.', {
           program: gl.getProgramInfoLog(program), vertex: gl.getShaderInfoLog(vertex), fragment: gl.getShaderInfoLog(fragment),

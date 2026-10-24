@@ -47,7 +47,7 @@
 .frost-hologram-fallback {
   fill: none;
   stroke: #9beaff;
-  stroke-width: 1.2;
+  stroke-width: .012;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

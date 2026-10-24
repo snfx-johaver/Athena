@@ -52,7 +52,7 @@ check('text submission uses working avatar hooks without mounting a legacy rende
     'Removing the real bridge must reproduce the production submission failure');
 });
 
-function fixture() {
+function fixture(threeFactory) {
   const observers = [];
   const listeners = new Map();
   const frames = new Map();
@@ -69,6 +69,8 @@ function fixture() {
         toggle(value, on) { if (on) classes.add(value); else classes.delete(value); },
       },
       setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener() {},
+      removeEventListener() {},
       appendChild(child) {
         if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
         this.children.push(child);
@@ -112,8 +114,10 @@ function fixture() {
     Float32Array, performance: { now: () => 100 },
     requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
     cancelAnimationFrame: id => frames.delete(id),
+    loadThree: () => ({ then(callback) { callback(threeFactory(element)); return { catch() {} }; } }),
   };
-  vm.runInNewContext(source.replace(/^export /gm, '') +
+  const script = threeFactory ? source.replace("import('three')", 'loadThree()') : source;
+  vm.runInNewContext(script.replace(/^export /gm, '') +
     '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, avatarStyle, avatarColor, avatarOutput, hasRenderedAvatar, mountFrostHologram };',
   context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
   return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, frames,
@@ -152,7 +156,97 @@ check('GPU readiness requires visible avatar pixels, not only a successful rende
   lost = false;
   gl.drawingBufferWidth = 0;
   assert.equal(f.avatarOutput(renderer).reason, 'empty-buffer');
-  assert.match(source, /avatarOutput\(renderer\)[\s\S]*?blankFrames >= 3[\s\S]*?fail\(\);[\s\S]*?return;[\s\S]*?host\.classList\.add\('frost-hologram-ready'\)/);
+  assert.match(source, /avatarOutput\(renderer, renderTarget\)[\s\S]*?blankFrames >= 3[\s\S]*?fail\(\);[\s\S]*?return;[\s\S]*?host\.classList\.add\('frost-hologram-ready'\)/);
+  lost = false;
+  const target = { width: 200, height: 88 };
+  let targetAlpha = 255;
+  renderer.readRenderTargetPixels = (actual, x, y, width, height, pixel) => {
+    assert.equal(actual, target);
+    assert.deepEqual([x, y, width, height], [100, 44, 1, 1]);
+    pixel[3] = targetAlpha;
+  };
+  assert.equal(f.avatarOutput(renderer, target).ready, true,
+    'Explicit target readback must not depend on an empty default canvas buffer');
+  assert.equal(f.avatarOutput(renderer, target).buffer, 'render-target');
+  targetAlpha = 0;
+  assert.equal(f.avatarOutput(renderer, target).ready, false,
+    'An explicit framebuffer must still reject truly transparent shader output');
+});
+check('GPU draws and verifies the same unblended target, copies it once, and releases both passes', () => {
+  function gpuFixture(alpha) {
+    const trace = [], disposed = [];
+    let currentTarget = null, targetFrame = false;
+    const g = fixture(element => ({
+      WebGLRenderer: class {
+        constructor(options) {
+          assert.equal(options.antialias, false, 'The full-screen analytic shader needs no canvas MSAA');
+          this.domElement = element();
+          this.debug = {};
+        }
+        setClearColor() {}
+        setPixelRatio(ratio) { this.ratio = ratio; }
+        setSize(width, height) { this.domElement.width = width * this.ratio; this.domElement.height = height * this.ratio; }
+        setRenderTarget(target) { currentTarget = target; }
+        getContext() {
+          return { isContextLost: () => false, getError: () => 0, NO_ERROR: 0,
+            readPixels() { assert.fail('The default framebuffer is not the verification source'); } };
+        }
+        render(scene) {
+          const material = scene.mesh.material;
+          if (currentTarget) {
+            assert.notEqual(material.transparent, true, 'Avoid premultiplying shader output twice');
+            assert.match(material.fragmentShader, /float nucleus/);
+            targetFrame = true;
+            trace.push('shader');
+          } else {
+            assert.equal(material.transparent, true);
+            assert.equal(material.uniforms.image.value, target.texture);
+            assert.match(material.fragmentShader, /gl_FragColor = texture2D\(image, vUv\)/);
+            trace.push('copy');
+          }
+        }
+        readRenderTargetPixels(actual, x, y, width, height, pixel) {
+          assert.equal(actual, target);
+          assert.equal(targetFrame, true);
+          assert.deepEqual([x, y], [Math.floor(target.width / 2), Math.floor(target.height / 2)]);
+          trace.push('read');
+          pixel[3] = alpha;
+        }
+        dispose() { disposed.push('renderer'); }
+        forceContextLoss() { disposed.push('context'); }
+      },
+      WebGLRenderTarget: class {
+        constructor() { target = this; this.texture = {}; }
+        setSize(width, height) { this.width = width; this.height = height; }
+        dispose() { disposed.push('target'); }
+      },
+      ShaderMaterial: class {
+        constructor(options) { Object.assign(this, options); }
+        dispose() { disposed.push(this.uniforms.image ? 'copy' : 'shader'); }
+      },
+      Scene: class { add(mesh) { this.mesh = mesh; } },
+      Camera: class {},
+      PlaneGeometry: class { dispose() { disposed.push('geometry'); } },
+      Mesh: class { constructor(geometry, material) { Object.assign(this, { geometry, material }); } },
+      Vector2: class { set(x, y) { Object.assign(this, { x, y }); } },
+      Color: class { setRGB() { return this; } },
+    }));
+    let target;
+    const handle = g.mountFrostHologram({ panel: g.panel, readState: () => ({ name: 'idle' }), isIdleStatus: () => true });
+    return { g, handle, trace, disposed };
+  }
+  const visible = gpuFixture(255);
+  visible.g.tick(100);
+  assert.deepEqual(visible.trace, ['shader', 'copy', 'read']);
+  assert.equal(visible.g.orb.children[0].classList.contains('frost-hologram-ready'), true);
+  visible.handle.dispose();
+  assert.deepEqual(visible.disposed.sort(), ['context', 'copy', 'geometry', 'renderer', 'shader', 'target']);
+  const transparent = gpuFixture(0);
+  for (const time of [100, 200, 300]) transparent.g.tick(time);
+  assert.equal(transparent.g.orb.children[0].classList.contains('frost-hologram-ready'), false);
+  assert.deepEqual(transparent.disposed.sort(), ['context', 'copy', 'geometry', 'renderer', 'shader', 'target']);
+  assert.equal(transparent.g.frames.size, 1, 'Rejected GPU output must leave the animated fallback running');
+  transparent.handle.dispose();
 });
 check('audio accepts only finite normalized measured values', () => {
   for (const value of [NaN, Infinity, -Infinity, undefined, '0.5', -4]) {
@@ -268,8 +362,9 @@ check('fallback mounts without changing or removing original icon and status', (
   const handle = f.mountFrostHologram({ panel: f.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true });
   assert.ok(handle);
   assert.equal(f.orb.children.length, 1);
-  assert.ok(f.orb.children[0].children[0].children.length > 60,
-    'software rendering retains snowflake, rings, orbital glints, particles and measured bars');
+  const stage = f.orb.children[0].children[0].children[1];
+  assert.equal(stage.children.filter(node => node.attributes['data-hologram-part'] === 'particle').length, 42);
+  assert.equal(stage.children.find(node => node.attributes['data-hologram-part'] === 'spectrum').children.length, 48);
   assert.equal(f.panel.classList.contains('frost-hologram-mounted'), true);
   assert.equal(f.status.classList.contains('frost-hologram-idle-label'), true);
   assert.equal(f.icon.isConnected, true);
@@ -423,29 +518,67 @@ check('software avatar actually moves, follows measured bands and stops on dispo
     readAudio: () => audio, disposeAudio: () => { disposedAudio++; },
   });
   const svg = g.orb.children[0].children[0];
-  const crystal = svg.children.find(node => node.children.length === 7);
+  const stage = svg.children.find(node => node.attributes.filter);
+  const crystal = stage.children.find(node => node.attributes['data-hologram-part'] === 'crystal');
   g.tick(100);
   const firstTransform = crystal.attributes.transform;
   g.tick(200);
   assert.notEqual(crystal.attributes.transform, firstTransform);
-  const silentBars = svg.children.filter(node => node.attributes['stroke-width'] === '.65');
+  const silentBars = stage.children.find(node => node.attributes['data-hologram-part'] === 'spectrum').children;
   assert.equal(silentBars.length, 48);
   assert(silentBars.every(node => node.attributes.opacity === 0));
   audio.level = .6;
   audio.bands.fill(.6);
   audio.speaking = true;
   for (let frame = 3; frame < 25; frame++) g.tick(frame * 100);
-  assert(silentBars.some(node => node.attributes.opacity === 1));
-  assert.equal(svg.style.color, '#ff0e18');
+  assert(silentBars.some(node => node.attributes.opacity > .5));
+  assert.equal(svg.style.color, 'rgb(255, 14, 24)');
   audio.level = 0;
   audio.bands.fill(0);
   audio.speaking = false;
   state.name = 'thinking';
   for (let frame = 25; frame < 45; frame++) g.tick(frame * 100);
-  assert.equal(svg.style.color, '#a62eff');
+  assert.equal(svg.style.color, 'rgb(166, 46, 255)');
   assert.equal(disposedAudio, 0);
   handle.dispose();
   assert.equal(g.frames.size, 0);
   assert.equal(disposedAudio, 1);
+});
+check('compatibility renderer retains shader proportions, bright-core bloom, orbital depth and unique definitions', () => {
+  const g = fixture();
+  const state = { name: 'idle', muted: true };
+  const handle = g.mountFrostHologram({ panel: g.panel, readState: () => state, isIdleStatus: () => true });
+  const svg = g.orb.children[0].children[0];
+  const defs = svg.children[0], stage = svg.children[1];
+  assert.deepEqual(Array.from(String(svg.attributes.viewBox).split(' '), Number), [-400 / 176 * 1.22, -1.22, 400 / 176 * 2.44, 2.44]);
+  const bloom = defs.children[0];
+  assert.equal(bloom.children[0].attributes.stdDeviation, '.018');
+  assert.equal(bloom.children[1].attributes.stdDeviation, '.055');
+  assert.equal(bloom.children[2].children.length, 3, 'Bloom must retain the sharp original as well as two soft halos');
+  const crystal = stage.children.find(node => node.attributes['data-hologram-part'] === 'crystal');
+  assert.equal(crystal.children.length, 7);
+  assert.match(crystal.children[0].children[1].attributes.d, /^M0 0V-\.52/);
+  assert.equal((crystal.children[0].children[1].attributes.d.match(/M0 /g) || []).length, 7);
+  assert.equal(crystal.children[0].children[2].attributes.stroke, '#fff');
+  const rings = stage.children.filter(node => node.attributes['data-hologram-part'] === 'ring');
+  rings.forEach((node, index) => assert(Math.abs(node.children[0].attributes.r - [.75, .82, .89][index]) < 1e-12));
+  const particles = stage.children.filter(node => node.attributes['data-hologram-part'] === 'particle');
+  assert.equal(particles.length, 42);
+  g.tick(100);
+  const particlePosition = particles[12].attributes.transform;
+  g.tick(200);
+  assert.notEqual(particles[12].attributes.transform, particlePosition);
+  assert.equal(svg.style.color, 'rgb(9, 140, 255)');
+  state.name = 'thinking';
+  g.tick(300);
+  assert.notEqual(svg.style.color, 'rgb(166, 46, 255)', 'State color must interpolate, not jump abruptly');
+  g.panel.querySelector = selector => ({ '.frost-orb-cloud': g.orb, '.frost-orb-label': g.status, '.frost-avatar-icon': g.icon })[selector];
+  g.panel.classList.remove('frost-hologram-mounted');
+  const corner = g.mountFrostHologram({ panel: g.panel, readState: () => state, isIdleStatus: () => true, placement: 'corner' });
+  const otherSvg = g.orb.children[1].children[0];
+  const ids = node => node.children.map(child => child.attributes.id).filter(Boolean);
+  assert(ids(defs).every(id => !ids(otherSvg.children[0]).includes(id)), 'Chat and corner gradients/filters must not collide');
+  corner.dispose();
+  handle.dispose();
 });
 console.log(`\n${passed} Frost hologram checks passed`);

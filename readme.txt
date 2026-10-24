@@ -25,9 +25,11 @@ Each visual theme restores its own saved models, accent and visual defaults.
 An unused theme starts with its catalogue preset. Switching does not change
 identity, integrations, music or microphone preferences. Reload the site after
 changing a theme or model so the 3D scene uses the newly saved selection.
-Frost's animated avatar retains its orbital animation and measured audio in
-the SVG compatibility renderer when GPU output cannot be verified. Only the
-centre icon and palette vary by theme; rendering failures include diagnostics.
+Frost renders its original avatar shader into an explicit framebuffer, verifies
+that output, then copies it to the canvas without changing its colors or glow.
+If GPU output fails, the animated SVG retains the same proportions, luminous
+crystal, orbital rings, soft particles and measured audio. Only the centre icon
+and palette vary by theme; rendering failures include diagnostics.
 
 DEVELOPER VALIDATION
 --------------------

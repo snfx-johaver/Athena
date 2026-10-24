@@ -29,12 +29,14 @@ assert.match(frost, /window\._frostSetVisualState\(name\)/);
 assert.match(frost, /name: window\._frostGetVisualState \? window\._frostGetVisualState\(\) : 'idle'/);
 
 assert.doesNotMatch(app, /initWidgetParticles|drawParticles|initPanelParticles/);
-assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=9'/);
+assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=10'/);
 assert.match(frost, /\[\[panel, 'chat'\], \[orb, 'corner'\]\]/);
 assert.match(frost, /panel: surface, placement, readState: readHologramState/);
 assert.match(frost, /readAudio: readVisualAudio, isIdleStatus: \(\) => statusIsIdle/);
-assert.equal((hologram.match(/new THREE\.ShaderMaterial/g) || []).length, 1,
+assert.equal((hologram.match(/new THREE\.ShaderMaterial\(\{ vertexShader, fragmentShader, uniforms,/g) || []).length, 1,
   'placements must share the original chat shader rather than separate renderers');
+assert.match(hologram, /displayMaterial = new THREE\.ShaderMaterial\([\s\S]*?gl_FragColor = texture2D\(image, vUv\)/,
+  'The second pass only copies the verified avatar texture, not a separate avatar design');
 assert.match(hologram, /const bounds = hologramBounds\(panel\.clientWidth, placement\)/);
 assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: 156px;[^}]*height: 68\.64px;/);
 assert.match(css, /flex: 0 0 128px/);
