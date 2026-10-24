@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { createKeeperRepository } = require('../../migrate/keeperRepository');
 const { applyKeeperMigration, applyKeeperExtensionsMigration } = require('../../migrate/keeperMigration');
 const { createKeeperExtensions, graphName } = require('../../lib/keeperExtensions');
+const { write, verify } = require('../../scripts/keeper-native-import');
 
 async function runKeeperExtensionAcceptance(pool) {
   let checks = 0;
@@ -62,6 +63,47 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal(capabilities.semantic.version, '0.8.1');
     assert.equal(capabilities.semantic.provider.dimensions, 3);
     assert.notEqual(graphName(owner), graphName(other));
+  });
+  await check('inventory import verifies explicit location edges in AGE and indexes all five revisions', async () => {
+    const scope = 'fixture-import-' + randomUUID();
+    const payload = { batches: [{
+      idempotency_key: 'fixture-import', source: 'homeassistant', observed_at: time(-10000),
+      records: [
+        { key: 'floor:fixture', kind: 'place', name: 'Fixture floor', facts: { source_type: 'floor' } },
+        { key: 'area:fixture', kind: 'place', name: 'Fixture area', facts: { source_type: 'area' },
+          located_in: 'floor:fixture' },
+        { key: 'device:fixture', kind: 'device', name: 'Fixture device', facts: { source_type: 'device' },
+          located_in: 'area:fixture' },
+      ],
+    }] };
+    async function invoke(name, args) {
+      switch (name) {
+        case 'keeper_inventory_reconcile': return repository.inventory(scope, args);
+        case 'keeper_entities_search': return { entities: await repository.listEntities(scope, args) };
+        case 'keeper_observations_search': return { observations: await repository.listObservations(scope, args) };
+        case 'keeper_state_list': return { state: await repository.listState(scope, args) };
+        case 'keeper_capabilities': return { capabilities: await service.capabilities() };
+        case 'keeper_graph_traverse': return { graph: await service.traverse(scope, args) };
+        default: throw new Error('Unexpected isolated inventory tool ' + name);
+      }
+    }
+    const receipts = [];
+    await write(invoke, payload, receipt => receipts.push(receipt));
+    assert.equal(receipts[0].result.changed_observations, 5);
+    assert.equal(receipts[1].result.changed_observations, 0);
+    const verified = await verify(invoke, payload);
+    assert.equal(verified.verified_entities, 3);
+    assert.equal(verified.graph_paths, 2);
+    assert.equal(verified.relationships_inferred, 0);
+    assert.deepEqual([...verified.observation_ids].sort(), [...receipts[0].result.observation_ids].sort());
+    const indexed = await service.index(scope, { observation_ids: verified.observation_ids });
+    assert.equal(indexed.indexed.length, 5);
+    const { rows: [count] } = await pool.query(
+      'SELECT count(*)::int AS total FROM keeper.revisions WHERE owner=$1', [scope]);
+    assert.equal(count.total, 5);
+    await assert.rejects(verify(async (name, args) => name === 'keeper_graph_traverse'
+      ? { graph: { engine: 'apache_age', paths: [] } } : invoke(name, args), payload),
+    /missing from AGE readback/);
   });
   await check('actual AGE directed paths contain canonical owned revisions/provenance', async () => {
     const result = await service.traverse(owner, { entity_id: a.id, depth: 2 });

@@ -21,7 +21,11 @@ function inventoryReceipt(result, batch) {
   assert.equal(result.missing_records_deleted, false);
   assert.deepEqual(result.entities.map(row => row.key).sort(), batch.records.map(row => row.key).sort());
   assert.ok(result.entities.every(row => typeof row.id === 'string'));
-  assert.ok(Array.isArray(result.observation_ids) && result.observation_ids.length === batch.records.length);
+  const expectedObservations = batch.records.reduce((count, record) =>
+    count + 1 + Number(record.located_in !== undefined), 0);
+  assert.ok(Array.isArray(result.observation_ids) && result.observation_ids.length === expectedObservations);
+  assert.ok(result.observation_ids.every(id => typeof id === 'string' && id.length > 0));
+  assert.equal(new Set(result.observation_ids).size, expectedObservations, 'Inventory receipt has duplicate observations');
   assert.ok(Number.isInteger(result.changed_observations) && result.changed_observations >= 0
     && result.changed_observations <= result.observation_ids.length);
 }
@@ -67,13 +71,27 @@ async function write(invoke, payload, recordReceipt) {
 async function verify(invoke, payload) {
   let verified = 0;
   let root;
-  const observationIds = [];
+  const observationIds = new Set();
+  const locations = new Map();
+  const resolved = new Map();
+  const records = new Map(payload.batches.flatMap(batch => batch.records.map(record =>
+    [`${batch.source}\0${record.key}`, record])));
+  async function resolveEntity(source, key) {
+    const identity = `${source}\0${key}`;
+    if (!resolved.has(identity)) {
+      const record = records.get(identity);
+      const matches = boundedRows((await invoke('keeper_entities_search', {
+        ...(record ? { query: record.name } : {}), limit: 100,
+      })).entities, 'Entity matches').filter(row => row.identities?.some(item =>
+        item.namespace === `inventory:${source}` && item.key === key));
+      assert.equal(matches.length, 1, 'Imported native source identity not found or ambiguous');
+      resolved.set(identity, matches[0]);
+    }
+    return resolved.get(identity);
+  }
   for (const batch of payload.batches) {
     for (const record of batch.records) {
-      const matches = boundedRows((await invoke('keeper_entities_search', { query: record.name, limit: 100 })).entities, 'Entity matches');
-      const entity = matches.find(row => row.identities?.some(identity =>
-        identity.namespace === `inventory:${batch.source}` && identity.key === record.key));
-      assert.ok(entity, 'Imported native source identity not found');
+      const entity = await resolveEntity(batch.source, record.key);
       assert.equal(entity.kind, record.kind);
       assert.equal(entity.name, record.name);
       const facts = boundedRows((await invoke('keeper_observations_search', {
@@ -86,7 +104,22 @@ async function verify(invoke, payload) {
       assert.equal(fact.knowledge_type, 'remembered_observation');
       assert.equal(fact.live, false);
       assert.ok(Date.parse(fact.observed_at) <= Date.parse(batch.observed_at), 'Source revision cannot be from the future');
-      observationIds.push(fact.id);
+      observationIds.add(fact.id);
+      if (record.located_in !== undefined) {
+        const target = await resolveEntity(batch.source, record.located_in);
+        const relation = facts.find(row => row.entity_id === entity.id && row.kind === 'relationship'
+          && row.predicate === 'located_in' && row.target_id === target.id
+          && row.source_system === batch.source && row.source_key === record.key);
+        assert.ok(relation && relation.status === 'asserted', 'Native inventory location relationship not confirmed');
+        assert.equal(relation.knowledge_type, 'remembered_observation');
+        assert.equal(relation.live, false);
+        assert.equal(relation.validity, 'within_validity');
+        assert.equal(relation.value, null);
+        assert.ok(Date.parse(relation.observed_at) <= Date.parse(batch.observed_at),
+          'Location revision cannot be from the future');
+        observationIds.add(relation.id);
+        locations.set(entity.id, { observationId: relation.id, targetId: target.id });
+      }
       const state = boundedRows((await invoke('keeper_state_list', {
         entity_id: entity.id, limit: 100,
       })).state, 'State').find(row => row.key === 'inventory_seen');
@@ -102,15 +135,27 @@ async function verify(invoke, payload) {
     }
   }
   let graph = null;
+  let graphPaths = 0;
   if (root) {
     const capabilities = (await invoke('keeper_capabilities', {})).capabilities;
     assert.equal(capabilities?.graph?.available, true, 'Keeper Apache AGE capability is unavailable; canonical writes may still be persisted');
-    graph = (await invoke('keeper_graph_traverse', { entity_id: root, depth: 1, direction: 'outgoing', limit: 10 })).graph;
-    assert.equal(graph.engine, 'apache_age');
-    assert.ok(Array.isArray(graph.paths));
+    for (const entityId of new Set([root, ...locations.keys()])) {
+      const location = locations.get(entityId);
+      graph = (await invoke('keeper_graph_traverse', {
+        entity_id: entityId, depth: 1, direction: 'outgoing', limit: 10,
+        ...(location ? { predicate: 'located_in' } : {}),
+      })).graph;
+      assert.equal(graph.engine, 'apache_age');
+      assert.ok(Array.isArray(graph.paths));
+      if (location) assert.ok(graph.paths.some(path => path.depth === 1
+        && path.entities?.[0]?.id === entityId && path.entities?.[1]?.id === location.targetId
+        && path.relationships?.[0]?.id === location.observationId),
+      'Native inventory location is missing from AGE readback');
+      graphPaths += graph.paths.length;
+    }
   }
-  return { verified_entities: verified, observation_ids: observationIds,
-    graph_engine: graph?.engine || null, graph_paths: graph?.paths.length ?? 0,
+  return { verified_entities: verified, observation_ids: [...observationIds],
+    graph_engine: graph?.engine || null, graph_paths: graphPaths,
     relationships_inferred: 0 };
 }
 async function main() {

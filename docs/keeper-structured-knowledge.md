@@ -171,6 +171,16 @@ mutable document index or admin visibility bypass from erasing Keeper's source
 revision and owner invariants. There is no automatic export of private facts to
 the existing shared index.
 
+The bounded import helpers in `scripts/keeper-native-import.js` validate one
+inventory fact per source record plus one relationship for each explicit
+`located_in`. Readback resolves both endpoints by source identity, verifies the
+asserted location's provenance and validity, and checks that exact edge in AGE.
+Both facts and verified relationship IDs are returned for semantic indexing.
+Missing, retracted or misattributed links cannot pass as a complete import.
+This does not infer locations, authorize new source reads or qualify native
+Home Assistant execution; source discovery and production ingestion remain
+separate runtime-owner steps.
+
 ### Shared ontology
 
 `004_keeper_ontology.sql` seeds shared concept semantics for service, device,

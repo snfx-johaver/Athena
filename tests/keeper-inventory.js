@@ -359,6 +359,71 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     await assert.rejects(write(async () => nativeStored, {
       batches: [nativeBatch],
     }, () => {}), /Unchanged new-key reconciliation/);
+
+    const haOwner = 'ha-import-helper-fixture';
+    const haPayload = { batches: [{ ...input, idempotency_key: 'ha-import-helper' }] };
+    const haInvoke = async (name, args) => {
+      switch (name) {
+        case 'keeper_inventory_reconcile': return repo.inventory(haOwner, args);
+        case 'keeper_entities_search': return { entities: await repo.listEntities(haOwner, args) };
+        case 'keeper_observations_search': return { observations: await repo.listObservations(haOwner, args) };
+        case 'keeper_state_list': return { state: await repo.listState(haOwner, args) };
+        case 'keeper_capabilities': return { capabilities: { graph: { available: true } } };
+        case 'keeper_graph_traverse': {
+          // Contract fixture only; PGlite cannot establish actual AGE execution.
+          const entities = await repo.listEntities(haOwner, {});
+          const relationships = (await repo.listObservations(haOwner, { entity_id: args.entity_id }))
+            .filter(row => row.entity_id === args.entity_id && row.kind === 'relationship'
+              && row.status === 'asserted' && (!args.predicate || row.predicate === args.predicate));
+          return { graph: { engine: 'apache_age', paths: relationships.map(row => ({
+            depth: 1,
+            entities: [entities.find(entity => entity.id === row.entity_id),
+              entities.find(entity => entity.id === row.target_id)],
+            relationships: [row],
+          })) } };
+        }
+        default: throw new Error('Unexpected HA import fixture tool ' + name);
+      }
+    };
+    const haReceipts = [];
+    await write(haInvoke, haPayload, receipt => haReceipts.push(receipt));
+    assert.equal(haReceipts.length, 2);
+    assert.equal(haReceipts[0].result.observation_ids.length, 5,
+      'Three HA records with two explicit locations return five observations, not three');
+    const haReadback = await verify(haInvoke, haPayload);
+    assert.equal(haReadback.verified_entities, 3);
+    assert.equal(haReadback.relationships_inferred, 0);
+    assert.equal(haReadback.observation_ids.length, 5,
+      'Verified location relationships are included in semantic indexing IDs');
+    assert.deepEqual([...haReadback.observation_ids].sort(),
+      [...haReceipts[0].result.observation_ids].sort());
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.revisions WHERE owner=$1',
+      [haOwner])).rows[0].n, 5, 'New-key replay leaves HA revision history unchanged');
+    const haDeviceOnly = { batches: [{
+      ...input, records: [input.records[2]], idempotency_key: 'ha-import-device-only',
+    }] };
+    assert.equal((await verify(haInvoke, haDeviceOnly)).observation_ids.length, 2,
+      'A referenced location can resolve through its source identity outside the current batch');
+    for (const mutate of [
+      rows => rows.filter(row => row.kind !== 'relationship'),
+      rows => rows.map(row => row.kind === 'relationship' ? { ...row, target_id: row.entity_id } : row),
+      rows => rows.map(row => row.kind === 'relationship' ? { ...row, source_system: 'unifi-network' } : row),
+      rows => rows.map(row => row.kind === 'relationship' ? { ...row, status: 'retracted' } : row),
+      rows => rows.map(row => row.kind === 'relationship' ? { ...row, validity: 'outside_validity' } : row),
+    ]) await assert.rejects(verify(async (name, args) => {
+      const result = await haInvoke(name, args);
+      return name === 'keeper_observations_search'
+        ? { observations: mutate(result.observations) } : result;
+    }, haPayload), assert.AssertionError, 'Missing/misattributed/inactive locations cannot qualify readback');
+    await assert.rejects(verify(async (name, args) => name === 'keeper_graph_traverse'
+      ? { graph: { engine: 'apache_age', paths: [] } } : haInvoke(name, args),
+    haPayload), /missing from AGE readback/);
+    for (const ids of [
+      haReceipts[0].result.observation_ids.slice(0, 3),
+      Array(5).fill(haReceipts[0].result.observation_ids[0]),
+    ]) await assert.rejects(write(async () => ({
+      ...haReceipts[0].result, observation_ids: ids,
+    }), haPayload, () => assert.fail('Malformed HA receipt must not be recorded')));
     console.log('Keeper inventory: real PostgreSQL atomicity, replay, duplicate-free reruns, revisions, '
       + 'scope/source separation, typed locations, partial-scan safety, freshness and invalid-input controls passed');
   } finally {
