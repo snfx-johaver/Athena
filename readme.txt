@@ -1322,6 +1322,8 @@ snfx-online/
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
     nativeAgentMode.js        Disabled native Agent identity and admission boundary
+    nativeBrowser.js          Owner-bound native Browser dashboard UI transport
+    nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
@@ -1437,6 +1439,7 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
         chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
         sourcePolicy.js       Shared current-turn public-source restriction and research intent
@@ -1539,6 +1542,7 @@ snfx-online/
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
+    native-browser.js        Native Browser ownership, HTTP, frames and UI controls
     writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above

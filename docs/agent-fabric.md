@@ -87,6 +87,59 @@ fixture grants and a fixture catalogue. It covers current invocation without
 forged parameters. It is not model or browser acceptance; the pre-fix module
 must fail its current-invocation positive control.
 
+### Native interactive Browser window
+
+In selected native mode the existing Browser launcher opens a screenshot/control
+window without replacing the chat draft or sending an inference request. SNFX is
+only an authenticated UI transport: OpenClaw owns browser execution, isolation,
+navigation policy, session admission and lifecycle. The legacy browser-worker
+planner and `/api/frost/browser/tasks` are not used on this path.
+
+`POST /api/frost/native-browser/conversations/:conversationId/:operation` uses
+the existing interactive authentication and CSRF guard. Operations are `state`,
+`open`, `frame`, `navigate`, `act` and `pause`. The server derives the native
+main session from the owned Agent conversation using the same binding as chat;
+the client cannot choose a native session, agent, profile, target or RPC method.
+Metadata-only ownership checks do not load transcripts or trigger chat recovery.
+OpenClaw's declared APIs and the existing paired SDK connection are required,
+with explicit `operator.read` and `operator.write` grants rather than Admin
+scope. Missing methods, grants, session authority or frame transport fail
+explicitly; there is no legacy fallback or automatic action replay.
+
+Existing native `browser:dashboard` board widgets are reused by their
+authoritative name/instance. An explicit open with an HTTP(S) address may create
+session metadata, without a model run, and a uniquely named native dashboard
+widget so an unrelated widget is never overwritten. The server forwards the
+closed native `browser.dashboard.request` route with that identity: `/dashboard`
+inspect/open/pause, `/navigate`, `/act` (coordinate clicks, focused-field text
+insertion and keys), and `/screencast`. Physical-session/lifecycle and widget
+identity are checked around native operations; closing or switching the local
+conversation aborts the viewer and discards late responses. Pause uses the
+native dashboard lifecycle and does not delete widgets or boards.
+
+The window displays individual native screencast frames, not a fabricated
+screenshot or a claimed continuous stream. The native `/screenshot` response
+contains a local runtime path and is deliberately not proxied as a file. The
+server consumes one bounded, single-use native WebSocket screencast ticket
+while keeping its requesting SDK connection alive, decodes the native
+length-prefixed metadata/JPEG frame, and returns only the image, URL and viewport
+dimensions. Tickets, native profiles/targets and device credentials never reach
+the browser. Viewer closure, timeouts, malformed frames and native errors are
+visible failures, not evidence that a prior action was unapplied.
+
+`node tests/native-browser.js` runs the real HTTP handler, owner/session/widget
+controls, SDK scope checks, wire-frame decoder, client controller, DOM controls
+and shipped launcher against offline fixtures, including a planted removed
+instance-check control. It is enrolled through `test:native-entry` in `test:unit`.
+These checks do not claim a live native browser rendered or executed an action.
+Deployment must preserve the existing plugin allowlist and permissions, enable
+only the native Browser plugin when authorized, and reload OpenClaw as required
+by its installed plugin configuration. Then use the authenticated Browser
+launcher on a synthetic test page to verify screenshot, navigation, coordinate
+click, text/key controls, refresh, pause/resume, account/conversation retirement,
+and persisted native widget reuse after reload. Preserve other boards/widgets
+and confirm that no legacy browser task or model turn was dispatched.
+
 `node tests/openclaw-conversation.js` and `node tests/frost-native-entry.js`
 exercise supported shapes, actual task routing, negative ownership/replay/
 approval/transport controls, and voice/presentation. Both are pure bounded

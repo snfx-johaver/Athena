@@ -1,0 +1,448 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const Module = require('node:module');
+const express = require('express');
+const { createNativeBrowser, createNativeBrowserRouter } = require('../lib/nativeBrowser');
+const { decodeFrame, captureNativeBrowserFrame } = require('../lib/nativeBrowserFrame');
+const { connectGateway } = require('../lib/openclawCopilotAuth');
+const { nativeConversationBinding } = require('../lib/nativeAgentMode');
+const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
+const ui = require('../public/js/frost/nativeBrowser');
+
+const id = 'e96baba3-8634-4c07-8bf2-7aa878184e3a';
+const agent = { id, mode: 'agent', provider: 'openclaw' };
+const image = { mimeType: 'image/jpeg', image: '/9j/2Q==', width: 800, height: 600, url: 'https://fixture.invalid/' };
+function fixture(create = createNativeBrowser) {
+  const calls = [];
+  let sessionKey;
+  const state = { conversation: agent, sessionId: 'physical-1', revision: 'lifecycle-1',
+    widget: { name: 'snfx-browser', instanceId: 'browser-instance-1', revision: 1,
+      contentKind: 'plugin', pluginKind: 'browser:dashboard', props: { url: 'https://fixture.invalid/' } },
+    paused: false, stops: 0, connections: 0, frames: 0, selected: true, otherWidgets: [] };
+  const readConversation = async (owner, conversationId) => owner === 'fixture-owner' && conversationId === id
+    ? state.conversation : null;
+  const board = () => ({ sessionKey: state.boardKey || sessionKey,
+    widgets: [...state.otherWidgets, ...(state.widget ? [state.widget] : [])] });
+  const connection = {
+    methods: ['sessions.describe', 'sessions.create', 'board.get', 'board.widget.put', 'browser.dashboard.request'],
+    stop() { state.stops++; },
+    async request(method, params) {
+      calls.push({ method, params });
+      if (state.beforeRequest) await state.beforeRequest(method, params);
+      sessionKey = params.sessionKey || params.key;
+      if (state.error) throw new Error('Fixture native request failed');
+      if (method === 'sessions.describe') return { session: state.sessionId === null ? null
+        : { key: sessionKey, sessionId: state.sessionId, lifecycleRevision: state.revision } };
+      if (method === 'sessions.create') {
+        state.sessionId = 'created-physical';
+        return { ok: true, key: sessionKey, sessionId: state.sessionId, runStarted: false };
+      }
+      if (method === 'board.get') return board();
+      if (method === 'board.widget.put') {
+        state.widget = { ...state.widget, name: params.name, instanceId: 'created-widget',
+          revision: 1, contentKind: params.content.kind, pluginKind: params.content.pluginKind, props: params.content.props };
+        return board();
+      }
+      assert.equal(method, 'browser.dashboard.request');
+      assert.equal(params.agentId, 'main');
+      assert.deepEqual(params.dashboard, { name: state.widget.name, instanceId: state.widget.instanceId });
+      if (params.path === '/dashboard') {
+        if (params.method === 'POST') state.paused = false;
+        if (params.method === 'DELETE') state.paused = true;
+        return { sessionKey, ...params.dashboard, paused: state.paused,
+          url: state.widget.props.url, browserTab: { profile: 'private-native-profile', targetId: 'private-target' } };
+      }
+      if (params.path === '/screencast') return { token: 'a'.repeat(48),
+        wsPath: '/browser/screencast?token=' + 'a'.repeat(48), expiresAtMs: Date.now() + 60000 };
+      return { ok: true };
+    },
+  };
+  const browser = create({
+    enabled: () => state.selected, readConversation,
+    connect: async () => { state.connections++; return connection; },
+    captureFrame: async () => {
+      assert.equal(state.stops, state.connections - 1, 'The requesting SDK connection must remain alive for its native viewer');
+      state.frames++;
+      if (state.duringFrame) await state.duringFrame();
+      return Object.hasOwn(state, 'frameResult') ? state.frameResult : image;
+    },
+  });
+  return { state, calls, connection, browser,
+    execute: (operation, body = {}) => browser.execute('fixture-owner', id, operation, body) };
+}
+
+test('native browser derives the existing owned main session and projects only native browser data', async () => {
+  const f = fixture();
+  const binding = await nativeConversationBinding(id, 'fixture-owner', async () => agent);
+  const result = await f.execute('open');
+  assert.equal(f.calls[0].params.key, binding.sessionKey);
+  assert.deepEqual(result.frame, image);
+  assert.equal(result.dashboard.instanceId, 'browser-instance-1');
+  assert.equal(result.dashboard.browserTab, undefined);
+  assert.equal(result.token, undefined);
+  assert.equal(f.state.stops, 1);
+  assert.ok(f.calls.every(call => !['agent', 'chat.send', 'config.patch', 'browser.request'].includes(call.method)));
+  assert.ok(!JSON.stringify(result).includes('private-native-profile'));
+});
+
+test('missing session/widget is created only by explicit open with a URL, without inference or other board changes', async () => {
+  const f = fixture();
+  f.state.sessionId = null;
+  f.state.widget = null;
+  f.state.otherWidgets = [{ name: 'snfx-browser', contentKind: 'html', html: 'Keep this unrelated native widget' }];
+  assert.equal((await f.execute('state')).dashboard, null);
+  assert.equal(f.calls.some(call => call.method === 'sessions.create'), false);
+  await f.execute('open', { url: 'https://fixture.invalid/start' });
+  const put = f.calls.find(call => call.method === 'board.widget.put');
+  assert.match(put.params.name, /^snfx-browser-[a-f0-9-]{36}$/);
+  assert.deepEqual(put.params.content, { kind: 'plugin', pluginKind: 'browser:dashboard',
+    props: { url: 'https://fixture.invalid/start' } });
+  assert.equal(f.calls.some(call => call.method === 'board.update'), false);
+  assert.deepEqual(f.state.otherWidgets, [{ name: 'snfx-browser', contentKind: 'html', html: 'Keep this unrelated native widget' }]);
+  const invalid = fixture();
+  invalid.state.widget = null;
+  await assert.rejects(invalid.execute('open'), /Enter an address/);
+  assert.equal(invalid.calls.some(call => call.method === 'board.widget.put'), false);
+});
+
+test('foreign ownership, disabled native mode, forged selectors and invalid actions cannot reach Gateway effects', async () => {
+  const f = fixture();
+  await assert.rejects(f.browser.execute('another-owner', id, 'open', {}), /not found/);
+  assert.equal(f.state.connections, 0);
+  f.state.selected = false;
+  await assert.rejects(f.execute('open'), /not selected/);
+  f.state.selected = true;
+  for (const key of ['sessionKey', 'agentId', 'targetId', 'profile', 'node', 'path', 'method']) {
+    await assert.rejects(f.execute('open', { [key]: 'forged' }), /Unsupported/);
+  }
+  for (const action of [{ kind: 'evaluate', fn: 'evil()' }, { kind: 'clickCoords', x: -1, y: 0 },
+    { kind: 'insertText', text: '' }, { kind: 'press', key: 'Enter', targetId: 'forged' }]) {
+    await assert.rejects(f.execute('act', { action }), /Use a click|Unsupported/);
+  }
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'https://name:secret@fixture.invalid',
+    ['https://fixture.invalid/']]) {
+    await assert.rejects(f.execute('open', { url }), /HTTP/);
+  }
+  assert.equal(f.state.connections, 0);
+});
+
+test('native instance, physical-session and conversation retirement fence controls and suppress stale screenshots', async () => {
+  const f = fixture();
+  await assert.rejects(f.execute('frame', { instanceId: 'foreign-instance' }), /replaced/);
+  assert.equal(f.state.frames, 0);
+  await assert.rejects(f.execute('act', { action: { kind: 'press', key: 'Enter' } }), /instance is required/);
+  f.state.duringFrame = () => { f.state.revision = 'new-incarnation'; };
+  await assert.rejects(f.execute('frame', { instanceId: 'browser-instance-1' }), /session changed/);
+  const g = fixture();
+  g.state.duringFrame = () => { g.state.widget.instanceId = 'replacement'; };
+  await assert.rejects(g.execute('frame', { instanceId: 'browser-instance-1' }), /widget changed/);
+  const h = fixture();
+  h.state.duringFrame = () => { h.state.conversation = null; };
+  await assert.rejects(h.execute('frame', { instanceId: 'browser-instance-1' }), /no longer available/);
+  const crossed = fixture();
+  crossed.state.boardKey = 'agent:main:another-session';
+  await assert.rejects(crossed.execute('open'), /board session did not match/);
+  assert.equal(crossed.state.frames, 0);
+  const replacedSession = fixture();
+  replacedSession.state.duringFrame = () => { replacedSession.state.sessionId = 'new-physical-session'; };
+  await assert.rejects(replacedSession.execute('frame', { instanceId: 'browser-instance-1' }), /session changed/);
+  for (const current of [f, g, h]) assert.ok(current.state.stops > 0);
+});
+
+test('a planted removed instance check fails its required rejection control, rather than passing a vacuous assertion', async () => {
+  const filename = require.resolve('../lib/nativeBrowser');
+  const original = fs.readFileSync(filename, 'utf8');
+  const guard = 'if (input.instanceId !== undefined && input.instanceId !== widget.instanceId)';
+  assert.equal(original.split(guard).length, 2);
+  const altered = new Module(filename, module);
+  altered.filename = filename;
+  altered.paths = module.paths;
+  altered._compile(original.replace(guard, 'if (false)'), filename);
+  const mutated = fixture(altered.exports.createNativeBrowser);
+  await assert.rejects(
+    assert.rejects(mutated.execute('frame', { instanceId: 'foreign-instance' }), /replaced/),
+    /Missing expected rejection/,
+  );
+  assert.equal(mutated.state.frames, 1, 'The planted broken instance guard must actually admit the forbidden operation');
+});
+
+test('browser admission rereads owner metadata without loading transcripts or recovering chat writes', async () => {
+  const calls = [];
+  const repository = createChatHistoryRepository({ query: async (sql, values) => {
+    calls.push({ sql, values });
+    return { rows: values[1] === 'fixture-owner' ? [agent] : [] };
+  } });
+  assert.deepEqual(await repository.getMetadata('fixture-owner', id), agent);
+  assert.deepEqual(calls[0].values, [id, 'fixture-owner']);
+  assert.equal(await repository.getMetadata('foreign', id), null);
+  assert.ok(calls.every(call => call.sql.includes('FROM frost_chat_conversations')
+    && !call.sql.includes('frost_chat_messages') && !/\b(INSERT|UPDATE)\b/.test(call.sql)));
+});
+
+test('controls map to the actual native dashboard routes and pause does not remove a board widget', async () => {
+  const f = fixture();
+  const identity = { name: 'snfx-browser', instanceId: 'browser-instance-1' };
+  await f.execute('navigate', { ...identity, url: 'https://fixture.invalid/next' });
+  await f.execute('act', { ...identity, action: { kind: 'insertText', text: 'fixture text' } });
+  await f.execute('act', { ...identity, action: { kind: 'clickCoords', x: 42, y: 61 } });
+  await f.execute('act', { ...identity, action: { kind: 'press', key: 'Enter' } });
+  assert.deepEqual(f.calls.filter(call => call.params.path === '/act').map(call => call.params.body),
+    [{ kind: 'insertText', text: 'fixture text' }, { kind: 'clickCoords', x: 42, y: 61 }, { kind: 'press', key: 'Enter' }]);
+  assert.deepEqual(f.calls.find(call => call.params.path === '/navigate').params.body, { url: 'https://fixture.invalid/next' });
+  const paused = await f.execute('pause', identity);
+  assert.equal(paused.dashboard.paused, true);
+  assert.equal(f.state.widget.instanceId, identity.instanceId);
+  assert.equal(f.calls.some(call => call.params.path === '/dashboard' && call.params.method === 'DELETE'), true);
+  const before = f.calls.length;
+  await assert.rejects(f.execute('act', { ...identity, action: { kind: 'press', key: 'Enter' } }), /Resume/);
+  assert.equal(f.calls.slice(before).some(call => call.params.path === '/act'), false);
+});
+
+test('unavailable native API, native errors and cancellation remain explicit with SDK cleanup', async () => {
+  const f = fixture();
+  f.connection.methods = ['sessions.describe', 'board.get'];
+  await assert.rejects(f.execute('open'), /unavailable/);
+  assert.equal(f.state.stops, 1);
+  const g = fixture();
+  g.state.error = true;
+  await assert.rejects(g.execute('state'), /Fixture native/);
+  assert.equal(g.state.stops, 1);
+  const signal = AbortSignal.abort(new Error('Fixture viewer retired'));
+  await assert.rejects(g.browser.execute('fixture-owner', id, 'state', {}, signal), /viewer retired/);
+  const emptyFrame = fixture();
+  emptyFrame.state.frameResult = null;
+  await assert.rejects(emptyFrame.execute('frame', { instanceId: 'browser-instance-1' }), /did not return a native browser frame/);
+});
+
+test('actual HTTP handler uses authenticated owner and rejects forged transport without dispatching native effects', async () => {
+  const f = fixture();
+  const app = express();
+  app.use(express.json(), (req, res, next) => {
+    if (req.headers['x-fixture-auth'] !== 'yes') return res.sendStatus(401);
+    if (req.headers['x-fixture-csrf'] !== 'yes') return res.sendStatus(403);
+    req.session = { username: req.headers['x-fixture-owner'] || 'fixture-owner' };
+    next();
+  }, createNativeBrowserRouter({ browser: f.browser }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/conversations/${id}`;
+  const send = (operation, body, headers = {}) => fetch(base + '/' + operation, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await send('open', {})).status, 401);
+    const auth = { 'x-fixture-auth': 'yes', 'x-fixture-csrf': 'yes' };
+    assert.equal((await send('open', {}, { 'x-fixture-auth': 'yes' })).status, 403);
+    assert.equal((await send('open', {}, { ...auth, 'x-fixture-owner': 'foreign' })).status, 404);
+    assert.equal(f.state.connections, 0);
+    const response = await send('open', {}, auth);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.equal((await response.json()).dashboard.instanceId, 'browser-instance-1');
+    assert.equal((await send('act', { sessionKey: 'foreign' }, auth)).status, 400);
+    f.state.error = true;
+    const failed = await send('state', {}, auth);
+    assert.equal(failed.status, 502);
+    assert.equal((await failed.json()).error, 'native_browser_request_failed');
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+function packet(header = {}) {
+  const json = Buffer.from(JSON.stringify({ url: image.url, cssWidth: image.width, cssHeight: image.height, ...header }));
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(json.length);
+  return Buffer.concat([prefix, json, Buffer.from([0xff, 0xd8, 0xff, 0xd9])]);
+}
+test('native screencast transport decodes actual wire framing, rejects malformed metadata and cleans up one-use viewers', async () => {
+  assert.deepEqual(decodeFrame(packet()), image);
+  assert.throws(() => decodeFrame(packet({ cssWidth: 0 })), /viewport/);
+  assert.throws(() => decodeFrame(Buffer.alloc(9, 255)), /header/);
+  const wrongImage = packet();
+  wrongImage[wrongImage.length - 1] = 0;
+  assert.throws(() => decodeFrame(wrongImage), /JPEG/);
+  const ticket = { token: 'a'.repeat(48), wsPath: '/browser/screencast?token=' + 'a'.repeat(48),
+    expiresAtMs: Date.now() + 60000 };
+  let viewer;
+  class Socket extends EventEmitter {
+    constructor(url) {
+      super();
+      this.url = url;
+      this.terminations = 0;
+      viewer = this;
+      queueMicrotask(() => this.emit('message', packet(), true));
+    }
+    terminate() { this.terminations++; }
+  }
+  const frame = await captureNativeBrowserFrame('ws://gateway.fixture:18789', ticket, { Socket });
+  assert.deepEqual(frame, image);
+  assert.equal(viewer.url.origin, 'ws://gateway.fixture:18789');
+  assert.equal(viewer.terminations, 1);
+  for (const mutation of [{ wsPath: 'ws://foreign.invalid/' }, { expiresAtMs: 1 }, { token: '../path' }]) {
+    assert.throws(() => captureNativeBrowserFrame('ws://gateway.fixture', { ...ticket, ...mutation }, { Socket }), /ticket/);
+  }
+  const abort = new AbortController();
+  class CancelSocket extends EventEmitter {
+    constructor() { super(); viewer = this; this.terminations = 0; queueMicrotask(() => abort.abort(new Error('Retired viewer'))); }
+    terminate() { this.terminations++; }
+  }
+  await assert.rejects(captureNativeBrowserFrame('ws://gateway.fixture', ticket, { Socket: CancelSocket, signal: abort.signal }),
+    /Retired viewer/);
+  assert.equal(viewer.terminations, 1);
+  class BrokenSocket extends EventEmitter { constructor() { super(); throw new Error('Bad socket setup'); } }
+  await assert.rejects(captureNativeBrowserFrame('ws://gateway.fixture', ticket, { Socket: BrokenSocket }), /Bad socket setup/);
+  class ClosedSocket extends EventEmitter {
+    constructor() { super(); queueMicrotask(() => this.emit('close')); }
+    terminate() {}
+  }
+  await assert.rejects(captureNativeBrowserFrame('ws://gateway.fixture', ticket, { Socket: ClosedSocket }), /authority ended/);
+  class IdleSocket extends EventEmitter { terminate() {} }
+  await assert.rejects(captureNativeBrowserFrame('ws://gateway.fixture', ticket, { Socket: IdleSocket, timeoutMs: 5 }),
+    /No native browser frame/);
+});
+
+test('shared paired SDK connector requests Browser read/write, not Admin, and refuses insufficient grants', async () => {
+  let options;
+  let scopes = ['operator.read', 'operator.write'];
+  let stops = 0;
+  class GatewayClient {
+    constructor(value) { options = value; }
+    start() { options.onHelloOk({ auth: { scopes }, features: { methods: ['browser.dashboard.request'] } }); }
+    stop() { stops++; }
+  }
+  const input = { env: { OPENCLAW_GATEWAY_URL: 'ws://fixture.invalid', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
+    dataDir: 'fixture', scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native Browser UI' };
+  const dependencies = { loadPackages: async () => ({ GatewayClient, PROTOCOL_VERSION: 4 }),
+    createStore: (_dir, settings) => { assert.equal(settings.allowCreate, false);
+      return { loadOrCreateDeviceIdentity: () => ({ fixture: true }) }; } };
+  await (await connectGateway(input, dependencies)).stop();
+  assert.deepEqual(options.scopes, ['operator.read', 'operator.write']);
+  assert.equal(options.clientDisplayName, 'SNFX native Browser UI');
+  scopes = ['operator.read'];
+  await assert.rejects(connectGateway(input, dependencies), /did not grant/);
+  assert.equal(stops, 2);
+});
+
+test('actual browser controller uses native-only routes, correct coordinate scaling, and current conversation fencing', async () => {
+  const rendered = [];
+  const requests = [];
+  let current = true;
+  let pending;
+  const controller = ui.createController({
+    render: (view, busy) => rendered.push({ view, busy }), status: () => {},
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      if (pending) await pending;
+      return { ok: true, json: async () => ({
+        available: true, dashboards: [{ name: 'snfx-browser', instanceId: 'instance' }],
+        dashboard: { name: 'snfx-browser', instanceId: 'instance', paused: false }, frame: image,
+      }) };
+    },
+  });
+
+  await controller.open({ conversationId: id, isCurrent: () => current });
+  await controller.click({ left: 10, top: 20, width: 400, height: 300 }, 110, 95);
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), {
+    name: 'snfx-browser', instanceId: 'instance', action: { kind: 'clickCoords', x: 200, y: 150 },
+  });
+  assert.ok(requests.every(request => request.url.startsWith('/api/frost/native-browser/conversations/' + id)));
+  assert.ok(requests.every(request => request.options.credentials === 'same-origin'));
+  let release;
+  pending = new Promise(resolve => { release = resolve; });
+  const request = controller.request('frame');
+  current = false;
+  release();
+  assert.equal(await request, null);
+  assert.equal(rendered.at(-1).view, null);
+  const count = requests.length;
+  await assert.rejects(controller.request('frame'), /conversation changed/);
+  assert.equal(requests.length, count);
+});
+
+test('mounted native Browser controls display fixture frame data and erase screenshots and private input on account retirement', async () => {
+    class Element extends EventEmitter {
+      constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.value = ''; this.isConnected = true; }
+      setAttribute(key, value) { this.attributes[key] = value; }
+      removeAttribute(key) { delete this.attributes[key]; delete this[key]; }
+      appendChild(child) { this.children.push(child); return child; }
+      append(...children) { this.children.push(...children); }
+      prepend(child) { this.children.unshift(child); }
+      replaceChildren(...children) { this.children = children; }
+      addEventListener(name, fn) { this.on(name, fn); }
+      focus() { doc.activeElement = this; }
+      requestSubmit() { this.emit('submit', { preventDefault() {} }); }
+    }
+    const doc = new Element('document');
+    doc.body = new Element('body');
+    doc.activeElement = new Element('launcher');
+    doc.createElement = tag => new Element(tag);
+    const requests = [];
+    const mounted = ui.mount({ document: doc, accountScope: 'scope-one',
+      fetch: async (url, options) => {
+        const operation = url.split('/').at(-1);
+        requests.push({ operation, body: JSON.parse(options.body) });
+        return { ok: true, json: async () => ({ available: true,
+          dashboards: [{ name: 'snfx-browser', instanceId: 'instance', title: 'Private fixture browser' }],
+          dashboard: { name: 'snfx-browser', instanceId: 'instance', paused: operation === 'pause' },
+          ...operation !== 'state' && operation !== 'pause' ? { frame: image } : {},
+        }) };
+      } });
+    const host = doc.body.children[0];
+    const flatten = element => [element, ...element.children.flatMap(flatten)];
+    const controls = flatten(host);
+    const screenshot = controls.find(element => element.tag === 'img');
+    const text = controls.find(element => element.tag === 'input' && element.type === 'text');
+    const address = controls.find(element => element.tag === 'input' && element.type === 'url');
+    await mounted.open({ conversationId: id, isCurrent: () => true });
+    assert.equal(host.hidden, false);
+    address.value = image.url;
+    controls.find(element => element.textContent === 'Open / resume').emit('click', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(screenshot.src, 'data:image/jpeg;base64,' + image.image);
+    text.value = 'Synthetic browser field';
+    controls.find(element => element.textContent === 'Insert text').emit('click', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.at(-1), { operation: 'act',
+      body: { action: { kind: 'insertText', text: 'Synthetic browser field' }, name: 'snfx-browser', instanceId: 'instance' } });
+    doc.emit('snfx-auth', { detail: { authenticated: true, accountScope: 'scope-one' } });
+    assert.equal(host.hidden, false, 'Same-account auth refresh must not retire its current view');
+    doc.emit('snfx-auth', { detail: { authenticated: true, accountScope: 'scope-two' } });
+    assert.equal(host.hidden, true);
+    assert.equal(screenshot.src, undefined);
+    assert.equal(address.value, '');
+    assert.equal(text.value, '');
+    assert.equal(controls.find(element => element.tag === 'select').children.length, 0);
+});
+
+test('native launcher executes the shipped handler without changing chat draft or invoking the legacy worker', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const start = source.indexOf("      window.addEventListener('frost:browser-task-launch'");
+  const end = source.indexOf('\n      function sendMessage()', start);
+  assert.ok(start > 0 && end > start);
+  let listener;
+  let opened;
+  const draft = { value: 'Keep my unsent draft' };
+  const context = {
+    window: { SNFXNativeAgentModeEnabled: true, SNFXNativeBrowser: { mount: () => ({
+      open: value => { opened = value; }, close() {}, unavailable: message => { throw new Error(message); },
+    }) }, addEventListener: (_event, fn) => { listener = fn; } },
+    historyClearing: false, nativeBrowserView: null, browserConversationGeneration: 4,
+    mcpAccountScope: 'fixture-scope', currentConversationId: id, inputEl: draft,
+    ensureConversation: async () => id,
+  };
+  vm.runInNewContext(source.slice(start, end), context);
+  const detail = { error: 'Old error' };
+  listener({ detail });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(draft.value, 'Keep my unsent draft');
+  assert.equal(detail.error, undefined);
+  assert.equal(detail.opened, true);
+  assert.equal(opened.conversationId, id);
+  assert.equal(opened.isCurrent(), true);
+  context.browserConversationGeneration++;
+  assert.equal(opened.isCurrent(), false);
+});

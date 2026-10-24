@@ -169,7 +169,7 @@ function createChatHistoryRepository(pool) {
     return { deleted: result.rowCount };
   }
 
-  async function get(owner, id) {
+  async function getMetadata(owner, id) {
     if (!UUID_RE.test(id)) return null;
     const conversation = await pool.query(
       `SELECT id, title, mode, provider, model, created_at, updated_at
@@ -177,7 +177,12 @@ function createChatHistoryRepository(pool) {
        WHERE id = $1 AND owner = $2`,
       [id, owner],
     );
-    if (!conversation.rows[0]) return null;
+    return conversation.rows[0] || null;
+  }
+
+  async function get(owner, id) {
+    const conversation = await getMetadata(owner, id);
+    if (!conversation) return null;
     await recoverNativeAnswers(owner, id);
     const messages = await pool.query(
       `SELECT id, role, content, metadata, created_at
@@ -187,7 +192,7 @@ function createChatHistoryRepository(pool) {
        LIMIT 300`,
       [id, owner],
     );
-    return { ...conversation.rows[0], messages: messages.rows };
+    return { ...conversation, messages: messages.rows };
   }
 
   async function update(owner, id, input = {}) {
@@ -265,7 +270,7 @@ function createChatHistoryRepository(pool) {
     }
   }
 
-  return { append, clear, create, get, list, recoverNativeAnswers, update };
+  return { append, clear, create, get, getMetadata, list, recoverNativeAnswers, update };
 }
 
 module.exports = { createChatHistoryRepository, UUID_RE };

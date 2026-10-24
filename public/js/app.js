@@ -9026,6 +9026,7 @@
       var clearConversationsBtn = panel.querySelector('.frost-clear-conversations');
       var closeBtn = panel.querySelector('.frost-close-btn');
       var currentConversationId = '';
+      var nativeBrowserView = null;
       var browserConversationGeneration = 0;
       var historyClearGeneration = 0;
       var historyClearing = false;
@@ -9160,6 +9161,7 @@
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
         var clearGeneration = historyClearGeneration;
+        if (nativeBrowserView) nativeBrowserView.close();
         browserConversationGeneration += 1;
         var conversationGeneration = browserConversationGeneration;
         historyStatus.hidden = false;
@@ -9342,6 +9344,7 @@
         if (historyClearing) return;
         nativeComposer.reset();
         browserConversationGeneration += 1;
+        if (nativeBrowserView) nativeBrowserView.close();
         currentConversationId = '';
         currentConversationTitle = '';
         selectedOpenclawModel = '';
@@ -9364,6 +9367,7 @@
         historyClearing = true;
         historyClearGeneration += 1;
         browserConversationGeneration += 1;
+        if (nativeBrowserView) nativeBrowserView.close();
         clearConversationsBtn.disabled = true;
         newConversationBtn.disabled = true;
         inputEl.disabled = true;
@@ -10933,10 +10937,32 @@
 
       window.addEventListener('frost:browser-task-launch', function(event) {
         if (window.SNFXNativeAgentModeEnabled === true) {
-          openFrostPanel();
-          inputEl.value = 'Use the native browser to ';
-          inputEl.focus();
-          if (event && event.detail) event.detail.opened = true;
+          if (!window.SNFXNativeBrowser || historyClearing) {
+            if (event && event.detail) event.detail.error = 'Native browser UI is unavailable.';
+            return;
+          }
+          if (!nativeBrowserView) nativeBrowserView = window.SNFXNativeBrowser.mount({ accountScope: mcpAccountScope });
+          var generation = browserConversationGeneration;
+          var browserAccountScope = mcpAccountScope;
+          ensureConversation('Browser').then(function(id) {
+            if (!id || generation !== browserConversationGeneration || browserAccountScope !== mcpAccountScope) return;
+            return nativeBrowserView.open({
+              conversationId: id,
+              isCurrent: function() {
+                return generation === browserConversationGeneration && currentConversationId === id
+                  && browserAccountScope === mcpAccountScope
+                  && window.SNFXNativeAgentModeEnabled === true && !historyClearing;
+              },
+            });
+          }).catch(function(error) {
+            if (generation === browserConversationGeneration && browserAccountScope === mcpAccountScope) {
+              nativeBrowserView.unavailable(error.message || 'Native browser could not open.');
+            }
+          });
+          if (event && event.detail) {
+            delete event.detail.error;
+            event.detail.opened = true;
+          }
           return;
         }
         ensureBrowserTaskPanel();

@@ -119,6 +119,7 @@ async function main() {
 
   const restoredModels = [];
   const resumeContext = {
+    nativeBrowserView: null,
     nativeComposer: { reset() {} },
     historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
     currentConversationId: '', currentConversationTitle: '', systemPrompt: 'Fixture',

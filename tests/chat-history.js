@@ -154,6 +154,7 @@ async function testClearAndCancelControls() {
     const effects = [];
     const context = {
       Promise, JSON, Array,
+      nativeBrowserView: null,
       historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
       historyWriteChain: new Promise(resolve => { releaseWrites = resolve; }),
       pendingConversationCreates: new Set([new Promise(resolve => { releaseCreation = resolve; })]),

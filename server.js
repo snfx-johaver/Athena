@@ -129,6 +129,8 @@ const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./li
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
+const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
+const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
   failedRouteResponse: sentinelLinkedinFailedRouteResponse,
   responseMetadata: sentinelLinkedinResponseMetadata,
@@ -1426,6 +1428,18 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(), users: dal.users,
+}));
+app.use('/api/frost/native-browser', frostInteractiveAuth, createNativeBrowserRouter({
+  browser: createNativeBrowser({
+    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native Browser UI',
+    }),
+    captureFrame: (ticket, options) => captureNativeBrowserFrame(getGatewayEnv().OPENCLAW_GATEWAY_URL, ticket, options),
+  }),
+  onError: ({ code }) => logger.warn('app', 'Native browser request failed', { code }),
 }));
 
 // ---- PUBLIC API ----

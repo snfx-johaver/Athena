@@ -1,0 +1,54 @@
+.frost-native-browser {
+  position: fixed;
+  inset: 6vh max(1rem, 8vw);
+  z-index: 12000;
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--bg2);
+  color: var(--text);
+  box-shadow: 0 1rem 4rem #0008;
+  overscroll-behavior: contain;
+}
+.frost-native-browser[hidden] { display: none; }
+.frost-native-browser h2 { margin: 0 0 .5rem; }
+.frost-native-browser form,
+.frost-native-browser-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .5rem;
+}
+.frost-native-browser input {
+  flex: 1 1 15rem;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+}
+.frost-native-browser :is(button, input, select) {
+  min-height: 2.5rem;
+  padding: .4rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  font: inherit;
+}
+.frost-native-browser button,
+.frost-native-browser select {
+  color: inherit;
+  background: var(--surface-control);
+}
+.frost-native-browser :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.frost-native-browser button:disabled { opacity: .5; cursor: not-allowed; }
+.frost-native-browser-screen {
+  display: block;
+  width: 100%;
+  padding: 0 !important;
+  min-height: 8rem;
+  cursor: crosshair;
+}
+.frost-native-browser-screen img { display: block; width: 100%; height: auto; }
+.frost-native-browser-screen img[hidden] { display: none; }
+@media (max-width: 640px) {
+  .frost-native-browser { inset: .5rem; border-radius: .5rem; }
+}
