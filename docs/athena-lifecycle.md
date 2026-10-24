@@ -103,11 +103,13 @@ sudo node /opt/athena-tools/scripts/athena-install.js \
 Use `--generate-only` instead of `--start` to create artifacts without starting
 containers. That is **not** a completed installation. Artifacts include
 `compose.yaml` (Compose accepts JSON), `active-image.json`, `host.json`,
-generated secrets, generic content/settings and empty persistent directories.
+generated secrets, generic content and empty persistent directories.
 `--start` verifies the image version, sets fresh bind-mount ownership to the
 image's non-root UID/GID, starts the database/cache, runs a fail-closed
 transactional schema-only migration, starts the app and verifies health,
-version and database access. No legacy JSON is imported.
+version and database access. No legacy `settings.json` is generated: its presence
+would select the existing-instance import path. Fresh settings, identity, design
+and music are initialized in PostgreSQL by the app.
 
 Read the generated initial password locally in
 `/srv/athena/state/secrets/runtime.env`; **do not paste it into logs/chat**.
@@ -116,9 +118,15 @@ from runtime configuration. Configure identity, AI and integrations yourself.
 The installer supplies no personal endpoints, relationships, Council/Board rows,
 blog posts, example publisher, or external credentials.
 `ATHENA_INSTANCE_MODE=clean` deliberately suppresses legacy seed behavior at
-every boot. Missing/invalid clean content/settings are fatal rather than silently
+every boot. Missing/invalid clean content is fatal rather than silently
 restoring someone else's example content. Do not apply this mode to an existing
 deployment. The original schema and legacy mode are preserved.
+
+PostgreSQL `instance_settings` is authoritative for settings/presentation and
+encrypted integrations. A legacy `data/settings.json`, if present on an existing
+instance, is an import source only when `system/settings` is absent; it is not an
+ongoing persistence target. Database checkpoints include these rows as well as
+Boards and content. Generated runtime secrets remain separate private files.
 
 The app binds host **127.0.0.1:9900**, database/cache are not published.
 Bootstrap is local HTTP with `SESSION_COOKIE_SECURE=false`; before exposing
@@ -266,7 +274,16 @@ in that suite use an injected driver and **are not Docker execution evidence**.
 It builds the actual app, creates unique disposable registry/Compose resources,
 uses locally signed fixture manifests (not public releases), and exercises
 clean schema/no personal content, real backup/update/full restore, failed
-migration recovery and DB/config/upload/secret persistence. It never reads a
+migration recovery and DB/config/upload/secret persistence. It requires the
+PG-backed settings/identity implementation in the tested source/image, not just
+the lifecycle scripts. The runner seeds distinctive actual settings/identity
+rows and a credential canary encrypted by the app's real crypto module.
+Only a SHA-256 of ordered row JSON leaves the app container; exact value
+equality and successful canary decryption are checked after update, full restore
+and failing migration recovery. A post-checkpoint row mutation must change that
+digest before restore. The failing migration must commit a settings mutation
+and exit 41, not merely fail to connect. A conflicting legacy JSON file is left
+unchanged across restarts to verify that PG remains authoritative. It never reads a
 live `.env` or targets an existing deployment. It requires available Docker,
 Linux root, substantial image-build time/space and image-pull connectivity.
 No network-dependent container test is silently skipped as successful.

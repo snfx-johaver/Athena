@@ -38,10 +38,6 @@ function generateInstall({ root, trust, release, port = 9900 }) {
     about: { title: 'Welcome', bio: '<p>Configure your own instance in Administration.</p>' },
     contact: { title: 'Contact', email: '', socials: [] }, sections: [],
   });
-  atomicJson(path.join(root, 'state', 'data', 'settings.json'), {
-    siteName: 'ATHENA OS', siteTagline: 'AI Tool-enabled Human-centric Network Architecture OS',
-    infraLinks: [], integrations: {}, theme: 'dark', mainModel: '', spineModel: '',
-  });
   fs.writeFileSync(path.join(root, 'release-public.pem'), trust.publicKey, { flag: 'wx', mode: 0o644 });
   // Compose accepts JSON. Relative persistent mounts survive moving the whole installation.
   const compose = {
@@ -96,7 +92,7 @@ async function main() {
   const gid = Number(command('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'id', release.image, '-g']));
   if (!Number.isInteger(uid) || uid <= 0 || !Number.isInteger(gid) || gid <= 0) throw new Error('Image must have a non-root runtime user');
   for (const relative of ['state/data', 'state/uploads', 'state/config', 'state/custom', 'requests',
-    'state/data/content.json', 'state/data/settings.json']) fs.chownSync(path.join(root, relative), uid, gid);
+    'state/data/content.json']) fs.chownSync(path.join(root, relative), uid, gid);
   const compose = (...args) => command('docker', ['compose', '--project-name', 'athena', '--project-directory', root,
     '-f', path.join(root, 'compose.yaml'), '-f', path.join(root, 'active-image.json'), ...args]);
   compose('up', '-d', '--wait', 'db', 'redis');

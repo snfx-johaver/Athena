@@ -15,6 +15,7 @@ const { generateInstall } = require('../scripts/athena-install');
 const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
+const { settingsProbe, failingMigration } = require('../scripts/validate-athena-lifecycle');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -290,8 +291,9 @@ async function main() {
     assert.ok(compose.services.app.volumes.includes('./status:/run/athena/status:ro'));
     assert.equal(JSON.stringify(compose).includes('docker.sock'), false);
     const content = fs.readFileSync(path.join(root, 'state', 'data', 'content.json'), 'utf8');
-    const settings = fs.readFileSync(path.join(root, 'state', 'data', 'settings.json'), 'utf8');
-    assert.doesNotMatch(content + settings, /Joris|snfx\.nl|192\.168|council|nexus/i);
+    assert.equal(fs.existsSync(path.join(root, 'state', 'data', 'settings.json')), false,
+      'A legacy settings file would incorrectly classify a fresh PG-backed installation as an import');
+    assert.doesNotMatch(content, /Joris|snfx\.nl|192\.168|council|nexus/i);
     assert.match(fs.readFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), 'utf8'), /INITIAL_ADMIN_PASSWORD=[a-f0-9]{64}/);
     assert.throws(() => generateInstall({ root, trust, release }), /must be empty/);
     const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
@@ -380,6 +382,57 @@ async function main() {
         },
       }), /planted migration failure/);
       assert.equal((await db.query("SELECT count(*)::int AS n FROM admin_users WHERE username='instance-admin'")).rows[0].n, 1);
+
+      const env = { SESSION_SECRET: crypto.randomBytes(32).toString('hex'), NODE_ENV: 'production' };
+      const cryptoModule = { exports: {} };
+      vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'social', 'crypto.js'), 'utf8'),
+        { module: cryptoModule, require, process: { env }, console, Buffer });
+      let output;
+      const context = {
+        require: name => {
+          if (name === '/app/social/crypto') return cryptoModule.exports;
+          if (name === 'pg') return { Pool: class {
+            async query(sql, values) {
+              const result = await db.query(sql, values);
+              return { ...result, rowCount: result.affectedRows };
+            }
+            async end() {}
+          } };
+          return require(name);
+        },
+        process: { env, stdout: { write: text => { output = text; } } },
+      };
+      async function probe(seed = false) {
+        output = '';
+        await vm.runInNewContext(`(${settingsProbe.toString()})(${seed})`, context);
+        return output;
+      }
+      await db.exec('DROP TABLE IF EXISTS instance_settings');
+      await assert.rejects(probe(), /instance_settings/,
+        'Missing PG settings cannot be mistaken for a successful persistence check');
+      await db.exec(`CREATE TABLE instance_settings (
+        scope TEXT, setting_key TEXT, value JSONB, updated_at TIMESTAMPTZ DEFAULT now(),
+        updated_by TEXT, PRIMARY KEY(scope,setting_key));
+        INSERT INTO instance_settings(scope,setting_key,value) VALUES
+        ('system','settings','{}'),('system','design','{}'),('system','music','{}'),
+        ('system','identity','{"systemName":"ATHENA OS","assistantName":"ATHENA","userDisplayName":""}');`);
+      const digest = await probe(true);
+      assert.match(digest, /^[a-f0-9]{64}$/);
+      assert.equal(await probe(), digest);
+      await migrate(adapter);
+      assert.equal(await probe(), digest);
+      const saved = (await db.query('SELECT scope,setting_key,value FROM instance_settings')).rows;
+      await db.query(`UPDATE instance_settings SET value=value || '{"systemName":"changed"}'::jsonb
+        WHERE scope='system' AND setting_key='identity'`);
+      assert.notEqual(await probe(), digest, 'A real PG row mutation must change the probe result');
+      await vm.runInNewContext(`(${failingMigration.toString()})()`, context);
+      await assert.rejects(probe(), /did not survive/,
+        'The real failing-migration fixture must destroy the settings canary before rollback');
+      for (const row of saved) {
+        await db.query('UPDATE instance_settings SET value=$1::jsonb WHERE scope=$2 AND setting_key=$3',
+          [JSON.stringify(row.value), row.scope, row.setting_key]);
+      }
+      assert.equal(await probe(), digest);
     } finally { await db.close(); }
   });
   console.log(`passed ${checks} groups; failed 0`);
