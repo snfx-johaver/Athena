@@ -36,6 +36,7 @@ function instance(name, failure) {
   const events = [];
   let selected = product.version, healthCalls = 0;
   const driver = {
+    validateConfig() {},
     preflight() { events.push('preflight'); return { version: product.version, image: `sha256:${'b'.repeat(64)}` }; },
     pull() { events.push('pull'); return failure === 'wrong-version' ? '1.0.0' : release.version; },
     stop() { events.push('stop'); },
@@ -234,6 +235,9 @@ async function main() {
     atomicJson(file, { state: 'running', phase: 'migration', originalVersion: product.version, originalImage: `sha256:${'b'.repeat(64)}` });
     const late = createHostUpdater({ root: i.root }, i.driver);
     await assert.rejects(late.recoverOriginal(), /only safe before migration/);
+    const invalid = instance('invalid-backup-name');
+    await assert.rejects(invalid.updater.backup('../escape'), /new explicit checkpoint name/);
+    assert.equal(invalid.events.includes('stop'), false);
   });
   await test('Updates UI shows only authorized badges, queues honestly, and hides immediately on logout', async () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
@@ -319,6 +323,38 @@ async function main() {
     assert.ok(calls.every(([bin]) => bin === 'docker'));
     fs.writeFileSync(path.join(root, 'compose.yaml'), 'tampered');
     assert.throws(() => driver.preflight(), /Compose changed/);
+    assert.throws(() => driver.validateConfig(), /Compose changed/);
+  });
+  check('full restore emits fixed database replacement commands, not pg_restore --clean', () => {
+    const root = path.join(temp, 'replacement-driver'); fs.mkdirSync(root);
+    for (const dir of ['state', 'requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, 'compose.yaml'), '{}');
+    const config = { root, project: 'athena', composeSha256: crypto.createHash('sha256').update('{}').digest('hex') };
+    const checkpointDir = path.join(root, 'recovery', 'baseline'); fs.mkdirSync(checkpointDir);
+    const calls = [];
+    const driver = createDockerDriver(config, (bin, args, options) => {
+      calls.push({ bin, args, options });
+      if (options?.outputFile) fs.writeFileSync(options.outputFile, 'private displaced database evidence');
+      if (args.includes('ps')) return 'a'.repeat(64);
+      if (args.some(arg => arg.startsWith('SELECT EXISTS'))) return 'true';
+      if (bin === 'tar' && args.includes('-xzf')) fs.mkdirSync(path.join(root, 'state'));
+      return '';
+    });
+    driver.validateConfig(true);
+    driver.stop(true);
+    driver.restore(checkpointDir, { image: `sha256:${'b'.repeat(64)}` });
+    const replace = calls.find(c => c.args.includes('DROP DATABASE IF EXISTS athena WITH (FORCE)'));
+    assert.ok(replace, 'Full restore must drop objects absent from the old dump, not just use --clean');
+    assert.ok(replace.args.includes('CREATE DATABASE athena OWNER athena'));
+    assert.equal(replace.args[replace.args.indexOf('-d') + 1], 'postgres');
+    const restore = calls.find(c => c.args.includes('pg_restore') && c.args.includes('--single-transaction'));
+    assert.equal(restore.args[restore.args.indexOf('-d') + 1], 'athena');
+    assert.equal(restore.args.includes('--clean'), false);
+    assert.ok(calls.some(c => c.args.includes('pg_dump') && c.options?.outputFile));
+    assert.ok(calls.indexOf(replace) < calls.indexOf(restore));
+    fs.rmdirSync(path.join(root, 'state'));
+    driver.validateConfig(true);
+    assert.throws(() => driver.validateConfig(), /ENOENT/);
   });
   await test('real PostgreSQL clean schema, replay and transaction rollback preserve instance rows', async () => {
     const { PGlite } = require('@electric-sql/pglite');

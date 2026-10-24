@@ -99,9 +99,14 @@ async function main() {
     assert.equal(readJson(path.join(root, 'status', 'operation.json')).state, 'succeeded');
     persistence();
     const checkpoint = readJson(path.join(root, 'status', 'operation.json')).checkpoint;
+    compose('exec', '-T', 'db', 'psql', '-U', 'athena', '-d', 'athena', '-v', 'ON_ERROR_STOP=1', '-c',
+      "CREATE TABLE lifecycle_newer_only (value text); INSERT INTO lifecycle_newer_only VALUES ('introduced after checkpoint');");
     await updater.restore(checkpoint);
     await driver.health(product.version);
     persistence();
+    assert.equal(compose('exec', '-T', 'db', 'psql', '-U', 'athena', '-d', 'athena', '-Atc',
+      "SELECT (to_regclass('public.lifecycle_newer_only') IS NULL)::text"), 'true',
+    'A full checkpoint restore must remove tables introduced after the checkpoint');
     const broken = createHostUpdater(config, driver, async () => failed);
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(root, 'requests') }, failed);
     await assert.rejects(broken.tick(), /docker failed/);

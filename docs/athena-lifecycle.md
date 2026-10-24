@@ -215,7 +215,12 @@ Rollback here is a **full point-in-time instance restore**, not a code-only
 rollback against a potentially incompatible newer schema. It restores the
 recorded image, matching database dump and complete persistent state, then
 verifies the recorded version. State displaced during restore is retained under
-`recovery/displaced-*`, never deleted. Data written after a checkpoint is not
+`recovery/displaced-*`, never deleted. The current database is also dumped there
+before replacement. Recovery uses the maintenance `postgres` connection to
+drop/recreate **only the managed `athena` database**, then restores the checkpoint
+transactionally into that empty database. This removes objects introduced by
+newer migrations, which `pg_restore --clean` alone cannot do. Other databases
+are not dropped or restored. Data written after a checkpoint is not
 merged into its database snapshot. Retain/check external logs and failed-state
 data before a manual later restore; perform recovery during an authorized
 maintenance window. The worker does not prune checkpoints.

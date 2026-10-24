@@ -57,14 +57,18 @@ function createDockerDriver(config, run = command) {
   const root = config.root;
   const compose = (...args) => run('docker', ['compose', '--project-name', config.project, '--project-directory', root,
     '-f', path.join(root, 'compose.yaml'), '-f', path.join(root, 'active-image.json'), ...args]);
-  function preflight() {
+  function validateConfig(recovering = false) {
     if (digest(path.join(root, 'compose.yaml')) !== config.composeSha256) throw new Error('Compose changed: operator review and repin required');
     for (const name of ['state', 'requests', 'status', 'recovery']) {
+      if (recovering && name === 'state' && !fs.existsSync(path.join(root, name))) continue;
       if (!fs.lstatSync(path.join(root, name)).isDirectory() || fs.lstatSync(path.join(root, name)).isSymbolicLink()) {
         throw new Error('Managed instance directories must not be symlinks');
       }
     }
-    compose('config', '--quiet');
+    if (!recovering) compose('config', '--quiet');
+  }
+  function preflight() {
+    validateConfig();
     compose('exec', '-T', 'db', 'pg_isready', '-U', 'athena', '-d', 'athena');
     const cid = compose('ps', '-q', 'app');
     if (!/^[a-f0-9]{12,64}$/.test(cid)) throw new Error('Exactly one running app container is required');
@@ -95,8 +99,17 @@ function createDockerDriver(config, run = command) {
     throw new Error('Health/version/database verification failed');
   }
   return {
-    preflight, select, health,
-    stop: () => compose('stop', 'app'),
+    preflight, validateConfig, select, health,
+    stop(recovering = false) {
+      if (!recovering) return compose('stop', 'app');
+      const output = run('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=${config.project}`,
+        '--filter', 'label=com.docker.compose.service=app']);
+      if (!output) return; // A failed restore may already have removed/stopped the app.
+      const ids = output.split(/\r?\n/);
+      if (ids.length > 8 || ids.some(id => !/^[a-f0-9]{12,64}$/.test(id))) throw new Error('Cannot isolate recovery app containers');
+      // Include an orphaned schema-only one-off container if its Docker client was interrupted.
+      run('docker', ['stop', ...ids]);
+    },
     start: () => compose('up', '-d', '--no-build', '--force-recreate', 'app'),
     pull(image) {
       run('docker', ['pull', image]);
@@ -121,14 +134,26 @@ function createDockerDriver(config, run = command) {
     migrate: () => compose('run', '--rm', '--no-deps', '--entrypoint', 'node', 'app', 'migrate/platform.js'),
     restore(dir, checkpoint) {
       run('docker', ['load', '--input', path.join(dir, 'app-image.tar')]);
+      // Restore env/config first so recovery also works after an interruption between rename and extraction.
+      if (fs.existsSync(path.join(root, 'state'))) {
+        fs.renameSync(path.join(root, 'state'), path.join(root, 'recovery', `displaced-${crypto.randomUUID()}`));
+      }
+      run('tar', ['-xzf', path.join(dir, 'state.tar.gz'), '-C', root]);
       const cid = compose('ps', '-q', 'db');
       if (!/^[a-f0-9]{12,64}$/.test(cid)) throw new Error('Cannot identify database container');
+      const exists = run('docker', ['exec', cid, 'psql', '-U', 'athena', '-d', 'postgres',
+        '-v', 'ON_ERROR_STOP=1', '-Atc', "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='athena')::text"]);
+      if (exists === 'true') {
+        const displaced = path.join(root, 'recovery', `displaced-${crypto.randomUUID()}.database.dump`);
+        run('docker', ['exec', cid, 'pg_dump', '-U', 'athena', '-d', 'athena', '-Fc'], { outputFile: displaced });
+        run('docker', ['exec', '-i', cid, 'pg_restore', '--list'], { inputFile: displaced, capture: false });
+      } else if (exists !== 'false') throw new Error('Cannot determine managed database existence');
+      // --clean only drops objects present in the old dump; a full restore must also remove newer objects.
+      run('docker', ['exec', cid, 'psql', '-U', 'athena', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
+        '-c', 'DROP DATABASE IF EXISTS athena WITH (FORCE)', '-c', 'CREATE DATABASE athena OWNER athena']);
       run('docker', ['exec', '-i', cid, 'pg_restore', '-U', 'athena', '-d', 'athena',
-        '--clean', '--if-exists', '--exit-on-error', '--single-transaction'],
+        '--exit-on-error', '--single-transaction'],
       { inputFile: path.join(dir, 'database.dump') });
-      // Never delete the displaced instance state. It may contain writes made after the checkpoint.
-      fs.renameSync(path.join(root, 'state'), path.join(root, 'recovery', `displaced-${crypto.randomUUID()}`));
-      run('tar', ['-xzf', path.join(dir, 'state.tar.gz'), '-C', root]);
       select(checkpoint.image);
     },
   };
@@ -184,8 +209,9 @@ function createHostUpdater(config, driver = createDockerDriver(config), getRelea
   }
   async function restore(name) {
     const { dir, manifest } = validateCheckpoint(name);
+    driver.validateConfig(true);
     record({ state: 'running', phase: 'rollback', checkpoint: name });
-    driver.stop();
+    driver.stop(true);
     try {
       driver.restore(dir, manifest);
       driver.start();
@@ -253,6 +279,9 @@ function createHostUpdater(config, driver = createDockerDriver(config), getRelea
     tick, validateCheckpoint,
     backup: name => withLock(async () => {
       heartbeat(false);
+      if (!CHECKPOINT.test(name) || fs.existsSync(path.join(root, 'recovery', name))) {
+        throw new Error('A new explicit checkpoint name is required');
+      }
       const installed = driver.preflight();
       record({ state: 'running', phase: 'backup', checkpoint: name, originalVersion: installed.version,
         originalImage: installed.image, interruptedPhase: null, error: null });
@@ -277,6 +306,7 @@ function createHostUpdater(config, driver = createDockerDriver(config), getRelea
       const phase = journal?.interruptedPhase || journal?.phase;
       if (!['prevalidation', 'backup'].includes(phase) || !IMAGE_ID.test(journal?.originalImage)
           || !SEMVER.test(journal?.originalVersion)) throw new Error('Original restart is only safe before migration; restore a verified checkpoint');
+      driver.validateConfig();
       driver.select(journal.originalImage);
       driver.start(); await driver.health(journal.originalVersion);
       record({ state: 'failed', phase: 'original_verified' });
