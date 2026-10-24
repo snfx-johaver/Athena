@@ -23,6 +23,9 @@ data/content.json
 dist/
 build/
 
+# Local browser automation captures can contain authenticated page data.
+.playwright-mcp/
+
 # Binary downloads and temp files
 bin/
 
