@@ -287,6 +287,10 @@ unchanged across restarts to verify that PG remains authoritative. It never read
 live `.env` or targets an existing deployment. It requires available Docker,
 Linux root, substantial image-build time/space and image-pull connectivity.
 No network-dependent container test is silently skipped as successful.
+The runner prints fixed lifecycle stage labels before Docker/build/install and
+recovery operations, and repeats the failed stage without subprocess arguments
+or output. Its local registry must answer the actual `/v2/` readiness request
+with the Docker registry protocol header within 30 seconds before builds/pushes.
 
 The Windows implementation environment has no Docker executable; consequently
 real Docker acceptance is **not verified there**. Run the explicit isolated

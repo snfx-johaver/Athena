@@ -15,7 +15,7 @@ const { generateInstall } = require('../scripts/athena-install');
 const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
-const { settingsProbe, failingMigration } = require('../scripts/validate-athena-lifecycle');
+const { settingsProbe, failingMigration, waitRegistry } = require('../scripts/validate-athena-lifecycle');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -357,6 +357,27 @@ async function main() {
     fs.rmdirSync(path.join(root, 'state'));
     driver.validateConfig(true);
     assert.throws(() => driver.validateConfig(), /ENOENT/);
+  });
+  await test('registry readiness requires a real bounded Docker registry response', async () => {
+    let ready = false;
+    let requests = 0;
+    const server = require('node:http').createServer((req, res) => {
+      requests++;
+      res.setHeader('Docker-Distribution-Api-Version', 'registry/2.0');
+      res.writeHead(ready ? 200 : 503);
+      res.end('{}');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/v2/`;
+    try {
+      await assert.rejects(waitRegistry(url, 50), /readiness deadline exceeded/);
+      assert.ok(requests > 0, 'Readiness must actually contact the registry');
+      ready = true;
+      await waitRegistry(url, 2000);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+    await assert.rejects(waitRegistry(url, 50), /readiness deadline exceeded/);
   });
   await test('real PostgreSQL clean schema, replay and transaction rollback preserve instance rows', async () => {
     const { PGlite } = require('@electric-sql/pglite');
