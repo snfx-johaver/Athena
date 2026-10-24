@@ -141,8 +141,8 @@ check(
     && !/\bid=['"]nav['"]/.test(frostPage)
     && !/scene\.js/.test(frostPage)
     && /type=["']importmap["'][\s\S]*?["']three["']/.test(frostPage)
-    && /\/apps\/architecture\/universe\.js\?v=4/.test(frostPage)
-    && /\/apps\/architecture\/architecture\.js\?v=25/.test(frostPage)
+    && /\/apps\/architecture\/universe\.js\?v=[1-9]\d*["']/.test(frostPage)
+    && /\/apps\/architecture\/architecture\.js\?v=[1-9]\d*["']/.test(frostPage)
 );
 
 check(

@@ -18,6 +18,15 @@ async function check(name, fn) {
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.events = {}; this.dataset = {}; }
   append(...nodes) { nodes.forEach(node => { node.parentElement = this; }); this.children.push(...nodes); }
+  insertBefore(node, before) {
+    if (node === before) return node;
+    assert.ok(before == null || this.children.includes(before), 'reference node must be a child');
+    node.remove();
+    const index = before ? this.children.indexOf(before) : this.children.length;
+    this.children.splice(index, 0, node);
+    node.parentElement = this;
+    return node;
+  }
   prepend(node) { this.children.unshift(node); }
   focus() { this.focused = true; }
   contains(node) { return this.children.includes(node); }
@@ -52,12 +61,6 @@ function taskWidgetHarness(source, storage = new Map()) {
   class TaskElement extends Element {
     appendChild(node) { this.append(node); return node; }
     get childElementCount() { return this.children.length; }
-    insertBefore(node, before) {
-      node.remove();
-      const index = before ? this.children.indexOf(before) : this.children.length;
-      this.children.splice(index, 0, node);
-      node.parentElement = this;
-    }
   }
   const requests = [];
   const sandbox = {
@@ -126,7 +129,7 @@ async function taskHistoryControls(source) {
 
 function requestViewHarness(native) {
       class RequestElement extends Element {
-        constructor(tag) { super(tag); this.style = { setProperty() {} }; }
+        constructor(tag) { super(tag); this.style = { setProperty() {} }; this.value = ''; }
         appendChild(node) { this.append(node); return node; }
       }
       const listeners = new Map();
@@ -220,10 +223,11 @@ function requestViewHarness(native) {
       assert.match(native.host.text, /Waiting for a request/, 'unbound request cannot replace the empty native view');
       native.window.SNFXLastRequestPath = path;
       native.emit('frost:request-path', path);
-      const track = native.host.children[0].children[1];
+      const track = native.host.children[0].children.find(child => child.className === 'frost-request-flow-track');
+      assert.ok(track, 'the actual journey track must exist');
       assert.match(native.host.text, /Conversation request.*Responding/);
       assert.equal(track.children.length, 0, 'native mode must not show a manufactured hop route');
-      assert.equal(track.hidden, true);
+      assert.match(native.host.text, /Waiting for native task admission; no execution path is claimed/);
       native.emit('frost:request-path', { ...path, id: 'old-request', status: 'completed' });
       assert.match(native.host.text, /Responding/, 'late unrelated events cannot finish this request');
       native.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
@@ -624,7 +628,7 @@ const snapshot = {
     assert.equal(notice.focused, true);
     assert.equal((await openAgentDestination('architecture', null, { ...options, doc: { querySelector: () => null } })).ok, false);
   });
-  await check('Grid is the user-facing name while architecture IDs and APIs remain stable', async () => {
+  await check('Grid visualization and Architecture section labels retain stable IDs and APIs', async () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
     const renderer = read('public/apps/architecture/architecture.js');
     const universe = read('public/apps/architecture/universe.js');
@@ -635,8 +639,8 @@ const snapshot = {
     assert.match(renderer, /Grid content could not be loaded/);
     assert.match(universe, /<h3>Grid universe<\/h3>/);
     assert.match(universe, /aria-label="Grid star map\./);
-    assert.match(admin, /title: '<p>Grid<\/p>'/);
-    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Grid' \}/);
+    assert.match(admin, /title: '<p>Architecture<\/p>'/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media' \}/);
     assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
     assert.match(admin, /custom-block-header h3'\)\.textContent/);
     assert.match(admin, /pageTemplateName\(template\)/);
@@ -998,12 +1002,13 @@ const snapshot = {
     widgets.stop();
   });
   await check('all portraits use the same role assets as the Command menu and reject unsafe URLs', () => {
-    const schema = read('migrate/schema.sql');
+    const menu = read('public/js/app.js');
+    assert.match(menu, /return portraits\.indexOf\(id\) !== -1 \? '\/images\/agents\/' \+ id \+ '\.png' : ''/);
     for (const item of CATALOG.filter(item => item.agentKey)) {
       assert.equal(agentImage(item.imageUrl), item.imageUrl);
       assert.ok(fs.existsSync(path.join(root, 'public', item.imageUrl)));
-      assert.ok(schema.includes(`/images/frost/${item.agentKey}-tab.png`),
-        'board card must come from the seeded Frost menu');
+      assert.equal(item.imageUrl, `/images/agents/${item.agentKey}.png`,
+        'board card must use the same role portrait path as the Frost menu');
     }
     for (const url of ['javascript:alert(1)', '//example.test/x.png', '/images/frost/../x.png', 'https://external.test/x.png']) {
       assert.equal(agentImage(url), null);
