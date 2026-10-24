@@ -100,10 +100,11 @@ mutant('deleting the finally safety net is caught', (src) => {
   // covers the no-speech return, the throw and the catch.
   const at = src.lastIndexOf("    } finally {\n      // A finally, not a line on each exit path.");
   if (at === -1) throw new Error('anchor not found for the finally block');
-  const close = src.indexOf("this._setState('isTranscribing', false);\n    }", at);
+  const end = "this._setState('isTranscribing', false);\n      }\n    }";
+  const close = src.indexOf(end, at);
   if (close === -1) throw new Error('could not find the end of the finally block');
   return src.slice(0, at) + '    } finally {\n      void 0;\n    }'
-    + src.slice(close + "this._setState('isTranscribing', false);\n    }".length);
+    + src.slice(close + end.length);
 });
 
 // --- DEFECT B ---------------------------------------------------------------
