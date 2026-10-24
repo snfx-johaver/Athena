@@ -89,17 +89,26 @@
         ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
         : design.colorMode;
     const colors = theme.colors && theme.colors[mode] || theme.colors && theme.colors.dark;
+    const frostAccentOverride = theme.id === 'frost'
+      && typeof data.accentColor === 'string'
+      && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(data.accentColor)
+      ? data.accentColor
+      : null;
     if (colors) {
       paletteKeys.forEach(key => {
-        if (typeof colors[key] === 'string') {
-          document.documentElement.style.setProperty(`--${key}`, colors[key]);
+        const value = key === 'accent' ? frostAccentOverride || colors[key] : colors[key];
+        if (typeof value === 'string') {
+          document.documentElement.style.setProperty(`--${key}`, value);
         }
       });
     }
     document.documentElement.dataset.instanceTheme = theme.id;
     document.documentElement.dataset.theme = mode;
     document.documentElement.style.colorScheme = mode;
-    document.documentElement.style.setProperty('--instance-theme-accent', colors?.accent || '');
+    document.documentElement.style.setProperty(
+      '--instance-theme-accent',
+      frostAccentOverride || colors?.accent || '',
+    );
     current = data;
     applyIdentity(data.identity);
     document.documentElement.dataset.instanceSiteIcon = theme.icons?.site || '';

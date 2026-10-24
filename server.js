@@ -249,6 +249,7 @@ const {
   createInstanceSettingsPersistence,
 } = require('./lib/instanceSettingsPersistence');
 const {
+  applyPresentationToLegacySettings,
   initializeInstanceSettings,
   normalizeDesign,
   normalizeIdentity,
@@ -587,31 +588,7 @@ async function persistSettingsForRequest(req, res, settings, operation) {
 }
 
 async function persistPresentationSetting(key, value, updatedBy) {
-  const settings = instanceSettingsPersistence.read();
-  if (key === 'identity') {
-    settings.siteName = value.systemName;
-    settings.siteTagline = value.subtitle;
-    settings.assistantName = value.assistantName;
-    settings.userDisplayName = value.userDisplayName;
-  } else if (key === 'design') {
-    settings.theme = value.colorMode;
-    settings.mainModel = value.modelOverride;
-    settings.spineModel = value.spineModelOverride;
-    settings.modelTexture = value.modelTextureOverride;
-  } else if (key === 'music') {
-    settings.defaults = settings.defaults && typeof settings.defaults === 'object'
-      ? { ...settings.defaults }
-      : {};
-    settings.defaults.music = value.mode;
-    settings.defaults.defaultMusicSong = value.defaultTrackId.startsWith('instance:')
-      ? `instance-${value.defaultTrackId.slice('instance:'.length)}`
-      : value.defaultTrackId.startsWith('platform:')
-        ? value.defaultTrackId.slice('platform:'.length)
-        : value.defaultTrackId;
-    settings.defaults.musicLoggedIn = value.playWhenLoggedIn;
-  } else {
-    throw new TypeError(`Unsupported presentation setting: ${key}`);
-  }
+  const settings = applyPresentationToLegacySettings(instanceSettingsPersistence.read(), key, value);
   await writeJSON('settings.json', settings, updatedBy, [
     { scope: 'system', key, value },
   ]);

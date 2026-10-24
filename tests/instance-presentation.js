@@ -1,9 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const {
+  applyPresentationToLegacySettings,
   DEFAULT_INSTANCE_SETTINGS,
   SettingsValidationError,
   buildLegacyInstanceSettings,
@@ -50,6 +53,122 @@ function fakeRouterExpress() {
   };
 }
 
+function atomicMemoryRepository() {
+  const values = new Map();
+  return {
+    async ensureSchema() {},
+    async get(scope, key) { return values.get(`${scope}/${key}`) ?? null; },
+    async set(scope, key, value) {
+      values.set(`${scope}/${key}`, structuredClone(value));
+      return structuredClone(value);
+    },
+    async setIfAbsent(scope, key, value) {
+      const compound = `${scope}/${key}`;
+      if (!values.has(compound)) values.set(compound, structuredClone(value));
+      return structuredClone(values.get(compound));
+    },
+    async setMany(entries) {
+      const result = entries.map(entry => ({
+        ...entry,
+        value: structuredClone(entry.value),
+      }));
+      for (const entry of result) values.set(`${entry.scope}/${entry.key}`, entry.value);
+      return result;
+    },
+    async setManyIfAbsent(entries) {
+      const result = [];
+      for (const entry of entries) {
+        const compound = `${entry.scope}/${entry.key}`;
+        if (!values.has(compound)) values.set(compound, structuredClone(entry.value));
+        result.push({ ...entry, value: structuredClone(values.get(compound)) });
+      }
+      return result;
+    },
+    values,
+  };
+}
+
+async function invokeRoute(handlers, req) {
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; resolve(this); return this; },
+    };
+    let index = 0;
+    function next(error) {
+      if (error) return reject(error);
+      const handler = handlers[index++];
+      if (!handler) return resolve(res);
+      try {
+        const result = handler(req, res, next);
+        if (result && typeof result.then === 'function') result.catch(reject);
+      } catch (error) {
+        reject(error);
+      }
+    }
+    next();
+  });
+}
+
+async function testFrostAccentOverride() {
+  const events = new Map();
+  const properties = new Map();
+  const root = {
+    dataset: {},
+    style: {
+      setProperty(key, value) { properties.set(key, value); },
+    },
+  };
+  const document = {
+    documentElement: root,
+    body: { dataset: {} },
+    title: 'SNFX',
+    head: { appendChild() {} },
+    querySelectorAll() { return []; },
+    getElementById() { return null; },
+    querySelector() { return null; },
+    createElement() { return { isConnected: false }; },
+  };
+  const window = {
+    addEventListener(name, callback) { events.set(name, callback); },
+    matchMedia() { return { matches: true }; },
+    SNFXTheme: { resolvePreference(_saved, fallback) { return fallback; } },
+  };
+  const context = {
+    document,
+    window,
+    localStorage: { getItem() { return null; } },
+    fetch: async () => ({ ok: false }),
+    Node: { TEXT_NODE: 3 },
+    console,
+  };
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'instance-presentation.js'), 'utf8'),
+    context,
+  );
+  await window.SNFXInstancePresentationReady;
+  events.get('snfx:instance-presentation')({
+    detail: {
+      identity: DEFAULT_INSTANCE_SETTINGS.identity,
+      design: { themeId: 'frost', colorMode: 'dark' },
+      theme: require('../lib/instanceThemes').getTheme('frost'),
+      accentColor: '#123abc',
+    },
+  });
+  assert.equal(properties.get('--accent'), '#123abc');
+  assert.equal(properties.get('--instance-theme-accent'), '#123abc');
+  events.get('snfx:instance-presentation')({
+    detail: {
+      identity: DEFAULT_INSTANCE_SETTINGS.identity,
+      design: { themeId: 'space', colorMode: 'dark' },
+      theme: require('../lib/instanceThemes').getTheme('space'),
+      accentColor: '#123abc',
+    },
+  });
+  assert.equal(properties.get('--accent'), '#798bff');
+}
+
 (async () => {
   const fresh = memoryRepository();
   const freshSettings = await initializeInstanceSettings(fresh, { legacyInstance: false });
@@ -78,6 +197,22 @@ function fakeRouterExpress() {
   assert.equal(upgraded.music.mode, 'specific');
   assert.equal(upgraded.music.defaultTrackId, 'track.mp3');
   assert.equal(upgraded.music.playWhenLoggedIn, true);
+  const mapped = applyPresentationToLegacySettings({
+    unknown: { retained: true },
+    defaults: { keep: true },
+  }, 'music', {
+    ...DEFAULT_INSTANCE_SETTINGS.music,
+    mode: 'specific',
+    defaultTrackId: 'instance:abc.mp3',
+    playWhenLoggedIn: true,
+  });
+  assert.deepEqual(mapped.unknown, { retained: true });
+  assert.deepEqual(mapped.defaults, {
+    keep: true,
+    music: 'specific',
+    defaultMusicSong: 'instance-abc.mp3',
+    musicLoggedIn: true,
+  });
 
   const existing = memoryRepository({
     identity: { ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'Saved value' },
@@ -95,6 +230,7 @@ function fakeRouterExpress() {
   assert.throws(() => normalizeDesign({ themeId: 'unknown' }), SettingsValidationError);
   assert.throws(() => normalizeDesign({ modelOverride: '../fox.glb' }), SettingsValidationError);
   assert.throws(() => normalizeMusic({ mode: 'loop' }), SettingsValidationError);
+  await testFrostAccentOverride();
 
   const fallback = resolveTheme('space', '/public', file => file.endsWith('\\models\\fox.glb'));
   assert.equal(fallback.resolvedAssets.modelPath, '/models/fox.glb');
@@ -102,23 +238,87 @@ function fakeRouterExpress() {
   const nature = resolveTheme('gaia', '/public', () => false);
   assert.equal(nature.resolvedAssets.modelPath, 'procedural-tree');
 
-  const repository = memoryRepository({
-    identity: DEFAULT_INSTANCE_SETTINGS.identity,
-    design: DEFAULT_INSTANCE_SETTINGS.design,
-    music: DEFAULT_INSTANCE_SETTINGS.music,
-  });
+  const repository = atomicMemoryRepository();
+  const crypto = {
+    encrypt(value) { return `enc:${Buffer.from(value).toString('hex')}`; },
+    decrypt() { return ''; },
+    isEncrypted(value) { return typeof value === 'string' && value.startsWith('enc:'); },
+  };
+  const { createInstanceSettingsPersistence } = require('../lib/instanceSettingsPersistence');
+  const persistence = createInstanceSettingsPersistence({ repository, crypto });
+  await persistence.initialize({ legacyPresent: false });
+  await repository.set('system', 'identity', DEFAULT_INSTANCE_SETTINGS.identity);
+  await repository.set('system', 'design', DEFAULT_INSTANCE_SETTINGS.design);
+  await repository.set('system', 'music', DEFAULT_INSTANCE_SETTINGS.music);
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instance-presentation-routes-'));
+  const uploadsDir = path.join(tempDir, 'uploads');
+  const audioDir = path.join(tempDir, 'audio');
+  fs.mkdirSync(audioDir);
   const fake = fakeRouterExpress();
   const router = createInstancePresentationRouter({
     express: fake.express,
     repository,
     requireAuth(_req, _res, next) { next(); },
     verifyCsrf(_req, _res, next) { next(); },
-    uploadsDir: path.join(os.tmpdir(), 'instance-uploads-test'),
-    publicDir: '/public',
-    audioDir: '/audio',
+    uploadsDir,
+    publicDir: path.join(__dirname, '..', 'public'),
+    audioDir,
     uploadMountCheck: () => ({ ok: true }),
+    saveValue: async (key, value, username) => {
+      const settings = applyPresentationToLegacySettings(persistence.read(), key, value);
+      await persistence.write(settings, username, [{ scope: 'system', key, value }]);
+    },
     onUpdate() {},
   });
+  try {
+    const identity = await invokeRoute(fake.routes.get('PUT /admin/identity'), {
+      body: { ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'Renamed Instance' },
+      session: { username: 'admin' },
+    });
+    assert.equal(identity.statusCode, 200);
+    assert.equal((await repository.get('system', 'identity')).systemName, 'Renamed Instance');
+    assert.equal(persistence.read().siteName, 'Renamed Instance');
+
+    const design = await invokeRoute(fake.routes.get('PUT /admin/design'), {
+      body: { ...DEFAULT_INSTANCE_SETTINGS.design, themeId: 'space', colorMode: 'light' },
+      session: { username: 'admin' },
+    });
+    assert.equal(design.statusCode, 200);
+    assert.equal((await repository.get('system', 'design')).themeId, 'space');
+    assert.equal(persistence.read().theme, 'light');
+
+    const music = await invokeRoute(fake.routes.get('PUT /admin/music'), {
+      body: { mode: 'specific', defaultTrackId: 'platform:welcome.mp3', playWhenLoggedIn: true },
+      session: { username: 'admin' },
+    });
+    assert.equal(music.statusCode, 200);
+    assert.equal((await repository.get('system', 'music')).defaultTrackId, 'platform:welcome.mp3');
+    assert.equal(persistence.read().defaults.defaultMusicSong, 'welcome.mp3');
+
+    const uploadedMusic = await invokeRoute(fake.routes.get('POST /admin/music/uploads'), {
+      body: Buffer.from([0x49, 0x44, 0x33, 0x04]),
+      headers: { 'x-upload-name': 'Station%20theme.mp3', 'x-upload-mime': 'audio/mpeg' },
+      session: { username: 'admin' },
+    });
+    assert.equal(uploadedMusic.statusCode, 201);
+    assert.equal((await repository.get('system', 'music')).uploadedTracks.length, 1);
+    assert.equal(fs.existsSync(path.join(uploadsDir, 'music', uploadedMusic.body.track.id)), true);
+
+    const uploadedIcon = await invokeRoute(fake.routes.get('POST /admin/icon'), {
+      body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      headers: { 'x-upload-name': 'icon.png', 'x-upload-mime': 'image/png' },
+      session: { username: 'admin' },
+    });
+    assert.equal(uploadedIcon.statusCode, 200);
+    assert.match((await repository.get('system', 'identity')).iconUrl, /^\/uploads\/identity\//);
+    assert.equal(fs.existsSync(path.join(uploadsDir, 'identity', path.basename(uploadedIcon.body.identity.iconUrl))), true);
+
+    await repository.set('system', 'settings', { accentColor: '#123abc' });
+    const presentation = await invokeRoute(fake.routes.get('GET /presentation'), {});
+    assert.equal(presentation.body.accentColor, '#123abc');
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
   assert.ok(router);
   assert.ok(fake.routes.has('GET /presentation'));
   assert.ok(fake.routes.has('GET /admin/config'));
