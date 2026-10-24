@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { patchDeferredResultProjection } = require('./deferred-result-projection.cjs');
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Release transport anchor missing or ambiguous');
@@ -63,7 +64,10 @@ function patchRelease(root) {
       || !fetchSource.includes('return completionFetch(input, init)')) {
     throw new Error('Exact Nemotron fetch guard is missing its model/context checks');
   }
+  const deferredFile = path.join(root, 'dist', 'tool-search-D_s5U4af.mjs');
+  const deferredPatched = patchDeferredResultProjection(fs.readFileSync(deferredFile, 'utf8'));
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
+    [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${exactFetch}.${process.pid}.tmp`, exactFetch, fetchSource]];
   try {
     for (const [temporary, , content] of staged) fs.writeFileSync(temporary, content, { flag: 'wx' });

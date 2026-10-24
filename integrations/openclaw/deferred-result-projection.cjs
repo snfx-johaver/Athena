@@ -1,0 +1,56 @@
+'use strict';
+
+function projectDeferredModelResult(result) {
+  const details = result?.details;
+  if (!details || typeof details !== 'object' || !Array.isArray(result.content)
+      || result.content.length !== 1 || result.content[0]?.type !== 'text') return result;
+  const active = new Set();
+  function jsonData(value, depth = 0) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (typeof value !== 'object' || depth > 128 || active.has(value)) return false;
+    const array = Array.isArray(value);
+    const prototype = Object.getPrototypeOf(value);
+    if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return false;
+    const keys = Reflect.ownKeys(value);
+    if (array && keys.length !== value.length + 1) return false;
+    active.add(value);
+    try {
+      return keys.every(key => {
+        if (array && key === 'length') return true;
+        if (typeof key !== 'string' || key === 'toJSON') return false;
+        if (array && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length)) return false;
+        const property = Object.getOwnPropertyDescriptor(value, key);
+        return property.enumerable && Object.hasOwn(property, 'value')
+          && jsonData(property.value, depth + 1);
+      });
+    } finally {
+      active.delete(value);
+    }
+  }
+  if (!jsonData(details) || result.content[0].text !== JSON.stringify(details)) return result;
+  // The model already has every detail verbatim in the sole text block.
+  const { details: duplicate, ...projected } = result;
+  return projected;
+}
+
+const ORIGINAL_MODEL_RESULT = `const modelResult = images.length > 0 ? {
+\t\t\t\t\t\t...callResult.result,
+\t\t\t\t\t\tcontent: callResult.result.content.filter((block) => block.type !== "image")
+\t\t\t\t\t} : callResult.result;`;
+
+function patchDeferredResultProjection(source) {
+  if (typeof source !== 'string' || source.includes('projectDeferredModelResult')
+      || source.split(ORIGINAL_MODEL_RESULT).length !== 2
+      || source.split('result: modelResult').length !== 2
+      || !source.includes('details: failureKind ? {')
+      || !source.includes('} : callResult')
+      || !source.includes('const images = callResult.result.content.filter((block) => block.type === "image");')) {
+    throw new Error('Expected unmodified OpenClaw 2026.10.6 deferred result projection');
+  }
+  const replacement = ORIGINAL_MODEL_RESULT.replace('= images.length', '= projectDeferredModelResult(images.length')
+    .replace('} : callResult.result;', '} : callResult.result);');
+  return `${projectDeferredModelResult.toString()}\n${source.replace(ORIGINAL_MODEL_RESULT, replacement)}`;
+}
+
+module.exports = { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT };

@@ -6,12 +6,99 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { patchManagedNemotronContextClamp, patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
+const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT } =
+  require('../integrations/openclaw/deferred-result-projection.cjs');
+
+const deferredSource = `async function invoke(callResult, formatToolSearchControlResult,
+    copyInternalToolResultState, resolveToolResultFailureKind) {
+  const images = callResult.result.content.filter((block) => block.type === "image");
+  ${ORIGINAL_MODEL_RESULT}
+  const controlResult = formatToolSearchControlResult({ tool: callResult.tool, result: modelResult }, { images });
+  const failureKind = resolveToolResultFailureKind(callResult.result);
+  return copyInternalToolResultState(controlResult, {
+    ...controlResult,
+    details: failureKind ? { ...callResult, status: failureKind } : callResult
+  });
+}`;
+
+async function checkDeferredProjection() {
+  const details = { records: [{ id: 'record-1', source: 'fixture', status: 'unresolved',
+    observed_at: '2026-10-24T19:08:00Z', text: 'All source content retained' }],
+  range: { from: '2026-10-23', to: '2026-10-24' }, truncated: true,
+  nextOffset: 2, unavailable: ['calendar'], provenance: { sessionKey: 'fixture-session' } };
+  const result = { content: [{ type: 'text', text: JSON.stringify(details) }], details,
+    isError: true, terminate: false, errorCode: 'source-partial' };
+  const original = JSON.stringify(result);
+  const projected = projectDeferredModelResult(result);
+  assert.notEqual(projected, result);
+  assert.equal(Object.hasOwn(projected, 'details'), false);
+  assert.deepEqual(JSON.parse(projected.content[0].text), details);
+  assert.equal(projected.isError, true);
+  assert.equal(projected.terminate, false);
+  assert.equal(projected.errorCode, 'source-partial');
+  assert.equal(JSON.stringify(result), original);
+  const sparse = Array(2);
+  sparse.extra = 1;
+  sparse.other = 2;
+  const cycle = {};
+  cycle.self = cycle;
+  const getter = Object.defineProperty({}, 'source', { enumerable: true,
+    get() { throw new Error('Must not execute getter to deduplicate'); } });
+  const jsonHook = { toJSON() { throw new Error('Must not execute toJSON'); } };
+  for (const nonJson of [cycle, sparse, getter, jsonHook, new Date(), { value: undefined },
+    { value: Infinity }, { value: NaN }, { value: BigInt(1) }, { [Symbol('source')]: 'hidden' }]) {
+    const input = { ...result, details: nonJson };
+    assert.equal(projectDeferredModelResult(input), input);
+  }
+  for (const input of [
+    { ...result, details: { ...details, extra: 'Unrepresented provenance must survive' } },
+    { ...result, content: [{ type: 'text', text: 'Summary, not identical source records' }] },
+    { ...result, content: [...result.content, { type: 'image', data: 'fixture' }] },
+    { ...result, content: [...result.content, { type: 'text', text: 'Range truncated' }] },
+    { ...result, content: [{ type: 'text', text: JSON.stringify(details, null, 2) }] },
+    { ...result, details: null }, { content: result.content }, null,
+  ]) assert.equal(projectDeferredModelResult(input), input);
+  const array = [details, 'unchanged'];
+  assert.deepEqual(JSON.parse(projectDeferredModelResult({
+    content: [{ type: 'text', text: JSON.stringify(array) }], details: array,
+  }).content[0].text), array);
+  const patched = patchDeferredResultProjection(deferredSource);
+  const invoke = vm.compileFunction(`${patched}\nreturn invoke;`)();
+  for (const failure of [undefined, 'error']) {
+    const raw = { tool: { id: 'fixture' }, result };
+    const wrapped = await invoke(raw,
+      value => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] }),
+      (_from, value) => value, () => failure);
+    assert.deepEqual(JSON.parse(wrapped.content[0].text).result, projected);
+    assert.equal(wrapped.details.result, result, 'Original native receipt/UI details retained');
+    if (failure) assert.equal(wrapped.details.status, failure, 'Native failure classification retained');
+  }
+  const image = { type: 'image', data: 'fixture-image', mimeType: 'image/png' };
+  const imageResult = { ...result, content: [...result.content, image] };
+  let projectedImages;
+  const imageWrapped = await invoke({ tool: { id: 'fixture-image' }, result: imageResult },
+    (value, options) => {
+      projectedImages = options.images;
+      return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+    }, (_from, value) => value, () => undefined);
+  assert.deepEqual(projectedImages, [image], 'Native separate image channel retained');
+  assert.equal(imageWrapped.details.result, imageResult, 'Native image result custody retained');
+  assert.deepEqual(JSON.parse(JSON.parse(imageWrapped.content[0].text).result.content[0].text), details);
+  for (const drift of [patched, deferredSource + deferredSource,
+    deferredSource.replace('result: modelResult', 'result: other'),
+    deferredSource.replace('details: failureKind ? {', 'details: {'),
+    deferredSource.replace('} : callResult', '} : other'),
+    deferredSource.replace(ORIGINAL_MODEL_RESULT, 'const modelResult = callResult.result;')]) {
+    assert.throws(() => patchDeferredResultProjection(drift), /Expected unmodified/);
+  }
+}
 
 function checkReleasePatcher() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
   const directory = path.join(root, 'node_modules', '@openclaw', 'ai', 'dist');
   const simple = path.join(directory, 'provider-transport-turn-state-O5JWdUL4.mjs');
   const managed = path.join(directory, 'openai-completions-transport-BV-OXX85.mjs');
+  const deferred = path.join(root, 'dist', 'tool-search-D_s5U4af.mjs');
   const simpleSource = 'const client = { fetch: getAiTransportHost().buildModelFetch(model) };';
   const managedSource = `function createManagedCompletionsClient() {
   const client = { fetch: doneDetectingFetch, };
@@ -26,6 +113,8 @@ if (clampedMaxTokens > remainingBudget) {
 }`;
   try {
     fs.mkdirSync(directory, { recursive: true });
+    fs.mkdirSync(path.dirname(deferred), { recursive: true });
+    fs.writeFileSync(deferred, deferredSource);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
     fs.writeFileSync(simple, simpleSource);
     fs.writeFileSync(managed, managedSource.replace('fetch: doneDetectingFetch,', 'fetch: missingAnchor,'));
@@ -45,6 +134,11 @@ if (clampedMaxTokens > remainingBudget) {
     assert.throws(() => patchRelease(root), /anchor missing or ambiguous/);
     assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
     fs.writeFileSync(managed, managedSource);
+    fs.writeFileSync(deferred, deferredSource.replace('result: modelResult', 'result: missing'));
+    assert.throws(() => patchRelease(root), /Expected unmodified/);
+    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
+    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
+    fs.writeFileSync(deferred, deferredSource);
     patchRelease(root);
     assert.match(fs.readFileSync(simple, 'utf8'),
       /withNemotronExactBudget\(model, getAiTransportHost\(\).buildModelFetch\(model\)\)/);
@@ -81,7 +175,8 @@ if (clampedMaxTokens > remainingBudget) {
     ]) assert.throws(() => patchManagedNemotronContextClamp(broken), /Expected unmodified/);
     assert.equal(fs.readFileSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs'), 'utf8'),
       fs.readFileSync(path.join(__dirname, '../integrations/openclaw/nemotron-exact-fetch.mjs'), 'utf8'));
-    for (const file of [simple, managed, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
+    assert.equal(fs.readFileSync(deferred, 'utf8'), patchDeferredResultProjection(deferredSource));
+    for (const file of [simple, managed, deferred, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
       const syntax = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
       assert.equal(syntax.status, 0, `Patched compiled module must parse: ${syntax.stderr}`);
     }
@@ -97,6 +192,7 @@ if (clampedMaxTokens > remainingBudget) {
 }
 
 (async () => {
+  await checkDeferredProjection();
   checkReleasePatcher();
   const { withNemotronExactBudget } = await import('../integrations/openclaw/nemotron-exact-fetch.mjs');
   async function run({ count = 24576, output = 8192, invalid = false, truncated = false,
@@ -138,5 +234,6 @@ if (clampedMaxTokens > remainingBudget) {
   }
   const fetch = () => {};
   assert.equal(withNemotronExactBudget({ provider: 'other' }, fetch), fetch);
+  console.log('Native deferred projection: lossless JSON, nonidentical/adversarial/image/error/receipt and drift controls passed.');
   console.log('Nemotron exact fetch: exact boundary, unchanged thinking/tools, overflow and malformed/truncated controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

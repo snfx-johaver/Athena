@@ -363,6 +363,34 @@ managed context estimation only; it does not solve Curator's wrong tool route
 or finalization exhausting its reasoning budget. The patch is source-controlled
 for image builds, not itself evidence of deployment.
 
+The corrected Nexus acceptance run on 2026-10-24 still failed before reading
+mail, calendar or task records. The exact guard rejected 24658 input plus 8192
+reserved output against the configured 32768-token window. Native recovery did
+attempt compaction, but its 6553-token summarization budget ended without
+visible summary text; the safeguard preserved history and stopped. Neither
+target Board changed. This is not substantive daily-publication acceptance.
+
+That trace also exposed a separate, losslessly removable duplication in native
+deferred `tool_call`: the presentation catalogue's complete JSON text was
+serialized alongside an identical structured `details` object. The pinned
+image patch now projects that model-facing result only once, and only when
+there is exactly one text block whose text equals the JSON serialization of
+plain, complete JSON details. Nonidentical content/details, extra blocks,
+images, non-JSON values, accessors and serialization hooks retain the original
+projection. Error flags, completion flags and all other result fields stay
+intact. Original native receipt/UI details are retained separately; no source
+record, provenance, range or truncation marker is removed. The patch refuses
+changed/ambiguous native wrapper anchors before changing any image file.
+
+Reconstructing the deferred envelope from the retained real catalogue reduces
+it from 19401 to 8345 UTF-8 bytes, preserving every catalogue field instead of
+crossing the native 16000-character text boundary. These are byte measurements,
+not tokenizer counts or proof that the whole job will fit. The already-enrolled
+`tests/nemotron-exact-fetch.js` includes positive, adversarial, native-wrapper
+error/receipt and patch-drift controls. This does not repair or qualify the
+native summarizer's reasoning-only exhaustion, change model/context/output
+budgets, authorize deployment or authorize another Nexus run.
+
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
 keep the selected assistant/model. The server rejects conflicting integration
