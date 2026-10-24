@@ -5142,10 +5142,22 @@ async function setupVoice() {
   const visualAudio = createVisualAudioMeter({
     readSources: () => voiceController.getVisualAudioSources(),
   });
-  window._frostReadVisualAudio = () => visualAudio.read();
-  window.addEventListener('pagehide', event => {
-    if (!event.persisted) visualAudio.dispose();
+  const readVisualAudio = () => visualAudio.read();
+  window._frostReadVisualAudio = readVisualAudio;
+  const visualAudioObserver = new MutationObserver(() => {
+    if (!panel.isConnected) disposeVisualAudio();
   });
+  function disposeVisualAudio() {
+    visualAudio.dispose();
+    visualAudioObserver.disconnect();
+    if (window._frostReadVisualAudio === readVisualAudio) delete window._frostReadVisualAudio;
+    window.removeEventListener('pagehide', onVisualPageHide);
+  }
+  function onVisualPageHide(event) {
+    if (!event.persisted) disposeVisualAudio();
+  }
+  visualAudioObserver.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('pagehide', onVisualPageHide);
 
   // Hand the controller to the readouts declared above. They were defined
   // before this point because they are wired into `reportVoiceState`, which

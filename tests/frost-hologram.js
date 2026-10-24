@@ -279,7 +279,11 @@ check('WebGL failure, visibility and disposal remain handled; user requested con
 });
 check('legacy hologram stays offline and is no longer mounted in the chat UI', () => {
   assert.doesNotMatch(frost, /mountFrostHologram|hologram\.audio|hologram\.error/);
-  assert.match(frost, /window\._frostReadVisualAudio = \(\) => visualAudio\.read\(\)/);
+  assert.match(frost, /const readVisualAudio = \(\) => visualAudio\.read\(\)/);
+  assert.match(frost, /window\._frostReadVisualAudio = readVisualAudio/);
+  assert.match(frost, /if \(!panel\.isConnected\) disposeVisualAudio\(\)/);
+  assert.match(frost, /if \(!event\.persisted\) disposeVisualAudio\(\)/);
+  assert.match(frost, /visualAudioObserver\.disconnect\(\)/);
   assert.doesNotMatch(source, /getUserMedia|AudioContext|createAnalyser|dispatchEvent|fetch\(|setInterval|_frostSetAudioLevel/);
   assert.match(source, /import\('three'\)/);
   assert.match(source, /Mirrored measured frequency bands/);

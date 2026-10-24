@@ -69,4 +69,41 @@ const controller = fs.readFileSync(path.join(__dirname, '../public/js/frost/Voic
 assert.match(controller, /this\._visualRecordingAnalyser = analyser/);
 assert.match(controller, /_cleanupRecording\(\) \{\s*this\._visualRecordingAnalyser = null/);
 assert.match(controller, /getVisualAudioSources\(\)/);
+const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+const wiringStart = frost.indexOf('  const readVisualAudio =');
+const wiringEnd = frost.indexOf("  window.addEventListener('pagehide', onVisualPageHide);", wiringStart);
+assert.ok(wiringStart > 0 && wiringEnd > wiringStart);
+const wiring = frost.slice(wiringStart, wiringEnd) + "  window.addEventListener('pagehide', onVisualPageHide);";
+for (const trigger of ['removal', 'navigation', 'new-owner']) {
+  const listeners = new Map();
+  let observer, disposals = 0;
+  const panel = { isConnected: true };
+  const window = {
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name),
+  };
+  vm.runInNewContext(wiring, {
+    window, panel, document: { body: {} },
+    visualAudio: { read: () => ({ level: .5 }), dispose: () => disposals++ },
+    MutationObserver: class {
+      constructor(callback) { this.callback = callback; observer = this; }
+      observe() {}
+      disconnect() { this.disconnected = true; }
+    },
+  });
+  assert.equal(window._frostReadVisualAudio().level, .5);
+  listeners.get('pagehide')({ persisted: true });
+  assert.equal(disposals, 0, 'bfcache retains a live meter');
+  const nextOwner = () => ({ level: .8 });
+  if (trigger === 'new-owner') window._frostReadVisualAudio = nextOwner;
+  if (trigger === 'navigation') listeners.get('pagehide')({ persisted: false });
+  else {
+    panel.isConnected = false;
+    observer.callback();
+  }
+  assert.equal(disposals, 1);
+  assert.ok(observer.disconnected);
+  assert.equal(listeners.size, 0);
+  assert.equal(window._frostReadVisualAudio, trigger === 'new-owner' ? nextOwner : undefined);
+}
 console.log('Visual audio: silence, quiet speech, frequency, mute, actual playback, realtime taps, failure and disposal controls passed.');
