@@ -1,16 +1,19 @@
 ================================================================================
-SNFX ONLINE — Project Documentation
+ATHENA OS — Project Documentation
 ================================================================================
 
 OVERVIEW
 --------
-SNFX is a self-hosted personal website and portfolio platform for Joris
-Haverkort (CTO at Microsoft Netherlands). It serves as a feature-rich single-
-page application with an advanced admin interface, AI voice assistant, blog,
-social media scheduling, and a YouTube downloader sub-app.
+ATHENA OS (AI Tool-enabled Human-centric Network Architecture OS) is a
+self-hosted platform with an administrator interface, AI voice assistant,
+persistent Boards, infrastructure views, blog, social media scheduling and
+media tools. A deployed instance owns its name, appearance, content and
+integrations; the original SNFX/FROST installation is one configured instance.
 
-Domain: snfx.nl
-Environment: Node.js on Alpine Linux (Docker), reverse proxied via Synology NAS
+Environment: Node.js on Alpine Linux (Docker), behind an operator-owned proxy.
+Installation, signed updates and recovery: docs/athena-lifecycle.md.
+Platform/instance classification: docs/athena-instance-boundaries.md.
+Stable snfx/Frost storage and API identifiers remain for compatibility.
 
 Frost shows an in-chat warning when a message cannot be saved. Keep a copy
 before leaving that chat; failed saves are not automatically replayed.
