@@ -52,12 +52,43 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.deepEqual(imported.system, old.system);
     assert.deepEqual(imported.routing, old.routing);
     assert.deepEqual(imported.tabs, old.tabs);
-    assert.ok(imported.endpointDefaults.lokiUrl);
+    assert.deepEqual(imported.endpointDefaults, {}, 'Migration must not invent personal endpoints');
     const service = createArchitectureService(options({ readSettings: () => ({ architectureInstance: imported }) }));
-    assert.equal(service.getEndpoints().lokiUrl, imported.endpointDefaults.lokiUrl);
+    assert.equal(service.getEndpoints().lokiUrl, '');
     const section = await service.getSection(false);
     assert.ok(section.topology.system.nodes.some(node => node.id === 'unraid'));
     assert.deepEqual(section.topology.system.inventory, imported.system.inventory);
+  });
+  await check('endpoint migration retains explicit settings and existing stored defaults without inventing hosts', async () => {
+    let stored;
+    const repository = {
+      setIfAbsent: async (_scope, _key, value) => { if (!stored) stored = structuredClone(value); },
+      get: async () => structuredClone(stored),
+    };
+    const config = createArchitectureConfig(repository);
+    const initialized = await config.initialize({
+      legacy: true, settings: { integrations: { lokiUrl: 'http://configured.invalid', grafanaUrl: null, alloyUrl: '' } },
+    });
+    assert.deepEqual(initialized.endpoints, {
+      lokiUrl: 'http://configured.invalid', grafanaUrl: '', alloyUrl: '', openclawHttpUrl: '',
+    });
+    assert.deepEqual(initialized.instance.endpointDefaults, {});
+    stored.instance.endpointDefaults.openclawHttpUrl = 'http://retained.invalid';
+    const again = await config.initialize({ legacy: false });
+    assert.equal(again.instance.endpointDefaults.openclawHttpUrl, 'http://retained.invalid');
+    assert.equal(again.endpoints.lokiUrl, 'http://configured.invalid');
+    const service = createArchitectureService(options({
+      readSettings: () => ({
+        integrations: { ...again.endpoints },
+        architectureInstance: again.instance,
+      }),
+      env: { GRAFANA_BASE_URL: 'http://environment.invalid' },
+    }));
+    assert.equal(service.getEndpoints().lokiUrl, 'http://configured.invalid');
+    assert.equal(service.getEndpoints().grafanaUrl, 'http://environment.invalid');
+    assert.equal(service.getEndpoints().openclawHttpUrl, 'http://retained.invalid');
+    assert.equal(service.getEndpoints().alloyUrl, '');
+    assert.deepEqual(applyEndpointUpdates({ lokiUrl: null, grafanaUrl: '' }, {}), { lokiUrl: '', grafanaUrl: '' });
   });
   await check('one refresh publishes the same revision, discoveries and provenance across every view', async () => {
     let name = 'Fixture one';

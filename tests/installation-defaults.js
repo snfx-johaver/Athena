@@ -48,6 +48,18 @@ async function main() {
   );
   assert.notEqual(mutant, server, 'Endpoint mutation must land');
   assert.throws(() => endpointContract(mutant), /must not invent an endpoint/);
+  const architectureSource = fs.readFileSync(path.join(root, 'lib', 'architecture', 'instance.js'), 'utf8');
+  const migration = shippedFunction(architectureSource, 'migrateLegacyInstance');
+  function migrationContract(source) {
+    const context = vm.createContext({ structuredClone });
+    vm.runInContext(source, context);
+    const migrated = context.migrateLegacyInstance({ system: {}, routing: {}, tabs: [], notes: {} });
+    assert.deepEqual(JSON.parse(JSON.stringify(migrated.endpointDefaults)), {}, 'Migration cannot invent endpoints');
+  }
+  migrationContract(migration);
+  const oldMigration = migration.replace('endpointDefaults: {},', "endpointDefaults: { lokiUrl: 'http://personal.invalid' },");
+  assert.notEqual(oldMigration, migration, 'Architecture fallback mutation must land');
+  assert.throws(() => migrationContract(oldMigration), /Migration cannot invent endpoints/);
 
   const noNetwork = () => { throw new Error('Unconfigured services must not attempt network access'); };
   assert.deepEqual(await searchSearxng({ baseUrl: '', query: 'fixture', fetchImpl: noNetwork }), {
