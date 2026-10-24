@@ -42,12 +42,12 @@
     modules ||= Promise.all([
       import('three'),
       import('three/addons/loaders/GLTFLoader.js'),
-      import('./theme-model-assets.js?v=1'),
+      import('./theme-model-assets.js?v=2'),
     ]).catch(error => {
       modules = null;
       throw error;
     });
-    const [THREE, { GLTFLoader }, { buildProceduralGaiaTree, applyThemeMatcap, attachEstimatedEyeGlow }] = await modules;
+    const [THREE, { GLTFLoader }, { buildProceduralGaiaTree, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel }] = await modules;
     if (current !== revision) return;
     const group = new THREE.Group();
     const procedural = !design.modelOverride && theme.assets.model.kind === 'procedural';
@@ -56,6 +56,7 @@
     try {
       const main = procedural ? buildProceduralGaiaTree()
         : (await loadAsset(loader, '/models/' + encodeURIComponent(filename), 'main model')).scene;
+      if (!procedural) orientThemeModel(main, filename);
       group.add(main);
       const texture = design.modelTextureOverride
         ? '/images/' + encodeURIComponent(design.modelTextureOverride)
@@ -98,8 +99,10 @@
         if (child.isPoints) pointMaterials.add(child.material);
       });
       pointMaterials.forEach(material => { material.size *= scale; });
-      if (design.spineModelOverride) {
+      const hasSpineModel = design.spineModelOverride && design.spineModelOverride !== 'none';
+      if (hasSpineModel) {
         const spine = (await loadAsset(loader, '/models/' + encodeURIComponent(design.spineModelOverride), 'spine model')).scene;
+        orientThemeModel(spine, design.spineModelOverride);
         const spineBox = new THREE.Box3().setFromObject(spine);
         const spineSize = spineBox.getSize(new THREE.Vector3());
         const spineScale = 0.7 / Math.max(spineSize.x, spineSize.y, spineSize.z);
@@ -126,8 +129,8 @@
       group.rotation.y = 0.25;
       scene.add(group);
       const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-      camera.position.set(0, design.spineModelOverride ? 0.15 : 0.45, design.spineModelOverride ? 4.8 : 3);
-      camera.lookAt(0, design.spineModelOverride ? -0.3 : 0, 0);
+      camera.position.set(0, hasSpineModel ? 0.15 : 0.45, hasSpineModel ? 4.8 : 3);
+      camera.lookAt(0, hasSpineModel ? -0.3 : 0, 0);
       model = group;
       document.getElementById('model-preview-group').style.display = 'block';
       renderer.render(scene, camera);

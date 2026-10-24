@@ -4621,13 +4621,29 @@ app.get('/audio/instance-:trackId', (req, res, next) => {
 });
 
 // List available 3D models
+const { listUploadedAssets, INSTANCE_ASSET_NAME } = require('./lib/instanceMedia');
+for (const [route, kind, directory] of [
+  ['/models/:assetName', 'model', 'models'],
+  ['/images/:assetName', 'texture', 'textures'],
+]) {
+  app.get(route, (req, res, next) => {
+    const name = req.params.assetName;
+    if (!INSTANCE_ASSET_NAME.test(name)
+      || !(kind === 'model' ? /\.glb$/.test(name) : /\.(png|jpg|webp)$/.test(name))) return next();
+    return res.sendFile(path.join(UPLOADS_DIR, directory, name), error => {
+      if (error) next(error);
+    });
+  });
+}
+
 app.get('/api/models', (req, res) => {
   const modelsDir = path.join(__dirname, 'public', 'models');
   try {
     const files = fs.readdirSync(modelsDir).filter(f => /\.(glb|gltf|obj|stl)$/i.test(f));
-    res.json(files);
-  } catch {
-    res.json([]);
+    res.json([...files, ...listUploadedAssets(UPLOADS_DIR, 'model')]);
+  } catch (error) {
+    logger.error('app', 'Failed to load model catalogue', { message: error.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load model catalogue' });
   }
 });
 
@@ -4635,9 +4651,10 @@ app.get('/api/textures', (req, res) => {
   const textureDir = path.join(__dirname, 'public', 'images');
   try {
     const files = fs.readdirSync(textureDir).filter(f => /\.(png|jpg|jpeg|webp)$/i.test(f));
-    res.json(files);
-  } catch {
-    res.json([]);
+    res.json([...files, ...listUploadedAssets(UPLOADS_DIR, 'texture')]);
+  } catch (error) {
+    logger.error('app', 'Failed to load texture catalogue', { message: error.message }, req.ip);
+    res.status(500).json({ error: 'Failed to load texture catalogue' });
   }
 });
 

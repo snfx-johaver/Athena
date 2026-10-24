@@ -8,6 +8,12 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 ### Added
 
 * **models:** include the self-contained digital tree GLB in the application image for selection in Admin. No existing model preference is changed.
+* **models:** include the supplied tree-of-life GLB with deep roots as another selectable model.
+* **theme:** add persistent custom GLB and image texture uploads and an explicit per-theme option to hide the spine.
+
+### Fixed
+
+* **models:** display both supplied Z-up trees upright in the site and Admin preview without altering the original files or other model orientations.
 
 ### Deployment
 

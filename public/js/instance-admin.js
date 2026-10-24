@@ -75,9 +75,10 @@
     const select = byId(id);
     select.replaceChildren();
     addOption(select, '', defaultLabel);
+    if (id === 'instance-spine-model-override') addOption(select, 'none', 'None (hide spine)');
     assets.forEach(name => addOption(select, name, name));
     // Keep saved customizations even if their files are temporarily unavailable.
-    if (selected && !assets.includes(selected)) addOption(select, selected, `${selected} (unavailable)`);
+    if (selected && selected !== 'none' && !assets.includes(selected)) addOption(select, selected, `${selected} (unavailable)`);
     select.value = selected || '';
   }
 
@@ -262,6 +263,36 @@
     }
   }
 
+  async function uploadDesignAsset(file, kind) {
+    if (!file) return;
+    const input = byId(`instance-${kind}-upload`);
+    input.disabled = true;
+    status('instance-asset-upload-status', 'Uploading...');
+    try {
+      const data = await request(`/api/instance/admin/${kind === 'model' ? 'models' : 'textures'}/uploads`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-CSRF-Token': window.snfxAdminCsrfToken || '',
+          'X-Upload-Mime': file.type || '',
+          'X-Upload-Name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const assets = kind === 'model' ? models : textures;
+      assets.push(data.asset.name);
+      const ids = kind === 'model'
+        ? ['instance-model-override', 'instance-spine-model-override'] : ['instance-texture-override'];
+      for (const id of ids) addOption(byId(id), data.asset.name, `${file.name} (uploaded)`);
+      status('instance-asset-upload-status', 'Upload saved. Select it above and Save Design to apply it.', true);
+      input.value = '';
+    } catch (error) {
+      status('instance-asset-upload-status', error.message, false);
+    } finally {
+      input.disabled = false;
+    }
+  }
+
   byId('instance-identity-save').addEventListener('click', async () => {
     status('instance-identity-status', 'Saving…');
     try { await saveIdentity(); } catch (error) {
@@ -297,6 +328,8 @@
   });
   byId('instance-icon').addEventListener('change', event => upload(event.target.files[0], 'icon'));
   byId('instance-music-upload').addEventListener('change', event => upload(event.target.files[0], 'music'));
+  byId('instance-model-upload').addEventListener('change', event => uploadDesignAsset(event.target.files[0], 'model'));
+  byId('instance-texture-upload').addEventListener('change', event => uploadDesignAsset(event.target.files[0], 'texture'));
 
   byId('instance-design-save').disabled = true;
   byId('instance-design-preview').disabled = true;

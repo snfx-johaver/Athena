@@ -1507,6 +1507,17 @@
               <label for="instance-texture-override">Texture</label>
               <select id="instance-texture-override" class="input"></select>
             </div>
+            <div class="form-group">
+              <label for="instance-model-upload">Upload custom model</label>
+              <input type="file" id="instance-model-upload" class="input" accept=".glb" />
+              <p class="block-desc">Self-contained GLB 2.0, up to 50 MB. Available for main and spine models after upload.</p>
+            </div>
+            <div class="form-group">
+              <label for="instance-texture-upload">Upload custom texture</label>
+              <input type="file" id="instance-texture-upload" class="input" accept="image/png,image/jpeg,image/webp" />
+              <p class="block-desc">PNG, JPEG or WebP, up to 5 MB. Uploads persist across updates; uploading does not change your selections.</p>
+            </div>
+            <div id="instance-asset-upload-status" class="status-msg" role="status"></div>
             <label class="checkbox-label">
               <input type="checkbox" id="instance-glowing-eyes" />
               Glowing eyes
@@ -1839,7 +1850,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=40"></script>
+  <script type="module" src="/js/scene.js?v=41"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
@@ -1856,8 +1867,8 @@
   <script src="/js/admin.js?v=103"></script>
   <script src="/js/platform-updates.js?v=3"></script>
   <script src="/js/admin-boards.js?v=1"></script>
-  <script src="/js/theme-model-preview.js?v=1"></script>
-  <script src="/js/instance-admin.js?v=3"></script>
+  <script src="/js/theme-model-preview.js?v=2"></script>
+  <script src="/js/instance-admin.js?v=4"></script>
   <script src="/js/instance-presentation.js?v=3"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->

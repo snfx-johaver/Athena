@@ -13,7 +13,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
-import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, attachEstimatedEyeGlow } from './theme-model-assets.js?v=1';
+import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel } from './theme-model-assets.js?v=2';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -746,6 +746,7 @@ class ArcticFox {
         resolve();
       };
       const done = (obj) => {
+        orientThemeModel(obj, filename);
         try { this.applyLoadedModel(obj); } finally { resolve(); }
       };
 
@@ -1217,6 +1218,7 @@ class DigitalSpine {
     const gltfLoader = new GLTFLoader();
 
     const onLoaded = (model) => {
+      orientThemeModel(model, filename);
       model.traverse((child) => {
         if (child.isMesh) {
           child.castShadow = true;
@@ -3160,11 +3162,13 @@ async function init() {
     }
     updateLoader('LIGHTING');
 
-    spine = new DigitalSpine();
-    if (spineModel) {
-      spine.loadModel(spineModel);
-    } else {
-      spine.buildNervousSystem();
+    if (spineModel !== 'none') {
+      spine = new DigitalSpine();
+      if (spineModel) {
+        spine.loadModel(spineModel);
+      } else {
+        spine.buildNervousSystem();
+      }
     }
     updateLoader('NERVOUS SYSTEM');
   } else {

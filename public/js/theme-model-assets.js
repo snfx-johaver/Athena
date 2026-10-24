@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 
+export function orientThemeModel(model, filename) {
+  // These supplied assets were exported Z-up; keep their animated roots Y-up.
+  if (filename === 'digital_tree_3d.glb' || filename === 'tree_of_life_deep_roots.glb') {
+    for (const child of model.children) child.rotation.x -= Math.PI / 2;
+  }
+  model.updateMatrixWorld(true);
+  return model;
+}
+
 export function applyThemeMatcap(model, texture, { canopyOnly = false } = {}) {
   texture.colorSpace = THREE.SRGBColorSpace;
   let applied = 0;

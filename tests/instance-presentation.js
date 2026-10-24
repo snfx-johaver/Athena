@@ -45,6 +45,10 @@ async function testThemeAdmin() {
   let fail = '';
   let writes = 0;
   let preview;
+  const uploadedModel = 'instance-12345678-1234-1234-1234-123456789abc.glb';
+  const uploadedTexture = 'instance-12345678-1234-1234-1234-123456789abc.png';
+  const modelFiles = ['fox.glb', 'robot2.glb', 'scifi_drone2.glb', 'spine.glb'];
+  const textureFiles = ['fox.webp', 'theme-space-matcap.png', 'theme-gaia-matcap.png'];
   const context = {
     document: { getElementById: byId, createElement: element },
     window: {
@@ -61,8 +65,18 @@ async function testThemeAdmin() {
         themes: listThemes(), themeProfiles: profiles(settings, design),
       };
       else if (url.endsWith('/tracks')) body = { tracks: [] };
-      else if (url === '/api/models') body = ['fox.glb', 'robot2.glb', 'scifi_drone2.glb', 'spine.glb'];
-      else if (url === '/api/textures') body = ['fox.webp', 'theme-space-matcap.png', 'theme-gaia-matcap.png'];
+      else if (url === '/api/models') body = modelFiles;
+      else if (url === '/api/textures') body = textureFiles;
+      else if (url.endsWith('/uploads')) {
+        assert.equal(options.method, 'POST');
+        assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
+        assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+        assert.equal(options.headers['X-Upload-Name'], encodeURIComponent(options.body.name));
+        const isModel = url.includes('/models/');
+        const name = isModel ? uploadedModel : uploadedTexture;
+        (isModel ? modelFiles : textureFiles).push(name);
+        body = { asset: { name } };
+      }
       else if (url.endsWith('/design')) {
         assert.equal(options.method, 'PUT');
         assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
@@ -121,9 +135,39 @@ async function testThemeAdmin() {
   assert.equal(byId('instance-texture-override').value, 'theme-space-matcap.png');
   assert.equal(settings.defaults.music, 'random');
   assert.equal(settings.defaults.frostMicEnabled, false);
-  fail = '/api/instance/admin/design';
+  assert.ok(byId('instance-spine-model-override').children.some(option =>
+    option.value === 'none' && /None/.test(option.textContent)));
+  byId('instance-spine-model-override').value = 'none';
   await save();
-  assert.equal(design.themeId, 'frost', 'Failed save must not change the active theme');
+  await choose('frost');
+  await choose('space');
+  assert.equal(byId('instance-spine-model-override').value, 'none');
+  assert.ok(!byId('instance-spine-model-override').children.some(option =>
+    option.value === 'none' && /unavailable/.test(option.textContent)));
+  const writesBeforeUploads = writes;
+  for (const [kind, name] of [['model', 'My tree.glb'], ['texture', 'My texture.png']]) {
+    await byId(`instance-${kind}-upload`).listeners.get('change')({ target: { files: [{ name }] } });
+    assert.equal(byId(`instance-${kind}-upload`).disabled, false);
+    assert.match(byId('instance-asset-upload-status').textContent, /Upload saved/);
+  }
+  assert.equal(writes, writesBeforeUploads, 'Uploading must not save or change selections');
+  assert.equal(byId('instance-spine-model-override').value, 'none');
+  for (const id of ['instance-model-override', 'instance-spine-model-override']) {
+    assert.ok(byId(id).children.some(option => option.value === uploadedModel));
+  }
+  byId('instance-model-override').value = uploadedModel;
+  byId('instance-texture-override').value = uploadedTexture;
+  await save();
+  assert.equal(byId('instance-model-override').value, uploadedModel);
+  assert.equal(byId('instance-texture-override').value, uploadedTexture);
+  fail = '/api/instance/admin/models/uploads';
+  await byId('instance-model-upload').listeners.get('change')({ target: { files: [{ name: 'rejected.glb' }] } });
+  assert.match(byId('instance-asset-upload-status').textContent, /planted unavailable/);
+  assert.equal(byId('instance-model-upload').disabled, false);
+  fail = '/api/instance/admin/design';
+  await choose('frost');
+  await save();
+  assert.equal(design.themeId, 'space', 'Failed save must not change the active theme');
   assert.match(byId('instance-design-status').textContent, /planted unavailable/);
   fail = '/api/models';
   await context.window.SNFXInstanceAdmin.load();
@@ -131,6 +175,87 @@ async function testThemeAdmin() {
   assert.equal(byId('instance-design-preview').disabled, true);
   assert.match(byId('instance-design-status').textContent, /Could not load/);
   console.log('Selected-theme Admin saves/previews, overrides, round trips and failure controls passed.');
+}
+
+function testTreeOrientationAndSpineVisibility() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-assets.js'), 'utf8');
+  const helper = source.slice(source.indexOf('export function orientThemeModel'),
+    source.indexOf('export function applyThemeMatcap')).replace('export ', '');
+  const context = {};
+  vm.runInNewContext(helper, context);
+  const model = { rotation: { x: 0 }, children: [{ rotation: { x: 0 } }],
+    updateMatrixWorld(force) { assert.equal(force, true); } };
+  context.orientThemeModel(model, 'digital_tree_3d.glb');
+  assert.equal(model.children[0].rotation.x, -Math.PI / 2);
+  assert.equal(model.rotation.x, 0, 'Keep the animated root Y-up while the spine spins');
+  const unrelated = { ...model, children: [{ rotation: { x: 0.25 } }] };
+  context.orientThemeModel(unrelated, 'fox.glb');
+  assert.equal(unrelated.children[0].rotation.x, 0.25, 'Do not rotate unrelated models');
+  const bytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'digital_tree_3d.glb'));
+  const jsonLength = bytes.readUInt32LE(12);
+  const json = JSON.parse(bytes.toString('utf8', 20, 20 + jsonLength));
+  const binOffset = 20 + jsonLength + 8;
+  function trunkCenter(name) {
+    const node = json.nodes.find(item => item.name === name);
+    assert.ok(!node.matrix && !node.rotation && !node.translation, 'Fixture vertices must be in the measured asset frame');
+    const accessor = json.accessors[json.meshes[node.mesh].primitives[0].attributes.POSITION];
+    assert.equal(accessor.componentType, 5126);
+    const view = json.bufferViews[accessor.bufferView];
+    const center = [0, 0, 0];
+    for (let i = 0; i < accessor.count; i++) for (let axis = 0; axis < 3; axis++) {
+      center[axis] += bytes.readFloatLE(binOffset + (view.byteOffset || 0)
+        + (accessor.byteOffset || 0) + i * (view.byteStride || 12) + axis * 4) / accessor.count;
+    }
+    return center;
+  }
+  const bottom = trunkCenter('Trunk'), top = trunkCenter('Trunk_4');
+  const dy = top[1] - bottom[1], dz = top[2] - bottom[2];
+  const rotation = model.children[0].rotation.x;
+  const uprightY = dy * Math.cos(rotation) - dz * Math.sin(rotation);
+  const uprightZ = dy * Math.sin(rotation) + dz * Math.cos(rotation);
+  assert.ok(uprightY > 3, 'Actual tree trunk must rise along positive scene Y');
+  assert.ok(Math.abs(uprightZ) < 0.1, 'Actual tree trunk must not lie along scene Z');
+  const deepBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'tree_of_life_deep_roots.glb'));
+  const deepJson = JSON.parse(deepBytes.toString('utf8', 20, 20 + deepBytes.readUInt32LE(12)));
+  const deep = { ...model, children: [{ rotation: { x: 0 } }] };
+  context.orientThemeModel(deep, 'tree_of_life_deep_roots.glb');
+  assert.equal(deep.children[0].rotation.x, -Math.PI / 2);
+  const world = deepJson.nodes[deepJson.scenes[0].nodes[0]];
+  assert.ok(!world.matrix && !world.rotation && !world.translation);
+  for (const [name, aboveGround] of [['Leaf ', true], ['Deep primary root ', false]]) {
+    const parts = deepJson.nodes.filter(node => node.name?.startsWith(name) && node.mesh != null);
+    assert.ok(parts.length > 10, `Measure actual ${name} geometry`);
+    const centers = parts.map(node => {
+      assert.ok(!node.matrix && !node.rotation && !node.translation);
+      const accessor = deepJson.accessors[deepJson.meshes[node.mesh].primitives[0].attributes.POSITION];
+      const center = accessor.min.map((value, axis) => (value + accessor.max[axis]) / 2);
+      return center[1] * Math.cos(deep.children[0].rotation.x)
+        - center[2] * Math.sin(deep.children[0].rotation.x);
+    });
+    const average = centers.reduce((sum, value) => sum + value, 0) / centers.length;
+    assert.ok(aboveGround ? average > 3 : average < 0,
+      'The deep-root tree must have its canopy above and roots below the ground');
+  }
+  const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
+  const branch = scene.slice(scene.indexOf("    if (spineModel !== 'none')"), scene.indexOf("    updateLoader('NERVOUS SYSTEM')"));
+  assert.ok(branch.length > 100);
+  for (const [choice, expected] of [['none', []], ['', ['procedural']], ['spine.glb', ['spine.glb']]]) {
+    const loaded = [];
+    vm.runInNewContext(branch, {
+      spineModel: choice,
+      DigitalSpine: class {
+        loadModel(name) { loaded.push(name); }
+        buildNervousSystem() { loaded.push('procedural'); }
+      },
+    });
+    assert.deepEqual(loaded, expected);
+  }
+  assert.match(scene, /orientThemeModel\(obj, filename\)/);
+  assert.match(scene, /orientThemeModel\(model, filename\)/);
+  const preview = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-preview.js'), 'utf8');
+  assert.match(preview, /orientThemeModel\(main, filename\)/);
+  assert.match(preview, /orientThemeModel\(spine, design\.spineModelOverride\)/);
+  assert.match(preview, /design\.spineModelOverride !== 'none'/);
 }
 
 function testThemeAssets() {
@@ -456,6 +581,7 @@ async function testFrostAccentOverride() {
   testThemeAssets();
   testThemeMatcap();
   await testThemePreviewLoading();
+  testTreeOrientationAndSpineVisibility();
   const { getTheme } = require('../lib/instanceThemes');
   const space = getTheme('space');
   assert.equal(space.colors.dark.bg, '#050b16');
@@ -567,6 +693,52 @@ async function testFrostAccentOverride() {
     assert.match((await repository.get('system', 'identity')).iconUrl, /^\/uploads\/identity\//);
     assert.equal(fs.existsSync(path.join(uploadsDir, 'identity', path.basename(uploadedIcon.body.identity.iconUrl))), true);
 
+    const media = require('../lib/instanceMedia');
+    const modelBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'digital_tree_3d.glb'));
+    const textureBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'images', 'theme-space-matcap.png'));
+    const previousDesign = structuredClone(await repository.get('system', 'design'));
+    for (const [kind, body, filename, mimeType] of [
+      ['model', modelBytes, 'custom.glb', ''],
+      ['texture', textureBytes, 'custom.png', 'image/png'],
+    ]) {
+      const uploaded = await invokeRoute(fake.routes.get(`POST /admin/${kind}s/uploads`), {
+        body, headers: { 'x-upload-name': filename, 'x-upload-mime': mimeType },
+        session: { username: 'admin' },
+      });
+      assert.equal(uploaded.statusCode, 201);
+      const name = uploaded.body.asset.name;
+      assert.ok(media.INSTANCE_ASSET_NAME.test(name));
+      assert.deepEqual(fs.readFileSync(path.join(uploadsDir, `${kind}s`, name)), body);
+      assert.ok(media.listUploadedAssets(uploadsDir, kind).includes(name),
+        'Catalogue must reconstruct from durable files, not process state');
+      assert.deepEqual(await repository.get('system', 'design'), previousDesign,
+        'Uploading must never change the active design');
+    }
+    assert.throws(() => media.validateUpload(Buffer.from('not a GLB'), 'model', '', 'file.glb'), /self-contained GLB/);
+    assert.throws(() => media.validateUpload(modelBytes, 'model', '', '../file.gltf'), /self-contained GLB/);
+    const external = Buffer.from(modelBytes);
+    const glb = JSON.parse(modelBytes.toString('utf8', 20, 20 + modelBytes.readUInt32LE(12)));
+    glb.buffers[0].uri = 'https://example.invalid/geometry.bin';
+    const externalJson = Buffer.from(JSON.stringify(glb).padEnd(Math.ceil(JSON.stringify(glb).length / 4) * 4, ' '));
+    const externalHeader = Buffer.alloc(20);
+    modelBytes.copy(externalHeader, 0, 0, 20);
+    externalHeader.writeUInt32LE(20 + externalJson.length, 8);
+    externalHeader.writeUInt32LE(externalJson.length, 12);
+    assert.throws(() => media.validateUpload(Buffer.concat([externalHeader, externalJson]), 'model', '', 'file.glb'), /self-contained GLB/);
+    external.writeUInt32LE(external.length + 1, 8);
+    assert.throws(() => media.validateUpload(external, 'model', '', 'file.glb'), /self-contained GLB/);
+    assert.throws(() => media.validateUpload(Buffer.from('not png'), 'texture', 'image/png', 'file.png'), /content/);
+    assert.throws(() => media.validateUpload(textureBytes, 'texture', 'image/svg+xml', 'file.svg'), /Unsupported/);
+    assert.throws(() => media.validateUpload(Buffer.alloc(media.MAX_MODEL_BYTES + 1), 'model', '', 'large.glb'),
+      error => error.status === 413);
+    assert.throws(() => media.persistUpload({
+      uploadsDir, kind: 'model', buffer: modelBytes, filename: 'file.glb', mountCheck: () => ({ ok: false }),
+    }), error => error.status === 503);
+    const invalidModel = await invokeRoute(fake.routes.get('POST /admin/models/uploads'), {
+      body: Buffer.from('invalid'), headers: { 'x-upload-name': 'bad.glb' },
+    });
+    assert.equal(invalidModel.statusCode, 400);
+
     await repository.set('system', 'settings', {
       accentColor: '#123abc', themeProfiles: { space: { accentColor: '#123abc' } },
     });
@@ -630,6 +802,11 @@ async function testFrostAccentOverride() {
     const config = await invokeRoute(fake.routes.get('GET /admin/config'), {});
     assert.equal(config.body.themeProfiles.space.design.modelOverride, 'station.glb');
     assert.equal(config.body.themeProfiles.frost.design.modelOverride, 'fox.glb');
+    const noSpine = await saveTheme({ themeId: 'space', spineModelOverride: 'none' });
+    assert.equal(noSpine.statusCode, 200);
+    assert.equal(effectiveModels(persistence.read(), noSpine.body.design).spineModel, 'none');
+    await saveTheme({ themeId: 'frost' });
+    assert.equal((await saveTheme({ themeId: 'space' })).body.design.spineModelOverride, 'none');
 
     const remembered = rememberDesign({
       ...persistence.read(), mainModel: 'robot.glb', accentColor: '#fedcba',
