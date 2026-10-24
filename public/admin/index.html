@@ -837,29 +837,23 @@
               <div class="int-models-header">
                 <div>
                   <h4>Speech models</h4>
-                  <p class="block-desc">These models serve transcription and speech. Native reasoning models are managed in OpenClaw.</p>
+                  <p class="block-desc">These selections serve transcription and speech. The model list comes from the saved local LLM endpoint; a listed model does not prove availability on the separately configured speech services. Native reasoning models are managed in OpenClaw.</p>
                 </div>
                 <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
               </div>
               <div class="form-group">
                 <label for="int-localai-whisper-model">Transcription Model (STT)</label>
                 <select id="int-localai-whisper-model" class="input" title="Model for speech-to-text">
-                  <option value="">(connect to load models)</option>
+                  <option value="">(default: Systran/faster-whisper-large-v3)</option>
                 </select>
               </div>
               <div class="form-group">
                 <label for="int-localai-tts-model">TTS Model</label>
                 <select id="int-localai-tts-model" class="input" title="Model for text-to-speech">
-                  <option value="">(connect to load models)</option>
+                  <option value="">(default: tts-1)</option>
                 </select>
               </div>
-              <div class="form-group">
-                <label for="int-localai-vad-model">VAD Model (Voice Activity Detection)</label>
-                <select id="int-localai-vad-model" class="input" title="Model for voice activity detection">
-                  <option value="">(default: silero-vad-ggml)</option>
-                </select>
-                <small class="form-hint">Detects when speech starts and stops in the audio stream, so the voice pipeline knows an utterance has ended. Leave unset to use <code>silero-vad-ggml</code>.</small>
-              </div>
+              <p class="form-hint">Browser speech detection uses audio levels and the Turn-Taking settings above, not a selectable VAD model. Any transcription-service VAD is configured on that service. Previously saved VAD model values are retained but are not used by the browser.</p>
               <div class="form-group">
                 <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / configured AI provider — leave empty to use Coqui)</small></label>
                 <input type="text" id="int-localai-tts-url" class="input" placeholder="http://server-host:5001" />
@@ -874,7 +868,8 @@
               </div>
               <div class="form-group">
                 <label for="int-localai-wakeword-threshold">Wake Word Threshold</label>
-                <input type="number" id="int-localai-wakeword-threshold" class="input" placeholder="0.5" min="0.1" max="0.95" step="0.05" />
+                <input type="number" id="int-localai-wakeword-threshold" class="input" placeholder="0.85" min="0.1" max="0.95" step="0.05" />
+                <small class="form-hint">Only applies to the wake word model trigger. Leave blank for the default of 0.85; this does not tune speech-then-confirm or conversation turn-taking.</small>
               </div>
             </div>
           </div>
@@ -1840,7 +1835,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=102"></script>
+  <script src="/js/admin.js?v=103"></script>
   <script src="/js/platform-updates.js?v=2"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=1"></script>

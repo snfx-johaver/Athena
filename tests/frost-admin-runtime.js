@@ -14,7 +14,7 @@ async function main() {
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
-  assert.match(source, /async function loadIntegrations\(\) \{\s+await refreshFrostRuntime\(\)/);
+  assert.match(source, /async function loadIntegrations\(\) \{\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
   for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
@@ -88,7 +88,10 @@ async function main() {
     document: { getElementById: getElement, querySelector: () => null },
     toggleProviderSections: () => {},
   });
-  vm.runInContext('let frostNativeMode = null;\n' + source.slice(helpersStart, start), form);
+  vm.runInContext('let frostNativeMode = null; let integrationsLoaded = false;\n' + source.slice(helpersStart, start), form);
+  form.applyFrostIntegrationMode(true);
+  assert.equal(getElement('save-integrations-btn').disabled, true, 'Runtime evidence alone cannot enable an unloaded form');
+  vm.runInContext('integrationsLoaded = true', form);
   form.applyFrostIntegrationMode(true);
   const retiredFieldIds = new Set([
     'int-legacy-interaction', 'int-legacy-voice-backend', 'int-section-anthropic',
@@ -97,6 +100,7 @@ async function main() {
     'int-hermes-enabled', 'int-hermes-url', 'int-hermes-key', 'int-hermes-timeout',
     'int-mcp-default', 'int-mcp-timeout', 'int-web-search-default',
     'int-ai-provider-name', 'int-voice-chat-provider', 'int-anthropic-key', 'int-anthropic-model',
+    'int-localai-vad-model',
   ]);
   for (const id of retiredFieldIds) {
     assert.ok(!html.includes(`id="${id}"`), 'Retired editors must be absent, not just hidden: ' + id);
@@ -144,8 +148,12 @@ async function main() {
   });
   const loadContext = vm.createContext({
     frostNativeMode: true,
+    integrationsLoaded: false,
+    applyFrostIntegrationMode: mode => {
+      getElement('save-integrations-btn').disabled = mode === null || !loadContext.integrationsLoaded;
+    },
     refreshFrostRuntime: async () => {},
-    fetch: async () => ({ json: async () => loadData }), headers: () => ({}),
+    fetch: async () => ({ ok: true, json: async () => loadData }), headers: () => ({}),
     document: { getElementById: id => {
       if (retiredFieldIds.has(id)) throw new Error('Retired field was loaded: ' + id);
       return getElement(id);
@@ -168,7 +176,7 @@ async function main() {
   assert.ok(selections);
   vm.runInContext(selections, loadContext);
   assert.deepEqual(Object.keys(loadContext.getCurrentModelSelections()),
-    ['localaiWhisperModel', 'localaiTtsModel', 'localaiVadModel']);
+    ['localaiWhisperModel', 'localaiTtsModel']);
   const saveStart = source.indexOf("  document.getElementById('save-integrations-btn').addEventListener");
   const saveEnd = source.indexOf('\n  // Test the configured AI provider', saveStart);
   assert.ok(saveStart > 0 && saveEnd > saveStart);
@@ -200,7 +208,44 @@ async function main() {
     }
   }
   assert.doesNotMatch(getElement('integrations-status').textContent, /Connection error/);
-  console.log('Frost Admin runtime evidence: selected, disabled, unavailable, invalid response and secret-preservation controls passed.');
+  const expectedSaves = saves.length;
+  for (const response of [
+    { ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) },
+    { ok: true, json: async () => '<html>login</html>' },
+    { ok: true, json: async () => ({}) },
+    { ok: true, json: async () => ({ openclawEnabled: null }) },
+    { ok: true, json: async () => [] },
+    { ok: true, json: async () => { throw new Error('invalid JSON'); } },
+  ]) {
+    loadContext.fetch = async (_url, options = {}) => {
+      if (options.method === 'PUT') saves.push(JSON.parse(options.body));
+      return response;
+    };
+    await loadContext.loadIntegrations();
+    assert.equal(loadContext.integrationsLoaded, false);
+    assert.equal(getElement('save-integrations-btn').disabled, true);
+    assert.match(getElement('integrations-status').textContent, /could not be loaded/);
+    await save();
+    assert.equal(saves.length, expectedSaves, 'Failed or invalid load must never write default/empty inputs');
+  }
+  loadContext.fetch = async () => ({ ok: true, json: async () => loadData });
+  await loadContext.loadIntegrations();
+  assert.equal(loadContext.integrationsLoaded, true, 'A successful reload recovers the form');
+  assert.equal(getElement('save-integrations-btn').disabled, false);
+  assert.equal(getElement('int-localai-url').value, retained.localaiUrl);
+  const saveSource = source.slice(saveStart, saveEnd);
+  const unguardedSave = saveSource.replace('if (!integrationsLoaded)', 'if (false)');
+  assert.notEqual(unguardedSave, saveSource);
+  vm.runInContext(unguardedSave, loadContext);
+  loadContext.integrationsLoaded = false;
+  loadContext.fetch = async (_url, options = {}) => {
+    if (options.method === 'PUT') saves.push(JSON.parse(options.body));
+    return { ok: true, json: async () => retained };
+  };
+  await save();
+  assert.throws(() => assert.equal(saves.length, expectedSaves),
+    'Planted missing-load guard must fail the no-write acceptance');
+  console.log('Frost Admin runtime evidence, loaded-form gating, retained settings and planted failure controls passed.');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

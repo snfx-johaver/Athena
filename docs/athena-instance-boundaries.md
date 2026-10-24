@@ -20,6 +20,7 @@ active connection or exposed credential.
 | Existing `data/content.json`, reports and media | USER CONTENT | Keep on the current installation. A clean installation must not copy the repository's historical personal content. |
 | `data/settings.json`, `data/social-settings.json`, `data/content.json` in Git | INSTANCE CONFIGURATION / USER CONTENT | Untracked and ignored, not fresh-install seeds. Removing tracking must preserve installed file bytes and database state. Earlier commits still contain their historical versions. |
 | Speech, local writing/search and Architecture probe endpoints | INSTANCE CONFIGURATION | No built-in personal hosts, including legacy Architecture migration. Configure endpoints in Admin or supported environment variables. Unconfigured services report unavailable without requests. Existing persisted endpoint values remain authoritative. |
+| Former Admin VAD model selector | LEGACY IDENTIFIER | Saved `localaiVadModel` values and the legacy API field remain compatible, but the active browser does not consume them. Admin no longer offers this ineffective control. Browser endpointing uses audio levels and Turn-Taking; transcription-service VAD is configured on that service. |
 | Microsoft client ID and allowed email (`lib/microsoftAuth.js`) | INSTANCE CONFIGURATION | Fresh defaults are empty. Only explicitly configured accounts authorize sign-in; empty identities do not match each other. |
 | Microsoft/LinkedIn issuer and API host names | SAFE TO REMAIN | Protocol/service identifiers, not the administrator's infrastructure. Public application IDs are not client secrets, but still are not universal instance defaults. |
 | GitHub widget repository (`lib/widgetData.js`, widget routes) | INSTANCE CONFIGURATION | No inherited personal repository. A configured token without a repository must not cause queries against someone else's project. |
@@ -40,6 +41,11 @@ active connection or exposed credential.
 | Regression fixtures and dated release documents | SAFE TO REMAIN | Test data/historical record, not fresh-instance configuration. Never execute a fixture against its example live endpoint. |
 
 ## Preserving implicit settings during an upgrade
+
+Integration saving requires both runtime-selection evidence and a successful
+saved-settings load. An unauthorized, failed or malformed load disables Save
+and reports the failure visibly; refreshing runtime evidence alone must not
+enable an empty form. Reload the settings successfully before saving again.
 
 Older versions supplied some settings in code rather than in the instance store.
 Removing those defaults without first preserving their *effective* values can

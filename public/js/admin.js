@@ -3541,11 +3541,12 @@
   // ---- INTEGRATIONS ----
   let cachedModels = null; // Keep models loaded across interactions
   let frostNativeMode = null;
+  let integrationsLoaded = false;
   const FROST_LEGACY_KEYS = [
     'cloudProvider', 'aiProviderName', 'voiceChatProvider', 'localaiPipelineModel', 'localaiChatModel',
     'openaiModel', 'anthropicApiKey', 'anthropicModel',
     'copilotEnabled', 'copilotUrl', 'copilotToken', 'hermesEnabled', 'hermesUrl', 'hermesApiKey', 'hermesTimeoutMs',
-    'mcpEnabledProviders', 'mcpDefaultEnabled', 'mcpTimeoutMs', 'webSearchDefaultEnabled',
+    'mcpEnabledProviders', 'mcpDefaultEnabled', 'mcpTimeoutMs', 'webSearchDefaultEnabled', 'localaiVadModel',
   ];
   function filterFrostIntegrationPayload(data, nativeMode) {
     if (typeof nativeMode !== 'boolean') throw new Error('Runtime selection is unavailable; reload before saving integrations.');
@@ -3556,7 +3557,7 @@
 
   function applyFrostIntegrationMode(nativeMode) {
     frostNativeMode = typeof nativeMode === 'boolean' ? nativeMode : null;
-    document.getElementById('save-integrations-btn').disabled = frostNativeMode === null;
+    document.getElementById('save-integrations-btn').disabled = frostNativeMode === null || !integrationsLoaded;
     document.getElementById('int-frost-legacy-status').textContent = frostNativeMode === null
       ? 'Runtime selection unavailable; integration saving is disabled. Retired editors remain removed and stored values are unchanged.'
       : 'Retired chat, Hermes, work-agent, realtime-model and tool-policy editors are removed. Stored values remain unchanged. Configure native models, tools and skills in OpenClaw.';
@@ -3616,9 +3617,18 @@
   applyFrostIntegrationMode(null);
 
   async function loadIntegrations() {
+    integrationsLoaded = false;
     await refreshFrostRuntime();
+    const statusEl = document.getElementById('integrations-status');
+    statusEl.textContent = 'Loading saved integration settings...';
+    statusEl.className = 'status-msg';
     try {
-      const data = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
+      const response = await fetch('/api/admin/integrations', { headers: headers(), cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.openclawEnabled !== 'boolean') {
+        throw new Error('Invalid integration settings response');
+      }
 
       // Configured local pipeline
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
@@ -3698,8 +3708,14 @@
 
       // Auto-connect to LocalAI and populate model dropdowns
       await connectLocalAI(data);
+      integrationsLoaded = true;
+      statusEl.textContent = '';
     } catch (e) {
       console.error('Failed to load integrations:', e);
+      statusEl.textContent = 'Integration settings could not be loaded: ' + e.message + '. Reload before saving; nothing was written.';
+      statusEl.className = 'status-msg error';
+    } finally {
+      applyFrostIntegrationMode(frostNativeMode);
     }
   }
 
@@ -3792,14 +3808,7 @@
   // ---------------------------------------------------------------------------
   // MCP
   // ---------------------------------------------------------------------------
-  // The provider checkboxes and the server list are two halves of one grant:
-  // a ticked provider with no enabled server does nothing, and an enabled
-  // server with no ticked provider does nothing. Both are read straight off the
-  // DOM at save time so what the operator sees is what gets sent.
-
-  // Which providers the SERVER says cannot carry tools, and why. Read from the
-  // response rather than hardcoded here, so the panel can never claim support
-  // the backend does not have -- the reason string has exactly one author.
+  // This retained probe inventory does not grant native OpenClaw tool access.
   function applyMcpToForm(data) {
     renderMcpServers(Array.isArray(data.mcpServers) ? data.mcpServers : []);
   }
@@ -3947,17 +3956,9 @@
   // The model dropdowns, defined once and used by both the "connected" and
   // "not connected" paths so the two cannot drift.
   //
-  // defaultModel is the value the SERVER falls back to when the field is left
-  // blank (server.js /api/ai/config). Empty used to render as "(none)", which
-  // told the user nothing: VAD is not off when unset, it is silero-vad-ggml.
-  // Naming the fallback in the empty option is the only thing that makes the
-  // blank state readable. tests/vad-default.js pins these two strings to the
-  // server's, because they are the same decision written in three files.
-  const VAD_DEFAULT_MODEL = 'silero-vad-ggml';
   const MODEL_FIELDS = [
-    { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
-    { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
-    { id: 'int-localai-vad-model', key: 'localaiVadModel', defaultModel: VAD_DEFAULT_MODEL },
+    { id: 'int-localai-whisper-model', key: 'localaiWhisperModel', defaultModel: 'Systran/faster-whisper-large-v3' },
+    { id: 'int-localai-tts-model', key: 'localaiTtsModel', defaultModel: 'tts-1' },
   ];
 
   function modelEmptyOption(field) {
@@ -4037,6 +4038,11 @@
   document.getElementById('save-integrations-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('integrations-status');
     const saveBtn = document.getElementById('save-integrations-btn');
+    if (!integrationsLoaded) {
+      statusEl.textContent = 'Reload integration settings before saving; nothing was written.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
     const loadedMode = frostNativeMode;
     await refreshFrostRuntime();
     if (frostNativeMode === null || loadedMode !== frostNativeMode) {
@@ -4061,7 +4067,6 @@
       localaiKey: document.getElementById('int-localai-key').value.trim(),
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
-      localaiVadModel: document.getElementById('int-localai-vad-model').value,
       localaiTtsVoice: document.getElementById('int-localai-tts-voice').value.trim(),
       localaiTtsUrl: document.getElementById('int-localai-tts-url').value.trim(),
       localaiSpeechSpeed: document.getElementById('int-localai-speech-speed').value.trim(),
@@ -4137,7 +4142,7 @@
     setTimeout(() => {
       statusEl.textContent = '';
       saveBtn.textContent = '💾 Save All Integrations';
-      saveBtn.disabled = frostNativeMode === null;
+      saveBtn.disabled = frostNativeMode === null || !integrationsLoaded;
       saveBtn.classList.remove('btn-saved');
     }, 2500);
   });
@@ -4195,7 +4200,6 @@
     return {
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
-      localaiVadModel: document.getElementById('int-localai-vad-model').value,
     };
   }
 
