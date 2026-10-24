@@ -22,7 +22,8 @@ const delegationHelpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'is
 const persona = require('../public/js/frost/persona');
 const sourcePolicy = require('../public/js/frost/sourcePolicy');
 const personaPrelude = 'globalThis.window = globalThis.window || {}; '
-  + `window.FrostPersona = { simpleCommandKind: ${persona.simpleCommandKind.toString()} };\n`
+  + fs.readFileSync(path.join(root, 'public/js/frost/persona.js'), 'utf8')
+  + '\nwindow.FrostPersona = globalThis.FrostPersona;\n'
   + fs.readFileSync(path.join(root, 'public/js/frost/sourcePolicy.js'), 'utf8')
   + '\nwindow.FrostSourcePolicy = globalThis.FrostSourcePolicy;\n';
 const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
@@ -277,7 +278,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
       sendBtn: { disabled: false },
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
-      currentProvider: 'copilot', interactionMode: 'agent',
+      currentProvider: 'openclaw', interactionMode: 'agent',
+      window: { SNFXNativeAgentModeEnabled: true },
       browserWorkerCutoverEnabled: true,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
@@ -293,7 +295,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       doChat: () => calls.push('chat'),
     });
     assert.deepStrictEqual(calls, ['agent'],
-      'task-only Copilot runtime must not be sent to /api/ai/chat');
+      'native Agent status requests must stay with OpenClaw, not /api/ai/chat');
   }
   {
     const widgetContext = loadWidgetContext();
@@ -370,7 +372,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitAgentDelegation\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text', 'openclaw'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitAgentDelegation\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text', 'openclaw'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent' && !isAgentStatusRequest\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
   assert.match(app, /else if \(\(isSearchEnabled \|\| shouldUseWebSearch\(text\)\)[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
   assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
@@ -551,6 +553,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/);
   const agentBridge = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
+  const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   assert.ok(bridge, 'shared browser dispatcher must be exported from the app scope');
   assert.ok(information, 'agent information classifier must be shared');
   assert.ok(agentBridge, 'shared agent task dispatcher must be exported from the app scope');
@@ -599,13 +602,13 @@ check('voice bridge shares browser and durable agent task routing with typed cha
       return Promise.resolve();
     },
   };
-  vm.runInNewContext(`${delegationHelpers}\n${information[0]}\n${agentBridge[0]}`, agentContext);
+  vm.runInNewContext(`${delegationHelpers}\n${information[0]}\n${agentStatus}\n${agentBridge[0]}`, agentContext);
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
   agentContext.isExplicitHomeAssistantControlRequest = () => true;
   assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);
   assert.deepStrictEqual(agentCalls, []);
   agentContext.isExplicitHomeAssistantControlRequest = () => false;
-  agentContext.currentProvider = 'copilot';
+  agentContext.window.SNFXNativeAgentModeEnabled = true;
   assert.ok(agentContext.window._frostTryAgentTask('Give me the latest agent status') instanceof Promise);
   assert.deepStrictEqual(agentCalls, ['Give me the latest agent status']);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
@@ -685,7 +688,7 @@ check('every routed request publishes an animated path to its dedicated request 
   assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
   assert.match(requestFlow, /if \(window\.SNFXLastRequestPath\) render/);
   assert.match(requestFlow, /label\.textContent = String\(step\.label/);
-  assert.match(requestFlow, /durationLabel\(detail\.timings && detail\.timings\[step\.id\]\)/);
+  assert.match(requestFlow, /durationLabel\(native \? step\.at : detail\.timings\?\.\[step\.id\]\)/);
   assert.match(requestFlow, /statusLabel\(detail\) \+ \(total \? ` · \$\{total\}` : ''\)/);
   assert.match(app, /X-SNFX-Request-Timings/);
   assert.match(app, /measuredTimings\.openclaw = timingHeader\.agentMs/);
@@ -975,7 +978,7 @@ check('manual takeover invalidates model actions planned from stale snapshots', 
 });
 
 check('stop invalidates in-flight planner work before stale actions or results can publish', () => {
-  assert.match(worker, /operation === 'stop'[\s\S]*?job\.cancelled = true;\s*job\.controlVersion \+= 1/);
+  assert.match(worker, /operation === 'stop'[\s\S]*?job\.cancelled = true;\s*if \(job\.plannerController\) job\.plannerController\.abort\(\);\s*job\.controlVersion \+= 1/);
   assert.match(taskFlow, /const action = await options\.plan\(job, current\);[\s\S]*?if \(job\.cancelled\) throw new Error\('Task stopped'\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
 });
 
@@ -1012,6 +1015,7 @@ async function checkVoiceDispatch() {
     controller._armHttpBargeIn = () => {};
     controller._cancelHttpBargeInMonitor = () => {};
     controller._stopAudioPlayback = () => {};
+    controller._continueConversation = () => false;
     controller.onInterrupted = () => {};
     controller.onResponseStart = () => {};
     return controller;

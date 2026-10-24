@@ -318,7 +318,7 @@ async function main() {
 
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal\) \{[\s\S]*?\n      \}/);
+    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
@@ -451,6 +451,8 @@ async function main() {
         currentConversationTitle: '',
         interactionMode: 'agent',
         currentProvider: 'openclaw',
+        selectedOpenclawModel: '',
+        updateConversationMetadata() {},
         historyWriteChain: switchAt === 'queued'
           ? new Promise(resolve => { resolveHistory = resolve; }) : Promise.resolve(),
         historyReady: Promise.resolve(),
@@ -567,6 +569,7 @@ async function main() {
     let cancellations = 0;
     const context = {
       activeClientTurn: null, chatInFlight: true, isStreaming: true, sendBtn: { disabled: true },
+      clientTurnGeneration: 0, syncStopResponseControl() {},
       window: { Frost: { voiceController: { beginPendingModelTurn() {
         monitors++;
         return { finish() { monitorFinishes++; } };
