@@ -1305,10 +1305,12 @@ check('count and digest are two descriptions of one tree and must agree', () => 
   // The test asserting that was the strongest form of the defect: not an
   // uncovered path, but a covered one pinned to the wrong answer. Both the code
   // and its control agreed, which is exactly how it survived being read.
-  const emptyData = build(`#excluded node_modules 2380 ${real}`, `#excluded data 0 ${EMPTY_SHA1}`);
-  assert.ok(emptyData.reasons.includes('below-tree-floor'),
-    `an empty data/ must now be refused BY THE FLOOR, got ${emptyData.reasons.join(',')}`);
-  assert.ok(!emptyData.reasons.includes('incoherent-exclusion'),
+  // Personal data seeds are no longer tracked. Exercise the same independent
+  // floor control against the currently tracked config tree instead.
+  const emptyTracked = build(`#excluded node_modules 2380 ${real}`, `#excluded config 0 ${EMPTY_SHA1}`);
+  assert.ok(emptyTracked.reasons.includes('below-tree-floor'),
+    `an empty tracked tree must be refused BY THE FLOOR, got ${emptyTracked.reasons.join(',')}`);
+  assert.ok(!emptyTracked.reasons.includes('incoherent-exclusion'),
     'and coherence must NOT be what fired -- the row is coherent, which is the '
     + 'whole reason it got through');
 
@@ -1323,32 +1325,34 @@ check('count and digest are two descriptions of one tree and must agree', () => 
 check('every declared tree gets a floor, not just the one we thought of', () => {
   const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
   const real = 'e27a25ae49698d72ffa8220ff279c0a09405ed4a';
-  const dataFloor = treeFloor('data', 'HEAD');
+  const configFloor = treeFloor('config', 'HEAD');
 
-  // Guard the guard: derived from the ref, so if data/ stops being tracked the
+  // Guard the guard: derived from the ref, so if config/ stops being tracked the
   // checks below would pass while measuring nothing.
-  assert.ok(dataFloor !== null && dataFloor >= 1,
-    `data must have a derivable floor at HEAD, got ${dataFloor}`);
+  assert.ok(configFloor !== null && configFloor >= 1,
+    `config must have a derivable floor at HEAD, got ${configFloor}`);
 
-  const withData = (count, digest) => compareManifest(
+  const withConfig = (count, digest) => compareManifest(
     manifest(`dataf${count}${digest.slice(0, 4)}`,
-      [...rows, `#excluded node_modules 2380 ${real}`, `#excluded data ${count} ${digest}`],
+      [...rows, `#excluded node_modules 2380 ${real}`, `#excluded config ${count} ${digest}`],
       { undeclared: true }),
     'HEAD', MTARGETS).reasons;
 
   // BOUNDARY on the new floor, both sides, so it is `<` and not `<=`.
-  assert.ok(withData(dataFloor - 1, real).includes('below-tree-floor'),
+  assert.ok(withConfig(configFloor - 1, real).includes('below-tree-floor'),
     'one file below the tracked count is refused');
-  assert.ok(!withData(dataFloor, real).includes('below-tree-floor'),
+  assert.ok(!withConfig(configFloor, real).includes('below-tree-floor'),
     'exactly the tracked count is accepted');
 
   // The derivation itself, against an independent count of the same fact.
   const tracked = require('node:child_process')
-    .execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'data'],
+    .execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'config'],
       { cwd: path.join(__dirname, '..'), encoding: 'utf8' })
     .split('\n').filter(Boolean).length;
-  assert.strictEqual(dataFloor, tracked,
-    'the floor is the number of files the ref tracks under data/');
+  assert.strictEqual(configFloor, tracked,
+    'the floor is the number of files the ref tracks under config/');
+  assert.strictEqual(treeFloor('data', 'HEAD'), null,
+    'removed personal runtime seeds must not invent a source-derived data floor');
 
   // MUST-FAIL control: a tree the ref knows nothing about gets no floor, or
   // this would reject every legitimately-variable directory.
@@ -2276,9 +2280,12 @@ check('an unaccounted .svg in the artefact is a hot patch, not an image', () => 
   // never reach it. Pinned so that a future commit adding SVG assets has to
   // come back and re-read this reasoning instead of silently widening it.
   const trackedSvg = refTree('HEAD').filter((x) => x.path.endsWith('.svg'));
-  assert.strictEqual(trackedSvg.length, 1,
-    `expected exactly 1 tracked .svg, found ${trackedSvg.length}: `
-    + trackedSvg.map((x) => x.path).join(', '));
+  assert.deepStrictEqual(trackedSvg.map(x => x.path).sort(), [
+    'public/images/favicon.svg',
+    'public/images/themes/gaia.svg',
+    'public/images/themes/space.svg',
+    'public/images/themes/technology.svg',
+  ], 're-read executable-document coverage when adding tracked SVG assets');
 
   // End to end, through the real comparison: the verdict must actually flip.
   const rows = M_IMAGE.map((x) => `${x.path}\t${x.sha}`);
