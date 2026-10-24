@@ -3,6 +3,16 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## 5.35.5 (2026-10-24)
+
+### Added
+
+* **models:** include the self-contained digital tree GLB in the application image for selection in Admin. No existing model preference is changed.
+
+### Deployment
+
+* Prepared for the signed Admin updater after operator review and a fresh native idle gate. This entry is not evidence of deployment or feed publication.
+
 ## [5.35.2](https://github.com/snfx-johaver/snfx-online/compare/v5.35.1...v5.35.2) (2026-10-10)
 
 
