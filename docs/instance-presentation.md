@@ -36,7 +36,14 @@ components; theme assets use the existing model loader, with a procedural
 canopy for GAIA Nature and an existing model fallback when an optional asset
 is unavailable. Frost continues to use the current model and visual defaults.
 
-In Admin, **Layout & Theme > Theme** owns the selected theme's main model,
+In Admin, **Content > Pages & Order** owns page ordering and visibility.
+**Layout & Theme** opens the theme page directly, without a redundant Theme tab.
+**Content > Site Content** shows the social preview image beside its URL and
+accepts PNG, JPEG, GIF or WebP uploads up to 5 MiB through the existing
+authenticated, CSRF-protected durable media endpoint. Uploading fills the URL
+and preview; **Save All Content** publishes the metadata change.
+
+**Layout & Theme** owns the selected theme's main model,
 spine model, image matcap and glowing-eyes setting, with one preview and
 **Save Design** action. Selecting another theme loads that theme's saved
 profile, not the currently active theme's values. Saving applies the selected

@@ -1362,6 +1362,24 @@ body {
 }
 
 /* Social link rows */
+.social-preview-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+.social-preview-fields { flex: 1 1 260px; min-width: 0; }
+.social-preview-fields .btn { margin-top: 12px; }
+.social-preview-image {
+  width: 240px;
+  max-width: 100%;
+  aspect-ratio: 1.91;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
 .social-row {
   /* name | url | icon picker | remove. The icon column is a <select> of known
      SVG names rather than a text box: its value selects markup that gets

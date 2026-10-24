@@ -104,7 +104,7 @@ test('public-style primary navigation delegates child pages to tabs', () => {
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
   assert(tabs, 'admin section tabs are missing');
   const linkedPanels = Array.from(tabs[0].matchAll(/data-panel="([^"]+)"/g), match => match[1]);
-  linkedPanels.push('dashboard');
+  linkedPanels.push(...Array.from(topbar[1].matchAll(/data-default-panel="([^"]+)"/g), match => match[1]));
   const panelIds = Array.from(html.matchAll(/id="panel-([^"]+)"/g), match => match[1]);
   assert.deepStrictEqual(
     [...new Set(linkedPanels)].sort(),
@@ -112,9 +112,24 @@ test('public-style primary navigation delegates child pages to tabs', () => {
     'top navigation and tabs must expose every admin panel'
   );
   assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
-  assert(js.includes("classList.toggle('has-section-tabs', activeGroup !== 'overview')"));
+  assert(js.includes("activeGroup !== 'overview' && activeGroup !== 'appearance'"));
+  assert(js.includes("classList.toggle('has-section-tabs', hasSectionTabs)"));
 });
 
+test('Pages and Order belongs to Content while Layout and Theme opens its page directly', () => {
+  const content = html.match(/data-admin-tabs="content"[\s\S]*?<\/div>/)?.[0];
+  assert.match(content, /data-panel="layout">Pages &amp; Order/);
+  assert.match(js, /layout: 'content'/);
+  assert.doesNotMatch(html, /data-admin-tabs="appearance"/);
+  assert.match(html, /data-admin-group="appearance" data-default-panel="design"/);
+  const contentMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Content'),
+    html.indexOf('<div class="sidebar-group-label">Frost'));
+  assert.match(contentMenu, /data-panel="layout"/);
+  const appearanceMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Layout'),
+    html.indexOf('<div class="sidebar-group-label">Connections'));
+  assert.doesNotMatch(appearanceMenu, /data-panel="layout"/);
+  assert.match(appearanceMenu, /data-panel="design"/);
+});
 test('integrations are divided into four complete categories', () => {
   for (const group of ['assistant', 'media', 'tools', 'identity']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
@@ -162,9 +177,9 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 test('mobile drawer mirrors the desktop group hierarchy and child order', () => {
   const expected = {
     Overview: ['dashboard'],
-    Content: ['content', 'blog', 'shortlinks'],
+    Content: ['content', 'layout', 'blog', 'shortlinks'],
     Frost: ['command', 'widgets'],
-    'Layout &amp; Theme': ['layout', 'design'],
+    'Layout &amp; Theme': ['design'],
     Connections: ['integrations', 'database'],
     Operations: ['logs', 'audit'],
     Administration: ['users', 'identity', 'music', 'settings', 'updates'],
@@ -188,7 +203,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
   assert.match(js, /menuReturnFocus/);
 });
 
-test('layout and visual controls live under Layout & Theme, not general settings', () => {
+test('page controls live under Content and visual controls under Layout & Theme', () => {
   const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
     .map(match => [match[1], match[2]]));
   for (const id of ['set-accent', 'set-theme', 'set-default-jellyfish', 'set-default-bubbles',
@@ -199,9 +214,8 @@ test('layout and visual controls live under Layout & Theme, not general settings
   }
   assert(panels.layout.includes('id="page-manager"'));
   assert(!panels.content.includes('id="page-manager"'));
-  for (const panel of ['layout', 'design']) {
-    assert.match(js, new RegExp(`${panel}: 'appearance'`));
-  }
+  assert.match(js, /layout: 'content'/);
+  assert.match(js, /design: 'appearance'/);
   assert.doesNotMatch(html, /id="panel-appearance"|data-panel="appearance"|href="#appearance"/);
   assert.match(panels.design, /<h3>Colors<\/h3>/);
   assert.match(panels.design, /<h3>Visual Feature Defaults<\/h3>/);

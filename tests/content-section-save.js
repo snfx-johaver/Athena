@@ -108,7 +108,7 @@ function fakeRes() {
   return res;
 }
 
-(function main() {
+(async function main() {
   console.log('\n=== CONTENT SECTION SAVE ===\n');
 
   // 1. THE FIXTURE IS NOT EMPTY.
@@ -451,6 +451,86 @@ function fakeRes() {
   ok(/id="save-content-btn"/.test(ADMIN_HTML),
     'and Save All Content is still on the page');
 
+  console.log('\n9. social preview uses the durable upload endpoint without publishing content');
+  const assert = require('node:assert/strict');
+  const vm = require('node:vm');
+  const setup = ADMIN_SRC.match(/^  function setupSocialPreviewImage\(\) \{[^]*?^  \}/m)?.[0];
+  assert.ok(setup, 'Execute the shipped preview and upload wiring');
+  const nodes = new Map();
+  for (const name of ['image', 'image-preview', 'image-upload', 'image-file', 'image-status']) {
+    nodes.set(`ce-seo-${name}`, {
+      value: '', files: [], listeners: {}, disabled: false,
+      addEventListener(name, fn) { this.listeners[name] = fn; },
+      removeAttribute(name) { delete this[name]; },
+      click() { this.clicked = true; },
+    });
+  }
+  const calls = [];
+  let responseOk = true;
+  class Reader {
+    readAsDataURL() { this.result = 'data:image/png;base64,fixture'; this.onload(); }
+  }
+  const context = {
+    document: { getElementById: id => nodes.get(id) },
+    window: { location: { origin: 'https://site.example' } }, URL, FileReader: Reader,
+    csrfToken: 'fixture-token', fetchCsrf: async () => {},
+    headers: () => ({ 'X-CSRF-Token': 'fixture-token' }),
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      return { ok: responseOk, status: responseOk ? 200 : 503,
+        json: async () => responseOk ? { url: '/uploads/new-preview.png' } : { error: 'Durable storage unavailable' } };
+    },
+  };
+  vm.runInNewContext(setup + '\nglobalThis.refresh = setupSocialPreviewImage();', context);
+  const image = nodes.get('ce-seo-image');
+  const preview = nodes.get('ce-seo-image-preview');
+  const picker = nodes.get('ce-seo-image-file');
+  const button = nodes.get('ce-seo-image-upload');
+  const status = nodes.get('ce-seo-image-status');
+  image.value = '/images/og-image.png';
+  context.refresh();
+  assert.equal(preview.src, 'https://site.example/images/og-image.png');
+  preview.listeners.load();
+  assert.equal(preview.hidden, false);
+  for (const invalid of ['javascript:alert(1)', '//external.example/a.png', 'https://user:pass@site.example/a.png']) {
+    image.value = invalid;
+    image.listeners.input();
+    assert.equal(preview.src, undefined);
+    assert.equal(preview.hidden, true);
+    assert.match(status.className, /error/);
+  }
+  image.value = '/images/og-image.png';
+  context.refresh();
+  preview.listeners.error();
+  assert.equal(preview.hidden, true);
+  assert.match(status.textContent, /could not be loaded/);
+  button.listeners.click();
+  assert.equal(picker.clicked, true);
+  picker.files = [{ type: 'image/png', name: 'preview.png', size: 100 }];
+  await picker.listeners.change();
+  assert.equal(image.value, '/uploads/new-preview.png');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/api/admin/upload');
+  assert.equal(calls[0].options.headers['X-CSRF-Token'], 'fixture-token');
+  assert.match(status.textContent, /Save All Content/);
+  assert.equal(button.disabled, false);
+  assert.equal(picker.value, '');
+  responseOk = false;
+  await picker.listeners.change();
+  assert.equal(image.value, '/uploads/new-preview.png', 'A failed upload preserves the previous choice');
+  assert.match(status.textContent, /Durable storage unavailable/);
+  assert.equal(button.disabled, false);
+  for (const file of [{ type: 'image/svg+xml', size: 1 }, { type: 'image/png', size: 6 * 1024 * 1024 }]) {
+    picker.files = [file];
+    await picker.listeners.change();
+    assert.match(status.className, /error/);
+  }
+  assert.equal(calls.length, 2, 'Invalid files never reach the upload endpoint');
+  ok(true, 'preview, input safety, upload, failure preservation and size/type controls passed');
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);
-})();
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

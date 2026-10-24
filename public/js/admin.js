@@ -427,7 +427,7 @@
     shortlinks: 'content',
     command: 'frost',
     widgets: 'frost',
-    layout: 'appearance',
+    layout: 'content',
     integrations: 'connections',
     database: 'connections',
     logs: 'operations',
@@ -485,8 +485,9 @@
       tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
     });
     const sectionTabs = document.querySelector('.admin-section-tabs');
-    sectionTabs?.classList.toggle('is-empty', activeGroup === 'overview');
-    document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', activeGroup !== 'overview');
+    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'appearance';
+    sectionTabs?.classList.toggle('is-empty', !hasSectionTabs);
+    document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', hasSectionTabs);
 
     const currentPanel = document.getElementById('admin-current-panel');
     if (currentPanel) currentPanel.textContent = panelLabels[panel] || panel;
@@ -1246,6 +1247,81 @@
   // outright rather than silently skipping the check.
   let sectionVersions = {};
 
+  function setupSocialPreviewImage() {
+    const input = document.getElementById('ce-seo-image');
+    const preview = document.getElementById('ce-seo-image-preview');
+    const button = document.getElementById('ce-seo-image-upload');
+    const picker = document.getElementById('ce-seo-image-file');
+    const status = document.getElementById('ce-seo-image-status');
+    function message(text, error = false) {
+      status.textContent = text;
+      status.className = 'status-msg' + (error ? ' error' : '');
+    }
+    function refresh() {
+      preview.hidden = true;
+      preview.removeAttribute('src');
+      const value = input.value.trim();
+      if (!value) { message('No social preview image selected.'); return; }
+      try {
+        const url = new URL(value, window.location.origin);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password
+          || /[\\\s\u0000-\u001f\u007f]/.test(value) || value.startsWith('//')
+          || (!value.startsWith('/') && !/^https?:\/\//i.test(value))) {
+          throw new Error('Use a site-relative path or an HTTP(S) image URL.');
+        }
+        message('');
+        preview.src = url.href;
+      } catch (error) { message(error.message, true); }
+    }
+    preview.addEventListener('load', () => { preview.hidden = false; });
+    preview.addEventListener('error', () => {
+      preview.hidden = true;
+      message('The image could not be loaded. Check its URL or upload a replacement.', true);
+    });
+    input.addEventListener('input', refresh);
+    button.addEventListener('click', () => picker.click());
+    picker.addEventListener('change', async () => {
+      const file = picker.files[0];
+      if (!file) return;
+      button.disabled = true;
+      picker.disabled = true;
+      try {
+        if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+          throw new Error('Choose a PNG, JPEG, GIF or WebP image.');
+        }
+        if (file.size > 5 * 1024 * 1024) throw new Error('Image must be no larger than 5 MB.');
+        message('Uploading image...');
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('The selected image could not be read.'));
+          reader.readAsDataURL(file);
+        });
+        if (!csrfToken) await fetchCsrf();
+        const response = await fetch('/api/admin/upload', {
+          method: 'POST', headers: headers(),
+          body: JSON.stringify({ data, filename: file.name }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `Upload failed (HTTP ${response.status}).`);
+        if (typeof result.url !== 'string' || !result.url.startsWith('/uploads/')) {
+          throw new Error('Upload returned no valid image URL.');
+        }
+        input.value = result.url;
+        refresh();
+        message('Image uploaded. Save All Content to publish the change.');
+      } catch (error) {
+        message(error.message || 'Image upload failed.', true);
+      } finally {
+        button.disabled = false;
+        picker.disabled = false;
+        picker.value = '';
+      }
+    });
+    return refresh;
+  }
+  const refreshSocialPreviewImage = setupSocialPreviewImage();
+
   async function loadContent() {
     const content = await (await fetch('/api/content')).json();
     sectionTitleFallbacks = content.titleFallbacks || {};
@@ -1254,6 +1330,7 @@
     for (const key of ['title', 'description', 'author', 'keywords', 'siteUrl', 'image']) {
       document.getElementById(`ce-seo-${key}`).value = content.seo?.[key] || '';
     }
+    refreshSocialPreviewImage();
     const sections = content.sections || [
       { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about', title: '', body: '' },
       { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin', title: '', body: '' },
