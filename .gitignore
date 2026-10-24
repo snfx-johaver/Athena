@@ -8,6 +8,10 @@ node_modules/
 
 # Sensitive user data
 data/users.json
+# Instance-owned state, not installation templates. Keep installed files on disk.
+data/settings.json
+data/social-settings.json
+data/content.json
 
 # Build / dist artifacts
 dist/
