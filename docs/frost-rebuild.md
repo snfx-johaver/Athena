@@ -518,6 +518,23 @@ prerequisite, not permission to silently set `browser.noSandbox` or add containe
 capabilities. Coordinate supported sandbox provisioning or an explicit security
 decision separately; the image change deliberately does neither.
 
+The sandbox-preserving disposable positive control on the same NAS used
+Playwright's official Docker seccomp profile at immutable revision
+`91a765d1681cb3eeb0d0fb89fefec3cf0d21bd9b`
+(`utils/docker/seccomp_profile.json`, SHA256
+`cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849`).
+With `--security-opt seccomp=/path/to/verified-profile.json`, non-root `node`,
+`--network none` and the qualifier's `--require-sandbox`, actual Chromium
+rendered the synthetic page with exit zero. The profile retains default-deny
+seccomp and permits `clone`, `setns` and `unshare` for browser user namespaces.
+Under Docker's default profile, `unshare -Ur true` returned `Operation not
+permitted` and the same sandbox-required render failed. The host had enabled
+user namespaces (`user.max_user_namespaces=255510`); no kernel/sysctl changes
+were made. No `--no-sandbox`, privileged mode, `SYS_ADMIN`, or unconfined
+seccomp was used in the positive control. Applying a verified seccomp profile
+to production remains a separately reviewed container-security change, not
+an automatic consequence of building this image.
+
 Enabling the Browser plugin without a browser-equipped image is insufficient:
 the prior image returned native `INVALID_REQUEST: No supported browser found`
 on `/dashboard` open, before any Chromium subprocess could start. Do not replay
