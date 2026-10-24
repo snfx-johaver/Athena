@@ -79,5 +79,39 @@ function patchDeferredSearchExactOperation(source) {
     'const exactMatches = exactDeferredSearchMatches(entries, spelling);')}`;
 }
 
+function unknownDirectToolRecoveryMessage(batch, toolCall) {
+  const message = `Tool ${toolCall.name} not found`;
+  // Directory mode owns its direct-name resolver; do not change that contract.
+  if (batch.config.resolveDeferredTool !== undefined || batch.signal?.aborted
+      || !['tool_search', 'tool_describe', 'tool_call'].every(name =>
+        batch.currentContext.tools?.some(tool => tool.name === name))) return message;
+  return `${message}. Use tool_search to find an available tool, tool_describe to inspect its input schema,`
+    + ' then tool_call with the exact result id in id and schema-valid tool parameters in args'
+    + ' (tool_call({id, args})). Deferred tool names are not directly callable. This call did not execute a tool.';
+}
+
+const ORIGINAL_UNKNOWN_DIRECT_TOOL = 'if (!tool) return immediateToolCallError(`Tool ${toolCall.name} not found`);';
+const ORIGINAL_ADMISSION_RESOLUTION = `async function validateToolCallForBatchAdmission(batch, toolCall) {
+\tconst resolution = await resolveToolCallTool(batch, toolCall);
+\tif (resolution.kind === "error") return immediateToolCallError(batch.signal?.aborted ? "Operation aborted" : coerceErrorMessage(resolution.error));
+\tconst tool = resolution.tool;
+\t${ORIGINAL_UNKNOWN_DIRECT_TOOL}`;
+
+function patchUnknownDirectToolRecovery(source) {
+  if (typeof source !== 'string' || source.includes('unknownDirectToolRecoveryMessage')
+      || source.split(ORIGINAL_ADMISSION_RESOLUTION).length !== 2
+      || source.split(ORIGINAL_UNKNOWN_DIRECT_TOOL).length !== 2
+      || source.split('async function resolveToolCallTool(batch, toolCall) {').length !== 2
+      || !source.includes('let tool = batch.currentContext.tools?.find((t) => t.name === toolCall.name);')
+      || !source.includes('const resolvedTool = await batch.config.resolveDeferredTool?.({')
+      || !source.includes('validatedArgs = validateToolArguments(tool, preparedToolCall);')) {
+    throw new Error('Expected unmodified OpenClaw 2026.10.6 unknown direct tool admission');
+  }
+  return `${unknownDirectToolRecoveryMessage.toString()}\n${source.replace(ORIGINAL_UNKNOWN_DIRECT_TOOL,
+    'if (!tool) return immediateToolCallError(unknownDirectToolRecoveryMessage(batch, toolCall));')}`;
+}
+
 module.exports = { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
-  exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT };
+  exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
+  unknownDirectToolRecoveryMessage, patchUnknownDirectToolRecovery,
+  ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION };

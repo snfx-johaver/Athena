@@ -128,6 +128,18 @@ With native tool search enabled, concrete tools may be callable only through
 tool name can legitimately return "Tool not found"; a search result is not a
 permission grant or execution receipt.
 
+The version-pinned image patch adds recovery guidance to an unknown direct-name
+admission error only when that turn declares all three discovery controls and
+has no direct deferred-tool resolver. The error remains an error and the rejected
+call executes nothing; it suggests search, schema inspection and
+`tool_call({id, args})`, without automatic dispatch or retry. Directory-mode
+resolution, missing-control surfaces, aborted calls, declared tools and argument
+validation remain unchanged. This improves recovery diagnostics, not proof that
+the model will recover. Offline installed-source controls can be run with
+`node tests/nemotron-exact-fetch.js --native-admission <installed-agent-core-module>`.
+The installer validates the unique admission/resolver anchors before writing any
+patched module and refuses unsupported or already patched sources.
+
 The qualified image patch prioritizes a visible MCP tool's exact operation name
 over incidental mentions in other tool descriptions. Existing exact native IDs
 and names keep precedence. Multiple matching servers remain separate results;

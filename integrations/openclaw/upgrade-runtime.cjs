@@ -2,7 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { patchDeferredResultProjection, patchDeferredSearchExactOperation } = require('./deferred-result-projection.cjs');
+const { patchDeferredResultProjection, patchDeferredSearchExactOperation,
+  patchUnknownDirectToolRecovery } = require('./deferred-result-projection.cjs');
 const { patchCompactionThinkingOverride } = require('./compaction-thinking-override.cjs');
 
 function replaceOnce(source, before, after) {
@@ -70,9 +71,12 @@ function patchRelease(root) {
     patchDeferredResultProjection(fs.readFileSync(deferredFile, 'utf8')));
   const compactionFile = path.join(root, 'dist', 'compact-CtMGhqaR.mjs');
   const compactionPatched = patchCompactionThinkingOverride(fs.readFileSync(compactionFile, 'utf8'));
+  const admissionFile = path.join(root, 'dist', 'agent-core-CTKWI3oI.mjs');
+  const admissionPatched = patchUnknownDirectToolRecovery(fs.readFileSync(admissionFile, 'utf8'));
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
     [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],
+    [`${admissionFile}.${process.pid}.tmp`, admissionFile, admissionPatched],
     [`${exactFetch}.${process.pid}.tmp`, exactFetch, fetchSource]];
   try {
     for (const [temporary, , content] of staged) fs.writeFileSync(temporary, content, { flag: 'wx' });

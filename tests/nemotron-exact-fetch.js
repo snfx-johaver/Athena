@@ -7,7 +7,8 @@ const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { patchManagedNemotronContextClamp, patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
-  exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT } =
+  exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
+  patchUnknownDirectToolRecovery, ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION } =
   require('../integrations/openclaw/deferred-result-projection.cjs');
 const { resolveCompactionThinkingOverride, patchCompactionThinkingOverride,
   COMPACTION_APPLY_ANCHOR, COMPACTION_PREPARED_ANCHOR } =
@@ -168,6 +169,111 @@ const deferredSource = `async function invoke(callResult, formatToolSearchContro
 }
 ${searchSource}`;
 
+const admissionSource = `async function resolveToolCallTool(batch, toolCall) {
+  try {
+    let tool = batch.currentContext.tools?.find((t) => t.name === toolCall.name);
+    if (!tool) {
+      const resolvedTool = await batch.config.resolveDeferredTool?.({ toolCall });
+      tool = resolvedTool;
+    }
+    return { kind: "resolved", tool };
+  } catch (error) {
+    return { kind: "error", error };
+  }
+}
+async function prepareToolCall() {}
+${ORIGINAL_ADMISSION_RESOLUTION}
+  let preparedToolCall;
+  try {
+    const preparedArguments = tool.prepareArguments ? tool.prepareArguments(toolCall.arguments) : toolCall.arguments;
+    preparedToolCall = { ...toolCall, arguments: preparedArguments };
+  } catch (error) {
+    return immediateToolCallError(coerceErrorMessage(error));
+  }
+  let validatedArgs;
+  try {
+    validatedArgs = validateToolArguments(tool, preparedToolCall);
+  } catch (error) {
+    return { ...immediateToolCallError(coerceErrorMessage(error)), errorKind: "argument-validation" };
+  }
+  return { kind: "prepared", toolCall, tool, args: validatedArgs };
+}
+async function prepareToolCallExecution() {}`;
+
+async function checkUnknownDirectToolRecovery(source = admissionSource) {
+  const patched = patchUnknownDirectToolRecovery(source);
+  const region = (text, start, end) => {
+    const a = text.indexOf(start), z = text.indexOf(end, a);
+    assert.ok(a >= 0 && z > a, 'Native admission extraction anchors must exist');
+    return text.slice(a, z);
+  };
+  let executions = 0, validations = 0;
+  const immediateToolCallError = message => ({
+    kind: 'immediate', result: { content: [{ type: 'text', text: message }], details: {} }, isError: true,
+  });
+  const compile = text => vm.compileFunction(
+    (text.startsWith('function unknownDirectToolRecoveryMessage')
+      ? text.slice(0, text.indexOf('\n}') + 3) + '\n' : '')
+    + region(text, 'async function resolveToolCallTool(', '\nasync function prepareToolCall(')
+    + region(text, 'async function validateToolCallForBatchAdmission(', '\nasync function prepareToolCallExecution(')
+    + '\nreturn validateToolCallForBatchAdmission;',
+    ['immediateToolCallError', 'coerceErrorMessage', 'validateToolArguments'])(
+    immediateToolCallError, error => error.message, (_tool, call) => {
+      validations++;
+      if (call.arguments?.invalid) throw new Error('fixture invalid arguments');
+      return call.arguments;
+    });
+  const original = compile(source), changed = compile(patched);
+  const trio = ['tool_search', 'tool_describe', 'tool_call'].map(name => ({
+    name, execute: () => { executions++; },
+  }));
+  const batch = (tools = trio, config = {}, signal) => ({
+    resolved: new Map(), currentContext: { tools }, config, signal,
+  });
+  const call = { name: 'web_fetch', arguments: { url: 'https://example.com' } };
+  const before = JSON.stringify(call);
+  const rejected = await changed(batch(), call);
+  assert.equal(rejected.kind, 'immediate');
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.result.content[0].text, /^Tool web_fetch not found\. Use tool_search/);
+  assert.match(rejected.result.content[0].text, /tool_describe.*tool_call\(\{id, args\}\).*This call did not execute a tool/);
+  assert.equal(validations, 0, 'Unknown calls never reach argument validation');
+  for (const missing of trio) {
+    const tools = trio.filter(tool => tool !== missing);
+    assert.deepEqual(await changed(batch(tools), call), await original(batch(tools), call),
+      `Missing ${missing.name} must leave the error unchanged`);
+  }
+  for (const [tools, config, signal] of [
+    [[], {}, undefined], [trio, { resolveDeferredTool: () => undefined }, undefined],
+    [trio, {}, { aborted: true }],
+    [trio, { resolveDeferredTool: () => { throw new Error('resolver failure'); } }, undefined],
+  ]) assert.deepEqual(await changed(batch(tools, config, signal), call),
+    await original(batch(tools, config, signal), call));
+  for (const arguments_ of [{ id: 'fixture', args: {} }, { invalid: true }]) {
+    const declared = { name: 'tool_call', arguments: arguments_ };
+    assert.deepEqual(await changed(batch(), declared), await original(batch(), declared),
+      'Declared admission and invalid-argument guards stay unchanged');
+  }
+  const hydrated = { name: 'web_fetch', execute: () => { executions++; } };
+  assert.deepEqual(await changed(batch([...trio, hydrated]), call),
+    await original(batch([...trio, hydrated]), call), 'An already declared concrete tool stays unchanged');
+  const directory = { resolveDeferredTool: () => hydrated };
+  assert.deepEqual(await changed(batch(trio, directory), call), await original(batch(trio, directory), call));
+  assert.equal(executions, 0, 'Neither rejection nor admission controls execute any tool');
+  assert.equal(JSON.stringify(call), before);
+  const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: patched, encoding: 'utf8',
+  });
+  assert.equal(syntax.status, 0, `Complete patched native module must parse: ${syntax.stderr}`);
+  for (const broken of [patched, source + source,
+    source.replace(ORIGINAL_UNKNOWN_DIRECT_TOOL, ''),
+    source.replace('const tool = resolution.tool;', 'const tool = missing;'),
+    source.replace('const resolvedTool = await batch.config.resolveDeferredTool?.({', ''),
+    source.replace('validatedArgs = validateToolArguments(tool, preparedToolCall);', '')]) {
+    assert.throws(() => patchUnknownDirectToolRecovery(broken), /unknown direct tool admission/);
+  }
+}
+
 async function checkDeferredSearch() {
   const entry = (server, name, operation = 'tool') => ({
     id: `${server}__${name}`, name: `${server}__${name}`, source: 'mcp',
@@ -291,6 +397,7 @@ function checkReleasePatcher() {
   const managed = path.join(directory, 'openai-completions-transport-BV-OXX85.mjs');
   const deferred = path.join(root, 'dist', 'tool-search-D_s5U4af.mjs');
   const compaction = path.join(root, 'dist', 'compact-CtMGhqaR.mjs');
+  const admission = path.join(root, 'dist', 'agent-core-CTKWI3oI.mjs');
   const simpleSource = 'const client = { fetch: getAiTransportHost().buildModelFetch(model) };';
   const managedSource = `function createManagedCompletionsClient() {
   const client = { fetch: doneDetectingFetch, };
@@ -308,6 +415,7 @@ if (clampedMaxTokens > remainingBudget) {
     fs.mkdirSync(path.dirname(deferred), { recursive: true });
     fs.writeFileSync(deferred, deferredSource);
     fs.writeFileSync(compaction, compactionSource);
+    fs.writeFileSync(admission, admissionSource);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
     fs.writeFileSync(simple, simpleSource);
     fs.writeFileSync(managed, managedSource.replace('fetch: doneDetectingFetch,', 'fetch: missingAnchor,'));
@@ -345,6 +453,15 @@ if (clampedMaxTokens > remainingBudget) {
     assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
     assert.equal(fs.readFileSync(deferred, 'utf8'), deferredSource);
     fs.writeFileSync(compaction, compactionSource);
+    fs.writeFileSync(admission, admissionSource.replace(ORIGINAL_UNKNOWN_DIRECT_TOOL, ''));
+    assert.throws(() => patchRelease(root), /unknown direct tool admission/);
+    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
+      [deferred, deferredSource], [compaction, compactionSource]]) {
+      assert.equal(fs.readFileSync(file, 'utf8'), expected,
+        'Incomplete admission anchors must refuse before any release module write');
+    }
+    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false);
+    fs.writeFileSync(admission, admissionSource);
     patchRelease(root);
     assert.match(fs.readFileSync(simple, 'utf8'),
       /withNemotronExactBudget\(model, getAiTransportHost\(\).buildModelFetch\(model\)\)/);
@@ -384,7 +501,8 @@ if (clampedMaxTokens > remainingBudget) {
     assert.equal(fs.readFileSync(deferred, 'utf8'),
       patchDeferredSearchExactOperation(patchDeferredResultProjection(deferredSource)));
     assert.equal(fs.readFileSync(compaction, 'utf8'), patchCompactionThinkingOverride(compactionSource));
-    for (const file of [simple, managed, deferred, compaction, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
+    assert.equal(fs.readFileSync(admission, 'utf8'), patchUnknownDirectToolRecovery(admissionSource));
+    for (const file of [simple, managed, deferred, compaction, admission, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
       const syntax = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
       assert.equal(syntax.status, 0, `Patched compiled module must parse: ${syntax.stderr}`);
     }
@@ -403,6 +521,12 @@ if (clampedMaxTokens > remainingBudget) {
   checkCompactionThinkingOverride();
   await checkDeferredSearch();
   await checkDeferredProjection();
+  await checkUnknownDirectToolRecovery();
+  if (process.argv[2] === '--native-admission') {
+    assert.ok(process.argv[3], 'Pass the actual installed agent-core module path');
+    await checkUnknownDirectToolRecovery(fs.readFileSync(process.argv[3], 'utf8'));
+    console.log('Actual installed native admission: conditional recovery, unchanged directory/declared calls, zero execution and drift controls passed.');
+  }
   checkReleasePatcher();
   const { withNemotronExactBudget } = await import('../integrations/openclaw/nemotron-exact-fetch.mjs');
   async function run({ count = 24576, output = 8192, invalid = false, truncated = false,
@@ -446,6 +570,7 @@ if (clampedMaxTokens > remainingBudget) {
   assert.equal(withNemotronExactBudget({ provider: 'other' }, fetch), fetch);
   console.log('Native deferred projection: lossless JSON, nonidentical/adversarial/image/error/receipt and drift controls passed.');
   console.log('Native discovery: exact MCP operation, native ID precedence, visibility, ambiguity and drift controls passed.');
+  console.log('Native admission: conditional deferred recovery, unchanged refusal/directory/declared calls, zero execution and atomic anchor controls passed.');
   console.log('Native compaction: explicit off precedence, unchanged on/default/unknown-provider and anchor controls passed.');
   console.log('Nemotron exact fetch: exact boundary, unchanged thinking/tools, overflow and malformed/truncated controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

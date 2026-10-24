@@ -11,6 +11,7 @@ RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/snfx-nemotron-exact-fetch.mjs
 RUN node --check /app/dist/tool-search-D_s5U4af.mjs
 RUN node --check /app/dist/compact-CtMGhqaR.mjs
+RUN node --check /app/dist/agent-core-CTKWI3oI.mjs
 LABEL org.snfx.reasoning-budget="model-configured-exact-context-v3"
 LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
