@@ -50,7 +50,7 @@ function eq(actual, expected, name, detail) {
 
 console.log('\ncompose unraid icon label\n' + '\u2500'.repeat(52));
 
-const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.yml');
+const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.legacy.yml');
 
 const ICON_KEY = 'net.unraid.docker.icon';
 const SERVICES = ['snfx-online', 'redis'];
@@ -134,7 +134,7 @@ function parseComposeServices(text) {
 // below trivially true. If this file stops being tracked, or moves without this
 // test moving with it, this must go RED rather than quietly green -- the same
 // reasoning as the sibling compose guards.
-eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable',
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.legacy.yml is tracked at the repo root and readable',
   `expected a file at ${COMPOSE_PATH}`);
 
 if (fs.existsSync(COMPOSE_PATH)) {

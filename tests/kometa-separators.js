@@ -86,7 +86,7 @@ async function main() {
 
   await check('server and compose preserve auth, CSRF, dedicated rw mount, and no-cache previews', async () => {
     const server = await fs.promises.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const compose = await fs.promises.readFile(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
+    const compose = await fs.promises.readFile(path.join(__dirname, '..', 'docker-compose.legacy.yml'), 'utf8');
     assert.match(server, /app\.get\('\/api\/kometa\/separators', requireAuth/);
     assert.match(server, /app\.get\('\/api\/kometa\/separators\/:filename', requireAuth/);
     assert.match(server, /app\.put\(\s*'\/api\/kometa\/separators\/:filename',\s*requireAuth,\s*verifyCsrf/);

@@ -12,6 +12,12 @@ data/users.json
 data/settings.json
 data/social-settings.json
 data/content.json
+# Portable installation state (normally created outside the checkout).
+/state/
+/database/
+/requests/
+/status/
+/recovery/
 
 # Build / dist artifacts
 dist/

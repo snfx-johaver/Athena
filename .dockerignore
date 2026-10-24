@@ -7,6 +7,12 @@ node_modules
 # repo root and therefore matched nothing once this file was deployed to the
 # flat application root -- so data/ was uploaded to the daemon on every build.
 data/
+# Portable installation state and private lifecycle artifacts must never enter a build.
+state/
+database/
+requests/
+status/
+recovery/
 # Legacy deployment bundle. Now that the Dockerfile and compose file sit at the
 # repo root, `build: .` makes the repo root the build context -- so a working
 # checkout that still carries the old ~612 MB copy of the app under Deployment/

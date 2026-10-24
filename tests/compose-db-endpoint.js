@@ -36,7 +36,7 @@ function eq(actual, expected, name, detail) {
 
 console.log('\ncompose database endpoint\n' + '\u2500'.repeat(52));
 
-const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.yml');
+const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.legacy.yml');
 
 // Minimal indentation-aware reader, deliberately dependency-free for the same
 // reason as tests/redis-defaults.js: js-yaml is only present transitively, so
@@ -92,7 +92,7 @@ function parseComposeServices(text) {
 
 // Anti-vacuous: an untracked or moved compose file would make every assertion
 // below trivially true, which is exactly how this hazard sat open unnoticed.
-eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable',
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.legacy.yml is tracked at the repo root and readable',
   `expected a file at ${COMPOSE_PATH}`);
 
 if (fs.existsSync(COMPOSE_PATH)) {

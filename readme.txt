@@ -679,9 +679,9 @@ page renders a calm "not configured on this host" state, so a fresh clone, local
 
 Under Docker Compose the host-side Kometa mounts come from .env and are required
 — see the
-docker-compose.yml header for why no default is safe for a bind mount. Note that
+docker-compose.legacy.yml header for why no default is safe for a bind mount. Note that
 KOMETA_LOGS_DIR carries both meanings: the host directory in .env, and the
-container path server.js reads. docker-compose.yml pins the container-side value
+container path server.js reads. docker-compose.legacy.yml pins the container-side value
 to the mount target so the host path cannot leak in through env_file.
 KOMETA_WORKIT_DIR is mounted read-write because Linux cannot atomically rename
 over an individual file bind mount. The checked-in nine-file manifest is the
@@ -810,7 +810,22 @@ INFRASTRUCTURE
 DEPLOYMENT
 ================================================================================
 
-DOCKER COMPOSE (docker-compose.yml)
+PORTABLE DOCKER COMPOSE (docker-compose.yml)
+----------------------------------------------
+The default is only ATHENA + PostgreSQL + Redis. Both dependencies are private,
+healthchecked services; PostgreSQL persists independently of the app image.
+Use the existing installer from a trusted checkout with a separate empty root:
+
+  sudo node scripts/athena-install.js --local /srv/athena 9900 --start
+
+This generates private secrets and generic content, builds the checkout,
+initializes schema, fixes new bind-path ownership and verifies health.
+Whisper, XTTS, OpenClaw and model services are deployed separately and configured
+in Administration. No external AI stack or NAS mounts are required to install.
+See docs/athena-lifecycle.md for source/signed-release bootstrap, persistent
+paths and named rollback. Never run the generic stack against live legacy state.
+
+LEGACY NAS DOCKER COMPOSE (docker-compose.legacy.yml)
 ----------------------------------------------
 Services:
   snfx-online (Node.js app)
@@ -841,10 +856,10 @@ Services:
     - Memory: 128MB max, noeviction (never evict: these are queued jobs)
     - Depends: snfx-online waits for redis healthy
 
-  docker-compose.yml and Dockerfile live at the REPO ROOT, beside the source
+  docker-compose.legacy.yml and Dockerfile live at the REPO ROOT, beside the source
   they build:
 
-    docker-compose.yml   declares which ports reach the LAN, a security
+    docker-compose.legacy.yml declares which ports reach the LAN, a security
                          boundary worth reviewing. tests/redis-defaults.js
                          parses it and fails if the redis service ever
                          regains a ports: block.
@@ -899,7 +914,8 @@ DEPLOYMENT FOLDER STRUCTURE
 
   application root            (NAS, and mirrored by the repo root)
     Dockerfile              Multi-stage production build
-    docker-compose.yml      Container orchestration
+    docker-compose.legacy.yml Explicit legacy NAS container orchestration
+    docker-compose.yml      Portable ATHENA, PostgreSQL and Redis topology
     .dockerignore           Build context filter
     package.json            Dependencies
     package-lock.json       Pinned versions
@@ -959,7 +975,7 @@ SHIPPING A RELEASE TO THE NAS
   ':(exclude)public/uploads'. Only .gitkeep is tracked here, so the uploaded
   FILES are never at risk -- but the archive still carries a public/uploads/
   DIRECTORY entry, and tar restores directory metadata. Extracting it resets the
-  ownership the bind mount depends on (see docker-compose.yml). If the directory
+  ownership the bind mount depends on (see docker-compose.legacy.yml). If the directory
   ever does get extracted, re-apply `chown <container-uid>:<gid> public/uploads`
   or every upload fails with EACCES while existing images keep serving normally.
 
@@ -1147,7 +1163,8 @@ snfx-online/
   eslint-suppressions.json    One pre-existing HUB duplicate-key lint baseline
   .secretlintrc.json          Recommended offline secret rules and exact fake fixtures
   Dockerfile                  Multi-stage production build
-  docker-compose.yml          Container orchestration
+  docker-compose.yml          Portable ATHENA, PostgreSQL and Redis topology
+  docker-compose.legacy.yml   Explicit legacy NAS container orchestration
   .dockerignore               Build context filter
   .env                        Environment variables (git-ignored)
   .env.example                Template for .env

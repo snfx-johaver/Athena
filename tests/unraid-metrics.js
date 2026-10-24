@@ -6,7 +6,7 @@ const path = require('path');
 const { parseDiskUsage, parseGpuMetrics } = require('../unraid-metrics/worker');
 
 const root = path.join(__dirname, '..');
-const compose = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
+const compose = fs.readFileSync(path.join(root, 'docker-compose.legacy.yml'), 'utf8');
 const deploy = fs.readFileSync(path.join(root, 'scripts', 'deploy-snfx-5.0.sh'), 'utf8');
 let passed = 0;
 function check(label, fn) {

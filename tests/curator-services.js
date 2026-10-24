@@ -355,7 +355,7 @@ async function main() {
   });
 
   await check('compose permits atomic workit renames while the checked-in manifest gates writes', () => {
-    const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
+    const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.legacy.yml'), 'utf8');
     assert.match(compose, /\$\{KOMETA_WORKIT_DIR:[^}]+\}:\/app\/kometa\/workit:rw/);
     assert.match(compose, /\$\{KOMETA_CONFIG_FILE:[^}]+\}:\/app\/kometa\/config\.yml:ro/);
     assert.doesNotMatch(compose, /\/app\/kometa\/workit\/[^:\n]+:rw/);

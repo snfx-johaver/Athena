@@ -93,6 +93,8 @@ if [ "$PAYLOAD" = "--backup-only" ]; then
 fi
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
+export COMPOSE_FILE="${DEPLOY_DIR}/docker-compose.legacy.yml"
+export COMPOSE_PROJECT_NAME="snfx-online"
 CONTAINER="snfx-online"
 KOMETA_RUNNER_SERVICE="kometa-runner"
 BROWSER_SERVICE="browser-worker"
@@ -120,6 +122,8 @@ say "Preflight"
 
 [ -d "$DEPLOY_DIR" ] || die "deploy dir $DEPLOY_DIR is missing"
 cd "$DEPLOY_DIR" || die "cannot enter $DEPLOY_DIR"
+# Explicit COMPOSE_FILE disables default-file discovery, including the generic installer stack.
+# An initial migration payload may introduce the legacy file during extraction below.
 
 if [ -n "$BACKUP_ONLY" ]; then
   ok "backup-only: no payload, nothing will be extracted, rebuilt or restarted"
@@ -1246,6 +1250,7 @@ worker_is_healthy() {
 }
 
 start_deploy_services() {
+  [ -f "$COMPOSE_FILE" ] || die "explicit legacy Compose file is missing; refusing generic stack fallback"
   local service dependency_id running
   if [ "$DEPLOY_SCOPE" = app ]; then
     for service in redis "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" "$KOMETA_RUNNER_SERVICE"; do

@@ -94,7 +94,7 @@ eq(resolveRedisHost('') === '192.168.1.5', false, 'the withdrawn host is never a
 // with it, this must go RED, not quietly green.
 // ---------------------------------------------------------------------------
 
-const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.yml');
+const COMPOSE_PATH = path.join(__dirname, '..', 'docker-compose.legacy.yml');
 
 // Minimal indentation-aware reader. Deliberately dependency-free: js-yaml is
 // only present transitively here, so importing it would make this test vanish
@@ -135,7 +135,7 @@ function parseComposeServices(text) {
   return services;
 }
 
-eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable');
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.legacy.yml is tracked at the repo root and readable');
 
 if (fs.existsSync(COMPOSE_PATH)) {
   const services = parseComposeServices(fs.readFileSync(COMPOSE_PATH, 'utf8'));

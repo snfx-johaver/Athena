@@ -65,7 +65,7 @@ check('the browser-worker strangler flag is default-off and reversible OFF ON OF
   assert.match(server, /isCutoverEnabled: isBrowserWorkerCutoverEnabled/);
   assert.match(browserTaskClient, /if \(!isCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
   assert.match(
-    fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'),
+    fs.readFileSync(path.join(root, 'docker-compose.legacy.yml'), 'utf8'),
     /FROST_BROWSER_WORKER_CUTOVER_ENABLED=true/,
     'the production Compose topology must explicitly enable its private browser worker',
   );

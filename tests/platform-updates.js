@@ -305,6 +305,69 @@ async function main() {
     assert.equal(platformSchema(schema, {}), schema);
     assert.throws(() => platformSchema('no markers', { ATHENA_INSTANCE_MODE: 'clean' }));
   });
+  check('default Compose and source bootstrap share private healthy core dependencies, never the NAS stack', () => {
+    const template = readJson(path.join(__dirname, '..', 'docker-compose.yml'));
+    function topology(compose) {
+      assert.deepEqual(Object.keys(compose.services).sort(), ['app', 'db', 'redis']);
+      assert.equal(compose.networks.backend.internal, true);
+      assert.deepEqual(compose.services.db.networks, ['backend']);
+      assert.deepEqual(compose.services.redis.networks, ['backend']);
+      assert.deepEqual(compose.services.app.networks, ['application', 'backend']);
+      for (const name of ['db', 'redis']) {
+        assert.equal(compose.services[name].ports, undefined);
+        assert.ok(compose.services[name].healthcheck.test.length > 1);
+        assert.equal(compose.services.app.depends_on[name].condition, 'service_healthy');
+      }
+      assert.ok(compose.services.db.volumes.includes('./database:/var/lib/postgresql/data'));
+      assert.match(compose.services.app.ports[0], /^127\.0\.0\.1:\d+:3000$/);
+      assert.equal(compose.services.app.environment.PG_HOST, 'db');
+      assert.equal(compose.services.app.environment.REDIS_HOST, 'redis');
+      assert.equal(compose.services.app.environment.ATHENA_INSTANCE_MODE, 'clean');
+      assert.doesNotMatch(JSON.stringify(compose), /KOMETA|unraid|docker\.sock|whisper|xtts|openclaw/i);
+    }
+    topology(template);
+    const exposed = structuredClone(template);
+    exposed.services.db.ports = ['5432:5432'];
+    assert.throws(() => topology(exposed));
+    const unhealthy = structuredClone(template);
+    unhealthy.services.app.depends_on.redis.condition = 'service_started';
+    assert.throws(() => topology(unhealthy));
+    const externalDb = structuredClone(template);
+    externalDb.services.db.networks = ['application'];
+    assert.throws(() => topology(externalDb));
+    const root = path.join(temp, 'local-install');
+    generateInstall({ root, source: true, port: 19900 });
+    const compose = readJson(path.join(root, 'compose.yaml'));
+    topology(compose);
+    assert.equal(compose.services.app.build, path.join(__dirname, '..'));
+    assert.equal(compose.services.app.image, `athena-local:${product.version}`);
+    assert.equal(compose.services.app.volumes.some(v => v.includes('release-public.pem')), false);
+    const env = fs.readFileSync(path.join(root, 'state/secrets/runtime.env'), 'utf8');
+    assert.doesNotMatch(env, /ATHENA_RELEASE_|OPENCLAW|WHISPER|XTTS|snfx\.nl|192\.168/);
+    const password = env.match(/^PG_PASSWORD=(.+)$/m)[1];
+    assert.match(password, /^[a-f0-9]{64}$/);
+    assert.equal(fs.readFileSync(path.join(root, 'state/secrets/database.env'), 'utf8')
+      .match(/^POSTGRES_PASSWORD=(.+)$/m)[1], password);
+    assert.equal(fs.existsSync(path.join(root, 'state/data/settings.json')), false);
+    assert.throws(() => generateInstall({ root, source: true }), /must be empty/);
+    assert.throws(() => generateInstall({ root: path.join(temp, 'mixed-source'), source: true, trust, release }), /Choose/);
+    assert.throws(() => generateInstall({ root: path.join(temp, 'missing-release') }), /Choose/);
+    const other = path.join(temp, 'other-install');
+    generateInstall({ root: other, source: true });
+    assert.notEqual(readJson(path.join(root, 'host.json')).project, readJson(path.join(other, 'host.json')).project);
+    const cliRoot = path.join(temp, 'cli-install');
+    const output = command(process.execPath, [path.join(__dirname, '..', 'scripts', 'athena-install.js'),
+      '--local', cliRoot, '19901', '--generate-only']);
+    assert.match(output, /nothing started/);
+    topology(readJson(path.join(cliRoot, 'compose.yaml')));
+    assert.doesNotMatch(output, /PG_PASSWORD|SESSION_SECRET|INITIAL_ADMIN_PASSWORD/);
+    assert.throws(() => command(process.execPath, [path.join(__dirname, '..', 'scripts', 'athena-install.js'),
+      '--local', cliRoot, '19901', '--generate-only']), /failed \(1\)/);
+    const released = readJson(path.join(temp, 'install', 'compose.yaml'));
+    topology(released);
+    assert.equal(released.services.app.build, undefined);
+    assert.equal(released.services.app.image, release.image);
+  });
   check('host command observes nonzero exit and does not echo sensitive subprocess output', () => {
     assert.equal(command(process.execPath, ['-e', 'process.stdout.write("ok")']), 'ok');
     assert.throws(() => command(process.execPath, ['-e', 'process.stderr.write("PRIVATE");process.exit(7)']), e => !e.message.includes('PRIVATE') && e.message.includes('7'));

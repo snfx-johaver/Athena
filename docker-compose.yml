@@ -1,495 +1,72 @@
-# ============================================================================
-# Deployed to the application root, and lives at the repo root, so `build: .`
-# means the same thing in both places: the application itself.
-#
-# This file and the Dockerfile used to sit in Deployment/. That made `build: .`
-# resolve to a stale copy of the app when run from a checkout, producing an
-# image without the current security modules -- and the build SUCCEEDED, so the
-# failure was silent. Keeping both files beside the source they build removes
-# that ambiguity rather than papering over it with a warning.
-#
-# RESIDUAL CAVEAT. The image is now correct from either location, and the
-# database endpoint is now deployment-neutral, but one runtime path still is not:
-#
-#   ./data:/app/data   mounts the checkout's own data/, not live NAS state.
-#   env_file: .env     reads the checkout's own .env. That file is gitignored,
-#                      so in a fresh clone it does not exist and compose stops
-#                      with an error before starting anything. That is the
-#                      desired fail-safe: no .env, no accidental connection.
-#
-# The PG_* endpoint used to be hardcoded in environment: below. Because
-# environment: overrides env_file:, editing a checkout's own .env did nothing --
-# every checkout connected to the live production database no matter what its
-# .env said. Those four lines are gone, so the endpoint now comes from .env and
-# a checkout can be pointed at a different database by editing its own .env.
-# NODE_ENV and the REDIS_* pair stay here on purpose: `redis` is a compose
-# service alias, so it is network topology that is correct in every deployment,
-# not an environment-specific endpoint. Topology belongs in this file; endpoints
-# belong in .env. tests/compose-db-endpoint.js fails the build if a database
-# endpoint reappears here.
-#
-# Four more values follow that same rule and are supplied by .env: BIND_ADDR,
-# KOMETA_CONFIG_FILE, KOMETA_WORKIT_DIR and KOMETA_LOGS_DIR. A bind address and
-# a host path are
-# endpoints in exactly the sense PG_HOST was -- which interface a machine
-# listens on, and where a directory lives on its disk, are properties of that
-# machine and of nothing else. They differ only in how they fail.
-#
-# BIND_ADDR defaults to 127.0.0.1, and that default is the fail-safe one rather
-# than the convenient one. A bare "9900:3000" binds 0.0.0.0: every interface,
-# including the LAN and anything the host forwards, silently and with no
-# mention of it in the file. That is the same shape as the Redis exposure
-# documented on the redis service below, and production deliberately pins an
-# explicit LAN address instead. A checkout that has not been told which
-# interface to use must therefore land on the NARROWEST one, not the widest --
-# loopback still works for local testing and is reachable from nowhere else, so
-# forgetting to set BIND_ADDR costs a connection refused rather than an
-# unintended listener. tests/compose-bind-address.js fails the build if the
-# wildcard form comes back.
-#
-# The two Kometa host paths are REQUIRED instead, via ${VAR:?...}, because for
-# a bind mount NO default fails safe:
-#
-#   left unset       "${VAR}" resolves to empty, giving ":/app/...", and the
-#                    error names a stray colon rather than the variable.
-#   any stand-in     Docker CREATES a missing host side rather than refusing.
-#                    For the logs directory that quietly yields an empty dir;
-#                    for config.yml -- which must be a FILE -- it yields a
-#                    DIRECTORY where the app expects YAML.
-#
-# There is therefore nothing good to default to, and ${VAR:?} stops
-# `docker compose config` before anything is created, naming the variable that
-# is missing. The repo ships no fixture for these files; a checkout without the
-# NAS should not be starting this service at all.
-#
-# One name is doing two jobs, which is worth stating outright. KOMETA_LOGS_DIR
-# in .env is a HOST path, read above by compose interpolation. The same name
-# INSIDE the container is what server.js reads to find the logs, and there it
-# must be the mount TARGET, /app/kometa/logs. Because .env is also the
-# env_file, the host path would otherwise be handed to the container, where it
-# does not exist, and the logs panel would report "not configured" forever.
-# environment: pins the container-side value for that reason. That is the same
-# override mechanism that caused the PG_* bug, used deliberately and in the
-# opposite direction: a mount target declared a few lines above in this very
-# file is topology, and topology belongs here.
-#
-# So a local `up --build` builds the right image but runs it against local data.
-# In a clone it fails loudly on the missing .env; in a working checkout it comes
-# up against whatever that checkout's .env points at. Deploy to the application
-# root and run it there.
-# ============================================================================
-services:
-  snfx-online:
-    # The repo root and the application root are the same content, so this
-    # resolves to the current source either way. See the header above.
-    build: .
-    container_name: snfx-online
-    restart: unless-stopped
-
-    ports:
-      # See the header: the default is loopback because an unset BIND_ADDR must
-      # fail closed, not publish to every interface.
-      - "${BIND_ADDR:-127.0.0.1}:9900:3000"
-
-    volumes:
-      # Persistent JSON data (users, posts, content, settings)
-      - ./data:/app/data
-      # Shared queue only; the web writes fixed job records and the isolated
-      # runner consumes them. This submount contains no application settings.
-      - kometa-runner-state:/app/data/kometa-runner
-      # Uploaded media. RUNTIME USER CONTENT, and the only reason it needs a
-      # line here is that the Dockerfile carries `COPY public/ ./public/`: an
-      # image uploaded through the admin UI is written inside the container, and
-      # the next `up -d --build` replaces that filesystem with a fresh copy of
-      # the build context. Verified on the NAS -- the container held
-      # 1788385914721-patterns_deepdive.png, uploaded 2 Sep, which existed
-      # nowhere on the host and would have been destroyed by the next rebuild.
-      #
-      # An upload URL is stored in a post's metadata (and now in its inline
-      # gallery), so losing the file does not lose the reference: the post keeps
-      # pointing at a 404. That is the failure this mount removes.
-      #
-      # SHADOWING. A bind mount REPLACES whatever the image has at that path, so
-      # from here on anything baked into public/uploads/ by the build is
-      # invisible and the HOST directory is the only source of truth. That is
-      # the intended behaviour, but it makes the first deploy of this line a
-      # one-way door: any file that exists only inside the container disappears
-      # from view the moment the new container starts. Compare
-      # `docker exec snfx-online ls /app/public/uploads` against the host
-      # directory and copy across anything missing BEFORE bringing it up.
-      #
-      # OWNERSHIP, which the mount alone does not give you. A bind mount takes
-      # its owner and mode from the HOST, and the Dockerfile runs the app as a
-      # non-root user (`adduser -S snfx`, so the uid is whatever Alpine assigns
-      # -- currently 100, not pinned; read it with `docker exec snfx-online id`).
-      # If the host directory is not writable by that uid every upload fails
-      # with EACCES. Observed on the NAS: the directory was root:root 0775, the
-      # first container to start with this mount could serve the existing files
-      # but could not add one, and `chown 100:101 public/uploads` fixed it.
-      # Worth noticing that this converts a silent failure into a loud one
-      # rather than into a working uploader -- check it, do not assume it.
-      #
-      # Nothing tracked lives here except .gitkeep (see .gitignore), so a deploy
-      # that extracts a git archive over the application root cannot clobber the
-      # uploaded FILES. It does carry a `public/uploads/` directory entry,
-      # though, and tar restores directory metadata, so extracting as root
-      # resets the ownership above: re-apply the chown after a deploy, or keep
-      # the path out of the extraction.
-      - ./public/uploads:/app/public/uploads
-      # Kometa definitions are mounted as one writable directory because an
-      # atomic rename cannot replace an individual bind-mounted file on Linux.
-      # The web process still resolves writes exclusively through the checked-in
-      # nine-file manifest, rejects symlinks/escapes, and never accepts a path
-      # from the browser.
-      - "${KOMETA_WORKIT_DIR:?required -- host path to Kometa's workit directory. No default is safe here; see the header.}:/app/kometa/workit:rw"
-      - "${KOMETA_CONFIG_FILE:?required -- host path to Kometa's config.yml. No default is safe here; see the header.}:/app/kometa/config.yml:ro"
-      # Dedicated writable poster directory. The web process can replace only
-      # existing direct-child PNG files after decode, dimension, and hash checks.
-      - "${KOMETA_SEPARATOR_DIR:?required -- host path to Kometa's _posters-separator directory.}:/app/kometa/separator-posters:rw"
-      # Run logs are read-only: the page only ever displays them.
-      - "${KOMETA_LOGS_DIR:?required -- host path to Kometa's logs directory. No default is safe here; see the header.}:/app/kometa/logs:ro"
-
-    env_file:
-      - .env
-
-    environment:
-      - NODE_ENV=production
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      # Private compose-network endpoint. The browser worker has no host port
-      # and authenticates with a dedicated BROWSER_WORKER_TOKEN.
-      - BROWSER_WORKER_URL=http://browser-worker:3210
-      # This deployment always includes the isolated worker below. Keep the
-      # application-level cutover explicit while leaving non-Compose installs
-      # default-off.
-      - FROST_BROWSER_WORKER_CUTOVER_ENABLED=true
-      - UNRAID_METRICS_URL=http://unraid-metrics:3211/metrics
-      - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
-      # The mount TARGET from the volumes: block above, not a host path. .env
-      # carries KOMETA_LOGS_DIR as the HOST directory for that mount, and .env
-      # is also the env_file, so without this line the container would be told
-      # its logs live at a path that exists only on the NAS. The workit
-      # inventory has the same host/container split. Pinning both here is
-      # the same "topology belongs in this file" rule as REDIS_HOST: the value
-      # is declared by this file's own volumes: block and is correct in every
-      # deployment. KOMETA_PEOPLE_FILE and KOMETA_BACKUP_DIR need no such
-      # topology override; their container paths are stable.
-      - KOMETA_LOGS_DIR=/app/kometa/logs
-      - KOMETA_WORKIT_DIR=/app/kometa/workit
-      - KOMETA_CONFIG_FILE=/app/kometa/config.yml
-      - KOMETA_SEPARATOR_DIR=/app/kometa/separator-posters
-      # The shared job-queue directory, again a mount TARGET from the volumes:
-      # block above rather than a host path. The web process writes fixed-kind
-      # job records here; the kometa-runner sidecar below consumes them.
-      - KOMETA_JOB_DIR=/app/data/kometa-runner
-
-    depends_on:
-      redis:
-        condition: service_healthy
-      unraid-metrics:
-        condition: service_healthy
-
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-
-    # How long Docker waits between SIGTERM and SIGKILL when this container is
-    # stopped. Declared explicitly because the number is already load-bearing in
-    # another file and was, until this line, written down in none.
-    #
-    # WHAT IT REPLACES. With no stop_grace_period, Docker applies its built-in
-    # default of 10 seconds. That default is real but invisible: it lives in the
-    # daemon rather than in this file, so someone auditing the shutdown path
-    # finds nothing here to read, and `docker stop -t` or a differently
-    # configured daemon can change it without any commit touching this
-    # repository. The value was always a dependency of this deployment. It
-    # simply had no declaration, which is not the same as having no effect.
-    #
-    # WHY IT IS A DEPENDENCY. lib/gracefulShutdown.js arms a watchdog at
-    # DEFAULT_TIMEOUT_MS = 8000 and justifies that figure, in its own comment,
-    # as being "under compose's default 10s grace" -- because a watchdog that
-    # cannot fire before SIGKILL arrives is decoration. That reasoning is
-    # correct, and it was stated against a number THIS file never declared.
-    # Writing it here turns an assumption about the daemon into a term of the
-    # deployment, and widens the watchdog's margin from 2s to 22s.
-    #
-    # WHY THIS IS NOT A BUG FIX, stated plainly so nobody reads urgency into it.
-    # Measured on the NAS against the deployed 5.29.14 container -- the first
-    # release carrying the SIGTERM handler -- a clean shutdown took 307 ms and
-    # the container exited 143. Ten seconds is therefore ample today, by more
-    # than an order of magnitude, and nothing is currently failing. This line
-    # changes no present behaviour at all. What it buys is margin for a shutdown
-    # path that later grows a slower hook, on a loaded host, added by someone who
-    # will not be reading this file -- the log flush in the handler is already
-    # one such hook, and it is the kind that gets longer, not shorter.
-    #
-    # WHY 30s AND NOT MORE. A grace period is a ceiling on how long ONE container
-    # may delay a deploy after it has stopped responding. For this service the
-    # effective bound stays 8s regardless, because the watchdog fires first and
-    # exits 143 under its own power; the extra 22s is headroom that a healthy
-    # stop never spends, not added deploy latency. Minutes would be neither --
-    # they would convert a hung process into a stalled deploy.
-    #
-    # tests/compose-stop-grace.js fails the build if either service loses this
-    # key, if the value goes empty, or if it drops to or below the watchdog
-    # deadline it exists to clear. None of those has any visible effect at
-    # runtime: Docker falls back to its default and says nothing, and the
-    # container still stops. That silence is the entire reason this is guarded
-    # at build time rather than trusted to review.
-    stop_grace_period: 30s
-
-    # Temporary filesystem for Node.js runtime needs
-    tmpfs:
-      - /tmp
-
-    # Resource limits
-    mem_limit: 1g
-    mem_reservation: 256m
-
-    # Security
-    security_opt:
-      - no-new-privileges:true
-
-    # Logging limits prevent disk exhaustion
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-    # The icon Unraid's Docker page shows for this container. Without it the page
-    # renders a generic placeholder, because Unraid 7.3.2's
-    # DockerClient::getIcon() has nothing else to resolve for these containers.
-    # Every clause of the value below is load-bearing; the reasoning is recorded
-    # here rather than in a commit message because each alternative fails
-    # SILENTLY, and a silent failure is not something the next reader can infer
-    # from the line itself.
-    #
-    # WHY A LABEL AND NOT AN UNRAID TEMPLATE. To be accurate about the order:
-    # getIcon() reads the template's <Icon> value FIRST and only falls back to
-    # this label. There is no template to read -- these containers are
-    # compose-managed and /boot/config/plugins/dockerMan/templates-user/ carries
-    # none for them, which was checked -- so the label is the sole source. It is
-    # also the right source even if a template were added later: a template lives
-    # outside this repo, in Unraid's own XML, where it is not reviewed, not
-    # tested, and lost or ignored the moment the container is recreated. A label
-    # is part of the container spec declared HERE, so it survives
-    # `up -d --force-recreate` for exactly the same reason every other line in
-    # this file does.
-    #
-    # WHY file:// AND NOT AN https URL. getIcon() fetches through
-    # download_url(), which is PHP curl. This repository is PRIVATE, so
-    # raw.githubusercontent.com is not reachable anonymously and an https URL
-    # pointing at it would fail -- into the trap described below. file:// was
-    # tested on the host: PHP curl reports the file protocol as supported and
-    # fetched the real 42301-byte PNG with the correct 89504E470D0A1A0A magic
-    # bytes. It needs no network, no DNS and no auth, and it cannot be broken by
-    # the site being down or by a reverse proxy answering the fetch with a login
-    # page. The master lives on the Unraid FLASH, which persists across reboots
-    # and across docker.img being recreated.
-    #
-    # WHY .png AND NOT THE SITE'S .svg. getIcon() caches to
-    # sprintf('%s/%s-%s.png', dir, containerName, 'icon') -- the extension is
-    # HARDCODED regardless of what was actually downloaded. Pointing this at
-    # https://www.snfx.nl/images/favicon.svg would write SVG bytes into a file
-    # named .png and serve it as PNG, which renders broken while looking, in this
-    # file, like a perfectly reasonable URL. The artwork is therefore rasterised
-    # to a real 256x256 RGBA PNG and that PNG is what this path names.
-    #
-    # THE TRAP THAT MAKES ALL OF THE ABOVE LOAD-BEARING. download_url() ends with
-    # file_put_contents($path, $out) where $out is FALSE on failure -- so a
-    # FAILED download writes a ZERO-BYTE file. getIcon() then only downloads when
-    # the cache file does not exist (`if (!is_file($icon))`), so that zero-byte
-    # icon is cached permanently and never retried. One transient fetch failure
-    # means a broken icon until someone deletes the cache file by hand. That is
-    # the strongest argument against anything network-bound, and the reason this
-    # is a local path rather than a URL that is merely usually reachable.
-    #
-    # tests/compose-icon-label.js fails the build if either service loses this
-    # label, or if the value goes empty -- getIcon() returns '' and falls back to
-    # the placeholder without complaint -- or stops ending in .png.
-    labels:
-      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
-
-  # Read-only host telemetry for the Infrastructure widget. The service exposes
-  # no host port and receives no application, database, MCP, or Docker secrets.
-  unraid-metrics:
-    build: ./unraid-metrics
-    container_name: snfx-unraid-metrics
-    restart: unless-stopped
-    runtime: nvidia
-    environment:
-      - NODE_ENV=production
-      - PORT=3211
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=utility
-      - UNRAID_METRICS_TOKEN=${BROWSER_WORKER_TOKEN:?required -- shared only across private internal workers}
-      - UNRAID_DISKS_FILE=/run/unraid/disks.ini
-    volumes:
-      - /var/local/emhttp/disks.ini:/run/unraid/disks.ini:ro
-    read_only: true
-    tmpfs:
-      - /tmp
-    pids_limit: 64
-    mem_limit: 128m
-    mem_reservation: 32m
-    stop_grace_period: 30s
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:3211/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-  # The only component with Docker access. The web process communicates by
-  # writing fixed-kind job records to the shared state directory; it never sees
-  # the socket and never accepts command strings or arguments from a browser.
-  kometa-runner:
-    build:
-      context: .
-      dockerfile: apps/kometa-runner/Dockerfile
-    container_name: snfx-kometa-runner
-    restart: unless-stopped
-    environment:
-      - KOMETA_JOB_DIR=/state
-      - KOMETA_CONTAINER=${KOMETA_CONTAINER:-kometa}
-      - KOMETA_LIBRARIES=${KOMETA_LIBRARIES:-HN-Movies}
-      - KOMETA_JOB_TIMEOUT_MS=${KOMETA_JOB_TIMEOUT_MS:-21600000}
-    volumes:
-      - kometa-runner-state:/state
-      - /var/run/docker.sock:/var/run/docker.sock
-    stop_grace_period: 30s
-    pids_limit: 64
-    mem_limit: 128m
-    mem_reservation: 32m
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    tmpfs:
-      - /tmp
-    logging:
-      driver: json-file
-      options:
-        max-size: "5m"
-        max-file: "2"
-    labels:
-      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
-
-  # Isolated browser runtime. It is deliberately not a general-purpose agent:
-  # no Docker socket, no host mounts, no MCP/Home Assistant credentials and no
-  # published port. snfx-online owns authentication and task identity; this
-  # worker only receives one bounded browser job at a time over the private
-  # compose network.
-  browser-worker:
-    build:
-      context: .
-      dockerfile: browser-worker/Dockerfile
-    container_name: snfx-browser-worker
-    restart: unless-stopped
-    environment:
-      - NODE_ENV=production
-      - PORT=3210
-      - BROWSER_WORKER_TOKEN=${BROWSER_WORKER_TOKEN:?required -- generate a dedicated random token for the private browser worker}
-      - BROWSER_LLM_BASE_URL=${BROWSER_LLM_BASE_URL:-${LOCALAI_BASE_URL:?required -- configure a browser planner or the existing local AI endpoint}}
-      - BROWSER_LLM_API_KEY=${BROWSER_LLM_API_KEY-${LOCALAI_API_KEY:-}}
-      - BROWSER_LLM_MODEL=${BROWSER_LLM_MODEL:-qwen3.6:27b}
-      - BROWSER_MAX_STEPS=${BROWSER_MAX_STEPS:-30}
-      - BROWSER_MAX_ACTIVE_JOBS=${BROWSER_MAX_ACTIVE_JOBS:-2}
-      - BROWSER_TASK_DEADLINE_MS=${BROWSER_TASK_DEADLINE_MS:-600000}
-    read_only: true
-    tmpfs:
-      - /tmp:size=512m,mode=1777
-      - /home/pwuser/.cache:size=64m,mode=0700,uid=1000,gid=1000
-    shm_size: 1gb
-    pids_limit: 256
-    mem_limit: 2g
-    mem_reservation: 512m
-    stop_grace_period: 30s
-    cap_drop:
-      - ALL
-    cap_add:
-      - NET_ADMIN
-      # Required only while the root entrypoint removes the entire capability
-      # bounding set before exec'ing the unprivileged Node process.
-      - SETPCAP
-      - SETGID
-      - SETUID
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "2"
-    labels:
-      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
-
-  # Intentionally NOT host-published. Redis runs with no password, so any
-  # ports: mapping here exposes the entire keyspace to the LAN unauthenticated
-  # -- DBSIZE and the full keyspace were readable from the LAN interface while
-  # "9998:6379" was published. The app does not need it: it reaches Redis over
-  # the compose network via the service alias `redis` on 6379 (see REDIS_HOST
-  # above). Do not add a ports: block to this service. If you need to inspect
-  # Redis from the host, use `docker compose exec redis redis-cli` instead of
-  # publishing the port. tests/redis-defaults.js fails the build if this comes
-  # back.
-  redis:
-    image: redis:7-alpine
-    container_name: snfx-redis
-    restart: unless-stopped
-    volumes:
-      - redis-data:/data
-    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 15s
-      timeout: 3s
-      retries: 3
-
-    # The same 30s ceiling, for the same reason -- see the long note on the
-    # snfx-online service above for why an inherited default is worse than an
-    # explicit one even when the two numbers would behave identically today.
-    #
-    # It is repeated rather than assumed because stop_grace_period is a
-    # PER-SERVICE key: Docker applies it to one container and infers nothing for
-    # the others, so setting it on the app alone would leave Redis on the
-    # invisible 10s default while this file looked like the question had been
-    # settled. That is the same half-applied shape as the icon label below, and
-    # it reads as done at a glance in exactly the same way.
-    #
-    # Redis also has more to lose in that window than the app does. It runs
-    # --appendonly yes against the redis-data volume, so stopping it is not
-    # free: it handles SIGTERM itself and writes on the way out rather than
-    # simply ceasing. Being deliberate about the honesty here -- unlike the
-    # app's 307 ms, that cost has NOT been measured on this deployment. This is
-    # a bounded window chosen for a write path whose duration nobody has timed,
-    # which is an argument for declaring a generous ceiling rather than for
-    # trusting whatever the daemon happens to supply.
-    stop_grace_period: 30s
-
-    mem_limit: 256m
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: "5m"
-        max-file: "2"
-
-    # Same icon, same reasoning -- see the long note on the snfx-online service
-    # above for why this is a label rather than an Unraid template, why the value
-    # is a file:// path on the FLASH rather than an https URL, and why the file
-    # must genuinely be a .png. The two containers carry it independently because
-    # Unraid resolves an icon per container: dropping it here would leave
-    # snfx-redis on the placeholder while snfx-online looked correct, which is
-    # the kind of half-applied change that reads as "done" at a glance.
-    labels:
-      net.unraid.docker.icon: "file:///boot/config/plugins/dockerMan/images/snfx-icon.png"
-
-volumes:
-  redis-data:
-  kometa-runner-state:
+{
+  "name": "athena",
+  "services": {
+    "app": {
+      "build": ".",
+      "image": "athena-local:source",
+      "restart": "unless-stopped",
+      "init": true,
+      "stop_grace_period": "30s",
+      "env_file": ["./state/secrets/runtime.env"],
+      "environment": {
+        "PG_HOST": "db",
+        "PG_PORT": "5432",
+        "PG_DATABASE": "athena",
+        "PG_USER": "athena",
+        "REDIS_HOST": "redis",
+        "REDIS_PORT": "6379",
+        "ATHENA_INSTANCE_MODE": "clean"
+      },
+      "ports": ["127.0.0.1:9900:3000"],
+      "volumes": [
+        "./state/data:/app/data",
+        "./state/uploads:/app/public/uploads",
+        "./state/config:/app/persistent/config",
+        "./state/custom:/app/persistent/custom",
+        "./requests:/run/athena/requests",
+        "./status:/run/athena/status:ro"
+      ],
+      "networks": ["application", "backend"],
+      "depends_on": {
+        "db": {"condition": "service_healthy"},
+        "redis": {"condition": "service_healthy"}
+      },
+      "healthcheck": {
+        "test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1);return r.json()}).then(b=>{if(b.status!=='ok')process.exit(1)}).catch(()=>process.exit(1))"],
+        "interval": "10s",
+        "timeout": "5s",
+        "start_period": "30s",
+        "retries": 12
+      }
+    },
+    "db": {
+      "image": "postgres:16.6-alpine",
+      "restart": "unless-stopped",
+      "env_file": ["./state/secrets/database.env"],
+      "volumes": ["./database:/var/lib/postgresql/data"],
+      "networks": ["backend"],
+      "healthcheck": {
+        "test": ["CMD", "pg_isready", "-U", "athena", "-d", "athena"],
+        "interval": "5s",
+        "timeout": "5s",
+        "retries": 20
+      }
+    },
+    "redis": {
+      "image": "redis:7.4.2-alpine",
+      "restart": "unless-stopped",
+      "command": ["redis-server", "--save", "", "--appendonly", "no"],
+      "networks": ["backend"],
+      "healthcheck": {
+        "test": ["CMD", "redis-cli", "ping"],
+        "interval": "5s",
+        "timeout": "3s",
+        "retries": 20
+      }
+    }
+  },
+  "networks": {
+    "application": {},
+    "backend": {"internal": true}
+  }
+}

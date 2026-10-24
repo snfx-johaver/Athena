@@ -17,8 +17,12 @@ Docker is exclusively host-owned. The app receives only a writable request
 directory and a **read-only host status** directory, never a Docker socket,
 host binary, arbitrary command, arbitrary image selector or release URL input.
 
-The existing `docker-compose.yml`, live `.env`, package name, database names,
-runtime names and `SNFX` environment aliases have not been renamed. Existing
+The checked-in default `docker-compose.yml` is the portable ATHENA app +
+PostgreSQL + Redis stack. The previous NAS-specific stack is preserved in
+`docker-compose.legacy.yml`; the NAS deploy/rollback scripts explicitly select
+that file and the existing `snfx-online` Compose project. Never invoke the new
+default against an existing NAS installation. Live `.env`, package name,
+database names, runtime names and `SNFX` aliases are not renamed. Existing
 deployments keep their behavior and are **not automatically adopted**. Their
 Updates panel can report releases, but execution is explicitly unavailable
 without a provisioned compatible host executor. Do not mount their existing
@@ -87,6 +91,55 @@ before stopping the installed app. Request bodies accept only a release version;
 the client cannot submit an image, command, URL or migration path.
 
 ## Fresh install
+
+### From a source checkout (no release publisher required)
+
+Prerequisites: Linux with Node >=24.20 and Docker Compose v2, available build
+disk space and internet access for the base images/packages. PostgreSQL and Redis
+are included; do not install them separately or point this at an existing DB.
+Run from a trusted checkout, choosing an **empty, separate** installation root:
+
+```sh
+sudo node scripts/athena-install.js --local /srv/athena 9900 --start
+```
+
+This uses the same `generateInstall` bootstrap and checked-in Compose topology
+as signed-release installations below. It builds this checkout's Dockerfile,
+generates private DB/session/admin credentials, prepares persistent directories
+and their ownership, applies the transactional schema, and verifies the running
+app. It never reads the checkout's `.env` or tracked `data/`. No release feed,
+downloaded update image or fabricated "latest" version is required. Updates
+remain unavailable until an operator configures a trusted release source and
+compatible host executor; generating a local `host.json` does not enable one.
+`--generate-only` produces reviewable artifacts without building or starting
+anything. It is not a completed installation; rerunning the installer on that
+nonempty root is refused. Prefer `--start` initially so image checks, ownership,
+schema migration and health verification are performed as one bootstrap. The root
+Compose file is valid Compose JSON and the canonical topology, not a
+secret-generating bootstrap: a bare `docker compose up` in an unprepared clone
+fails on missing `state/secrets/*.env` instead of connecting to someone else's
+installation. The generated Compose uses a project name derived from its
+installation root, so separate empty roots do not adopt each other's containers.
+
+Only the app publishes a loopback port. DB/Redis use an internal `backend`
+network with no host ports; the app also has a normal `application` network for
+outbound API access and published HTTP. Do not mark the app's only network
+`internal`: Docker can suppress host port bindings on that topology.
+PostgreSQL persists under `database/`; app content/uploads/config/custom
+resources persist under `state/`. Redis is an explicitly ephemeral cache/session
+dependency: restart may invalidate sessions, not PostgreSQL settings/content.
+Both dependencies have healthchecks and must be healthy before app startup.
+Do not use `down --volumes` or remove persistent directories as an update step.
+
+Whisper, XTTS, OpenClaw, model servers and other AI services remain independently
+deployed and maintained. They are **not** required Compose services, model
+downloads, NAS mounts or GPU dependencies of the core application. Configure
+their reachable URLs and credentials in Administration after sign-in; loopback
+inside the app container is not the host. Use your operator-controlled service
+DNS/address, with appropriate authentication and network access. An unconfigured
+external service is unavailable, not silently provisioned by this installer.
+
+### From a trusted signed release
 
 Maintain a trusted checkout containing these tools and supply a real signed
 release as described above. This command refuses a nonempty destination:

@@ -37,6 +37,12 @@ check('the rollback script exists', fs.existsSync(rollbackPath));
 
 const deploy = fs.readFileSync(deployPath, 'utf8');
 const rollback = fs.readFileSync(rollbackPath, 'utf8');
+for (const [name, script] of [['deploy', deploy], ['rollback', rollback]]) {
+  check(`${name} pins the NAS Compose file, never the generic default`,
+    script.includes('export COMPOSE_FILE="${DEPLOY_DIR}/docker-compose.legacy.yml"')
+      && script.includes('export COMPOSE_PROJECT_NAME="snfx-online"')
+      && script.includes('[ -f "$COMPOSE_FILE" ] || die'));
+}
 
 const dieDefinition = deploy.indexOf('die()');
 const firstDieCall = deploy.search(/\bdie\s+"/);
@@ -235,7 +241,7 @@ const bash = spawnSync('bash', ['--version'], { stdio: 'ignore' });
 // for an obvious one. What it CAN be is enforced: whenever bash is present the
 // block is measured against this constant, so the common case polices the
 // uncommon one and the number cannot drift again in silence.
-const BASH_BLOCK_CHECKS = 132;
+const BASH_BLOCK_CHECKS = 133;
 const beforeBashBlock = passed + failed;
 
 if (bash.status === 0) {
@@ -467,6 +473,8 @@ if (bash.status === 0) {
     function runScope({ scope = '', fail = '', source = startFn } = {}) {
       return spawnSync('bash', ['-c',
         'set -u\n'
+        + 'COMPOSE_FILE="$(mktemp)"\ntrap \'rm -f "$COMPOSE_FILE"\' EXIT\n'
+        + '[ "$FAIL" != missing-compose ] || rm -f "$COMPOSE_FILE"\n'
         + 'die() { printf "STOPPED: %s\\n" "$*" >&2; exit 1; }\n'
         + 'CONTAINER=snfx-online; BROWSER_SERVICE=browser-worker; UNRAID_METRICS_SERVICE=unraid-metrics; KOMETA_RUNNER_SERVICE=kometa-runner\n'
         + 'compose_container_id() { printf "RESOLVE:%s\\n" "$1"; [ "$FAIL" != "missing-$1" ] || die "missing $1"; COMPOSE_CONTAINER_ID="$1-id"; }\n'
@@ -479,6 +487,9 @@ if (bash.status === 0) {
     }
     const appCommand = 'COMMAND <compose> <up> <-d> <--build> <--no-deps> <snfx-online>';
     const app = runScope();
+    const missingCompose = runScope({ fail: 'missing-compose' });
+    check('missing explicit legacy Compose file refuses startup without invoking Docker',
+      missingCompose.status !== 0 && !missingCompose.stdout.includes('COMMAND'));
     check('default app deployment builds and starts only the app without dependencies',
       app.status === 0 && app.stdout.trim().endsWith(appCommand)
         && (app.stdout.match(/COMMAND/g) || []).length === 1);
