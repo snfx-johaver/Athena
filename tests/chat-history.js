@@ -162,6 +162,7 @@ async function testClearAndCancelControls() {
       historyStatus: {}, currentConversationId: 'old-chat', currentConversationTitle: 'Old title',
       conversationCache: ['old-chat'], chatHistory: ['old message'], systemPrompt: 'system', isStreaming: false,
       activeConversationStore: { clear() { effects.push('clear-local'); } },
+      nativeComposer: { reset() { effects.push('reset-composer'); } },
       historyHeaders: () => ({ 'X-CSRF-Token': 'csrf' }),
       renderConversationList: items => effects.push(['list', items]),
       renderEmptyConversation: text => effects.push(['empty', text]),
@@ -186,6 +187,7 @@ async function testClearAndCancelControls() {
     releaseCreation();
     const outcome = await pending;
     assert.strictEqual(outcome, choice === 'confirm');
+    assert.strictEqual(effects.filter(item => item === 'reset-composer').length, choice === 'confirm' ? 1 : 0);
     assert.strictEqual(context.historyClearing, false);
     if (choice === 'confirm') {
       assert.strictEqual(context.currentConversationId, '');
@@ -472,6 +474,9 @@ async function testVoiceAgentLifetime(app) {
 
 async function testAgentWidgetCancellation() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+  const activitySource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'nativeActivity.js'), 'utf8');
+  const { nativeApprovalPending, nativeTaskPresentation } = await import(
+    `data:text/javascript;base64,${Buffer.from(activitySource).toString('base64')}`);
   const refresh = frost.match(/^    async function refreshAgentTasks\(\) \{[^]*?^    \}/m)[0];
   const render = frost.match(/^    function renderAgentTasks\(allTasks, scope\) \{[^]*?^    \}/m)[0];
   const helpers = ['taskAttentionGroup', 'taskStatusTone', 'limitAgentTaskGroups', 'terminalTaskSignature']
@@ -484,7 +489,9 @@ async function testAgentWidgetCancellation() {
     agentTasksGeneration: 0, agentTasksSnapshot: [], agentTasksAccountScope: 'alice',
     layoutStore: { accountScope: 'alice' }, clearAgentTasksButton: null,
     hiddenAgentTaskSignatures: () => new Set(),
-    agentTaskFlow: { update() {}, unavailable() {} },
+    nativeRequestView: null, nativeActivityEnabled: false,
+    nativeApprovalPending, nativeTaskPresentation,
+    agentTaskFlow: { element: node(), update() {}, unavailable() {} },
     document: { createElement: node }, statusDot: node,
     fetch: async () => ({ ok: true, json: async () => ({ tasks:
       ['queued', 'running', 'waiting_for_approval', 'cancellation_requested', 'completed', 'failed', 'cancelled']

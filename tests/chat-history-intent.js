@@ -33,6 +33,8 @@ function fixture(source = app, startup = false) {
     historyStatus: {}, historyList: { innerHTML: '', querySelectorAll: () => [] },
     messagesEl: { innerHTML: '', querySelector: () => null, appendChild: node => effects.push(node) },
     newConversationBtn: { addEventListener(_event, callback) { c.newChat = callback; } },
+    nativeComposer: { reset() { effects.push({ resetComposer: true }); } },
+    updateConversationMetadata() { effects.push({ metadata: c.currentConversationId }); },
     inputEl: { focus() {} }, historyHeaders: () => ({}),
     frostWriteStoredMode() {}, frostWriteStoredProvider() {}, renderInteractionMode() {},
     setHistoryDrawer() {}, scrollConversationToLatestAfterLayout() {},
@@ -65,6 +67,7 @@ async function controls(source = app) {
     const { c, requests, effects } = fixture(source);
     const opening = c.openConversation('old');
     c.newChat();
+    assert.equal(effects.filter(effect => effect.resetComposer).length, 1);
     if (failure) requests[0].reject(Error('stale failure'));
     else requests[0].reply(conversation('old'));
     await opening;
