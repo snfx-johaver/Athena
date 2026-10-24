@@ -241,7 +241,8 @@ CONTENT.JSON SCHEMA
 SETTINGS.JSON SCHEMA
 --------------------
 The site sections are named Boards (stored template key: command) and
-Architecture (stored template key: architecture). Existing section IDs and links
+Architecture (stored template key: architecture), and Media (stored template key:
+kometa). Existing section IDs and links
 are preserved; Frost remains the assistant's name.
 
   {

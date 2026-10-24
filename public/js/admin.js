@@ -1356,7 +1356,7 @@
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
   const pageTemplateIcons = { architecture: '🏗️' };
-  const pageTemplateNames = { architecture: 'Architecture' };
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media' };
 
   function pageTemplateName(template) {
     return pageTemplateNames[template] || template;
@@ -1365,6 +1365,7 @@
   function pageDisplayLabel(label, template) {
     if (template === 'command') return 'Boards';
     if (template === 'architecture') return 'Architecture';
+    if (template === 'kometa') return 'Media';
     const value = String(label || '').trim();
     return value;
   }
@@ -1478,8 +1479,8 @@
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
     kometa: {
-      title: '<p>Curator</p>',
-      body: '<p>This section renders the Curator workspace — this body is not displayed.</p>',
+      title: '<p>Media</p>',
+      body: '<p>This section renders the Media workspace — this body is not displayed.</p>',
     },
     architecture: {
       title: '<p>Architecture</p>',

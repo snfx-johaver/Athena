@@ -443,6 +443,7 @@
   function sectionDisplayLabel(section) {
     if (section.template === 'command') return 'Boards';
     if (section.template === 'architecture') return 'Architecture';
+    if (section.template === 'kometa') return 'Media';
     return section.label;
   }
 

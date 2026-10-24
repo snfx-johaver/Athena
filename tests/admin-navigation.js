@@ -188,12 +188,15 @@ test('Boards and Architecture are section names without renaming Frost or stored
     ['command', 'Command', 'Boards'],
     ['architecture', 'Grid', 'Architecture'],
     ['architecture', 'Architecture', 'Architecture'],
+    ['kometa', 'Kometa', 'Media'],
+    ['kometa', 'Curator', 'Media'],
     ['builtin', 'Blog', 'Blog'],
   ]) {
     assert.strictEqual(context.sectionDisplayLabel({ template, label: oldLabel }), expected);
     assert.strictEqual(context.pageDisplayLabel(oldLabel, template), expected);
   }
   assert.match(publicJs, /const displayLabel = sectionDisplayLabel\(section\)/);
+  assert.match(html, /data-template="kometa"[\s\S]*?<span class="template-name">Media<\/span>/);
   assert.match(publicJs, /a\.textContent = sectionDisplayLabel\(section\)/);
 });
 
