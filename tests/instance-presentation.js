@@ -167,6 +167,12 @@ async function testFrostAccentOverride() {
     },
   });
   assert.equal(properties.get('--accent'), '#45b8ff');
+  events.get('snfx-theme-change')({ detail: 'light' });
+  assert.equal(root.dataset.theme, 'light');
+  assert.equal(properties.get('--text'), require('../lib/instanceThemes').getTheme('space').colors.light.text);
+  events.get('snfx-theme-change')({ detail: 'dark' });
+  assert.equal(root.dataset.theme, 'dark');
+  assert.equal(properties.get('--text'), require('../lib/instanceThemes').getTheme('space').colors.dark.text);
 }
 
 (async () => {

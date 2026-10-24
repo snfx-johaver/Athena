@@ -79,11 +79,11 @@
     }
   }
 
-  function applyPresentation(data) {
+  function applyPresentation(data, resolvedMode) {
     if (!data || !data.design || !data.theme) return;
     const design = data.design;
     const theme = data.theme;
-    const mode = window.SNFXTheme
+    const mode = ['dark', 'light'].includes(resolvedMode) ? resolvedMode : window.SNFXTheme
       ? window.SNFXTheme.resolvePreference(localStorage.getItem('snfx-theme'), design.colorMode)
       : design.colorMode === 'auto'
         ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
@@ -137,5 +137,8 @@
 
   window.addEventListener('snfx:instance-identity', event => applyIdentity(event.detail));
   window.addEventListener('snfx:instance-presentation', event => applyPresentation(event.detail));
+  window.addEventListener('snfx-theme-change', event => {
+    if (current) applyPresentation(current, event.detail);
+  });
   window.SNFXInstancePresentationReady = load();
 }());
