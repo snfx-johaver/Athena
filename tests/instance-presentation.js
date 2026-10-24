@@ -166,7 +166,7 @@ async function testFrostAccentOverride() {
       accentColor: '#123abc',
     },
   });
-  assert.equal(properties.get('--accent'), '#798bff');
+  assert.equal(properties.get('--accent'), '#45b8ff');
 }
 
 (async () => {
@@ -231,6 +231,35 @@ async function testFrostAccentOverride() {
   assert.throws(() => normalizeDesign({ modelOverride: '../fox.glb' }), SettingsValidationError);
   assert.throws(() => normalizeMusic({ mode: 'loop' }), SettingsValidationError);
   await testFrostAccentOverride();
+  const { getTheme } = require('../lib/instanceThemes');
+  const space = getTheme('space');
+  assert.equal(space.colors.dark.bg, '#050b16');
+  assert.equal(space.colors.dark.accent, '#45b8ff');
+  assert.equal(space.colors.dark.accent2, '#55e7ff');
+  assert.ok(space.effects.includes('holographic-panels'));
+  assert.ok(space.effects.includes('projection-rings'));
+  assert.ok(space.effects.includes('data-light-trails'));
+  const lightTheme = space.colors.light;
+  function luminance(hex) {
+    const rgb = hex.match(/[\da-f]{2}/gi).map(value => parseInt(value, 16) / 255);
+    const linear = rgb.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  }
+  function contrast(foreground, background) {
+    const a = luminance(foreground);
+    const b = luminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+  assert.ok(contrast(lightTheme.text, lightTheme.bg) >= 4.5);
+  assert.ok(contrast(lightTheme.muted, lightTheme.bg) >= 4.5);
+  const themeCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui', 'styles', 'instance-themes.css'), 'utf8');
+  assert.match(themeCss, /data-instance-theme="space".*?linear-gradient/s);
+  assert.match(themeCss, /data-instance-theme="space".*?frost-avatar::after/s);
+  assert.doesNotMatch(
+    themeCss.slice(themeCss.indexOf('data-instance-theme="space"]'), themeCss.indexOf('data-instance-theme="gaia"]')),
+    /\banimation(?:-name)?\s*:/i,
+  );
+  assert.doesNotMatch(themeCss, /data-instance-theme="frost"/);
 
   const fallback = resolveTheme('space', '/public', file => file.endsWith('\\models\\fox.glb'));
   assert.equal(fallback.resolvedAssets.modelPath, '/models/fox.glb');

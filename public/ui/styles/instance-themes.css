@@ -1,12 +1,60 @@
 html[data-instance-theme="space"] .content-block,
 html[data-instance-theme="space"] .admin-section-tabs,
-html[data-instance-theme="space"] .admin-topbar {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-  box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 9%, transparent);
+html[data-instance-theme="space"] .admin-topbar,
+html[data-instance-theme="space"] .panel-header-sticky,
+html[data-instance-theme="space"] .frost-panel,
+html[data-instance-theme="space"] .fcc-panel,
+html[data-instance-theme="space"] .login-container {
+  border-color: color-mix(in srgb, var(--accent2) 34%, var(--border));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent2) 7%, transparent),
+    0 0 24px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
-html[data-instance-theme="space"] .content-block {
-  background-image: linear-gradient(145deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 58%);
+html[data-instance-theme="space"] .content-block,
+html[data-instance-theme="space"] .panel-header-sticky,
+html[data-instance-theme="space"] .frost-panel,
+html[data-instance-theme="space"] .fcc-panel,
+html[data-instance-theme="space"] .login-container {
+  background-image:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent2) 5%, transparent), transparent 52%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg3) 45%, transparent), transparent 70%);
+}
+
+html[data-instance-theme="space"] .admin-topbar::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 50%, transparent) 24%,
+    color-mix(in srgb, var(--accent2) 72%, transparent) 50%,
+    color-mix(in srgb, var(--accent) 50%, transparent) 76%,
+    transparent
+  );
+}
+
+html[data-instance-theme="space"] .admin-section-tablist .sidebar-link.active {
+  box-shadow: inset 0 -2px 0 var(--accent2), 0 0 14px color-mix(in srgb, var(--accent2) 18%, transparent);
+}
+
+html[data-instance-theme="space"] .frost-orb .frost-avatar::after {
+  content: '';
+  position: absolute;
+  inset: 1%;
+  border: 1px solid color-mix(in srgb, var(--accent2) 55%, transparent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 12px color-mix(in srgb, var(--accent) 32%, transparent),
+    inset 0 0 12px color-mix(in srgb, var(--accent2) 12%, transparent);
+  pointer-events: none;
+}
+
+html[data-instance-theme="space"][data-theme="light"] .content-block,
+html[data-instance-theme="space"][data-theme="light"] .panel-header-sticky,
+html[data-instance-theme="space"][data-theme="light"] .login-container {
+  background-image:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent2) 4%, transparent), transparent 52%),
+    linear-gradient(180deg, color-mix(in srgb, #fff 60%, transparent), transparent 70%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 html[data-instance-theme="gaia"] .content-block,
