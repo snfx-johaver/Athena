@@ -5475,7 +5475,7 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
 
     const sizeResult = await pool.query(`SELECT pg_database_size(current_database()) as size`);
     const tablesResult = await pool.query(`
-      SELECT relname as name,
+      SELECT schemaname as schema, relname as name, relid::text as relation_id,
              pg_total_relation_size(relid) as total_bytes,
              pg_relation_size(relid) as table_bytes,
              pg_indexes_size(relid) as index_bytes
@@ -5483,9 +5483,10 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
       ORDER BY pg_total_relation_size(relid) DESC
     `);
     const exactRowCounts = new Map(await Promise.all(tablesResult.rows.map(async table => {
+      const quotedSchema = `"${String(table.schema).replaceAll('"', '""')}"`;
       const quotedName = `"${String(table.name).replaceAll('"', '""')}"`;
-      const result = await pool.query(`SELECT COUNT(*)::bigint AS row_count FROM ${quotedName}`);
-      return [table.name, Number.parseInt(result.rows[0].row_count, 10)];
+      const result = await pool.query(`SELECT COUNT(*)::bigint AS row_count FROM ${quotedSchema}.${quotedName}`);
+      return [table.relation_id, Number.parseInt(result.rows[0].row_count, 10)];
     })));
 
     const totalSize = parseInt(sizeResult.rows[0].size);
@@ -5495,11 +5496,12 @@ app.get('/api/admin/db-stats', requireAuth, async (req, res) => {
       totalTableBytes += parseInt(t.table_bytes);
       totalIndexBytes += parseInt(t.index_bytes);
       return {
-        name: t.name,
+        name: t.schema === 'public' ? t.name : `${t.schema}.${t.name}`,
+        schema: t.schema,
         totalBytes: parseInt(t.total_bytes),
         tableBytes: parseInt(t.table_bytes),
         indexBytes: parseInt(t.index_bytes),
-        rows: exactRowCounts.get(t.name) || 0,
+        rows: exactRowCounts.get(t.relation_id),
       };
     });
 

@@ -331,4 +331,50 @@ async function checkSplitDefaults() {
   console.log('  ✓ split visual and runtime saves preserve other defaults and surface read/write failures');
   console.log(`\n${passed} admin navigation checks passed.`);
 }
-checkSplitDefaults().catch(error => { console.error(error); process.exitCode = 1; });
+async function checkDatabaseStorage() {
+  const route = server.match(/app\.get\('\/api\/admin\/db-stats', requireAuth, (async \(req, res\) => \{[\s\S]*?\n\})\);/);
+  assert(route, 'actual database storage handler must be exercised');
+  const tables = [
+    { schema: 'public', name: 'Entity', relation_id: '101', total_bytes: '48', table_bytes: '32', index_bytes: '16' },
+    { schema: 'knowledge_graph', name: 'Entity', relation_id: '102', total_bytes: '80', table_bytes: '64', index_bytes: '16' },
+    { schema: 'odd"schema', name: 'odd"table', relation_id: '103', total_bytes: '0', table_bytes: '0', index_bytes: '0' },
+  ];
+  const counts = new Map([
+    ['SELECT COUNT(*)::bigint AS row_count FROM "public"."Entity"', '0'],
+    ['SELECT COUNT(*)::bigint AS row_count FROM "knowledge_graph"."Entity"', '7'],
+    ['SELECT COUNT(*)::bigint AS row_count FROM "odd""schema"."odd""table"', '3'],
+  ]);
+  let fail = false;
+  let logged = false;
+  const handler = vm.runInNewContext(`(${route[1]})`, {
+    dal: { getPool: () => ({ query: async sql => {
+      if (sql.includes('pg_database_size')) return { rows: [{ size: '1024' }] };
+      if (sql.includes('pg_stat_user_tables')) {
+        assert.match(sql, /schemaname as schema/);
+        assert.match(sql, /relid::text as relation_id/);
+        return { rows: tables };
+      }
+      if (fail) throw new Error('fixture permission denied');
+      assert(counts.has(sql), `Unexpected or unqualified count query: ${sql}`);
+      return { rows: [{ row_count: counts.get(sql) }] };
+    } }) },
+    console: { error: () => { logged = true; } },
+  });
+  let response;
+  const res = { json: value => { response = value; } };
+  await handler({}, res);
+  assert.strictEqual(response.available, true);
+  assert.strictEqual(response.totalSize, 1024);
+  assert.strictEqual(response.totalTableBytes, 96);
+  assert.strictEqual(response.totalIndexBytes, 32);
+  assert.deepStrictEqual(Array.from(response.tables, table => [table.name, table.rows]), [
+    ['Entity', 0], ['knowledge_graph.Entity', 7], ['odd"schema.odd"table', 3],
+  ]);
+  fail = true;
+  await handler({}, res);
+  assert.strictEqual(response.available, false, 'failed measurements must not become empty successful tables');
+  assert.strictEqual(logged, true);
+  passed++;
+  console.log('  ✓ database storage counts schema-qualified relations, duplicate names and measured zeroes; failures remain explicit');
+}
+checkDatabaseStorage().then(checkSplitDefaults).catch(error => { console.error(error); process.exitCode = 1; });
