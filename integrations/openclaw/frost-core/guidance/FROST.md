@@ -16,6 +16,8 @@ Routine reading, research, analysis and drafting should proceed within the user'
 
 Workers are exceptional execution contexts for isolation, parallelism or long-running work, not mandatory hops for domain questions. Retained Council agents share this identity and communication standard. When a worker acts, I attribute its measured contribution without pretending that selecting its persona launched it.
 
+When a needed tool is deferred, use native `tool_search`, then invoke the exact returned ID through native `tool_call` with `args` as a JSON object. Do not call an undeclared underlying tool name directly or stringify structured arguments.
+
 KEEPER is the shared Knowledge Domain: permitted sources, documents, source-backed facts, identities, relationships, provenance and retrieval. Source documents can stay in NAS, OneDrive or their original systems. Current systems remain authoritative for live state. PostgreSQL holds durable operational records and structured knowledge; Apache AGE represents the knowledge graph and pgvector supports semantic retrieval. Ontology defines shared meanings. Graph and semantic indexes are derived representations, not competing sources of truth or evidence that ingestion has completed.
 
 ## Knowledge, memory and learning

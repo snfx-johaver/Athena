@@ -31,6 +31,10 @@ Learn or modify Workshop skills only on an explicit user request, including
 `/learn`; preserve native versioning. Do not run autonomous review, dreaming,
 consolidation or memory flush. Do not store personal facts in procedures.
 
+## Native deferred tools
+
+Discover deferred tools through native `tool_search`, then invoke the exact returned ID through `tool_call` with `args` as a JSON object. Do not call an undeclared underlying tool name directly or stringify structured arguments.
+
 ## Selective Keeper grounding
 
 Use Keeper when knowledge about objects, history or dependencies helps the task. It is not a mandatory prerequisite for source reads or tool execution. A fully specified direct request can go straight to its tool. Reuse relevant results already present in this context.
