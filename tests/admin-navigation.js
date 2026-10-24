@@ -121,7 +121,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
     Overview: ['dashboard'],
     Content: ['content', 'blog', 'shortlinks'],
     Frost: ['command', 'widgets'],
-    'Layout &amp; Theme': ['layout', 'design', 'appearance', 'models3d'],
+    'Layout &amp; Theme': ['layout', 'design', 'appearance'],
     Connections: ['integrations', 'database'],
     Operations: ['logs', 'audit'],
     Administration: ['users', 'identity', 'music', 'settings', 'updates'],
@@ -156,8 +156,14 @@ test('layout and visual controls live under Layout & Theme, not general settings
   }
   assert(panels.layout.includes('id="page-manager"'));
   assert(!panels.content.includes('id="page-manager"'));
-  for (const panel of ['layout', 'design', 'appearance', 'models3d']) {
+  for (const panel of ['layout', 'design', 'appearance']) {
     assert.match(js, new RegExp(`${panel}: 'appearance'`));
+  }
+  assert.doesNotMatch(html, /data-panel="models3d"|id="panel-models3d"|id="set-main-model"/);
+  for (const id of ['instance-model-override', 'instance-spine-model-override',
+    'instance-texture-override', 'instance-glowing-eyes', 'instance-design-preview', 'model-preview-canvas']) {
+    assert(panels.design.includes(`id="${id}"`), `${id} belongs to the selected theme`);
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
   }
   for (const id of ['set-default-music', 'set-default-frost-mic']) {
     assert(panels.settings.includes(`id="${id}"`), `${id} remains independent of visual settings`);

@@ -13,6 +13,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
+import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, attachEstimatedEyeGlow } from './theme-model-assets.js?v=1';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -504,92 +505,11 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, 10, 75); // closer starting distance
 
 function applyResponsiveHeroComposition() {
+  if (gaiaTree) fitGaiaTreeViewport(gaiaTree);
   if (!fox) return;
   const width = window.innerWidth;
   fox.group.position.x = width <= 480 ? 7 : width <= 768 ? 5 : 0;
   fox.group.position.y = width <= 480 ? -4 : width <= 768 ? 0 : 10;
-}
-
-function buildProceduralGaiaTree() {
-  const group = new THREE.Group();
-  const trunkMaterial = new THREE.MeshStandardMaterial({
-    color: 0x674b2f, roughness: 0.82, metalness: 0.02,
-    emissive: 0x183c2a, emissiveIntensity: 0.32,
-  });
-  const rootMaterial = new THREE.MeshBasicMaterial({
-    color: 0x9be86b, transparent: true, opacity: 0.42,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  const leafMaterials = [
-    new THREE.MeshStandardMaterial({ color: 0x347b4b, roughness: 0.7, emissive: 0x153b25, emissiveIntensity: 0.55 }),
-    new THREE.MeshStandardMaterial({ color: 0x83bd4d, roughness: 0.66, emissive: 0x314b16, emissiveIntensity: 0.68 }),
-    new THREE.MeshStandardMaterial({ color: 0xb5df62, roughness: 0.64, emissive: 0x4a5e1b, emissiveIntensity: 0.78 }),
-  ];
-  const branch = (points, radius, material) => {
-    const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)));
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, radius, 8, false), material);
-    group.add(mesh);
-  };
-
-  branch([[0, -18, 0], [-1, -8, 0], [0.5, 2, 0], [0, 15, 0]], 1.35, trunkMaterial);
-  [
-    [[0, 3, 0], [-4, 9, 0], [-11, 15, -1], [-16, 19, -2]],
-    [[0, 5, 0], [4, 10, 1], [10, 15, 1], [16, 18, 2]],
-    [[0, 9, 0], [-2, 14, 2], [-7, 19, 3], [-11, 23, 4]],
-    [[1, 10, 0], [2, 15, -2], [8, 20, -3], [12, 23, -3]],
-  ].forEach((points, index) => branch(points, index < 2 ? 0.58 : 0.42, trunkMaterial));
-
-  const leafGeometry = new THREE.SphereGeometry(1, 16, 12);
-  const canopy = [
-    [-15, 19, -3, 6.5, 4.3, 4.4], [-9, 23, 1, 6, 4.2, 4.8],
-    [-2, 21, -3, 7.5, 5, 5.1], [6, 22, 2, 7.5, 4.7, 5],
-    [14, 19, 0, 6.5, 4, 4.3], [-12, 27, 0, 5.5, 3.8, 4.4],
-    [-4, 29, 1, 6.2, 4.3, 4.6], [5, 29, -1, 6.8, 4.1, 4.8],
-    [12, 26, 0, 5.5, 3.8, 4.1], [0, 17, 3, 7, 4.5, 4.4],
-  ];
-  canopy.forEach(([x, y, z, sx, sy, sz], index) => {
-    const leaf = new THREE.Mesh(leafGeometry, leafMaterials[index % leafMaterials.length]);
-    leaf.position.set(x, y, z);
-    leaf.scale.set(sx, sy, sz);
-    group.add(leaf);
-  });
-
-  for (let index = 0; index < 7; index += 1) {
-    const side = index % 2 ? 1 : -1;
-    const distance = 4 + Math.floor(index / 2) * 3.4;
-    branch([[0, -15.5, 0], [side * distance * 0.4, -18, 1.4], [side * distance, -19, 2.6]], 0.12, rootMaterial);
-  }
-
-  for (let index = 0; index < 3; index += 1) {
-    const shaft = new THREE.Mesh(
-      new THREE.ConeGeometry(7 + index * 2, 34, 16, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: index % 2 ? 0xcaf477 : 0xf4e3a0,
-        transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false,
-      }),
-    );
-    shaft.position.set(-9 + index * 9, 27, -8);
-    shaft.rotation.z = (index - 1) * 0.12;
-    group.add(shaft);
-  }
-
-  const pollenPositions = new Float32Array(210 * 3);
-  for (let index = 0; index < 210; index += 1) {
-    pollenPositions[index * 3] = (Math.random() - 0.5) * 56;
-    pollenPositions[index * 3 + 1] = Math.random() * 52 - 10;
-    pollenPositions[index * 3 + 2] = (Math.random() - 0.5) * 32;
-  }
-  const pollenGeometry = new THREE.BufferGeometry();
-  pollenGeometry.setAttribute('position', new THREE.BufferAttribute(pollenPositions, 3));
-  const pollen = new THREE.Points(pollenGeometry, new THREE.PointsMaterial({
-    color: 0xd6ff8a, size: 0.8, transparent: true, opacity: 0.72,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  pollen.name = 'gaia-pollen';
-  group.add(pollen);
-  group.position.set(0, -3, -6);
-  group.scale.setScalar(window.innerWidth <= 768 ? 0.78 : 1);
-  return group;
 }
 
 // ---- POST-PROCESSING ----
@@ -920,68 +840,9 @@ class ArcticFox {
   }
 
   setupEyeGlowAtEstimatedPositions(model, center, size) {
-    // Use pre-scale coordinates so sprites are in model-local space
-
-    // Eyes: positioned at actual eye socket level on the fox
-    const eyeY = center.y + size.y * 0.06;
-    const eyeSpread = size.x * 0.13;
-    const eyeZ = center.z + size.z * 0.15;
-
-    const glowColor = new THREE.Color(0x44ccff);
-
-    // Create glow texture for sprites
-    const glowCanvas = document.createElement('canvas');
-    glowCanvas.width = 128;
-    glowCanvas.height = 128;
-    const gCtx = glowCanvas.getContext('2d');
-    const grad = gCtx.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(130, 220, 255, 1)');
-    grad.addColorStop(0.1, 'rgba(100, 200, 255, 0.9)');
-    grad.addColorStop(0.3, 'rgba(80, 160, 255, 0.5)');
-    grad.addColorStop(0.5, 'rgba(108, 99, 255, 0.2)');
-    grad.addColorStop(0.8, 'rgba(108, 99, 255, 0.05)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    gCtx.fillStyle = grad;
-    gCtx.fillRect(0, 0, 128, 128);
-    const glowTex = new THREE.CanvasTexture(glowCanvas);
-
-    const spriteMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: glowColor,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 1.0,
-      depthWrite: false,
-      depthTest: false,
-    });
-
-    // Left eye
-    const eyeScale = size.y * 0.18; // proportional to model size
-    const eyeLeftSprite = new THREE.Sprite(spriteMat.clone());
-    eyeLeftSprite.position.set(-eyeSpread, eyeY, eyeZ);
-    eyeLeftSprite.scale.set(eyeScale, eyeScale, 1);
-    eyeLeftSprite.renderOrder = 999;
-    model.add(eyeLeftSprite);
-
-    const lightDist = size.y * 0.4;
-    const eyeLeftLight = new THREE.PointLight(glowColor, 2.0, lightDist, 2);
-    eyeLeftLight.position.copy(eyeLeftSprite.position);
-    model.add(eyeLeftLight);
-
-    // Right eye
-    const eyeRightSprite = new THREE.Sprite(spriteMat.clone());
-    eyeRightSprite.position.set(eyeSpread, eyeY, eyeZ);
-    eyeRightSprite.scale.set(eyeScale, eyeScale, 1);
-    eyeRightSprite.renderOrder = 999;
-    model.add(eyeRightSprite);
-
-    const eyeRightLight = new THREE.PointLight(glowColor, 2.0, lightDist, 2);
-    eyeRightLight.position.copy(eyeRightSprite.position);
-    model.add(eyeRightLight);
-
-    // Store references for pulsing in update()
-    this.eyeGlowSprites = [eyeLeftSprite, eyeRightSprite];
-    this.eyeGlowLights = [eyeLeftLight, eyeRightLight];
+    const { sprites, lights } = attachEstimatedEyeGlow(model, center, size);
+    this.eyeGlowSprites = sprites;
+    this.eyeGlowLights = lights;
   }
 
   applyTexture(texturePath) {
@@ -1022,23 +883,7 @@ class ArcticFox {
   _setTextureOnModel() {
     if (!this.textureMap || !this.model) return;
     console.log('[scene] Applying texture as matcap to model');
-    let applied = 0;
-    this.model.traverse((child) => {
-      if (child.isMesh) {
-        const name = (child.name || '').toLowerCase();
-        if (name.includes('eye') || name.includes('iris') || name.includes('pupil')) return;
-
-        // Use MeshMatcapMaterial — maps texture based on surface normals relative to camera
-        // This gives a consistent material look regardless of UV quality
-        child.material = new THREE.MeshMatcapMaterial({
-          matcap: this.textureMap,
-          side: THREE.DoubleSide,
-          flatShading: false,
-        });
-        child.material.needsUpdate = true;
-        applied++;
-      }
-    });
+    const applied = applyThemeMatcap(this.model, this.textureMap);
     console.log('[scene] Matcap texture applied to', applied, 'meshes');
   }
 
@@ -3287,7 +3132,15 @@ async function init() {
     } else if (mainModel) {
       fox.loadModel(mainModel);
     }
-    if (modelTexture) {
+    if (modelTexture && useProceduralTree) {
+      fox.textureReady = new THREE.TextureLoader().loadAsync('/images/' + encodeURIComponent(modelTexture))
+        .then(texture => {
+          const applied = applyThemeMatcap(gaiaTree, texture, { canopyOnly: true });
+          console.log('[scene] GAIA texture applied to', applied, 'canopy meshes');
+        }).catch(error => {
+          console.error('[scene] Failed to apply GAIA texture:', modelTexture, error);
+        });
+    } else if (modelTexture) {
       fox.applyTexture(modelTexture);
     }
 

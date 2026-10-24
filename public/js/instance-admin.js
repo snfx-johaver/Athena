@@ -5,6 +5,9 @@
   const configUrl = '/api/instance/admin/config';
   let config = null;
   let catalogue = [];
+  let models = [];
+  let textures = [];
+  let previewRevision = 0;
 
   function status(id, message, success) {
     const node = byId(id);
@@ -57,11 +60,49 @@
     const profile = config?.themeProfiles?.[byId('instance-theme').value];
     if (profile) {
       byId('instance-color-mode').value = profile.design.colorMode;
-      byId('instance-model-override').value = profile.design.modelOverride;
-      byId('instance-spine-model-override').value = profile.design.spineModelOverride;
-      byId('instance-texture-override').value = profile.design.modelTextureOverride;
+      renderAssetOptions('instance-model-override', models, profile.design.modelOverride, 'Theme default');
+      renderAssetOptions('instance-spine-model-override', models, profile.design.spineModelOverride, 'Procedural spine');
+      renderAssetOptions('instance-texture-override', textures, profile.design.modelTextureOverride, 'Theme default');
+      byId('instance-glowing-eyes').checked = profile.glowingEyes;
     }
+    previewRevision++;
+    window.SNFXThemePreview?.clear();
+    status('instance-preview-status', '');
     renderThemeDescription();
+  }
+
+  function renderAssetOptions(id, assets, selected, defaultLabel) {
+    const select = byId(id);
+    select.replaceChildren();
+    addOption(select, '', defaultLabel);
+    assets.forEach(name => addOption(select, name, name));
+    // Keep saved customizations even if their files are temporarily unavailable.
+    if (selected && !assets.includes(selected)) addOption(select, selected, `${selected} (unavailable)`);
+    select.value = selected || '';
+  }
+
+  function selectedDesign() {
+    return {
+      themeId: byId('instance-theme').value,
+      colorMode: byId('instance-color-mode').value,
+      modelOverride: byId('instance-model-override').value,
+      spineModelOverride: byId('instance-spine-model-override').value,
+      modelTextureOverride: byId('instance-texture-override').value,
+      glowingEyes: byId('instance-glowing-eyes').checked,
+    };
+  }
+
+  async function previewDesign() {
+    const revision = ++previewRevision;
+    status('instance-preview-status', 'Loading selected theme models and texture...');
+    try {
+      const design = selectedDesign();
+      const theme = config.themes.find(item => item.id === design.themeId);
+      await window.SNFXThemePreview.show(design, theme);
+      if (revision === previewRevision) status('instance-preview-status', 'Selected theme preview loaded.', true);
+    } catch (error) {
+      if (revision === previewRevision) status('instance-preview-status', `Preview failed: ${error.message}`, false);
+    }
   }
 
   function renderTracks(selectedId) {
@@ -104,23 +145,29 @@
     byId('instance-icon-preview').src = data.identity.iconUrl;
     byId('instance-theme').value = data.design.themeId;
     byId('instance-color-mode').value = data.design.colorMode;
-    byId('instance-model-override').value = data.design.modelOverride;
-    byId('instance-spine-model-override').value = data.design.spineModelOverride;
-    byId('instance-texture-override').value = data.design.modelTextureOverride;
     byId('instance-music-mode').value = data.music.mode;
     byId('instance-music-logged-in').checked = data.music.playWhenLoggedIn;
     renderThemeOptions(data.themes, data.design.themeId);
+    selectThemeProfile();
   }
 
   async function load() {
+    byId('instance-design-save').disabled = true;
+    byId('instance-design-preview').disabled = true;
     try {
-      const [data, musicData] = await Promise.all([
+      const [data, musicData, modelData, textureData] = await Promise.all([
         request(configUrl),
         request('/api/instance/music/tracks'),
+        request('/api/models'),
+        request('/api/textures'),
       ]);
+      models = modelData.filter(name => /\.(glb|gltf)$/i.test(name));
+      textures = textureData;
       catalogue = musicData.tracks || [];
       populate(data);
       renderTracks(data.music.defaultTrackId);
+      byId('instance-design-save').disabled = false;
+      byId('instance-design-preview').disabled = false;
     } catch (error) {
       status('instance-identity-status', `Could not load identity settings: ${error.message}`, false);
       status('instance-design-status', `Could not load design settings: ${error.message}`, false);
@@ -146,13 +193,7 @@
   }
 
   async function saveDesign() {
-    const payload = {
-      themeId: byId('instance-theme').value,
-      colorMode: byId('instance-color-mode').value,
-      modelOverride: byId('instance-model-override').value,
-      spineModelOverride: byId('instance-spine-model-override').value,
-      modelTextureOverride: byId('instance-texture-override').value,
-    };
+    const payload = selectedDesign();
     const data = await request('/api/instance/admin/design', {
       method: 'PUT',
       headers: headers(),
@@ -162,7 +203,7 @@
     status('instance-design-status', 'Design saved. Reload the site to see model changes.', true);
     window.dispatchEvent(new CustomEvent('snfx:instance-presentation', { detail: data }));
     await load();
-    window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
+    window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved', { detail: { source: 'design' } }));
   }
 
   async function saveMusic() {
@@ -228,9 +269,11 @@
     }
   });
   byId('instance-design-save').addEventListener('click', async () => {
+    byId('instance-design-save').disabled = true;
     status('instance-design-status', 'Saving…');
     try { await saveDesign(); } catch (error) {
       status('instance-design-status', error.message, false);
+      byId('instance-design-save').disabled = false;
     }
   });
   byId('instance-music-save').addEventListener('click', async () => {
@@ -240,9 +283,22 @@
     }
   });
   byId('instance-theme').addEventListener('change', selectThemeProfile);
-  window.addEventListener('snfx:instance-settings-saved', () => void load());
+  byId('instance-design-preview').addEventListener('click', previewDesign);
+  for (const id of ['instance-model-override', 'instance-spine-model-override',
+    'instance-texture-override', 'instance-glowing-eyes']) {
+    byId(id).addEventListener('change', () => {
+      previewRevision++;
+      window.SNFXThemePreview?.clear();
+      status('instance-preview-status', 'Selections changed. Preview again to inspect them.');
+    });
+  }
+  window.addEventListener('snfx:instance-settings-saved', event => {
+    if (event.detail?.source !== 'design') void load();
+  });
   byId('instance-icon').addEventListener('change', event => upload(event.target.files[0], 'icon'));
   byId('instance-music-upload').addEventListener('change', event => upload(event.target.files[0], 'music'));
 
+  byId('instance-design-save').disabled = true;
+  byId('instance-design-preview').disabled = true;
   window.SNFXInstanceAdmin = Object.freeze({ load });
 }());

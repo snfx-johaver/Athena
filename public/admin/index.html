@@ -165,7 +165,6 @@
         <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
         <a href="#appearance" class="sidebar-link" data-panel="appearance">Colors &amp; Effects</a>
-        <a href="#models3d" class="sidebar-link" data-panel="models3d">3D Models</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
         <a href="#integrations" class="sidebar-link" data-panel="integrations">Integrations</a>
@@ -228,9 +227,6 @@
         <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
         <a href="#appearance" class="sidebar-link" data-panel="appearance">Colors &amp; Effects</a>
-        <a href="#" class="sidebar-link" data-panel="models3d">
-          <span class="icon fox-emoji" aria-hidden="true">🦊</span> 3D Models
-        </a>
         </div>
         <div class="sidebar-group">
           <div class="sidebar-group-label">Connections</div>
@@ -1662,7 +1658,7 @@
 
       <div class="panel" id="panel-design">
         <h2>Layout &amp; Theme</h2>
-        <p class="panel-desc">Select a shared visual theme and optional model overrides. Each theme uses the same application components and responsive layout.</p>
+        <p class="panel-desc">Select a theme to edit its own models, texture and visual settings. Save Design applies the selected theme; other themes retain their settings.</p>
         <div class="settings-sections">
           <div class="content-block">
             <h3>Theme</h3>
@@ -1681,20 +1677,29 @@
             <div id="instance-theme-description" class="block-desc"></div>
           </div>
           <div class="content-block">
-            <h3>3D Asset Overrides</h3>
-            <p class="block-desc">Optional filenames from the existing public model/image folders. Leave blank to use each theme’s supported default.</p>
+            <h3>Theme Models &amp; Texture</h3>
+            <p class="block-desc">These selections belong only to the theme above. Theme default keeps the theme's built-in model or GAIA canopy.</p>
             <div class="form-group">
-              <label for="instance-model-override">Main model filename</label>
-              <input type="text" id="instance-model-override" class="input" maxlength="100" />
+              <label for="instance-model-override">Main model</label>
+              <select id="instance-model-override" class="input"></select>
             </div>
             <div class="form-group">
-              <label for="instance-spine-model-override">Spine model filename</label>
-              <input type="text" id="instance-spine-model-override" class="input" maxlength="100" />
+              <label for="instance-spine-model-override">Spine model (below main)</label>
+              <select id="instance-spine-model-override" class="input"></select>
             </div>
             <div class="form-group">
-              <label for="instance-texture-override">Texture filename</label>
-              <input type="text" id="instance-texture-override" class="input" maxlength="100" />
+              <label for="instance-texture-override">Texture</label>
+              <select id="instance-texture-override" class="input"></select>
             </div>
+            <label class="checkbox-label">
+              <input type="checkbox" id="instance-glowing-eyes" />
+              Glowing eyes
+            </label>
+            <button type="button" class="btn" id="instance-design-preview">Preview Theme Models</button>
+            <div class="form-group" id="model-preview-group" style="display:none;">
+              <canvas id="model-preview-canvas" class="model-preview-canvas" aria-label="Selected theme model preview"></canvas>
+            </div>
+            <div id="instance-preview-status" class="status-msg" role="status"></div>
             <button type="button" class="btn btn-primary" id="instance-design-save">Save Design</button>
             <div id="instance-design-status" class="status-msg" role="status"></div>
           </div>
@@ -1735,48 +1740,6 @@
             </div>
             <div id="instance-music-tracks" class="instance-music-tracks"></div>
             <div id="instance-music-upload-status" class="status-msg" role="status"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 3D Models Panel -->
-      <div class="panel" id="panel-models3d">
-        <h2>3D Models</h2>
-        <p class="panel-desc">Configure 3D models and textures displayed on the site.</p>
-
-        <div class="settings-sections">
-          <div class="content-block">
-            <h3><span class="fox-emoji">🦊</span> Model &amp; Texture</h3>
-            <p class="block-desc">Select the main model and optionally apply a texture to it.</p>
-            <div class="form-group">
-              <label for="set-main-model">Main Model (center)</label>
-              <select id="set-main-model" class="input" title="Main 3D model"></select>
-            </div>
-            <div class="form-group" id="model-preview-group" style="display:none;">
-              <canvas id="model-preview-canvas" class="model-preview-canvas"></canvas>
-            </div>
-            <div class="form-group">
-              <label for="set-model-texture">Texture (applied to main model)</label>
-              <select id="set-model-texture" class="input" title="Model texture">
-                <option value="">(none — use default shader)</option>
-              </select>
-            </div>
-            <div class="form-group" id="texture-preview-group" style="display:none;">
-              <img id="texture-preview" class="texture-preview" alt="Texture preview" />
-            </div>
-            <div class="form-group glowing-eyes-group">
-              <label for="set-glowing-eyes">Glowing Eyes</label>
-              <label class="toggle-switch">
-                <input type="checkbox" id="set-glowing-eyes">
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-            <div class="form-group">
-              <label for="set-spine-model">Spine Model (below main)</label>
-              <select id="set-spine-model" class="input" title="Spine model"></select>
-            </div>
-            <button class="btn btn-primary" id="save-models-btn">Save Models</button>
-            <div id="models-status" class="status-msg"></div>
           </div>
         </div>
       </div>
@@ -2001,7 +1964,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=39"></script>
+  <script type="module" src="/js/scene.js?v=40"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
@@ -2015,10 +1978,11 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=98"></script>
+  <script src="/js/admin.js?v=99"></script>
   <script src="/js/platform-updates.js?v=2"></script>
   <script src="/js/admin-boards.js?v=1"></script>
-  <script src="/js/instance-admin.js?v=2"></script>
+  <script src="/js/theme-model-preview.js?v=1"></script>
+  <script src="/js/instance-admin.js?v=3"></script>
   <script src="/js/instance-presentation.js?v=3"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->

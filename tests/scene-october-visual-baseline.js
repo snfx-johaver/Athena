@@ -66,8 +66,9 @@ check('hero composition matches the October responsive positions', () => {
 });
 
 check('scene cache version advances beyond the merged v37 reference', () => {
-  assert.match(index, /\/js\/scene\.js\?v=38/);
-  assert.match(admin, /\/js\/scene\.js\?v=38/);
+  for (const html of [index, admin]) {
+    assert.ok(Number(html.match(/\/js\/scene\.js\?v=(\d+)/)?.[1]) >= 40);
+  }
 });
 
 check('later nonvisual viewport and low-power safeguards remain intact', () => {

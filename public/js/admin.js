@@ -426,7 +426,6 @@
     shortlinks: 'content',
     command: 'frost',
     widgets: 'frost',
-    models3d: 'appearance',
     appearance: 'appearance',
     layout: 'appearance',
     integrations: 'connections',
@@ -458,7 +457,6 @@
     appearance: 'Colors & Effects',
     layout: 'Pages & Order',
     music: 'Music',
-    models3d: '3D Models',
     settings: 'Settings',
     updates: 'Updates',
   };
@@ -3314,155 +3312,6 @@
     document.getElementById('set-default-frost-mic').value =
       defaults.frostMicEnabled === true ? 'on' : 'off';
 
-    // Load available models for dropdowns
-    try {
-      const models = await (await fetch('/api/models', { headers: headers() })).json();
-      const mainSelect = document.getElementById('set-main-model');
-      const spineSelect = document.getElementById('set-spine-model');
-      const noneOption = '<option value="">(none — use procedural)</option>';
-      mainSelect.innerHTML = noneOption + models.map(m =>
-        `<option value="${escapeHtml(m)}" ${m === settings.mainModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
-      ).join('');
-      spineSelect.innerHTML = noneOption + models.map(m =>
-        `<option value="${escapeHtml(m)}" ${m === settings.spineModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
-      ).join('');
-
-      // Glowing eyes toggle
-      document.getElementById('set-glowing-eyes').checked = settings.glowingEyes !== false;
-
-    } catch (e) { /* models not available */ }
-
-    // Load textures
-    try {
-      const textures = await (await fetch('/api/textures', { headers: headers() })).json();
-      const texSelect = document.getElementById('set-model-texture');
-      const noneTexOpt = '<option value="">(none — use default fur shader)</option>';
-      texSelect.innerHTML = noneTexOpt + textures.map(t =>
-        `<option value="${escapeHtml(t)}" ${t === settings.modelTexture ? 'selected' : ''}>${escapeHtml(t)}</option>`
-      ).join('');
-
-      // Show preview when a texture is selected
-      const previewGroup = document.getElementById('texture-preview-group');
-      const previewImg = document.getElementById('texture-preview');
-      function updateTexturePreview() {
-        const val = texSelect.value;
-        if (val) {
-          previewImg.src = '/images/' + encodeURIComponent(val);
-          previewGroup.style.display = 'block';
-        } else {
-          previewGroup.style.display = 'none';
-        }
-      }
-      texSelect.onchange = updateTexturePreview;
-      updateTexturePreview();
-    } catch (e) { /* textures not available */ }
-
-    // 3D Model preview
-    setupModelPreview();
-  }
-
-  // ---- 3D MODEL PREVIEW (inline Three.js) ----
-  let modelPreviewRenderer, modelPreviewScene, modelPreviewCamera, modelPreviewAnimId;
-  let modelPreviewModel, previewThreeLoaded = false;
-
-  function setupModelPreview() {
-    const mainSelect = document.getElementById('set-main-model');
-    mainSelect.onchange = () => updateModelPreview(mainSelect.value);
-    updateModelPreview(mainSelect.value);
-  }
-
-  function loadPreviewDeps() {
-    if (previewThreeLoaded) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      // Use inline module with explicit CDN URLs (no importmap needed)
-      const s2 = document.createElement('script');
-      s2.type = 'module';
-      s2.textContent = `
-        import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
-        import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
-        window.__adminTHREE = THREE;
-        window.__adminGLTF = GLTFLoader;
-        window.dispatchEvent(new Event('admin-three-ready'));
-      `;
-      document.head.appendChild(s2);
-      window.addEventListener('admin-three-ready', () => { previewThreeLoaded = true; resolve(); }, { once: true });
-      setTimeout(() => reject(new Error('Three.js load timeout')), 10000);
-    });
-  }
-
-  async function updateModelPreview(filename) {
-    const group = document.getElementById('model-preview-group');
-    const canvas = document.getElementById('model-preview-canvas');
-    if (!filename) {
-      group.style.display = 'none';
-      if (modelPreviewAnimId) { cancelAnimationFrame(modelPreviewAnimId); modelPreviewAnimId = null; }
-      return;
-    }
-    group.style.display = 'block';
-
-    try {
-      await loadPreviewDeps();
-    } catch (e) {
-      console.warn('[admin] Failed to load Three.js for preview:', e);
-      return;
-    }
-
-    const THREE = window.__adminTHREE;
-    const GLTFLoader = window.__adminGLTF;
-
-    // Init renderer once
-    if (!modelPreviewRenderer) {
-      modelPreviewScene = new THREE.Scene();
-      modelPreviewCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-      modelPreviewCamera.position.set(0, 0.5, 3);
-      modelPreviewRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-      modelPreviewRenderer.setSize(200, 200);
-      modelPreviewRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      modelPreviewRenderer.setClearColor(0x1a1a2e);
-      modelPreviewRenderer.outputColorSpace = THREE.SRGBColorSpace;
-
-      const amb = new THREE.AmbientLight(0xffffff, 0.6);
-      modelPreviewScene.add(amb);
-      const dir = new THREE.DirectionalLight(0xffffff, 1.2);
-      dir.position.set(2, 3, 4);
-      modelPreviewScene.add(dir);
-      const rim = new THREE.DirectionalLight(0x6c63ff, 0.5);
-      rim.position.set(-2, 0, -2);
-      modelPreviewScene.add(rim);
-    }
-
-    // Remove old model
-    if (modelPreviewModel) {
-      modelPreviewScene.remove(modelPreviewModel);
-      modelPreviewModel = null;
-    }
-    if (modelPreviewAnimId) { cancelAnimationFrame(modelPreviewAnimId); modelPreviewAnimId = null; }
-
-    // Load new model
-    const loader = new GLTFLoader();
-    try {
-      const gltf = await new Promise((resolve, reject) => {
-        loader.load('/models/' + filename, resolve, undefined, reject);
-      });
-      const model = gltf.scene;
-      const box = new THREE.Box3().setFromObject(model);
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-      const maxDim = Math.max(size.x, size.y, size.z);
-      model.scale.setScalar(1.8 / maxDim);
-      model.position.sub(center.multiplyScalar(1.8 / maxDim));
-      modelPreviewScene.add(model);
-      modelPreviewModel = model;
-
-      function animate() {
-        modelPreviewAnimId = requestAnimationFrame(animate);
-        model.rotation.y += 0.01;
-        modelPreviewRenderer.render(modelPreviewScene, modelPreviewCamera);
-      }
-      animate();
-    } catch (e) {
-      console.warn('[admin] Failed to load model preview:', e);
-    }
   }
 
   // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----
@@ -3587,22 +3436,6 @@
     wireInfraRow(div, containerId);
     div.querySelector('[data-field="name"]').focus();
   };
-
-  // Save 3D model + texture selection
-  document.getElementById('save-models-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('models-status');
-    const data = {
-      mainModel: document.getElementById('set-main-model').value,
-      spineModel: document.getElementById('set-spine-model').value,
-      glowingEyes: document.getElementById('set-glowing-eyes').checked,
-      modelTexture: document.getElementById('set-model-texture').value,
-    };
-    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
-    statusEl.textContent = res.ok ? '✓ Models saved — reload site to see changes' : '✕ Failed';
-    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
-    if (res.ok) window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
-    setTimeout(() => { statusEl.textContent = ''; }, 5000);
-  });
 
   document.getElementById('save-settings-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('settings-status');

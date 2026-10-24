@@ -19,6 +19,211 @@ const {
 const { createInstancePresentationRouter } = require('../lib/instancePresentationRouter');
 const { switchDesign, rememberDesign, effectiveModels } = require('../lib/instanceThemeSettings');
 
+async function testThemeAdmin() {
+  const { profiles } = require('../lib/instanceThemeSettings');
+  const { listThemes } = require('../lib/instanceThemes');
+  const nodes = new Map();
+  const events = new Map();
+  function element() {
+    return {
+      value: '', checked: false, children: [], style: {}, listeners: new Map(),
+      addEventListener(name, handler) { this.listeners.set(name, handler); },
+      replaceChildren() { this.children = []; },
+      appendChild(child) { this.children.push(child); },
+      append(...children) { this.children.push(...children); },
+    };
+  }
+  const byId = id => {
+    if (!nodes.has(id)) nodes.set(id, element());
+    return nodes.get(id);
+  };
+  let design = { ...DEFAULT_INSTANCE_SETTINGS.design, modelOverride: 'fox.glb', modelTextureOverride: 'fox.webp' };
+  let settings = {
+    mainModel: 'fox.glb', modelTexture: 'fox.webp', glowingEyes: true,
+    defaults: { music: 'random', frostMicEnabled: false },
+  };
+  let fail = '';
+  let writes = 0;
+  let preview;
+  const context = {
+    document: { getElementById: byId, createElement: element },
+    window: {
+      addEventListener(name, handler) { events.set(name, handler); },
+      dispatchEvent(event) { events.get(event.type)?.(event); },
+      SNFXThemePreview: { clear() {}, async show(payload, theme) { preview = { payload, theme }; } },
+    },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+    fetch: async (url, options = {}) => {
+      if (url === fail) return { ok: false, status: 503, json: async () => ({ error: 'planted unavailable' }) };
+      let body;
+      if (url.endsWith('/config')) body = {
+        identity: DEFAULT_INSTANCE_SETTINGS.identity, design, music: DEFAULT_INSTANCE_SETTINGS.music,
+        themes: listThemes(), themeProfiles: profiles(settings, design),
+      };
+      else if (url.endsWith('/tracks')) body = { tracks: [] };
+      else if (url === '/api/models') body = ['fox.glb', 'robot2.glb', 'scifi_drone2.glb', 'spine.glb'];
+      else if (url === '/api/textures') body = ['fox.webp', 'theme-space-matcap.png', 'theme-gaia-matcap.png'];
+      else if (url.endsWith('/design')) {
+        assert.equal(options.method, 'PUT');
+        assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
+        const prepared = switchDesign(settings, design, JSON.parse(options.body));
+        settings = prepared.settings;
+        design = prepared.design;
+        body = { design };
+        writes++;
+      } else throw new Error(`Unexpected Admin request: ${url}`);
+      return { ok: true, json: async () => structuredClone(body) };
+    },
+  };
+  context.window.snfxAdminCsrfToken = 'fixture-csrf';
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'instance-admin.js'), 'utf8'), context);
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const choose = async themeId => {
+    byId('instance-theme').value = themeId;
+    await byId('instance-theme').listeners.get('change')();
+  };
+  const save = async () => {
+    await byId('instance-design-save').listeners.get('click')();
+    await settle();
+  };
+  await context.window.SNFXInstanceAdmin.load();
+  assert.equal(byId('instance-model-override').value, 'fox.glb');
+  assert.equal(byId('instance-texture-override').value, 'fox.webp');
+  await choose('space');
+  assert.equal(byId('instance-model-override').value, '', 'Space must not inherit Frost');
+  assert.equal(byId('instance-glowing-eyes').checked, false);
+  byId('instance-model-override').value = 'robot2.glb';
+  byId('instance-spine-model-override').value = 'custom-satellite.glb';
+  byId('instance-texture-override').value = 'theme-space-matcap.png';
+  byId('instance-glowing-eyes').checked = true;
+  await byId('instance-design-preview').listeners.get('click')();
+  assert.equal(preview.payload.themeId, 'space');
+  assert.equal(preview.theme.id, 'space');
+  assert.equal(preview.payload.spineModelOverride, 'custom-satellite.glb');
+  assert.equal(preview.payload.modelTextureOverride, 'theme-space-matcap.png');
+  assert.equal(writes, 0, 'Preview must never persist settings');
+  await save();
+  assert.equal(writes, 1);
+  assert.equal(design.themeId, 'space');
+  await choose('gaia');
+  assert.equal(byId('instance-model-override').value, '');
+  assert.equal(byId('instance-texture-override').value, '');
+  await save();
+  await choose('frost');
+  assert.equal(byId('instance-model-override').value, 'fox.glb');
+  assert.equal(byId('instance-texture-override').value, 'fox.webp');
+  assert.equal(byId('instance-glowing-eyes').checked, true);
+  await save();
+  await choose('space');
+  assert.equal(byId('instance-spine-model-override').value, 'custom-satellite.glb');
+  assert.ok(byId('instance-spine-model-override').children.some(option =>
+    option.value === 'custom-satellite.glb' && /unavailable/.test(option.textContent)));
+  assert.equal(byId('instance-texture-override').value, 'theme-space-matcap.png');
+  assert.equal(settings.defaults.music, 'random');
+  assert.equal(settings.defaults.frostMicEnabled, false);
+  fail = '/api/instance/admin/design';
+  await save();
+  assert.equal(design.themeId, 'frost', 'Failed save must not change the active theme');
+  assert.match(byId('instance-design-status').textContent, /planted unavailable/);
+  fail = '/api/models';
+  await context.window.SNFXInstanceAdmin.load();
+  assert.equal(byId('instance-design-save').disabled, true);
+  assert.equal(byId('instance-design-preview').disabled, true);
+  assert.match(byId('instance-design-status').textContent, /Could not load/);
+  console.log('Selected-theme Admin saves/previews, overrides, round trips and failure controls passed.');
+}
+
+function testThemeAssets() {
+  const { PNG } = require('pngjs');
+  const { generate } = require('../scripts/generate-theme-textures');
+  const publicDir = path.join(__dirname, '..', 'public');
+  for (const theme of require('../lib/instanceThemes').listThemes()) {
+    const resolved = effectiveModels({}, { ...DEFAULT_INSTANCE_SETTINGS.design, themeId: theme.id }, publicDir);
+    if (theme.id === 'frost') {
+      assert.equal(resolved.modelTexture, '', 'Do not inject a video into the Frost image loader');
+    } else {
+      assert.equal(resolved.modelTexture, `theme-${theme.id}-matcap.png`);
+      const bytes = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
+      assert.deepEqual(bytes, generate(theme.id));
+      const image = PNG.sync.read(bytes);
+      assert.equal(image.width, 256);
+      assert.equal(image.height, 256);
+      assert.ok(new Set(image.data).size > 128, 'Texture must decode to nontrivial lighting data');
+    }
+    if (!resolved.mainModel) continue;
+    const bytes = fs.readFileSync(path.join(publicDir, 'models', resolved.mainModel));
+    assert.equal(bytes.toString('utf8', 0, 4), 'glTF');
+    assert.equal(bytes.readUInt32LE(4), 2);
+    assert.equal(bytes.readUInt32LE(8), bytes.length);
+    const json = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+    assert.ok(json.meshes.length > 0);
+    assert.ok(json.accessors.some(accessor => accessor.type === 'VEC3' && accessor.count > 30));
+    assert.equal(json.buffers[0].uri, undefined, 'Default GLB geometry must be self-contained');
+  }
+}
+
+function testThemeMatcap() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-assets.js'), 'utf8');
+  const helper = source.slice(source.indexOf('export function applyThemeMatcap'),
+    source.indexOf('export function buildProceduralGaiaTree')).replaceAll('export ', '');
+  assert.ok(helper.length > 500);
+  let computed = 0;
+  const mesh = name => ({
+    isMesh: true, name, material: { dispose() {} },
+    geometry: {
+      getAttribute() { return null; },
+      computeVertexNormals() { computed++; },
+    },
+  });
+  const body = mesh('body');
+  const eye = mesh('left-eye');
+  const leaf = mesh('gaia-leaf');
+  const context = {
+    THREE: {
+      SRGBColorSpace: 'srgb', DoubleSide: 2,
+      MeshMatcapMaterial: class { constructor(options) { Object.assign(this, options); } dispose() {} },
+    },
+  };
+  vm.runInNewContext(helper, context);
+  const model = { traverse(fn) { [body, eye, leaf].forEach(fn); } };
+  const texture = {};
+  assert.equal(context.applyThemeMatcap(model, texture), 2);
+  assert.equal(computed, 2, 'Unlit GLBs must acquire normals before matcap shading');
+  assert.equal(body.material.matcap, texture);
+  assert.equal(eye.material.matcap, undefined);
+  assert.equal(texture.colorSpace, 'srgb');
+  assert.equal(context.applyThemeMatcap(model, texture, { canopyOnly: true }), 1);
+  assert.equal(leaf.material.transparent, true);
+  assert.equal(leaf.material.depthWrite, false);
+  assert.equal(body.material.transparent, false);
+  const tree = {
+    position: { set(x, y, z) { Object.assign(this, { x, y, z }); } },
+    scale: { setScalar(value) { this.value = value; } },
+  };
+  context.fitGaiaTreeViewport(tree, 390, 844);
+  assert.equal(tree.position.x, 4, 'Match the mobile camera target');
+  assert.ok(tree.scale.value < 0.46, 'Portrait canopy must fit the narrow horizontal field of view');
+  context.fitGaiaTreeViewport(tree, 1280, 900);
+  assert.equal(tree.scale.value, 1);
+  assert.equal(tree.position.x, 0);
+}
+
+async function testThemePreviewLoading() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-preview.js'), 'utf8');
+  const helper = source.match(/  async function loadAsset\([\s\S]*?\n  \}/)?.[0];
+  assert.ok(helper, 'Exercise the shipped asset error wrapper');
+  const context = {};
+  vm.runInNewContext(helper, context);
+  const model = { scene: true };
+  assert.equal(await context.loadAsset({ loadAsync: async () => model }, '/models/fox.glb', 'main model'), model);
+  await assert.rejects(context.loadAsset({
+    loadAsync: async () => { throw { type: 'error' }; },
+  }, '/images/missing.png', 'texture'), /Could not load texture \(\/images\/missing.png\): error/);
+  await assert.rejects(context.loadAsset({
+    loadAsync: async () => { throw new Error('404'); },
+  }, '/models/missing.glb', 'spine model'), /Could not load spine model.*404/);
+}
+
 function memoryRepository(seed = {}) {
   const values = new Map(Object.entries(seed).map(([key, value]) => [`system/${key}`, value]));
   return {
@@ -247,6 +452,10 @@ async function testFrostAccentOverride() {
   assert.throws(() => normalizeDesign({ modelOverride: '../fox.glb' }), SettingsValidationError);
   assert.throws(() => normalizeMusic({ mode: 'loop' }), SettingsValidationError);
   await testFrostAccentOverride();
+  await testThemeAdmin();
+  testThemeAssets();
+  testThemeMatcap();
+  await testThemePreviewLoading();
   const { getTheme } = require('../lib/instanceThemes');
   const space = getTheme('space');
   assert.equal(space.colors.dark.bg, '#050b16');
