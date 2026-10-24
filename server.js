@@ -32,6 +32,9 @@ const { createFrostPresentationRouter } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
+const { createUpdatesRouter, updateMaintenance } = require('./lib/platformUpdates');
+const { product: platformProduct } = require('./lib/platformRelease');
+const { platformSchema } = require('./lib/platformSchema');
 const postOrder = require('./lib/postOrder');
 const { searchSearxng } = require('./lib/searxngSearch');
 const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
@@ -799,6 +802,10 @@ function pingRedis({ host, port }, timeoutMs = 2500) {
 // ---- INIT DATA ----
 async function initData() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (process.env.ATHENA_INSTANCE_MODE === 'clean'
+      && (!readJSON('content.json') || !readJSON('settings.json'))) {
+    throw new Error('Clean instance state is missing or invalid; restore persistent data instead of seeding legacy content');
+  }
 
   // Initialize site content
   if (!readJSON('content.json')) {
@@ -829,8 +836,8 @@ async function initData() {
     });
   }
 
-  // Seed initial blog post if none exist
-  try {
+  // Legacy deployments retain their seed behavior; clean installs begin without personal content.
+  if (process.env.ATHENA_INSTANCE_MODE !== 'clean') try {
     const existingPosts = await dal.posts.list();
     if (existingPosts.length === 0) {
       await dal.posts.create({
@@ -975,6 +982,7 @@ app.disable('x-powered-by');
 // A route parser cannot re-limit JSON after the general parser has consumed it.
 app.use('/api/frost/keeper-native', express.json({ limit: '16kb' }));
 app.use(express.json({ limit: '5mb' }));
+app.use(updateMaintenance());
 // --- SECURITY: Limit URL-encoded body size ---
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
@@ -1278,6 +1286,8 @@ function verifyCsrf(req, res, next) {
   }
   next();
 }
+
+app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users }));
 
 app.use('/api/admin/openclaw/copilot', createCopilotAuthRouter({
   manager: copilotAuthManager,
@@ -9049,6 +9059,7 @@ app.get('/api/version', (req, res) => {
   const settings = readJSON('settings.json');
   res.status(200).json({
     version: pkg.version,
+    product: platformProduct,
     frostCommandCenterEnabled: isCommandCenterEnabled(settings),
   });
 });
@@ -9215,12 +9226,13 @@ initData().then(async () => {
     const frostBlock = schemaSrc.split('-- >>> FROST COMMAND CENTER BEGIN')[1];
     const frostSql = frostBlock && frostBlock.split('-- <<< FROST COMMAND CENTER END')[0];
     if (frostSql && frostSql.trim()) {
-      await dal.getPool().query(frostSql);
+      await dal.getPool().query(platformSchema(frostSql));
       console.log('[DAL] Frost Command Center schema applied');
     } else {
       console.warn('[DAL] Frost schema markers not found in schema.sql');
     }
   } catch (err) {
+    if (process.env.ATHENA_INSTANCE_MODE === 'clean') throw err;
     console.warn('[DAL] Frost schema note:', err.message);
   }
   // Apply the durable Agent Fabric tables. A queue record is never task truth:

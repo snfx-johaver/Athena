@@ -432,6 +432,7 @@
     audit: 'operations',
     users: 'administration',
     settings: 'administration',
+    updates: 'administration',
   };
 
   const panelLabels = {
@@ -448,6 +449,7 @@
     users: 'Users',
     models3d: '3D Models',
     settings: 'Settings',
+    updates: 'Updates',
   };
 
   function activateAdminPanel(panel, updateLocation = true) {

@@ -171,6 +171,7 @@
       <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
         <a href="#users" class="sidebar-link" data-panel="users">Users</a>
         <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
+        <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
       </div>
     </nav>
 
@@ -242,6 +243,7 @@
         <a href="#" class="sidebar-link" data-panel="settings">
           <span class="icon" aria-hidden="true">⚙️</span> Settings
         </a>
+        <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
         </div>
       </nav>
     </aside>
@@ -1442,6 +1444,26 @@
         </div>
       </div>
 
+      <section class="panel" id="panel-updates" aria-labelledby="updates-heading">
+        <h2 id="updates-heading">ATHENA OS Updates</h2>
+        <p class="panel-desc">Platform releases preserve instance configuration, content, assets and secrets. Updates run on the configured host, not in this web application.</p>
+        <div class="content-block">
+          <dl>
+            <dt>Installed version</dt><dd id="updates-installed">Loading</dd>
+            <dt>Latest verified version</dt><dd id="updates-latest">Not checked</dd>
+            <dt>Availability</dt><dd id="updates-availability">Unknown</dd>
+            <dt>Host executor</dt><dd id="updates-executor">Unknown</dd>
+            <dt>Current operation</dt><dd id="updates-operation">No recorded operation</dd>
+          </dl>
+          <p id="updates-message" role="status" aria-live="polite"></p>
+          <pre id="updates-release" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+          <button type="button" class="btn btn-secondary" id="updates-check">Check for updates</button>
+          <button type="button" class="btn btn-secondary" id="updates-preflight" disabled>Pre-update validation</button>
+          <button type="button" class="btn btn-primary" id="updates-apply" disabled>Update</button>
+          <p class="block-desc">Applying an update briefly stops the application. A named checkpoint includes the application image, database and persistent state. Failed updates attempt verified rollback; interrupted operations require host recovery. Checkpoints contain secrets and must remain private.</p>
+        </div>
+      </section>
+
       <!-- Settings Panel -->
       <div class="panel" id="panel-settings">
         <h2>Settings</h2>
@@ -1823,6 +1845,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/admin.js?v=96"></script>
+  <script src="/js/platform-updates.js?v=1"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

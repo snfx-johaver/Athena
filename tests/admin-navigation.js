@@ -123,7 +123,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
     Frost: ['command', 'widgets', 'models3d'],
     Connections: ['integrations', 'database'],
     Operations: ['logs', 'audit'],
-    Administration: ['users', 'settings'],
+    Administration: ['users', 'settings', 'updates'],
   };
   const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);
   assert(drawer, 'mobile sidebar navigation is missing');

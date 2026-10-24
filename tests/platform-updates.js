@@ -1,0 +1,351 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const vm = require('node:vm');
+const express = require('express');
+const { product, compareVersions, validateManifest, readBoundedJson, trustFromEnv } = require('../lib/platformRelease');
+const { createUpdateService, createUpdatesRouter, updateMaintenance } = require('../lib/platformUpdates');
+const { atomicJson, executorStatus, enqueue, readJson } = require('../lib/updateSpool');
+const { createHostUpdater, command, createDockerDriver } = require('../scripts/athena-host');
+const { generateInstall } = require('../scripts/athena-install');
+const { platformSchema } = require('../lib/platformSchema');
+const sessionGuard = require('../lib/sessionGuard');
+const { migrate } = require('../migrate/platform');
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const key = publicKey.export({ format: 'pem', type: 'spki' });
+const trust = { url: 'https://releases.example.test/stable.json', repository: 'registry.example.test/athena/app', publicKey: key };
+const release = {
+  schemaVersion: 1, version: '5.35.3', minimumVersion: '5.35.2',
+  image: `${trust.repository}@sha256:${'a'.repeat(64)}`,
+  migrationRequired: true, notes: 'Scoped test release', publishedAt: '2026-10-24T10:00:00Z', warnings: [],
+};
+const envelope = r => ({ release: r, signature: crypto.sign(null, Buffer.from(JSON.stringify(r)), privateKey).toString('base64') });
+let checks = 0;
+function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
+async function test(name, fn) { await fn(); checks++; console.log(`ok ${checks} - ${name}`); }
+function instance(name, failure) {
+  const root = path.join(temp, name);
+  fs.mkdirSync(root);
+  for (const dir of ['state', 'requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
+  const events = [];
+  let selected = product.version, healthCalls = 0;
+  const driver = {
+    preflight() { events.push('preflight'); return { version: product.version, image: `sha256:${'b'.repeat(64)}` }; },
+    pull() { events.push('pull'); return failure === 'wrong-version' ? '1.0.0' : release.version; },
+    stop() { events.push('stop'); },
+    start() { events.push('start'); },
+    backup(dir) {
+      events.push('backup');
+      if (failure === 'backup') throw new Error('backup failed');
+      for (const f of ['app-image.tar', 'database.dump']) fs.writeFileSync(path.join(dir, f), `preserved ${f}`);
+    },
+    snapshot(dir) { events.push('snapshot'); fs.writeFileSync(path.join(dir, 'state.tar.gz'), 'identity/assets/secrets'); },
+    select(image) { events.push('select'); selected = image; },
+    migrate() { events.push('migrate'); if (failure === 'migration') throw new Error('migration failed'); },
+    async health(version) {
+      events.push(`health:${version}`); healthCalls++;
+      if (failure === 'rollback' || (failure === 'health' && healthCalls === 1)) throw new Error('health failed');
+    },
+    restore() { events.push('restore'); selected = product.version; },
+  };
+  return { root, events, driver, selected: () => selected, updater: createHostUpdater({ root }, driver, async () => release) };
+}
+
+async function main() {
+  check('single authoritative product version and numeric semantic comparison', () => {
+    assert.equal(product.version, require('../package.json').version);
+    assert.equal(compareVersions('5.9.0', '5.10.0'), -1);
+    assert.throws(() => compareVersions('1.0.0;sh', '1.0.0'));
+  });
+  check('signature, pinned digest, metadata and compatibility negative controls', () => {
+    assert.equal(validateManifest(envelope(release), trust).version, release.version);
+    assert.throws(() => validateManifest({ ...envelope(release), release: { ...release, notes: 'tampered' } }, trust));
+    for (const r of [
+      { ...release, image: 'evil.test/app@sha256:' + 'a'.repeat(64) },
+      { ...release, image: trust.repository + ':latest' },
+      { ...release, image: trust.repository + '@sha256:' + 'a'.repeat(63) },
+      { ...release, version: '../../shell' },
+      { ...release, minimumVersion: '99.0.0' },
+      { ...release, migrationRequired: 'true' },
+      { ...release, publishedAt: 'not-a-date' },
+    ]) assert.throws(() => validateManifest(envelope(r), trust));
+  });
+  await test('bounded body, HTTP error, broken JSON and total deadline are observable failures', async () => {
+    const good = { fetchImpl: async () => new Response(JSON.stringify(envelope(release))) };
+    assert.equal((await readBoundedJson(trust.url, good)).release.version, release.version);
+    await assert.rejects(readBoundedJson(trust.url, { ...good, maxBytes: 5 }), /size limit/);
+    await assert.rejects(readBoundedJson(trust.url, { fetchImpl: async () => new Response('no', { status: 500 }) }), /HTTP 500/);
+    await assert.rejects(readBoundedJson(trust.url, { fetchImpl: async () => new Response('broken') }));
+    await assert.rejects(readBoundedJson(trust.url, {
+      timeoutMs: 10,
+      fetchImpl: async (_, options) => new Response(new ReadableStream({
+        start(controller) { options.signal.addEventListener('abort', () => controller.error(new Error('deadline'))); },
+      })),
+    }), /deadline/);
+  });
+  const keyFile = path.join(temp, 'public.pem');
+  fs.writeFileSync(keyFile, key);
+  const env = { ATHENA_RELEASE_URL: trust.url, ATHENA_RELEASE_REPOSITORY: trust.repository,
+    ATHENA_RELEASE_PUBLIC_KEY_FILE: keyFile };
+  check('unconfigured and insecure release sources fail closed', () => {
+    assert.throws(() => trustFromEnv({}));
+    assert.throws(() => trustFromEnv({ ...env, ATHENA_RELEASE_URL: 'http://localhost/manifest' }));
+    assert.throws(() => trustFromEnv({ ...env, ATHENA_RELEASE_URL: 'https://user:pass@example.test/release' }));
+  });
+  await test('configured status, throttle, preflight and durable single-request spool', async () => {
+    const i = instance('service');
+    Object.assign(env, { ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests'), ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') });
+    let time = Date.now(), loads = 0;
+    const service = createUpdateService({ env, now: () => time, loadRelease: async () => { loads++; return release; } });
+    assert.equal(service.status().latestVersion, null);
+    await service.check(); await service.check();
+    assert.equal(loads, 1);
+    assert.equal(service.status().updateAvailable, true);
+    assert.equal(service.preflight(release.version).preflight.ready, false);
+    assert.throws(() => service.apply(release.version));
+    atomicJson(path.join(i.root, 'status', 'executor.json'), { ready: true, checkedAt: new Date(time).toISOString() });
+    assert.equal(service.preflight(release.version).preflight.ready, true);
+    assert.equal(service.apply(release.version).state, 'queued');
+    assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')).image, release.image);
+    assert.throws(() => service.apply(release.version), /already queued/);
+    time += 91000;
+    assert.equal(executorStatus(env, time).available, false);
+    assert.equal(service.preflight(release.version).preflight.ready, false);
+  });
+  await test('release check failure never invents latest or update availability', async () => {
+    const service = createUpdateService({ env, loadRelease: async () => { throw new Error('test negative control'); } });
+    const result = await service.check();
+    assert.equal(result.latestVersion, null);
+    assert.equal(result.updateAvailable, false);
+    assert.match(result.checkError, /failed/);
+  });
+  await test('HTTP authorization: anonymous, expired, nonadmin, CSRF and arbitrary target controls', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+      req.session = req.headers['x-test-user'] ? {
+        authenticated: true, username: req.headers['x-test-user'],
+        createdAt: req.headers['x-expired'] ? Date.now() - 25 * 3600000 : Date.now(),
+      } : {};
+      next();
+    });
+    const service = {
+      status: () => ({ installedVersion: product.version }),
+      check: async () => ({ checked: true }),
+      preflight: () => ({ ready: true }),
+      apply: () => ({ state: 'queued' }),
+    };
+    app.use('/api/admin/updates', createUpdatesRouter({
+      requireAuth: sessionGuard.requireAuth,
+      verifyCsrf: (req, res, next) => req.headers['x-csrf-token'] === 'test-token' ? next() : res.sendStatus(403),
+      users: { getByUsername: async username => ({ role: username === 'admin' ? 'admin' : 'reader' }) }, service,
+    }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/api/admin/updates`;
+    try {
+      assert.equal((await fetch(url)).status, 401);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'reader' } })).status, 403);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin', 'x-expired': '1' } })).status, 401);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin' } })).status, 200);
+      assert.equal((await fetch(url + '/check', { method: 'POST', headers: { 'x-test-user': 'admin' } })).status, 403);
+      const headers = { 'x-test-user': 'admin', 'x-csrf-token': 'test-token', 'Content-Type': 'application/json' };
+      assert.equal((await fetch(url + '/apply', { method: 'POST', headers, body: JSON.stringify({ version: release.version, shell: 'bad' }) })).status, 400);
+      assert.equal((await fetch(url + '/apply', { method: 'POST', headers, body: JSON.stringify({ version: release.version }) })).status, 202);
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  });
+  await test('host durable success orders backup before migration and records verified version', async () => {
+    const i = instance('success');
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await i.updater.tick();
+    const op = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(op.state, 'succeeded');
+    assert.equal(op.installedVersion, release.version);
+    assert.ok(i.events.indexOf('snapshot') < i.events.indexOf('migrate'));
+    assert.equal(i.updater.validateCheckpoint(op.checkpoint).manifest.version, product.version);
+    assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), false);
+    // Named manual rollback also uses the full verified checkpoint, not a hardcoded pre-5.0 image.
+    await i.updater.restore(op.checkpoint);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
+    const file = path.join(i.root, 'recovery', op.checkpoint, 'database.dump');
+    fs.appendFileSync(file, 'corrupt');
+    const previousStops = i.events.filter(x => x === 'stop').length;
+    await assert.rejects(i.updater.restore(op.checkpoint), /checksum/);
+    assert.equal(i.events.filter(x => x === 'stop').length, previousStops);
+    assert.throws(() => i.updater.validateCheckpoint('../old'));
+  });
+  for (const failure of ['migration', 'health', 'rollback', 'backup', 'wrong-version']) {
+    await test(`host negative control: ${failure}`, async () => {
+      const i = instance(failure, failure);
+      enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+      await assert.rejects(i.updater.tick());
+      const op = readJson(path.join(i.root, 'status', 'operation.json'));
+      assert.equal(op.state, ['migration', 'health'].includes(failure) ? 'rolled_back' : failure === 'rollback' ? 'rollback_failed' : 'failed');
+      assert.equal(i.events.includes('restore'), ['migration', 'health', 'rollback'].includes(failure));
+      if (failure === 'wrong-version') assert.equal(i.events.includes('stop'), false);
+      if (failure === 'backup') assert.equal(i.events.includes('migrate'), false);
+      if (failure === 'rollback') assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), true);
+    });
+  }
+  await test('interrupted operation and exclusive host lock require explicit recovery', async () => {
+    const i = instance('interrupted');
+    atomicJson(path.join(i.root, 'status', 'operation.json'), { state: 'running', phase: 'migration' });
+    const restarted = createHostUpdater({ root: i.root }, i.driver);
+    await assert.rejects(restarted.tick(), /Interrupted/);
+    assert.equal(i.events.length, 0);
+    fs.writeFileSync(path.join(i.root, 'recovery', 'host.lock'), '12345');
+    await assert.rejects(i.updater.tick(), /EEXIST/);
+  });
+  await test('host revalidates tampered request against trusted source before stopping', async () => {
+    const i = instance('tampered');
+    atomicJson(path.join(i.root, 'requests', 'pending.json'), { id: crypto.randomUUID(), version: release.version, image: 'evil/image:latest' });
+    await assert.rejects(i.updater.tick(), /no longer valid/);
+    assert.equal(i.events.includes('stop'), false);
+  });
+  check('maintenance pauses unsafe writes and fails closed when host status is corrupt', () => {
+    const i = instance('maintenance');
+    const middleware = updateMaintenance({ ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') });
+    let next = false, status = null;
+    const response = { status(code) { status = code; return this; }, json() { return this; } };
+    atomicJson(path.join(i.root, 'status', 'operation.json'), { state: 'running' });
+    middleware({ method: 'POST' }, response, () => { next = true; });
+    assert.equal(status, 503); assert.equal(next, false);
+    middleware({ method: 'GET' }, response, () => { next = true; });
+    assert.equal(next, true);
+    next = false;
+    fs.writeFileSync(path.join(i.root, 'status', 'operation.json'), 'broken');
+    middleware({ method: 'PUT' }, response, () => { next = true; });
+    assert.equal(status, 503); assert.equal(next, false);
+  });
+  await test('interrupted backup can recover only the original image, never skip a migration rollback', async () => {
+    const i = instance('recover-original');
+    const file = path.join(i.root, 'status', 'operation.json');
+    atomicJson(file, { state: 'running', phase: 'backup', originalVersion: product.version, originalImage: `sha256:${'b'.repeat(64)}` });
+    const restarted = createHostUpdater({ root: i.root }, i.driver);
+    await assert.rejects(restarted.tick(), /Interrupted/);
+    await restarted.recoverOriginal();
+    assert.equal(readJson(file).phase, 'original_verified');
+    atomicJson(file, { state: 'running', phase: 'migration', originalVersion: product.version, originalImage: `sha256:${'b'.repeat(64)}` });
+    const late = createHostUpdater({ root: i.root }, i.driver);
+    await assert.rejects(late.recoverOriginal(), /only safe before migration/);
+  });
+  await test('Updates UI shows only authorized badges, queues honestly, and hides immediately on logout', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
+    async function renderUi(authorized) {
+      const listeners = {}, inserted = [], calls = [];
+      const element = () => ({ textContent: '', disabled: false, hidden: false, listeners: {},
+        addEventListener(type, listener) { this.listeners[type] = listener; },
+        setAttribute() {}, insertAdjacentElement(_, child) { inserted.push(child); } });
+      const elements = Object.fromEntries(['panel-updates', 'updates-message', 'updates-installed', 'updates-latest',
+        'updates-availability', 'updates-executor', 'updates-operation', 'updates-release', 'updates-check',
+        'updates-preflight', 'updates-apply', 'navLogoBtn', 'admin-brand-menu-button'].map(id => [id, element()]));
+      const document = {
+        hidden: false, getElementById: id => elements[id], createElement: element,
+        addEventListener: (type, listener) => { listeners[type] = listener; },
+      };
+      const status = { installedVersion: product.version, latestVersion: release.version, checkedAt: new Date().toISOString(),
+        updateAvailable: true, release, executor: { available: true, operation: null } };
+      const fetchMock = async (url, options) => {
+        calls.push([url, options]);
+        if (!authorized) return { status: 401, ok: false };
+        const body = url === '/api/csrf' ? { token: 'local-test' }
+          : url.endsWith('/apply') ? { state: 'queued', request: { id: 'local-request' } }
+            : url.endsWith('/preflight') ? { ...status, preflight: { ready: true, errors: [] } } : status;
+        return { status: 200, ok: true, json: async () => body };
+      };
+      vm.runInNewContext(source, { document, window: { confirm: () => true }, fetch: fetchMock, setInterval: () => 0 });
+      await new Promise(resolve => setImmediate(resolve));
+      return { elements, listeners, inserted, calls };
+    }
+    const anonymous = await renderUi(false);
+    assert.equal(anonymous.inserted.length, 0);
+    const admin = await renderUi(true);
+    assert.equal(admin.inserted.length, 2);
+    assert.ok(admin.inserted.every(b => b.href === '/admin#updates' && !b.hidden));
+    admin.elements['updates-preflight'].listeners.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(admin.elements['updates-apply'].disabled, false);
+    await admin.elements['updates-apply'].listeners.click();
+    assert.match(admin.elements['updates-message'].textContent, /queued, not yet executed/);
+    const submitted = admin.calls.find(([url]) => url.endsWith('/apply'));
+    assert.equal(submitted[1].body, JSON.stringify({ version: release.version }));
+    admin.listeners['snfx-auth']({ detail: { authenticated: false } });
+    assert.ok(admin.inserted.every(b => b.hidden));
+  });
+  check('clean-install artifacts are generic, persistent, secret-separated and non-overwriting', () => {
+    const root = path.join(temp, 'install');
+    generateInstall({ root, trust, release });
+    const compose = readJson(path.join(root, 'compose.yaml'));
+    assert.equal(compose.services.app.ports[0], '127.0.0.1:9900:3000');
+    assert.ok(compose.services.app.volumes.includes('./status:/run/athena/status:ro'));
+    assert.equal(JSON.stringify(compose).includes('docker.sock'), false);
+    const content = fs.readFileSync(path.join(root, 'state', 'data', 'content.json'), 'utf8');
+    const settings = fs.readFileSync(path.join(root, 'state', 'data', 'settings.json'), 'utf8');
+    assert.doesNotMatch(content + settings, /Joris|snfx\.nl|192\.168|council|nexus/i);
+    assert.match(fs.readFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), 'utf8'), /INITIAL_ADMIN_PASSWORD=[a-f0-9]{64}/);
+    assert.throws(() => generateInstall({ root, trust, release }), /must be empty/);
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
+    const clean = platformSchema(schema, { ATHENA_INSTANCE_MODE: 'clean' });
+    assert.doesNotMatch(clean, /INSERT INTO frost_(agents|boards)/);
+    assert.match(clean, /CREATE TABLE IF NOT EXISTS frost_boards/);
+    assert.equal(platformSchema(schema, {}), schema);
+    assert.throws(() => platformSchema('no markers', { ATHENA_INSTANCE_MODE: 'clean' }));
+  });
+  check('host command observes nonzero exit and does not echo sensitive subprocess output', () => {
+    assert.equal(command(process.execPath, ['-e', 'process.stdout.write("ok")']), 'ok');
+    assert.throws(() => command(process.execPath, ['-e', 'process.stderr.write("PRIVATE");process.exit(7)']), e => !e.message.includes('PRIVATE') && e.message.includes('7'));
+  });
+  check('real driver uses fixed commands and local health source, no shell from request', () => {
+    const root = path.join(temp, 'driver'); fs.mkdirSync(root);
+    for (const dir of ['state', 'requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, 'compose.yaml'), '{}');
+    const config = { root, project: 'athena', composeSha256: crypto.createHash('sha256').update('{}').digest('hex') };
+    const calls = [];
+    const run = (bin, args) => {
+      calls.push([bin, args]);
+      if (args.includes('ps')) return 'a'.repeat(64);
+      if (args.includes('inspect')) return `sha256:${'b'.repeat(64)}`;
+      if (args.includes('-p')) return product.version;
+      return '';
+    };
+    const driver = createDockerDriver(config, run);
+    assert.equal(driver.preflight().version, product.version);
+    assert.ok(calls.every(([bin]) => bin === 'docker'));
+    fs.writeFileSync(path.join(root, 'compose.yaml'), 'tampered');
+    assert.throws(() => driver.preflight(), /Compose changed/);
+  });
+  await test('real PostgreSQL clean schema, replay and transaction rollback preserve instance rows', async () => {
+    const { PGlite } = require('@electric-sql/pglite');
+    const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    await db.waitReady;
+    const adapter = { connect: async () => {}, query: sql => db.exec(sql), end: async () => {} };
+    try {
+      await migrate(adapter);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_agents')).rows[0].n, 0);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_boards')).rows[0].n, 0);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM blog_posts')).rows[0].n, 0);
+      await db.query("INSERT INTO admin_users(username,password_hash) VALUES ('instance-admin','test-only')");
+      await migrate(adapter);
+      assert.equal((await db.query("SELECT count(*)::int AS n FROM admin_users WHERE username='instance-admin'")).rows[0].n, 1);
+      let calls = 0;
+      await assert.rejects(migrate({
+        ...adapter,
+        query: async sql => {
+          calls++;
+          if (calls === 5) throw new Error('planted migration failure');
+          return db.exec(sql);
+        },
+      }), /planted migration failure/);
+      assert.equal((await db.query("SELECT count(*)::int AS n FROM admin_users WHERE username='instance-admin'")).rows[0].n, 1);
+    } finally { await db.close(); }
+  });
+  console.log(`passed ${checks} groups; failed 0`);
+}
+main().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => fs.rmSync(temp, { recursive: true, force: true }));

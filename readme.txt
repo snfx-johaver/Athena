@@ -17,6 +17,12 @@ before leaving that chat; failed saves are not automatically replayed.
 
 DEVELOPER VALIDATION
 --------------------
+ATHENA OS distribution lifecycle: docs/athena-lifecycle.md. The opt-in installer
+uses a separate generic Compose stack; existing deployments and .env stay intact.
+Product version comes from package.json (current release numbering continues).
+Host updates require a configured signed release source and separate host worker;
+the web app never receives Docker access. No release source means unavailable.
+
 Before a PR: npm run ci:fast (Node >=24.20.0).
 PR CI = obviously safe to merge: existing build/browser syntax and Docker
 context guards, server/tool syntax compilation, scoped JavaScript correctness
@@ -1274,6 +1280,9 @@ snfx-online/
     kometaLog.js              Kometa log classification & one-pass statistics
     kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
+    platformRelease.js        Authoritative product version and bounded signed release validation
+    platformSchema.js         Keep legacy instance seeds out of clean schema replay
+    platformUpdates.js        Admin release/status/preflight API and maintenance write guard
     marketData.js             Bounded cached market quotes with timestamps and explicit failures
     frostClock.js             Authoritative per-request time context and exact clock answers
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
@@ -1354,6 +1363,7 @@ snfx-online/
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
     preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
+    updateSpool.js            Durable single-request publication and read-only host readiness
     uploadFilename.js         Strict upload filename and extension validation
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
@@ -1362,6 +1372,7 @@ snfx-online/
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
     run.js                    Migration CLI (dry-run, verify, phased)
+    platform.js               Transactional schema-only lifecycle migration; no legacy content import
     dal.js                    PostgreSQL runtime repositories
     agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
     chatHistoryRepository.js  Owner-scoped Frost conversations and messages
@@ -1435,6 +1446,9 @@ snfx-online/
       modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
+    athena-host.js            Host-only named checkpoints, updates and full-state recovery
+    athena-install.js         Generic opt-in installation artifacts and verified bootstrap
+    validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance
     check-server-js.js         Compile server/tool syntax without executing services
     fast-unit-tests.js         Bounded pure-function allowlist for PR iteration
     offline-unit-guard.js      Fail fast suites on network/server/process attempts
@@ -1579,6 +1593,7 @@ snfx-online/
                               no font stack is left without a requested family
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
+    platform-updates.js       Release trust, role/CSRF/UI, durable updates, failures and clean schema
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
