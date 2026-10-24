@@ -260,8 +260,8 @@ check('server injects board and live task context before RAG for both OpenClaw m
   assert.match(server, /X-SNFX-Agent-Task-Source-Count/);
   assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
   assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
-  assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
-  assert.match(server, /runOpenclawTalkTurn\(\{[\s\S]*?messages: modelMessages,/);
+  assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
+  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: modelMessages,/);
   assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
 });
 

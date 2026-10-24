@@ -227,9 +227,9 @@ async function main() {
     assert.match(contextSource, /do not describe a result as official solely on this evidence/);
   });
   await check('spoken public requests cannot enter private task dispatch and carry only authorized public Search', async () => {
-    assert.match(sources.voice, /const widgetTask = sourcePolicy\.publicOnly \? null :/);
-    assert.match(sources.voice, /const browserTask = sourcePolicy\.publicOnly \? null :/);
-    assert.match(sources.voice, /const agentTask = sourcePolicy\.publicOnly \? null/);
+    assert.match(sources.voice, /const widgetTask = nativeAgentTurn \|\| sourcePolicy\.publicOnly \? null :/);
+    assert.match(sources.voice, /const browserTask = nativeAgentTurn \|\| sourcePolicy\.publicOnly \? null :/);
+    assert.match(sources.voice, /const agentTask = sourcePolicy\.publicOnly && !nativeAgentTurn \? null/);
     const end = '}, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });';
     const code = fragment(sources.voice,
       "      const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;",
