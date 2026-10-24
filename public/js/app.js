@@ -11289,6 +11289,22 @@
       }
       window._frostCreateAgentTaskCancelControl = createAgentTaskCancelControl;
 
+      function createNativeTurnId() {
+        var secureCrypto = window.crypto;
+        if (secureCrypto && typeof secureCrypto.randomUUID === 'function') {
+          return secureCrypto.randomUUID();
+        }
+        if (!secureCrypto || typeof secureCrypto.getRandomValues !== 'function') {
+          throw new Error('Secure randomness is unavailable. No agent task was started.');
+        }
+        var bytes = secureCrypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 15) | 64;
+        bytes[8] = (bytes[8] & 63) | 128;
+        var hex = Array.from(bytes, function(value) { return value.toString(16).padStart(2, '0'); }).join('');
+        return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16)
+          + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+      }
+
       function doAgentTask(objective, surface, runtimeId, signal, nativeInput) {
         if (signal && signal.aborted) return Promise.resolve(null);
         var clearGeneration = historyClearGeneration;
@@ -11396,10 +11412,11 @@
         });
         var contextualObjective = nativeTurn ? objective : window.SNFXChatHistoryState
           .buildAgentTaskObjective(chatHistory, objective);
-        var nativeTurnId = nativeTurn ? crypto.randomUUID() : null;
+        var nativeTurnId;
         return Promise.resolve(historyWriteChain).then(function() {
           if (turn.interrupted) return null;
           if (!ownsConversation() && !taskConversationId) return null;
+          nativeTurnId = nativeTurn ? createNativeTurnId() : null;
           if (taskConversationId) return taskConversationId;
           return ensureConversation(objective);
         }).then(function(conversationId) {

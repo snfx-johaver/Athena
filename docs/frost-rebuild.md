@@ -820,6 +820,13 @@ keeps the draft, and opening or starting another conversation clears its files.
 The current JSON transport allows 3 MiB of file contents per message. This is
 a transport ceiling, not a new file-access or approval policy.
 
+Native admission generates one cryptographically random UUID per turn and keeps
+that identity through task recovery. On local HTTP origins without
+`crypto.randomUUID`, it uses Web Crypto `getRandomValues` with UUID v4 version
+and variant bits. If secure randomness fails or is unavailable, admission
+reports the error and releases the composer/Stop state without submitting a
+task or consuming the attachment draft.
+
 The installed Gateway's `agent` RPC accepts images but rejects documents.
 Attachment turns therefore use its native `chat.send`, on the same main-agent
 conversation and reserved run ID, with native media processing and retention.
