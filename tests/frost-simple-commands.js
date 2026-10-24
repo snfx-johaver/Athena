@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const persona = require('../public/js/frost/persona');
+persona.configure({ assistantName: 'Frost', userDisplayName: 'Joris Haverkort' });
 const { buildClockContext, currentTimeAnswer } = require('../lib/frostClock');
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
@@ -103,6 +104,7 @@ function serverContext() {
   await check('shared browser and server classifier recognizes only exact simple requests', () => {
     const browser = {};
     vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'persona.js'), 'utf8'), browser);
+    browser.FrostPersona.configure({ assistantName: 'Frost', userDisplayName: 'Joris Haverkort' });
     for (const [kind, queries] of [
       ['greeting', ['Hey,Frost', 'Hey, Frost', 'Hello!', 'Good evening, Frost.', 'Hoi Frost']],
       ['identity', ['Tell me about yourself', 'Tell me something about yourself', 'Who are you?', 'Frost, introduce yourself.', 'Wie ben je?']],

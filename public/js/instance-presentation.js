@@ -1,0 +1,132 @@
+(function () {
+  'use strict';
+
+  const paletteKeys = ['accent', 'accent2', 'accent3', 'bg', 'bg2', 'bg3', 'text', 'muted', 'border'];
+  const themeIcons = {
+    star: '/images/themes/space.svg?v=1',
+    leaf: '/images/themes/gaia.svg?v=1',
+    cpu: '/images/themes/technology.svg?v=1',
+  };
+  let current = null;
+
+  function effectiveIconUrl(identity) {
+    if (identity.iconUrl && identity.iconUrl !== '/images/favicon.svg') return identity.iconUrl;
+    const siteIcon = current?.theme?.icons?.site;
+    return themeIcons[siteIcon] || '/images/favicon.svg';
+  }
+
+  function setBrandImage(image, iconUrl) {
+    if (!image) return;
+    image.src = iconUrl;
+    image.classList.remove('hidden');
+    image.alt = '';
+    image.onerror = () => {
+      image.onerror = null;
+      image.src = '/images/favicon.svg';
+    };
+  }
+
+  function applyIdentity(identity) {
+    if (!identity) return;
+    const name = String(identity.systemName || 'ATHENA OS');
+    const subtitle = String(identity.subtitle || '');
+    const iconUrl = effectiveIconUrl(identity);
+    document.querySelectorAll('.snfx-nav-brand-text').forEach(node => { node.textContent = name; });
+    setBrandImage(document.getElementById('navFox'), iconUrl);
+    setBrandImage(document.querySelector('.admin-brand-mark'), iconUrl);
+    const sidebarLogo = document.querySelector('.sidebar-logo');
+    if (sidebarLogo) {
+      let image = sidebarLogo.querySelector('img');
+      if (!image) {
+        image = document.createElement('img');
+        image.width = 24;
+        image.height = 24;
+        image.alt = '';
+        image.className = 'instance-sidebar-mark';
+        image.style.cssText = 'width:24px;height:24px;object-fit:cover;border-radius:50%;vertical-align:middle';
+        setBrandImage(image, iconUrl);
+        sidebarLogo.replaceChildren(image, document.createTextNode(` ${name}`));
+      } else {
+        setBrandImage(image, iconUrl);
+        if (sidebarLogo.lastChild && sidebarLogo.lastChild.nodeType === Node.TEXT_NODE) {
+          sidebarLogo.lastChild.textContent = ` ${name}`;
+        }
+      }
+      const loginLogo = document.querySelector('.login-logo');
+      if (loginLogo) {
+        const textNode = Array.from(loginLogo.childNodes).find(node =>
+          node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
+        );
+        if (textNode) textNode.textContent = ` ${name}`;
+      }
+    }
+    const favicon = document.querySelector('link[rel~="icon"]') || document.createElement('link');
+    favicon.rel = 'icon';
+    favicon.href = iconUrl;
+    const extension = iconUrl.split('?')[0].split('.').pop().toLowerCase();
+    favicon.type = extension === 'svg' ? 'image/svg+xml'
+      : extension === 'webp' ? 'image/webp'
+        : extension === 'png' ? 'image/png' : 'image/jpeg';
+    if (!favicon.isConnected) document.head.appendChild(favicon);
+    const loader = document.querySelector('.loader-text');
+    if (loader) loader.textContent = `INITIALIZING ${name.toUpperCase()}`;
+    const adminBrand = document.getElementById('admin-brand-menu-button');
+    if (adminBrand) adminBrand.setAttribute('aria-label', `Open ${name} account menu`);
+    if (document.body.dataset.frostStandalone === 'true') {
+      document.title = `${name}${subtitle ? ` — ${subtitle}` : ''}`;
+    } else if (document.title.includes('SNFX')) {
+      document.title = document.title.replace('SNFX', name);
+    }
+  }
+
+  function applyPresentation(data) {
+    if (!data || !data.design || !data.theme) return;
+    const design = data.design;
+    const theme = data.theme;
+    const mode = window.SNFXTheme
+      ? window.SNFXTheme.resolvePreference(localStorage.getItem('snfx-theme'), design.colorMode)
+      : design.colorMode === 'auto'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : design.colorMode;
+    const colors = theme.colors && theme.colors[mode] || theme.colors && theme.colors.dark;
+    if (colors) {
+      paletteKeys.forEach(key => {
+        if (typeof colors[key] === 'string') {
+          document.documentElement.style.setProperty(`--${key}`, colors[key]);
+        }
+      });
+    }
+    document.documentElement.dataset.instanceTheme = theme.id;
+    document.documentElement.dataset.theme = mode;
+    document.documentElement.style.colorScheme = mode;
+    document.documentElement.style.setProperty('--instance-theme-accent', colors?.accent || '');
+    current = data;
+    applyIdentity(data.identity);
+    document.documentElement.dataset.instanceSiteIcon = theme.icons?.site || '';
+    document.documentElement.dataset.instanceCenterIcon = theme.icons?.center || '';
+    window.SNFXInstancePresentation = data;
+  }
+
+  async function load() {
+    try {
+      const response = await fetch('/api/instance/presentation', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      current = data;
+      applyIdentity(data.identity);
+      applyPresentation(data);
+      if (window.FrostPersona && typeof window.FrostPersona.configure === 'function') {
+        window.FrostPersona.configure(data.identity);
+      }
+    } catch (error) {
+      console.warn('[INSTANCE] Presentation settings are unavailable; existing defaults remain active.');
+    }
+  }
+
+  window.addEventListener('snfx:instance-identity', event => applyIdentity(event.detail));
+  window.addEventListener('snfx:instance-presentation', event => applyPresentation(event.detail));
+  window.SNFXInstancePresentationReady = load();
+}());

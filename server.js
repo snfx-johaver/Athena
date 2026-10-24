@@ -50,7 +50,6 @@ const uploadsMount = require('./lib/uploadsMount');
 const architectureService = require('./lib/architectureService');
 const architectureTopology = require('./lib/architecture/topology');
 const { createArchitectureConfig } = require('./lib/architecture/config');
-const { createInstanceSettingsRepository } = require('./lib/instanceSettingsRepository');
 const curatorServices = require('./lib/curatorServices');
 const {
   uploadExtension,
@@ -125,7 +124,7 @@ const {
   weatherCacheKey,
 } = require('./lib/weather');
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
-const { simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
+const { configure: configureFrostPersona, simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/openclawModels');
@@ -196,7 +195,6 @@ const {
   createToolCallAccumulator,
   homeAssistantControlRequirement,
   MCP_MAX_TOOL_ITERATIONS,
-  resolveMcpUserName,
   runOpenAiToolLoop,
   withMcpToolInstructions,
 } = require('./lib/mcpToolLoop');
@@ -244,7 +242,20 @@ const {
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { marketSnapshot } = require('./lib/marketData');
-const { encrypt, decrypt } = require('./social/crypto');
+const { encrypt, decrypt, isEncrypted } = require('./social/crypto');
+const { createInstanceSettingsRepository } = require('./lib/instanceSettingsRepository');
+const {
+  SECRET_INTEGRATION_KEYS,
+  createInstanceSettingsPersistence,
+} = require('./lib/instanceSettingsPersistence');
+const {
+  initializeInstanceSettings,
+  normalizeDesign,
+  normalizeIdentity,
+  normalizeMusic,
+  resolveTheme,
+} = require('./lib/instancePresentation');
+const { createInstancePresentationRouter } = require('./lib/instancePresentationRouter');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
 const { createBrowserTaskClient, createBrowserTaskRequestHandler } = require('./lib/browserTaskClient');
@@ -457,11 +468,17 @@ app.use(compression({
 // ---- HELPERS ----
 // --- PERFORMANCE: In-memory cache for JSON data (avoids repeated disk reads) ---
 const jsonCache = new Map();
+let instanceSettingsPersistence = null;
+let instancePresentationSettings = null;
+let instancePresentationRouter = null;
 
 function readJSON(file) {
   // --- SECURITY: Whitelist allowed filenames to prevent path traversal ---
   const ALLOWED_FILES = ['content.json', 'settings.json'];
   if (!ALLOWED_FILES.includes(file)) return null;
+  if (file === 'settings.json' && instanceSettingsPersistence) {
+    return instanceSettingsPersistence.read();
+  }
   if (jsonCache.has(file)) return jsonCache.get(file);
   const filepath = path.join(DATA_DIR, file);
   if (!fs.existsSync(filepath)) return null;
@@ -475,10 +492,137 @@ function readJSON(file) {
   }
 }
 
-function writeJSON(file, data) {
+function writeJSON(file, data, updatedBy = null, additionalEntries = []) {
+  if (file === 'settings.json') {
+    if (!instanceSettingsPersistence) {
+      throw new Error('PostgreSQL settings persistence is not initialized');
+    }
+    const pending = instanceSettingsPersistence.write(data, updatedBy, additionalEntries);
+    if (!additionalEntries.length) return pending;
+    return pending.then((stored) => {
+      for (const entry of additionalEntries) {
+        if (entry.scope === 'system' && ['identity', 'design', 'music'].includes(entry.key)) {
+          instancePresentationSettings[entry.key] = entry.value;
+          if (entry.key === 'identity') configureFrostPersona(entry.value);
+        }
+      }
+      return stored;
+    });
+  }
   fs.writeFileSync(path.join(DATA_DIR, file), JSON.stringify(data, null, 2));
   // --- PERFORMANCE: Invalidate cache on write ---
   jsonCache.set(file, data);
+}
+
+function readLegacySettingsForImport() {
+  const filepath = path.join(DATA_DIR, 'settings.json');
+  if (!fs.existsSync(filepath)) return { present: false, settings: {} };
+  const settings = JSON.parse(fs.readFileSync(filepath, 'utf8'));
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw new TypeError('Legacy settings.json must contain a JSON object');
+  }
+  return { present: true, settings };
+}
+
+async function persistSettingsForRequest(req, res, settings, operation) {
+  try {
+    const extras = [];
+    const identity = instancePresentationSettings?.identity;
+    const design = instancePresentationSettings?.design;
+    const music = instancePresentationSettings?.music;
+    if (identity && (settings.siteName !== identity.systemName || settings.siteTagline !== identity.subtitle)) {
+      const nextIdentity = normalizeIdentity({
+        ...identity,
+        ...(typeof settings.siteName === 'string' ? { systemName: settings.siteName } : {}),
+        ...(typeof settings.siteTagline === 'string' ? { subtitle: settings.siteTagline } : {}),
+      }, identity);
+      extras.push({ scope: 'system', key: 'identity', value: nextIdentity });
+    }
+    if (design && typeof settings.theme === 'string' && settings.theme !== design.colorMode) {
+      const nextDesign = normalizeDesign({
+        ...design,
+        colorMode: settings.theme,
+      }, design);
+      extras.push({ scope: 'system', key: 'design', value: nextDesign });
+    }
+    const defaults = settings.defaults && typeof settings.defaults === 'object' ? settings.defaults : {};
+    const legacyMusicTrack = music?.defaultTrackId
+      ? music.defaultTrackId.startsWith('instance:')
+        ? `instance-${music.defaultTrackId.slice('instance:'.length)}`
+        : music.defaultTrackId.startsWith('platform:')
+          ? music.defaultTrackId.slice('platform:'.length)
+          : music.defaultTrackId
+      : '';
+    if (music && (
+      (defaults.music != null && defaults.music !== music.mode)
+      || (defaults.defaultMusicSong != null && defaults.defaultMusicSong !== legacyMusicTrack)
+      || (Object.hasOwn(defaults, 'musicLoggedIn')
+        && (defaults.musicLoggedIn === true) !== music.playWhenLoggedIn)
+    )) {
+      const trackId = String(defaults.defaultMusicSong || '');
+      const nextMusic = normalizeMusic({
+        ...music,
+        mode: defaults.music == null ? music.mode : defaults.music,
+        defaultTrackId: trackId.startsWith('instance-')
+          ? `instance:${trackId.slice('instance-'.length)}`
+          : trackId,
+        playWhenLoggedIn: defaults.musicLoggedIn === true,
+      }, music);
+      extras.push({ scope: 'system', key: 'music', value: nextMusic });
+    }
+    await writeJSON(
+      'settings.json',
+      settings,
+      req && req.session ? req.session.username : null,
+      extras,
+    );
+    return true;
+  } catch (error) {
+    console.error(`[SETTINGS] Failed to persist ${operation}:`, error && error.message ? error.message : error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: `Failed to save ${operation}; no success was recorded` });
+    }
+    return false;
+  }
+}
+
+async function persistPresentationSetting(key, value, updatedBy) {
+  const settings = instanceSettingsPersistence.read();
+  if (key === 'identity') {
+    settings.siteName = value.systemName;
+    settings.siteTagline = value.subtitle;
+    settings.assistantName = value.assistantName;
+    settings.userDisplayName = value.userDisplayName;
+  } else if (key === 'design') {
+    settings.theme = value.colorMode;
+    settings.mainModel = value.modelOverride;
+    settings.spineModel = value.spineModelOverride;
+    settings.modelTexture = value.modelTextureOverride;
+  } else if (key === 'music') {
+    settings.defaults = settings.defaults && typeof settings.defaults === 'object'
+      ? { ...settings.defaults }
+      : {};
+    settings.defaults.music = value.mode;
+    settings.defaults.defaultMusicSong = value.defaultTrackId.startsWith('instance:')
+      ? `instance-${value.defaultTrackId.slice('instance:'.length)}`
+      : value.defaultTrackId.startsWith('platform:')
+        ? value.defaultTrackId.slice('platform:'.length)
+        : value.defaultTrackId;
+    settings.defaults.musicLoggedIn = value.playWhenLoggedIn;
+  } else {
+    throw new TypeError(`Unsupported presentation setting: ${key}`);
+  }
+  await writeJSON('settings.json', settings, updatedBy, [
+    { scope: 'system', key, value },
+  ]);
+}
+
+function redactSettingsCredentials(settings) {
+  const output = JSON.parse(JSON.stringify(settings));
+  if (output.integrations && typeof output.integrations === 'object') {
+    for (const key of SECRET_INTEGRATION_KEYS) delete output.integrations[key];
+  }
+  return output;
 }
 
 // --- SECURITY: Validate LinkedIn URLs — only allow linkedin.com origins ---
@@ -856,41 +1000,9 @@ async function initData() {
     console.warn('[INIT] Blog seed check failed:', err.message);
   }
 
-  // Initialize settings
-  if (!readJSON('settings.json')) {
-    writeJSON('settings.json', {
-      siteName: 'SNFX',
-      siteTagline: 'Joris Haverkort — Digital Experience',
-      infraLinks: [
-        { name: 'NAS', url: 'https://nas.snfx.nl', icon: '💾' },
-        { name: 'Unraid', url: 'https://aicompute.snfx.nl', icon: '🖥️' },
-        { name: '', url: '', icon: '➕' },
-        { name: '', url: '', icon: '➕' },
-        { name: '', url: '', icon: '➕' },
-        { name: '', url: '', icon: '➕' },
-      ],
-      theme: 'dark',
-      accentColor: '#6c63ff',
-      mainModel: '',
-      spineModel: '',
-      integrations: defaultIntegrations(),
-    });
-  } else {
-    // Ensure model fields exist in existing settings
-    const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
-    const s = normalizedResult.settings;
-    let changed = normalizedResult.changed;
-    if (!s.mainModel && s.mainModel !== '' || !s.spineModel && s.spineModel !== '') {
-      if (s.mainModel === undefined) s.mainModel = '';
-      if (s.spineModel === undefined) s.spineModel = '';
-      changed = true;
-    }
-    if (changed) writeJSON('settings.json', s);
-  }
-
-  // Both stores exist by now, which is what this needs: it reads one and
-  // writes the other. Idempotent, so running on every boot is the point --
-  // a deploy that rolls back and forward again lands in the same place.
+  // Content has been initialized; this legacy-only read preserves the old
+  // fallback while the settings document is imported into PostgreSQL at DAL
+  // startup. The migration is idempotent and does not remove its source field.
   migrateInfraLinksIntoContent();
 }
 
@@ -2520,7 +2632,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
   });
 });
 
-app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
+app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) => {
   if (!req.body || !Array.isArray(req.body.enabled)) {
     return res.status(400).json({ error: 'enabled must be an array of widget ids' });
   }
@@ -2637,8 +2749,8 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, (req, res) => {
   delete normalized.settings.frostWidgets.homeAssistantMcpUrl;
   delete normalized.settings.frostWidgets.homeAssistantMcpToken;
   normalized.settings.integrations = integrations;
+  if (!await persistSettingsForRequest(req, res, normalized.settings, 'Frost widget settings')) return;
   clearMcpCatalogueCache();
-  writeJSON('settings.json', normalized.settings);
   dal.audit.log(req.session.username, 'frost.widgets.updated', {
     enabled,
     githubRepository,
@@ -4336,6 +4448,37 @@ app.get('/api/kometa/plex/poster', requireAuth, plexPosterLimiter, async (req, r
 app.get('/api/settings/public', (req, res) => {
   const settings = readJSON('settings.json');
   const defaults = resolveDefaults(settings.defaults);
+  const presentation = instancePresentationSettings;
+  const identity = presentation?.identity;
+  const design = presentation?.design;
+  const music = presentation?.music;
+  const presentationTheme = design
+    ? resolveTheme(design.themeId, path.join(__dirname, 'public'))
+    : null;
+  const themedModel = design && design.themeId !== 'frost'
+    ? (design.modelOverride || (
+      presentationTheme?.assets.model.kind !== 'procedural' && presentationTheme?.resolvedAssets.modelPath
+        ? path.basename(presentationTheme.resolvedAssets.modelPath)
+        : ''
+    ))
+    : settings.mainModel;
+  const themedSpineModel = design && design.themeId !== 'frost'
+    ? (design.spineModelOverride || '')
+    : settings.spineModel;
+  const themedTexture = design && design.themeId !== 'frost'
+    ? (design.modelTextureOverride || '')
+    : (design?.modelTextureOverride || settings.modelTexture || '');
+  if (identity) {
+    defaults.music = music?.mode || defaults.music;
+    defaults.defaultMusicSong = music?.defaultTrackId
+      ? music.defaultTrackId.startsWith('instance:')
+        ? `instance-${music.defaultTrackId.slice('instance:'.length)}`
+        : music.defaultTrackId.startsWith('platform:')
+          ? music.defaultTrackId.slice('platform:'.length)
+          : music.defaultTrackId
+      : defaults.defaultMusicSong;
+    defaults.musicLoggedIn = music?.playWhenLoggedIn === true;
+  }
   // The private-address scrub is NOT applied here. It runs as middleware over
   // every unauthenticated /api response (see the app.use('/api', ...) mount), so
   // wrapping this payload again would be a second mechanism guarding the same
@@ -4350,19 +4493,30 @@ app.get('/api/settings/public', (req, res) => {
   res.json({
     gaId: publicGaId(settings),
     ...getPublicMicrosoftAuthSettings(settings),
-    siteName: settings.siteName,
-    siteTagline: settings.siteTagline,
+    siteName: identity?.systemName || settings.siteName,
+    siteTagline: identity?.subtitle || settings.siteTagline,
     accentColor: settings.accentColor,
-    theme: settings.theme || 'dark',
-    mainModel: settings.mainModel != null ? settings.mainModel : '',
-    spineModel: settings.spineModel != null ? settings.spineModel : '',
+    theme: design?.colorMode || settings.theme || 'dark',
+    mainModel: design?.modelOverride || themedModel || '',
+    spineModel: design?.spineModelOverride || themedSpineModel || '',
     glowingEyes: settings.glowingEyes !== false,
-    modelTexture: settings.modelTexture || '',
+    modelTexture: themedTexture,
     // The Frost Command Center flag. Server-decided and read-only here: there
     // is deliberately no query-parameter override, so this response is the
     // single answer to "what is this visitor seeing?".
     frostCommandCenter: publicFlagPayload(settings),
     defaults: defaults,
+    instancePresentation: presentation ? {
+      identity: {
+        systemName: identity.systemName,
+        subtitle: identity.subtitle,
+        assistantName: identity.assistantName,
+        userDisplayName: identity.userDisplayName,
+        iconUrl: identity.iconUrl,
+      },
+      design,
+      theme: presentationTheme,
+    } : null,
   });
 });
 
@@ -4469,8 +4623,26 @@ app.get('/api/songs', (req, res) => {
   const audioDir = path.join(__dirname, 'public', 'audio');
   try {
     const files = fs.readdirSync(audioDir).filter(f => /\.mp3$/i.test(f));
-    res.json(files);
+    const uploaded = instancePresentationSettings?.music?.uploadedTracks || [];
+    res.json([
+      ...files,
+      ...uploaded
+        .filter(track => fs.existsSync(path.join(UPLOADS_DIR, 'music', track.id)))
+        .map(track => `instance-${track.id}`),
+    ]);
   } catch { res.json([]); }
+});
+
+app.get('/audio/instance-:trackId', (req, res, next) => {
+  const trackId = String(req.params.trackId || '');
+  if (!/^[a-f0-9-]{16,64}\.(?:mp3|wav|ogg|webm|m4a|aac)$/i.test(trackId)) {
+    return res.status(404).end();
+  }
+  const tracks = instancePresentationSettings?.music?.uploadedTracks || [];
+  if (!tracks.some(track => track.id === trackId)) return res.status(404).end();
+  return res.sendFile(path.join(UPLOADS_DIR, 'music', trackId), error => {
+    if (error && !res.headersSent) next(error);
+  });
 });
 
 // List available 3D models
@@ -4714,13 +4886,18 @@ app.get('/api/admin/dashboard', requireAuth, async (req, res) => {
   });
 });
 
-app.get('/api/admin/settings', requireAuth, (req, res) => {
-  const result = normalizeSettingsStore(readJSON('settings.json'));
-  if (result.changed) writeJSON('settings.json', result.settings);
-  res.json(result.settings);
+app.get('/api/admin/settings', requireAuth, async (req, res) => {
+  try {
+    const result = normalizeSettingsStore(readJSON('settings.json'));
+    if (result.changed && !await persistSettingsForRequest(req, res, result.settings, 'settings normalization')) return;
+    res.json(redactSettingsCredentials(result.settings));
+  } catch (error) {
+    console.error('[SETTINGS] Failed to load settings:', error && error.message ? error.message : error);
+    res.status(500).json({ error: 'Failed to load settings' });
+  }
 });
 
-app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
+app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
@@ -4792,7 +4969,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, (req, res) => {
       updated[FROST_CC_SETTING] = flag;
     }
   }
-  writeJSON('settings.json', updated);
+  if (!await persistSettingsForRequest(req, res, updated, 'settings')) return;
   dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
   console.log(`[ADMIN] Settings updated by ${req.session.username}`);
   if (ignoredKeys.length) {
@@ -5486,7 +5663,8 @@ app.use('/tubeqr', requireAuth, verifyCsrfUnsafe, tubeqrRouter);
 // GET integrations (masked secrets)
 app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const normalizedResult = normalizeSettingsStore(readJSON('settings.json'));
-  if (normalizedResult.changed) writeJSON('settings.json', normalizedResult.settings);
+  if (normalizedResult.changed
+    && !await persistSettingsForRequest(req, res, normalizedResult.settings, 'settings normalization')) return;
   const settings = normalizedResult.settings;
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const microsoftAuth = getMicrosoftAuthConfig(settings);
@@ -5518,6 +5696,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   masked.architectureDiscovery = architectureState.discovery;
   masked.architectureOverlays = { manualNodes: architectureState.instance.manualNodes,
     manualEdges: architectureState.instance.manualEdges };
+  delete masked.scoutToken;
   masked.architectureEndpoints = architecture.describeEndpoints();
   // Which providers CANNOT carry MCP tools, and why, served from the one place
   // that knows. The admin UI renders these reasons rather than holding its own
@@ -5803,6 +5982,8 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     }
   }
   for (const key of [...architectureService.ARCHITECTURE_ENDPOINT_KEYS, 'architectureDiscovery']) delete updated[key];
+  settings.integrations = updated;
+  if (!await persistSettingsForRequest(req, res, settings, 'integration settings')) return;
 
   if (body.redis && typeof body.redis === 'object') {
     const socialSettings = loadSocialSettings();
@@ -5816,9 +5997,6 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     process.env.REDIS_HOST = socialSettings.redis.host;
     process.env.REDIS_PORT = String(socialSettings.redis.port);
   }
-
-  settings.integrations = updated;
-  writeJSON('settings.json', settings);
 
   // The tool catalogue is cached by enabled-server URL set, so most edits
   // invalidate themselves. A rename or a re-enable of the same URL does not,
@@ -8003,7 +8181,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       try {
         result = await runOpenAiToolLoop({
           messages: withMcpToolInstructions(modelMessages, {
-            userName: resolveMcpUserName(req.session && req.session.username, int),
+            userName: instancePresentationSettings?.identity?.userDisplayName || '',
             toolRequirement,
             deferredTools: !!(directPayload && directPayload.deferred.size),
           }),
@@ -8297,6 +8475,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           messages: modelMessages,
           sessionId: conversationOnly ? `${req.sessionID}:conversation:v1` : req.sessionID,
           ...(conversationOnly ? { toolPolicy: 'none', preflightTools: true } : {}),
+          instanceIdentity: instancePresentationSettings?.identity,
           clientVersion: pkg.version,
           signal: talkAbort.signal,
           onDelta: emitDelta,
@@ -9104,6 +9283,13 @@ app.get('/api/telemetry', (req, res) => {
   });
 });
 
+app.use('/api/instance', (req, res, next) => {
+  if (!instancePresentationRouter) {
+    return res.status(503).json({ error: 'Instance presentation settings are not ready' });
+  }
+  return instancePresentationRouter(req, res, next);
+});
+
 // Unmatched API routes must 404 as JSON. Without this they fall through to the
 // SPA fallback below and return 200 + index.html, so a typo'd or removed
 // endpoint looks like a success to any client checking res.ok. Mounted as a
@@ -9194,28 +9380,69 @@ app.use((err, req, res, next) => {
 });
 
 // ---- START ----
-const architectureLegacySettings = readJSON('settings.json');
 initData().then(async () => {
-  // Gateway wiring, FIRST, before anything can serve a request. A translation,
-  // not a probe -- nothing is dialled, so lib/openclawGateway.js's "nothing
-  // runs at startup" contract is intact. The diagnostic is masked, and the URL
-  // is a boolean because a LAN address is topology, not status.
+  // Initialize Data Access Layer (PostgreSQL — single source of truth)
+  const { pgAvailable } = await dal.init();
+  console.log('[DAL] PostgreSQL connected');
+  const settingsRepository = instanceSettingsRepository;
+  await settingsRepository.ensureSchema();
+  const legacySettings = readLegacySettingsForImport();
+  const importLegacySettings = legacySettings.present && process.env.ATHENA_INSTANCE_MODE !== 'clean';
+  instanceSettingsPersistence = createInstanceSettingsPersistence({
+    repository: settingsRepository,
+    crypto: { encrypt, decrypt, isEncrypted },
+  });
+  await instanceSettingsPersistence.initialize({
+    legacyPresent: importLegacySettings,
+    legacySettings: legacySettings.settings,
+  });
+  jsonCache.delete('settings.json');
+  const instanceSettings = normalizeSettingsStore(readJSON('settings.json'));
+  let settingsChanged = instanceSettings.changed;
+  if (instanceSettings.settings.mainModel === undefined) {
+    instanceSettings.settings.mainModel = '';
+    settingsChanged = true;
+  }
+  if (instanceSettings.settings.spineModel === undefined) {
+    instanceSettings.settings.spineModel = '';
+    settingsChanged = true;
+  }
+  if (settingsChanged) await writeJSON('settings.json', instanceSettings.settings);
+  instancePresentationSettings = await initializeInstanceSettings(settingsRepository, {
+    legacyInstance: importLegacySettings,
+    legacySettings: legacySettings.settings,
+  });
+  await architectureConfig.initialize({
+    legacy: importLegacySettings,
+    settings: legacySettings.settings,
+  });
+  instancePresentationRouter = createInstancePresentationRouter({
+    repository: settingsRepository,
+    requireAuth,
+    verifyCsrf,
+    uploadsDir: UPLOADS_DIR,
+    publicDir: path.join(__dirname, 'public'),
+    audioDir: path.join(__dirname, 'public', 'audio'),
+    uploadMountCheck: uploadsMount.check,
+    saveValue: persistPresentationSetting,
+    onUpdate(key, value) {
+      if (instancePresentationSettings) instancePresentationSettings[key] = value;
+      if (key === 'identity') configureFrostPersona(value);
+    },
+  });
+  configureFrostPersona(instancePresentationSettings.identity);
+  console.log(
+    `[DAL] Instance settings loaded from PostgreSQL${importLegacySettings ? ' (legacy import checked)' : ''}`,
+  );
+  // Gateway wiring runs after PostgreSQL settings load but before anything can
+  // serve a request. This is a translation only; it does not dial the gateway.
   const gatewayIntegrations = syncGatewayRuntimeEnv();
-  console.log('[GATEWAY] Runtime env applied from settings.json', {
+  console.log('[GATEWAY] Runtime env applied from PostgreSQL settings', {
     openclawEnabled: process.env.OPENCLAW_GATEWAY_ENABLED !== 'false',
     openclawUrlConfigured: Boolean(process.env.OPENCLAW_GATEWAY_URL),
     hermesEnabled: process.env.HERMES_ENABLED !== 'false',
     hermesUrlConfigured: Boolean(process.env.HERMES_BASE_URL),
     ...maskGatewaySecrets(gatewayIntegrations),
-  });
-
-  // Initialize Data Access Layer (PostgreSQL — single source of truth)
-  const { pgAvailable } = await dal.init();
-  console.log('[DAL] PostgreSQL connected');
-  await instanceSettingsRepository.ensureSchema();
-  await architectureConfig.initialize({
-    legacy: architectureLegacySettings !== null,
-    settings: architectureLegacySettings || {},
   });
   // Session persistence is a startup requirement, not a best-effort feature:
   // serving with a volatile fallback would log everyone out on the next deploy.

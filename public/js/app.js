@@ -33,6 +33,9 @@
     .then(r => r.json())
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
+      if (settings.instancePresentation?.identity && window.FrostPersona?.configure) {
+        window.FrostPersona.configure(settings.instancePresentation.identity);
+      }
       if (['dark', 'light', 'auto'].includes(featureDefaults.theme)) {
         localStorage.setItem('snfx-theme-default', featureDefaults.theme);
       }

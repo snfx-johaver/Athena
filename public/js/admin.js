@@ -231,6 +231,7 @@
     void refreshCopilotAccount();
     loadWidgets();
     loadUsers();
+    if (window.SNFXInstanceAdmin) void window.SNFXInstanceAdmin.load();
     window.setTimeout(() => {
       const [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
       const initialLink = document.querySelector(`.sidebar-link[data-panel="${requestedPanel || 'dashboard'}"]`);
@@ -431,6 +432,9 @@
     logs: 'operations',
     audit: 'operations',
     users: 'administration',
+    identity: 'administration',
+    design: 'administration',
+    music: 'administration',
     settings: 'administration',
     updates: 'administration',
   };
@@ -447,6 +451,9 @@
     logs: 'Logs',
     audit: 'Audit Trail',
     users: 'Users',
+    identity: 'Identity',
+    design: 'Design',
+    music: 'Music',
     models3d: '3D Models',
     settings: 'Settings',
     updates: 'Updates',

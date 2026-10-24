@@ -510,6 +510,88 @@ function applyResponsiveHeroComposition() {
   fox.group.position.y = width <= 480 ? -4 : width <= 768 ? 0 : 10;
 }
 
+function buildProceduralGaiaTree() {
+  const group = new THREE.Group();
+  const trunkMaterial = new THREE.MeshStandardMaterial({
+    color: 0x674b2f, roughness: 0.82, metalness: 0.02,
+    emissive: 0x183c2a, emissiveIntensity: 0.32,
+  });
+  const rootMaterial = new THREE.MeshBasicMaterial({
+    color: 0x9be86b, transparent: true, opacity: 0.42,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const leafMaterials = [
+    new THREE.MeshStandardMaterial({ color: 0x347b4b, roughness: 0.7, emissive: 0x153b25, emissiveIntensity: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0x83bd4d, roughness: 0.66, emissive: 0x314b16, emissiveIntensity: 0.68 }),
+    new THREE.MeshStandardMaterial({ color: 0xb5df62, roughness: 0.64, emissive: 0x4a5e1b, emissiveIntensity: 0.78 }),
+  ];
+  const branch = (points, radius, material) => {
+    const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)));
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, radius, 8, false), material);
+    group.add(mesh);
+  };
+
+  branch([[0, -18, 0], [-1, -8, 0], [0.5, 2, 0], [0, 15, 0]], 1.35, trunkMaterial);
+  [
+    [[0, 3, 0], [-4, 9, 0], [-11, 15, -1], [-16, 19, -2]],
+    [[0, 5, 0], [4, 10, 1], [10, 15, 1], [16, 18, 2]],
+    [[0, 9, 0], [-2, 14, 2], [-7, 19, 3], [-11, 23, 4]],
+    [[1, 10, 0], [2, 15, -2], [8, 20, -3], [12, 23, -3]],
+  ].forEach((points, index) => branch(points, index < 2 ? 0.58 : 0.42, trunkMaterial));
+
+  const leafGeometry = new THREE.SphereGeometry(1, 16, 12);
+  const canopy = [
+    [-15, 19, -3, 6.5, 4.3, 4.4], [-9, 23, 1, 6, 4.2, 4.8],
+    [-2, 21, -3, 7.5, 5, 5.1], [6, 22, 2, 7.5, 4.7, 5],
+    [14, 19, 0, 6.5, 4, 4.3], [-12, 27, 0, 5.5, 3.8, 4.4],
+    [-4, 29, 1, 6.2, 4.3, 4.6], [5, 29, -1, 6.8, 4.1, 4.8],
+    [12, 26, 0, 5.5, 3.8, 4.1], [0, 17, 3, 7, 4.5, 4.4],
+  ];
+  canopy.forEach(([x, y, z, sx, sy, sz], index) => {
+    const leaf = new THREE.Mesh(leafGeometry, leafMaterials[index % leafMaterials.length]);
+    leaf.position.set(x, y, z);
+    leaf.scale.set(sx, sy, sz);
+    group.add(leaf);
+  });
+
+  for (let index = 0; index < 7; index += 1) {
+    const side = index % 2 ? 1 : -1;
+    const distance = 4 + Math.floor(index / 2) * 3.4;
+    branch([[0, -15.5, 0], [side * distance * 0.4, -18, 1.4], [side * distance, -19, 2.6]], 0.12, rootMaterial);
+  }
+
+  for (let index = 0; index < 3; index += 1) {
+    const shaft = new THREE.Mesh(
+      new THREE.ConeGeometry(7 + index * 2, 34, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: index % 2 ? 0xcaf477 : 0xf4e3a0,
+        transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false,
+      }),
+    );
+    shaft.position.set(-9 + index * 9, 27, -8);
+    shaft.rotation.z = (index - 1) * 0.12;
+    group.add(shaft);
+  }
+
+  const pollenPositions = new Float32Array(210 * 3);
+  for (let index = 0; index < 210; index += 1) {
+    pollenPositions[index * 3] = (Math.random() - 0.5) * 56;
+    pollenPositions[index * 3 + 1] = Math.random() * 52 - 10;
+    pollenPositions[index * 3 + 2] = (Math.random() - 0.5) * 32;
+  }
+  const pollenGeometry = new THREE.BufferGeometry();
+  pollenGeometry.setAttribute('position', new THREE.BufferAttribute(pollenPositions, 3));
+  const pollen = new THREE.Points(pollenGeometry, new THREE.PointsMaterial({
+    color: 0xd6ff8a, size: 0.8, transparent: true, opacity: 0.72,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  pollen.name = 'gaia-pollen';
+  group.add(pollen);
+  group.position.set(0, -3, -6);
+  group.scale.setScalar(window.innerWidth <= 768 ? 0.78 : 1);
+  return group;
+}
+
 // ---- POST-PROCESSING ----
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -3129,7 +3211,7 @@ function whenCriticalAssetsReady(assets) {
 }
 
 // ---- INIT & ANIMATE ----
-let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
+let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground, gaiaTree;
 let scrollProgress = 0;
 let scroll01 = 0;
 let smoothScroll = 0;
@@ -3152,6 +3234,7 @@ async function init() {
   let mainModel = '';
   let spineModel = '';
   let siteTheme = 'dark';
+  let instanceThemeId = 'frost';
   let glowingEyes = true;
   let modelTexture = '';
   try {
@@ -3161,6 +3244,7 @@ async function init() {
       if (settings.mainModel != null) mainModel = settings.mainModel;
       if (settings.spineModel != null) spineModel = settings.spineModel;
       siteTheme = settings.theme || 'dark';
+      instanceThemeId = settings.instancePresentation?.design?.themeId || 'frost';
       glowingEyes = settings.glowingEyes !== false;
       if (settings.modelTexture) modelTexture = settings.modelTexture;
     }
@@ -3195,7 +3279,12 @@ async function init() {
     fox = new ArcticFox();
     applyResponsiveHeroComposition();
     fox.glowingEyesEnabled = glowingEyes;
-    if (mainModel) {
+    const useProceduralTree = instanceThemeId === 'gaia' && !mainModel;
+    if (useProceduralTree) {
+      fox.group.visible = false;
+      gaiaTree = buildProceduralGaiaTree();
+      scene.add(gaiaTree);
+    } else if (mainModel) {
       fox.loadModel(mainModel);
     }
     if (modelTexture) {
@@ -3472,6 +3561,7 @@ function animate() {
 
   // Update all
   if (fox) fox.update(time);
+  if (gaiaTree) gaiaTree.rotation.y = Math.sin(time * 0.12) * 0.025;
   if (modelGlow && modelGlow.visible) {
     modelGlow.children.forEach(m => { m.material.uniforms.uTime.value = time; });
   }

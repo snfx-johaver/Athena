@@ -1,0 +1,249 @@
+'use strict';
+
+const assert = require('assert');
+const {
+  createInstanceSettingsPersistence,
+  SECRET_INTEGRATION_KEYS,
+} = require('../lib/instanceSettingsPersistence');
+const { createInstanceSettingsRepository } = require('../lib/instanceSettingsRepository');
+
+class MemoryPool {
+  constructor() {
+    this.rows = new Map();
+    this.sql = [];
+  }
+
+  async query(sql, parameters = []) {
+    this.sql.push(sql);
+    if (sql.startsWith('CREATE TABLE') || sql.startsWith('CREATE INDEX')) {
+      return { rows: [] };
+    }
+    if (sql.includes('INSERT INTO instance_settings')) {
+      const insertOnly = /ON CONFLICT[\s\S]*DO NOTHING/.test(sql);
+      const returned = [];
+      for (let index = 0; index < parameters.length; index += 4) {
+        const scope = parameters[index];
+        const key = parameters[index + 1];
+        const compound = `${scope}/${key}`;
+        const row = {
+          scope,
+          setting_key: key,
+          value: JSON.parse(parameters[index + 2]),
+          updated_by: parameters[index + 3],
+        };
+        if (insertOnly && this.rows.has(compound)) continue;
+        this.rows.set(compound, row);
+        returned.push(row);
+      }
+      return { rows: returned };
+    }
+    if (sql.includes('SELECT value FROM instance_settings')) {
+      const row = this.rows.get(`${parameters[0]}/${parameters[1]}`);
+      return { rows: row ? [{ value: row.value }] : [] };
+    }
+    if (sql.includes('SELECT setting_key, value FROM instance_settings')) {
+      const rows = [...this.rows.values()]
+        .filter((row) => row.scope === parameters[0])
+        .map((row) => ({ setting_key: row.setting_key, value: row.value }));
+      return { rows };
+    }
+    throw new Error(`Unexpected SQL in test: ${sql}`);
+  }
+}
+
+function testCrypto() {
+  return {
+    encrypt(value) {
+      return `enc:${'1'.repeat(24)}:${'2'.repeat(32)}:${Buffer.from(value, 'utf8').toString('hex')}`;
+    },
+    decrypt(value) {
+      return value.startsWith('enc:')
+        ? Buffer.from(value.split(':')[3] || '', 'hex').toString('utf8')
+        : value;
+    },
+    isEncrypted(value) {
+      return typeof value === 'string' && value.startsWith('enc:');
+    },
+  };
+}
+
+async function main() {
+  const pool = new MemoryPool();
+  const repository = createInstanceSettingsRepository(pool);
+  const crypto = testCrypto();
+  const existingApiKeyCiphertext = crypto.encrypt('already-encrypted');
+  const existingWidgetCiphertext = crypto.encrypt('existing-widget-token');
+  let shouldDelayWrite = false;
+  let releaseWrite;
+  const persistenceRepository = {
+    ...repository,
+    setMany: async (...args) => {
+      if (shouldDelayWrite) {
+        await new Promise((resolve) => { releaseWrite = resolve; });
+        shouldDelayWrite = false;
+      }
+      return repository.setMany(...args);
+    },
+  };
+  const persistence = createInstanceSettingsPersistence({
+    repository: persistenceRepository,
+    crypto,
+  });
+  const legacySettings = {
+    siteName: 'Legacy station',
+    unknownFutureField: { retained: true },
+    integrations: {
+      localaiKey: 'local-secret-for-test',
+      openaiApiKey: existingApiKeyCiphertext,
+      weatherLocation: 'Existing location',
+    },
+    frostWidgets: {
+      githubTokenEncrypted: existingWidgetCiphertext,
+      githubToken: 'legacy-widget-token',
+    },
+  };
+
+  await persistence.initialize({ legacyPresent: true, legacySettings });
+  const storedNormal = await repository.get('system', 'settings');
+  const storedSecrets = await repository.get('secrets', 'integrations');
+  assert.strictEqual(storedNormal.siteName, 'Legacy station');
+  assert.deepStrictEqual(storedNormal.unknownFutureField, { retained: true });
+  assert.strictEqual(storedNormal.integrations.localaiKey, undefined);
+  assert.strictEqual(storedNormal.integrations.openaiApiKey, undefined);
+  assert.strictEqual(storedNormal.frostWidgets.githubToken, undefined);
+  assert.strictEqual(storedNormal.frostWidgets.githubTokenEncrypted, existingWidgetCiphertext);
+  assert.ok(storedSecrets.localaiKey.startsWith('enc:'));
+  assert.strictEqual(storedSecrets.openaiApiKey, existingApiKeyCiphertext);
+  assert.strictEqual(storedSecrets.frostWidgets_githubToken, undefined);
+  assert.strictEqual(legacySettings.integrations.localaiKey, 'local-secret-for-test');
+  assert.strictEqual(SECRET_INTEGRATION_KEYS.includes('localaiKey'), true);
+
+  const runtime = persistence.read();
+  assert.strictEqual(runtime.integrations.localaiKey, 'local-secret-for-test');
+  assert.strictEqual(runtime.integrations.openaiApiKey, 'already-encrypted');
+  assert.strictEqual(runtime.frostWidgets.githubTokenEncrypted, existingWidgetCiphertext);
+  runtime.siteName = 'mutated outside the store';
+  assert.strictEqual(persistence.read().siteName, 'Legacy station');
+
+  const updated = persistence.read();
+  updated.integrations.localaiUrl = 'http://localhost:1234';
+  shouldDelayWrite = true;
+  const pendingWrite = persistence.write(updated, 'admin-test');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(persistence.read().integrations.localaiUrl, undefined);
+  assert.strictEqual(typeof releaseWrite, 'function');
+  releaseWrite();
+  await pendingWrite;
+  assert.strictEqual(persistence.read().integrations.localaiUrl, 'http://localhost:1234');
+  const afterWriteNormal = await repository.get('system', 'settings');
+  assert.strictEqual(afterWriteNormal.integrations.localaiKey, undefined);
+  assert.strictEqual((await repository.get('secrets', 'integrations')).localaiKey.startsWith('enc:'), true);
+  const atomicIdentity = { assistantName: 'Astra' };
+  await persistence.write(persistence.read(), 'admin-test', [
+    { scope: 'system', key: 'identity', value: atomicIdentity },
+  ]);
+  assert.deepStrictEqual(await repository.get('system', 'identity'), atomicIdentity);
+
+  const failedPool = new MemoryPool();
+  const failedRepository = createInstanceSettingsRepository(failedPool);
+  let failWrites = false;
+  const failedPersistence = createInstanceSettingsPersistence({
+    repository: {
+      ...failedRepository,
+      setMany: async (...args) => {
+        if (failWrites) throw new Error('database unavailable');
+        return failedRepository.setMany(...args);
+      },
+    },
+    crypto,
+  });
+  await failedPersistence.initialize({ legacyPresent: false });
+  const beforeFailure = failedPersistence.read();
+  failWrites = true;
+  await assert.rejects(
+    failedPersistence.write(
+      { ...beforeFailure, siteName: 'not saved' },
+      null,
+      [{ scope: 'system', key: 'identity', value: atomicIdentity }],
+    ),
+    /database unavailable/,
+  );
+  assert.deepStrictEqual(failedPersistence.read(), beforeFailure);
+  assert.strictEqual(await failedRepository.get('system', 'identity'), null);
+  failWrites = false;
+  await failedPersistence.write({ ...beforeFailure, siteName: 'saved after retry' });
+  assert.strictEqual(failedPersistence.read().siteName, 'saved after retry');
+
+  const batchRepository = createInstanceSettingsRepository(new MemoryPool());
+  const inserted = await batchRepository.setManyIfAbsent([
+    { scope: 'system', key: 'settings', value: { untouched: true } },
+    { scope: 'secrets', key: 'integrations', value: {} },
+  ]);
+  assert.strictEqual(inserted.length, 2);
+  const existing = await batchRepository.setManyIfAbsent([
+    { scope: 'system', key: 'settings', value: { replaced: true } },
+  ]);
+  assert.deepStrictEqual(existing[0].value, { untouched: true });
+  await assert.rejects(
+    batchRepository.setMany([
+      { scope: 'system', key: 'same', value: 1 },
+      { scope: 'system', key: 'same', value: 2 },
+    ]),
+    /duplicate keys/,
+  );
+
+  const unreadablePool = new MemoryPool();
+  const unreadableRepository = createInstanceSettingsRepository(unreadablePool);
+  const unreadableCiphertext = crypto.encrypt('keep-even-when-unreadable');
+  await unreadableRepository.setMany([
+    { scope: 'system', key: 'settings', value: { integrations: {}, siteName: 'Current' } },
+    { scope: 'secrets', key: 'integrations', value: { localaiKey: unreadableCiphertext } },
+  ]);
+  const unreadableCrypto = {
+    ...crypto,
+    decrypt(value) {
+      return value === unreadableCiphertext ? '' : crypto.decrypt(value);
+    },
+  };
+  const unreadablePersistence = createInstanceSettingsPersistence({
+    repository: unreadableRepository,
+    crypto: unreadableCrypto,
+  });
+  await unreadablePersistence.initialize({ legacyPresent: false });
+  assert.strictEqual(
+    Object.prototype.hasOwnProperty.call(unreadablePersistence.read().integrations, 'localaiKey'),
+    false,
+  );
+  const unrelatedSettings = unreadablePersistence.read();
+  unrelatedSettings.siteName = 'Still saved';
+  await unreadablePersistence.write(unrelatedSettings);
+  assert.strictEqual(
+    (await unreadableRepository.get('secrets', 'integrations')).localaiKey,
+    unreadableCiphertext,
+  );
+
+  await assert.rejects(
+    createInstanceSettingsPersistence({
+      repository: createInstanceSettingsRepository(new MemoryPool()),
+      crypto,
+    }).initialize({
+      legacyPresent: true,
+      legacySettings: { integrations: { localaiKey: 'enc:not-a-valid-envelope' } },
+    }),
+    /invalid encrypted envelope/,
+  );
+
+  const freshPersistence = createInstanceSettingsPersistence({
+    repository: createInstanceSettingsRepository(new MemoryPool()),
+    crypto,
+  });
+  await freshPersistence.initialize({ legacyPresent: false, legacySettings: { siteName: 'ignored' } });
+  assert.deepStrictEqual(freshPersistence.read(), {});
+
+  console.log('instance settings persistence: PASS');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

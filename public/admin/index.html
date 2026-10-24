@@ -20,9 +20,10 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=38" />
+  <link rel="stylesheet" href="/css/admin.css?v=39" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=4" />
+  <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
 </head>
@@ -170,6 +171,9 @@
       </div>
       <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
         <a href="#users" class="sidebar-link" data-panel="users">Users</a>
+        <a href="#identity" class="sidebar-link" data-panel="identity">Identity</a>
+        <a href="#design" class="sidebar-link" data-panel="design">Design</a>
+        <a href="#music" class="sidebar-link" data-panel="music">Music</a>
         <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
         <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
       </div>
@@ -239,6 +243,15 @@
           <div class="sidebar-group-label">Administration</div>
         <a href="#" class="sidebar-link" data-panel="users">
           <span class="icon" aria-hidden="true">👥</span> Users
+        </a>
+        <a href="#" class="sidebar-link" data-panel="identity">
+          <span class="icon" aria-hidden="true">🏷️</span> Identity
+        </a>
+        <a href="#" class="sidebar-link" data-panel="design">
+          <span class="icon" aria-hidden="true">🎨</span> Design
+        </a>
+        <a href="#" class="sidebar-link" data-panel="music">
+          <span class="icon" aria-hidden="true">🎵</span> Music
         </a>
         <a href="#" class="sidebar-link" data-panel="settings">
           <span class="icon" aria-hidden="true">⚙️</span> Settings
@@ -1582,6 +1595,123 @@
         </div>
       </div>
 
+      <div class="panel" id="panel-identity">
+        <h2>System Identity</h2>
+        <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Branding</h3>
+            <div class="form-group">
+              <label for="instance-system-name">System name</label>
+              <input type="text" id="instance-system-name" class="input" maxlength="48" required />
+            </div>
+            <div class="form-group">
+              <label for="instance-subtitle">Subtitle</label>
+              <input type="text" id="instance-subtitle" class="input" maxlength="120" />
+            </div>
+            <div class="form-group">
+              <label for="instance-icon">Icon / favicon</label>
+              <input type="file" id="instance-icon" class="input" accept="image/png,image/jpeg,image/webp" />
+              <p class="block-desc">PNG, JPEG, or WebP image, up to 5 MB. SVG and animated images are not accepted.</p>
+              <img id="instance-icon-preview" alt="Current system icon" width="64" height="64" />
+            </div>
+            <button type="button" class="btn btn-primary" id="instance-identity-save">Save Identity</button>
+            <div id="instance-identity-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Conversation Display</h3>
+            <div class="form-group">
+              <label for="instance-assistant-name">Assistant display name</label>
+              <input type="text" id="instance-assistant-name" class="input" maxlength="64" />
+            </div>
+            <div class="form-group">
+              <label for="instance-user-display-name">User display name (optional)</label>
+              <input type="text" id="instance-user-display-name" class="input" maxlength="64" />
+            </div>
+            <p class="block-desc">These values change human-facing conversation context only; they do not change account permissions.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-design">
+        <h2>Design</h2>
+        <p class="panel-desc">Select a shared visual theme and optional model overrides. Each theme uses the same application components and responsive layout.</p>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Theme</h3>
+            <div class="form-group">
+              <label for="instance-theme">Visual theme</label>
+              <select id="instance-theme" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label for="instance-color-mode">Color mode</label>
+              <select id="instance-color-mode" class="input">
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+                <option value="auto">Follow system</option>
+              </select>
+            </div>
+            <div id="instance-theme-description" class="block-desc"></div>
+          </div>
+          <div class="content-block">
+            <h3>3D Asset Overrides</h3>
+            <p class="block-desc">Optional filenames from the existing public model/image folders. Leave blank to use each theme’s supported default.</p>
+            <div class="form-group">
+              <label for="instance-model-override">Main model filename</label>
+              <input type="text" id="instance-model-override" class="input" maxlength="100" />
+            </div>
+            <div class="form-group">
+              <label for="instance-spine-model-override">Spine model filename</label>
+              <input type="text" id="instance-spine-model-override" class="input" maxlength="100" />
+            </div>
+            <div class="form-group">
+              <label for="instance-texture-override">Texture filename</label>
+              <input type="text" id="instance-texture-override" class="input" maxlength="100" />
+            </div>
+            <button type="button" class="btn btn-primary" id="instance-design-save">Save Design</button>
+            <div id="instance-design-status" class="status-msg" role="status"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-music">
+        <h2>Music</h2>
+        <p class="panel-desc">Manage the background music catalogue and default playback behavior.</p>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Playback Defaults</h3>
+            <div class="form-group">
+              <label for="instance-music-mode">Default music</label>
+              <select id="instance-music-mode" class="input">
+                <option value="off">Off</option>
+                <option value="random">Random track</option>
+                <option value="specific">Specific track</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="instance-music-track">Specific track</label>
+              <select id="instance-music-track" class="input"></select>
+            </div>
+            <label class="checkbox-label">
+              <input type="checkbox" id="instance-music-logged-in" />
+              Keep music playing when logged in
+            </label>
+            <button type="button" class="btn btn-primary" id="instance-music-save">Save Music Settings</button>
+            <div id="instance-music-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Uploaded Tracks</h3>
+            <div class="form-group">
+              <label for="instance-music-upload">Add an audio track</label>
+              <input type="file" id="instance-music-upload" class="input" accept="audio/mpeg,audio/wav,audio/ogg,audio/webm,audio/mp4,audio/aac,.mp3,.wav,.ogg,.webm,.m4a,.aac" />
+              <p class="block-desc">MP3, WAV, OGG, WebM, M4A, or AAC, up to 25 MB per file.</p>
+            </div>
+            <div id="instance-music-tracks" class="instance-music-tracks"></div>
+            <div id="instance-music-upload-status" class="status-msg" role="status"></div>
+          </div>
+        </div>
+      </div>
+
       <!-- 3D Models Panel -->
       <div class="panel" id="panel-models3d">
         <h2>3D Models</h2>
@@ -1844,7 +1974,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=38"></script>
+  <script type="module" src="/js/scene.js?v=39"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
@@ -1861,6 +1991,8 @@
   <script src="/js/admin.js?v=96"></script>
   <script src="/js/platform-updates.js?v=1"></script>
   <script src="/js/admin-boards.js?v=1"></script>
+  <script src="/js/instance-admin.js?v=1"></script>
+  <script src="/js/instance-presentation.js?v=1"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

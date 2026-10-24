@@ -546,9 +546,10 @@ ok(/FrostPersona && window\.FrostPersona\.written\(\)/.test(APP_JS),
   'typed Frost uses the shared written persona');
 ok(/globalThis\.FrostPersona\?\.voice\?\.\(\)/.test(FROST_CONFIG_JS),
   'spoken Frost uses the shared voice persona');
-ok(/Use "Joris" by default/.test(FROST_PERSONA_JS)
+ok(/Use "\$\{first\}" by default/.test(FROST_PERSONA_JS)
+    && /function configure\(value = \{\}\)/.test(FROST_PERSONA_JS)
     && /Use "sir" only sparingly/.test(FROST_PERSONA_JS),
-  'the shared persona follows the canonical address rule');
+  'the shared persona applies the canonical address rule to configured identity');
 ok(/Lead with the bottom line/.test(FROST_PERSONA_JS)
     && /Avoid sycophantic openers/.test(FROST_PERSONA_JS),
   'the shared persona carries the canonical Frost response style');

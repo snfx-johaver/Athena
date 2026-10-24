@@ -4650,3 +4650,27 @@ input:checked + .toggle-slider--auth {
 @media (max-width: 640px) {
   .sl-target { flex-basis: 100%; }
 }
+.instance-sidebar-mark {
+  margin-right: 0.45rem;
+}
+
+.instance-music-tracks {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.instance-music-track {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+}
+
+.instance-music-track .block-desc {
+  margin: 0;
+}
