@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { PGlite } = require('@electric-sql/pglite');
 
 async function main() {
   let checks = 0;
@@ -41,6 +42,19 @@ async function main() {
       assert.match(source, /if \(owner\) \{/);
     }
     checks++;
+    const database = new PGlite();
+    try {
+      await check(database);
+      checks++;
+      await database.exec("CREATE SCHEMA keeper; CREATE TABLE keeper.retained(value text); INSERT INTO keeper.retained VALUES ('do not remove')");
+      await assert.rejects(check(database), /fresh dedicated database/);
+      const { rows } = await database.query('SELECT value FROM keeper.retained');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].value, 'do not remove');
+      checks++;
+    } finally {
+      await database.close();
+    }
   }
   console.log(`Keeper acceptance safety: ${checks} checks passed; retained schemas and failed probes refuse writes/cleanup.`);
 }
