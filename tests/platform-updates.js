@@ -15,7 +15,7 @@ const { generateInstall } = require('../scripts/athena-install');
 const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
-const { settingsProbe, failingMigration, waitRegistry } = require('../scripts/validate-athena-lifecycle');
+const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -357,6 +357,25 @@ async function main() {
     fs.rmdirSync(path.join(root, 'state'));
     driver.validateConfig(true);
     assert.throws(() => driver.validateConfig(), /ENOENT/);
+  });
+  await test('runner driver stages preserve synchronous returns, async results and original failures', async () => {
+    const stages = [], failures = [];
+    const driver = { value: 7 };
+    const error = new Error('private fixture');
+    for (const name of ['validateConfig', 'preflight', 'pull', 'stop', 'backup', 'snapshot',
+      'migrate', 'start', 'health', 'restore', 'select']) {
+      driver[name] = function (value) { assert.equal(this, driver); return this.value + value; };
+    }
+    driver.migrate = () => { throw error; };
+    driver.health = async () => { throw error; };
+    driver.restore = async () => 11;
+    assert.equal(instrumentDriver(driver, value => stages.push(value), value => failures.push(value)), driver);
+    assert.equal(driver.preflight(2), 9, 'A synchronous preflight must not become a Promise');
+    assert.equal(await driver.restore(), 11);
+    assert.throws(() => driver.migrate(), e => e === error);
+    await assert.rejects(driver.health(), e => e === error);
+    assert.deepEqual(stages, ['driver-preflight', 'driver-restore', 'driver-migrate', 'driver-health']);
+    assert.deepEqual(failures, ['driver-migrate', 'driver-health']);
   });
   await test('registry readiness requires a real bounded Docker registry response', async () => {
     let ready = false;

@@ -41,6 +41,28 @@ async function waitRegistry(url, timeoutMs = 30000) {
   throw new Error(`Registry readiness deadline exceeded: ${lastFailure}`);
 }
 
+function instrumentDriver(driver, stage, failed = value => console.error(`Lifecycle failed stage: ${value}`)) {
+  for (const name of ['validateConfig', 'preflight', 'pull', 'stop', 'backup', 'snapshot',
+    'migrate', 'start', 'health', 'restore', 'select']) {
+    const method = driver[name];
+    driver[name] = function (...args) {
+      const phase = `driver-${name}`;
+      stage(phase);
+      try {
+        const result = method.apply(this, args);
+        if (result && typeof result.then === 'function') {
+          return result.catch(error => { failed(phase); throw error; });
+        }
+        return result;
+      } catch (error) {
+        failed(phase);
+        throw error;
+      }
+    };
+  }
+  return driver;
+}
+
 // Runs inside the actual image; only a digest, never settings or credentials, leaves the container.
 async function settingsProbe(seed) {
   const { Pool } = require('pg');
@@ -170,7 +192,7 @@ async function main() {
     compose('run', '--rm', '--no-deps', '--entrypoint', 'node', 'app', 'migrate/platform.js');
     stage('install-app-start');
     compose('up', '-d', '--wait', 'app');
-    const driver = createDockerDriver(config);
+    const driver = instrumentDriver(createDockerDriver(config), stage);
     stage('install-health');
     await driver.health(product.version);
     stage('install-fixtures');
@@ -252,4 +274,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(e => { console.error(`Lifecycle integration failed: ${e.message}`); process.exitCode = 1; });
-module.exports = { settingsProbe, failingMigration, waitRegistry };
+module.exports = { settingsProbe, failingMigration, waitRegistry, instrumentDriver };
