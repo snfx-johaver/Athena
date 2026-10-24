@@ -118,14 +118,13 @@ function pageRoutesUnderApps(src) {
 // A plant that reddened only the source arm is what exposed that. The <title>
 // is the one thing the three candidate documents genuinely disagree about:
 //
-//     public/index.html             <title>SNFX — Home of Joris Haverkort</title>
+//     public/index.html             <title>ATHENA OS</title>
 //     public/apps/tubeqr/index.html <title>TubeQR — SNFX</title>
 //     public/404.html               <title>404 — Page not found | SNFX</title>
 //
-// "TubeQR — SNFX" contains "SNFX", so the homepage marker carries its opening
-// tag: "<title>SNFX" matches the homepage and not the TubeQR page.
+// Keep the generic homepage title distinct from the TubeQR and 404 documents.
 const TUBEQR_MARKER = '<title>TubeQR';
-const HOME_MARKER = '<title>SNFX';
+const HOME_MARKER = '<title>ATHENA OS</title>';
 
 // One server for the whole live arm. An earlier draft opened and closed a
 // listener per request; node aborted at exit with a libuv assertion
