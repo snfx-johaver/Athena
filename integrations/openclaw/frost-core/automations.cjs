@@ -51,7 +51,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' 
     'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.',
     'Keep current observations separate from remembered facts. Preserve source and observation time. Show unavailable or stale sources explicitly, never as a healthy empty result.',
     'AUTOMATIONS.json describes intended outputs, not live scheduler state. Native automations list may be restricted to the current job or caller; total and hasMore describe that visible scope, not the whole Gateway. A one-job result does not prove other jobs are disabled or absent. Report estate-wide schedule coverage as unknown unless a current explicitly Gateway-wide read-only inventory is available; do not widen authority or change schedules to obtain it.',
-    'Update each following durable board through the discovered presentation_publish_board tool. The persona is its topical grouping; the actual acting agent remains main.',
+    'Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly. The persona is its topical grouping; the actual acting agent remains main.',
     ...automation.boards.map(board => `persona=${personaId}; boardId=${board.id}; title=${board.title}`),
     ...(personaId === 'keeper' ? [
       'For Boundries and policies, actively inspect current accessible configuration, native runtime/tool availability, integration permissions and maintained policy sources on every refresh; do not merely repeat yesterday or this prompt.',

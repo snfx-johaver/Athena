@@ -193,6 +193,25 @@ source-generated job prompts; existing installed cron prompts are not rewritten
 by this source change and need parent-coordinated rollout before they can
 benefit.
 
+The next bounded live acceptance, 2026-10-24, reproduced the same routing fault
+in Nexus job `ba980232-778f-49b3-99ae-de6b992c83d3`
+(`manual:ba980232-778f-49b3-99ae-de6b992c83d3:1792861383447:4`). Its stored
+1,671-byte prompt (SHA-256
+`e729dbb3ffa3d639f9f1cd2afa4b4ff72689a9b42c7e04ba2aff0fa82387fe28`) had no
+`tool_call` or deferred-tool instruction. `tool_search` returned publisher ID
+`openclaw:snfx-board-publisher:presentation_publish_board`, but the model called
+the bare `presentation_publish_board` name three times. Each request had
+object-shaped arguments with keys `boardId`, `body_md`, `persona`, `summary`,
+and `title`; each returned `Tool presentation_publish_board not found` before
+publisher dispatch. No board row or publication receipt was created for either
+authorized Nexus target, and the six `instance_settings` rows were unchanged.
+The source-generated prompt also contained an ambiguous final direction to
+publish "through the discovered ... tool"; it now explicitly requires
+`tool_call` with the exact ID and schema-shaped object arguments and forbids
+direct invocation by function name. This source correction is offline only:
+the installed Nexus job's prompt remains unchanged pending parent-coordinated
+rollout, and the failed run was not retried.
+
 The existing exact-tokenizer fetch wrapper runs after native payload assembly;
 the supported `onPayload` callback also runs after the native heuristic clamp.
 The version-pinned 2026.10.6 image patch now skips only that context-estimate

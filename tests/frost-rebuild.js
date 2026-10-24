@@ -126,7 +126,8 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /invoke it only through the declared tool_call wrapper using the exact id returned by tool_search/);
   assert.match(job.nativeArguments.at(-1), /Pass args as an object matching the discovered schema/);
   assert.match(job.nativeArguments.at(-1), /never encode an object as a JSON string/);
-  assert.match(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
+  assert.match(job.nativeArguments.at(-1), /Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly/);
+  assert.doesNotMatch(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
   assert.match(buildNativeAutomation('curator', { cron: '0 8 * * *' }).nativeArguments.at(-1),
     /tool_call wrapper using the exact id returned by tool_search/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
