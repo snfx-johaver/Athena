@@ -14,6 +14,7 @@
     jellyfish: true,
     bubbles: false,
     snowflakes: false,
+    coderain: false,
     theme: 'dark',
     music: 'random',
     frostMicEnabled: true,
@@ -42,6 +43,12 @@
     })
     .catch(() => {});
   window.SNFXFeatureDefaultsReady = defaultsReady.then(() => featureDefaults);
+  defaultsReady.then(() => {
+    if (window.SNFXCodeRain) window.SNFXCodeRain.init({
+      button: document.getElementById('codeRainToggle'),
+      defaultEnabled: featureDefaults.coderain === true,
+    });
+  });
   window.SNFXFrostMutePreference = Object.freeze({
     resolve(stored, micEnabledByDefault) {
       if (stored === 'true') return true;

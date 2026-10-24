@@ -3260,6 +3260,7 @@
     document.getElementById('set-default-jellyfish').value = defaults.jellyfish ? 'on' : 'off';
     document.getElementById('set-default-bubbles').value = defaults.bubbles ? 'on' : 'off';
     document.getElementById('set-default-snowflakes').value = defaults.snowflakes ? 'on' : 'off';
+    document.getElementById('set-default-coderain').value = defaults.coderain ? 'on' : 'off';
     document.getElementById('set-default-theme').value = defaults.theme || 'auto';
 
     // Music: backward compat — boolean true → 'random', false → 'off'
@@ -3611,6 +3612,7 @@
         jellyfish: document.getElementById('set-default-jellyfish').value === 'on',
         bubbles: document.getElementById('set-default-bubbles').value === 'on',
         snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
+        coderain: document.getElementById('set-default-coderain').value === 'on',
         theme: document.getElementById('set-default-theme').value,
         music: musicValue,
         musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
@@ -4974,6 +4976,20 @@
   }
 
   // ---- ADMIN EFFECTS (canvas-based, same as main site) ----
+  if (window.SNFXCodeRain) {
+    fetch('/api/settings/public').then(response => {
+      if (!response.ok) throw new Error('Code Rain defaults HTTP '+response.status);
+      return response.json();
+    }).then(settings => {
+      window.SNFXCodeRain.init({
+        button: document.getElementById('codeRainToggle'),
+        defaultEnabled: settings.defaults?.coderain === true,
+      });
+    }).catch(error => {
+      console.warn('[Code Rain] Defaults unavailable; using local preference:', error);
+      window.SNFXCodeRain.init({ button: document.getElementById('codeRainToggle') });
+    });
+  }
   (function initAdminEffects() {
     const snowBtn = document.getElementById('snowToggle');
     const bubblesBtn = document.getElementById('bubbleToggle');

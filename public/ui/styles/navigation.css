@@ -161,6 +161,7 @@
 .snfx-nav-controls .jelly-toggle,
 .snfx-nav-controls .bubble-toggle,
 .snfx-nav-controls .snow-toggle,
+.snfx-nav-controls .code-rain-toggle,
 .snfx-nav-controls .theme-toggle {
   display: flex;
   align-items: center;
@@ -194,6 +195,7 @@
 .snfx-nav-controls .jelly-toggle:hover,
 .snfx-nav-controls .bubble-toggle:hover,
 .snfx-nav-controls .snow-toggle:hover,
+.snfx-nav-controls .code-rain-toggle:hover,
 .snfx-nav-controls .theme-toggle:hover {
   border-color: var(--accent);
   background: rgba(108, 99, 255, 0.08);
@@ -443,6 +445,7 @@
   .snfx-nav-controls .jelly-toggle,
   .snfx-nav-controls .bubble-toggle,
   .snfx-nav-controls .snow-toggle,
+  .snfx-nav-controls .code-rain-toggle,
   .snfx-nav-controls .theme-toggle {
     width: 44px;
     height: 44px;
@@ -474,6 +477,19 @@
       calc(12px + env(safe-area-inset-top, 0px))
       16px
       12px;
+  }
+
+}
+
+@media (max-width: 380px) {
+  .snfx-nav-controls {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+
+  .snfx-nav-controls .music-toggle {
+    min-width: 44px;
+    padding-inline: 6px;
   }
 }
 

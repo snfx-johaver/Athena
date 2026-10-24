@@ -244,7 +244,7 @@ SETTINGS.JSON SCHEMA
     siteName, siteTagline, theme, accentColor,
     mainModel (3D model filename),
     glowingEyes (boolean),
-    defaults: { jellyfish, bubbles, snowflakes, music },
+    defaults: { jellyfish, bubbles, snowflakes, coderain, music },
     gaId (Google Analytics),
     infraLinks: [{ name, url, icon }],
     integrations: {
@@ -256,6 +256,12 @@ SETTINGS.JSON SCHEMA
       msClientId, msAllowedEmail
     }
   }
+
+Code Rain is a fourth, independent ambient toggle on the homepage and Admin.
+It defaults off; each visitor's saved preference overrides the Admin default.
+The shared WebGL renderer uses sparse code glyphs and layered cyan/blue/violet
+data streams, lowers density on slow devices, pauses in hidden tabs, and renders
+a still composition with reduced motion. No GPU context is allocated while off.
 
 REDIS (BullMQ job queue)
 ------------------------
@@ -1371,7 +1377,10 @@ snfx-online/
       admin.css               Admin panel styles
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
+      code-rain.css           Transparent data-stream background and themed Code Rain toggle
       navigation.css          Shared public/Admin navigation layout and controls
+    ui/
+      codeRain.js             Shared GPU data streams, adaptive density and visibility lifecycle
     images/                   Static images
     js/
       app.js                  Public site logic
@@ -2111,6 +2120,7 @@ snfx-online/
                              no twin shows no second section at all, that a '-life'
                              key resolves to its role instead of a blank pane, and
                              that no agent row is merged and no board repointed
+    code-rain.js              GPU background lifecycle, adaptive density, motion and graphics failure controls
     frost-orb-state.js        The orb shows Frost's state, not the microphone level;
                              level and state are different signals
     frost-staleness-and-boundaries.js  A board whose producer died must not look
