@@ -208,9 +208,57 @@ authorized Nexus target, and the six `instance_settings` rows were unchanged.
 The source-generated prompt also contained an ambiguous final direction to
 publish "through the discovered ... tool"; it now explicitly requires
 `tool_call` with the exact ID and schema-shaped object arguments and forbids
-direct invocation by function name. This source correction is offline only:
-the installed Nexus job's prompt remains unchanged pending parent-coordinated
-rollout, and the failed run was not retried.
+direct invocation by function name.
+
+The owner-authorized message-only CAS rollout preserved the existing job's
+schedule, identity, grants, model and delivery. Its one corrected run
+`manual:ba980232-778f-49b3-99ae-de6b992c83d3:1792862434614:1` settled `ok` and
+used the exact deferred publisher ID through `tool_call`. Independent database
+reads confirmed only the intended Nexus Daily Brief and Open Loops publication
+rows, with session provenance matching
+`a93a0263-a2fb-41a0-be23-18a09aea27c4`. This proved dispatch and storage, **not**
+substantive completion: both bodies merely said "This board provides ..." with
+no source-backed agenda or open loops. The trace read workspace guidance and
+the presentation catalogue, searched `daily-brief` as a tool and never read
+mail, calendar or commitment evidence. The catalogue lists widgets/personas,
+not existing durable board IDs or private source content.
+
+`frost-core/automations.cjs` now exports `NEXUS_SOURCE_GUIDANCE`, shared by
+generated Nexus jobs and a bounded installed-message correction. It requires
+actual dated source reads, claim-to-record identity/status/time matching,
+explicit freshness/scope and missing-source reporting, and distinguishes
+storage receipts from source-quality completion. It does not enforce a new
+SNFX planning or permission layer. Offline tests verify the guidance and
+message-only CAS contract; they do not prove model compliance or source quality.
+For an existing job, use a fresh revision-bearing `cron.get` record, a private
+full backup and `guidance-sync.cjs` `replaceExact` to insert this block after
+the single `Read evidence and prepare board content; ...` paragraph.
+Use `cronMessagePatch` and `verifyCronReadback`; stop on a missing/duplicate
+anchor, stale revision or any other semantic delta. This evidence correction
+has not yet been deployed or rerun.
+
+Future coordinated acceptance must match each persisted factual agenda or
+open-loop item to the actual native source result's stable identity/link,
+date/time zone, status and observation time, plus the exact publisher
+session/target receipts and independent database readback. A long body or a
+source-looking label is not a substitute. A real empty query qualifies only
+for its checked scope; missing tools, failures and uninspected pages must stay
+visible. A dated unavailable report can truthfully expose the blocker but
+cannot pass source-backed completion. No fabricated replacement or automatic
+retry is authorized by these source changes.
+
+For private operator observation, `scripts/openclaw-native-cli.cjs` replaces the
+stale disk-settings credential lookup. Run it on the Docker host with the same
+native CLI arguments as the retained helper. It reads only the authoritative
+PostgreSQL `system/settings` and `secrets/integrations` rows in the app container,
+uses the app's `runtimeSettings` decryption and `gatewayRuntimeEnv` translation,
+and forwards only the resolved endpoint/password privately over stdin to the
+existing native CLI in `openclaw`. No schema initialization, settings import,
+secret output, pairing or scope edits occur. Existing native device metadata
+and scopes remain owned by that CLI. Failed/missing/decryption-invalid PG
+settings stop before invoking it, rather than falling back to legacy disk data.
+This helper grants no authority: only the specifically authorized read methods
+may be used while a production lane is held elsewhere.
 
 The existing exact-tokenizer fetch wrapper runs after native payload assembly;
 the supported `onPayload` callback also runs after the native heuristic clamp.

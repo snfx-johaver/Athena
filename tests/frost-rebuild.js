@@ -8,7 +8,8 @@ const path = require('node:path');
 const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-core/personas.cjs');
 const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
 const { createTarget } = require('../integrations/openclaw/frost-core/target.cjs');
-const { AUTOMATIONS, buildNativeAutomation } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { replaceExact, cronMessagePatch, verifyCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
 const { main } = require('../scripts/stage-frost-rebuild');
 const { configurePrivateMemory } = require('../integrations/openclaw/frost-core/memory.cjs');
 
@@ -144,6 +145,64 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.throws(() => buildNativeAutomation('nexus'), /explicit native cron/);
   assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *\n--announce' }), /cron/);
   assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *', timeZone: 'not-a-zone' }), RangeError);
+});
+check('Nexus guidance requires actual source matching rather than catalogue or storage success', () => {
+  const message = buildNativeAutomation('nexus', { cron: '0 8 * * *' }).nativeArguments.at(-1);
+  assert(message.includes(NEXUS_SOURCE_GUIDANCE));
+  for (const requirement of [
+    'actual current date/time in the configured job schedule time zone',
+    'presentation catalogue describes widgets and supported personas, not mail, calendar, commitments',
+    'do not search for daily-brief or open-loops as tool names',
+    'discover effective read-only private mail, calendar and commitment/task retrieval capabilities',
+    'invoke the returned IDs through tool_call with schema-shaped object args',
+    'Read actual source records',
+    'today and the next seven days',
+    'relevant recent mail from the past day',
+    'report paging, truncation and uninspected ranges',
+    'Daily Brief must summarize the actual dated agenda',
+    'Open Loops must identify real unresolved commitments',
+    'source link or stable record ID',
+    'Compare the claim with the returned record',
+    'including date/time zone and unresolved status',
+    'an unqueried source is not an empty inbox or no open loops',
+    'Distinguish unavailable, error, disabled and stale',
+    'If none are usable, publish a dated evidence-unavailable report',
+    'report the refresh as blocked, not completed',
+    'Never publish a generic template',
+    'length, item counts, source-looking labels and publication timestamps are not evidence',
+    'A persisted publisher receipt proves storage only',
+  ]) {
+    assert(NEXUS_SOURCE_GUIDANCE.includes(requirement), `Missing Nexus source requirement: ${requirement}`);
+  }
+  assert.match(NEXUS_SOURCE_GUIDANCE, /No mandatory worker, new grants, configuration changes or shell workaround/);
+  assert.match(message, /does not authorize sending messages, publishing externally, transactions or estate changes/);
+  for (const persona of ['keeper', 'curator', 'grid']) {
+    assert(!buildNativeAutomation(persona, { cron: '0 8 * * *' }).nativeArguments.at(-1).includes(NEXUS_SOURCE_GUIDANCE));
+  }
+});
+check('installed Nexus evidence correction is an exact message-only revision-guarded candidate', () => {
+  const anchor = 'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.';
+  const before = { id: 'fixture-nexus', configRevision: 'opaque-before', updatedAtMs: 1,
+    declarationKey: 'frost-private-nexus-boards', agentId: 'main', sessionTarget: 'isolated',
+    enabled: true, schedule: { kind: 'cron', expr: '0 8 * * *', tz: 'Europe/Amsterdam' },
+    delivery: { mode: 'none', channel: 'last' }, scheduledToolPolicy: { version: 1, mode: 'trusted' },
+    payload: { kind: 'agentTurn', message: `prefix\n${anchor}\nsuffix`, toolsAllow: ['*'] }, state: {} };
+  const message = replaceExact(before.payload.message, anchor, `${anchor}\n${NEXUS_SOURCE_GUIDANCE}`);
+  const patch = cronMessagePatch(before, message);
+  assert.deepEqual(patch, { id: before.id, expectedConfigRevision: before.configRevision,
+    patch: { payload: { kind: 'agentTurn', message } } });
+  const after = { ...before, configRevision: 'opaque-after', updatedAtMs: 2, payload: { ...before.payload, message } };
+  assert(verifyCronReadback(before, after, message));
+  assert.equal(message.replace(`\n${NEXUS_SOURCE_GUIDANCE}`, ''), before.payload.message);
+  for (const changed of [
+    { agentId: 'nexus' }, { enabled: false }, { sessionTarget: 'main' },
+    { schedule: { ...before.schedule, expr: '0 9 * * *' } },
+    { delivery: { mode: 'announce' } },
+    { payload: { ...after.payload, toolsAllow: ['new-permission'] } },
+    { payload: { ...after.payload, model: 'different-model' } },
+  ]) assert.throws(() => verifyCronReadback(before, { ...after, ...changed }, message), /semantics/);
+  assert.throws(() => replaceExact(`${anchor}\n${anchor}`, anchor, NEXUS_SOURCE_GUIDANCE), /ambiguous/);
+  assert.throws(() => replaceExact('changed live prompt', anchor, NEXUS_SOURCE_GUIDANCE), /Missing/);
 });
 check('Keeper daily policy overview actively inventories controls without adding policy', () => {
   const job = buildNativeAutomation('keeper', { cron: '0 8 * * *' });

@@ -2,6 +2,18 @@
 
 const { PERSONAS } = require('./personas.cjs');
 
+const NEXUS_SOURCE_GUIDANCE = [
+  'NEXUS source-backed refresh: determine the actual current date/time in the configured job schedule time zone. Date both boards and state the checked time range. Use executive schema_version 1 with as_of, stale_after at the next daily refresh, items and source_sections, following the discovered publication contract.',
+  'The presentation catalogue describes widgets and supported personas, not mail, calendar, commitments or a list of existing boardIds. The two persona/boardId pairs in this job are the intended durable output identities; absence from the widget catalogue is not absence of those targets. Tool search discovers capabilities, not board content: do not search for daily-brief or open-loops as tool names.',
+  'Before composing either board, discover effective read-only private mail, calendar and commitment/task retrieval capabilities using capability-specific tool_search queries, then invoke the returned IDs through tool_call with schema-shaped object args. Use relevant Keeper retrieval or private memory only for attributable prior commitments; remembered context is not current source state. No mandatory worker, new grants, configuration changes or shell workaround.',
+  'Read actual source records: upcoming calendar entries for today and the next seven days, relevant recent mail from the past day, and currently open or overdue commitments/tasks in the returned scope. Use bounded results; report paging, truncation and uninspected ranges instead of calling partial coverage complete. Reuse relevant source results across both boards, not the previous board text as fresh evidence.',
+  'Daily Brief must summarize the actual dated agenda, material changes, deadlines and decisions supported by those records. Open Loops must identify real unresolved commitments, their source-backed owner and due date when known, current status and a concrete proposed next step. Do not infer a commitment from every message or create a task, deadline, owner or decision absent supporting evidence.',
+  'For every factual agenda, change or open-loop item, preserve a source link or stable record ID, the source timestamp when provided and the observation time. Compare the claim with the returned record, including date/time zone and unresolved status, before publishing. Separate source facts, remembered context and proposed next steps. Never invent links, source IDs, timestamps, source results or health claims.',
+  'In source_sections explain each actually checked source, scope and observation time. Available means a successful source read, including a genuinely empty result in its stated range, not tool discovery, a catalogue entry or a healthy service assumption. Distinguish unavailable, error, disabled and stale with the actual missing capability/error/age; an unqueried source is not an empty inbox or no open loops.',
+  'If only some sources are usable, publish only supported findings with explicit missing-source coverage. If none are usable, publish a dated evidence-unavailable report identifying the attempted capabilities, actual failures and what remains unknown; report the refresh as blocked, not completed. Do not replace an earlier factual item with an unsupported resolved/all-clear claim.',
+  'Never publish a generic template, sample content, a title restatement or "This board provides ..." as completed content. Before publishing, check that every factual item matches an actual source result and that gaps remain visible; length, item counts, source-looking labels and publication timestamps are not evidence. A persisted publisher receipt proves storage only. Report completion only when substantive source-backed content and both exact target receipts are confirmed; otherwise report partial or blocked explicitly.',
+].join('\n');
+
 const definitions = {
   sentinel: [['risk-assurance', 'Risk & Assurance'], ['boundary-watch', 'Boundary Watch']],
   curator: [['media-pulse', 'Media Pulse']],
@@ -49,6 +61,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' 
     `Use ${personaId.toUpperCase()} as context, not a separate authority or mandatory worker.`,
     'Use configured private sources only. Work/Scout systems remain out of scope.',
     'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.',
+    ...(personaId === 'nexus' ? [NEXUS_SOURCE_GUIDANCE] : []),
     'Keep current observations separate from remembered facts. Preserve source and observation time. Show unavailable or stale sources explicitly, never as a healthy empty result.',
     'AUTOMATIONS.json describes intended outputs, not live scheduler state. Native automations list may be restricted to the current job or caller; total and hasMore describe that visible scope, not the whole Gateway. A one-job result does not prove other jobs are disabled or absent. Report estate-wide schedule coverage as unknown unless a current explicitly Gateway-wide read-only inventory is available; do not widen authority or change schedules to obtain it.',
     'Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly. The persona is its topical grouping; the actual acting agent remains main.',
@@ -81,4 +94,4 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'Europe/Amsterdam' 
   };
 }
 
-module.exports = { AUTOMATIONS, buildNativeAutomation };
+module.exports = { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE };
