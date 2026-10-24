@@ -123,6 +123,12 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /boardId=open-loops/);
   assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
   assert.match(job.nativeArguments.at(-1), /Tool search finds tools, not skills/);
+  assert.match(job.nativeArguments.at(-1), /invoke it only through the declared tool_call wrapper using the exact id returned by tool_search/);
+  assert.match(job.nativeArguments.at(-1), /Pass args as an object matching the discovered schema/);
+  assert.match(job.nativeArguments.at(-1), /never encode an object as a JSON string/);
+  assert.match(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
+  assert.match(buildNativeAutomation('curator', { cron: '0 8 * * *' }).nativeArguments.at(-1),
+    /tool_call wrapper using the exact id returned by tool_search/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
   assert.match(job.nativeArguments.at(-1), /restricted to the current job or caller/);
   assert.match(job.nativeArguments.at(-1), /total and hasMore describe that visible scope/);

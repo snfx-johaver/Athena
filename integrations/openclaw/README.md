@@ -184,6 +184,15 @@ installed parser. These controls do not recover historical raw HTTP/SSE or
 prove the exact model-generated XML; they do not justify SNFX coercion or
 publisher authorization changes.
 
+Generated native board-job messages now require deferred publication calls to
+use the declared `tool_call` wrapper with the exact discovered ID and object-
+shaped arguments. This targets Curator's measured
+`Tool presentation_publish_board not found` failure without changing native
+tool discovery, publisher validation or board authorization. It changes only
+source-generated job prompts; existing installed cron prompts are not rewritten
+by this source change and need parent-coordinated rollout before they can
+benefit.
+
 The existing exact-tokenizer fetch wrapper runs after native payload assembly;
 the supported `onPayload` callback also runs after the native heuristic clamp.
 The version-pinned 2026.10.6 image patch now skips only that context-estimate
