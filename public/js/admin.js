@@ -3353,7 +3353,7 @@
           previewGroup.style.display = 'none';
         }
       }
-      texSelect.addEventListener('change', updateTexturePreview);
+      texSelect.onchange = updateTexturePreview;
       updateTexturePreview();
     } catch (e) { /* textures not available */ }
 
@@ -3367,7 +3367,7 @@
 
   function setupModelPreview() {
     const mainSelect = document.getElementById('set-main-model');
-    mainSelect.addEventListener('change', () => updateModelPreview(mainSelect.value));
+    mainSelect.onchange = () => updateModelPreview(mainSelect.value);
     updateModelPreview(mainSelect.value);
   }
 
@@ -3600,6 +3600,7 @@
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
     statusEl.textContent = res.ok ? '✓ Models saved — reload site to see changes' : '✕ Failed';
     statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
+    if (res.ok) window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
     setTimeout(() => { statusEl.textContent = ''; }, 5000);
   });
 
@@ -3623,6 +3624,7 @@
       if (!res.ok) throw new Error(`Save failed (${res.status})`);
       statusEl.textContent = 'Settings saved.';
       statusEl.className = 'status-msg success';
+      window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
     } catch (error) {
       statusEl.textContent = error.message;
       statusEl.className = 'status-msg error';
@@ -3648,6 +3650,13 @@
       statusEl.className = 'status-msg error';
     }
   }
+  window.addEventListener('snfx:instance-settings-saved', () => {
+    void loadSettings().catch(error => {
+      const status = document.getElementById('appearance-status');
+      status.textContent = `Could not refresh visual settings: ${error.message}`;
+      status.className = 'status-msg error';
+    });
+  });
 
   document.getElementById('save-visual-defaults-btn').addEventListener('click', () => {
     void saveDefaultFields({

@@ -16,19 +16,26 @@ function check(name, run) {
 function fixture() {
   const observers = [];
   const listeners = new Map();
+  const frames = new Map();
+  let nextFrame = 0;
   let imports = 0;
   function element() {
     const classes = new Set();
     return {
-      children: [], style: {}, isConnected: true, offsetHeight: 32, clientWidth: 800,
+      children: [], attributes: {}, style: {}, isConnected: true, offsetHeight: 32, clientWidth: 800,
       classList: {
         add: value => classes.add(value),
         remove: value => classes.delete(value),
         contains: value => classes.has(value),
         toggle(value, on) { if (on) classes.add(value); else classes.delete(value); },
       },
-      setAttribute() {},
-      appendChild(child) { this.children.push(child); return child; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      appendChild(child) {
+        if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
+        this.children.push(child);
+        child.parent = this;
+        return child;
+      },
       remove() { this.isConnected = false; },
       getBoundingClientRect: () => ({ width: 800, height: 64 }),
     };
@@ -64,21 +71,25 @@ function fixture() {
     document, window: { matchMedia: () => motion, devicePixelRatio: 2 },
     ResizeObserver: Observer, IntersectionObserver: Observer, MutationObserver: Observer,
     Float32Array, performance: { now: () => 100 },
-    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
+    cancelAnimationFrame: id => frames.delete(id),
   };
   vm.runInNewContext(source.replace(/^export /gm, '') +
-    '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, hasRenderedAvatar, mountFrostHologram };',
+    '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, avatarStyle, avatarColor, avatarOutput, hasRenderedAvatar, mountFrostHologram };',
   context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
-  return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, imports: () => imports };
+  return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, frames,
+    tick(now) { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(now)); },
+    imports: () => imports };
 }
 
 const f = fixture();
 check('GPU readiness requires visible avatar pixels, not only a successful render call', () => {
-  let alpha = 255, lost = false, error = 0;
+  let alpha = 255, lost = false, error = 0, prior = 0;
+  let calls = 0;
   const gl = {
     drawingBufferWidth: 400, drawingBufferHeight: 176,
     RGBA: 6408, UNSIGNED_BYTE: 5121, NO_ERROR: 0,
-    isContextLost: () => lost, getError: () => error,
+    isContextLost: () => lost, getError: () => (++calls % 2 ? prior : error),
     readPixels(x, y, width, height, format, type, pixel) {
       assert.deepEqual([x, y, width, height, format, type], [200, 88, 1, 1, 6408, 5121]);
       pixel[3] = alpha;
@@ -89,12 +100,20 @@ check('GPU readiness requires visible avatar pixels, not only a successful rende
   alpha = 0;
   assert.equal(f.hasRenderedAvatar(renderer), false);
   alpha = 255;
+  prior = 1282;
+  assert.equal(f.hasRenderedAvatar(renderer), true, 'a stale unrelated error must not reject visible output');
+  prior = 0;
   error = 1282;
   assert.equal(f.hasRenderedAvatar(renderer), false);
+  assert.equal(f.avatarOutput(renderer).reason, 'pixel-read-error');
   error = 0;
   lost = true;
   assert.equal(f.hasRenderedAvatar(renderer), false);
-  assert.match(source, /!hasRenderedAvatar\(renderer\)[\s\S]*?fail\(\);[\s\S]*?return;[\s\S]*?host\.classList\.add\('frost-hologram-ready'\)/);
+  assert.equal(f.avatarOutput(renderer).reason, 'context-lost');
+  lost = false;
+  gl.drawingBufferWidth = 0;
+  assert.equal(f.avatarOutput(renderer).reason, 'empty-buffer');
+  assert.match(source, /avatarOutput\(renderer\)[\s\S]*?blankFrames >= 3[\s\S]*?fail\(\);[\s\S]*?return;[\s\S]*?host\.classList\.add\('frost-hologram-ready'\)/);
 });
 check('audio accepts only finite normalized measured values', () => {
   for (const value of [NaN, Infinity, -Infinity, undefined, '0.5', -4]) {
@@ -147,8 +166,8 @@ check('state colors and intensity ease continuously at any frame rate', () => {
   for (let i=0; i<10; i++) split = f.smoothState(split, 1, .01);
   assert.ok(Math.abs(split-f.smoothState(0, 1, .1)) < 1e-10);
   assert.ok(f.smoothState(0, 1, 2) > .99);
-  assert.match(source, /vec3\(\.65,\.18,1\.\),uProcessing/);
-  assert.match(source, /vec3\(1\.,\.055,\.095\),uSpeaking/);
+  assert.match(source, /mix\(uIdleColor,uWorkingColor,uProcessing\)/);
+  assert.match(source, /mix\(ice,uSpeakingColor,uSpeaking\)/);
 });
 check('glass bars interpolate measured bands and taper smoothly to a contained endpoint', () => {
   assert.match(source, /bar<24/);
@@ -210,7 +229,8 @@ check('fallback mounts without changing or removing original icon and status', (
   const handle = f.mountFrostHologram({ panel: f.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true });
   assert.ok(handle);
   assert.equal(f.orb.children.length, 1);
-  assert.equal(f.orb.children[0].children[0].children.length, 6);
+  assert.ok(f.orb.children[0].children[0].children.length > 60,
+    'software rendering retains snowflake, rings, orbital glints, particles and measured bars');
   assert.equal(f.panel.classList.contains('frost-hologram-mounted'), true);
   assert.equal(f.status.classList.contains('frost-hologram-idle-label'), true);
   assert.equal(f.icon.isConnected, true);
@@ -335,5 +355,58 @@ check('both placements mount the original chat hologram with shared audio and li
   assert.match(source, /const audio = readAudio\?\.\(\)/);
   assert.match(source, /const speaking = \(audio \? audio\.speaking : state\.speaking\)/);
   assert.match(source, /uniforms\.uSpeaking\.value = smoothState/);
+});
+check('themes change only center icon and colors while retaining shared animation and measured audio', () => {
+  const { listThemes } = require('../lib/instanceThemes');
+  assert.equal(f.avatarStyle().icon, 0);
+  for (const [index, theme] of listThemes().entries()) {
+    const style = f.avatarStyle({ theme });
+    assert.equal(style.icon, index);
+    if (theme.id !== 'frost') assert.equal(style.idle, theme.colors.dark.accent);
+  }
+  assert.match(source, /window\.addEventListener\?\.\('snfx:instance-presentation', syncAvatarStyle\)/);
+  assert.match(source, /const height = uniforms\.uBars\.value\[index\]/);
+  const failure = source.slice(source.indexOf('  function fail(error)'), source.indexOf('  function contextLost'));
+  assert.match(failure, /releaseWebGL\(\)/);
+  assert.match(failure, /wake\(\)/);
+  assert.doesNotMatch(failure, /disposeAudio/);
+  assert.equal(f.avatarStyle({ theme: { id: 'space' } }).idle, '#098cff');
+  assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'idle')), [.035, .55, 1]);
+  assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'working')), [.65, .18, 1]);
+});
+check('software avatar actually moves, follows measured bands and stops on disposal', () => {
+  const g = fixture();
+  let disposedAudio = 0;
+  const state = { name: 'idle', muted: false };
+  const audio = { level: 0, bands: new Float32Array(12), speaking: false };
+  const handle = g.mountFrostHologram({
+    panel: g.panel, readState: () => state, isIdleStatus: () => true,
+    readAudio: () => audio, disposeAudio: () => { disposedAudio++; },
+  });
+  const svg = g.orb.children[0].children[0];
+  const crystal = svg.children.find(node => node.children.length === 7);
+  g.tick(100);
+  const firstTransform = crystal.attributes.transform;
+  g.tick(200);
+  assert.notEqual(crystal.attributes.transform, firstTransform);
+  const silentBars = svg.children.filter(node => node.attributes['stroke-width'] === '.65');
+  assert.equal(silentBars.length, 48);
+  assert(silentBars.every(node => node.attributes.opacity === 0));
+  audio.level = .6;
+  audio.bands.fill(.6);
+  audio.speaking = true;
+  for (let frame = 3; frame < 25; frame++) g.tick(frame * 100);
+  assert(silentBars.some(node => node.attributes.opacity === 1));
+  assert.equal(svg.style.color, '#ff0e18');
+  audio.level = 0;
+  audio.bands.fill(0);
+  audio.speaking = false;
+  state.name = 'thinking';
+  for (let frame = 25; frame < 45; frame++) g.tick(frame * 100);
+  assert.equal(svg.style.color, '#a62eff');
+  assert.equal(disposedAudio, 0);
+  handle.dispose();
+  assert.equal(g.frames.size, 0);
+  assert.equal(disposedAudio, 1);
 });
 console.log(`\n${passed} Frost hologram checks passed`);

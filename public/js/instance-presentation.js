@@ -89,14 +89,13 @@
         ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
         : design.colorMode;
     const colors = theme.colors && theme.colors[mode] || theme.colors && theme.colors.dark;
-    const frostAccentOverride = theme.id === 'frost'
-      && typeof data.accentColor === 'string'
+    const accentOverride = typeof data.accentColor === 'string'
       && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(data.accentColor)
       ? data.accentColor
       : null;
     if (colors) {
       paletteKeys.forEach(key => {
-        const value = key === 'accent' ? frostAccentOverride || colors[key] : colors[key];
+        const value = key === 'accent' ? accentOverride || colors[key] : colors[key];
         if (typeof value === 'string') {
           document.documentElement.style.setProperty(`--${key}`, value);
         }
@@ -107,7 +106,7 @@
     document.documentElement.style.colorScheme = mode;
     document.documentElement.style.setProperty(
       '--instance-theme-accent',
-      frostAccentOverride || colors?.accent || '',
+      accentOverride || colors?.accent || '',
     );
     current = data;
     applyIdentity(data.identity);

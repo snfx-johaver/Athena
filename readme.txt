@@ -21,6 +21,13 @@ before leaving that chat; failed saves are not automatically replayed.
 Admin's Layout & Theme section groups page order/visibility, theme selection,
 colors, visual feature defaults, and 3D models/textures. Playback and microphone defaults stay in
 Administration > Settings; editing them does not overwrite visual defaults.
+Each visual theme restores its own saved models, accent and visual defaults.
+An unused theme starts with its catalogue preset. Switching does not change
+identity, integrations, music or microphone preferences. Reload the site after
+changing a theme or model so the 3D scene uses the newly saved selection.
+Frost's animated avatar retains its orbital animation and measured audio in
+the SVG compatibility renderer when GPU output cannot be verified. Only the
+centre icon and palette vary by theme; rendering failures include diagnostics.
 
 DEVELOPER VALIDATION
 --------------------
@@ -1361,6 +1368,7 @@ snfx-online/
                               and per-result content, and a timeout that is reported as a
                               timeout rather than as an unreachable backend
     featureDefaults.js        Public feature defaults: one source for read & write
+    instanceThemeSettings.js  Theme-scoped visual profiles and legacy settings alignment
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?

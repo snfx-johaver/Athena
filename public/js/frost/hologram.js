@@ -18,6 +18,10 @@ uniform float uListening;
 uniform float uSpeaking;
 uniform float uError;
 uniform float uInvite;
+uniform vec3 uIdleColor;
+uniform vec3 uWorkingColor;
+uniform vec3 uSpeakingColor;
+uniform float uIcon;
 uniform float uBars[24];
 const float PI = 3.14159265359;
 
@@ -36,8 +40,8 @@ void main() {
   float invitationPulse = pow(max(0.,sin(uTime*.65)),18.)*uInvite;
   p -= vec2(sin(uTime*.9)*.07,sin(uTime*1.35)*.12)*uInvite;
   p = turn(sin(uTime*.65)*.065*uInvite)*p/(1.+uInvite*.045+invitationPulse*.07);
-  vec3 ice = mix(vec3(.035,.55,1.),vec3(.65,.18,1.),uProcessing);
-  ice = mix(ice,vec3(1.,.055,.095),uSpeaking);
+  vec3 ice = mix(uIdleColor,uWorkingColor,uProcessing);
+  ice = mix(ice,uSpeakingColor,uSpeaking);
   ice = mix(ice,vec3(.76,.3,1.),uError);
   vec3 white = mix(ice,vec3(1.),.32);
   float radius = length(p);
@@ -58,6 +62,39 @@ void main() {
     float taper = max(0.,1.-abs(q.y-.26)/.26);
     facet += (1.-smoothstep(.0,max(.001,.052*taper),abs(q.x)))*step(.0,q.y)*step(q.y,.52);
   }
+    if (uIcon > .5 && uIcon < 1.5) {
+      edge = 10.;
+      facet = 0.;
+      for (int ray=0; ray<8; ray++) {
+        float angle = float(ray)*PI/4.;
+        vec2 a = vec2(cos(angle),sin(angle))*(mod(float(ray),2.)<.5?.5:.27);
+        float next = angle+PI/4.;
+        vec2 b = vec2(cos(next),sin(next))*(mod(float(ray),2.)<.5?.27:.5);
+        edge = min(edge,segment(crystal,a,b));
+      }
+    } else if (uIcon > 1.5 && uIcon < 2.5) {
+      vec2 leaf = turn(-.55)*crystal;
+      edge = abs(length(leaf/vec2(.27,.46))-1.)*.27;
+      edge = min(edge,segment(leaf,vec2(0.,-.43),vec2(0.,.43)));
+      facet = 0.;
+      for (int vein=0; vein<3; vein++) {
+        float y = -.22+float(vein)*.17;
+        edge = min(edge,segment(leaf,vec2(0.,y),vec2(.19,y+.13)));
+        edge = min(edge,segment(leaf,vec2(0.,y),vec2(-.19,y+.13)));
+      }
+    } else if (uIcon > 2.5) {
+      vec2 q = abs(crystal);
+      edge = abs(max(q.x,q.y)-.3);
+      edge = min(edge,abs(max(q.x,q.y)-.18));
+      facet = 0.;
+      for (int pin=0; pin<3; pin++) {
+        float x = -.18+float(pin)*.18;
+        edge = min(edge,segment(crystal,vec2(x,.3),vec2(x,.48)));
+        edge = min(edge,segment(crystal,vec2(x,-.3),vec2(x,-.48)));
+        edge = min(edge,segment(crystal,vec2(.3,x),vec2(.48,x)));
+        edge = min(edge,segment(crystal,vec2(-.3,x),vec2(-.48,x)));
+      }
+    }
   float snow = light(edge,.014);
   float glow = light(edge,.055+uLevel*.025)*(.48+uLevel*.9+uListening*.12+uProcessing*.4+invitationPulse*.65);
   vec3 color = white*snow*(.9+uLevel*.6)+ice*glow;
@@ -197,13 +234,42 @@ export function presentationMode(name) {
   };
 }
 
-export function hasRenderedAvatar(renderer) {
+export function avatarOutput(renderer) {
   const gl = renderer.getContext();
-  if (gl.isContextLost()) return false;
+  if (gl.isContextLost()) return { ready: false, reason: 'context-lost' };
+  if (!gl.drawingBufferWidth || !gl.drawingBufferHeight) return { ready: false, reason: 'empty-buffer' };
+  const priorError = gl.getError();
   const pixel = new Uint8Array(4);
   gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), Math.floor(gl.drawingBufferHeight / 2),
     1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-  return gl.getError() === gl.NO_ERROR && pixel[3] > 0;
+  const readError = gl.getError();
+  return { ready: readError === gl.NO_ERROR && pixel[3] > 0,
+    reason: readError !== gl.NO_ERROR ? 'pixel-read-error' : pixel[3] ? 'visible' : 'transparent-pixel',
+    priorError, readError, alpha: pixel[3], width: gl.drawingBufferWidth, height: gl.drawingBufferHeight };
+}
+
+export function hasRenderedAvatar(renderer) {
+  return avatarOutput(renderer).ready;
+}
+
+export function avatarStyle(presentation) {
+  const theme = presentation?.theme;
+  const icons = { 'stellar-core': 1, seed: 2, 'digital-brain': 3 };
+  const colors = theme?.colors?.dark || {};
+  return {
+    icon: icons[theme?.icons?.center] || 0,
+    idle: theme?.id && theme.id !== 'frost' ? presentation.accentColor || colors.accent || '#098cff' : '#098cff',
+    working: theme?.id && theme.id !== 'frost' ? colors.accent2 || '#a62eff' : '#a62eff',
+    speaking: theme?.id && theme.id !== 'frost' ? colors.accent3 || '#ff0e18' : '#ff0e18',
+  };
+}
+
+export function avatarColor(style, key) {
+  const original = { '#098cff': [.035, .55, 1], '#a62eff': [.65, .18, 1], '#ff0e18': [1, .055, .095] };
+  const hex = style[key];
+  if (original[hex]) return original[hex];
+  const expanded = hex.length === 4 ? hex.slice(1).split('').map(value => value + value).join('') : hex.slice(1);
+  return [0, 2, 4].map(index => parseInt(expanded.slice(index, index + 2), 16) / 255);
 }
 
 const pendingMounts = new WeakMap();
@@ -259,6 +325,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   fallback.setAttribute('viewBox', '-100 -40 200 80');
   fallback.setAttribute('width', '100%');
   fallback.setAttribute('height', '100%');
+  fallback.style.filter = 'drop-shadow(0 0 1.3px currentColor)';
   fallback.classList.add('frost-hologram-fallback');
   for (let arm=0; arm<6; arm++) {
     const branch = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -266,6 +333,26 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     branch.setAttribute('transform', `rotate(${arm*60})`);
     fallback.appendChild(branch);
   }
+  const svgNode = (name, attributes, parent = fallback) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    parent.appendChild(node);
+    return node;
+  };
+  const themeCenter = svgNode('path', { fill: 'none', 'stroke-width': '1.2' });
+  const crystal = svgNode('g', {});
+  for (const branch of [...fallback.children].slice(0, 6)) crystal.appendChild(branch);
+  crystal.appendChild(themeCenter);
+  svgNode('circle', { cx: 0, cy: 0, r: 24, 'stroke-width': '.6', opacity: '.55' });
+  const rings = [0, 1, 2].map(index => svgNode('circle', {
+    cx: 0, cy: 0, r: 26 + index * 3, 'stroke-width': '.5',
+    'stroke-dasharray': index === 1 ? '1 2' : '9 2 2 2',
+  }));
+  const orbits = [-18, 18].map(angle => svgNode('g', { transform: `rotate(${angle})` }));
+  for (const orbit of orbits) svgNode('ellipse', { cx: 0, cy: 0, rx: 62, ry: 15, 'stroke-width': '.45' }, orbit);
+  const glints = orbits.map(orbit => svgNode('circle', { r: '1.5', fill: 'currentColor', stroke: 'none' }, orbit));
+  const particles = Array.from({ length: 32 }, () => svgNode('circle', { r: '.65', fill: 'currentColor', stroke: 'none' }));
+  const bars = Array.from({ length: 24 }, () => [-1, 1].map(() => svgNode('path', { 'stroke-width': '.65' })));
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
@@ -279,13 +366,67 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   let renderer, geometry, material, scene, camera, canvas;
   let frame = 0, previous = 0, elapsed = 0, level = 0, measured = 0, measuredAt = -Infinity, errorAt = -Infinity;
   let nextHistory = 0, inView = true, initialized = false;
+  let blankFrames = 0;
   const history = new Float32Array(12);
   const uniforms = {
     uSize: { value: null }, uTime: { value: 0 }, uLevel: { value: 0 },
     uProcessing: { value: 0 }, uListening: { value: 0 }, uSpeaking: { value: 0 }, uError: { value: 0 },
     uInvite: { value: 0 },
     uBars: { value: new Float32Array(24) },
+    uIdleColor: { value: null }, uWorkingColor: { value: null }, uSpeakingColor: { value: null },
+    uIcon: { value: 0 },
   };
+  let visualStyle;
+  const centerPaths = [
+    '',
+    'M0-24L7-10L24 0L7 10L0 24L-7 10L-24 0L-7-10Z',
+    'M-14 17Q-24-15 16-24Q29 12-14 17ZM-14 17L16-24M-8 9L8 8M-2 1L-7-10M5-8L18-9',
+    'M-14-14H14V14H-14ZM-8-8H8V8H-8ZM-8-22V-14M0-22V-14M8-22V-14M-8 14V22M0 14V22M8 14V22M-22-8H-14M-22 0H-14M-22 8H-14M14-8H22M14 0H22M14 8H22',
+  ];
+  function syncAvatarStyle() {
+    if (disposed) return;
+    visualStyle = avatarStyle(window.SNFXInstancePresentation);
+    uniforms.uIcon.value = visualStyle.icon;
+    uniforms.uIdleColor.value?.setRGB(...avatarColor(visualStyle, 'idle'));
+    uniforms.uWorkingColor.value?.setRGB(...avatarColor(visualStyle, 'working'));
+    uniforms.uSpeakingColor.value?.setRGB(...avatarColor(visualStyle, 'speaking'));
+    for (let arm = 0; arm < 6; arm++) crystal.children[arm].style.visibility = visualStyle.icon ? 'hidden' : '';
+    themeCenter.setAttribute('d', centerPaths[visualStyle.icon]);
+  }
+  syncAvatarStyle();
+  window.addEventListener?.('snfx:instance-presentation', syncAvatarStyle);
+  window.SNFXInstancePresentationReady?.then(syncAvatarStyle);
+
+  function drawFallback() {
+    if (host.classList.contains('frost-hologram-ready')) return;
+    const time = elapsed;
+    const color = uniforms.uSpeaking.value > .5 ? visualStyle.speaking
+      : uniforms.uProcessing.value > .5 ? visualStyle.working : visualStyle.idle;
+    fallback.style.color = color;
+    fallback.style.stroke = color;
+    crystal.setAttribute('transform', `rotate(${time * 6.875}) scale(${1 + Math.sin(time * 1.3) * .015 + level * .07})`);
+    rings.forEach((ring, index) => ring.setAttribute('transform', `rotate(${time * (index === 1 ? -22 : 16)})`));
+    glints.forEach((glint, index) => {
+      const angle = time * (index ? -.45 : .65) + index * Math.PI;
+      glint.setAttribute('cx', Math.cos(angle) * 62);
+      glint.setAttribute('cy', Math.sin(angle) * 15);
+    });
+    particles.forEach((particle, index) => {
+      const angle = index * 2.39996 + time * (.13 + index % 3 * .045);
+      const drift = (index * .618 + time * .045) % 1;
+      const radius = 28 + drift * 50;
+      particle.setAttribute('cx', Math.cos(angle) * radius);
+      particle.setAttribute('cy', Math.sin(angle) * radius * .36);
+      particle.setAttribute('opacity', Math.sin(drift * Math.PI) * (.6 + level));
+    });
+    bars.forEach((pair, index) => pair.forEach((bar, side) => {
+      const x = (side ? 1 : -1) * (38 + index * 2.1);
+      const height = uniforms.uBars.value[index] * 18 * Math.pow(1 - index / 24, 1.6);
+      bar.setAttribute('d', `M${x} ${-height}V${height}`);
+      bar.setAttribute('opacity', height > .05 ? 1 : 0);
+    }));
+    fallback.setAttribute('viewBox', '-100 -40 200 80');
+  }
 
   function resize() {
     if (disposed) return;
@@ -294,6 +435,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     host.style.height = `${bounds.height}px`;
     if (renderer && bounds.width && bounds.height) {
       host.classList.remove('frost-hologram-ready');
+      blankFrames = 0;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.setSize(bounds.width, bounds.height, false);
       uniforms.uSize.value.set(bounds.width, bounds.height);
@@ -308,7 +450,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
 
   function draw(now) {
     frame = 0;
-    if (disposed || !renderer || document.hidden || !inView || (!corner && !panel.classList.contains('open'))) return;
+    if (disposed || document.hidden || !inView || (!corner && !panel.classList.contains('open'))) return;
     const seconds = previous ? Math.min(.1, (now-previous)/1000) : 0;
     previous = now;
     const state = readState();
@@ -343,17 +485,29 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     uniforms.uLevel.value = level;
     uniforms.uError.value = Math.max(0, 1-(now-errorAt)/900);
     status.classList.toggle('frost-hologram-idle-label', isIdleStatus());
+    drawFallback();
+    if (!renderer) {
+      frame = requestAnimationFrame(draw);
+      return;
+    }
     try {
       renderer.render(scene, camera);
       if (!renderer) return;
-      if (!host.classList.contains('frost-hologram-ready') && !hasRenderedAvatar(renderer)) {
-        console.warn('[Frost] Avatar GPU output is unavailable; showing the SVG fallback.');
-        fail();
-        return;
+      if (!host.classList.contains('frost-hologram-ready')) {
+        const output = avatarOutput(renderer);
+        if (!output.ready) {
+          if (++blankFrames >= 3 || output.reason === 'context-lost') {
+            console.warn('[Frost] Avatar GPU output rejected; using animated SVG.', output);
+            fail();
+            return;
+          }
+          frame = requestAnimationFrame(draw);
+          return;
+        }
       }
       host.classList.add('frost-hologram-ready');
-    } catch {
-      fail();
+    } catch (error) {
+      fail(error);
       return;
     }
     frame = requestAnimationFrame(draw);
@@ -364,7 +518,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     if (!host.isConnected) { dispose(); return; }
     stopFrame();
     status.classList.toggle('frost-hologram-idle-label', isIdleStatus());
-    if (renderer && !document.hidden && inView && (corner || panel.classList.contains('open'))) {
+    if (!document.hidden && inView && (corner || panel.classList.contains('open'))) {
       frame = requestAnimationFrame(draw);
     }
   }
@@ -381,10 +535,11 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     canvas = null;
   }
 
-  function fail() {
+  function fail(error) {
+    if (error) console.warn('[Frost] Avatar renderer unavailable; using animated SVG.', error);
     releaseWebGL();
-    disposeAudio?.();
     host.classList.remove('frost-hologram-ready');
+    wake();
   }
 
   function contextLost(event) {
@@ -429,13 +584,21 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       camera = new THREE.Camera();
       geometry = new THREE.PlaneGeometry(2, 2);
       uniforms.uSize.value = new THREE.Vector2(1, 1);
+      uniforms.uIdleColor.value = new THREE.Color().setRGB(...avatarColor(visualStyle, 'idle'));
+      uniforms.uWorkingColor.value = new THREE.Color().setRGB(...avatarColor(visualStyle, 'working'));
+      uniforms.uSpeakingColor.value = new THREE.Color().setRGB(...avatarColor(visualStyle, 'speaking'));
       material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, transparent: true, depthTest: false, depthWrite: false });
       scene.add(new THREE.Mesh(geometry, material));
-      renderer.debug.onShaderError = fail;
+      renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+        console.warn('[Frost] Avatar shader compilation failed.', {
+          program: gl.getProgramInfoLog(program), vertex: gl.getShaderInfoLog(vertex), fragment: gl.getShaderInfoLog(fragment),
+        });
+        fail();
+      };
       resize();
       wake();
-    } catch {
-      fail();
+    } catch (error) {
+      fail(error);
     }
   }).catch(fail);
 
@@ -447,6 +610,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     mutations.disconnect();
     removalObserver.disconnect();
     document.removeEventListener('visibilitychange', wake);
+    window.removeEventListener?.('snfx:instance-presentation', syncAvatarStyle);
     canvas?.removeEventListener('webglcontextlost', contextLost);
     releaseWebGL();
     disposeAudio?.();

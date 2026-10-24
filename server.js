@@ -257,6 +257,7 @@ const {
   resolveTheme,
 } = require('./lib/instancePresentation');
 const { createInstancePresentationRouter } = require('./lib/instancePresentationRouter');
+const { switchDesign, rememberDesign, effectiveModels } = require('./lib/instanceThemeSettings');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
 const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
 const { createBrowserTaskClient, createBrowserTaskRequestHandler } = require('./lib/browserTaskClient');
@@ -539,12 +540,15 @@ async function persistSettingsForRequest(req, res, settings, operation) {
       }, identity);
       extras.push({ scope: 'system', key: 'identity', value: nextIdentity });
     }
-    if (design && typeof settings.theme === 'string' && settings.theme !== design.colorMode) {
-      const nextDesign = normalizeDesign({
-        ...design,
-        colorMode: settings.theme,
-      }, design);
-      extras.push({ scope: 'system', key: 'design', value: nextDesign });
+    if (design) {
+      if (req?.body && Object.hasOwn(req.body, 'theme')) {
+        settings = { ...settings, defaults: { ...settings.defaults, theme: settings.theme } };
+      } else if (req?.body?.defaults && Object.hasOwn(req.body.defaults, 'theme')) {
+        settings = { ...settings, theme: settings.defaults.theme };
+      }
+      const remembered = rememberDesign(settings, design);
+      settings = remembered.settings;
+      extras.push({ scope: 'system', key: 'design', value: remembered.design });
     }
     const defaults = settings.defaults && typeof settings.defaults === 'object' ? settings.defaults : {};
     const legacyMusicTrack = music?.defaultTrackId
@@ -587,8 +591,13 @@ async function persistSettingsForRequest(req, res, settings, operation) {
   }
 }
 
-async function persistPresentationSetting(key, value, updatedBy) {
-  const settings = applyPresentationToLegacySettings(instanceSettingsPersistence.read(), key, value);
+async function persistPresentationSetting(key, value, updatedBy, preparedSettings) {
+  const current = instanceSettingsPersistence.read();
+  const prepared = key === 'design' && !preparedSettings
+    ? switchDesign(current, instancePresentationSettings.design, value)
+    : null;
+  const settings = preparedSettings || (prepared ? prepared.settings : applyPresentationToLegacySettings(current, key, value));
+  if (prepared) value = prepared.design;
   await writeJSON('settings.json', settings, updatedBy, [
     { scope: 'system', key, value },
   ]);
@@ -4431,19 +4440,10 @@ app.get('/api/settings/public', (req, res) => {
   const presentationTheme = design
     ? resolveTheme(design.themeId, path.join(__dirname, 'public'))
     : null;
-  const themedModel = design && design.themeId !== 'frost'
-    ? (design.modelOverride || (
-      presentationTheme?.assets.model.kind !== 'procedural' && presentationTheme?.resolvedAssets.modelPath
-        ? path.basename(presentationTheme.resolvedAssets.modelPath)
-        : ''
-    ))
-    : settings.mainModel;
-  const themedSpineModel = design && design.themeId !== 'frost'
-    ? (design.spineModelOverride || '')
-    : settings.spineModel;
-  const themedTexture = design && design.themeId !== 'frost'
-    ? (design.modelTextureOverride || '')
-    : (design?.modelTextureOverride || settings.modelTexture || '');
+  const models = design ? effectiveModels(settings, design, path.join(__dirname, 'public')) : settings;
+  const themedModel = models.mainModel;
+  const themedSpineModel = models.spineModel;
+  const themedTexture = models.modelTexture;
   if (identity) {
     defaults.music = music?.mode || defaults.music;
     defaults.defaultMusicSong = music?.defaultTrackId
@@ -4866,7 +4866,10 @@ app.get('/api/admin/settings', requireAuth, async (req, res) => {
   try {
     const result = normalizeSettingsStore(readJSON('settings.json'));
     if (result.changed && !await persistSettingsForRequest(req, res, result.settings, 'settings normalization')) return;
-    res.json(redactSettingsCredentials(result.settings));
+    const design = instancePresentationSettings?.design;
+    res.json(redactSettingsCredentials(design
+      ? { ...result.settings, ...effectiveModels(result.settings, design, path.join(__dirname, 'public')) }
+      : result.settings));
   } catch (error) {
     console.error('[SETTINGS] Failed to load settings:', error && error.message ? error.message : error);
     res.status(500).json({ error: 'Failed to load settings' });

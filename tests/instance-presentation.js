@@ -17,6 +17,7 @@ const {
   resolveTheme,
 } = require('../lib/instancePresentation');
 const { createInstancePresentationRouter } = require('../lib/instancePresentationRouter');
+const { switchDesign, rememberDesign, effectiveModels } = require('../lib/instanceThemeSettings');
 
 function memoryRepository(seed = {}) {
   const values = new Map(Object.entries(seed).map(([key, value]) => [`system/${key}`, value]));
@@ -166,7 +167,16 @@ async function testFrostAccentOverride() {
       accentColor: '#123abc',
     },
   });
-  assert.equal(properties.get('--accent'), '#45b8ff');
+  assert.equal(properties.get('--accent'), '#123abc', 'a saved Space accent is applied to Space');
+  events.get('snfx:instance-presentation')({
+    detail: {
+      identity: DEFAULT_INSTANCE_SETTINGS.identity,
+      design: { themeId: 'space', colorMode: 'dark' },
+      theme: require('../lib/instanceThemes').getTheme('space'),
+      accentColor: null,
+    },
+  });
+  assert.equal(properties.get('--accent'), '#45b8ff', 'without customization the theme preset is used');
   events.get('snfx-theme-change')({ detail: 'light' });
   assert.equal(root.dataset.theme, 'light');
   assert.equal(properties.get('--text'), require('../lib/instanceThemes').getTheme('space').colors.light.text);
@@ -299,8 +309,8 @@ async function testFrostAccentOverride() {
     publicDir: path.join(__dirname, '..', 'public'),
     audioDir,
     uploadMountCheck: () => ({ ok: true }),
-    saveValue: async (key, value, username) => {
-      const settings = applyPresentationToLegacySettings(persistence.read(), key, value);
+    saveValue: async (key, value, username, preparedSettings) => {
+      const settings = preparedSettings || applyPresentationToLegacySettings(persistence.read(), key, value);
       await persistence.write(settings, username, [{ scope: 'system', key, value }]);
     },
     onUpdate() {},
@@ -348,9 +358,90 @@ async function testFrostAccentOverride() {
     assert.match((await repository.get('system', 'identity')).iconUrl, /^\/uploads\/identity\//);
     assert.equal(fs.existsSync(path.join(uploadsDir, 'identity', path.basename(uploadedIcon.body.identity.iconUrl))), true);
 
-    await repository.set('system', 'settings', { accentColor: '#123abc' });
+    await repository.set('system', 'settings', {
+      accentColor: '#123abc', themeProfiles: { space: { accentColor: '#123abc' } },
+    });
     const presentation = await invokeRoute(fake.routes.get('GET /presentation'), {});
     assert.equal(presentation.body.accentColor, '#123abc');
+
+    const originalSettings = {
+      siteName: 'Existing instance', siteTagline: 'Preserve identity', assistantName: 'Frost',
+      mainModel: 'fox.glb', spineModel: 'spine.glb', modelTexture: 'fox.webp', glowingEyes: true,
+      accentColor: '#abcdef', theme: 'auto', integrations: { preserve: 'integration fixture' },
+      defaults: { jellyfish: false, bubbles: true, snowflakes: true, coderain: false, theme: 'auto',
+        music: 'off', musicLoggedIn: true, frostMicEnabled: false },
+    };
+    const originalDesign = normalizeDesign({
+      themeId: 'frost', colorMode: 'auto', modelOverride: 'fox.glb',
+      spineModelOverride: 'spine.glb', modelTextureOverride: 'fox.webp',
+    });
+    await persistence.write(originalSettings, 'admin', [{ scope: 'system', key: 'design', value: originalDesign }]);
+    const saveTheme = body => invokeRoute(fake.routes.get('PUT /admin/design'), {
+      body, session: { username: 'admin' },
+    });
+    const spaceSwitch = await saveTheme({ themeId: 'space' });
+    assert.equal(spaceSwitch.statusCode, 200);
+    assert.equal(spaceSwitch.body.design.modelOverride, '');
+    assert.equal(persistence.read().defaults.snowflakes, false);
+    assert.equal(persistence.read().defaults.jellyfish, false);
+    assert.equal(effectiveModels(persistence.read(), spaceSwitch.body.design).mainModel, 'robot2.glb');
+    assert.equal(spaceSwitch.body.accentColor, null, 'Frost accent must not bleed into the Space preset');
+    const customSpace = await saveTheme({
+      themeId: 'space', modelOverride: 'station.glb', spineModelOverride: 'satellite.glb',
+      modelTextureOverride: 'metal.webp', colorMode: 'light', accentColor: '#123abc',
+      glowingEyes: false, visualDefaults: { bubbles: true },
+    });
+    assert.equal(customSpace.statusCode, 200);
+    assert.equal(persistence.read().defaults.theme, 'light');
+    for (const themeId of ['gaia', 'technology']) {
+      const result = await saveTheme({ themeId });
+      assert.equal(result.statusCode, 200);
+      assert.equal(result.body.design.modelOverride, '');
+      assert.equal(persistence.read().defaults.coderain, themeId === 'technology');
+      assert.equal(persistence.read().defaults.jellyfish, themeId === 'gaia');
+      assert.equal(effectiveModels(persistence.read(), result.body.design).mainModel,
+        themeId === 'gaia' ? '' : 'scifi_drone2.glb');
+      assert.equal(persistence.read().defaults.music, 'off');
+      assert.equal(persistence.read().defaults.musicLoggedIn, true);
+      assert.equal(persistence.read().defaults.frostMicEnabled, false);
+      assert.deepEqual(persistence.read().integrations, originalSettings.integrations);
+      assert.equal(persistence.read().siteName, originalSettings.siteName);
+    }
+    const frostReturn = await saveTheme({ themeId: 'frost' });
+    assert.deepEqual(frostReturn.body.design, originalDesign);
+    assert.equal(persistence.read().accentColor, '#abcdef');
+    for (const key of Object.keys(originalSettings.defaults)) {
+      assert.equal(persistence.read().defaults[key], originalSettings.defaults[key], `Frost restores ${key}`);
+    }
+    const spaceReturn = await saveTheme({ themeId: 'space' });
+    assert.deepEqual(spaceReturn.body.design, customSpace.body.design);
+    assert.equal(persistence.read().accentColor, '#123abc');
+    assert.equal(persistence.read().glowingEyes, false);
+    assert.equal(persistence.read().defaults.bubbles, true);
+    const config = await invokeRoute(fake.routes.get('GET /admin/config'), {});
+    assert.equal(config.body.themeProfiles.space.design.modelOverride, 'station.glb');
+    assert.equal(config.body.themeProfiles.frost.design.modelOverride, 'fox.glb');
+
+    const remembered = rememberDesign({
+      ...persistence.read(), mainModel: 'robot.glb', accentColor: '#fedcba',
+    }, spaceReturn.body.design);
+    assert.equal(remembered.design.modelOverride, 'robot.glb', 'legacy model save updates canonical design');
+    assert.equal(remembered.settings.themeProfiles.space.accentColor, '#fedcba');
+    assert.throws(() => switchDesign(originalSettings, originalDesign, { themeId: 'missing' }), SettingsValidationError);
+    assert.throws(() => switchDesign(originalSettings, originalDesign, { accentColor: 'red' }), SettingsValidationError);
+    assert.throws(() => switchDesign(originalSettings, originalDesign, {
+      visualDefaults: { frostMicEnabled: true },
+    }), SettingsValidationError);
+
+    const beforeFailure = structuredClone(persistence.read());
+    const beforeDesign = structuredClone(await repository.get('system', 'design'));
+    const realBatch = repository.setMany;
+    repository.setMany = async () => { throw new Error('planted atomic write failure'); };
+    const failed = await saveTheme({ themeId: 'frost' });
+    assert.equal(failed.statusCode, 500);
+    assert.deepEqual(persistence.read(), beforeFailure);
+    assert.deepEqual(await repository.get('system', 'design'), beforeDesign);
+    repository.setMany = realBatch;
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

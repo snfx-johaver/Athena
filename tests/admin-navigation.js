@@ -282,6 +282,8 @@ async function checkSplitDefaults() {
   let failWrite = false;
   let writes = 0;
   const context = {
+    window: { dispatchEvent() {} },
+    CustomEvent: class {},
     document: { getElementById: id => nodes[id] ||= {} },
     headers: () => ({}),
     fetch: async (url, options) => {

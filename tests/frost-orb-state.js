@@ -29,7 +29,7 @@ assert.match(frost, /window\._frostSetVisualState\(name\)/);
 assert.match(frost, /name: window\._frostGetVisualState \? window\._frostGetVisualState\(\) : 'idle'/);
 
 assert.doesNotMatch(app, /initWidgetParticles|drawParticles|initPanelParticles/);
-assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=8'/);
+assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=9'/);
 assert.match(frost, /\[\[panel, 'chat'\], \[orb, 'corner'\]\]/);
 assert.match(frost, /panel: surface, placement, readState: readHologramState/);
 assert.match(frost, /readAudio: readVisualAudio, isIdleStatus: \(\) => statusIsIdle/);

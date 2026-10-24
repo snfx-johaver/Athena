@@ -53,6 +53,17 @@
       : '';
   }
 
+  function selectThemeProfile() {
+    const profile = config?.themeProfiles?.[byId('instance-theme').value];
+    if (profile) {
+      byId('instance-color-mode').value = profile.design.colorMode;
+      byId('instance-model-override').value = profile.design.modelOverride;
+      byId('instance-spine-model-override').value = profile.design.spineModelOverride;
+      byId('instance-texture-override').value = profile.design.modelTextureOverride;
+    }
+    renderThemeDescription();
+  }
+
   function renderTracks(selectedId) {
     const select = byId('instance-music-track');
     select.replaceChildren();
@@ -150,6 +161,8 @@
     config.design = data.design;
     status('instance-design-status', 'Design saved. Reload the site to see model changes.', true);
     window.dispatchEvent(new CustomEvent('snfx:instance-presentation', { detail: data }));
+    await load();
+    window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
   }
 
   async function saveMusic() {
@@ -226,7 +239,8 @@
       status('instance-music-status', error.message, false);
     }
   });
-  byId('instance-theme').addEventListener('change', renderThemeDescription);
+  byId('instance-theme').addEventListener('change', selectThemeProfile);
+  window.addEventListener('snfx:instance-settings-saved', () => void load());
   byId('instance-icon').addEventListener('change', event => upload(event.target.files[0], 'icon'));
   byId('instance-music-upload').addEventListener('change', event => upload(event.target.files[0], 'music'));
 
