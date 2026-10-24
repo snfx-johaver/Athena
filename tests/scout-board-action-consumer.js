@@ -20,7 +20,9 @@ async function nativeSourceControls() {
   assert.ok(auth, 'Actual machine auth guard must be extractable');
   const calls = [];
   const authContext = {
+    sessionGuard: require('../lib/sessionGuard'),
     requireAuth: (_req, _res, next) => { calls.push('auth'); next(); },
+    requireChatMessageSaveAuth: (_req, _res, next) => { calls.push('chat-auth'); next(); },
     verifyCsrfUnsafe: (_req, _res, next) => { calls.push('csrf'); next(); },
   };
   vm.runInNewContext(auth[0] + '\nthis.guard = frostInteractiveAuth;', authContext);
@@ -36,6 +38,11 @@ async function nativeSourceControls() {
     authContext.guard({ method, path: requestPath }, {}, () => calls.push('next'));
     assert.deepStrictEqual(calls, machine ? ['next'] : ['auth', 'csrf', 'next']);
   }
+  calls.length = 0;
+  authContext.guard({ method: 'POST', path: '/conversations/12345678-1234-4234-9234-123456789abc/messages' },
+    {}, () => calls.push('next'));
+  assert.deepStrictEqual(calls, ['chat-auth', 'csrf', 'next'],
+    'chat message saves retain the specialized authenticated guard and CSRF check');
   assert.match(serverSource, /app\.post\('\/api\/frost\/actions\/:id\/source',\s*frostIngestLimiter,\s*requireFrostActionRuntime,\s*createFrostActionSourceHandler\(\{\s*store: dal\.frostActions,\s*workerIdFor: frostActionWorker,\s*logger,/);
   const preview = {
     agent: 'envoy', status: 'preview', title: 'Public data foundations', body: 'A public-source preview.',
