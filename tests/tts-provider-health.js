@@ -374,8 +374,8 @@ function fakeXtts({ up = true } = {}) {
       `the ${['getFrostEnabled', 'getKokoroTtsUrl', 'getTtsFallbackVoice', 'getCoquiTtsUrl'][i]} getter was lifted out of server.js`);
   });
 
-  const COQUI_BASE = 'http://192.168.1.5:10024';
-  const KOKORO_BASE = 'http://192.168.1.5:10021';
+  const COQUI_BASE = 'http://coqui.invalid:10024';
+  const KOKORO_BASE = 'http://kokoro.invalid:10021';
 
   function upstream({ ok: okFlag = true, status = 200, contentType = null, payload = 'AUDIODATA' }) {
     let sent = false;
@@ -414,7 +414,7 @@ function fakeXtts({ up = true } = {}) {
     let finished;
     const done = new Promise((r) => { finished = r; });
 
-    const settings = { integrations: Object.assign({ coquiTtsUrl: COQUI_BASE }, integrations) };
+    const settings = { integrations: Object.assign({ coquiTtsUrl: COQUI_BASE, kokoroTtsUrl: KOKORO_BASE }, integrations) };
 
     const sandbox = {
       console: { log() {}, warn() {}, error() {} },
@@ -428,7 +428,7 @@ function fakeXtts({ up = true } = {}) {
       readJSON: () => JSON.parse(JSON.stringify(settings)),
       getCloudProvider: () => 'local',
       getTtsRoute: () => ttsRoute,
-      getOpenAIKey: () => '',
+      getOpenAIKey: () => 'offline-fixture-key',
       getLocalAIBase: () => 'http://192.168.1.5:10000',
       getLocalAIKey: () => '',
       // The real checker, over a fake XTTS that 404s everything but /speakers.

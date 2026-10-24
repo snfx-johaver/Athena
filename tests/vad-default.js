@@ -94,10 +94,9 @@ if (FIELD && SERVER_DEFAULT) {
     `${hint.length} characters is a paragraph, not a hint`);
 }
 
-// The neighbouring model fields are deliberately left alone: they have no
-// server-side fallback worth surfacing, and changing them was not asked for.
+// The active neighbouring speech fields retain their separate defaults.
 {
-  const others = ['int-localai-chat-model', 'int-localai-whisper-model', 'int-localai-tts-model'];
+  const others = ['int-localai-whisper-model', 'int-localai-tts-model'];
   const present = others.filter(id => ADMIN_HTML.includes(id));
   ok(present.length === others.length,
     'the neighbouring model selects are still present (no collateral damage)',
@@ -143,7 +142,7 @@ if (READY) {
   // neighbour exist, so the "other fields are unaffected" claim is testable.
   function dropdownSandbox() {
     const selects = {};
-    for (const id of ['int-localai-vad-model', 'int-localai-chat-model']) {
+    for (const id of ['int-localai-vad-model', 'int-localai-tts-model', 'int-localai-chat-model']) {
       selects[id] = {
         id, innerHTML: '', value: '',
         querySelector(sel) {
@@ -204,8 +203,8 @@ if (READY) {
 
     // The default is specific to the field that has one. Blank on the chat
     // model still means blank.
-    const chat = box.selects['int-localai-chat-model'].innerHTML;
-    ok(/>\(none\)</.test(chat),
+    const tts = box.selects['int-localai-tts-model'].innerHTML;
+    ok(/>\(none\)</.test(tts),
       'a field with no server-side default still reads "(none)"',
       'the default must not be sprayed across every model dropdown');
   }

@@ -6,6 +6,15 @@ Ollama/LocalAI-compatible endpoint and the fixed model `qwen3.6:27b`. It never
 uses the Frost provider picker, cloud providers, OpenClaw, MCP, browser tasks,
 or tools.
 
+Configure its **LLM Base URL** and optional API key in Administration's
+**Local services - speech and content writing** card. An absent endpoint
+returns an explicit not-configured error; there is no built-in LAN address.
+The same card retains independent Whisper/XTTS settings. OpenAI speech
+credentials remain separate from the native OpenClaw provider account.
+Retired Direct chat, work-agent, Hermes and duplicated tool-policy editors
+are no longer shown or submitted by Admin. Existing stored settings and
+blank-means-unchanged secrets remain intact.
+
 ## Supported authoring surfaces
 
 - Site Content Quill fields: hero headings, section headings, About body,

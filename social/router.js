@@ -122,7 +122,8 @@ function loadSocialSettings() {
     }
   } catch {}
   return {
-    postgres: { host: '192.168.1.5', port: 9999, database: 'snfx', user: 'homeadmin', password: '' },
+    postgres: { host: process.env.PG_HOST || 'localhost', port: Number(process.env.PG_PORT) || 5432,
+      database: process.env.PG_DATABASE || 'snfx', user: process.env.PG_USER || 'snfx', password: '' },
     redis: { host: DEFAULT_REDIS_HOST, port: DEFAULT_REDIS_PORT },
     linkedin: { clientId: '', clientSecret: '', redirectUri: '' },
     instagram: { clientId: '', clientSecret: '', redirectUri: '' },

@@ -241,7 +241,8 @@ test('assets, model copy, supported surfaces, and exclusions are documented', ()
     assert(html.includes('/css/writing-assistant.css?v=2'));
     assert(html.includes('/utils/writingAssistant.js?v=1'));
   }
-  assert(adminHtml.includes('/js/admin.js?v=90'));
+  const adminVersion = adminHtml.match(/\/js\/admin\.js\?v=(\d+)/);
+  assert(adminVersion && Number(adminVersion[1]) >= 90);
   assert.match(publicHtml, /\/js\/app\.js\?v=[1-9]\d*/);
 });
 

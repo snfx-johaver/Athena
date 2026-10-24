@@ -329,43 +329,19 @@ console.log('\n3. X-SNFX-AI-Label reports the provider ACTUALLY used');
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n4. the option surfaces in the admin Integrations panel');
+console.log('\n4. native Admin retains speech but retires legacy voice chat selection');
 // ---------------------------------------------------------------------------
-// Standing architectural rule: a setting that only exists in settings.json is
-// a setting the owner cannot find.
+ok(!/id="int-voice-chat-provider"/.test(ADMIN_HTML),
+  'the retired voice chat backend editor is absent, not hidden');
+ok(/id="int-tts-provider"/.test(ADMIN_HTML) && /id="int-stt-provider"/.test(ADMIN_HTML),
+  'independent speech provider editors remain available');
 
-ok(/id="int-voice-chat-provider"/.test(ADMIN_HTML),
-  'the admin panel has a voice chat backend control');
-
-{
-  const sel = ADMIN_HTML.slice(ADMIN_HTML.indexOf('id="int-voice-chat-provider"'));
-  const block = sel.slice(0, sel.indexOf('</select>'));
-  const missing = VOICE_CHAT_PROVIDER_VALUES
-    .filter((v) => !new RegExp('value="' + v + '"').test(block));
-  eq(missing.length, 0,
-    'every accepted value is offered in the select',
-    'a value the server accepts but the panel cannot produce is only\n      '
-    + 'reachable by hand-editing settings.json. Missing: ' + missing.join(', '));
-}
-
-ok(/auto/i.test(ADMIN_HTML.slice(
-  ADMIN_HTML.indexOf('id="int-voice-chat-provider"'),
-  ADMIN_HTML.indexOf('id="int-voice-chat-provider"') + 2500))
-  && /Match text chat|same as text|mirror/i.test(ADMIN_HTML.slice(
-    ADMIN_HTML.indexOf('id="int-voice-chat-provider"'),
-    ADMIN_HTML.indexOf('id="int-voice-chat-provider"') + 2500)),
-  'the panel EXPLAINS what "auto" means',
-  '"auto" is meaningless as a bare word; the row must say it mirrors text chat');
-
-ok(/voiceChatProvider/.test(ADMIN_JS),
-  'admin.js references voiceChatProvider');
+ok(/'voiceChatProvider'/.test(ADMIN_JS),
+  'admin.js explicitly filters the retired setting rather than clearing its saved value');
 
 {
   const hits = (ADMIN_JS.match(/int-voice-chat-provider/g) || []).length;
-  ok(hits >= 2,
-    'admin.js both LOADS and SAVES the control (' + hits + ' references)',
-    'one reference means the value renders but never persists, or persists\n      '
-    + 'but never renders -- both look like the setting silently resetting');
+  eq(hits, 0, 'Admin never reads or submits a removed voice chat control');
 }
 
 // ---------------------------------------------------------------------------

@@ -939,50 +939,23 @@ async function initData() {
   // Initialize site content
   if (!readJSON('content.json')) {
     writeJSON('content.json', {
-      heroTitle: 'SNFX Joris Haverkort',
-      heroSubtitle: 'Strategy • AI Transformation • Innovation',
+      heroTitle: 'ATHENA OS',
+      heroSubtitle: 'AI Tool-enabled Human-centric Network Architecture OS',
       about: {
-        title: 'Who I Am',
-        bio: `<p>I'm Joris Haverkort — Chief Technology Officer at Microsoft Netherlands, where I lead technology strategy, drive innovation, and manage the Microsoft technical community both within the organization and beyond.</p>
-<p>At my core, I'm someone who believes deeply in the positive impact technology can have on society. I work closely with customers, partners, and public organizations to promote the responsible use of technology and accelerate sustainable digital transformation.</p>
-<p>On a day-to-day basis, my teams and I support Microsoft's top-tier clients in innovating across the full breadth of the Microsoft platform — from digital, cloud, and industry transformation to artificial intelligence and cybersecurity. We help organizations translate vision into architecture and tangible, real-world solutions.</p>
-<p>I bring deep experience in guiding organizations through complex change. Before Microsoft, I spent eight years at Atos as Vice President of Global Cloud Engineering, leading the global cloud engineering organization and overseeing the development of the Atos cloud portfolio.</p>
-<p>I have an entrepreneurial spirit — I've founded several startups — and I hold an engineering degree in Human Technology. I'm actively involved in sustainability initiatives and innovation programs, and I'm a frequent keynote speaker on the impact of technology on business and society.</p>`,
+        title: 'Welcome',
+        bio: '<p>Configure your own instance in Administration.</p>',
       },
       shop: {
         title: 'Shop',
-        message: 'Coming soon — curated tech & innovation products.',
+        message: '',
       },
       contact: {
-        title: 'Get in Touch',
-        email: 'hello@snfx.studio',
-        socials: [
-          { name: 'LinkedIn', url: 'https://www.linkedin.com/in/jorishaverkort/' },
-          { name: 'Twitter', url: '#' },
-          { name: 'GitHub', url: '#' },
-        ],
+        title: 'Contact',
+        email: '',
+        socials: [],
       },
+      sections: [],
     });
-  }
-
-  // Legacy deployments retain their seed behavior; clean installs begin without personal content.
-  if (process.env.ATHENA_INSTANCE_MODE !== 'clean') try {
-    const existingPosts = await dal.posts.list();
-    if (existingPosts.length === 0) {
-      await dal.posts.create({
-        // No explicit id: blog_posts.id is a uuid, and '1' is not one, so this
-        // INSERT always threw `invalid input syntax for type uuid` and the seed
-        // never landed -- silently, because the catch below only warns.
-        // dal.posts.create() falls back to crypto.randomUUID() when id is absent.
-        title: 'The Future of AI in Enterprise',
-        excerpt: 'How AI is reshaping the way enterprises think about strategy and innovation.',
-        content: '<p>Artificial intelligence is no longer a future promise — it is here, transforming how enterprises operate at every level...</p>',
-        date: '2026-05-01',
-        published: true,
-      });
-    }
-  } catch (err) {
-    console.warn('[INIT] Blog seed check failed:', err.message);
   }
 
   // Content has been initialized; this legacy-only read preserves the old
@@ -5927,7 +5900,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
           return Promise.resolve({ ok: false, reason: 'model_catalog_unavailable' });
         }
         return loadLocalChatModels(undefined, localChatEndpoint(updated.localaiChatModel, {
-          baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000',
+          baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || '',
           apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
           nemotronUrl: process.env.NEMOTRON_BASE_URL,
         }));
@@ -6002,7 +5975,8 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
 app.post('/api/admin/integrations/test-localai', requireAuth, async (req, res) => {
   const settings = readJSON('settings.json');
   const integrations = settings.integrations || {};
-  const baseUrl = integrations.localaiUrl || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
+  const baseUrl = integrations.localaiUrl || process.env.LOCALAI_BASE_URL || '';
+  if (!baseUrl) return res.status(424).json({ ok: false, error: 'Local model service is not configured', reason: 'not_configured' });
   const apiKey = integrations.localaiKey || process.env.LOCALAI_API_KEY || '';
   try {
     const resp = await fetch(baseUrl + '/v1/models', {
@@ -6022,7 +5996,8 @@ app.post('/api/admin/integrations/test-localai', requireAuth, async (req, res) =
 app.post('/api/admin/integrations/test-searxng', requireAuth, async (req, res) => {
   const settings = readJSON('settings.json');
   const integrations = settings.integrations || {};
-  const baseUrl = integrations.searxngUrl || process.env.SEARXNG_BASE_URL || 'http://192.168.1.5:10002';
+  const baseUrl = integrations.searxngUrl || process.env.SEARXNG_BASE_URL || '';
+  if (!baseUrl) return res.status(424).json({ ok: false, error: 'Search service is not configured', reason: 'not_configured' });
   try {
     const resp = await fetch(baseUrl + '/search?q=test&format=json&categories=general&pageno=1', {
       signal: AbortSignal.timeout(5000),
@@ -6107,7 +6082,7 @@ app.post('/api/admin/integrations/test-redis', requireAuth, async (req, res) => 
 // Dynamic getters — pick integrations config or fall back to env
 function getLocalAIBase() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
+  return (settings.integrations && settings.integrations.localaiUrl) || process.env.LOCALAI_BASE_URL || '';
 }
 function getConfiguredLocalAIBase() {
   const settings = readJSON('settings.json');
@@ -6331,15 +6306,15 @@ function describeAiProxyFailure(status) {
 }
 function getSearxngBase() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.searxngUrl) || process.env.SEARXNG_BASE_URL || 'http://192.168.1.5:10002';
+  return (settings.integrations && settings.integrations.searxngUrl) || process.env.SEARXNG_BASE_URL || '';
 }
 function getSttBase() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.sttUrl) || process.env.STT_BASE_URL || 'http://192.168.1.5:10020';
+  return (settings.integrations && settings.integrations.sttUrl) || process.env.STT_BASE_URL || '';
 }
 function getCoquiTtsUrl() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.coquiTtsUrl) || 'http://192.168.1.5:10024';
+  return (settings.integrations && settings.integrations.coquiTtsUrl) || process.env.COQUI_TTS_URL || '';
 }
 // Kokoro is the health-first fallback for the Frost voices. It is a separate
 // service from LocalAI (:10000) and from the legacy ":5001" Kokoro the branch
@@ -6347,7 +6322,7 @@ function getCoquiTtsUrl() {
 // one of theirs.
 function getKokoroTtsUrl() {
   const settings = readJSON('settings.json');
-  return (settings.integrations && settings.integrations.kokoroTtsUrl) || process.env.KOKORO_TTS_URL || 'http://192.168.1.5:10021';
+  return (settings.integrations && settings.integrations.kokoroTtsUrl) || process.env.KOKORO_TTS_URL || '';
 }
 // The voice Kokoro is asked for when it stands in for XTTS. "frost" is an XTTS
 // speaker_wav and means nothing to Kokoro, so passing it straight through would
@@ -6738,6 +6713,7 @@ async function loadLocalChatModels(signal, options = {}) {
     : timeoutSignal;
   try {
     const baseUrl = options.baseUrl || getLocalAIBase();
+    if (!baseUrl) return { ok: false, status: 424, reason: 'not_configured' };
     const apiKey = Object.prototype.hasOwnProperty.call(options, 'apiKey')
       ? options.apiKey
       : getLocalAIKey();
@@ -6863,6 +6839,7 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
   }
   try {
     const LOCALAI_BASE = getLocalAIBase();
+    if (!LOCALAI_BASE) return res.status(424).json({ error: 'Local model service is not configured', reason: 'not_configured' });
     const LOCALAI_API_KEY = getLocalAIKey();
     const resp = await fetch(LOCALAI_BASE + '/v1/models', {
       headers: LOCALAI_API_KEY ? { 'Authorization': `Bearer ${LOCALAI_API_KEY}` } : {},
@@ -6907,6 +6884,7 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
 app.post('/api/ai/search', aiLimiter, requireAuth, async (req, res) => {
   const query = String(req.body.query || '').slice(0, 500).trim();
   if (!query) return res.status(400).json({ error: 'Missing query' });
+  if (!getSearxngBase()) return res.status(424).json({ error: 'Search service is not configured', reason: 'not_configured' });
   const outcome = await searchSearxng({ baseUrl: getSearxngBase(), query });
   if (outcome.ok) return res.json({ results: outcome.results });
   // 504 rather than 502: the deadline expiring means SearXNG is probably
@@ -8703,12 +8681,14 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     let targetUrl, modelName, authHeaders;
 
     if (sttRoute === 'openai') {
+      if (!getOpenAIKey()) return res.status(424).json({ error: 'OpenAI speech credentials are not configured', reason: 'not_configured', requestId });
       targetUrl = 'https://api.openai.com/v1/audio/transcriptions';
       modelName = 'whisper-1';
       authHeaders = { 'Authorization': `Bearer ${getOpenAIKey()}` };
     } else {
       // Local: Faster-Whisper at dedicated STT URL
       const STT_BASE = getSttBase();
+      if (!STT_BASE) return res.status(424).json({ error: 'Transcription service is not configured', reason: 'not_configured', requestId });
       targetUrl = STT_BASE + '/v1/audio/transcriptions';
       modelName = String(model || 'Systran/faster-whisper-large-v3').slice(0, 200);
       const LOCALAI_API_KEY = getLocalAIKey();
@@ -8958,6 +8938,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
         return res.status(409).json({ error: 'TTS provider changed during this response' });
       }
       const apiKey = getOpenAIKey();
+      if (!apiKey) return res.status(424).json({ error: 'OpenAI speech credentials are not configured', reason: 'not_configured' });
       const openaiVoice = String(voice || int.openaiTtsVoice || 'nova').slice(0, 50);
       const endpoint = 'https://api.openai.com/v1/audio/speech';
       debugEndpoint = endpoint;
@@ -9008,6 +8989,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     // flag means XTTS is never contacted at all.
     const frostEnabled = getFrostEnabled();
     const coquiBase = getCoquiTtsUrl();
+    if (!coquiBase && !ttsUrl && !getKokoroTtsUrl() && !LOCALAI_BASE) {
+      return res.status(424).json({ error: 'Speech synthesis service is not configured', reason: 'not_configured' });
+    }
     let selection;
     if (providerPin === 'xtts') {
       if (!frostEnabled || !isFrostVoice(voiceName)) {
@@ -9024,9 +9008,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       if (providerPin && providerPin !== 'localai') {
         return res.status(409).json({ error: 'TTS provider changed during this response' });
       }
-      let xttsHealthy = null;
-      let xttsDetail = '';
-      if (shouldProbeXtts({ voice: voiceName, frostEnabled })) {
+      let xttsHealthy = coquiBase ? null : false;
+      let xttsDetail = coquiBase ? '' : 'XTTS service is not configured';
+      if (coquiBase && shouldProbeXtts({ voice: voiceName, frostEnabled })) {
         xttsHealthy = await checkXttsHealth(coquiBase);
         // The probe's own account of itself, so a degradation can say WHY. A
         // stopped container and a container busy synthesising both used to
@@ -9049,6 +9033,7 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     }
 
     if (useXtts) {
+      if (!coquiBase) return res.status(424).json({ error: 'XTTS service is not configured', reason: 'not_configured' });
       // Route to Coqui XTTS for Frost custom voice
       const coquiUrl = coquiBase;
       const endpoint = coquiUrl + '/tts_to_audio/';
@@ -9123,8 +9108,9 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
       // a Frost request keeps exactly the routing it had before.
       const targetUrl = ttsUrl
         || (selection.fellBack
-          ? getKokoroTtsUrl().replace(/\/$/, '') + '/v1/audio/speech'
-          : LOCALAI_BASE + '/v1/audio/speech');
+          ? getKokoroTtsUrl() && getKokoroTtsUrl().replace(/\/$/, '') + '/v1/audio/speech'
+          : LOCALAI_BASE && LOCALAI_BASE + '/v1/audio/speech');
+      if (!targetUrl) return res.status(424).json({ error: 'Selected speech synthesis service is not configured', reason: 'not_configured' });
       // "frost" is an XTTS speaker name; Kokoro would reject it.
       const outboundVoice = selection.fellBack ? getTtsFallbackVoice() : voiceName;
 
@@ -9693,6 +9679,11 @@ initData().then(async () => {
 
   function openRealtimeProxy(req, socket, head, url, clientIp) {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
+      if (!getLocalAIBase()) {
+        clientWs.close(1013, 'Local model service is not configured');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
       const model = url.searchParams.get('model') || 'gpt-realtime';
       const wsBase = getLocalAIBase().replace(/^http/, 'ws');
       const LOCALAI_API_KEY = getLocalAIKey();
@@ -9754,6 +9745,11 @@ initData().then(async () => {
   // additive, never load-bearing.
   function openTranscribeStreamProxy(req, socket, head, url, clientIp) {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
+      if (!getSttBase()) {
+        clientWs.close(1013, 'Transcription service is not configured');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
       // The client may ask for language and response format; it may NOT ask
       // for a different host. Parameters are re-read from our own settings and
       // allow-listed rather than forwarded, so a crafted query string cannot
@@ -9844,6 +9840,11 @@ initData().then(async () => {
       const integrations = settings.integrations || {};
       if (integrations.openclawEnabled !== true || process.env.OPENCLAW_BROWSER_TALK_ENABLED !== 'true') {
         clientWs.close(1013, 'OpenClaw browser Talk is disabled');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
+      if (!getSttBase() || !getCoquiTtsUrl()) {
+        clientWs.close(1013, 'OpenClaw Talk speech services are not configured');
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
         return;
       }

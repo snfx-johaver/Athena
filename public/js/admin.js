@@ -3529,36 +3529,19 @@
     'copilotEnabled', 'copilotUrl', 'copilotToken', 'hermesEnabled', 'hermesUrl', 'hermesApiKey', 'hermesTimeoutMs',
     'mcpEnabledProviders', 'mcpDefaultEnabled', 'mcpTimeoutMs', 'webSearchDefaultEnabled',
   ];
-  const FROST_LEGACY_FIELDS = [
-    'int-localai-pipeline-model', 'int-localai-chat-model', 'int-openai-model',
-    'int-copilot-enabled', 'int-copilot-url', 'int-copilot-token',
-    'int-hermes-enabled', 'int-hermes-url', 'int-hermes-key', 'int-hermes-timeout',
-    'int-mcp-default', 'int-mcp-timeout', 'int-web-search-default',
-  ];
-
   function filterFrostIntegrationPayload(data, nativeMode) {
     if (typeof nativeMode !== 'boolean') throw new Error('Runtime selection is unavailable; reload before saving integrations.');
     const payload = { ...data };
-    if (nativeMode) for (const key of FROST_LEGACY_KEYS) delete payload[key];
+    for (const key of FROST_LEGACY_KEYS) delete payload[key];
     return payload;
   }
 
   function applyFrostIntegrationMode(nativeMode) {
     frostNativeMode = typeof nativeMode === 'boolean' ? nativeMode : null;
-    const legacy = frostNativeMode === false;
-    const groups = [
-      document.getElementById('int-legacy-interaction'),
-      document.getElementById('int-legacy-voice-backend'),
-      document.getElementById('int-section-anthropic'),
-      ...FROST_LEGACY_FIELDS.map(id => document.getElementById(id).closest('.form-group')),
-    ];
-    groups.forEach(group => { group.style.display = legacy ? '' : 'none'; });
     document.getElementById('save-integrations-btn').disabled = frostNativeMode === null;
-    document.getElementById('int-frost-legacy-status').textContent = frostNativeMode === true
-      ? 'Native mode: retired Direct/chat, Hermes, work-agent, realtime-model and duplicated tool-grant controls are removed from this form and its saves. Saved legacy values remain unchanged for rollback. Model/tool/skills configuration lives in OpenClaw.'
-      : legacy ? 'Pre-cutover legacy controls are available. Native cutover is not enabled; stored legacy settings remain usable.'
-        : 'Runtime selection unavailable. Legacy controls are hidden and integration saving is disabled until the server reports its actual native-mode flag.';
-    toggleProviderSections(document.querySelector('input[name="cloudProvider"]:checked')?.value || 'local');
+    document.getElementById('int-frost-legacy-status').textContent = frostNativeMode === null
+      ? 'Runtime selection unavailable; integration saving is disabled. Retired editors remain removed and stored values are unchanged.'
+      : 'Retired chat, Hermes, work-agent, realtime-model and tool-policy editors are removed. Stored values remain unchanged. Configure native models, tools and skills in OpenClaw.';
   }
 
   async function refreshFrostRuntime() {
@@ -3619,16 +3602,6 @@
     try {
       const data = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
 
-      // Cloud provider selection
-      if (frostNativeMode === false) {
-        const provider = data.cloudProvider || 'local';
-        const radios = document.querySelectorAll('input[name="cloudProvider"]');
-        radios.forEach(r => { r.checked = r.value === provider; });
-        toggleProviderSections(provider);
-        document.getElementById('int-ai-provider-name').value = data.aiProviderName || '';
-        document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
-      }
-
       // Configured local pipeline
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
@@ -3659,19 +3632,10 @@
       // OpenAI
       document.getElementById('int-openai-key').value = '';
       document.getElementById('int-openai-key').placeholder = data.openaiApiKey || '(not set)';
-      if (frostNativeMode === false && data.openaiModel) document.getElementById('int-openai-model').value = data.openaiModel;
       if (data.openaiTtsVoice) document.getElementById('int-openai-tts-voice').value = data.openaiTtsVoice;
-
-      // Anthropic
-      if (frostNativeMode === false) {
-        document.getElementById('int-anthropic-key').value = '';
-        document.getElementById('int-anthropic-key').placeholder = data.anthropicApiKey || '(not set)';
-        if (data.anthropicModel) document.getElementById('int-anthropic-model').value = data.anthropicModel;
-      }
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
-      if (frostNativeMode === false) document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled === true;
 
       // Microsoft Auth
       document.getElementById('int-ms-client-id').value = data.msClientId || '';
@@ -3684,18 +3648,6 @@
       document.getElementById('int-openclaw-password').value = '';
       document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
       document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
-      if (frostNativeMode === false) {
-        document.getElementById('int-copilot-enabled').checked = data.copilotEnabled === true
-          || (data.copilotEnabled === undefined && data.scoutEnabled === true);
-        document.getElementById('int-copilot-url').value = data.copilotUrl || data.scoutUrl || '';
-        document.getElementById('int-copilot-token').value = '';
-        document.getElementById('int-copilot-token').placeholder = data.copilotToken || '(not set)';
-        document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
-        document.getElementById('int-hermes-url').value = data.hermesUrl || '';
-        document.getElementById('int-hermes-key').value = '';
-        document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
-        document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
-      }
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -3707,7 +3659,6 @@
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
 
       applyMcpToForm(data);
-      if (frostNativeMode === false) document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
 
       // Architecture probe endpoints. Blank means "use the .env default", which
       // is the normal state — these are only filled in when a host moves.
@@ -3820,17 +3771,6 @@
     );
   }
 
-  function toggleProviderSections(provider) {
-    document.getElementById('int-section-local').style.display = frostNativeMode === true || provider === 'local' ? '' : 'none';
-    document.getElementById('int-section-openai').style.display = frostNativeMode === true || provider === 'openai' ? '' : 'none';
-    document.getElementById('int-section-anthropic').style.display = frostNativeMode === false && provider === 'anthropic' ? '' : 'none';
-  }
-
-  // Provider radio change handler
-  document.querySelectorAll('input[name="cloudProvider"]').forEach(radio => {
-    radio.addEventListener('change', (e) => toggleProviderSections(e.target.value));
-  });
-
   // ---------------------------------------------------------------------------
   // MCP
   // ---------------------------------------------------------------------------
@@ -3842,50 +3782,8 @@
   // Which providers the SERVER says cannot carry tools, and why. Read from the
   // response rather than hardcoded here, so the panel can never claim support
   // the backend does not have -- the reason string has exactly one author.
-  let mcpUnsupported = {};
-
-  function renderMcpProviderRow(cb) {
-    const provider = cb.dataset.provider;
-    const reason = mcpUnsupported[provider];
-    const label = cb.closest('.provider-mcp');
-    if (!label) return;
-    if (reason) {
-      cb.checked = false;
-      cb.disabled = true;
-      label.classList.add('is-unsupported');
-      label.title = reason;
-    } else {
-      cb.disabled = false;
-      label.classList.remove('is-unsupported');
-      label.title = 'Let this provider call tools on your MCP servers';
-    }
-  }
-
   function applyMcpToForm(data) {
-    if (frostNativeMode === false) {
-      mcpUnsupported = data.mcpUnsupportedProviders || {};
-      const granted = data.mcpEnabledProviders || {};
-      document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
-        // `=== true` so an absent key loads as unticked. Anything short of an
-        // explicit true must not switch on a surface that can message people.
-        cb.checked = granted[cb.dataset.provider] === true;
-        renderMcpProviderRow(cb);
-      });
-      document.getElementById('int-mcp-timeout').value = data.mcpTimeoutMs || '';
-    }
     renderMcpServers(Array.isArray(data.mcpServers) ? data.mcpServers : []);
-  }
-
-  function collectMcpProviders() {
-    const out = {};
-    document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
-      // Disabled boxes are still sent, as false. Omitting them would leave the
-      // stored value untouched, and the panel would be showing "off" for
-      // something that is on -- see the per-provider independence rule: an
-      // absent key means "do not change", which is the wrong claim here.
-      out[cb.dataset.provider] = cb.disabled ? false : cb.checked;
-    });
-    return out;
   }
 
   function renderMcpServers(servers) {
@@ -4039,8 +3937,6 @@
   // server's, because they are the same decision written in three files.
   const VAD_DEFAULT_MODEL = 'silero-vad-ggml';
   const MODEL_FIELDS = [
-    { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
-    { id: 'int-localai-chat-model', key: 'localaiChatModel' },
     { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
     { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
     { id: 'int-localai-vad-model', key: 'localaiVadModel', defaultModel: VAD_DEFAULT_MODEL },
@@ -4053,7 +3949,6 @@
 
   function populateModelDropdowns(models, savedData) {
     for (const field of MODEL_FIELDS) {
-      if (frostNativeMode !== false && FROST_LEGACY_KEYS.includes(field.key)) continue;
       const select = document.getElementById(field.id);
       if (!select) continue;
       const currentVal = savedData ? (savedData[field.key] || '') : '';
@@ -4070,7 +3965,6 @@
   function setModelDropdownValues(savedData) {
     if (!savedData) return;
     for (const field of MODEL_FIELDS) {
-      if (frostNativeMode !== false && FROST_LEGACY_KEYS.includes(field.key)) continue;
       const select = document.getElementById(field.id);
       if (!select) continue;
       const val = savedData[field.key] || '';
@@ -4135,11 +4029,8 @@
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
-      cloudProvider: document.querySelector('input[name="cloudProvider"]:checked')?.value || 'local',
-      aiProviderName: document.getElementById('int-ai-provider-name').value.trim(),
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
-      voiceChatProvider: document.getElementById('int-voice-chat-provider').value,
       // Sent as the raw trimmed string. Deliberately NOT parsed here: the
       // server is the only validator, so a browser that disagrees about what
       // counts as a number cannot smuggle a value past the range check or
@@ -4150,8 +4041,6 @@
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
-      localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
-      localaiChatModel: document.getElementById('int-localai-chat-model').value,
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
       localaiVadModel: document.getElementById('int-localai-vad-model').value,
@@ -4162,12 +4051,8 @@
       sttUrl: document.getElementById('int-stt-url').value.trim(),
       coquiTtsUrl: document.getElementById('int-coqui-tts-url').value.trim(),
       openaiApiKey: document.getElementById('int-openai-key').value.trim(),
-      openaiModel: document.getElementById('int-openai-model').value,
       openaiTtsVoice: document.getElementById('int-openai-tts-voice').value,
-      anthropicApiKey: document.getElementById('int-anthropic-key').value.trim(),
-      anthropicModel: document.getElementById('int-anthropic-model').value,
       searxngUrl: document.getElementById('int-searxng-url').value.trim(),
-      webSearchDefaultEnabled: document.getElementById('int-web-search-default').checked,
       msClientId: document.getElementById('int-ms-client-id').value.trim(),
       msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
@@ -4175,23 +4060,13 @@
       openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
       openclawPassword: document.getElementById('int-openclaw-password').value.trim(),
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
-      copilotEnabled: document.getElementById('int-copilot-enabled').checked,
-      copilotUrl: document.getElementById('int-copilot-url').value.trim(),
-      copilotToken: document.getElementById('int-copilot-token').value.trim(),
-      hermesEnabled: document.getElementById('int-hermes-enabled').checked,
-      hermesUrl: document.getElementById('int-hermes-url').value.trim(),
-      hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
-      hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
       seerrUrl: document.getElementById('int-seerr-url').value.trim(),
       seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
       radarrUrl: document.getElementById('int-radarr-url').value.trim(),
       radarrApiKey: document.getElementById('int-radarr-key').value.trim(),
       sonarrUrl: document.getElementById('int-sonarr-url').value.trim(),
       sonarrApiKey: document.getElementById('int-sonarr-key').value.trim(),
-      mcpEnabledProviders: collectMcpProviders(),
-      mcpDefaultEnabled: document.getElementById('int-mcp-default').checked,
       mcpServers: collectMcpServers(),
-      mcpTimeoutMs: document.getElementById('int-mcp-timeout').value,
       lokiUrl: document.getElementById('int-arch-loki').value.trim(),
       grafanaUrl: document.getElementById('int-arch-grafana').value.trim(),
       alloyUrl: document.getElementById('int-arch-alloy').value.trim(),
@@ -4202,10 +4077,7 @@
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
     if (!data.openaiApiKey) delete data.openaiApiKey;
-    if (!data.anthropicApiKey) delete data.anthropicApiKey;
     if (!data.openclawPassword) delete data.openclawPassword;
-    if (!data.copilotToken) delete data.copilotToken;
-    if (!data.hermesApiKey) delete data.hermesApiKey;
     if (!data.seerrApiKey) delete data.seerrApiKey;
     if (!data.radarrApiKey) delete data.radarrApiKey;
     if (!data.sonarrApiKey) delete data.sonarrApiKey;
@@ -4303,8 +4175,6 @@
 
   function getCurrentModelSelections() {
     return {
-      localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
-      localaiChatModel: document.getElementById('int-localai-chat-model').value,
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
       localaiVadModel: document.getElementById('int-localai-vad-model').value,

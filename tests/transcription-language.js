@@ -47,7 +47,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
     getSttRoute: () => route,
     getSttBase: () => 'http://offline.invalid',
     getLocalAIKey: () => '',
-    getOpenAIKey: () => '',
+    getOpenAIKey: () => 'offline-fixture-key',
     Buffer,
     console: { log() {}, warn() {}, error() {} },
     logger: { info(category, event, row) { rows.push({ category, event, row }); } },

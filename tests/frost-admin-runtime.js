@@ -16,7 +16,7 @@ async function main() {
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
   assert.match(source, /async function loadIntegrations\(\) \{\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
-  for (const secret of ['openclawPassword', 'copilotToken']) {
+  for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
   }
   const status = { textContent: '' };
@@ -80,7 +80,7 @@ async function main() {
   const getElement = id => {
     if (!elements.has(id)) {
       const group = { style: {} };
-      elements.set(id, { style: {}, closest: () => group });
+      elements.set(id, { style: {}, value: '', checked: false, classList: { add() {}, remove() {} }, closest: () => group });
     }
     return elements.get(id);
   };
@@ -90,12 +90,18 @@ async function main() {
   });
   vm.runInContext('let frostNativeMode = null;\n' + source.slice(helpersStart, start), form);
   form.applyFrostIntegrationMode(true);
-  for (const id of ['int-legacy-interaction', 'int-legacy-voice-backend', 'int-section-anthropic']) {
-    assert.equal(getElement(id).style.display, 'none');
+  const retiredFieldIds = new Set([
+    'int-legacy-interaction', 'int-legacy-voice-backend', 'int-section-anthropic',
+    'int-localai-pipeline-model', 'int-localai-chat-model', 'int-openai-model',
+    'int-copilot-enabled', 'int-copilot-url', 'int-copilot-token',
+    'int-hermes-enabled', 'int-hermes-url', 'int-hermes-key', 'int-hermes-timeout',
+    'int-mcp-default', 'int-mcp-timeout', 'int-web-search-default',
+    'int-ai-provider-name', 'int-voice-chat-provider', 'int-anthropic-key', 'int-anthropic-model',
+  ]);
+  for (const id of retiredFieldIds) {
+    assert.ok(!html.includes(`id="${id}"`), 'Retired editors must be absent, not just hidden: ' + id);
+    assert.ok(!source.includes(`getElementById('${id}')`), 'Retired editors must not be loaded or saved: ' + id);
   }
-  assert.equal(getElement('int-openai-model').closest().style.display, 'none');
-  assert.equal(getElement('int-localai-chat-model').closest().style.display, 'none');
-  assert.equal(getElement('int-hermes-key').closest().style.display, 'none');
   assert.equal(getElement('save-integrations-btn').disabled, false);
   const retiredKeys = vm.runInContext('[...FROST_LEGACY_KEYS]', form);
   const retired = Object.fromEntries(retiredKeys.map(key => [key, `stored-${key}`]));
@@ -108,11 +114,20 @@ async function main() {
   assert.deepEqual(JSON.parse(JSON.stringify(payload)), retained);
   const merged = { ...retired, ...payload };
   for (const key of retiredKeys) assert.equal(merged[key], retired[key], 'Native saves must not erase rollback settings');
-  assert.deepEqual(JSON.parse(JSON.stringify(form.filterFrostIntegrationPayload(retired, false))), retired);
+  assert.deepEqual(JSON.parse(JSON.stringify(form.filterFrostIntegrationPayload(retired, false))), {});
+  const oldFilter = source.slice(helpersStart, start).replace(
+    'for (const key of FROST_LEGACY_KEYS) delete payload[key];',
+    'if (nativeMode) for (const key of FROST_LEGACY_KEYS) delete payload[key];',
+  );
+  assert.notEqual(oldFilter, source.slice(helpersStart, start));
+  const oldForm = vm.createContext({});
+  vm.runInContext(oldFilter, oldForm);
+  assert.throws(() => assert.deepEqual(
+    JSON.parse(JSON.stringify(oldForm.filterFrostIntegrationPayload(retired, false))), {},
+  ), /Expected values/, 'Planted former conditional filter must fail');
   assert.throws(() => form.filterFrostIntegrationPayload(retained, null), /unavailable/);
   form.applyFrostIntegrationMode(false);
-  assert.equal(getElement('int-legacy-interaction').style.display, '');
-  assert.equal(getElement('int-hermes-key').closest().style.display, '');
+  assert.equal(getElement('save-integrations-btn').disabled, false);
   form.applyFrostIntegrationMode(null);
   assert.equal(getElement('save-integrations-btn').disabled, true);
   assert.match(getElement('int-frost-legacy-status').textContent, /saving is disabled/);
@@ -120,10 +135,6 @@ async function main() {
   const loadStart = source.indexOf('  async function loadIntegrations() {');
   const loadEnd = source.indexOf('\n  // The badge deliberately', loadStart);
   assert.ok(loadStart > 0 && loadEnd > loadStart);
-  const retiredFieldIds = new Set([
-    ...vm.runInContext('[...FROST_LEGACY_FIELDS]', form),
-    'int-ai-provider-name', 'int-voice-chat-provider', 'int-anthropic-key', 'int-anthropic-model',
-  ]);
   const errors = [];
   const loadData = new Proxy(retained, {
     get(target, key) {
@@ -145,11 +156,50 @@ async function main() {
     console: { error: (...args) => errors.push(args) },
   });
   vm.runInContext(source.slice(loadStart, loadEnd), loadContext);
-  await loadContext.loadIntegrations();
+  for (const mode of [true, false, null]) {
+    loadContext.frostNativeMode = mode;
+    await loadContext.loadIntegrations();
+  }
   assert.deepEqual(errors, [], 'Native Admin load must not read retired settings or inputs');
   assert.equal(getElement('int-openai-key').value, '', 'Speech key keeps blank-means-unchanged behavior');
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl, 'Writing assistant endpoint remains editable');
   assert.equal(getElement('int-tts-provider').value, retained.ttsProvider);
+  const selections = source.match(/^  function getCurrentModelSelections\(\) \{[^]*?^  \}/m)?.[0];
+  assert.ok(selections);
+  vm.runInContext(selections, loadContext);
+  assert.deepEqual(Object.keys(loadContext.getCurrentModelSelections()),
+    ['localaiWhisperModel', 'localaiTtsModel', 'localaiVadModel']);
+  const saveStart = source.indexOf("  document.getElementById('save-integrations-btn').addEventListener");
+  const saveEnd = source.indexOf('\n  // Test the configured AI provider', saveStart);
+  assert.ok(saveStart > 0 && saveEnd > saveStart);
+  let save;
+  getElement('save-integrations-btn').addEventListener = (_event, handler) => { save = handler; };
+  const saves = [];
+  Object.assign(loadContext, {
+    filterFrostIntegrationPayload: form.filterFrostIntegrationPayload,
+    collectMcpServers: () => [{ id: 'grid-probe' }],
+    setTimeout() {},
+    fetch: async (_url, options) => {
+      if (options.method === 'PUT') saves.push(JSON.parse(options.body));
+      return { ok: true, json: async () => retained };
+    },
+  });
+  vm.runInContext(source.slice(saveStart, saveEnd), loadContext);
+  for (const mode of [true, false]) {
+    loadContext.frostNativeMode = mode;
+    await save();
+  }
+  assert.equal(saves.length, 2, 'Execute real save handler with both runtime selections');
+  for (const saved of saves) {
+    assert.equal(saved.ttsProvider, 'openai');
+    assert.equal(saved.localaiUrl, retained.localaiUrl);
+    assert.deepEqual(saved.mcpServers, [{ id: 'grid-probe' }]);
+    for (const key of retiredKeys) assert.equal(Object.hasOwn(saved, key), false);
+    for (const key of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
+      assert.equal(Object.hasOwn(saved, key), false, 'Blank secret must not be submitted');
+    }
+  }
+  assert.doesNotMatch(getElement('integrations-status').textContent, /Connection error/);
   console.log('Frost Admin runtime evidence: selected, disabled, unavailable, invalid response and secret-preservation controls passed.');
 }
 
