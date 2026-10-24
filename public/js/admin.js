@@ -438,7 +438,7 @@
     dashboard: 'Dashboard',
     content: 'Site Content',
     blog: 'Blog Posts',
-    command: 'Frost',
+    command: 'Boards',
     shortlinks: 'Short Links',
     integrations: 'Integrations',
     widgets: 'Widgets',
@@ -1356,15 +1356,17 @@
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
   const pageTemplateIcons = { architecture: '🏗️' };
-  const pageTemplateNames = { architecture: 'Grid' };
+  const pageTemplateNames = { architecture: 'Architecture' };
 
   function pageTemplateName(template) {
     return pageTemplateNames[template] || template;
   }
 
   function pageDisplayLabel(label, template) {
+    if (template === 'command') return 'Boards';
+    if (template === 'architecture') return 'Architecture';
     const value = String(label || '').trim();
-    return template === 'architecture' && /^architecture$/i.test(value) ? 'Grid' : value;
+    return value;
   }
 
   // Which editor fields the public site actually renders for a section.
@@ -1472,7 +1474,7 @@
       body: '',
     },
     command: {
-      title: '<p>Frost</p>',
+      title: '<p>Boards</p>',
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
     kometa: {
@@ -1480,7 +1482,7 @@
       body: '<p>This section renders the Curator workspace — this body is not displayed.</p>',
     },
     architecture: {
-      title: '<p>Grid</p>',
+      title: '<p>Architecture</p>',
       body: '<p>This section renders the Grid from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
     },
   };
@@ -1497,7 +1499,7 @@
   function renderPageManager(pages) {
     pages.forEach(page => {
       if (page.template === 'command' && /^command$/i.test(String(page.label || '').trim())) {
-        page.label = 'Frost';
+        page.label = 'Boards';
       }
       page.label = pageDisplayLabel(page.label, page.template);
     });

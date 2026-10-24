@@ -115,6 +115,8 @@ if (HAS_RICH_TEXT_SRC) {
 console.log('\n  the heading binding pass (app.js)');
 
 const BIND_SRC = (/^ {4}\/\/ Bind the on-page headings[^]*?^ {4}\}\);$/m.exec(APP_JS) || [null])[0];
+const LABEL_SRC = (/function sectionDisplayLabel\(section\) \{[\s\S]*?\n  \}/.exec(APP_JS) || [null])[0];
+ok(typeof LABEL_SRC === 'string', 'the shared section label helper was lifted out of app.js');
 
 ok(typeof BIND_SRC === 'string' && BIND_SRC.includes('.section-label') && BIND_SRC.includes('.section-title'),
   'the binding pass was lifted out of app.js',
@@ -153,7 +155,7 @@ function bind(sections, elements) {
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(BIND_SRC, sandbox);
+  vm.runInContext(LABEL_SRC + '\n' + BIND_SRC, sandbox);
   return elements;
 }
 

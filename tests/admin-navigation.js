@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const vm = require('node:vm');
 const fs = require('fs');
 const path = require('path');
 
@@ -146,9 +147,9 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
 test('admin navigation assets are cache-busted together', () => {
   assert(html.includes('/css/admin.css?v=38'));
   assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);
-  assert(html.includes('/ui/styles/navigation.css?v=3'));
+  assert(html.includes('/ui/styles/navigation.css?v=4'));
   assert(html.includes('/ui/styles/status-indicators.css?v=1'));
-  assert(publicHtml.includes('/ui/styles/navigation.css?v=3'));
+  assert(publicHtml.includes('/ui/styles/navigation.css?v=4'));
   assert(publicHtml.includes('/ui/styles/components.css?v=3'));
   assert(publicHtml.includes('/ui/styles/status-indicators.css?v=1'));
 });
@@ -169,12 +170,31 @@ test('status indicators use icons rather than color-only dots across site surfac
   assert.match(componentsCss, /\.status-dot\.green::before \{ content: '\\2713'; \}/);
 });
 
-test('Frost is the visible board name while command remains the internal key', () => {
-  assert.match(html, /data-panel="command">Frost<\/a>/);
-  assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Frost<\/span>/);
-  assert.match(js, /command:\s*'Frost'/);
-  assert.match(js, /command:\s*\{[\s\S]*?title:\s*'<p>Frost<\/p>'/);
-  assert.match(js, /page\.template === 'command'[\s\S]*?page\.label = 'Frost'/);
+test('Boards and Architecture are section names without renaming Frost or stored template keys', () => {
+  assert.match(html, /data-panel="command">Boards<\/a>/);
+  assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Boards<\/span>/);
+  assert.match(html, /data-template="architecture"[\s\S]*?<span class="template-name">Architecture<\/span>/);
+  assert.match(js, /command:\s*'Boards'/);
+  assert.match(js, /command:\s*\{[\s\S]*?title:\s*'<p>Boards<\/p>'/);
+  assert.match(js, /architecture:\s*\{[\s\S]*?title:\s*'<p>Architecture<\/p>'/);
+  const publicJs = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const publicLabel = publicJs.match(/function sectionDisplayLabel\(section\) \{[\s\S]*?\n  \}/);
+  const adminLabel = js.match(/function pageDisplayLabel\(label, template\) \{[\s\S]*?\n  \}/);
+  assert(publicLabel && adminLabel, 'real display helpers must be found');
+  const context = {};
+  vm.runInNewContext(`${publicLabel[0]}\n${adminLabel[0]}`, context);
+  for (const [template, oldLabel, expected] of [
+    ['command', 'Frost', 'Boards'],
+    ['command', 'Command', 'Boards'],
+    ['architecture', 'Grid', 'Architecture'],
+    ['architecture', 'Architecture', 'Architecture'],
+    ['builtin', 'Blog', 'Blog'],
+  ]) {
+    assert.strictEqual(context.sectionDisplayLabel({ template, label: oldLabel }), expected);
+    assert.strictEqual(context.pageDisplayLabel(oldLabel, template), expected);
+  }
+  assert.match(publicJs, /const displayLabel = sectionDisplayLabel\(section\)/);
+  assert.match(publicJs, /a\.textContent = sectionDisplayLabel\(section\)/);
 });
 
 test('Frost microphone default is exposed and persisted by Site Defaults', () => {

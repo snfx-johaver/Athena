@@ -240,6 +240,10 @@ CONTENT.JSON SCHEMA
 
 SETTINGS.JSON SCHEMA
 --------------------
+The site sections are named Boards (stored template key: command) and
+Architecture (stored template key: architecture). Existing section IDs and links
+are preserved; Frost remains the assistant's name.
+
   {
     siteName, siteTagline, theme, accentColor,
     mainModel (3D model filename),

@@ -439,9 +439,11 @@
   const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
 
   // `command` is a stable stored template key used by existing sections,
-  // routes and saved navigation. Frost is the product name readers should see.
+  // routes and saved navigation. Display names do not change those keys.
   function sectionDisplayLabel(section) {
-    return section && section.template === 'command' ? 'Frost' : section.label;
+    if (section.template === 'command') return 'Boards';
+    if (section.template === 'architecture') return 'Architecture';
+    return section.label;
   }
 
   // Does a stored WYSIWYG value carry anything a reader would see?
@@ -590,7 +592,7 @@
       // `.section-label` draws its trailing rule with ::after, which is CSS
       // generated content and so survives replacing the text.
       const labelEl = el.querySelector('.section-label');
-      const displayLabel = section.template === 'command' ? 'Frost' : section.label;
+      const displayLabel = sectionDisplayLabel(section);
       if (labelEl && typeof displayLabel === 'string' && displayLabel.trim()) {
         labelEl.textContent = displayLabel;
       }
