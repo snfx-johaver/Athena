@@ -946,8 +946,7 @@ function pingRedis({ host, port }, timeoutMs = 2500) {
 // ---- INIT DATA ----
 async function initData() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (process.env.ATHENA_INSTANCE_MODE === 'clean'
-      && (!readJSON('content.json') || !readJSON('settings.json'))) {
+  if (process.env.ATHENA_INSTANCE_MODE === 'clean' && !readJSON('content.json')) {
     throw new Error('Clean instance state is missing or invalid; restore persistent data instead of seeding legacy content');
   }
 

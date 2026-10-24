@@ -13,13 +13,13 @@ async function main() {
     // A real PostgreSQL engine must reject malformed DDL and unresolved types.
     await assert.rejects(db.exec('CREATE TABLE broken (id );'));
     await assert.rejects(db.exec('CREATE TABLE broken (id nonexistent_ci_type);'));
-    const migrations = ['schema.sql', '002_auth_audit.sql'];
+    const migrations = ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql'];
     for (let pass = 0; pass < 2; pass++) {
       for (const migration of migrations) {
         await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', migration), 'utf8'));
       }
     }
-    for (const table of ['social_users', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log']) {
+    for (const table of ['social_users', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log', 'instance_settings']) {
       const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
       assert.equal(rows[0].name, table, `Migration did not create ${table}`);
     }
@@ -28,7 +28,12 @@ async function main() {
     for (const column of ['linkedin_url', 'author_id', 'metadata']) {
       assert(rows.some(row => row.column_name === column), `Missing blog_posts.${column}`);
     }
-    console.log('Schema: both migrations applied twice in disposable PostgreSQL (PGlite); DDL/type rejection controls passed');
+    await db.query("INSERT INTO instance_settings(scope, setting_key, value) VALUES ('system', 'schema-control', $1)", [{ retained: true }]);
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '006_instance_settings.sql'), 'utf8'));
+    const retained = await db.query("SELECT value FROM instance_settings WHERE scope='system' AND setting_key='schema-control'");
+    assert.deepEqual(retained.rows[0].value, { retained: true });
+    await assert.rejects(db.query("INSERT INTO instance_settings(scope, setting_key, value) VALUES ('invalid scope', 'control', '{}')"));
+    console.log('Schema: three migrations applied twice in disposable PostgreSQL (PGlite); settings preservation and DDL/type rejection controls passed');
   } finally {
     await db.close();
   }

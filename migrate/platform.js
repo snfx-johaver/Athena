@@ -16,7 +16,7 @@ async function migrate(client = new Client({
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout = '30s'");
     await client.query("SET LOCAL statement_timeout = '120s'");
-    for (const name of ['schema.sql', '002_auth_audit.sql', '003_keeper.sql', '004_keeper_ontology.sql']) {
+    for (const name of ['schema.sql', '002_auth_audit.sql', '003_keeper.sql', '004_keeper_ontology.sql', '006_instance_settings.sql']) {
       const sql = fs.readFileSync(path.join(__dirname, name), 'utf8');
       await client.query(name === 'schema.sql' ? platformSchema(sql, { ATHENA_INSTANCE_MODE: 'clean' }) : sql);
     }
