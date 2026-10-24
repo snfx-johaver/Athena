@@ -1419,7 +1419,7 @@ app.get('/api/content', (req, res) => {
 });
 
 // ---- FROST COMMAND CENTER API ----
-// Structure lives here; only board CONTENT is pushed in from outside.
+// Roles and reports persist as instance data; legacy publisher API stays intact.
 const frostMarkdown = require('./lib/frostMarkdown');
 const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
@@ -1701,6 +1701,18 @@ function withCatalogActionItems(board) {
     : board;
 }
 
+app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFrameworkRouter({
+  store: dal.frost,
+  requirePublisher: requireFrostToken,
+  requireAuth,
+  verifyCsrf,
+  writeLimiter: frostIngestLimiter,
+  normaliseBoard: normaliseFrostBoard,
+  indexBoard: syncFrostBoardEmbedding,
+  audit: (...args) => dal.audit.log(...args),
+  logger,
+}));
+
 // Ingest — bearer token only, no session, no CSRF (machine-to-machine).
 app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
@@ -1941,9 +1953,10 @@ app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, async (req,
 
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
   try {
-    const [agents, boards] = await Promise.all([
+    const [agents, boards, boardSettings] = await Promise.all([
       dal.frost.agents(),
       dal.frost.listBoards({ agentKey: req.query.agent || undefined }),
+      dal.frost.boardSettings(),
     ]);
     const cataloguedBoards = boards.map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -1980,6 +1993,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
         ...staticTabs,
       ],
       boards: cataloguedBoards,
+      boardSettings,
       ingestConfigured: !!frostIngestToken(),
       hubActionsConfigured: process.env.FROST_SCOUT_HUB_ACTIONS_ENABLED === 'true',
     });
