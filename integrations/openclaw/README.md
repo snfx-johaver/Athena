@@ -391,6 +391,41 @@ error/receipt and patch-drift controls. This does not repair or qualify the
 native summarizer's reasoning-only exhaustion, change model/context/output
 budgets, authorize deployment or authorize another Nexus run.
 
+The pinned image also fixes native compaction's explicit-off template
+precedence. Native summary `low` and ordinary `low` requests use the same
+thinking-enabled template; on a binary-thinking provider, `low` is not a
+bounded reasoning-token budget. Native `compaction.thinkingLevel: "off"`
+previously lost to a configured `chat_template_kwargs.enable_thinking: true`.
+The patch passes native `extraParamsOverride` only from compaction stream
+preparation when both the resolved compaction and provider thinking levels are
+`off`, the normalized provider is vLLM, and the native model capabilities
+declare reasoning with OpenAI Completions `qwen-chat-template` compatibility
+and an actual thinking-disabled off mapping. No model-name/installation
+constants are used. Other providers and unsupported formats are untouched.
+
+The override preserves prepared kwargs and native aliases, including the later
+`extra_body` template projection, while forcing only that summary's
+`enable_thinking` flag to false. Ordinary on/off requests, summary on/default,
+authentication, prompts, source records and budgets are unchanged. It neither
+selects compaction off nor changes any configuration. Choosing per-compaction
+behavior and deploying/restarting the native runtime require separate owner
+authorization. The installed template honors `enable_thinking: false` by
+closing the thinking prefix; its `force_nonempty_content` flag has no effect.
+This is a request-precedence correction, not proof of a successful summary or
+substantive Nexus publication.
+
+The already-enrolled `tests/nemotron-exact-fetch.js` covers native call-site
+arguments, aliases, provider/capability exclusion and source-anchor refusal
+before any image write. The read-only offline qualifier
+`node tests/compaction-thinking-runtime.cjs <pristine-app-root>` additionally
+parses the full patched native module and exercises its actual compaction
+preparation function, native provider wrappers, reasoning builder and payload
+policy with mocked completion sinks. It compares ordinary on/off and summary
+on/default/unsupported-provider bytes, reproduces configured-true precedence,
+and verifies summary-only off without HTTP, tokenizer or model calls. It needs
+the pinned application tree and Node's TypeScript stripping, so it is separate
+from the dependency-free unit controls.
+
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
 keep the selected assistant/model. The server rejects conflicting integration

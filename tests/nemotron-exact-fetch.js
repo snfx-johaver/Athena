@@ -8,6 +8,131 @@ const { spawnSync } = require('node:child_process');
 const { patchManagedNemotronContextClamp, patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT } =
   require('../integrations/openclaw/deferred-result-projection.cjs');
+const { resolveCompactionThinkingOverride, patchCompactionThinkingOverride,
+  COMPACTION_APPLY_ANCHOR, COMPACTION_PREPARED_ANCHOR } =
+  require('../integrations/openclaw/compaction-thinking-override.cjs');
+
+const compactionSource = `import { t as applyExtraParamsToAgent } from "./extra-params-BInExJXO.mjs";
+function prepare(params) {
+  const providerThinkingLevel = mapThinkingLevelForProvider(params.thinkLevel, params.effectiveModel);
+  const preparedRuntimeExtraParams = params.runtimePlan?.transport.resolveExtraParams({
+    thinkingLevel: providerThinkingLevel,
+    agentId: params.sessionAgentId,
+    workspaceDir: params.effectiveWorkspace,
+    model: params.effectiveModel
+  });
+\treturn {
+\t\t${COMPACTION_APPLY_ANCHOR}
+      ${COMPACTION_PREPARED_ANCHOR}
+      auth: params.runtimePlan?.auth.selectedAuthMode ? {
+        mode: params.runtimePlan.auth.selectedAuthMode,
+        authFlow: params.runtimePlan.auth.selectedAuthFlow
+      } : void 0,
+      nativeWebSearchPolicyContext: { webSearchEnabled: false, runtimeToolAllowlist: [] }
+    })
+  };
+}
+`;
+
+function checkCompactionThinkingOverride() {
+  const kwargs = { enable_thinking: true, preserve_thinking: true, custom: 'retained' };
+  const extras = { chat_template_kwargs: kwargs, temperature: 0.4, seed: 17 };
+  const model = { api: 'openai-completions', provider: 'vllm',
+    id: 'arbitrary-reasoning-model', reasoning: true, compat: { thinkingFormat: 'qwen-chat-template' } };
+  const params = { thinkLevel: 'off', effectiveModel: model, config: {}, provider: model.provider,
+    session: { agent: {} },
+    modelId: model.id, sessionAgentId: 'fixture', effectiveWorkspace: '/fixture', agentDir: '/fixture/agent',
+    runtimePlan: { auth: { selectedAuthMode: 'api-key', selectedAuthFlow: 'fixture' },
+      transport: { resolveExtraParams: () => extras } } };
+  const warnings = [];
+  let preparations = 0;
+  const bindings = {
+    resolveOpenAICompletionsCompat: value => value.compat ?? {},
+    normalizeProviderId: value => value?.trim().toLowerCase(),
+    resolveOpenAIRequestReasoning: (_model, level) => ({ thinkingEnabled: level !== 'off' }),
+    resolvePreparedExtraParams: value => {
+      preparations++;
+      assert.deepEqual(value, { cfg: params.config, provider: params.provider, modelId: params.modelId,
+        thinkingLevel: 'off', agentId: params.sessionAgentId, workspaceDir: params.effectiveWorkspace,
+        model, agentDir: params.agentDir, auth: { mode: 'api-key', authFlow: 'fixture' } });
+      return extras;
+    },
+    resolveAliasedParamValue: (sources, keys) => {
+      let value;
+      for (const source of sources) for (const key of keys) if (source && Object.hasOwn(source, key)) {
+        value = source[key];
+        break;
+      }
+      return value;
+    },
+    sanitizeExtraParamsRecord: value => value,
+    log: { warn: value => warnings.push(value) },
+  };
+  const helper = vm.compileFunction(`return (${resolveCompactionThinkingOverride.toString()});`,
+    Object.keys(bindings))(...Object.values(bindings));
+  const before = JSON.stringify({ params, extras });
+  const off = helper(params, 'off', extras);
+  assert.deepEqual(off.override, { chat_template_kwargs: { ...kwargs, enable_thinking: false } });
+  assert.equal(off.preparedExtraParams, extras);
+  assert.equal(preparations, 0, 'Reuse the already prepared native provider parameters');
+  assert.deepEqual(helper(params, 'off'), off, 'Native fallback prepares the same parameters once');
+  assert.equal(preparations, 1);
+  for (const [level, mapped, candidate] of [
+    ['low', 'low', model], ['high', 'high', model], [undefined, 'off', model],
+    ['off', 'low', model], ['off', 'off', { ...model, reasoning: false }],
+    ['off', 'off', { ...model, api: 'anthropic-messages' }],
+    ['off', 'off', { ...model, compat: { thinkingFormat: 'qwen' } }],
+    ['off', 'off', { ...model, provider: 'unknown', compat: undefined }],
+    ['off', 'off', { ...model, thinkingLevelMap: { off: 'low' } }],
+  ]) {
+    assert.equal(helper({ ...params, provider: candidate.provider,
+      thinkLevel: level, effectiveModel: candidate }, mapped), undefined);
+    assert.equal(preparations, 1, 'Ineligible requests must not even prepare extra parameters');
+  }
+  assert.equal(helper({ ...params, provider: 'unknown' }, 'off', extras), undefined,
+    'An unknown provider with even an explicit matching compatibility hint stays untouched');
+  assert.equal(helper({ ...params, provider: 'ollama' }, 'off', extras), undefined);
+  assert.equal(helper({ ...params, effectiveModel: { ...model, provider: 'other' } }, 'off', extras), undefined);
+  const aliases = helper(params, 'off', { chatTemplateKwargs: kwargs,
+    extraBody: { service_tier: 'fixture', chat_template_kwargs: { enable_thinking: true, custom: 42 } } });
+  assert.deepEqual(aliases.override, {
+    chat_template_kwargs: { ...kwargs, enable_thinking: false },
+    extra_body: { service_tier: 'fixture', chat_template_kwargs: { enable_thinking: false, custom: 42 } },
+  });
+  assert.deepEqual(helper(params, 'off', {}).override, { chat_template_kwargs: { enable_thinking: false } });
+  helper(params, 'off', { chat_template_kwargs: 'invalid' });
+  assert.match(warnings[0], /ignoring invalid chat_template_kwargs/);
+  assert.equal(JSON.stringify({ params, extras }), before, 'Never mutate configuration or prepared objects');
+  const patched = patchCompactionThinkingOverride(compactionSource);
+  const applyCalls = [];
+  const compile = source => vm.compileFunction(
+    source.replace(/^import .*;\n/gm, '') + '\nreturn prepare;',
+    [...Object.keys(bindings), 'mapThinkingLevelForProvider', 'applyExtraParamsToAgent'])(
+    ...Object.values(bindings), level => level, (...args) => {
+      applyCalls.push(args);
+      return { override: args[4], options: args[11] };
+    });
+  const original = compile(compactionSource);
+  const changed = compile(patched);
+  for (const level of ['low', 'high', undefined]) {
+    const p = { ...params, thinkLevel: level };
+    assert.equal(JSON.stringify(changed(p)), JSON.stringify(original(p)),
+      'Summary on/default must stay byte-for-byte equivalent');
+  }
+  const unsupported = { ...params, provider: 'unknown',
+    effectiveModel: { ...model, provider: 'unknown', compat: undefined } };
+  assert.equal(JSON.stringify(changed(unsupported)), JSON.stringify(original(unsupported)));
+  assert.deepEqual(changed(params).override, off.override);
+  assert.deepEqual(applyCalls.at(-1)[11].nativeWebSearchPolicyContext,
+    { webSearchEnabled: false, runtimeToolAllowlist: [] });
+  assert.deepEqual(changed(params).options.auth, { mode: 'api-key', authFlow: 'fixture' });
+  for (const broken of [patched, compactionSource + compactionSource,
+    compactionSource.replace(COMPACTION_PREPARED_ANCHOR, ''),
+    compactionSource.replace('modelId, void 0,', 'modelId, {},'),
+    compactionSource.replace('const providerThinkingLevel =', 'let providerThinkingLevel =')]) {
+    assert.throws(() => patchCompactionThinkingOverride(broken), /Expected unmodified/);
+  }
+}
 
 const deferredSource = `async function invoke(callResult, formatToolSearchControlResult,
     copyInternalToolResultState, resolveToolResultFailureKind) {
@@ -99,6 +224,7 @@ function checkReleasePatcher() {
   const simple = path.join(directory, 'provider-transport-turn-state-O5JWdUL4.mjs');
   const managed = path.join(directory, 'openai-completions-transport-BV-OXX85.mjs');
   const deferred = path.join(root, 'dist', 'tool-search-D_s5U4af.mjs');
+  const compaction = path.join(root, 'dist', 'compact-CtMGhqaR.mjs');
   const simpleSource = 'const client = { fetch: getAiTransportHost().buildModelFetch(model) };';
   const managedSource = `function createManagedCompletionsClient() {
   const client = { fetch: doneDetectingFetch, };
@@ -115,6 +241,7 @@ if (clampedMaxTokens > remainingBudget) {
     fs.mkdirSync(directory, { recursive: true });
     fs.mkdirSync(path.dirname(deferred), { recursive: true });
     fs.writeFileSync(deferred, deferredSource);
+    fs.writeFileSync(compaction, compactionSource);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
     fs.writeFileSync(simple, simpleSource);
     fs.writeFileSync(managed, managedSource.replace('fetch: doneDetectingFetch,', 'fetch: missingAnchor,'));
@@ -139,6 +266,12 @@ if (clampedMaxTokens > remainingBudget) {
     assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
     assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
     fs.writeFileSync(deferred, deferredSource);
+    fs.writeFileSync(compaction, compactionSource.replace(COMPACTION_PREPARED_ANCHOR, ''));
+    assert.throws(() => patchRelease(root), /Expected unmodified/);
+    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
+    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
+    assert.equal(fs.readFileSync(deferred, 'utf8'), deferredSource);
+    fs.writeFileSync(compaction, compactionSource);
     patchRelease(root);
     assert.match(fs.readFileSync(simple, 'utf8'),
       /withNemotronExactBudget\(model, getAiTransportHost\(\).buildModelFetch\(model\)\)/);
@@ -176,7 +309,8 @@ if (clampedMaxTokens > remainingBudget) {
     assert.equal(fs.readFileSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs'), 'utf8'),
       fs.readFileSync(path.join(__dirname, '../integrations/openclaw/nemotron-exact-fetch.mjs'), 'utf8'));
     assert.equal(fs.readFileSync(deferred, 'utf8'), patchDeferredResultProjection(deferredSource));
-    for (const file of [simple, managed, deferred, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
+    assert.equal(fs.readFileSync(compaction, 'utf8'), patchCompactionThinkingOverride(compactionSource));
+    for (const file of [simple, managed, deferred, compaction, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
       const syntax = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
       assert.equal(syntax.status, 0, `Patched compiled module must parse: ${syntax.stderr}`);
     }
@@ -192,6 +326,7 @@ if (clampedMaxTokens > remainingBudget) {
 }
 
 (async () => {
+  checkCompactionThinkingOverride();
   await checkDeferredProjection();
   checkReleasePatcher();
   const { withNemotronExactBudget } = await import('../integrations/openclaw/nemotron-exact-fetch.mjs');
@@ -235,5 +370,6 @@ if (clampedMaxTokens > remainingBudget) {
   const fetch = () => {};
   assert.equal(withNemotronExactBudget({ provider: 'other' }, fetch), fetch);
   console.log('Native deferred projection: lossless JSON, nonidentical/adversarial/image/error/receipt and drift controls passed.');
+  console.log('Native compaction: explicit off precedence, unchanged on/default/unknown-provider and anchor controls passed.');
   console.log('Nemotron exact fetch: exact boundary, unchanged thinking/tools, overflow and malformed/truncated controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
