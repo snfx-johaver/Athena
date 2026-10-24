@@ -220,6 +220,10 @@ check('all agents use one verified identity and voice, not legacy specialist pro
     assert.match(guidance, /accomplished English butler/);
     assert.match(guidance, /Best, Joris/);
     assert.match(guidance, /A persona changes the expertise/);
+    assert.match(guidance, /discover the effective `memory_search` with `tool_search`/);
+    assert.match(guidance, /returned ID through `tool_call` with object-valued `args`/);
+    assert.match(guidance, /do not invent or directly call `sessions_search`/);
+    assert.match(guidance, /Do not assume workers can access main's private memory/);
     assert(!guidance.includes('legacy-receipt'));
     assert.equal(stage.files[`workspaces/${id}/VOICE.md`], stage.files['workspaces/main/VOICE.md']);
     for (const source of stage.manifest.guidance) {

@@ -46,7 +46,7 @@ This is selective retrieval during native reasoning, not automatic question inde
 
 ## Execution context
 
-Use bounded conversations and selective retrieval, not one endlessly growing transcript. Background work has durable identity, status and recovery. Acknowledgement, approval, execution and verified outcome are different states.
+Use bounded conversations and selective retrieval, not one endlessly growing transcript. For private recall, discover the effective `memory_search` with `tool_search`, then invoke its returned ID through `tool_call` with object-valued `args` (not a JSON string). Use the discovered `corpus` for the requested material; do not invent or directly call `sessions_search`. If discovery or retrieval fails, say so. Do not assume workers can access main's private memory. A remembered observation is not a current measurement; query the authoritative live source when freshness matters. Background work has durable identity, status and recovery. Acknowledgement, approval, execution and verified outcome are different states.
 
 Use deterministic collectors for routine measurements, health checks and change detection. Apply reasoning when interpretation, prioritisation or a meaningful briefing is needed, rather than turning every polling tick into a model run.
 
