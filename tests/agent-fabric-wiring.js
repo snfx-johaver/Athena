@@ -607,7 +607,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       }
     }
   }
-  assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
+  assert.match(app, /function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
   const requestBody = app.match(/return window\.snfxCsrfFetch\('\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\((\{[\s\S]*?\n            \})\)/);
   assert.ok(requestBody, 'durable task request body must be readable');
   const explicitExecution = vm.runInNewContext(`${helpers}\nexplicitAgentTaskExecution`);
@@ -627,7 +627,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   }
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
-    'nativeTurn = false', 'nativeTurnId', 'window',
+    'nativeTurn = false', 'nativeTurnId', 'window', 'nativeInput',
     `return (${requestBody[1]});`);
   const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
@@ -676,10 +676,11 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.strictEqual(search('Search the web for official GRID software documentation'), true);
 });
 
-check('Copilot UI wording keeps Scout compatibility inputs server-side', () => {
+check('native provider account remains visible while retired work-agent inputs stay server-side', () => {
   const admin = read('public/admin/index.html');
   const settings = read('lib/copilotIntegrationSettings.js');
-  assert.ok(admin.includes('Copilot work-agent runtime'));
+  assert.ok(admin.includes('id="int-openclaw-copilot-status"'));
+  assert.ok(!admin.includes('id="int-copilot-url"'));
   assert.ok(settings.includes('integrations.scoutUrl'));
   assert.ok(settings.includes('env.SCOUT_URL'));
   assert.ok(settings.includes('integrations.scoutToken'));

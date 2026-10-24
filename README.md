@@ -33,7 +33,8 @@ sudo node scripts/athena-install.js --local /srv/athena 9900 --start
 
 The installer builds Athena and starts it with PostgreSQL and Redis, private
 database/cache networking, persistent storage and generated credentials.
-Open port **9900** on your host when it finishes. The
+Open **http://127.0.0.1:9900** on the host when it finishes; use an HTTPS reverse
+proxy for remote access. The
 [installation guide](docs/athena-lifecycle.md) also covers signed releases
 and updates; no public release feed is required for a local build.
 

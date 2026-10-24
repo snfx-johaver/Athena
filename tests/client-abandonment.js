@@ -100,9 +100,10 @@ async function main() {
   assert.match(chatRoute, /const chatRequestSignal = AbortSignal\.any\(/);
   assert.strictEqual(
     (chatRoute.match(/signal: chatRequestSignal/g) || []).length,
-    6,
-    'direct provider fetches and relays must share the request-scoped abort deadline',
+    7,
+    'direct provider fetches, relays and the native UniFi turn must share the request-scoped abort deadline',
   );
+  assert.match(chatRoute, /runUnifiTurn\(\{[^]*?signal: chatRequestSignal/);
   assert.match(relaySource, /while \(!isCancelled\(\)/);
   assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);
   assert.match(relaySource, /await reader\.cancel\(\)/,
