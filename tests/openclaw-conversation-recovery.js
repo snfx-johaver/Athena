@@ -175,6 +175,23 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     assert.equal(sends, sendCount, 'Admission recovery never resends or executes a turn');
     count++;
     console.log('ok conversation admission reports unsettled turn and recovers proven legacy abort without replay');
+    const originalLookup = repository.getTaskByCorrelation;
+    try {
+      repository.getTaskByCorrelation = async () => null;
+      const retry = await service.createTask(blockedInput, 'alice');
+      assert.equal(retry.ok, true, 'A retry missing the first correlation read must reuse the exact active turn');
+      assert.equal(retry.task.id, next.task.id);
+      const distinct = await service.createTask({ ...blockedInput, turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(distinct.code, 'native_conversation_busy',
+        'Identical text with a distinct turn ID is not an idempotent retry');
+      const changed = await service.createTask({ ...blockedInput, objective: 'Different intent' }, 'alice');
+      assert.equal(changed.ok, false, 'Same turn ID cannot borrow a task with another request hash');
+      assert.equal(sends, sendCount);
+    } finally {
+      repository.getTaskByCorrelation = originalLookup;
+    }
+    count++;
+    console.log('ok concurrent retry after a stale first correlation read preserves exact turn idempotency');
     console.log(`${count} PostgreSQL conversation recovery checks passed`);
   } finally {
     await db.close();
