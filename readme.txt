@@ -259,9 +259,13 @@ SETTINGS.JSON SCHEMA
 
 Code Rain is a fourth, independent ambient toggle on the homepage and Admin.
 It defaults off; each visitor's saved preference overrides the Admin default.
-The shared WebGL renderer uses sparse code glyphs and layered cyan/blue/violet
-data streams, lowers density on slow devices, pauses in hidden tabs, and renders
-a still composition with reduced motion. No GPU context is allocated while off.
+The shared WebGL renderer uses gently descending letters, numbers and symbols
+with occasional code snippets in curved, layered cyan/blue/violet streams. It lowers
+density on slow devices, pauses in hidden tabs, and renders
+a still composition with reduced motion. Rendering uses one draw call, one static
+115 KB seed buffer and one cached 1 MiB glyph atlas, with a 2560x1440 pixel budget.
+There are no per-character DOM elements or per-frame texture/buffer uploads.
+GPU resources are created lazily and freed when the effect is turned off.
 
 REDIS (BullMQ job queue)
 ------------------------

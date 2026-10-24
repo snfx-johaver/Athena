@@ -1,10 +1,12 @@
 (function () {
   'use strict';
 
-  const GLYPHS = ['{}', '[]', '::', '=>', '/>', '...', '0x', ':',
-    'MCP', 'API', 'AI', 'JSON', 'YAML', 'vec[]', 'async', 'await',
-    '{id}', 'null', 'true', 'fn()', 'ctx', 'v1', '01', '[]',
-    '.', ':', '/', '+', '<>', '~', '|', '*'];
+  const GLYPHS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P',
+    'a', 'b', 'c', 'd', 'e', 'f',
+    '{', '}', '[', ']', '<', '>', '/', '\\', ':', ';', '=', '+', '-', '*', '|', '~',
+    '{}', '[]', '=>', '/>', 'MCP', 'API', 'AI', 'JSON',
+    'YAML', 'vec[]', 'async', 'await', '{id}', 'null', 'fn()', 'ctx'];
   const vertex = `
     precision highp float;
     attribute vec4 aSeed;
@@ -17,28 +19,29 @@
     varying float vGlyph;
     varying float vFade;
     varying float vHue;
-    varying float vDepth;
     void main() {
-      float depth = .28 + floor(aSeed.z*3.)*.34;
-      float travel = fract(aSeed.y + uTime*(.003 + depth*.005));
-      float lane = floor(aSeed.x*72.)/72.;
-      float bend = sin(travel*7. + lane*16. + aSeed.z*2.)*.035;
+      float layer = floor(aSeed.z*3.);
+      float depth = .28 + layer*.34;
+      float lane = floor(aSeed.x*38.)/38.;
+      float packet = floor(aSeed.y*12.)/12. + fract(aSeed.w*91.)*.045;
+      float travel = fract(packet + lane*.73 + uTime*(.009 + depth*.009));
+      float bend = sin(travel*7. + lane*16. + layer*2.)*.035;
       bend += sin(travel*13. + lane*9.)*.012;
       vec2 p = vec2(lane + bend, travel);
-      p.x += sin(uTime*.035 + aSeed.z*6.)*.008*depth;
+      p.x += sin(uTime*.035 + layer*2.)*.008*depth;
       vec2 delta = (p-uPointer)*uSize;
       float influence = exp(-dot(delta,delta)/22000.)*uPointerActive;
       p += normalize(delta+vec2(.01)) * influence*.025*depth;
       p += (uPointer-.5)*.014*depth*uPointerActive;
-      vGlyph = aSeed.w > .981 ? floor(fract(aSeed.w*173.)*32.) : -1.;
-      float size = vGlyph < 0. ? mix(2.5,6.,depth) : mix(22.,40.,depth);
+      bool snippet = aSeed.w > .985;
+      vGlyph = snippet ? 48. + floor(fract(aSeed.w*173.)*16.) : floor(fract(aSeed.w*173.)*48.);
+      float size = snippet ? mix(30.,48.,depth) : mix(14.,26.,depth);
       gl_PointSize = min(uPointMax,size*uDpr);
       gl_Position = vec4(p.x*2.-1.,1.-p.y*2.,0.,1.);
       float edges = smoothstep(0.,.09,travel)*(1.-smoothstep(.88,1.,travel));
-      float quietCenter = mix(.3,1.,smoothstep(.05,.42,abs(p.x-.5)));
-      vFade = edges*quietCenter*(.22 + depth*.36);
+      float quietCenter = mix(.35,1.,smoothstep(.05,.42,abs(p.x-.5)));
+      vFade = edges*quietCenter*(.42 + depth*.4);
       vHue = fract(aSeed.x*17. + aSeed.z*3.);
-      vDepth = depth;
     }`;
   const fragment = `
     precision mediump float;
@@ -47,18 +50,9 @@
     varying float vGlyph;
     varying float vFade;
     varying float vHue;
-    varying float vDepth;
     void main() {
-      vec2 p = gl_PointCoord-.5;
-      float alpha;
-      if (vGlyph < 0.) {
-        float core = exp(-(p.x*p.x*100. + p.y*p.y*19.));
-        float halo = exp(-dot(p,p)*22.)*.18;
-        alpha = (core+halo)*.44;
-      } else {
-        vec2 uv = (vec2(mod(vGlyph,8.),floor(vGlyph/8.)) + gl_PointCoord)/vec2(8.,4.);
-        alpha = texture2D(uAtlas,uv).a*.64;
-      }
+      vec2 uv = (vec2(mod(vGlyph,8.),floor(vGlyph/8.)) + gl_PointCoord)/vec2(8.,8.);
+      float alpha = texture2D(uAtlas,uv).a*.9;
       vec3 cyan = vec3(0.,.831,1.);
       vec3 blue = vec3(.141,.365,1.);
       vec3 violet = vec3(.545,.361,.965);
@@ -166,15 +160,17 @@
       gl.vertexAttribPointer(attribute, 4, gl.FLOAT, false, 0, 0);
 
       const atlas = document.createElement('canvas');
-      atlas.width = 1024;
+      atlas.width = 512;
       atlas.height = 512;
       const ctx = atlas.getContext('2d');
       if (!ctx) throw new Error('Code glyph atlas could not be created');
-      ctx.font = '24px monospace';
+      ctx.font = '32px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#fff';
-      GLYPHS.forEach((text, i) => ctx.fillText(text, (i%8)*128+64, Math.floor(i/8)*128+64, 118));
+      ctx.shadowColor = 'rgba(255,255,255,.25)';
+      ctx.shadowBlur = 2;
+      GLYPHS.forEach((text, i) => ctx.fillText(text, (i%8)*64+32, Math.floor(i/8)*64+32, 59));
       texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
@@ -198,22 +194,22 @@
       if (!gl || lost || !program) return;
       width = Math.max(1, window.innerWidth);
       height = Math.max(1, window.innerHeight);
-      dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
+      dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1), Math.sqrt((2560*1440)/(width*height)));
       canvas.width = Math.round(width*dpr);
       canvas.height = Math.round(height*dpr);
       gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(uniforms.uSize, width, height);
+      gl.uniform1f(uniforms.uDpr, dpr);
+      gl.uniform1f(uniforms.uLight, light);
       maximum = density(width, height, navigator.deviceMemory, navigator.hardwareConcurrency);
       count = count ? Math.min(count, maximum) : maximum;
       targetCount = count;
       if (redraw !== false && enabled && motion.matches && !document.hidden) render();
     }
     function render() {
-      gl.uniform2f(uniforms.uSize, width, height);
       gl.uniform2f(uniforms.uPointer, pointerX, pointerY);
       gl.uniform1f(uniforms.uPointerActive, motion.matches ? 0 : pointer);
       gl.uniform1f(uniforms.uTime, elapsed);
-      gl.uniform1f(uniforms.uDpr, dpr);
-      gl.uniform1f(uniforms.uLight, light);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.POINTS, 0, Math.round(count));
     }
@@ -250,6 +246,11 @@
       if (enabled && !gl) {
         try { build(); } catch (error) { release(); warn(error); return false; }
       }
+      if (!enabled && gl) {
+        release();
+        gl = null;
+        canvas.width = canvas.height = 1;
+      }
       canvas.hidden = !enabled;
       if (persist) {
         try { localStorage.setItem('snfx-coderain', String(enabled)); }
@@ -262,10 +263,11 @@
     function toggle() { setEnabled(!enabled); }
     function theme(event) {
       light = (event?.detail || document.documentElement.getAttribute('data-theme')) === 'light' ? 1 : 0;
+      if (gl && program && !lost && !failed) gl.uniform1f(uniforms.uLight, light);
       if (enabled && gl && !lost && !failed && !document.hidden && motion.matches) render();
     }
     function move(event) {
-      if (motion.matches || event.pointerType === 'touch') return;
+      if (!enabled || motion.matches || event.pointerType === 'touch') return;
       targetX = event.clientX/width;
       targetY = event.clientY/height;
       targetPointer = 1;
@@ -283,6 +285,7 @@
     function contextRestored() {
       lost = false;
       program = buffer = texture = null;
+      if (!enabled) { gl = null; return; }
       try { build(); } catch (error) { release(); warn(error); return; }
       canvas.hidden = !enabled;
       syncButton();

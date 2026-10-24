@@ -10,9 +10,10 @@ const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const source = read('public/ui/codeRain.js');
 
-function fixture({ stored = null, reduced = false, broken = '', defaultEnabled = false } = {}) {
+function fixture({ stored = null, reduced = false, broken = '', defaultEnabled = false, width = 1920, height = 1080 } = {}) {
   const events = new Map(), motionEvents = new Map(), frames = new Map(), storage = new Map();
   const warnings = [], draws = [], uniforms = new Map(), blending = [];
+  const uploads = [], glyphs = [], textures = [];
   let allocations = 0, serial = 0, removals = 0, hidden = false, released = 0;
   if (stored !== null) storage.set('snfx-coderain', stored);
   const target = () => ({
@@ -37,6 +38,8 @@ function fixture({ stored = null, reduced = false, broken = '', defaultEnabled =
     uniform2f: (name, x, y) => uniforms.set(name, [x, y]),
     SRC_ALPHA: 770, ONE_MINUS_SRC_ALPHA: 771, ONE: 1,
     blendFuncSeparate: (...args) => blending.push(args),
+    bufferData: (target, data) => uploads.push(data.byteLength),
+    texImage2D: (...args) => textures.push([args.at(-1).width, args.at(-1).height]),
     drawArrays: (mode, start, count) => draws.push(count),
     deleteBuffer: () => released++,
     deleteTexture: () => released++,
@@ -47,7 +50,8 @@ function fixture({ stored = null, reduced = false, broken = '', defaultEnabled =
     getContext: () => { allocations++; return broken === 'webgl' ? null : gl; },
     remove: () => { removals++; },
   };
-  const atlas = { getContext: () => broken === 'atlas' ? null : { fillText() {} } };
+  const atlasContext = { fillText: text => glyphs.push(text) };
+  const atlas = { getContext: () => broken === 'atlas' ? null : atlasContext };
   let created = 0;
   const motion = {
     matches: reduced,
@@ -61,7 +65,7 @@ function fixture({ stored = null, reduced = false, broken = '', defaultEnabled =
     documentElement: { getAttribute: () => null },
   };
   const window = {
-    ...target(), matchMedia: () => motion, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 3,
+    ...target(), matchMedia: () => motion, innerWidth: width, innerHeight: height, devicePixelRatio: 3,
   };
   const context = {
     window, document, navigator: { deviceMemory: 8, hardwareConcurrency: 8 },
@@ -73,7 +77,8 @@ function fixture({ stored = null, reduced = false, broken = '', defaultEnabled =
   vm.runInNewContext(source, context);
   const api = window.SNFXCodeRain.init({ button, defaultEnabled });
   return {
-    api, button, canvas, events, frames, motion, motionEvents, warnings, draws, uniforms, storage, blending,
+    api, button, canvas, events, frames, motion, motionEvents, warnings, draws, uniforms, storage, blending, atlasContext,
+    uploads, glyphs, textures,
     get allocations() { return allocations; }, get removals() { return removals; },
     get released() { return released; }, get pressed() { return attributes.get('aria-pressed'); },
     get active() { return classes.has('active'); },
@@ -109,11 +114,19 @@ assert.equal(idle.storage.get('snfx-coderain'), 'true');
 assert.equal(idle.frames.size, 1);
 idle.step(16);
 assert.equal(idle.draws[0], 6912);
+assert.equal(idle.atlasContext.font, '32px monospace', 'glyphs occupy half their atlas cell for readable downsampling');
+assert.equal(idle.glyphs.length, 64);
+assert.ok(idle.glyphs.includes('A') && idle.glyphs.includes('0') && idle.glyphs.includes('{'));
+assert.ok(idle.glyphs.includes('MCP') && idle.glyphs.includes('JSON'));
+assert.deepEqual(idle.uploads, [7200*4*4], 'one fixed 115,200-byte seed upload');
+assert.deepEqual(idle.textures, [[512, 512]], 'one 1 MiB RGBA glyph atlas');
 assert.deepEqual(idle.blending[0], [770, 771, 1, 771], 'transparent pixels must not square their alpha');
-assert.equal(idle.uniforms.get('uDpr'), 1.5, 'DPR is capped, not native 3x');
+assert.equal(idle.uniforms.get('uDpr'), 4/3, 'backing store stays within 2560x1440 even on a native 3x display');
 for (let i=1; i<=240; i++) idle.step(16+i*32);
 assert.ok(idle.draws.at(-1) < 6912, 'actual frame measurements must reduce GPU work');
 assert.ok(idle.draws.at(-1) > adaptDensity(6912, 6912, 32), 'density changes ease rather than pop');
+assert.equal(idle.uploads.length, 1, 'animation does not re-upload seeds');
+assert.equal(idle.textures.length, 1, 'animation does not redraw or re-upload text');
 idle.events.get('pointermove')({ clientX: 960, clientY: 300, pointerType: 'mouse' });
 idle.step(8000);
 assert.ok(idle.uniforms.get('uPointerActive') > 0);
@@ -150,6 +163,8 @@ idle.events.get('click')();
 assert.equal(idle.frames.size, 0);
 assert.equal(idle.canvas.hidden, true);
 assert.equal(idle.pressed, 'false');
+assert.equal(idle.released, 3, 'turning off immediately frees the buffer, texture and program');
+assert.equal(idle.canvas.width*idle.canvas.height, 1, 'turning off shrinks the GPU backing store');
 idle.api.dispose();
 assert.equal(idle.removals, 1);
 assert.equal(idle.events.size, 0);
@@ -167,6 +182,16 @@ still.api.dispose();
 const localOff = fixture({ stored: 'false', defaultEnabled: true });
 assert.equal(localOff.api.enabled, false, 'visitor preference overrides admin default');
 localOff.api.dispose();
+const large = fixture({ defaultEnabled: true, width: 3840, height: 2160 });
+assert.equal(large.canvas.width, 2560);
+assert.equal(large.canvas.height, 1440);
+large.api.setEnabled(false);
+assert.equal(large.released, 3);
+large.api.setEnabled(true);
+assert.equal(large.api.enabled, true, 'freed resources rebuild on re-enable');
+large.step(16);
+assert.ok(large.draws.length > 0);
+large.api.dispose();
 for (const broken of ['webgl', 'shader', 'link', 'atlas']) {
   const control = fixture({ defaultEnabled: true, broken });
   assert.equal(control.api.enabled, false, broken+' failure must not report success');
@@ -186,7 +211,7 @@ assert.equal(detached.frames.size, 0);
 for (const file of ['public/index.html', 'public/admin/index.html']) {
   const html = read(file);
   assert.match(html, /id="codeRainToggle"[^>]*aria-pressed="false"/);
-  assert.match(html, /\/ui\/codeRain\.js\?v=1/);
+  assert.match(html, /\/ui\/codeRain\.js\?v=2/);
   assert.match(html, /\/ui\/styles\/code-rain\.css\?v=1/);
 }
 const admin = read('public/js/admin.js');
