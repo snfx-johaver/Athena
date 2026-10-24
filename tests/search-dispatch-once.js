@@ -166,6 +166,8 @@ function run(opts) {
     historyClearGeneration: 0,
     chatInFlight: false,
     activeClientTurn: null,
+    clientTurnGeneration: 0,
+    syncStopResponseControl() {},
     window: {},
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
@@ -379,6 +381,7 @@ const SEARCH_FAILED = 'Search failed';
     const sandbox = {
       console: { log() {}, error() {} },
       isStreaming: false, chatInFlight: false, activeClientTurn: null,
+      clientTurnGeneration: 0, syncStopResponseControl() {},
       AbortController, window: {},
       sendBtn: { disabled: false },
       hideTyping() {}, appendMessage() {}, chatFailureMessage() { return ''; },
