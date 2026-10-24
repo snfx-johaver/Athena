@@ -470,6 +470,36 @@
   const socialIcons = window.snfxSocialIcons.markup;
   const getSocialIcon = window.snfxSocialIcons.getSocialIcon;
 
+  function renderAboutPresentation(section = {}) {
+    const container = document.getElementById('about-presentation');
+    const photo = document.getElementById('about-photo');
+    const roles = document.getElementById('about-roles');
+    if (!container || !photo || !roles) return;
+    const photoUrl = /^(?:https?:\/\/|\/(?![/\\]))/i.test(section.photo || '')
+      ? window.snfxLinkUrl.safeLinkUrl(section.photo) : '';
+    photo.hidden = !photoUrl || photoUrl === '#';
+    photo.parentElement.hidden = photo.hidden;
+    if (photo.hidden) photo.removeAttribute('src');
+    else photo.src = photoUrl;
+    photo.alt = section.photoAlt || '';
+    roles.replaceChildren();
+    for (const label of Array.isArray(section.roles) ? section.roles : []) {
+      const tag = document.createElement('span');
+      tag.className = 'role-tag';
+      tag.textContent = label;
+      roles.appendChild(tag);
+    }
+    if (section.company) {
+      const company = document.createElement('span');
+      company.className = 'role-company';
+      company.textContent = section.company;
+      roles.appendChild(company);
+    }
+    container.hidden = photo.hidden && !roles.childNodes.length;
+    container.style.display = container.hidden ? 'none' : '';
+    container.parentElement.style.gridTemplateColumns = container.hidden ? '1fr' : '';
+  }
+
   function renderSections(content) {
     // The server only sends authOnly sections to authenticated callers, so
     // remember which view the DOM currently reflects.
@@ -670,6 +700,7 @@
     if (aboutEl && aboutSection) {
       aboutEl.innerHTML = aboutSection.body;
     }
+    renderAboutPresentation(aboutSection);
 
     // Shop section
     const shopSection = sections.find(s => s.id === 'shop');

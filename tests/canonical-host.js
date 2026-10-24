@@ -46,15 +46,19 @@ const http = require('http');
 const express = require('express');
 const session = require('express-session');
 
+const canonical = require('../lib/canonicalHost');
+const fixtureConfig = canonical.resolveCanonicalConfig({
+  CANONICAL_ORIGIN: 'https://www.snfx.nl', CANONICAL_REDIRECT_HOSTS: 'snfx.nl',
+});
+const CANONICAL_HOST = fixtureConfig.host;
+const CANONICAL_ORIGIN = fixtureConfig.origin;
+const isRedirectableHost = value => canonical.isRedirectableHost(value, fixtureConfig);
+const canonicalTargetFor = value => canonical.canonicalTargetFor(value, fixtureConfig);
+const canonicalHostRedirect = canonical.createCanonicalHostRedirect(fixtureConfig);
 const {
-  CANONICAL_HOST,
-  CANONICAL_ORIGIN,
   normalizeHostname,
-  isRedirectableHost,
   redirectStatusFor,
-  canonicalTargetFor,
-  canonicalHostRedirect,
-} = require('../lib/canonicalHost');
+} = canonical;
 
 let pass = 0, fail = 0;
 function eq(actual, expected, name) {
@@ -242,9 +246,23 @@ eq(skipGlobalRateLimit({ method: 'GET', path: '/api/kometa/plex/poster' }), true
 eq(/X-Forwarded/i.test(libCode), false, 'no executable code in the module reads X-Forwarded-Host');
 eq(/req\.headers/.test(libCode), false, 'no executable code in the module reads req.headers');
 eq(/req\.get\s*\(/.test(libCode), false, 'no executable code in the module reads a request header by name');
-eq(libCode.includes("'www.snfx.nl'"), true, 'the destination host is a literal in the module, not assembled');
-eq(/process\.env/.test(libCode), false,
-  'the destination is not env-driven -- it cannot silently go missing on a deployment host');
+eq(require('../lib/canonicalHost').resolveCanonicalConfig({}).origin, '',
+  'a fresh installation has no personal redirect target');
+eq(require('../lib/canonicalHost').canonicalTargetFor('/', require('../lib/canonicalHost').resolveCanonicalConfig({})), null,
+  'an unconfigured installation cannot issue a canonical redirect');
+for (const env of [
+  { CANONICAL_ORIGIN: 'https://user:password@site.example' },
+  { CANONICAL_ORIGIN: 'https://site.example/path' },
+  { CANONICAL_ORIGIN: 'https://site.example/' },
+  { CANONICAL_ORIGIN: 'javascript:alert(1)' },
+  { CANONICAL_REDIRECT_HOSTS: 'alias.example' },
+  { CANONICAL_ORIGIN: 'https://site.example', CANONICAL_REDIRECT_HOSTS: '*.example' },
+  { CANONICAL_ORIGIN: 'https://site.example', CANONICAL_REDIRECT_HOSTS: 'site.example' },
+]) {
+  let refused = false;
+  try { require('../lib/canonicalHost').resolveCanonicalConfig(env); } catch { refused = true; }
+  eq(refused, true, 'invalid local canonical configuration is rejected before serving requests');
+}
 
 // ---------------------------------------------------------------------------
 // Layer 2 -- the real HTTP surface.

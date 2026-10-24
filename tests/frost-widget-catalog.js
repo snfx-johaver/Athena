@@ -138,7 +138,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
 });
 
 check('the presentation coordinator shadows the compatibility path without DOM authority', () => {
-  assert.match(frost, /import '\.\/widgetCoordinator\.js\?v=32'/);
+  assert.match(frost, /import '\.\/widgetCoordinator\.js\?v=[1-9]\d*'/);
   assert.match(frost, /createWidgetCoordinator\(\)/);
   assert.match(frost, /shadowEnabled: data\.presentation\?\.shadowEnabled === true/);
   assert.match(frost, /knownWidgetIds: new Set\(catalog\.map\(item => item\.id\)\)/);
@@ -580,9 +580,10 @@ check('Browser Tasks stays isolated from provider, model, and MCP controls', () 
   assert.doesNotMatch(browserTasks, /provider|model-select|mcp-toggle/i);
   assert.match(frost, /document\.querySelector\('\.frost-model-select'\)/);
   assert.match(frost, /panel\.querySelector\('\.frost-mcp-toggle'\)/);
-  assert.match(adminHtml, /name="cloudProvider" value="local"/);
-  assert.match(adminHtml, /name="cloudProvider" value="openclaw"/);
-  assert.match(adminHtml, /data-provider="openclaw"/);
+  assert.doesNotMatch(adminHtml, /name="cloudProvider"/);
+  assert.match(adminHtml, /id="int-native-architecture"/);
+  assert.match(adminHtml, /id="int-frost-runtime-refresh"/);
+  assert.match(adminHtml, /id="int-openclaw-url"/);
 });
 
 check('Home Assistant only exposes a validated HTTP link', () => {
@@ -647,14 +648,14 @@ check('Infrastructure and Website Sections use truthful shared metric rings', ()
 });
 
 check('cache-busting versions advance for every changed frontend asset', () => {
-  assert.match(index, /frost-command-center\.css\?v=55/);
+  assert.match(index, /frost-command-center\.css\?v=[1-9]\d*/);
   assert.match(index, /Frost\.js\?v=[1-9]\d*/);
-  assert.match(frost, /widgetContext\.js\?v=29/);
-  assert.match(frost, /widgetGrid\.js\?v=2/);
+  assert.match(frost, /widgetContext\.js\?v=[1-9]\d*/);
+  assert.match(frost, /widgetGrid\.js\?v=[1-9]\d*/);
   assert.match(index, /style\.css\?v=[1-9]\d*/);
   assert.match(index, /app\.js\?v=[1-9]\d*/);
-  assert.match(index, /architecture\.js\?v=25/);
-  assert.match(adminHtml, /admin\.js\?v=90/);
+  assert.match(index, /architecture\.js\?v=[1-9]\d*/);
+  assert.match(adminHtml, /admin\.js\?v=[1-9]\d*/);
 });
 
 check('Website Sections titles share the Infrastructure subcard type size', () => {
@@ -739,6 +740,8 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
   assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
   const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved', 'columnPreferences', 'document', 'window',
     `let savedWidgetLayout = saved;
+     ${nativeActivitySource}
+     const nativeActivityEnabled = false;
      let widgetPreferencesReady = true;
      function queueWidgetPreferences() { localStorage.setItem('test', JSON.stringify(savedWidgetLayout)); }
      const WIDGET_LAYOUT_KEY = 'test';

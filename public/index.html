@@ -8,37 +8,11 @@
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0a12" />
-  <title>SNFX — Home of Joris Haverkort</title>
-  <meta name="description" content="SNFX is the home of Joris Haverkort: digital experiments, technology, writing, systems, and creative projects." />
-  <meta name="keywords" content="Joris Haverkort, SNFX, technology, digital experience, creative projects, systems, writing" />
-  <meta name="author" content="Joris Haverkort" />
+  <!-- INSTANCE_METADATA_START -->
+  <title>ATHENA OS</title>
+  <meta name="description" content="Configure your own instance in Administration." />
+  <!-- INSTANCE_METADATA_END -->
   <meta name="robots" content="index, follow" />
-  <link rel="canonical" href="https://snfx.nl/" />
-
-  <!-- Open Graph / Social -->
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="SNFX — Home of Joris Haverkort" />
-  <meta property="og:description" content="Digital experiments, technology, writing, systems, and creative projects from Joris Haverkort." />
-  <meta property="og:url" content="https://snfx.nl/" />
-  <meta property="og:image" content="/images/og-image.png" />
-  <meta property="og:site_name" content="SNFX" />
-
-  <!-- Twitter Card -->
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="SNFX — Home of Joris Haverkort" />
-  <meta name="twitter:description" content="Digital experiments, technology, writing, systems, and creative projects from Joris Haverkort." />
-  <meta name="twitter:image" content="/images/og-image.png" />
-
-  <!-- Structured Data -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "Person",
-    "name": "Joris Haverkort",
-    "url": "https://snfx.nl",
-    "sameAs": []
-  }
-  </script>
 
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <!-- SNFX Design System -->
@@ -239,17 +213,12 @@
       <div class="section-content">
         <div class="section-label">About</div>
         <div class="about-layout">
-          <div class="about-photo">
+          <div class="about-photo" id="about-presentation" hidden>
             <div class="about-photo-frame">
-              <img src="https://media.licdn.com/dms/image/v2/D4E03AQHUe5-sud6O3g/profile-displayphoto-scale_200_200/B4EZmheQBJIMAY-/0/1759350689463?e=2147483647&v=beta&t=T-pwjhQTOqIm1R3UwAmHW_7_5zuwk7iyHx-T8_OIyPQ" alt="Joris Haverkort" />
+              <img id="about-photo" alt="" hidden />
               <div class="photo-glow"></div>
             </div>
-            <div class="about-role">
-              <span class="role-tag">CTO</span>
-              <span class="role-tag">DAD</span>
-              <span class="role-tag">NERD</span>
-              <span class="role-company">Microsoft</span>
-            </div>
+            <div class="about-role" id="about-roles"></div>
           </div>
           <div class="about-text" id="about-content">
             <!-- Loaded from API -->
@@ -725,7 +694,7 @@
   <script src="/js/frost/nativeComposer.js?v=1"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/frost/nativeBrowser.js?v=1"></script>
-  <script src="/js/app.js?v=229"></script>
+  <script src="/js/app.js?v=230"></script>
   <script src="/js/platform-updates.js?v=2"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=3"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
@@ -743,6 +712,6 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=8"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=225"></script>
+  <script type="module" src="/js/frost/Frost.js?v=226"></script>
 </body>
 </html>

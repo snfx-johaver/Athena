@@ -39,6 +39,7 @@ const postOrder = require('./lib/postOrder');
 const { searchSearxng } = require('./lib/searxngSearch');
 const { getSectionTitleFallbacks } = require('./lib/sectionTitleFallbacks');
 const contentSections = require('./lib/contentSections');
+const { renderSiteIndex, sanitizeSiteMetadata, aboutImageSource, escape: escapeMetadata } = require('./lib/siteMetadata');
 const { resolveRedisHost, resolveRedisPort } = require('./lib/redisDefaults');
 const { resolveDefaults, sanitizeDefaults } = require('./lib/featureDefaults');
 const { publicPayloadMiddleware, previewPublicScrub } = require('./lib/publicPayloadGuard');
@@ -261,6 +262,7 @@ const {
 const { createInstancePresentationRouter } = require('./lib/instancePresentationRouter');
 const { switchDesign, rememberDesign, effectiveModels } = require('./lib/instanceThemeSettings');
 const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
+const { validateHomeAssistantWidgetConfig } = require('./lib/homeAssistantWidgetConfig');
 const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
 const { createBrowserTaskClient, createBrowserTaskRequestHandler } = require('./lib/browserTaskClient');
 const {
@@ -404,9 +406,8 @@ app.set('trust proxy', 1);
 // mint a throwaway session cookie on its way out, and before the rate limiters
 // so redirects do not consume a caller's budget.
 //
-// Only the exact apex is matched, and the destination is a hardcoded constant —
-// never derived from Host, X-Forwarded-Host or any other request input, which
-// would make this an open redirect. See lib/canonicalHost.js. ---
+// Only exact deployment-configured aliases match. The destination never comes
+// from Host, X-Forwarded-Host or other request input. Unconfigured means no redirect.
 app.use(canonicalHostRedirect);
 
 // --- SECURITY: Rate limiters ---
@@ -1019,7 +1020,8 @@ app.use(helmet({
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
       fontSrc: ["'self'", "fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com"],
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com",
+        req => aboutImageSource(readJSON('content.json'), req.session?.authenticated === true)],
       mediaSrc: ["'self'", "blob:"],
       connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
@@ -1219,6 +1221,13 @@ const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
 }
 // --- SECURITY: Static files with cache headers, no directory listing ---
 // --- PERFORMANCE: Long-lived cache for immutable assets (JS/CSS/models/images) ---
+app.get(['/', '/index.html'], (req, res) => {
+  const template = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.type('html').send(renderSiteIndex(template, readJSON('content.json'), instancePresentationSettings?.identity));
+});
+
 app.use(express.static(path.join(__dirname, 'public'), {
   dotfiles: 'deny',
   maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
@@ -1267,11 +1276,6 @@ function sendNoIndexHtml(res, filePath) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
   sendNoStoreHtml(res, filePath);
 }
-
-// Explicitly serve index.html for root
-app.get('/', (req, res) => {
-  sendNoStoreHtml(res, path.join(__dirname, 'public', 'index.html'));
-});
 
 // --- The static mount above is registered with index:false, which disables
 // directory-index resolution for the ENTIRE public/ tree. So /apps/tubeqr/
@@ -2579,6 +2583,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
     },
     settings: {
+      homeAssistantMapping: widgetSettings.homeAssistantMapping || {},
       homeAssistantUrl: normalizeWidgetHttpUrl(
         widgetSettings.homeAssistantUrl
       ),
@@ -2618,6 +2623,11 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   const normalized = normalizeSettingsStore(readJSON('settings.json'));
   const enabled = normalizeWidgetIds(req.body.enabled);
   const currentWidgetSettings = normalized.settings.frostWidgets || {};
+  let homeAssistantMapping = currentWidgetSettings.homeAssistantMapping;
+  if (Object.hasOwn(req.body, 'homeAssistantMapping')) {
+    try { homeAssistantMapping = validateHomeAssistantWidgetConfig(req.body.homeAssistantMapping); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
+  }
   const rawHomeAssistantUrl = Object.prototype.hasOwnProperty.call(req.body, 'homeAssistantUrl')
     ? String(req.body.homeAssistantUrl || '').trim()
     : String(currentWidgetSettings.homeAssistantUrl || '').trim();
@@ -2707,6 +2717,7 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   }
   normalized.settings.frostWidgets = {
     ...currentWidgetSettings,
+    ...(homeAssistantMapping !== undefined ? { homeAssistantMapping } : {}),
     enabled,
     homeAssistantUrl,
     homeAssistantMcpUrlEncrypted: homeAssistantMcpUrl ? encrypt(homeAssistantMcpUrl) : '',
@@ -4536,11 +4547,12 @@ app.get('/sitemap.xml', (req, res) => {
     { id: 'about', visible: true }, { id: 'blog', visible: true },
     { id: 'shop', visible: true }, { id: 'contact', visible: true },
   ];
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = sanitizeSiteMetadata(content.seo || {}).siteUrl || require('./lib/canonicalHost').CANONICAL_ORIGIN;
+  if (!base) return res.status(424).type('text').send('Public site URL is not configured in Site Content.');
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
-  xml += `  <url><loc>${base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n`;
+  xml += `  <url><loc>${escapeMetadata(base)}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n`;
   sections.filter(p => p.visible && !p.authOnly).forEach(p => {
-    xml += `  <url><loc>${base}/#${p.id}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>\n`;
+    xml += `  <url><loc>${escapeMetadata(base)}/#${escapeMetadata(p.id)}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>\n`;
   });
   xml += '</urlset>';
   res.set('Content-Type', 'application/xml');
@@ -4549,9 +4561,9 @@ app.get('/sitemap.xml', (req, res) => {
 
 // SEO: robots.txt
 app.get('/robots.txt', (req, res) => {
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = sanitizeSiteMetadata(readJSON('content.json')?.seo || {}).siteUrl || require('./lib/canonicalHost').CANONICAL_ORIGIN;
   res.set('Content-Type', 'text/plain');
-  res.send(`User-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
+  res.send(`User-agent: *\nAllow: /\n${base ? `Sitemap: ${base}/sitemap.xml\n` : ''}`);
 });
 
 app.get('/api/posts', async (req, res) => {
@@ -4955,6 +4967,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
 // reload had no way to tell a bug from a mistake. Loud beats tidy here.
 function contentSanitiseError(errors) {
   const bad = errors[0];
+  if (bad.message) return { error: `Rejected ${bad.field}: ${bad.message}`, field: bad.field };
   return {
     error: `Rejected ${bad.field}: "${bad.value}" is not a known icon. ` +
       `Allowed: ${bad.allowed.join(', ')}.`,
@@ -4964,7 +4977,7 @@ function contentSanitiseError(errors) {
 }
 
 app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
-  const { content, errors } = contentSections.sanitizeContent(req.body);
+  const { content, errors } = contentSections.sanitizeContent(req.body, readJSON('content.json') || {});
   if (errors.length) return res.status(400).json(contentSanitiseError(errors));
 
   dal.audit.log(req.session.username, 'content_updated', null, req.ip);

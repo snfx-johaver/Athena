@@ -467,11 +467,11 @@ console.log('\n7. the voice client');
     transcriptSandbox,
   );
   const normalize = transcriptSandbox.normalizeVoiceTranscript;
-  eq(normalize('Office Doris.'), 'Office Joris.',
-    'the measured Doris transcription resolves to Office Joris');
+  eq(normalize('Office Doris.'), 'Office Doris.',
+    'another installation does not inherit a personal room-name correction');
   eq(normalize('Turn off the lights in Office Eurus.'),
-    'Turn off the lights in Office Joris.',
-    'the measured Eurus transcription resolves to Office Joris');
+    'Turn off the lights in Office Eurus.',
+    'room names remain literal instead of being rewritten to the owner');
   eq(normalize('Call Doris in the office.'), 'Call Doris in the office.',
     'ordinary uses of the name Doris are not globally rewritten');
   eq(normalize('Turn off the lights in Office North.'),

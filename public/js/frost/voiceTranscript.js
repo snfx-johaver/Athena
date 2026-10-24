@@ -1,4 +1,3 @@
-const OFFICE_JORIS_ALIAS = /\b(office\s+)(?:doris|eurus|yoris)\b/gi;
 const OPENCLAW_ALIAS = /\bopenclock\b/gi;
 
 // Four false turns on 2026-10-18 had peak 1, zero loud frames and 50+ polls;
@@ -14,7 +13,7 @@ export function isMeasuredRoomFloor(acoustics) {
 }
 
 /**
- * Correct narrow, measured speech-recognition aliases for known local names.
+ * Correct the product name without rewriting an installation owner's names.
  *
  * The batch voice path runs this only after the server has accepted the audio
  * as real speech. It must not become a Whisper prompt: decoder context
@@ -23,6 +22,5 @@ export function isMeasuredRoomFloor(acoustics) {
  */
 export function normalizeVoiceTranscript(text) {
   return String(text || '')
-    .replace(OFFICE_JORIS_ALIAS, '$1Joris')
     .replace(OPENCLAW_ALIAS, 'OpenClaw');
 }

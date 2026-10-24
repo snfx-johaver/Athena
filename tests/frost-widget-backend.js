@@ -612,7 +612,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
       { entity_id: 'binary_sensor.kitchen_window', state: 'on' },
       { entity_id: 'binary_sensor.bedroom_window', state: 'off' },
     ].map((entity) => JSON.stringify(entity, null, 2)).join('\n'),
-    'homeassistant__search_entities_tool:living room temperature': JSON.stringify({ results: [{ state: '21.5', attributes: { unit_of_measurement: '°C' } }] }),
+    'homeassistant__search_entities_tool:sensor.temperature': JSON.stringify({ results: [{ entity_id: 'sensor.temperature', state: '21.5', attributes: { unit_of_measurement: '°C' } }] }),
     'homeassistant__search_entities_tool:sensor.p1_meter_5c2faf1124ce_active_power': JSON.stringify({ results: [
       { entity_id: 'sensor.p1_meter_5c2faf1124ce_l1_active_power', state: '999', unit: 'W' },
       { entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '482', unit: 'W' },
@@ -631,8 +631,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
         { entity_id: 'sensor.hcn_nas_volume_2_volume_used', state: '56.8' },
       ],
     }),
-    'homeassistant__search_entities_tool:HN-NAS uptime': JSON.stringify({
-      results: [{ state: new Date(Date.now() - 3600_000).toISOString() }],
+    'homeassistant__search_entities_tool:sensor.hcn_nas_last_boot': JSON.stringify({
+      results: [{ entity_id: 'sensor.hcn_nas_last_boot', state: new Date(Date.now() - 3600_000).toISOString() }],
     }),
   };
   const names = [
@@ -642,6 +642,11 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     'homeassistant__list_entities',
   ];
   const homeOptions = {
+    mapping: {
+      temperatureEntity: 'sensor.temperature', energyEntity: 'sensor.p1_meter_5c2faf1124ce_active_power',
+      downloadsEntity: 'sensor.speedtest_download', infrastructureQuery: 'synology',
+      infrastructureUptimeEntity: 'sensor.hcn_nas_last_boot',
+    },
     servers: [{ enabled: true, url: 'http://hub' }],
     listTools: async () => ({
       ok: true,
@@ -753,8 +758,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
         };
       }
       let entities = [];
-      if (args.query === 'living room temperature') {
-        entities = [{ entity_id: 'sensor.living_room_temperature', state: '20', attributes: { unit_of_measurement: '°C' } }];
+      if (args.query === 'sensor.temperature') {
+        entities = [{ entity_id: 'sensor.temperature', state: '20', attributes: { unit_of_measurement: '°C' } }];
       } else if (args.query === 'sensor.p1_meter_5c2faf1124ce_active_power') {
         entities = [{ entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '0.5', attributes: { unit_of_measurement: 'kW' } }];
       } else if (args.query === 'sensor.speedtest_download') {
@@ -765,7 +770,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
           { entity_id: 'sensor.hcn_nas_memory_usage_real', friendly_name: 'HN-NAS Memory usage (real)', state: '41' },
           { entity_id: 'sensor.hcn_nas_volume_2_volume_used', friendly_name: 'HN-NAS Volume 2 volume used', state: '63.4' },
         ];
-      } else if (args.query === 'HN-NAS uptime') {
+      } else if (args.query === 'sensor.hcn_nas_last_boot') {
         entities = [{
           entity_id: 'sensor.hcn_nas_last_boot',
           friendly_name: 'HN-NAS uptime',
@@ -866,7 +871,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     });
   }
 
-  responses['homeassistant__search_entities_tool:living room temperature'] = JSON.stringify({ results: [{ state: '68', unit_of_measurement: '°F' }] });
+  responses['homeassistant__search_entities_tool:sensor.temperature'] = JSON.stringify({ results: [{ entity_id: 'sensor.temperature', state: '68', unit_of_measurement: '°F' }] });
   responses['homeassistant__search_entities_tool:sensor.p1_meter_5c2faf1124ce_active_power'] = JSON.stringify({ results: [
     { entity_id: 'sensor.p1_meter_5c2faf1124ce_active_power', state: '2', unit: 'kW' },
   ] });
@@ -943,7 +948,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
   new Function('require', 'module', 'fetch', moduleSource)(
     name => name === '../social/db'
       ? { getPool: () => ({ query: async () => ({ rows: [{ status: 'scheduled', count: 2 }] }) }) }
-      : name === './widgetCatalog' ? require('../lib/widgetCatalog') : require(name),
+      : name === './widgetCatalog' ? require('../lib/widgetCatalog')
+        : name === './homeAssistantWidgetConfig' ? require('../lib/homeAssistantWidgetConfig') : require(name),
     isolated, fakeFetch
   );
   const options = {

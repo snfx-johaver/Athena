@@ -123,7 +123,9 @@ ok(directivesSrc !== null, 'the helmet contentSecurityPolicy directives block is
 let directives = {};
 if (directivesSrc) {
   // eslint-disable-next-line no-new-func
-  directives = new Function(`return (${directivesSrc});`)();
+  directives = new Function('aboutImageSource', 'readJSON', `return (${directivesSrc});`)(
+    require('../lib/siteMetadata').aboutImageSource, () => ({}),
+  );
 }
 
 const directiveNames = Object.keys(directives);
@@ -234,7 +236,8 @@ function scanScript(src, file, map, lineOffset = 0) {
   src.split(/\r?\n/).forEach((line, i) => {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
-    for (const m of line.matchAll(/["'`]\s*(https:\/\/[A-Za-z0-9.*-]+)/g)) {
+    const fetching = line.replace(/\b[A-Za-z_$][\w$.]*\.placeholder\s*=\s*(["'`])https:\/\/[^"'`]*\1/g, '');
+    for (const m of fetching.matchAll(/["'`]\s*(https:\/\/[A-Za-z0-9.*-]+)/g)) {
       try { addHost(map, new URL(m[1]).hostname, file, lineOffset + i + 1); } catch { /* not a URL */ }
     }
   });
@@ -249,6 +252,10 @@ function scanCss(src, file, map) {
 }
 
 const scanned = new Map();
+const placeholderControl = new Map();
+scanScript("address.placeholder = 'https://placeholder.example'; fetch('https://fetch.example');", 'control.js', placeholderControl);
+ok(!placeholderControl.has('placeholder.example'), 'a script input placeholder is not a network request');
+ok(placeholderControl.has('fetch.example'), 'excluding a placeholder must not hide a real fetch on the same line');
 (function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);

@@ -13,7 +13,7 @@ const source = fs.readFileSync(process.env.STATIC_HTML_CACHE_SERVER
 const staticStart = source.indexOf("app.use(express.static(path.join(__dirname, 'public'), {");
 const staticEnd = source.indexOf('\n}));', staticStart);
 const helpersStart = source.indexOf('function sendNoStoreHtml(');
-const helpersEnd = source.indexOf('// Explicitly serve index.html for root', helpersStart);
+const helpersEnd = source.indexOf('// --- The static mount above', helpersStart);
 assert.ok(staticStart >= 0 && staticEnd > staticStart && helpersStart > staticEnd && helpersEnd > helpersStart);
 const staticCode = source.slice(staticStart, staticEnd + '\n}));'.length);
 const helpers = source.slice(helpersStart, helpersEnd);
@@ -23,7 +23,7 @@ const route = pattern => {
   return found[0];
 };
 const routes = [
-  route(/app\.get\('\/', \(req, res\) => \{[\s\S]*?\n\}\);/),
+  route(/app\.get\(\['\/', '\/index.html'\], \(req, res\) => \{[\s\S]*?\n\}\);/),
   route(/app\.get\('\/frost', requireAuthOrRedirect, \(req, res\) => \{[\s\S]*?\n\}\);/),
 ].join('\n');
 
@@ -42,8 +42,11 @@ function get(port, url, headers = {}) {
 
 async function probe(code, directory, environment) {
   const app = express();
-  vm.runInNewContext(code + '\n' + helpers + '\n' + routes, {
+  let content = { seo: { title: 'entry-fixture' } };
+  vm.runInNewContext(routes + '\n' + code + '\n' + helpers, {
     app, express, path, __dirname: directory,
+    fs, renderSiteIndex: require('../lib/siteMetadata').renderSiteIndex,
+    readJSON: () => content, instancePresentationSettings: {},
     process: { env: { NODE_ENV: environment } },
     requireAuthOrRedirect(req, res, next) {
       if (req.headers['x-test-auth'] === 'yes') next();
@@ -73,6 +76,13 @@ async function probe(code, directory, environment) {
       assert.equal(conditional.headers.pragma, 'no-cache');
     }
     assert.equal((await get(port, '/frost')).status, 302, 'Explicit Frost route keeps auth boundary');
+    content = { seo: { title: 'Changed <local> name', siteUrl: 'https://site.example.test' } };
+    for (const url of ['/', '/index.html']) {
+      const rendered = await get(port, url, { host: 'spoofed.example.test' });
+      assert.match(rendered.body, /<title>Changed &lt;local&gt; name<\/title>/);
+      assert.match(rendered.body, /href="https:\/\/site.example.test\/"/);
+      assert.doesNotMatch(rendered.body, /spoofed\.example\.test|snfx\.nl/);
+    }
     for (const url of ['/js/app.js?v=190', '/style.css?v=7']) {
       const response = await get(port, url);
       assert.equal(response.status, 200, url);
@@ -94,7 +104,8 @@ async function main() {
     fs.mkdirSync(path.join(directory, 'public', 'frost'), { recursive: true });
     fs.mkdirSync(path.join(directory, 'public', 'js'));
     for (const file of ['index.html', path.join('frost', 'index.html')]) {
-      fs.writeFileSync(path.join(directory, 'public', file), '<!doctype html><title>entry-fixture</title>');
+      fs.writeFileSync(path.join(directory, 'public', file),
+        '<!doctype html><!-- INSTANCE_METADATA_START --><title>entry-fixture</title><!-- INSTANCE_METADATA_END -->');
     }
     fs.writeFileSync(path.join(directory, 'public', 'js', 'app.js'), 'window.entryFixture = true;');
     fs.writeFileSync(path.join(directory, 'public', 'style.css'), 'body { color: black; }');

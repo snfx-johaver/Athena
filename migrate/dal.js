@@ -38,7 +38,7 @@ function getPool() {
     host: process.env.PG_HOST || '127.0.0.1',
     port: parseInt(process.env.PG_PORT || '5432', 10),
     database: process.env.PG_DATABASE || 'snfx',
-    user: process.env.PG_USER || 'homeadmin',
+    user: process.env.PG_USER || 'snfx',
     password: process.env.PG_PASSWORD || '',
     max: 10,
     idleTimeoutMillis: 30000,
@@ -157,7 +157,7 @@ const users = {
           'Set it in .env, start once, then change the password in the admin panel.'
         );
       }
-      const username = process.env.INITIAL_ADMIN_USERNAME || 'homeadmin';
+      const username = process.env.INITIAL_ADMIN_USERNAME || 'admin';
       await users.createUser(username, defaultPw, 'admin');
       console.log(`[DAL] Default admin user created: ${username}`);
     }

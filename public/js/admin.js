@@ -1251,6 +1251,9 @@
     sectionTitleFallbacks = content.titleFallbacks || {};
     sectionVersions = content.sectionVersions || {};
     const hero = content.hero || {};
+    for (const key of ['title', 'description', 'author', 'keywords', 'siteUrl', 'image']) {
+      document.getElementById(`ce-seo-${key}`).value = content.seo?.[key] || '';
+    }
     const sections = content.sections || [
       { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about', title: '', body: '' },
       { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin', title: '', body: '' },
@@ -1273,6 +1276,10 @@
 
     // Set inline visibility toggles for content blocks
     const aboutSection = sections.find(s => s.id === 'about') || {};
+    document.getElementById('ce-about-photo').value = aboutSection.photo || '';
+    document.getElementById('ce-about-photo-alt').value = aboutSection.photoAlt || '';
+    document.getElementById('ce-about-roles').value = (aboutSection.roles || []).join('\n');
+    document.getElementById('ce-about-company').value = aboutSection.company || '';
     const aboutVis = document.getElementById('ce-vis-about');
     if (aboutVis) {
       aboutVis.checked = aboutSection.visible !== false;
@@ -2327,6 +2334,10 @@
 
     if (page.id === 'about') {
       section.body = aboutEditor.root.innerHTML;
+      section.photo = document.getElementById('ce-about-photo').value.trim();
+      section.photoAlt = document.getElementById('ce-about-photo-alt').value.trim();
+      section.roles = document.getElementById('ce-about-roles').value.split('\n').map(value => value.trim()).filter(Boolean);
+      section.company = document.getElementById('ce-about-company').value.trim();
     } else if (builtinPages.has(page.id)) {
       // blog, tubeqr — no editable content here
     } else {
@@ -2516,6 +2527,9 @@
     const sections = pages.map((page, i) => buildSectionPayload(page, i));
 
     const content = {
+      seo: Object.fromEntries(['title', 'description', 'author', 'keywords', 'siteUrl', 'image'].map(key => [
+        key, document.getElementById(`ce-seo-${key}`).value.trim(),
+      ])),
       hero: {
         mainTitle: heroMainTitleEditor.root.innerHTML,
         title: heroTitleEditor.root.innerHTML,
@@ -2549,7 +2563,8 @@
       saveBtn.textContent = '✓ Saved!';
       saveBtn.classList.add('btn-saved');
     } else {
-      statusEl.textContent = '✕ Failed to save';
+      const failure = await res.json().catch(() => ({}));
+      statusEl.textContent = `✕ ${failure.error || 'Failed to save'}`;
       statusEl.className = 'status-msg error';
       saveBtn.textContent = '✕ Error';
     }
@@ -3161,6 +3176,7 @@
       };
       setValue('widget-home-assistant-url',
         typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
+      setValue('widget-home-assistant-mapping', JSON.stringify(settings.homeAssistantMapping || {}, null, 2));
       setValue('widget-home-assistant-mcp-url', '');
       setValue('widget-home-assistant-mcp-token', '');
       setValue('widget-github-repository',
@@ -3224,6 +3240,7 @@
     statusEl.textContent = 'Saving…';
     statusEl.className = 'status-msg';
     try {
+      const homeAssistantMapping = JSON.parse(document.getElementById('widget-home-assistant-mapping').value || '{}');
       const response = await fetch('/api/admin/frost/widgets', {
         method: 'PUT',
         credentials: 'same-origin',
@@ -3231,6 +3248,7 @@
         body: JSON.stringify({
           enabled,
           homeAssistantUrl,
+          homeAssistantMapping,
           homeAssistantMcpUrl,
           homeAssistantMcpToken,
           clearHomeAssistantMcpUrl,

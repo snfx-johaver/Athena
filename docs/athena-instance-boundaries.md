@@ -27,12 +27,13 @@ active connection or exposed credential.
 | PostgreSQL host, port and login (`config.js`, `migrate/run.js`) | INSTANCE CONFIGURATION / SECRET | Deployment environment, with loopback/standard-port defaults. Migration requires an explicit user and never falls back to the original NAS address or login. Passwords remain secret. |
 | LocalAI endpoint for migration embeddings | INSTANCE CONFIGURATION | Explicit `LOCALAI_BASE_URL`; without it, indexing reports that it was skipped rather than contacting the original NAS. |
 | `snfx` database name, service names, cookie/storage keys, module/API names | LEGACY IDENTIFIER | Retained compatibility identifiers. Renaming these blindly can orphan data, preferences and existing publishers. They do not require an instance to use the original branding. |
-| `lib/canonicalHost.js` apex-to-www mapping | LEGACY IDENTIFIER | Exact original-domain compatibility rule only; unrelated domains and local health checks are not redirected. No request-controlled redirect destination. A deployment of those domains must preserve this rule or replace it at its reverse proxy. |
+| Public SEO, photo, roles and company | INSTANCE CONFIGURATION / USER CONTENT | Site Content owns metadata and the About presentation. Empty metadata uses Layout & Theme identity; an empty About presentation stays hidden. Saved personal content remains local and is never a fresh-install default. |
+| `lib/canonicalHost.js` redirect mapping | INSTANCE CONFIGURATION | Disabled by default. Local `CANONICAL_ORIGIN` is an exact HTTP(S) origin without trailing slash; `CANONICAL_REDIRECT_HOSTS` is a comma-separated list of exact alias hostnames. Invalid configuration fails startup. No request-controlled destination. Operators may instead enforce their mapping at the reverse proxy. |
 | Keeper ontology IRIs (`lib/keeperOntology.js`) | LEGACY IDENTIFIER | Stable semantic identifiers in existing knowledge, not live discovery endpoints. Changing an IRI is a knowledge migration, not a branding edit. |
 | Council roles, board titles, avatar/color choices and reports | INSTANCE CONFIGURATION / USER CONTENT | Preserve current records without deleting/recreating them. Fresh platform schema must not resurrect personal seed reports. |
 | Authorized publisher credentials and source tokens | SECRET | Keep separate from presentation settings and public responses. A role/persona is not an authentication principal or evidence that a runtime exists. |
 | Assistant owner/name and voice framing | INSTANCE CONFIGURATION | Preserve the current installation's configured assistant behavior, while new installations use generic identity rather than a named owner. |
-| Home Assistant entity IDs (`lib/homeAssistantWidget.js`) | INSTANCE CONFIGURATION | Remaining legacy entity bindings require explicit instance configuration before reuse on another installation. Their presence does not prove a sensor is available. |
+| Home Assistant entity IDs (`lib/homeAssistantWidget.js`) | INSTANCE CONFIGURATION | Admin Widgets stores the explicit entity mapping in `frostWidgets.homeAssistantMapping`. An empty mapping reports not configured without MCP calls; it never guesses shopping lists, sensors or HA user identities. Configured unit checks, condition dependencies and alert signals are retained. |
 | Historical incident comments with NAS paths, IPs or names | SAFE TO REMAIN | Dated operational evidence, not executable defaults. Do not convert a comment search hit into a claimed live dependency. |
 | Existing deployment and rollback scripts with NAS paths | LEGACY IDENTIFIER | Existing-operator tools, not the generic installer. The old pre-5.0 rollback default is not a pre-ATHENA checkpoint. |
 | `.env`, tokens, API keys, encrypted credential material, database dumps | SECRET | Never ship in source, images, release archives or public diagnostics. Preserve private backups with restricted permissions. |
@@ -44,6 +45,42 @@ Older versions supplied some settings in code rather than in the instance store.
 Removing those defaults without first preserving their *effective* values can
 break an existing Microsoft login, change weather or silently disconnect a
 repository widget.
+
+Public SEO/photo/role labels, canonical aliases and Home widget entity mappings
+also used to be implicit in source. Preserve the desired values in private
+content/settings/environment before upgrading; the new version deliberately
+does not reconstruct the previous owner's profile or entity IDs. Existing
+saved metadata, section presentation fields, encrypted integration credentials
+and unrelated settings survive saves by clients which omit the new fields.
+
+Site Content's **Save All Content** saves SEO metadata. **Save Section** saves
+the About photo, alternate text, role labels and company alongside its body.
+Set the public site URL for canonical metadata, sitemap and robots output;
+unconfigured sitemap requests return a not-configured response rather than
+deriving an origin from request headers. The redirect target is a separate
+host-local setting because changing a web page must not redirect the
+administrator away from the installation.
+
+The Home mapping accepts up to 30 badges plus optional `temperatureEntity`,
+`shoppingListEntity`, `trashTodayEntity`, `trashTomorrowEntity` and
+`securityEntity`. Each badge names an exact entity and may define a label,
+MDI icon/fallback, color, relative dashboard path, state/time fields, numeric
+unit allowlist, `is`/`not` condition with optional `conditionEntity`, `hideName`
+and `alert`. Unknown fields, duplicate entities and unsafe paths are rejected.
+There is no HA-user-ID access override. Only explicit dependencies are read;
+an unavailable source clears prior readings instead of preserving stale values.
+Aggregate telemetry additionally uses optional `energyEntity`, `downloadsEntity`,
+`infrastructureUptimeEntity` and `infrastructureQuery` from the same mapping.
+The query is an explicit read-only discovery search (maximum 100 results), not
+a default NAS name; configured numeric entity results must match their exact
+IDs and reported units. Generic light/person/media/window domain summaries
+remain available once the mapping is configured.
+
+Initial database credentials remain host-local. The DAL's loopback role
+fallback is `snfx`; the initial username is `admin` only when there are no
+users, and startup still refuses to seed an account without an explicit
+`INITIAL_ADMIN_PASSWORD`. Installer-provided values override these defaults;
+an existing account is never reseeded.
 
 Before replacing such an installation:
 

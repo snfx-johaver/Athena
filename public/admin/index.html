@@ -498,6 +498,16 @@
 
         <div class="content-sections">
           <div class="content-block">
+            <h3>Public site metadata</h3>
+            <p class="block-desc">Search and social previews belong to this installation. Blank title and description use the identity configured under Layout &amp; Theme. Public site URL is also used by the sitemap; host redirects are deployment configuration.</p>
+            <div class="form-group"><label for="ce-seo-title">Page title</label><input id="ce-seo-title" class="input" maxlength="200" /></div>
+            <div class="form-group"><label for="ce-seo-description">Description</label><textarea id="ce-seo-description" class="input" maxlength="500"></textarea></div>
+            <div class="form-group"><label for="ce-seo-author">Author</label><input id="ce-seo-author" class="input" maxlength="200" /></div>
+            <div class="form-group"><label for="ce-seo-keywords">Keywords</label><input id="ce-seo-keywords" class="input" maxlength="500" /></div>
+            <div class="form-group"><label for="ce-seo-siteUrl">Public site URL</label><input id="ce-seo-siteUrl" type="url" class="input" placeholder="https://site.example" /></div>
+            <div class="form-group"><label for="ce-seo-image">Social preview image</label><input id="ce-seo-image" class="input" placeholder="/uploads/preview.png" /></div>
+          </div>
+          <div class="content-block">
             <h3>Hero Section</h3>
             <div id="ce-hero-toolbar" class="section-toolbar"></div>
             <div class="form-group">
@@ -527,6 +537,14 @@
               <label>Section Label <small>(shown as nav label and as the kicker above the section)</small></label>
               <input type="text" id="ce-about-label" class="input" value="About" />
             </div>
+            <div class="form-group">
+              <label for="ce-about-photo">Photo URL</label>
+              <input id="ce-about-photo" class="input" placeholder="/uploads/profile.png" />
+              <small class="form-hint">An uploaded site-relative image or HTTP(S) URL. Empty means no photo.</small>
+            </div>
+            <div class="form-group"><label for="ce-about-photo-alt">Photo description</label><input id="ce-about-photo-alt" class="input" maxlength="200" /></div>
+            <div class="form-group"><label for="ce-about-roles">Role labels (one per line)</label><textarea id="ce-about-roles" class="input"></textarea></div>
+            <div class="form-group"><label for="ce-about-company">Organization</label><input id="ce-about-company" class="input" maxlength="200" /></div>
             <div class="form-group">
               <label>Bio Content</label>
               <div id="ce-about-editor"></div>
@@ -722,7 +740,7 @@
             <button type="button" class="btn" id="int-frost-runtime-refresh">Refresh runtime evidence</button>
             <p class="form-hint">Configure the Gateway endpoint and password below, then save. Native admission is selected only for Agent + OpenClaw with server setting <code>SNFX_NATIVE_AGENT_MODE_ENABLED=true</code>. This is not a browser toggle or a readiness guarantee. Direct chat remains independent; an unavailable native path must report its reason, never silently fall back.</p>
             <p class="form-hint">GitHub Copilot inside OpenClaw is a native model provider using the subscription account below. The separate Copilot work-agent endpoint is not that provider and is outside this rebuild. Provider sign-in does not prove a model can answer. Voice synthesis and transcription remain independently configured.</p>
-            <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code> requests and private board publication. No arbitrary HTML, replacement dashboard or widget-layout reset. Build and test alongside production; live cutover requires owner approval.</p>
+            <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code>, source refresh (<code>widget.update</code> where supported), dismissal (<code>widget.clear</code>) and private board publication. A native request is not proof that the browser applied it. Dismissal never deletes source data or history. No arbitrary HTML, replacement dashboard or widget-layout reset.</p>
             <p id="int-frost-legacy-status" class="form-hint" role="status">Retired chat, work-agent and tool-policy editors have been removed. Existing stored values are retained; configure native models, tools and skills in OpenClaw.</p>
           </div>
 
@@ -752,7 +770,7 @@
             </div>
             <div class="form-group">
               <label><input type="checkbox" id="int-stt-streaming" /> Streaming transcription (live partial transcripts)</label>
-              <small class="form-hint">Off by default. When on, speech is streamed to Faster-Whisper as you talk and partial text appears about 7.5 seconds earlier — roughly 4.5 seconds before you stop speaking. It does <strong>not</strong> make Frost reply any sooner: the final transcript lands within ~61 ms of where it does today, so the answer starts at the same moment. Costs GPU: one active stream pins the RTX PRO 4500 at 95–100% (vs 0% idle) and adds ~200 ms to speech synthesis running at the same time, because Whisper, Ollama and the Coqui voice share one card. Only applies to self-hosted Faster-Whisper; the batch upload path stays as the automatic fallback.</small>
+              <small class="form-hint">Off by default. Streams partial transcripts through a configured Faster-Whisper streaming endpoint; final transcripts still determine conversation turns. Availability, latency and GPU contention depend on your deployment. The batch upload path remains the fallback.</small>
             </div>
           </div>
 
@@ -1296,6 +1314,12 @@
             <template id="widget-home-assistant-settings-template">
               <div class="widget-admin-settings">
                 <div class="form-group">
+                  <label for="widget-home-assistant-mapping">Home Assistant entity mapping (JSON)</label>
+                  <textarea id="widget-home-assistant-mapping" class="input" rows="10" spellcheck="false"></textarea>
+                  <p class="block-desc">Only configured entities are read by the Home widget. Empty mapping means not configured, not an empty home. Map optional temperatureEntity, shoppingListEntity, trashTodayEntity, trashTomorrowEntity and securityEntity. Badges support entity, name, MDI icon, relative dashboard path, fields, units, is/not, conditionEntity, hideName and alert. Aggregate telemetry also accepts energyEntity, downloadsEntity, infrastructureUptimeEntity and an explicit infrastructureQuery (up to 100 read-only discovery results), alongside generic domain summaries. No HA user ID grants access here; this widget remains site-authenticated and read-only.</p>
+                  <small class="form-hint">Example: {"badges":[{"entity":"light.example","name":"Lights","icon":"mdi:lightbulb","path":"/dashboard-lights"}],"shoppingListEntity":"todo.example"}. Replace example IDs with entities from your installation.</small>
+                </div>
+                <div class="form-group">
                   <label for="widget-home-assistant-url">Home Assistant URL</label>
                   <input type="url" id="widget-home-assistant-url" class="input" maxlength="500" autocomplete="off" placeholder="https://home.example.com/…" />
                   <p class="block-desc">Used only by the “Open Home Assistant” button.</p>
@@ -1327,6 +1351,7 @@
       <section class="panel" id="panel-updates" aria-labelledby="updates-heading">
         <h2 id="updates-heading">ATHENA OS Updates</h2>
         <p class="panel-desc">Platform releases preserve instance configuration, content, assets and secrets. Updates run on the configured host, not in this web application.</p>
+        <p class="form-hint">Host setup is required: pin the signed release source, public key and image repository through local <code>ATHENA_RELEASE_*</code> configuration, and mount the private updater request/status directories for the host executor. They are not editable web settings. “Unavailable” below means setup or executor health is missing, not that an update succeeded. Keep checkpoints and signing credentials outside the repository.</p>
         <div class="content-block">
           <dl>
             <dt>Installed version</dt><dd id="updates-installed">Loading</dd>
@@ -1716,7 +1741,7 @@
            panel is the whole inventory surface. -->
       <div class="panel" id="panel-shortlinks">
         <h2>Short Links</h2>
-        <p class="panel-desc">Create and manage <code>snfx.nl/&lt;slug&gt;</code> redirects.</p>
+        <p class="panel-desc">Create and manage <code>/&lt;slug&gt;</code> redirects on this installation.</p>
 
         <div class="settings-sections">
           <div class="content-block">
@@ -1825,7 +1850,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=100"></script>
+  <script src="/js/admin.js?v=101"></script>
   <script src="/js/platform-updates.js?v=2"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=1"></script>
