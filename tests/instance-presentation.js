@@ -179,8 +179,8 @@ async function testThemeAdmin() {
 
 function testTreeOrientationAndSpineVisibility() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-assets.js'), 'utf8');
-  const helper = source.slice(source.indexOf('export function orientThemeModel'),
-    source.indexOf('export function applyThemeMatcap')).replace('export ', '');
+  const helper = source.slice(source.indexOf('export function isTreeModel'),
+    source.indexOf('export function applyThemeMatcap')).replaceAll('export ', '');
   const context = {};
   vm.runInNewContext(helper, context);
   const model = { rotation: { x: 0 }, children: [{ rotation: { x: 0 } }],
@@ -215,10 +215,11 @@ function testTreeOrientationAndSpineVisibility() {
   const uprightZ = dy * Math.sin(rotation) + dz * Math.cos(rotation);
   assert.ok(uprightY > 3, 'Actual tree trunk must rise along positive scene Y');
   assert.ok(Math.abs(uprightZ) < 0.1, 'Actual tree trunk must not lie along scene Z');
-  const deepBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'tree_of_life_deep_roots.glb'));
+  for (const filename of ['tree_of_life_deep_roots.glb', 'tree_of_life_golden_roots_textured.glb']) {
+  const deepBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', filename));
   const deepJson = JSON.parse(deepBytes.toString('utf8', 20, 20 + deepBytes.readUInt32LE(12)));
   const deep = { ...model, children: [{ rotation: { x: 0 } }] };
-  context.orientThemeModel(deep, 'tree_of_life_deep_roots.glb');
+  context.orientThemeModel(deep, filename);
   assert.equal(deep.children[0].rotation.x, -Math.PI / 2);
   const world = deepJson.nodes[deepJson.scenes[0].nodes[0]];
   assert.ok(!world.matrix && !world.rotation && !world.translation);
@@ -235,6 +236,18 @@ function testTreeOrientationAndSpineVisibility() {
     const average = centers.reduce((sum, value) => sum + value, 0) / centers.length;
     assert.ok(aboveGround ? average > 3 : average < 0,
       'The deep-root tree must have its canopy above and roots below the ground');
+  }
+  assert.equal(context.isTreeModel(filename), true);
+  if (filename === 'tree_of_life_golden_roots_textured.glb') {
+    const materials = deepJson.materials;
+    assert.equal(materials.length, 3);
+    assert.ok(materials.some(material => /Emerald foliage/.test(material.name)));
+    assert.ok(materials.some(material => /Rich walnut/.test(material.name)));
+    const roots = materials.find(material => /bioluminescent amber/.test(material.name));
+    assert.deepEqual(roots.emissiveFactor, [1, 0.32, 0.025]);
+    assert.ok(deepJson.meshes.some(mesh => mesh.primitives.some(primitive =>
+      primitive.attributes.COLOR_0 != null && primitive.material != null)));
+  }
   }
   const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
   const branch = scene.slice(scene.indexOf("    if (spineModel !== 'none')"), scene.indexOf("    updateLoader('NERVOUS SYSTEM')"));
@@ -256,6 +269,11 @@ function testTreeOrientationAndSpineVisibility() {
   assert.match(preview, /orientThemeModel\(main, filename\)/);
   assert.match(preview, /orientThemeModel\(spine, design\.spineModelOverride\)/);
   assert.match(preview, /design\.spineModelOverride !== 'none'/);
+  assert.match(preview, /design\.modelTextureOverride === 'none' \? ''/);
+  assert.match(preview, /design\.glowingEyes && !isTreeModel\(filename\)/);
+  for (const themeId of ['frost', 'space', 'gaia', 'technology']) {
+    assert.equal(effectiveModels({}, { themeId, modelTextureOverride: 'none' }).modelTexture, '');
+  }
 }
 
 function testThemeAssets() {

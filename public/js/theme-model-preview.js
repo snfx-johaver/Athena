@@ -42,12 +42,12 @@
     modules ||= Promise.all([
       import('three'),
       import('three/addons/loaders/GLTFLoader.js'),
-      import('./theme-model-assets.js?v=2'),
+      import('./theme-model-assets.js?v=3'),
     ]).catch(error => {
       modules = null;
       throw error;
     });
-    const [THREE, { GLTFLoader }, { buildProceduralGaiaTree, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel }] = await modules;
+    const [THREE, { GLTFLoader }, { buildProceduralGaiaTree, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel, isTreeModel }] = await modules;
     if (current !== revision) return;
     const group = new THREE.Group();
     const procedural = !design.modelOverride && theme.assets.model.kind === 'procedural';
@@ -58,7 +58,7 @@
         : (await loadAsset(loader, '/models/' + encodeURIComponent(filename), 'main model')).scene;
       if (!procedural) orientThemeModel(main, filename);
       group.add(main);
-      const texture = design.modelTextureOverride
+      const texture = design.modelTextureOverride === 'none' ? '' : design.modelTextureOverride
         ? '/images/' + encodeURIComponent(design.modelTextureOverride)
         : theme.id === 'frost' ? '' : theme.assets.texture.path;
       if (texture) {
@@ -69,7 +69,7 @@
           throw new Error('Texture did not apply to any model meshes');
         }
       }
-      if (design.glowingEyes) {
+      if (design.glowingEyes && !isTreeModel(filename)) {
         let eyeMeshes = 0;
         main.traverse(child => {
           if (!child.isMesh || !/eye|iris|pupil/i.test(child.name || '')) return;

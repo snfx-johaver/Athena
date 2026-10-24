@@ -76,6 +76,7 @@
     select.replaceChildren();
     addOption(select, '', defaultLabel);
     if (id === 'instance-spine-model-override') addOption(select, 'none', 'None (hide spine)');
+    if (id === 'instance-texture-override') addOption(select, 'none', 'None (use model materials)');
     assets.forEach(name => addOption(select, name, name));
     // Keep saved customizations even if their files are temporarily unavailable.
     if (selected && selected !== 'none' && !assets.includes(selected)) addOption(select, selected, `${selected} (unavailable)`);

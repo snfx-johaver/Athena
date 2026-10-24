@@ -13,7 +13,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
-import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel } from './theme-model-assets.js?v=2';
+import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=3';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -3125,7 +3125,7 @@ async function init() {
   if (!isAdminPage) {
     fox = new ArcticFox();
     applyResponsiveHeroComposition();
-    fox.glowingEyesEnabled = glowingEyes;
+    fox.glowingEyesEnabled = glowingEyes && !isTreeModel(mainModel);
     const useProceduralTree = instanceThemeId === 'gaia' && !mainModel;
     if (useProceduralTree) {
       fox.group.visible = false;

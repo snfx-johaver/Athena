@@ -3,6 +3,17 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## 5.35.6 (2026-10-24)
+
+### Added
+
+* **models:** include the improved tree of life with embedded walnut bark, emerald foliage and warm emissive amber-root materials. Keep all earlier models available.
+* **theme:** add None (use model materials) to disable image matcaps without losing the selected theme.
+
+### Fixed
+
+* **models:** keep the improved tree upright and avoid adding estimated facial eye glow to the supplied trees.
+
 ## 5.35.5 (2026-10-24)
 
 ### Added

@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 
+export function isTreeModel(filename) {
+  return ['digital_tree_3d.glb', 'tree_of_life_deep_roots.glb',
+    'tree_of_life_golden_roots_textured.glb'].includes(filename);
+}
+
 export function orientThemeModel(model, filename) {
   // These supplied assets were exported Z-up; keep their animated roots Y-up.
-  if (filename === 'digital_tree_3d.glb' || filename === 'tree_of_life_deep_roots.glb') {
+  if (isTreeModel(filename)) {
     for (const child of model.children) child.rotation.x -= Math.PI / 2;
   }
   model.updateMatrixWorld(true);
