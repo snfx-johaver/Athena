@@ -489,6 +489,41 @@ docker build -f integrations/openclaw/upgrade-runtime.Dockerfile \
   -t openclaw:snfx-2026.10.6-exact-v3 integrations/openclaw
 ```
 
+The image also installs Chromium and its Linux shared-library dependencies
+through the release's bundled `playwright-core` installer. Its
+`PLAYWRIGHT_BROWSERS_PATH=/opt/openclaw-browsers` is outside the persisted
+OpenClaw home so a mounted home cannot hide the executable.
+`OPENCLAW_BROWSER_HEADLESS=1` selects native headless container operation;
+it does not enable plugins, expand grants or disable the runtime sandbox.
+Existing runtime patches and the upstream digest remain unchanged.
+The build runs `qualify-browser-runtime.mjs` as `node`, requiring the actual
+installed native executable resolver to find Chromium, an explicit missing
+executable to fail, and a real bounded Chromium subprocess to render a
+synthetic `data:` page. That disposable smoke test alone uses `--no-sandbox`;
+it does not configure production `browser.noSandbox`. Native Gateway browser
+admission and runtime sandbox compatibility still require separate acceptance.
+For an additional offline check, run the image without state/config mounts:
+
+```sh
+docker run --rm --network none --entrypoint node IMAGE \
+  /tmp/snfx-upgrade/qualify-browser-runtime.mjs /app/dist
+```
+
+Also run the same command with `--require-sandbox` appended, under the intended
+container security settings, before claiming production browser-launch readiness.
+On the qualification NAS, the default Docker sandbox-preserving launch aborted
+with Chromium's `No usable sandbox!` even though executable discovery and the
+disposable no-sandbox smoke passed. This is an unresolved host/container
+prerequisite, not permission to silently set `browser.noSandbox` or add container
+capabilities. Coordinate supported sandbox provisioning or an explicit security
+decision separately; the image change deliberately does neither.
+
+Enabling the Browser plugin without a browser-equipped image is insufficient:
+the prior image returned native `INVALID_REQUEST: No supported browser found`
+on `/dashboard` open, before any Chromium subprocess could start. Do not replay
+an uncertain UI action as an availability test. Coordinate image replacement
+and a fresh bounded native acceptance in the exclusive production lane.
+
 The isolated Gateway requires matching external Signal/Copilot packages.
 Microsoft Graph 3.5.3 imports a removed SDK export; upstream plugin 3.17.0
 supports OpenClaw >=2026.10.5 and loads in the candidate without changing
