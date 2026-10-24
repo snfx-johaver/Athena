@@ -100,6 +100,7 @@ async function routeCase(trigger) {
     req, res, provider: 'local', model: 'test-model', latestUserText: prompt,
     modelMessages: [{ role: 'user', content: prompt }],
     directToolRequirement: requirement, mcpBoundary: { privateMcpAllowed: true },
+    instancePresentationSettings: { identity: { userDisplayName: '' } },
     requiredTelemetryPreflight: null, chatRequestSignal: deadline.signal,
     readJSON: () => ({ integrations: {} }), isMcpEnabledFor: () => true,
     resolveMcpTimeoutMs: () => 2000, resolveMcpServers: () => [],
@@ -140,7 +141,9 @@ async function routeCase(trigger) {
   };
   const running = vm.runInNewContext('(async () => {' + source + '})()', context);
   try {
-    await ready;
+    await Promise.race([ready, running.then(() => {
+      throw new Error('Chat branch finished before entering the MCP transport');
+    })]);
     req.emit('end');
     req.emit('close');
     assert.strictEqual(rpcSignal.aborted, false, 'normal request-body completion is not abandonment');
