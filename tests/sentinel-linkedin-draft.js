@@ -537,9 +537,10 @@ async function main() {
     assert.strictEqual(creates[0].action.idempotencyKey, creates[1].action.idempotencyKey);
   });
 
-  await check('canonical config exposes the route without granting SENTINEL capability', () => {
-    assert.match(schemaSource, /envoy-linkedin-prompt-drafts/);
-    assert.match(schemaSource, /atlas-linkedin-prompt-drafts/, 'Legacy board remains intact');
+  await check('the draft contract retains its route without reseeding instance boards or granting SENTINEL capability', () => {
+    assert.strictEqual(BOARD_SLUG, 'envoy-linkedin-prompt-drafts');
+    assert.doesNotMatch(schemaSource, /INSERT INTO frost_boards/,
+      'startup must not manufacture or replace instance-owned draft boards');
     assert.match(serverSource, /routeSentinelLinkedinDraft/);
     assert.match(serverSource, /routingReason: 'sentinel-linkedin-draft'/);
     assert.strictEqual(
