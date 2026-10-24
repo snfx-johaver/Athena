@@ -23,7 +23,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
 const key = publicKey.export({ format: 'pem', type: 'spki' });
 const trust = { url: 'https://releases.example.test/stable.json', repository: 'registry.example.test/athena/app', publicKey: key };
 const release = {
-  schemaVersion: 1, version: '5.35.3', minimumVersion: '5.35.2',
+  schemaVersion: 1, version: product.version.replace(/\d+$/, patch => Number(patch) + 1), minimumVersion: '5.35.2',
   image: `${trust.repository}@sha256:${'a'.repeat(64)}`,
   migrationRequired: true, notes: 'Scoped test release', publishedAt: '2026-10-24T10:00:00Z', warnings: [],
 };
