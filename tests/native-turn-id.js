@@ -14,13 +14,18 @@ function extract(name, source = app) {
   return match[0];
 }
 const helper = extract('createNativeTurnId');
+// One bounded VM per crypto kind avoids a watchdog thread per sampled UUID.
+const sampleIds = secureCrypto => vm.runInNewContext(
+  helper + '\nArray.from({ length: 64 }, function() { return createNativeTurnId(); });',
+  { window: { crypto: secureCrypto } }, { timeout: 1000 });
 const generate = secureCrypto => vm.runInNewContext(helper + '\ncreateNativeTurnId();',
   { window: { crypto: secureCrypto } }, { timeout: 1000 });
 const httpCrypto = { getRandomValues: crypto.webcrypto.getRandomValues.bind(crypto.webcrypto) };
 for (const secureCrypto of [crypto.webcrypto, httpCrypto]) {
   const ids = new Set();
-  for (let index = 0; index < 64; index++) {
-    const id = generate(secureCrypto);
+  const samples = sampleIds(secureCrypto);
+  assert.equal(samples.length, 64, 'Each crypto kind must exercise all 64 real generations');
+  for (const id of samples) {
     assert(UUID_RE.test(id), 'ID must satisfy native server validator');
     assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     ids.add(id);
