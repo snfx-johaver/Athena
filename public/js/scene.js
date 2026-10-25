@@ -14,8 +14,9 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
 import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyThemeTexture,
-  attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=4';
+  attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=5';
 import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=2';
+import { SpaceGalaxyJourney, usesSpaceGalaxyJourney } from './space-galaxy-journey.js?v=1';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -447,8 +448,8 @@ function setThemeEffects(theme) {
   ensureModelEffects();
 
   if (theme === 'light') {
-    renderer.setClearColor(0xdce3ed);
-    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
+    renderer.setClearColor(instanceThemeId === 'space' ? 0xe9edf8 : 0xdce3ed);
+    scene.fog = new THREE.FogExp2(instanceThemeId === 'space' ? 0xe9edf8 : 0xdce3ed, 0.0025);
     renderer.toneMappingExposure = 1.08;
     bloom.strength = isMobile ? 0.08 : 0.14;
     // Cool restrained rim glow keeps the model separate from the pale scene.
@@ -463,8 +464,8 @@ function setThemeEffects(theme) {
     // Hide vapor in light mode
     if (modelVapor) modelVapor.visible = false;
   } else {
-    renderer.setClearColor(0x050508);
-    scene.fog = new THREE.FogExp2(0x050508, 0.003);
+    renderer.setClearColor(instanceThemeId === 'space' ? 0x050713 : 0x050508);
+    scene.fog = new THREE.FogExp2(instanceThemeId === 'space' ? 0x050713 : 0x050508, 0.003);
     renderer.toneMappingExposure = 1.4;
     bloom.strength = isMobile ? 0.2 : 0.35;
     // Soft organic glow in dark
@@ -478,6 +479,13 @@ function setThemeEffects(theme) {
     }
     // Soft vapor wisps in dark
     if (modelVapor) modelVapor.visible = true;
+  }
+  if (galaxyJourney) {
+    if (modelGlow) modelGlow.visible = false;
+    if (modelVapor) modelVapor.visible = false;
+    if (volumetric) volumetric.group.visible = false;
+    if (bubbles) bubbles.group.visible = false;
+    if (jellySwarm) jellySwarm.group.visible = false;
   }
 }
 
@@ -510,6 +518,11 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, 10, 75); // closer starting distance
 
 function applyResponsiveHeroComposition() {
+  if (galaxyJourney) {
+    galaxyJourney.resize(camera, window.innerWidth, window.innerHeight);
+    galaxyJourney.follow(camera, scroll01);
+    return;
+  }
   if (natureJourney) {
     natureJourney.resize(camera, window.innerWidth, window.innerHeight);
     natureJourney.follow(camera, scroll01);
@@ -761,7 +774,10 @@ class ArcticFox {
       };
 
       if (ext === 'glb' || ext === 'gltf') {
-        gltfLoader.load(modelPath, (gltf) => done(gltf.scene), undefined, onError);
+        gltfLoader.load(modelPath, (gltf) => {
+          this.animationClips = gltf.animations;
+          done(gltf.scene);
+        }, undefined, onError);
       } else if (ext === 'obj') {
         objLoader.load(modelPath, (obj) => done(obj), undefined, onError);
       } else if (ext === 'stl') {
@@ -3067,7 +3083,7 @@ function whenCriticalAssetsReady(assets) {
 }
 
 // ---- INIT & ANIMATE ----
-let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground, gaiaTree, natureJourney;
+let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground, gaiaTree, natureJourney, galaxyJourney;
 let scrollProgress = 0;
 let scroll01 = 0;
 let smoothScroll = 0;
@@ -3132,9 +3148,10 @@ async function init() {
   // ---- Build scene objects with progress ----
   if (!isAdminPage) {
     const natureRootMode = usesNatureRootJourney(instanceThemeId, mainModel);
+    const spaceGalaxyMode = usesSpaceGalaxyJourney(instanceThemeId, mainModel);
     fox = new ArcticFox();
     applyResponsiveHeroComposition();
-    fox.glowingEyesEnabled = glowingEyes && !isTreeModel(mainModel) && !natureRootMode;
+    fox.glowingEyesEnabled = glowingEyes && !isTreeModel(mainModel) && !natureRootMode && mainModel !== 'space.glb';
     const useProceduralTree = instanceThemeId === 'gaia' && !mainModel;
     if (useProceduralTree) {
       fox.group.visible = false;
@@ -3151,6 +3168,21 @@ async function init() {
           applyResponsiveHeroComposition();
         }).catch(error => {
           console.error('[scene] Failed to initialize Nature root journey:', error);
+          throw error;
+        });
+      }
+      if (spaceGalaxyMode) {
+        fox.ready = fox.ready.then(async () => {
+          if (!fox.model) return;
+          await fox.textureReady;
+          galaxyJourney = new SpaceGalaxyJourney(fox.model, {
+            mobile: isMobile, reducedMotion: prefersReducedMotion,
+            texture: fox.textureMap, clips: fox.animationClips,
+          });
+          applyResponsiveHeroComposition();
+          setThemeEffects(resolvedTheme);
+        }).catch(error => {
+          console.error('[scene] Failed to initialize Space galaxy journey:', error);
           throw error;
         });
       }
@@ -3183,7 +3215,7 @@ async function init() {
     }
     updateLoader('LIGHTING');
 
-    if (spineModel !== 'none' && !natureRootMode) {
+    if (spineModel !== 'none' && !natureRootMode && !spaceGalaxyMode) {
       spine = new DigitalSpine();
       if (spineModel) {
         spine.loadModel(spineModel);
@@ -3234,8 +3266,8 @@ async function init() {
     const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
     scrollProgress = window.scrollY / Math.max(1, maxScroll);
     scroll01 = THREE.MathUtils.clamp(scrollProgress || 0, 0, 1);
-    if (natureJourney && prefersReducedMotion) {
-      natureJourney.follow(camera, scroll01);
+    if ((natureJourney || galaxyJourney) && prefersReducedMotion) {
+      (natureJourney || galaxyJourney).follow(camera, scroll01);
       composer.render();
     }
   }, { passive: true });
@@ -3277,7 +3309,7 @@ async function init() {
   }
 
   whenCriticalAssetsReady(criticalAssets).then(() => {
-    if (volumetric) volumetric.group.visible = true;
+    if (volumetric) volumetric.group.visible = !galaxyJourney;
     composer.render();
     hideLoader();
   });
@@ -3304,7 +3336,10 @@ function restartSceneAnimationFrame() {
 
 window.addEventListener('pagehide', cancelSceneAnimationFrame);
 window.addEventListener('pagehide', event => {
-  if (!event.persisted) natureJourney?.dispose();
+  if (!event.persisted) {
+    natureJourney?.dispose();
+    galaxyJourney?.dispose();
+  }
 });
 window.addEventListener('pageshow', restartSceneAnimationFrame);
 
@@ -3366,14 +3401,14 @@ function applyQualityPreset(level) {
     case 1: // Medium — reduce bloom, keep core visuals
       if (bloom) bloom.strength = 0.15;
       if (chromaPass) chromaPass.enabled = false;
-      if (jellySwarm) jellySwarm.group.visible = true;
+      if (jellySwarm) jellySwarm.group.visible = !galaxyJourney;
       if (helixDust) helixDust.points.visible = false;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
       break;
     case 2: // High — full quality
       if (bloom) bloom.strength = isMobile ? 0.2 : 0.35;
       if (chromaPass) chromaPass.enabled = true;
-      if (jellySwarm) jellySwarm.group.visible = true;
+      if (jellySwarm) jellySwarm.group.visible = !galaxyJourney;
       if (helixDust) helixDust.points.visible = true;
       renderer.setPixelRatio(pixelRatio);
       break;
@@ -3409,7 +3444,9 @@ function animate() {
   // ---- Smooth camera path along spine ----
   updateCameraDolly();
 
-  if (natureJourney) {
+  if (galaxyJourney) {
+    galaxyJourney.follow(camera, scroll01);
+  } else if (natureJourney) {
     natureJourney.follow(camera, scroll01);
   } else if (scrollProgress < 0.02) {
     // Hero: standard dolly-in with parallax
@@ -3448,8 +3485,9 @@ function animate() {
   }
 
   // Update all
-  if (fox && !natureJourney) fox.update(time);
+  if (fox && !natureJourney && !galaxyJourney) fox.update(time);
   if (natureJourney) natureJourney.update(time);
+  if (galaxyJourney) galaxyJourney.update(time);
   if (gaiaTree) gaiaTree.rotation.y = Math.sin(time * 0.12) * 0.025;
   if (modelGlow && modelGlow.visible) {
     modelGlow.children.forEach(m => { m.material.uniforms.uTime.value = time; });

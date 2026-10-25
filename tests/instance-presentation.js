@@ -250,13 +250,14 @@ function testTreeOrientationAndSpineVisibility() {
   }
   }
   const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
-  const branch = scene.slice(scene.indexOf("    if (spineModel !== 'none' && !natureRootMode)"), scene.indexOf("    updateLoader('NERVOUS SYSTEM')"));
+  const branch = scene.slice(scene.indexOf("    if (spineModel !== 'none' && !natureRootMode && !spaceGalaxyMode)"), scene.indexOf("    updateLoader('NERVOUS SYSTEM')"));
   assert.ok(branch.length > 100);
   for (const [choice, expected] of [['none', []], ['', ['procedural']], ['spine.glb', ['spine.glb']]]) {
     const loaded = [];
     vm.runInNewContext(branch, {
       spineModel: choice,
       natureRootMode: false,
+      spaceGalaxyMode: false,
       DigitalSpine: class {
         loadModel(name) { loaded.push(name); }
         buildNervousSystem() { loaded.push('procedural'); }
@@ -266,6 +267,8 @@ function testTreeOrientationAndSpineVisibility() {
   }
   vm.runInNewContext(branch, { spineModel: 'spine.glb', natureRootMode: true,
     DigitalSpine: class { constructor() { throw new Error('Nature must not load unrelated spine'); } } });
+  vm.runInNewContext(branch, { spineModel: 'spine.glb', natureRootMode: false, spaceGalaxyMode: true,
+    DigitalSpine: class { constructor() { throw new Error('Galaxy must not load unrelated spine'); } } });
   assert.match(scene, /orientThemeModel\(obj, filename\)/);
   assert.match(scene, /orientThemeModel\(model, filename\)/);
   const preview = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-preview.js'), 'utf8');
@@ -304,6 +307,17 @@ function testThemeAssets() {
       assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'frost' }, publicDir).modelTexture, 'fox.webp');
       assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'space' }, publicDir).modelTexture, 'fox.webp');
       assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'gaia', modelTextureOverride: 'none' }, publicDir).modelTexture, '');
+    } else if (theme.id === 'space') {
+      assert.equal(resolved.mainModel, 'space.glb');
+      assert.equal(resolved.modelTexture, 'galaxy-nebula.png');
+      const { generateGalaxyTexture } = require('../scripts/generate-galaxy-texture');
+      const bytes = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
+      assert.deepEqual(bytes, generateGalaxyTexture());
+      const image = PNG.sync.read(bytes);
+      assert.equal(image.width, 1024);
+      assert.equal(image.height, 1024);
+      assert.ok(image.data.some((value, i) => i % 4 === 3 && value === 0));
+      assert.ok(image.data.some((value, i) => i % 4 === 3 && value > 120));
     } else {
       assert.equal(resolved.modelTexture, `theme-${theme.id}-matcap.png`);
       const bytes = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
@@ -394,7 +408,7 @@ function testTreeTexture() {
   const context = { THREE: { SRGBColorSpace: 'srgb' }, applyThemeMatcap() { matcaps++; return 1; } };
   vm.runInNewContext(helper, context);
   const texture = {};
-  const model = { traverse(fn) { [mapped, unmapped].forEach(fn); } };
+  const model = { getObjectByName() { return null; }, traverse(fn) { [mapped, unmapped].forEach(fn); } };
   assert.equal(context.applyThemeTexture(model, texture, '/images/tree-texture.png'), 1);
   assert.equal(mapped.material.map, texture);
   assert.equal(mapped.material.color.value, 0xffffff);
@@ -408,9 +422,74 @@ function testTreeTexture() {
   assert.notEqual(broken, helper);
   vm.runInNewContext(broken, context);
   const control = mesh(true);
-  context.applyThemeTexture({ traverse(fn) { fn(control); } }, {}, 'tree-texture.png');
+  context.applyThemeTexture({ getObjectByName() { return null; }, traverse(fn) { fn(control); } }, {}, 'tree-texture.png');
   assert.throws(() => assert.notEqual(control.material, original),
     'Planted matcap-only regression must fail actual UV texture assertion');
+}
+
+function testGalaxyJourney() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'space-galaxy-journey.js'), 'utf8');
+  const predicate = source.match(/export function usesSpaceGalaxyJourney[\s\S]*?\n\}/)[0].replace('export ', '');
+  const context = {};
+  vm.runInNewContext(predicate, context);
+  assert.equal(context.usesSpaceGalaxyJourney('space', 'space.glb'), true);
+  for (const theme of ['gaia', 'frost', 'technology']) {
+    assert.equal(context.usesSpaceGalaxyJourney(theme, 'space.glb'), false);
+  }
+  assert.equal(context.usesSpaceGalaxyJourney('space', 'custom.glb'), false);
+  const mutant = predicate.replace("themeId === 'space' && ", '');
+  assert.notEqual(mutant, predicate);
+  vm.runInNewContext(mutant, context);
+  assert.throws(() => assert.equal(context.usesSpaceGalaxyJourney('frost', 'space.glb'), false));
+  const bytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'space.glb'));
+  const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+  assert.equal(gltf.animations?.length || 0, 0, 'Do not mistake layer names for embedded animation clips');
+  const speeds = source.match(/const rotationSpeeds = \{[\s\S]*?\n\};/)[0];
+  vm.runInNewContext(speeds + '\nthis.speeds = rotationSpeeds;', context);
+  assert.equal(Object.keys(context.speeds).length, 7);
+  for (const [name, speed] of Object.entries(context.speeds)) {
+    const node = gltf.nodes.find(node => node.name === name);
+    assert.ok(node && node.children.length > 400 && node.rotation.length === 4);
+    assert.ok(speed > 0 && speed < 0.1);
+  }
+  const vortex = gltf.nodes.filter(node => /^VortexStar_/.test(node.name));
+  assert.equal(vortex.length, 1900);
+  assert.ok(Math.min(...vortex.map(node => node.translation[1])) < -30);
+  assert.equal(gltf.materials.length, 7);
+  assert.ok(gltf.materials.every(material => material.emissiveFactor.some(value => value > 0)));
+  const assets = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-assets.js'), 'utf8');
+  const helper = assets.slice(assets.indexOf('export function applyThemeTexture'),
+    assets.indexOf('export function applyThemeMatcap')).replace('export ', '');
+  let clones = 0, disposed = 0;
+  const original = {
+    emissive: { r: 0.2, g: 0.5, b: 1 }, color: { r: 0.3, g: 0.7, b: 1 },
+    clone() { clones++; return { emissive: { ...this.emissive }, color: { ...this.color } }; },
+    dispose() { disposed++; },
+  };
+  const meshes = Array.from({ length: 400 }, () => ({ isMesh: true, material: original,
+    geometry: { getAttribute: name => name === 'uv' ? {} : null } }));
+  const model = { getObjectByName() { return {}; }, traverse(fn) { meshes.forEach(fn); } };
+  const textureContext = { THREE: { SRGBColorSpace: 'srgb' },
+    applyThemeMatcap() { throw new Error('Galaxy must not lose emissive materials'); } };
+  vm.runInNewContext(helper, textureContext);
+  const texture = {};
+  assert.equal(textureContext.applyThemeTexture(model, texture, 'galaxy-nebula.png'), 400);
+  assert.equal(clones, 1, 'Shared stellar materials must not become thousands of clones');
+  assert.equal(disposed, 1);
+  for (const mesh of meshes) {
+    assert.equal(mesh.material.map, texture);
+    assert.equal(mesh.material.emissiveMap, texture);
+    assert.deepEqual(mesh.material.emissive, original.emissive);
+    assert.deepEqual(mesh.material.color, original.color);
+  }
+  const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
+  assert.ok(scene.includes('usesSpaceGalaxyJourney(instanceThemeId, mainModel)'));
+  assert.ok(scene.includes('galaxyJourney.follow(camera, scroll01)'));
+  assert.ok(scene.includes('this.animationClips = gltf.animations'));
+  assert.ok(source.includes('this.reducedMotion ? 0 : time'));
+  assert.ok(source.includes('mobile ? 180 : 480'));
+  assert.ok(source.includes('new THREE.InstancedMesh'));
+  assert.ok(source.includes('!clips.length'), 'Clips that target individual stars must not lose their targets to instancing');
 }
 
 function testNatureJourney() {
@@ -448,7 +527,7 @@ function testNatureJourney() {
   const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
   assert.ok(scene.includes('usesNatureRootJourney(instanceThemeId, mainModel)'));
   assert.ok(scene.includes("spineModel !== 'none' && !natureRootMode"));
-  assert.ok(scene.includes('if (fox && !natureJourney) fox.update(time)'));
+  assert.ok(scene.includes('if (fox && !natureJourney && !galaxyJourney) fox.update(time)'));
   assert.ok(scene.includes('natureJourney.follow(camera, scroll01)'));
   assert.ok(source.includes('this.reducedMotion ? 0 : time'));
   assert.ok(source.includes('mobile ? 160 : 384'));
@@ -459,7 +538,7 @@ function testNatureJourney() {
     uColor: { value: { setRGB: (...rgb) => colors.push(rgb) } }, uIntensity: { value: 0 },
   } } }] };
   const globals = {
-    instanceThemeId: 'gaia', modelGlow: glow, modelVapor: {}, ensureModelEffects() {},
+    instanceThemeId: 'gaia', galaxyJourney: null, modelGlow: glow, modelVapor: {}, ensureModelEffects() {},
     renderer: { setClearColor() {} }, scene: {}, bloom: {}, isMobile: false,
     THREE: { FogExp2: function () {} },
   };
@@ -644,7 +723,7 @@ async function testFrostAccentOverride() {
       accentColor: null,
     },
   });
-  assert.equal(properties.get('--accent'), '#45b8ff', 'without customization the theme preset is used');
+  assert.equal(properties.get('--accent'), '#8abfff', 'without customization the galaxy preset is used');
   events.get('snfx-theme-change')({ detail: 'light' });
   assert.equal(root.dataset.theme, 'light');
   assert.equal(properties.get('--text'), require('../lib/instanceThemes').getTheme('space').colors.light.text);
@@ -719,14 +798,15 @@ async function testFrostAccentOverride() {
   testThemeAssets();
   testThemeMatcap();
   testTreeTexture();
+  testGalaxyJourney();
   testNatureJourney();
   await testThemePreviewLoading();
   testTreeOrientationAndSpineVisibility();
   const { getTheme } = require('../lib/instanceThemes');
   const space = getTheme('space');
-  assert.equal(space.colors.dark.bg, '#050b16');
-  assert.equal(space.colors.dark.accent, '#45b8ff');
-  assert.equal(space.colors.dark.accent2, '#55e7ff');
+  assert.equal(space.colors.dark.bg, '#050713');
+  assert.equal(space.colors.dark.accent, '#8abfff');
+  assert.equal(space.colors.dark.accent2, '#b79cff');
   assert.ok(space.effects.includes('holographic-panels'));
   assert.ok(space.effects.includes('projection-rings'));
   assert.ok(space.effects.includes('data-light-trails'));
@@ -905,7 +985,7 @@ async function testFrostAccentOverride() {
     assert.equal(spaceSwitch.body.design.modelOverride, '');
     assert.equal(persistence.read().defaults.snowflakes, false);
     assert.equal(persistence.read().defaults.jellyfish, false);
-    assert.equal(effectiveModels(persistence.read(), spaceSwitch.body.design).mainModel, 'robot2.glb');
+    assert.equal(effectiveModels(persistence.read(), spaceSwitch.body.design).mainModel, 'space.glb');
     assert.equal(spaceSwitch.body.accentColor, null, 'Frost accent must not bleed into the Space preset');
     const customSpace = await saveTheme({
       themeId: 'space', modelOverride: 'station.glb', spineModelOverride: 'satellite.glb',

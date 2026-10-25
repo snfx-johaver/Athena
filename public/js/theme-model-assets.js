@@ -15,6 +15,30 @@ export function orientThemeModel(model, filename) {
 }
 
 export function applyThemeTexture(model, texture, filename, options = {}) {
+  if (model.getObjectByName('Central_Galactic_Core') && model.getObjectByName('CORE_ROTATION')) {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.flipY = false;
+    const mapped = new Map();
+    let applied = 0;
+    model.traverse(child => {
+      if (!child.isMesh || !child.geometry.getAttribute('uv')) return;
+      const previous = Array.isArray(child.material) ? child.material : [child.material];
+      const materials = previous.map(material => {
+        if (!mapped.has(material)) {
+          const copy = material.clone();
+          copy.map = texture;
+          if (copy.emissive) copy.emissiveMap = texture;
+          copy.needsUpdate = true;
+          mapped.set(material, copy);
+        }
+        return mapped.get(material);
+      });
+      child.material = Array.isArray(child.material) ? materials : materials[0];
+      applied++;
+    });
+    for (const material of mapped.keys()) material.dispose();
+    return applied;
+  }
   if (filename.split('/').pop() !== 'tree-texture.png') return applyThemeMatcap(model, texture, options);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.flipY = false;

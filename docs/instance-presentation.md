@@ -49,6 +49,24 @@ particles, reduced motion freezes their animation while allowing scroll
 navigation, and page teardown disposes the particle resources. Other themes
 and custom models retain their existing composition and spine.
 
+Space defaults to the supplied `space.glb` with a navy/indigo, violet, cyan
+and warm-gold palette in both colour modes. Its authored stellar colours and
+seven rotation layers are retained; the supplied file contains no animation
+clips, so those layers rotate procedurally at different rates. Future embedded
+clips use an AnimationMixer instead. Shared star geometry is instanced by
+rotation layer, with additive stellar halos, a textured nebula instead of
+Frost's spherical glow, and particles descending from the spiral arms through
+the sampled vortex. Scrolling follows the core down to the bottom of the
+galaxy. Portrait layouts fit the disk, mobile uses fewer flow particles,
+reduced motion freezes animation but retains scroll navigation, and the
+Admin preview uses the same renderer. Custom models keep their normal
+composition; texture overrides and **None** remain authoritative.
+
+`galaxy-nebula.png` is an original, deterministic 1024x1024 RGBA spiral-dust
+texture, generated locally by `node scripts/generate-galaxy-texture.js`.
+Use `--check` to verify the committed bytes. It supplies the nebula and
+stellar surface detail without replacing the GLB's diverse emissive materials.
+
 `fox-nature.webp` is a lossless green-balanced derivative of `fox.webp` at the
 same 1024x1536 resolution; the original remains unchanged. The RGB transform
 is `R*0.78`, `min(255,G*0.94+max(R,B)*0.14)`, `B*0.8`, preserving alpha.
