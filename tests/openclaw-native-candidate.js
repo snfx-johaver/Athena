@@ -177,3 +177,71 @@ try {
   fs.rmdirSync(dir);
 }
 console.log('Native integration candidate: preservation, reset, rejection, CLI non-overwrite and redaction controls passed');
+
+const {
+  configureHomeAssistantMcp, nativeHomeAssistantSetupArgs, applyNativeHomeAssistantSetup,
+} = require('../integrations/openclaw/configure-homeassistant-mcp.cjs');
+const haOptions = {
+  serverName: 'home-assistant', url: 'https://ha.example.invalid/api/mcp/assist',
+  clientMetadataUrl: 'https://client.example.invalid/ha.json',
+  redirectUrl: 'http://127.0.0.1:8989/oauth/callback',
+};
+const ha = configureHomeAssistantMcp(source, haOptions);
+assert.deepEqual(source, before);
+assert.deepEqual(ha.config.channels, source.channels, 'native WhatsApp continuity is preserved');
+assert.deepEqual(ha.config.auth, source.auth, 'account credentials are not rewritten');
+assert.deepEqual(ha.config.mcp.servers.m365, source.mcp.servers.m365);
+assert.equal(ha.config.mcp.servers['home-assistant'].transport, 'streamable-http');
+assert.equal(ha.config.mcp.servers['home-assistant'].toolFilter, undefined, 'no artificial read-only tool selection');
+assert.equal(ha.clientMetadata.client_id, haOptions.clientMetadataUrl);
+assert.deepEqual(ha.clientMetadata.redirect_uris, [haOptions.redirectUrl]);
+assert.deepEqual(configureHomeAssistantMcp(ha.config, haOptions), ha, 'candidate setup is idempotent');
+const disabledHa = structuredClone(ha.config);
+disabledHa.mcp.servers['home-assistant'].enabled = false;
+assert.equal(configureHomeAssistantMcp(disabledHa, haOptions).config.mcp.servers['home-assistant'].enabled,
+  false, 'existing disabled connection is not activated by the pure candidate API');
+const nativeArgs = nativeHomeAssistantSetupArgs(haOptions);
+assert.deepEqual(nativeArgs.slice(0, 3), ['mcp', 'add', 'home-assistant']);
+assert.ok(nativeArgs.includes('--no-probe'), 'setup does not connect to HA');
+assert.ok(!nativeArgs.includes('--header') && !nativeArgs.includes('--env'), 'no exported credentials');
+let nativeCalls = 0;
+assert.equal(applyNativeHomeAssistantSetup(haOptions, (command, args) => {
+  nativeCalls++;
+  assert.equal(command, 'openclaw');
+  assert.deepEqual(args, nativeArgs);
+  return { status: 0 };
+}).authenticated, false, 'saving settings is not successful login');
+assert.equal(nativeCalls, 1);
+assert.throws(() => applyNativeHomeAssistantSetup(haOptions, () => ({ status: 1 })), /setup failed/);
+assert.throws(() => applyNativeHomeAssistantSetup(haOptions, () => ({})), /setup failed/);
+for (const change of [
+  { url: 'http://ha.example.invalid/api/mcp/assist' },
+  { url: 'https://user:secret@ha.example.invalid/api/mcp/assist' },
+  { url: 'https://ha.example.invalid/api/mcp/assist?token=private' },
+  { url: 'https://ha.example.invalid/api/mcp/custom-admin-api' },
+  { clientMetadataUrl: 'https://client.example.invalid/' },
+  { clientMetadataUrl: 'https://client.example.invalid/ha.json#' },
+  { redirectUrl: 'http://external.example.invalid/callback' },
+  { serverName: '--unsafe' },
+]) assert.throws(() => nativeHomeAssistantSetupArgs({ ...haOptions, ...change }));
+for (const existing of [
+  { url: 'https://different.example.invalid/api/mcp/assist' },
+  { command: 'existing-connector' },
+  { headers: { Authorization: 'synthetic-account' } },
+  { oauth: { authProfileId: 'existing-profile' } },
+  { oauth: { identity: 'per-requester' } },
+  { oauth: { redirectUrl: 'http://localhost:7777/old' } },
+  { sslVerify: false },
+]) {
+  assert.throws(() => configureHomeAssistantMcp({ mcp: { servers: {
+    'home-assistant': existing,
+  } } }, haOptions), /Existing/);
+}
+const {
+  remediateWhatsAppCandidate, REVISION,
+} = require('../integrations/openclaw/remediate-whatsapp-candidate.cjs');
+assert.match(REVISION, /^[a-f0-9]{40}$/);
+for (const inputValue of [undefined, {}, { mcp: Buffer.from('unreviewed') }]) {
+  assert.throws(() => remediateWhatsAppCandidate(inputValue), /does not match reviewed/);
+}
+console.log('Native HA setup: exact native create-only command, preserved auth/channels, no probe, URL/credential/overwrite denial controls passed');

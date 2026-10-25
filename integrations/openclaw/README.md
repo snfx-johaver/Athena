@@ -9,6 +9,88 @@ The private integration snapshot stays separate from active staging files.
 See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
+## Native Home Assistant setup
+
+Official Home Assistant 2026.10.4's `/api/mcp/assist` endpoint supports the
+installed OpenClaw 2026.10.6 Streamable HTTP/OAuth client, including the selected
+Assist API's control tools. OAuth requires a hosted client metadata document:
+HA supports client-ID metadata documents, not dynamic client registration.
+The installed native CLI exposes the required setting. The legacy SNFX Admin
+MCP probe/list settings are **not** native MCP configuration or an OAuth store.
+
+`configure-homeassistant-mcp.cjs` accepts a private local JSON settings file with
+`serverName`, `url` (HTTPS `/api/mcp/assist`), `clientMetadataUrl` (HTTPS document
+URL), and `redirectUrl` (HTTPS or HTTP loopback callback). No token or password
+belongs in this file. Instance-specific URLs are not repository defaults.
+
+```powershell
+node .\integrations\openclaw\configure-homeassistant-mcp.cjs --settings C:\private\ha-settings.json
+```
+
+This prints the exact native command and public client metadata JSON; it does
+not connect. Host that JSON at the specified metadata URL (direct HTTP 200,
+UTF-8 JSON, no redirect; HA limits it to 10,240 bytes). Use `--apply` only on
+the authorized native execution host, with its normal native account/config
+environment. It runs supported `openclaw mcp add ... --no-probe`, which owns
+the settings lifecycle and refuses an existing server name. It neither replaces
+credentials nor authenticates, probes tools, reloads or restarts the gateway.
+An existing connection must be reviewed by its native settings/auth owner,
+not overwritten by this helper. Authenticate separately using the printed
+native `mcp login <serverName>` command in the authorized host environment.
+
+The pure `configureHomeAssistantMcp(config, options)` API is also available for
+private candidate composition. It preserves unrelated settings, existing
+enablement/tool gates and account definitions, rejects conflicting bindings,
+and does not apply the candidate. No read-only tool filter is added.
+Supported tool schemas depend on HA's actually loaded Assist intents; do not
+invent a universal `entity_id` argument or confuse current state with recorder
+history. Actual OAuth success, tool discovery and an explicitly authorized
+reversible entity action still require that installation's URL, metadata host,
+account and target. Shell approval does not establish MCP effect authorization.
+
+## Offline WhatsApp candidate remediation
+
+The existing native WhatsApp channel is retained. The separate
+`remediate-whatsapp-candidate.cjs` tool remediates only the three exact,
+SHA-256-pinned source files from
+[`jlucaso1/whatsapp-mcp-ts`](https://github.com/jlucaso1/whatsapp-mcp-ts)
+revision `ce9b144a2327d44f4288ee400503e2dc06c7d2d5`; obtain and retain the
+upstream license and remaining package files from that revision separately.
+Source mismatches and existing output directories fail explicitly.
+
+```powershell
+node .\integrations\openclaw\remediate-whatsapp-candidate.cjs --source-directory C:\private\whatsapp-src --output-directory C:\private\remediated-src
+node .\scripts\qualify-whatsapp-candidate.cjs --source-directory C:\private\whatsapp-src
+```
+
+The input directory contains original `mcp.ts`, `database.ts`, and `whatsapp.ts`.
+The first command writes patched source only; the second composes the actual
+generated handlers with in-memory SQLite and fake MCP/Baileys dependencies.
+It makes no network connection. It is not a package build or installed native
+authorization test. Ordinary unit coverage rejects unreviewed source without
+requiring external downloads; this separate source qualification requires the
+reviewed inputs and exercises the positive and denial paths.
+
+Changes remove external QR upload/browser opening and QR/message text logging;
+fresh pairing requires an injected private local `onPairingCode` callback.
+Without it the socket closes and pairing refuses. Broadcast/newsletter traffic
+is ignored rather than all groups. Text sends retain actual returned message-ID
+checks, and optional `reply_to_message_id` quotes a stored message from the
+exact recipient chat. Incoming group quotes require a stored sender; stored
+media summaries cannot reconstruct actual media quotes and refuse rather than
+fabricate one. This does not remove the existing channel's media capabilities.
+
+`list_messages` requires explicit ISO `after`/`before` bounds (at most seven
+days), 1..100 messages per page and bounded pagination. Results label coverage
+as incomplete local synced history, not account-wide completeness. Output is
+capped at 64 KiB UTF-8, query failures become MCP errors rather than empty
+success, and other query/context counts are bounded. No auth/session files are
+copied, no account is paired and no channel or native approval policy is
+replaced. Packaging, a real private pairing UI/callback, reconnect lifecycle,
+native invocation/effect qualification and an explicit fixture recipient remain
+installation work; do not install or link this source candidate as if those
+steps had passed.
+
 ## Keeper native knowledge bridge
 
 The optional `snfx-keeper-native/` plugin calls the separately mounted,

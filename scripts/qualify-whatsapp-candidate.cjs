@@ -1,0 +1,162 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { stripTypeScriptTypes } = require('node:module');
+const { DatabaseSync } = require('node:sqlite');
+const { remediateWhatsAppCandidate } = require('../integrations/openclaw/remediate-whatsapp-candidate.cjs');
+
+function executable(source) {
+  return stripTypeScriptTypes(source)
+    .replace(/^import[\s\S]*?;\r?\n/gm, '')
+    .replace(/^export /gm, '')
+    .replace(/import\.meta\.dirname/g, JSON.stringify('synthetic-local-fixture'));
+}
+async function qualify(input) {
+  const patched = remediateWhatsAppCandidate(input);
+  assert.throws(() => remediateWhatsAppCandidate({ ...input, mcp: Buffer.from('changed') }), /does not match/);
+  for (const name of ['mcp', 'database', 'whatsapp']) executable(patched[name]);
+  assert.ok(!patched.whatsapp.includes('quickchart'));
+  assert.ok(!patched.whatsapp.includes('qrCodeData'));
+  const db = new DatabaseSync(':memory:');
+  const logs = [], calls = [], tools = new Map();
+  const logger = Object.fromEntries(['info', 'error', 'warn'].map(name => [
+    name, (...args) => logs.push([name, ...args]),
+  ]));
+  const controls = [];
+  const dbApi = vm.runInNewContext(executable(patched.database) + '\n;({ initializeDatabase, getMessages, getChats, getChat, getMessagesAround, searchDbForContacts, searchMessages, getMessageForReply })', {
+    DatabaseSync: function () { return db; }, path, fs: { existsSync: () => true },
+    console: { error: () => {} }, Date,
+  });
+  try {
+    dbApi.initializeDatabase();
+    const chat = '123@s.whatsapp.net', other = '456@s.whatsapp.net';
+    db.prepare('INSERT INTO chats(jid,name) VALUES(?,?)').run(chat, 'Synthetic');
+    db.prepare('INSERT INTO chats(jid,name) VALUES(?,?)').run(other, 'Other');
+    const now = Date.now();
+    const insert = db.prepare('INSERT INTO messages(id,chat_jid,sender,content,timestamp,is_from_me) VALUES(?,?,?,?,?,?)');
+    for (let i = 0; i < 105; i++) insert.run(`m${i}`, chat, chat,
+      'SYNTHETIC_MESSAGE', new Date(now - 1000 - i * 1000).toISOString(), 0);
+    insert.run('foreign', other, other, 'PRIVATE_OTHER_CHAT', new Date(now - 2000).toISOString(), 0);
+    insert.run('old', chat, chat, 'OUTSIDE_WINDOW', new Date(now - 10 * 86400000).toISOString(), 0);
+    const bounds = { after: new Date(now - 86400000).toISOString(), before: new Date(now).toISOString() };
+    const messages = dbApi.getMessages(chat, 100, 0, bounds.after, bounds.before);
+    assert.equal(messages.length, 100);
+    assert.ok(messages.every(message => message.chat_jid === chat && message.content === 'SYNTHETIC_MESSAGE'));
+    controls.push('actual SQLite history enforces chat/time/count and excludes other chat/old messages');
+    for (const limit of [-1, 0, 101, Infinity]) {
+      assert.throws(() => dbApi.getMessages(chat, limit, 0, bounds.after, bounds.before));
+    }
+    assert.throws(() => dbApi.getMessages(chat, 20, 1001, bounds.after, bounds.before));
+    assert.throws(() => dbApi.getMessages(chat, 20, 0, new Date(now - 8 * 86400000).toISOString(), bounds.before));
+    assert.throws(() => dbApi.getMessages(chat, 20, 0));
+    controls.push('history denies negative/unbounded counts, offset overflow and missing/oversized time window');
+    assert.throws(() => dbApi.getMessageForReply(chat, 'foreign'), /not found/);
+    controls.push('reply lookup refuses a message ID belonging to another chat');
+    let events, pairingClosed = false;
+    const socket = {
+      user: { id: 'SYNTHETIC' }, ev: { process(callback) { events = callback; } },
+      end() { pairingClosed = true; },
+      async sendMessage(jid, content, options) {
+        calls.push({ jid, content, options });
+        return { key: { id: 'synthetic-sent-id', remoteJid: jid } };
+      },
+    };
+    const wa = vm.runInNewContext(executable(patched.whatsapp) + '\n;({startWhatsAppConnection,sendWhatsAppMessage})', {
+      path, ...dbApi, Buffer,
+      useMultiFileAuthState: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
+      fetchLatestBaileysVersion: async () => ({ version: [1], isLatest: true }),
+      makeCacheableSignalKeyStore: () => ({}), makeWASocket: () => socket,
+      isJidGroup: jid => jid.endsWith('@g.us'), jidNormalizedUser: jid => jid,
+    });
+    await wa.startWhatsAppConnection(logger);
+    await assert.rejects(events({ 'connection.update': { qr: 'PRIVATE_SYNTHETIC_QR' } }), /local private pairing/);
+    assert.equal(pairingClosed, true);
+    assert.ok(!JSON.stringify(logs).includes('PRIVATE_SYNTHETIC_QR'));
+    controls.push('missing local pairing callback closes instead of logging/exporting QR');
+    let localQr;
+    await wa.startWhatsAppConnection(logger, async qr => { localQr = qr; });
+    await events({ 'connection.update': { qr: 'PRIVATE_SYNTHETIC_QR' } });
+    assert.equal(localQr, 'PRIVATE_SYNTHETIC_QR');
+    assert.ok(!JSON.stringify(logs).includes('PRIVATE_SYNTHETIC_QR'));
+    controls.push('private local callback receives QR without logger or external browser');
+    const chain = new Proxy(() => chain, { get: () => chain, apply: () => chain });
+    class Server {
+      tool(name, schema, callback) { tools.set(name, { schema, callback }); }
+      resource() {}
+      async connect() {}
+    }
+    const start = vm.runInNewContext(executable(patched.mcp) + '\n;startMcpServer', {
+      McpServer: Server, StdioServerTransport: class {}, z: chain, Buffer,
+      ...dbApi, sendWhatsAppMessage: wa.sendWhatsAppMessage, jidNormalizedUser: jid => jid,
+    });
+    await start(socket, logger, logger);
+    const invoke = (name, args) => tools.get(name).callback(args);
+    const history = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
+    const parsed = JSON.parse(history.content[0].text);
+    assert.equal(parsed.messages.length, 20);
+    assert.equal(parsed.coverage.completeHistory, false);
+    assert.equal(parsed.coverage.source, 'local-synced-store');
+    controls.push('actual MCP list handler returns bounded messages and explicit incomplete local coverage');
+    const sent = await invoke('send_message', { recipient: chat, message: 'APPROVED_SYNTHETIC_CONTENT' });
+    assert.equal(sent.isError, undefined);
+    assert.equal(calls.at(-1).options, undefined);
+    const reply = await invoke('send_message', {
+      recipient: chat, message: 'APPROVED_SYNTHETIC_REPLY', reply_to_message_id: 'm0',
+    });
+    assert.equal(reply.isError, undefined);
+    assert.equal(calls.at(-1).options.quoted.key.id, 'm0');
+    assert.equal(calls.at(-1).options.quoted.key.remoteJid, chat);
+    assert.equal(calls.at(-1).options.quoted.message.conversation, 'SYNTHETIC_MESSAGE');
+    controls.push('actual MCP send and quoted reply pass exact target/message to fake Baileys socket');
+    const count = calls.length;
+    const denied = await invoke('send_message', {
+      recipient: chat, message: 'NO_SEND', reply_to_message_id: 'foreign',
+    });
+    assert.equal(denied.isError, true);
+    assert.equal(calls.length, count);
+    insert.run('media', chat, chat, '[Image] synthetic caption', new Date(now - 2000).toISOString(), 0);
+    const media = await invoke('send_message', {
+      recipient: chat, message: 'NO_SEND', reply_to_message_id: 'media',
+    });
+    assert.equal(media.isError, true);
+    assert.equal(calls.length, count, 'do not fabricate a media quote from a stored summary');
+    const badRecipient = await invoke('send_message', { recipient: 'not-a-jid', message: 'NO_SEND' });
+    assert.equal(badRecipient.isError, true);
+    assert.equal(calls.length, count);
+    controls.push('wrong-chat quote, unreconstructable media quote and invalid recipient refuse before send');
+    insert.run('large', chat, chat, 'x'.repeat(70000), new Date(now - 500).toISOString(), 0);
+    const oversized = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
+    assert.equal(oversized.isError, true);
+    controls.push('64KiB UTF-8 output ceiling rejects oversized history explicitly');
+    socket.sendMessage = async () => ({ key: {} });
+    const unacknowledged = await invoke('send_message', { recipient: chat, message: 'SYNTHETIC_NO_ACK' });
+    assert.equal(unacknowledged.isError, true);
+    controls.push('missing actual outgoing message ID cannot report successful send');
+    assert.ok(!JSON.stringify(logs).includes('APPROVED_SYNTHETIC'));
+    db.close();
+    const failure = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
+    assert.equal(failure.isError, true);
+    controls.push('actual database failure is MCP error, never empty success');
+    return { status: 'passed', revision: patched.revision, controls,
+      scope: 'Generated actual handlers/database with in-memory SQLite and fake MCP/Baileys; no pairing/account/socket/native approval qualification' };
+  } finally {
+    if (db.isOpen) db.close();
+  }
+}
+
+module.exports = { qualify };
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args.length !== 2 || args[0] !== '--source-directory') {
+    console.error('Usage: qualify-whatsapp-candidate.cjs --source-directory <pinned-src>');
+    process.exitCode = 1;
+  } else {
+    const input = Object.fromEntries(['mcp', 'database', 'whatsapp'].map(name => [
+      name, fs.readFileSync(path.join(args[1], `${name}.ts`)),
+    ]));
+    qualify(input).then(result => console.log(JSON.stringify(result, null, 2)))
+      .catch(error => { console.error(error); process.exitCode = 1; });
+  }
+}
