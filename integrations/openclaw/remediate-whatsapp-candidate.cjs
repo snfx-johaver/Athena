@@ -112,6 +112,12 @@ export function getMessageForReply(chatJid: string, messageId: string): Message 
     '    const offset = page * limit;',
   ].join('\n'));
   // Context queries already have fixed LIMITs; bound both caller-supplied sides too.
+  database = once(database, 'export function getMessagesAround(\n  messageId: string,',
+    'export function getMessagesAround(\n  selectedChatJid: string,\n  messageId: string,');
+  database = once(database, 'WHERE m.id = ? -- Positional parameter 1',
+    'WHERE m.chat_jid = ? AND m.id = ? -- Exact chat and message identity');
+  database = once(database, 'const targetRow = targetStmt.get(messageId)',
+    'const targetRow = targetStmt.get(selectedChatJid, messageId)');
   const aroundStart = database.indexOf('export function getMessagesAround(');
   const aroundDb = database.indexOf('  const db = getDb();', aroundStart);
   if (aroundDb < 0) throw new Error('Missing context query boundary');
@@ -122,6 +128,12 @@ export function getMessageForReply(chatJid: string, messageId: string): Message 
   ].join('\n') + database.slice(aroundDb);
 
   mcp = once(mcp, '  getMessages,\n', '  getMessages,\n  getMessageForReply,\n');
+  mcp = once(mcp, '    "get_message_context",\n    {',
+    '    "get_message_context",\n    {\n      chat_jid: z.string().min(1).describe("Exact chat JID containing the target message"),');
+  mcp = once(mcp, '    async ({ message_id, before, after }) => {',
+    '    async ({ chat_jid, message_id, before, after }) => {');
+  mcp = once(mcp, 'getMessagesAround(message_id, before, after)',
+    'getMessagesAround(chat_jid, message_id, before, after)');
   mcp = once(mcp, 'function formatDbMessageForJson', [
     'function boundedJson(value: unknown): string {',
     '  const text = JSON.stringify(value, null, 2);',

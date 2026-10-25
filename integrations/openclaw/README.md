@@ -84,7 +84,10 @@ fabricate one. This does not remove the existing channel's media capabilities.
 days), 1..100 messages per page and bounded pagination. Results label coverage
 as incomplete local synced history, not account-wide completeness. Output is
 capped at 64 KiB UTF-8, query failures become MCP errors rather than empty
-success, and other query/context counts are bounded. No auth/session files are
+success, and other query/context counts are bounded. `get_message_context`
+requires both `chat_jid` and `message_id`; identical IDs in different chats
+cannot select a different chat's context. The qualifier records input,
+generated-source and qualifier hashes alongside the controls. No auth/session files are
 copied, no account is paired and no channel or native approval policy is
 replaced. Packaging, a real private pairing UI/callback, reconnect lifecycle,
 native invocation/effect qualification and an explicit fixture recipient remain

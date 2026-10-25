@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const { stripTypeScriptTypes } = require('node:module');
 const { DatabaseSync } = require('node:sqlite');
 const { remediateWhatsAppCandidate } = require('../integrations/openclaw/remediate-whatsapp-candidate.cjs');
@@ -39,6 +40,7 @@ async function qualify(input) {
     for (let i = 0; i < 105; i++) insert.run(`m${i}`, chat, chat,
       'SYNTHETIC_MESSAGE', new Date(now - 1000 - i * 1000).toISOString(), 0);
     insert.run('foreign', other, other, 'PRIVATE_OTHER_CHAT', new Date(now - 2000).toISOString(), 0);
+    insert.run('m0', other, other, 'DUPLICATE_ID_OTHER_CHAT', new Date(now - 2000).toISOString(), 0);
     insert.run('old', chat, chat, 'OUTSIDE_WINDOW', new Date(now - 10 * 86400000).toISOString(), 0);
     const bounds = { after: new Date(now - 86400000).toISOString(), before: new Date(now).toISOString() };
     const messages = dbApi.getMessages(chat, 100, 0, bounds.after, bounds.before);
@@ -93,6 +95,17 @@ async function qualify(input) {
     });
     await start(socket, logger, logger);
     const invoke = (name, args) => tools.get(name).callback(args);
+    const context = await invoke('get_message_context', { chat_jid: chat, message_id: 'm0', before: 5, after: 5 });
+    assert.notEqual(context.isError, true, context.content[0].text);
+    const selectedContext = JSON.parse(context.content[0].text);
+    assert.equal(selectedContext.target.chat_jid, chat);
+    assert.equal(selectedContext.target.content, 'SYNTHETIC_MESSAGE');
+    assert.ok([...selectedContext.before, ...selectedContext.after].every(message => message.chat_jid === chat));
+    const foreignContext = await invoke('get_message_context', { chat_jid: chat, message_id: 'foreign', before: 5, after: 5 });
+    assert.equal(foreignContext.isError, true);
+    const unboundedContext = await invoke('get_message_context', { chat_jid: chat, message_id: 'm0', before: 51, after: 5 });
+    assert.equal(unboundedContext.isError, true);
+    controls.push('actual context handler binds chat plus message ID despite duplicate IDs and rejects other-chat/unbounded queries');
     const history = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
     const parsed = JSON.parse(history.content[0].text);
     assert.equal(parsed.messages.length, 20);
@@ -139,7 +152,11 @@ async function qualify(input) {
     const failure = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
     assert.equal(failure.isError, true);
     controls.push('actual database failure is MCP error, never empty success');
+    const digest = value => crypto.createHash('sha256').update(value).digest('hex');
     return { status: 'passed', revision: patched.revision, controls,
+      sourceSha256: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, digest(value)])),
+      generatedSha256: Object.fromEntries(['mcp', 'database', 'whatsapp'].map(key => [key, digest(patched[key])])),
+      qualifierSha256: digest(fs.readFileSync(__filename)),
       scope: 'Generated actual handlers/database with in-memory SQLite and fake MCP/Baileys; no pairing/account/socket/native approval qualification' };
   } finally {
     if (db.isOpen) db.close();
