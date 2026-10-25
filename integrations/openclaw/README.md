@@ -240,6 +240,107 @@ The separately authenticated bounded-history MCP candidate above remains
 independent; it does not retroactively qualify native history or account
 readiness and is not automatically registered.
 
+## Pinned WhatsApp distribution and load preparation
+
+The exact `@openclaw/whatsapp@2026.10.6` version still returns npm `E404`.
+It **is** available from the official ClawHub code-package distribution:
+
+```text
+https://clawhub.ai/api/v1/packages/%40openclaw%2Fwhatsapp/versions/2026.10.6/artifact/download
+SHA256 a93cec7090b93842572530b562291c3c85c86123ab0ec55ad500687942f3a44a
+```
+
+The downloaded archive is 4,662,191 bytes, 1,680 regular files and 23,125,393
+unpacked file bytes. ClawHub metadata links it to the same pinned upstream
+`fe06181dc5ecc01cf8904abbfc26925925efefbc`, built with native `2026.10.6`,
+plugin API `>=2026.10.6`. Its verification tier is **source-linked, without
+provenance**, not a signed source-to-build attestation or authorization proof.
+Do not substitute npm's current beta tag or a different stable release.
+
+`package-native-whatsapp.cjs` accepts this exact archive and the exact upstream
+root `LICENSE` (MIT; SHA256
+`9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4`).
+It produces a **new private directory**, never an install. All archived runtime
+bytes stay unchanged except the compiled equivalent of the already-reviewed
+explicit-quote refusal, in `dist/.setup/group-session-key-BbTPosdy.mjs`.
+The root source license is added because the official archive lacks it;
+dependency license files remain intact. Package metadata adds the derivative
+receipt to its pack inventory without changing runtime entries or API ranges.
+The receipt records the original archive, changed file, dependency lock and
+every candidate file hash. This is a modified package, not the official artifact
+with its original integrity/provenance.
+
+```powershell
+node .\integrations\openclaw\package-native-whatsapp.cjs --archive C:\private\official-whatsapp.tgz --license C:\private\OpenClaw-LICENSE --output-directory C:\private\whatsapp-candidate
+node .\scripts\qualify-native-whatsapp-package.cjs C:\private\official-whatsapp.tgz C:\private\OpenClaw-LICENSE
+```
+
+The candidate includes `whatsapp-runtime-lock.json` as `package-lock.json`:
+SHA256 `6c7b25e93a92cedf6c05cc781252a16a77f96590cc81fbdf5b16581497881617`.
+This generated public dependency lock pins native-default peer selection,
+including optional image dependencies, without a Git dependency or copied host
+SDK. Prepare only the separate candidate directory with
+`npm ci --ignore-scripts --omit=dev --no-audit --no-fund`. No lifecycle script,
+native npm admission setting, production directory or account store is changed.
+The native base lacked `audio-decode`; discovery alone would have missed this
+dependency prerequisite. Do not regenerate the lock implicitly or add
+`--legacy-peer-deps`: the earlier legacy-peer lock failed default `npm ci`.
+**`npm pack` excludes `package-lock.json` even when a directory has one.**
+An npm tarball is not this dependency-locked prepared directory. The bounded
+native npm check also refused a shrinkwrap-only input; no shrinkwrap support
+or reproducible tarball installation is claimed.
+
+Actual package imports and compiled quote refusal passed in a dedicated,
+network-none/read-only UID1000 disposable using parent `c4fd4b68` native image
+`sha256:618575760bd31974ff7ba4af82acdee9f51f5d9453a0cfd890bc76fe9fc6552a`.
+It had no native state/auth mount, channel configuration, Gateway, pairing or
+model. The dependency build used only its own directory and public package
+downloads; the subsequent import check had no network. The probe imports
+`index`, setup, channel plugin, runtime setter and action runtime against the
+actual host SDK, **without invoking registration, startup, login or send**:
+
+```text
+node qualify-native-whatsapp-load.mjs <candidate-package> <native-host-root>
+```
+
+The disposable check linked only its own candidate's `node_modules/openclaw`
+to `/app` to resolve the existing host SDK; it did not install or copy another
+host. The probe checks the exact host version, resolved SDK path, dependency
+lock and patched quote module. This is package/import compatibility, not native
+plugin-installer selection, active registration, existing-account custody,
+reconnection, message delivery or effect-approval acceptance. Those remain
+explicit installation/cutover prerequisites; do not install over an existing
+channel or replace its authentication merely because this check passes.
+
+### Separately authenticated bounded-history prerequisites
+
+The history candidate remains separate from that native channel. Its exact
+upstream `ce9b144a2327d44f4288ee400503e2dc06c7d2d5` has a v3
+`package-lock.json`, SHA256
+`163f4b5b464c95cf6a80f6158d12946c6f9758c7ce73f08d617d42403e98db99`.
+A full private source candidate was assembled with the original entry and
+lock, without running the entry. Native npm `12.2.1` has `allow-git=none`:
+`npm ci --ignore-scripts --no-audit --no-fund` refused **`EALLOWGIT`** on
+locked `libsignal` Git commit
+`d13b6622a208d3037a98b6f447bbde70261c39a9`. The lock also contains the Git
+eslint-config commit `326b55f2842668f4e11f471451c4e39819a0e1bf`.
+Transport-only rewriting to public HTTPS does not change their Git package
+type. No native package-source restriction was relaxed or unpinned replacement
+selected. This is an evidence-backed dependency-build blocker, not a failed
+WhatsApp login or an empty-history result.
+
+Upstream declares ISC in `package.json` and README but has no standalone
+`LICENSE` in that exact tree. Retain that declaration and resolve an appropriate
+license/notice bundle before redistributing a history package; do not invent an
+author notice. The upstream Dockerfile uses an unpinned `npm install` and global
+`ts-node`/TypeScript, so it is not a reproducible alternative to the refused lock.
+Its original `main.ts` starts a WhatsApp connection before MCP transport, and
+the remediated socket requires a private local pairing callback when no linked
+credentials exist. Do not run it as a read-only package probe, reuse native
+channel credentials or pair another linked device without explicit authorization.
+Packaging, private state paths, requester/effect authority, reconnect lifecycle
+and the independently authenticated history account remain unqualified.
+
 ## Keeper native knowledge bridge
 
 The optional `snfx-keeper-native/` plugin calls the separately mounted,

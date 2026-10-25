@@ -295,3 +295,23 @@ for (const name of Object.keys(capabilityPins)) {
   assert.throws(() => verifyCapabilitySources({ [name]: Buffer.from('unreviewed') }), /source pin invalid/);
 }
 assert.throws(() => verifyCapabilitySources(), /source pin invalid/);
+const { ARTIFACT, LICENSE_PIN, RUNTIME_LOCK_PIN, buildNativeWhatsAppPackage } =
+  require('../integrations/openclaw/package-native-whatsapp.cjs');
+assert.equal(ARTIFACT.version, '2026.10.6');
+assert.equal(ARTIFACT.files, 1680);
+for (const pin of [ARTIFACT.sha256, LICENSE_PIN, RUNTIME_LOCK_PIN]) assert.match(pin, /^[a-f0-9]{64}$/);
+for (const input of [undefined, Buffer.alloc(0), Buffer.from('unreviewed distribution')]) {
+  assert.throws(() => buildNativeWhatsAppPackage(input, Buffer.from('unreviewed license')), /reviewed official ClawHub artifact/);
+}
+const lockBytes = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw', 'whatsapp-runtime-lock.json'));
+assert.equal(require('node:crypto').createHash('sha256').update(lockBytes).digest('hex'), RUNTIME_LOCK_PIN);
+const runtimeLock = JSON.parse(lockBytes);
+assert.equal(runtimeLock.lockfileVersion, 3);
+assert.equal(runtimeLock.packages[''].name, '@openclaw/whatsapp');
+assert.equal(runtimeLock.packages[''].version, ARTIFACT.version);
+assert.equal(runtimeLock.packages['node_modules/baileys'].version, '7.0.0-rc14');
+assert.equal(runtimeLock.packages['node_modules/audio-decode'].version, '3.12.0');
+assert.equal(runtimeLock.packages['node_modules/typebox'].version, '1.3.34');
+assert.equal(runtimeLock.packages['node_modules/openclaw'], undefined, 'SDK stays owned by the actual native host');
+assert(Object.values(runtimeLock.packages).every(entry => !entry.resolved?.startsWith('git')),
+  'Native package preparation must not weaken npm Git-source admission');
