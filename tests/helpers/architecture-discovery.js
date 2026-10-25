@@ -95,6 +95,24 @@ module.exports = async function architectureDiscoveryContracts() {
     outdated[0].html += '<!-- architecture-alignment:start --><!-- architecture-alignment:end -->';
     assert.throws(() => topology.getTopology({ instance: { ...before, tabs: outdated } }), /Ambiguous/);
   });
+  await check('exact former shipped tabs upgrade while locally edited content remains instance-owned', async () => {
+    const imported = migrateLegacyInstance(topology.getTopology());
+    for (const tab of imported.tabs.filter(item => ['flow', 'evidence', 'now', 'agent-fabric'].includes(item.id))) {
+      tab.html = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'architecture-legacy-tabs', tab.id + '.html'), 'utf8');
+    }
+    const before = structuredClone(imported);
+    const projected = topology.getTopology({ instance: imported });
+    for (const tab of before.tabs.filter(item => ['flow', 'evidence', 'now', 'agent-fabric'].includes(item.id))) {
+      assert.notEqual(projected.tabs.find(item => item.id === tab.id).html, tab.html, tab.id + ' refreshed');
+      assert.equal(projected.tabs.find(item => item.id === tab.id).html,
+        topology.getTopology().tabs.find(item => item.id === tab.id).html);
+    }
+    assert.deepEqual(imported, before, 'No implicit persistence or inventory mutation');
+    imported.tabs.find(tab => tab.id === 'now').html += '<p>Private catalogue amendment.</p>';
+    const customized = topology.getTopology({ instance: imported });
+    assert.equal(customized.tabs.find(tab => tab.id === 'now').html, imported.tabs.find(tab => tab.id === 'now').html);
+    assert.match(customized.tabs.find(tab => tab.id === 'now').html, /Private catalogue amendment/);
+  });
   await check('endpoint migration retains explicit settings and existing stored defaults without inventing hosts', async () => {
     let stored;
     const repository = {

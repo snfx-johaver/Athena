@@ -95,6 +95,13 @@ graph, curated HTML, notes, dated capacity facts, host-label mapping and old
 fallback endpoints as explicit instance configuration. These are dated facts,
 not freshly discovered readings.
 
+The view upgrades exact former shipped tab bodies using pinned SHA-256
+signatures; locally edited bodies do not match and remain instance-owned.
+Repository-owned `architecture-alignment` amendment blocks refresh in place
+without overwriting surrounding private content. Duplicate or malformed owned
+blocks reject the projection instead of silently choosing one. These are
+read-time projections, not writes to saved instance configuration.
+
 Fresh instances use `genericInstance(...)`: platform components only, no
 personal hosts, camera counts, hardware inventory, role graph or LAN endpoint
 defaults. Infrastructure comes from explicit settings/environment, discovery or
