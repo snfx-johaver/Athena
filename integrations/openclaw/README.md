@@ -25,6 +25,38 @@ Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in
 [`docs/keeper-native-integration.md`](../../docs/keeper-native-integration.md).
 
+## Durable native terminal recovery
+
+The pinned runtime build installs `durable-terminal-receipts.cjs` and
+`durable-terminal-store.mjs` through the existing `upgrade-runtime` recipe.
+The upstream OpenClaw 2026.10.6 `agent.wait` cache retains outcomes for only
+10 minutes. The derivative stores the same native-normalized terminal snapshots
+in `run-receipts/terminals.sqlite` under the native `resolveStateDir()` directory
+and reads them through the existing `agent.wait` method after cache expiry or
+process restart. No new endpoint, grant, approval, policy switch, planner, or
+execution path is introduced. The build verifies the exact upstream owner and
+resolver bytes before patching; changing native versions requires requalification.
+
+SQLite commits are synchronous and atomic. The private directory/file use
+owner-only permissions. Receipts include normalized reply text and must be
+backed up and protected like native session data. Incognito and unbound
+observations stay volatile. Existing begin-run processing invalidates the
+previous snapshot for a reused run ID. Existing native identity deletion,
+reset, replacement and move publications remove the old session's journal
+rows with SQLite secure deletion enabled. Storage errors are errors, not
+successful empty receipts. Session ID, current sharing authorization, native
+outcome normalization and SNFX's exact run/session/receipt checks still apply.
+
+An exact visible native completion receipt can resolve a requested cancellation
+as **completed**, not cancelled; the saved reply is recovered once through the
+existing atomic task/history path. Late cancellation-status writes cannot
+reopen a settled native task or publish stale unconfirmed diagnostics.
+An actual native abort remains lifecycle
+confirmation only, never proof that external physical effects stopped.
+There is no reconstruction of outcomes that were already lost before this
+runtime build: missing receipts, idle sessions and bare wait timeouts remain
+unknown, and do not unlock unsettled tasks.
+
 ## Primary Frost native candidate (no live cutover)
 
 Frost is the identity/guidance of OpenClaw native `main`, not another agent

@@ -284,9 +284,14 @@ function createAgentFabricRepository(pool) {
       if (patch.status === 'running') fields.push('started_at = COALESCE(started_at, NOW())');
       if (['completed', 'failed', 'cancelled'].includes(patch.status)) fields.push('completed_at = NOW()');
       fields.push('updated_at = NOW()');
+      const cancellationGuard = patch.status === 'cancellation_requested'
+        ? `AND NOT (runtime_id = 'openclaw'
+             AND COALESCE(repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1', false)
+             AND status IN ('completed', 'failed', 'cancelled'))`
+        : '';
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks SET ${fields.join(', ')}
-         WHERE id = $1 RETURNING ${taskProjection()}`,
+         WHERE id = $1 ${cancellationGuard} RETURNING ${taskProjection()}`,
         params
       );
       return rows[0] || null;
@@ -437,7 +442,6 @@ function createAgentFabricRepository(pool) {
            SELECT t.id, t.sensitivity, r.id AS run_id FROM frost_agent_tasks t
            JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = 'openclaw'
            WHERE t.id = $1 AND t.status IN ('running', 'cancellation_requested')
-             AND (t.status = 'running' OR $3::varchar IN ('cancelled', 'failed'))
              AND t.runtime_id = 'openclaw' AND t.parent_task_id IS NULL
              AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
              AND (t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'
@@ -463,7 +467,8 @@ function createAgentFabricRepository(pool) {
          )
          UPDATE frost_agent_tasks t SET status = $3, result_summary = $4, error_code = $5,
            current_activity = $6, progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE t.progress END,
-           cancellation_state = CASE WHEN $3::varchar = 'cancelled' THEN 'lifecycle_confirmed' ELSE t.cancellation_state END,
+           cancellation_state = CASE WHEN $3::varchar = 'cancelled' THEN 'lifecycle_confirmed'
+             WHEN $3::varchar = 'completed' THEN NULL ELSE t.cancellation_state END,
            completed_at = NOW(), updated_at = NOW()
          FROM evidence e WHERE t.id = e.task_id RETURNING ${taskProjection('t')}`,
         [taskId, runId, status, summary, status === 'completed' ? null : `native_chat_${status}`,

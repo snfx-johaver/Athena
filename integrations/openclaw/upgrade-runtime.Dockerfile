@@ -30,7 +30,7 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
     && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs \
@@ -38,9 +38,13 @@ RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
 RUN node --check /app/dist/tool-search-D_s5U4af.mjs
 RUN node --check /app/dist/compact-CtMGhqaR.mjs
 RUN node --check /app/dist/agent-core-CTKWI3oI.mjs
+RUN node --check /app/dist/agent-job-DnnZJ7iX.mjs \
+    && node --check /app/dist/session-lifecycle-events-CfTrpgyR.mjs \
+    && node --check /app/dist/snfx-durable-terminal-store.mjs
 LABEL org.snfx.reasoning-budget="model-configured-exact-context-v3"
 LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
+LABEL org.snfx.terminal-receipts="native-durable-snapshots-v1"
 COPY qualify-browser-runtime.mjs /tmp/snfx-upgrade/
 USER node
 RUN node /tmp/snfx-upgrade/qualify-browser-runtime.mjs /app/dist

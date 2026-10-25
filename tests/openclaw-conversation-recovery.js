@@ -23,6 +23,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     let unknown = false;
     let pending = [];
     let retainedCancellation = false;
+    let retainedUnknown = false;
     const persisted = [];
     const adapter = {
       capabilities: {},
@@ -39,7 +40,8 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
         snapshots++;
         const runId = task.repository_context.nativeAgent.runId;
         return { ok: true, nativeProjection: { protocol: 'openclaw-chat-v1', status: 'available',
-          turn: retainedCancellation ? { status: 'aborted', runId, sessionId: 'physical',
+          turn: retainedUnknown ? { status: 'unknown', runId, reason: 'terminal_outcome_not_retained_or_pending' }
+            : retainedCancellation ? { status: 'aborted', runId, sessionId: 'physical',
             evidenceSource: 'native-session-terminal', endedAt: 100, physicalQuiescence: false }
             : { status: 'reply_observed', runId, sessionId: 'physical',
             receipt: { runId, sessionId: 'physical' }, text: 'Retained native reply' },
@@ -107,16 +109,73 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     const cancelled = await create(service);
     await service.executeTask(cancelled.id);
     await repository.updateTask(cancelled.id, { status: 'cancellation_requested', cancellationState: 'requested' });
+    let planted = false;
+    const oldPolicy = createAgentFabricRepository({ query: (sql, values) => {
+      const anchor = "AND t.runtime_id = 'openclaw' AND t.parent_task_id IS NULL";
+      assert.equal(sql.split(anchor).length, 2);
+      planted = true;
+      return db.query(sql.replace(anchor,
+        "AND (t.status = 'running' OR $3::varchar IN ('cancelled', 'failed'))\n" + anchor), values);
+    } });
+    const plantedResult = await oldPolicy.settleNativeConversation(cancelled.id,
+      cancelled.repository_context.nativeAgent.runId, { status: 'reply_observed',
+        runId: cancelled.repository_context.nativeAgent.runId, sessionId: 'physical',
+        receipt: { runId: cancelled.repository_context.nativeAgent.runId, sessionId: 'physical' },
+        text: 'Retained native reply' });
+    assert.equal(planted, true);
+    assert.throws(() => assert.equal(plantedResult?.status, 'completed'), assert.AssertionError,
+      'Restoring the old cancellation veto must fail the required receipt-backed completion');
     const late = await service.readTask(cancelled.id, 'alice');
-    assert.equal(late.status, 'cancellation_requested', 'A late visible reply cannot overwrite requested cancellation');
-    const stopped = await repository.settleNativeConversation(cancelled.id,
+    assert.equal(late.status, 'completed', 'Exact native completion wins an unconfirmed cancellation request');
+    assert.equal(late.cancellation_state, null, 'Completed is not confirmed cancellation');
+    assert.equal(late.result_summary, 'Retained native reply');
+    assert.equal((await history.get('alice', cancelled.repository_context.nativeAgent.conversationId))
+      .messages.at(-1).content, 'Retained native reply');
+    assert.equal(await repository.settleNativeConversation(cancelled.id,
       cancelled.repository_context.nativeAgent.runId, { status: 'aborted',
-        runId: cancelled.repository_context.nativeAgent.runId, sessionId: 'physical', physicalQuiescence: false });
+        runId: cancelled.repository_context.nativeAgent.runId, sessionId: 'physical', physicalQuiescence: false }), null,
+    'A competing cancellation recovery cannot overwrite the exact completed result');
+    const aborted = await create(service);
+    await service.executeTask(aborted.id);
+    await repository.updateTask(aborted.id, { status: 'cancellation_requested', cancellationState: 'requested' });
+    const stopped = await repository.settleNativeConversation(aborted.id,
+      aborted.repository_context.nativeAgent.runId, { status: 'aborted',
+        runId: aborted.repository_context.nativeAgent.runId, sessionId: 'physical', physicalQuiescence: false });
     assert.equal(stopped.status, 'cancelled');
     assert.equal(stopped.cancellation_state, 'lifecycle_confirmed');
     assert.match(stopped.current_activity, /physical effects unverified/);
     count++;
-    console.log('ok late reply does not overwrite cancellation; native abort confirms lifecycle only');
+    console.log('ok exact completed receipt resolves requested cancellation as completed; native abort confirms lifecycle only');
+
+    const racing = await create(service);
+    await service.executeTask(racing.id);
+    const reconcile = adapter.reconcileNativeTurn;
+    try {
+      adapter.reconcileNativeTurn = async cancelling => {
+        assert.equal(cancelling.id, racing.id);
+        const runId = cancelling.repository_context.nativeAgent.runId;
+        const settled = await repository.settleNativeConversation(cancelling.id, runId,
+          { status: 'reply_observed', runId, sessionId: 'physical',
+            receipt: { runId, sessionId: 'physical' }, text: 'Completion during cancellation' });
+        assert.equal(settled.status, 'completed');
+        return { ok: false, cancellation: { status: 'unconfirmed', physicalQuiescence: false } };
+      };
+      const cancellationResult = await service.cancelTask(racing.id, 'alice');
+      assert.equal(cancellationResult.ok, true);
+      assert.equal(cancellationResult.task.status, 'completed',
+        'Late cancellation diagnostics cannot reopen a receipt-backed completion');
+      assert.equal(cancellationResult.task.cancellation_state, null);
+      assert.equal((await repository.listEvents(racing.id))
+        .some(event => event.event_type === 'task.cancellation_unconfirmed'), false);
+      assert.equal(await repository.updateTask(racing.id,
+        { status: 'cancellation_requested', cancellationState: 'requested' }), null,
+      'A stale initial cancellation update cannot reopen a settled native task');
+      assert.equal((await repository.getTask(racing.id, 'alice')).status, 'completed');
+    } finally {
+      adapter.reconcileNativeTurn = reconcile;
+    }
+    count++;
+    console.log('ok cancellation completion race preserves native terminal state and suppresses stale diagnostics');
 
     pending = [{ id: 'native-pending', kind: 'exec', title: 'Inert native approval',
       description: 'No effect', sourceSessionKey: task.repository_context.nativeAgent.sessionKey,
@@ -136,9 +195,16 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     const turn = { status: 'reply_observed', runId, sessionId: 'physical',
       receipt: { runId, sessionId: 'physical' }, text: 'Bound reply' };
     await assert.rejects(repository.settleNativeConversation(protectedTask.id, 'foreign', turn));
+    await repository.updateTask(protectedTask.id, { status: 'cancellation_requested', cancellationState: 'unconfirmed' });
+    for (const invalid of [{ ...turn, receipt: undefined },
+      { ...turn, receipt: { runId: 'foreign', sessionId: 'physical' } },
+      { ...turn, receipt: { runId, sessionId: 'foreign' } }, { ...turn, text: '' }]) {
+      await assert.rejects(repository.settleNativeConversation(protectedTask.id, runId, invalid));
+    }
+    assert.equal((await repository.getTask(protectedTask.id, 'alice')).status, 'cancellation_requested');
     await repository.createRun(protectedTask.id, 'openclaw');
     assert.equal(await repository.settleNativeConversation(protectedTask.id, runId, turn), null);
-    assert.equal((await repository.getTask(protectedTask.id, 'alice')).status, 'running');
+    assert.equal((await repository.getTask(protectedTask.id, 'alice')).status, 'cancellation_requested');
     count++;
     console.log('ok recovery rejects wrong run and ambiguous duplicate persisted application runs');
     const legacy = await create(service);
@@ -156,6 +222,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     const blocked = await create(service);
     await service.executeTask(blocked.id);
     await repository.updateTask(blocked.id, { status: 'cancellation_requested' });
+    retainedUnknown = true;
     const blockedInput = { mode: 'native-agent', runtimeId: 'openclaw',
       conversationId: blocked.repository_context.nativeAgent.conversationId,
       turnId: crypto.randomUUID(), objective: 'Next user turn' };
@@ -165,6 +232,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     assert.equal(conflict.taskId, blocked.id);
     assert.equal((await repository.getTask(blocked.id, 'alice')).status, 'cancellation_requested');
     const sendCount = sends;
+    retainedUnknown = false;
     retainedCancellation = true;
     await db.query(`UPDATE frost_agent_tasks SET repository_context=
       repository_context #- '{nativeAgent,transport}' WHERE id=$1`, [blocked.id]);

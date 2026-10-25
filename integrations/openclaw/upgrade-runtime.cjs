@@ -5,6 +5,7 @@ const path = require('node:path');
 const { patchDeferredResultProjection, patchDeferredSearchExactOperation,
   patchUnknownDirectToolRecovery } = require('./deferred-result-projection.cjs');
 const { patchCompactionThinkingOverride } = require('./compaction-thinking-override.cjs');
+const { prepareDurableTerminalPatch } = require('./durable-terminal-receipts.cjs');
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Release transport anchor missing or ambiguous');
@@ -73,10 +74,12 @@ function patchRelease(root) {
   const compactionPatched = patchCompactionThinkingOverride(fs.readFileSync(compactionFile, 'utf8'));
   const admissionFile = path.join(root, 'dist', 'agent-core-CTKWI3oI.mjs');
   const admissionPatched = patchUnknownDirectToolRecovery(fs.readFileSync(admissionFile, 'utf8'));
+  const terminalOutputs = prepareDurableTerminalPatch(root);
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
     [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],
     [`${admissionFile}.${process.pid}.tmp`, admissionFile, admissionPatched],
+    ...terminalOutputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
     [`${exactFetch}.${process.pid}.tmp`, exactFetch, fetchSource]];
   try {
     for (const [temporary, , content] of staged) fs.writeFileSync(temporary, content, { flag: 'wx' });

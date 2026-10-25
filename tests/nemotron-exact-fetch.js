@@ -4,8 +4,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
-const { patchManagedNemotronContextClamp, patchRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
+const { patchManagedNemotronContextClamp, patchRelease: patchQualifiedRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
   exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
   patchUnknownDirectToolRecovery, ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION } =
@@ -391,6 +392,19 @@ async function checkDeferredProjection() {
 }
 
 function checkReleasePatcher() {
+  const patcherFile = require.resolve('../integrations/openclaw/upgrade-runtime.cjs');
+  const patcherRequire = createRequire(patcherFile);
+  let terminalPreparationUnavailable = true;
+  const terminalSource = 'export const syntheticTerminalFixture = true;';
+  // Synthetic transport fixtures cannot impersonate the hash-pinned native terminal owners.
+  const patchRelease = vm.compileFunction(fs.readFileSync(patcherFile, 'utf8')
+    + '\nreturn module.exports.patchRelease;', ['require', 'module', '__dirname'])(
+    name => name === './durable-terminal-receipts.cjs'
+      ? { prepareDurableTerminalPatch: root => {
+        if (terminalPreparationUnavailable) throw new Error('Synthetic terminal preparation unavailable');
+        return [[path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), terminalSource]];
+      } } : patcherRequire(name),
+    { exports: {} }, path.dirname(patcherFile));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
   const directory = path.join(root, 'node_modules', '@openclaw', 'ai', 'dist');
   const simple = path.join(directory, 'provider-transport-turn-state-O5JWdUL4.mjs');
@@ -462,7 +476,20 @@ if (clampedMaxTokens > remainingBudget) {
     }
     assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false);
     fs.writeFileSync(admission, admissionSource);
+    assert.throws(() => patchQualifiedRelease(root),
+      error => error.code === 'ENOENT' && error.path.endsWith('agent-job-DnnZJ7iX.mjs'),
+      'The production patcher must not accept synthetic, unqualified terminal owners');
+    assert.throws(() => patchRelease(root), /Synthetic terminal preparation unavailable/);
+    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
+      [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
+      assert.equal(fs.readFileSync(file, 'utf8'), expected,
+        'Terminal preparation failure must prevent all earlier release writes');
+    }
+    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false);
+    terminalPreparationUnavailable = false;
     patchRelease(root);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), 'utf8'),
+      terminalSource, 'Prepared terminal outputs participate in the existing staged release writes');
     assert.match(fs.readFileSync(simple, 'utf8'),
       /withNemotronExactBudget\(model, getAiTransportHost\(\).buildModelFetch\(model\)\)/);
     const patchedManaged = fs.readFileSync(managed, 'utf8');
