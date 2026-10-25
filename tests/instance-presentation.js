@@ -284,6 +284,18 @@ function testThemeAssets() {
     const resolved = effectiveModels({}, { ...DEFAULT_INSTANCE_SETTINGS.design, themeId: theme.id }, publicDir);
     if (theme.id === 'frost') {
       assert.equal(resolved.modelTexture, '', 'Do not inject a video into the Frost image loader');
+    } else if (theme.id === 'gaia') {
+      assert.equal(resolved.mainModel, 'tree.glb');
+      assert.equal(resolved.modelTexture, 'tree-texture.png');
+      const image = PNG.sync.read(fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture)));
+      assert.equal(image.width, 1149);
+      assert.equal(image.height, 1149);
+      const custom = effectiveModels({}, {
+        ...DEFAULT_INSTANCE_SETTINGS.design, themeId: 'gaia',
+        modelOverride: 'custom.glb', modelTextureOverride: 'custom.png',
+      }, publicDir);
+      assert.equal(custom.mainModel, 'custom.glb');
+      assert.equal(custom.modelTexture, 'custom.png');
     } else {
       assert.equal(resolved.modelTexture, `theme-${theme.id}-matcap.png`);
       const bytes = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
@@ -302,6 +314,16 @@ function testThemeAssets() {
     assert.ok(json.meshes.length > 0);
     assert.ok(json.accessors.some(accessor => accessor.type === 'VEC3' && accessor.count > 30));
     assert.equal(json.buffers[0].uri, undefined, 'Default GLB geometry must be self-contained');
+    if (theme.id === 'gaia') {
+      const primitives = json.meshes.flatMap(mesh => mesh.primitives);
+      assert.equal(primitives.length, 658);
+      assert.equal(primitives.filter(primitive => primitive.attributes.TEXCOORD_0 !== undefined).length, 650);
+      for (const primitive of primitives.filter(item => item.attributes.TEXCOORD_0 !== undefined)) {
+        const uv = json.accessors[primitive.attributes.TEXCOORD_0];
+        assert.equal(uv.type, 'VEC2');
+        assert.equal(uv.count, json.accessors[primitive.attributes.POSITION].count);
+      }
+    }
   }
 }
 
@@ -349,6 +371,38 @@ function testThemeMatcap() {
   context.fitGaiaTreeViewport(tree, 1280, 900);
   assert.equal(tree.scale.value, 1);
   assert.equal(tree.position.x, 0);
+}
+
+function testTreeTexture() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-assets.js'), 'utf8');
+  const helper = source.slice(source.indexOf('export function applyThemeTexture'),
+    source.indexOf('export function applyThemeMatcap')).replace('export ', '');
+  assert(helper.includes('texture.flipY = false'));
+  const original = { clone() { return { color: { set(value) { this.value = value; } } }; }, dispose() {} };
+  const mesh = uv => ({ isMesh: true, name: 'tree', material: original,
+    geometry: { getAttribute: name => uv && name === 'uv' ? {} : null } });
+  const mapped = mesh(true), unmapped = mesh(false);
+  let matcaps = 0;
+  const context = { THREE: { SRGBColorSpace: 'srgb' }, applyThemeMatcap() { matcaps++; return 1; } };
+  vm.runInNewContext(helper, context);
+  const texture = {};
+  const model = { traverse(fn) { [mapped, unmapped].forEach(fn); } };
+  assert.equal(context.applyThemeTexture(model, texture, '/images/tree-texture.png'), 1);
+  assert.equal(mapped.material.map, texture);
+  assert.equal(mapped.material.color.value, 0xffffff);
+  assert.equal(texture.flipY, false);
+  assert.equal(texture.colorSpace, 'srgb');
+  assert.equal(unmapped.material, original, 'Unmapped accent meshes retain original GLB materials');
+  assert.equal(matcaps, 0, 'Bark image must use UVs, never view-space matcap');
+  context.applyThemeTexture(model, {}, '/images/custom.png');
+  assert.equal(matcaps, 1, 'Existing custom texture behavior is preserved');
+  const broken = helper.replace("filename.split('/').pop() !== 'tree-texture.png'", 'true');
+  assert.notEqual(broken, helper);
+  vm.runInNewContext(broken, context);
+  const control = mesh(true);
+  context.applyThemeTexture({ traverse(fn) { fn(control); } }, {}, 'tree-texture.png');
+  assert.throws(() => assert.notEqual(control.material, original),
+    'Planted matcap-only regression must fail actual UV texture assertion');
 }
 
 async function testThemePreviewLoading() {
@@ -598,6 +652,7 @@ async function testFrostAccentOverride() {
   await testThemeAdmin();
   testThemeAssets();
   testThemeMatcap();
+  testTreeTexture();
   await testThemePreviewLoading();
   testTreeOrientationAndSpineVisibility();
   const { getTheme } = require('../lib/instanceThemes');
@@ -634,7 +689,7 @@ async function testFrostAccentOverride() {
   assert.equal(fallback.resolvedAssets.modelPath, '/models/fox.glb');
   assert.equal(fallback.resolvedAssets.modelAvailable, false);
   const nature = resolveTheme('gaia', '/public', () => false);
-  assert.equal(nature.resolvedAssets.modelPath, 'procedural-tree');
+  assert.equal(nature.resolvedAssets.modelPath, null);
 
   const repository = atomicMemoryRepository();
   const crypto = {
@@ -799,7 +854,7 @@ async function testFrostAccentOverride() {
       assert.equal(persistence.read().defaults.coderain, themeId === 'technology');
       assert.equal(persistence.read().defaults.jellyfish, themeId === 'gaia');
       assert.equal(effectiveModels(persistence.read(), result.body.design).mainModel,
-        themeId === 'gaia' ? '' : 'scifi_drone2.glb');
+        themeId === 'gaia' ? 'tree.glb' : 'scifi_drone2.glb');
       assert.equal(persistence.read().defaults.music, 'off');
       assert.equal(persistence.read().defaults.musicLoggedIn, true);
       assert.equal(persistence.read().defaults.frostMicEnabled, false);

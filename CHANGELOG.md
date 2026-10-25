@@ -3,6 +3,12 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## 5.35.7 (2026-10-25)
+
+### Added
+
+* **theme:** add selectable tree GLB and UV texture defaults for GAIA Nature while preserving saved model and texture overrides.
+
 ## 5.35.6 (2026-10-24)
 
 ### Added

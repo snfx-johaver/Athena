@@ -13,7 +13,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
-import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=3';
+import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyThemeTexture,
+  attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=4';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -883,9 +884,8 @@ class ArcticFox {
 
   _setTextureOnModel() {
     if (!this.textureMap || !this.model) return;
-    console.log('[scene] Applying texture as matcap to model');
-    const applied = applyThemeMatcap(this.model, this.textureMap);
-    console.log('[scene] Matcap texture applied to', applied, 'meshes');
+    const applied = applyThemeTexture(this.model, this.textureMap, this.pendingTexture);
+    console.log('[scene] Theme texture applied to', applied, 'meshes');
   }
 
   update(time) {

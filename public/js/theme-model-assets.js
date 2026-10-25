@@ -14,6 +14,28 @@ export function orientThemeModel(model, filename) {
   return model;
 }
 
+export function applyThemeTexture(model, texture, filename, options = {}) {
+  if (filename.split('/').pop() !== 'tree-texture.png') return applyThemeMatcap(model, texture, options);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.flipY = false;
+  let applied = 0;
+  model.traverse(child => {
+    if (!child.isMesh || !child.geometry.getAttribute('uv') || /eye|iris|pupil/i.test(child.name || '')) return;
+    const previous = Array.isArray(child.material) ? child.material : [child.material];
+    const materials = previous.map(material => {
+      const mapped = material.clone();
+      mapped.map = texture;
+      if (mapped.color) mapped.color.set(0xffffff);
+      mapped.needsUpdate = true;
+      return mapped;
+    });
+    child.material = Array.isArray(child.material) ? materials : materials[0];
+    previous.forEach(material => material.dispose());
+    applied++;
+  });
+  return applied;
+}
+
 export function applyThemeMatcap(model, texture, { canopyOnly = false } = {}) {
   texture.colorSpace = THREE.SRGBColorSpace;
   let applied = 0;

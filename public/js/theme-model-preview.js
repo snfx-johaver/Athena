@@ -42,12 +42,14 @@
     modules ||= Promise.all([
       import('three'),
       import('three/addons/loaders/GLTFLoader.js'),
-      import('./theme-model-assets.js?v=3'),
+      import('./theme-model-assets.js?v=4'),
     ]).catch(error => {
       modules = null;
       throw error;
     });
-    const [THREE, { GLTFLoader }, { buildProceduralGaiaTree, applyThemeMatcap, attachEstimatedEyeGlow, orientThemeModel, isTreeModel }] = await modules;
+    const [THREE, { GLTFLoader }, {
+      buildProceduralGaiaTree, applyThemeTexture, attachEstimatedEyeGlow, orientThemeModel, isTreeModel,
+    }] = await modules;
     if (current !== revision) return;
     const group = new THREE.Group();
     const procedural = !design.modelOverride && theme.assets.model.kind === 'procedural';
@@ -63,7 +65,7 @@
         : theme.id === 'frost' ? '' : theme.assets.texture.path;
       if (texture) {
         const map = await loadAsset(new THREE.TextureLoader(), texture, 'texture');
-        const applied = applyThemeMatcap(main, map, { canopyOnly: procedural });
+        const applied = applyThemeTexture(main, map, texture, { canopyOnly: procedural });
         if (!applied) {
           map.dispose();
           throw new Error('Texture did not apply to any model meshes');
