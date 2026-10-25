@@ -60,9 +60,10 @@
         : (await loadAsset(loader, '/models/' + encodeURIComponent(filename), 'main model')).scene;
       if (!procedural) orientThemeModel(main, filename);
       group.add(main);
-      const texture = design.modelTextureOverride === 'none' ? '' : design.modelTextureOverride
+      let texture = design.modelTextureOverride === 'none' ? '' : design.modelTextureOverride
         ? '/images/' + encodeURIComponent(design.modelTextureOverride)
         : theme.id === 'frost' ? '' : theme.assets.texture.path;
+      if (theme.id === 'gaia' && design.modelTextureOverride === 'fox.webp') texture = '/images/fox-nature.webp';
       if (texture) {
         const map = await loadAsset(new THREE.TextureLoader(), texture, 'texture');
         const applied = applyThemeTexture(main, map, texture, { canopyOnly: procedural });

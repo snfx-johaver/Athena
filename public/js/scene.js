@@ -15,6 +15,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
 import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyThemeTexture,
   attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=4';
+import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=1';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -506,6 +507,11 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, 10, 75); // closer starting distance
 
 function applyResponsiveHeroComposition() {
+  if (natureJourney) {
+    natureJourney.resize(camera, window.innerWidth, window.innerHeight);
+    natureJourney.follow(camera, scroll01);
+    return;
+  }
   if (gaiaTree) fitGaiaTreeViewport(gaiaTree);
   if (!fox) return;
   const width = window.innerWidth;
@@ -3058,7 +3064,7 @@ function whenCriticalAssetsReady(assets) {
 }
 
 // ---- INIT & ANIMATE ----
-let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground, gaiaTree;
+let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground, gaiaTree, natureJourney;
 let scrollProgress = 0;
 let scroll01 = 0;
 let smoothScroll = 0;
@@ -3123,9 +3129,10 @@ async function init() {
 
   // ---- Build scene objects with progress ----
   if (!isAdminPage) {
+    const natureRootMode = usesNatureRootJourney(instanceThemeId, mainModel);
     fox = new ArcticFox();
     applyResponsiveHeroComposition();
-    fox.glowingEyesEnabled = glowingEyes && !isTreeModel(mainModel);
+    fox.glowingEyesEnabled = glowingEyes && !isTreeModel(mainModel) && !natureRootMode;
     const useProceduralTree = instanceThemeId === 'gaia' && !mainModel;
     if (useProceduralTree) {
       fox.group.visible = false;
@@ -3133,6 +3140,18 @@ async function init() {
       scene.add(gaiaTree);
     } else if (mainModel) {
       fox.loadModel(mainModel);
+      if (natureRootMode) {
+        fox.ready = fox.ready.then(() => {
+          if (!fox.model) return;
+          natureJourney = new NatureRootJourney(fox.model, {
+            mobile: isMobile, reducedMotion: prefersReducedMotion,
+          });
+          applyResponsiveHeroComposition();
+        }).catch(error => {
+          console.error('[scene] Failed to initialize Nature root journey:', error);
+          throw error;
+        });
+      }
     }
     if (modelTexture && useProceduralTree) {
       fox.textureReady = new THREE.TextureLoader().loadAsync('/images/' + encodeURIComponent(modelTexture))
@@ -3162,7 +3181,7 @@ async function init() {
     }
     updateLoader('LIGHTING');
 
-    if (spineModel !== 'none') {
+    if (spineModel !== 'none' && !natureRootMode) {
       spine = new DigitalSpine();
       if (spineModel) {
         spine.loadModel(spineModel);
@@ -3211,8 +3230,12 @@ async function init() {
   // --- PERFORMANCE: Use passive scroll listener ---
   window.addEventListener('scroll', () => {
     const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-    scrollProgress = window.scrollY / maxScroll;
+    scrollProgress = window.scrollY / Math.max(1, maxScroll);
     scroll01 = THREE.MathUtils.clamp(scrollProgress || 0, 0, 1);
+    if (natureJourney && prefersReducedMotion) {
+      natureJourney.follow(camera, scroll01);
+      composer.render();
+    }
   }, { passive: true });
 
   // --- PERFORMANCE: Debounced resize handler ---
@@ -3228,6 +3251,7 @@ async function init() {
       bloom.resolution.set(w, h);
       if (abstractBackground) abstractBackground.resize(w, h);
       applyResponsiveHeroComposition();
+      if (prefersReducedMotion) composer.render();
     }, 100);
   });
 
@@ -3277,6 +3301,9 @@ function restartSceneAnimationFrame() {
 }
 
 window.addEventListener('pagehide', cancelSceneAnimationFrame);
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) natureJourney?.dispose();
+});
 window.addEventListener('pageshow', restartSceneAnimationFrame);
 
 // ---- PERFORMANCE: FPS monitoring + adaptive quality ----
@@ -3380,7 +3407,9 @@ function animate() {
   // ---- Smooth camera path along spine ----
   updateCameraDolly();
 
-  if (scrollProgress < 0.02) {
+  if (natureJourney) {
+    natureJourney.follow(camera, scroll01);
+  } else if (scrollProgress < 0.02) {
     // Hero: standard dolly-in with parallax
     const narrow = window.innerWidth <= 768;
     camera.position.x += ((narrow ? mouse.sx * 4 : mouse.sx * 15) - camera.position.x) * 0.02;
@@ -3417,7 +3446,8 @@ function animate() {
   }
 
   // Update all
-  if (fox) fox.update(time);
+  if (fox && !natureJourney) fox.update(time);
+  if (natureJourney) natureJourney.update(time);
   if (gaiaTree) gaiaTree.rotation.y = Math.sin(time * 0.12) * 0.025;
   if (modelGlow && modelGlow.visible) {
     modelGlow.children.forEach(m => { m.material.uniforms.uTime.value = time; });

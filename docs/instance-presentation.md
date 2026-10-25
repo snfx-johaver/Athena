@@ -32,9 +32,26 @@ Uploads are written under `public/uploads/identity` and `public/uploads/music`.
 Public branding and theme configuration are available through
 `GET /api/instance/presentation` and are also included in
 `GET /api/settings/public`. Theme variants share the same layouts and
-components; theme assets use the existing model loader, with a procedural
-canopy for GAIA Nature and an existing model fallback when an optional asset
-is unavailable. Frost continues to use the current model and visual defaults.
+components; theme assets use the existing model loader. GAIA Nature defaults
+to the supplied `tree.glb` and the green `fox-nature.webp` matcap, with an
+existing model fallback when an optional asset is unavailable. Frost continues
+to use the current model and visual defaults.
+
+Only GAIA with `tree.glb` uses the root journey: branch bounds anchor a larger
+canopy at the hero centre; document scroll moves the camera down the model's
+roots. Green particles follow sampled branch, trunk and primary-root surfaces,
+fading in at the branch tips and out at the root ends. Mobile uses fewer
+particles, reduced motion freezes their animation while allowing scroll
+navigation, and page teardown disposes the particle resources. Other themes
+and custom models retain their existing composition and spine.
+
+`fox-nature.webp` is a lossless green-balanced derivative of `fox.webp` at the
+same 1024x1536 resolution; the original remains unchanged. The RGB transform
+is `R*0.78`, `min(255,G*0.94+max(R,B)*0.14)`, `B*0.8`, preserving alpha.
+Only a GAIA selection of the exact built-in `fox.webp` is presented as the
+greener derivative, in both public settings and the Admin preview. No saved
+database values are rewritten; other custom textures and **None** survive
+unchanged. Both original and derived textures remain selectable.
 
 In Admin, **Content > Pages & Order** owns page ordering and visibility.
 **Layout & Theme** opens the theme page directly, without a redundant Theme tab.

@@ -250,12 +250,13 @@ function testTreeOrientationAndSpineVisibility() {
   }
   }
   const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
-  const branch = scene.slice(scene.indexOf("    if (spineModel !== 'none')"), scene.indexOf("    updateLoader('NERVOUS SYSTEM')"));
+  const branch = scene.slice(scene.indexOf("    if (spineModel !== 'none' && !natureRootMode)"), scene.indexOf("    updateLoader('NERVOUS SYSTEM')"));
   assert.ok(branch.length > 100);
   for (const [choice, expected] of [['none', []], ['', ['procedural']], ['spine.glb', ['spine.glb']]]) {
     const loaded = [];
     vm.runInNewContext(branch, {
       spineModel: choice,
+      natureRootMode: false,
       DigitalSpine: class {
         loadModel(name) { loaded.push(name); }
         buildNervousSystem() { loaded.push('procedural'); }
@@ -263,6 +264,8 @@ function testTreeOrientationAndSpineVisibility() {
     });
     assert.deepEqual(loaded, expected);
   }
+  vm.runInNewContext(branch, { spineModel: 'spine.glb', natureRootMode: true,
+    DigitalSpine: class { constructor() { throw new Error('Nature must not load unrelated spine'); } } });
   assert.match(scene, /orientThemeModel\(obj, filename\)/);
   assert.match(scene, /orientThemeModel\(model, filename\)/);
   const preview = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'theme-model-preview.js'), 'utf8');
@@ -286,16 +289,21 @@ function testThemeAssets() {
       assert.equal(resolved.modelTexture, '', 'Do not inject a video into the Frost image loader');
     } else if (theme.id === 'gaia') {
       assert.equal(resolved.mainModel, 'tree.glb');
-      assert.equal(resolved.modelTexture, 'tree-texture.png');
-      const image = PNG.sync.read(fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture)));
-      assert.equal(image.width, 1149);
-      assert.equal(image.height, 1149);
+      assert.equal(resolved.modelTexture, 'fox-nature.webp');
+      const image = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
+      assert.equal(image.toString('ascii', 0, 4), 'RIFF');
+      assert.equal(image.toString('ascii', 8, 12), 'WEBP');
       const custom = effectiveModels({}, {
         ...DEFAULT_INSTANCE_SETTINGS.design, themeId: 'gaia',
         modelOverride: 'custom.glb', modelTextureOverride: 'custom.png',
       }, publicDir);
       assert.equal(custom.mainModel, 'custom.glb');
       assert.equal(custom.modelTexture, 'custom.png');
+      const foxDesign = { ...DEFAULT_INSTANCE_SETTINGS.design, modelTextureOverride: 'fox.webp' };
+      assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'gaia' }, publicDir).modelTexture, 'fox-nature.webp');
+      assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'frost' }, publicDir).modelTexture, 'fox.webp');
+      assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'space' }, publicDir).modelTexture, 'fox.webp');
+      assert.equal(effectiveModels({}, { ...foxDesign, themeId: 'gaia', modelTextureOverride: 'none' }, publicDir).modelTexture, '');
     } else {
       assert.equal(resolved.modelTexture, `theme-${theme.id}-matcap.png`);
       const bytes = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
@@ -403,6 +411,37 @@ function testTreeTexture() {
   context.applyThemeTexture({ traverse(fn) { fn(control); } }, {}, 'tree-texture.png');
   assert.throws(() => assert.notEqual(control.material, original),
     'Planted matcap-only regression must fail actual UV texture assertion');
+}
+
+function testNatureJourney() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'nature-root-journey.js'), 'utf8');
+  const pure = source.slice(source.indexOf('export function usesNatureRootJourney'),
+    source.indexOf('// Follow')).replaceAll('export ', '');
+  const context = {};
+  vm.runInNewContext(pure, context);
+  assert.equal(context.usesNatureRootJourney('gaia', 'tree.glb'), true);
+  for (const theme of ['frost', 'space', 'technology']) {
+    assert.equal(context.usesNatureRootJourney(theme, 'tree.glb'), false);
+  }
+  assert.equal(context.usesNatureRootJourney('gaia', 'fox.glb'), false);
+  assert.equal(context.natureParticleOpacity(0), 0);
+  assert.equal(context.natureParticleOpacity(1), 0);
+  assert.ok(context.natureParticleOpacity(0.04) < context.natureParticleOpacity(0.1));
+  assert.ok(context.natureParticleOpacity(0.96) < context.natureParticleOpacity(0.8));
+  assert.equal(context.natureParticleOpacity(0.5), 1);
+  const mutant = pure.replace("themeId === 'gaia' &&", '');
+  assert.notEqual(mutant, pure);
+  vm.runInNewContext(mutant, context);
+  assert.throws(() => assert.equal(context.usesNatureRootJourney('frost', 'tree.glb'), false),
+    'Planted cross-theme leak must fail');
+  const scene = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'scene.js'), 'utf8');
+  assert.ok(scene.includes('usesNatureRootJourney(instanceThemeId, mainModel)'));
+  assert.ok(scene.includes("spineModel !== 'none' && !natureRootMode"));
+  assert.ok(scene.includes('if (fox && !natureJourney) fox.update(time)'));
+  assert.ok(scene.includes('natureJourney.follow(camera, scroll01)'));
+  assert.ok(source.includes('this.reducedMotion ? 0 : time'));
+  assert.ok(source.includes('mobile ? 160 : 384'));
+  assert.ok(source.includes('this.points.geometry.dispose()'));
 }
 
 async function testThemePreviewLoading() {
@@ -653,6 +692,7 @@ async function testFrostAccentOverride() {
   testThemeAssets();
   testThemeMatcap();
   testTreeTexture();
+  testNatureJourney();
   await testThemePreviewLoading();
   testTreeOrientationAndSpineVisibility();
   const { getTheme } = require('../lib/instanceThemes');
