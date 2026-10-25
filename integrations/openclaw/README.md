@@ -470,6 +470,13 @@ positive control. No tool dispatch or model inference occurs. Run
 `python3 tests/nemotron-tool-parser-replay.py` in the installed vLLM environment,
 then pass its JSON output (or a fixture file) to
 `node tests/nemotron-tool-replay.cjs <installed-ai-dist> <fixture>`.
+An optional third argument, `<installed-native-dist>`, also exercises the
+installed Tool Search preparer with synthetic board parameters inside a correct
+`{id,args}` envelope. The native terminal decoder preserves that envelope, and
+the preparer leaves a top-level selector unchanged. Selectorless, doubly
+wrapped and planted envelope-stripping controls distinguish native preparation
+from model generation. This check executes no tool and cannot attribute a
+historical selectorless call or a no-tool timeout to the model or transport.
 The no-argument unit variant checks synthetic wire fixtures only, not the
 installed parser. These controls do not recover historical raw HTTP/SSE or
 prove the exact model-generated XML; they do not justify SNFX coercion or
@@ -1230,6 +1237,28 @@ the shared workspace skills directory, enable `snfx-market-data`, add
 `stock_quote` to AUREUS's tool allowlist, and add `stock-tracker` to AUREUS's
 skills list. The tool accepts only a bounded ticker symbol and caches provider
 responses for one minute.
+
+## Native browser interaction state
+
+The native Browser inspector can return `paused: false` without a resident
+`browserTab`; that is not a running browser. SNFX projects a separate `running`
+boolean without exposing native profile or target selectors. Inspection does
+not launch Chromium. Only explicit open/resume starts the view; frame, navigate
+and action requests fail explicitly until it is running. A successful open
+without a native tab is an invalid response, not a ready state.
+
+Selecting a different browser view retires the previous screenshot and address.
+Open/resume preserves the current page; Go opens an inactive view or navigates
+a running one to the entered address. An explicit server-side open with a URL
+honors that address on an existing view, without replaying navigation when a
+new widget is first created.
+
+Disposable qualification against the pinned native image used actual native
+dashboard handlers, Chromium, and the native screencast WebSocket/JPEG transport
+with synthetic loopback pages, read-only source binds and no external network.
+Session admission was fixture-injected; this does not qualify a deployed SDK
+connection, live browser permissions or model-directed browsing. Its disposable
+Chromium sandbox setting does not alter the deployed runtime configuration.
 
 ## Browser OpenClaw Talk
 

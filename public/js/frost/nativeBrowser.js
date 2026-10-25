@@ -62,7 +62,9 @@
         if (!response.ok) throw new Error(result.message || 'Native browser request failed.');
         if (result.available !== true || !Array.isArray(result.dashboards)
             || result.dashboard && (typeof result.dashboard.name !== 'string'
-              || typeof result.dashboard.instanceId !== 'string')) {
+              || typeof result.dashboard.instanceId !== 'string'
+              || typeof result.dashboard.running !== 'boolean' || typeof result.dashboard.paused !== 'boolean'
+              || typeof result.dashboard.url !== 'string')) {
           throw new Error('OpenClaw returned an invalid browser view.');
         }
         if (result.frame && (result.frame.mimeType !== 'image/jpeg' || typeof result.frame.image !== 'string'
@@ -73,7 +75,8 @@
         }
         view = result;
         options.status(result.frame ? 'Native browser snapshot received. Controls act in this conversation.'
-          : result.dashboard ? result.dashboard.paused ? 'Native browser paused.' : 'Native browser ready. Refresh its view.'
+          : result.dashboard ? result.dashboard.paused ? 'Native browser paused.'
+            : result.dashboard.running ? 'Native browser ready. Refresh its view.' : 'Open the native browser to start this view.'
             : 'Enter an address to open an isolated native browser.');
         return view;
       } catch (error) {
@@ -171,7 +174,7 @@
       void run('act', { action: { kind: 'insertText', text: value } });
     });
     var open = button('Open / resume', function() {
-      void run('open', address.value ? { url: address.value } : {});
+      void run('open', !(lastView && lastView.dashboard) && address.value ? { url: address.value } : {});
     });
     var refresh = button('Refresh view', function() { void run('frame'); });
     var pause = button('Pause', function() { void run('pause'); });
@@ -183,7 +186,7 @@
     navigation.prepend(address);
     navigation.addEventListener('submit', function(event) {
       event.preventDefault();
-      void run(lastView && lastView.dashboard ? 'navigate' : 'open', { url: address.value });
+      void run(lastView && lastView.dashboard && lastView.dashboard.running ? 'navigate' : 'open', { url: address.value });
     });
     select.addEventListener('change', function() {
       void run('state', select.value ? { name: select.value } : {});
@@ -193,10 +196,14 @@
       fetch: options.fetch || function(url, init) { return window.snfxCsrfFetch(url, init); },
       status: function(message) { status.textContent = message; },
       render: function(view, busy) {
+        var previousDashboard = lastView && lastView.dashboard;
+        var nextDashboard = view && view.dashboard;
+        var changedView = !previousDashboard || !nextDashboard
+          || previousDashboard.name !== nextDashboard.name || previousDashboard.instanceId !== nextDashboard.instanceId;
         lastView = view;
         host.setAttribute('aria-busy', busy ? 'true' : 'false');
         open.disabled = go.disabled = address.disabled = select.disabled = busy;
-        controls.forEach(function(control) { control.disabled = busy || !view || !view.dashboard || view.dashboard.paused; });
+        controls.forEach(function(control) { control.disabled = busy || !view || !view.dashboard || !view.dashboard.running; });
         if (view && view.dashboards) {
           select.replaceChildren();
           view.dashboards.forEach(function(dashboard) {
@@ -219,6 +226,7 @@
           image.removeAttribute('src');
           image.hidden = true;
           screen.disabled = true;
+          if (!busy && changedView) address.value = nextDashboard ? nextDashboard.url : '';
         }
       },
     });

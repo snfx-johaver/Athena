@@ -24,7 +24,7 @@ function fixture(create = createNativeBrowser) {
   const state = { conversation: agent, sessionId: 'physical-1', revision: 'lifecycle-1',
     widget: { name: 'snfx-browser', instanceId: 'browser-instance-1', revision: 1,
       contentKind: 'plugin', pluginKind: 'browser:dashboard', props: { url: 'https://fixture.invalid/' } },
-    paused: false, stops: 0, connections: 0, frames: 0, selected: true, otherWidgets: [] };
+    paused: false, running: true, stops: 0, connections: 0, frames: 0, selected: true, otherWidgets: [] };
   const readConversation = async (owner, conversationId) => owner === 'fixture-owner' && conversationId === id
     ? state.conversation : null;
   const board = () => ({ sessionKey: state.boardKey || sessionKey,
@@ -53,10 +53,11 @@ function fixture(create = createNativeBrowser) {
       assert.equal(params.agentId, 'main');
       assert.deepEqual(params.dashboard, { name: state.widget.name, instanceId: state.widget.instanceId });
       if (params.path === '/dashboard') {
-        if (params.method === 'POST') state.paused = false;
-        if (params.method === 'DELETE') state.paused = true;
+        if (params.method === 'POST') { state.paused = false; state.running = !state.openWithoutTab; }
+        if (params.method === 'DELETE') { state.paused = true; state.running = false; }
         return { sessionKey, ...params.dashboard, paused: state.paused,
-          url: state.widget.props.url, browserTab: { profile: 'private-native-profile', targetId: 'private-target' } };
+          url: state.widget.props.url, ...(state.running
+            ? { browserTab: { target: 'host', profile: 'private-native-profile', targetId: 'private-target' } } : {}) };
       }
       if (params.path === '/screencast') return { token: 'a'.repeat(48),
         wsPath: '/browser/screencast?token=' + 'a'.repeat(48), expiresAtMs: Date.now() + 60000 };
@@ -84,6 +85,7 @@ test('native browser derives the existing owned main session and projects only n
   assert.equal(f.calls[0].params.key, binding.sessionKey);
   assert.deepEqual(result.frame, image);
   assert.equal(result.dashboard.instanceId, 'browser-instance-1');
+  assert.equal(result.dashboard.running, true);
   assert.equal(result.dashboard.browserTab, undefined);
   assert.equal(result.token, undefined);
   assert.equal(f.state.stops, 1);
@@ -104,11 +106,51 @@ test('missing session/widget is created only by explicit open with a URL, withou
   assert.deepEqual(put.params.content, { kind: 'plugin', pluginKind: 'browser:dashboard',
     props: { url: 'https://fixture.invalid/start' } });
   assert.equal(f.calls.some(call => call.method === 'board.update'), false);
+  assert.equal(f.calls.some(call => call.params.path === '/navigate'), false,
+    'A newly created widget must not navigate twice');
   assert.deepEqual(f.state.otherWidgets, [{ name: 'snfx-browser', contentKind: 'html', html: 'Keep this unrelated native widget' }]);
   const invalid = fixture();
   invalid.state.widget = null;
   await assert.rejects(invalid.execute('open'), /Enter an address/);
   assert.equal(invalid.calls.some(call => call.method === 'board.widget.put'), false);
+});
+
+test('native inspect without a resident tab is not ready; only explicit open starts it and honors a new address', async () => {
+  const f = fixture();
+  f.state.running = false;
+  const inspected = await f.execute('state');
+  assert.equal(inspected.dashboard.paused, false, 'Native inspect may be unpaused without a resident browser');
+  assert.equal(inspected.dashboard.running, false);
+  assert.equal(f.state.frames, 0);
+  for (const operation of ['frame', 'navigate', 'act']) {
+    await assert.rejects(f.execute(operation, { instanceId: 'browser-instance-1',
+      ...(operation === 'navigate' ? { url: 'https://fixture.invalid/new' } : {}),
+      ...(operation === 'act' ? { action: { kind: 'press', key: 'Enter' } } : {}) }),
+    error => error.code === 'native_browser_not_running');
+  }
+  assert.equal(f.calls.some(call => ['/act', '/navigate', '/screencast'].includes(call.params.path)), false);
+  const opened = await f.execute('open', { url: 'https://fixture.invalid/new' });
+  assert.equal(opened.dashboard.running, true);
+  assert.deepEqual(f.calls.find(call => call.params.path === '/navigate').params.body,
+    { url: 'https://fixture.invalid/new' }, 'Explicit open with a new URL must not silently ignore it');
+  const brokenOpen = fixture();
+  brokenOpen.state.openWithoutTab = true;
+  await assert.rejects(brokenOpen.execute('open'), /did not start/);
+  assert.equal(brokenOpen.state.frames, 0);
+  const filename = require.resolve('../lib/nativeBrowser');
+  const source = fs.readFileSync(filename, 'utf8');
+  const guard = 'if (!dashboard.running) fail(';
+  assert.equal(source.split(guard).length, 2);
+  const changed = new Module(filename, module);
+  changed.filename = filename;
+  changed.paths = module.paths;
+  changed._compile(source.replace(guard, 'if (false) fail('), filename);
+  const mutated = fixture(changed.exports.createNativeBrowser);
+  mutated.state.running = false;
+  await assert.rejects(assert.rejects(mutated.execute('act', { instanceId: 'browser-instance-1',
+    action: { kind: 'press', key: 'Enter' } }), /Open the native browser/), /Missing expected rejection/);
+  assert.equal(mutated.calls.some(call => call.params.path === '/act'), true,
+    'The planted guard removal must actually admit an action into a non-running view');
 });
 
 test('foreign ownership, disabled native mode, forged selectors and invalid actions cannot reach Gateway effects', async () => {
@@ -339,7 +381,7 @@ test('actual browser controller uses native-only routes, correct coordinate scal
       if (pending) await pending;
       return { ok: true, json: async () => ({
         available: true, dashboards: [{ name: 'snfx-browser', instanceId: 'instance' }],
-        dashboard: { name: 'snfx-browser', instanceId: 'instance', paused: false }, frame: image,
+        dashboard: { name: 'snfx-browser', instanceId: 'instance', paused: false, running: true, url: image.url }, frame: image,
       }) };
     },
   });
@@ -381,14 +423,22 @@ test('mounted native Browser controls display fixture frame data and erase scree
     doc.activeElement = new Element('launcher');
     doc.createElement = tag => new Element(tag);
     const requests = [];
+    const running = new Set();
     const mounted = ui.mount({ document: doc, accountScope: 'scope-one',
       fetch: async (url, options) => {
         const operation = url.split('/').at(-1);
-        requests.push({ operation, body: JSON.parse(options.body) });
+        const body = JSON.parse(options.body);
+        requests.push({ operation, body });
+        const name = body.name || 'snfx-browser';
+        const viewUrl = name === 'second-view' ? 'https://fixture.invalid/second' : image.url;
+        if (operation === 'open') running.add(name);
+        if (operation === 'pause') running.delete(name);
         return { ok: true, json: async () => ({ available: true,
-          dashboards: [{ name: 'snfx-browser', instanceId: 'instance', title: 'Private fixture browser' }],
-          dashboard: { name: 'snfx-browser', instanceId: 'instance', paused: operation === 'pause' },
-          ...operation !== 'state' && operation !== 'pause' ? { frame: image } : {},
+          dashboards: [{ name: 'snfx-browser', instanceId: 'instance', title: 'Private fixture browser' },
+            { name: 'second-view', instanceId: 'second-instance', title: 'Second fixture browser' }],
+          dashboard: { name, instanceId: name === 'second-view' ? 'second-instance' : 'instance',
+            paused: operation === 'pause', running: running.has(name), url: viewUrl },
+          ...operation !== 'state' && operation !== 'pause' ? { frame: { ...image, url: viewUrl } } : {},
         }) };
       } });
     const host = doc.body.children[0];
@@ -399,15 +449,33 @@ test('mounted native Browser controls display fixture frame data and erase scree
     const address = controls.find(element => element.tag === 'input' && element.type === 'url');
     await mounted.open({ conversationId: id, isCurrent: () => true });
     assert.equal(host.hidden, false);
+    assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, true);
+    assert.equal(controls.find(element => element.textContent === 'Refresh view').disabled, true);
+    assert.equal(controls.find(element => element.attributes.role === 'status').textContent,
+      'Open the native browser to start this view.');
     address.value = image.url;
     controls.find(element => element.textContent === 'Open / resume').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(screenshot.src, 'data:image/jpeg;base64,' + image.image);
+    assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, false);
     text.value = 'Synthetic browser field';
     controls.find(element => element.textContent === 'Insert text').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(requests.at(-1), { operation: 'act',
       body: { action: { kind: 'insertText', text: 'Synthetic browser field' }, name: 'snfx-browser', instanceId: 'instance' } });
+    const select = controls.find(element => element.tag === 'select');
+    select.value = 'second-view';
+    select.emit('change', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(address.value, 'https://fixture.invalid/second',
+      'Selecting another native view must retire the previous view address, not silently navigate it there');
+    assert.equal(screenshot.src, undefined);
+    assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, true);
+    address.value = 'https://fixture.invalid/requested';
+    controls.find(element => element.textContent === 'Go').emit('click', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.at(-1), { operation: 'open',
+      body: { url: 'https://fixture.invalid/requested', name: 'second-view', instanceId: 'second-instance' } });
     doc.emit('snfx-auth', { detail: { authenticated: true, accountScope: 'scope-one' } });
     assert.equal(host.hidden, false, 'Same-account auth refresh must not retire its current view');
     doc.emit('snfx-auth', { detail: { authenticated: true, accountScope: 'scope-two' } });

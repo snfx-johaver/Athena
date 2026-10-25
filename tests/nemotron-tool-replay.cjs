@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 
 async function main() {
-  const [directory, fixturePath] = process.argv.slice(2);
+  const [directory, fixturePath, runtimeDirectory] = process.argv.slice(2);
   if (Boolean(directory) !== Boolean(fixturePath)) {
     throw new Error('Pass both installed @openclaw/ai/dist directory and parser fixture JSON (path or object text), or neither');
   }
@@ -55,6 +55,33 @@ async function main() {
     'Incomplete wire JSON must fail, not look like an empty successful call');
   assert.throws(() => assert.deepEqual(decode(fixtures.direct).executive, executive),
     'String-for-object mutation must be detected');
+  const board = { boardId: 'synthetic-board', body_md: '# Synthetic board',
+    persona: 'frost', summary: 'Synthetic summary', title: 'Synthetic title' };
+  const wrapper = { id: identifier, args: board };
+  const decodedBoard = decode({ name: 'tool_call', arguments: JSON.stringify(wrapper) });
+  assert.deepEqual(decodedBoard, wrapper, 'Terminal decoding must preserve the exact board dispatcher wrapper');
+  assert.equal(Object.hasOwn(decodedBoard, 'boardId'), false, 'Board fields must not replace the dispatcher envelope');
+  assert.throws(() => assert.deepEqual(decodedBoard.args, { ...board, title: 'mutated' }),
+    'Board-argument mutation must be detected');
+  if (runtimeDirectory) {
+    const names = fs.readdirSync(runtimeDirectory).filter(name => /^tool-search-[^.]+\.mjs$/.test(name)
+      && fs.readFileSync(path.join(runtimeDirectory, name), 'utf8').includes('function createToolSearchTools('));
+    assert.equal(names.length, 1, 'Require one actual installed Tool Search dispatcher');
+    const native = await import(pathToFileURL(path.join(runtimeDirectory, names[0])).href);
+    assert.equal(typeof native.n, 'function', 'Qualified createToolSearchTools export must exist');
+    const call = native.n({ config: {} }).find(tool => tool.name === 'tool_call');
+    assert.equal(typeof call?.prepareArguments, 'function');
+    assert.strictEqual(call.prepareArguments(decodedBoard), decodedBoard,
+      'A valid top-level native selector must bypass unwrapping, not discard id/args');
+    assert.deepEqual(call.prepareArguments({ args: wrapper }), wrapper,
+      'Native doubly-wrapped-selector recovery must retain the concrete tool args');
+    const selectorless = { ...board };
+    assert.strictEqual(call.prepareArguments(selectorless), selectorless,
+      'The preparer must not invent an id for selectorless board arguments');
+    assert.throws(() => assert.deepEqual(call.prepareArguments(decodedBoard), board),
+      'A planted envelope-stripping regression must fail the same exact-wrapper assertion');
+    console.log('Installed Tool Search preparer preserved the decoded board id/args wrapper; selectorless and stripping controls passed. No tool executed.');
+  }
   console.log(directory
     ? 'Installed parser/native terminal-decoder replay passed: unknown direct name, declared wrapper, known object, malformed and mutation controls; no inference or execution.'
     : 'Synthetic wire-fixture controls passed; installed parser/native decoder qualification requires explicit runtime paths.');
