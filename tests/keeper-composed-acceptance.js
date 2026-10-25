@@ -11,6 +11,7 @@ const express = require('express');
 const { Pool } = require('pg');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { createNativeAgentAdmission, createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+const { conversationAdmission, METHODS: CONVERSATION_METHODS } = require('../lib/openclawConversation');
 const { resolveNativeKeeperScope } = require('../lib/keeperNativeRouter');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
@@ -22,6 +23,79 @@ const sharedKnowledge = require('../lib/sharedKnowledge');
 
 const routePath = '/api/frost/keeper-native';
 const applicationRoot = path.join(__dirname, '..');
+const REQUIRED_KEEPER_TOOLS = [
+  'keeper_capabilities',
+  'keeper_ontology',
+  'keeper_entities_search',
+  'keeper_observations_search',
+  'keeper_observation_history',
+  'keeper_state_list',
+  'keeper_graph_traverse',
+  'keeper_semantic_search',
+  'keeper_inventory_reconcile',
+  'keeper_entity_resolve',
+  'keeper_observation_write',
+  'keeper_state_write',
+  'keeper_semantic_index',
+];
+
+function assertRequiredKeeperTools(tools) {
+  const missing = REQUIRED_KEEPER_TOOLS.filter(name => !Object.hasOwn(tools, name));
+  assert.deepEqual(missing, [], `The shipped Keeper plugin is missing required tools: ${missing.join(', ')}`);
+}
+
+function assertNativeChatCompletion(task, run, events, expectedSummary) {
+  assert.equal(task.status, 'completed', 'A visible native chat reply must complete the task');
+  assert.equal(task.error_code, null, 'Native chat completion must not retain a reconciliation error');
+  assert.equal(task.progress, 100);
+  assert.equal(task.current_activity, 'Native reply received');
+  assert.equal(task.result_summary, expectedSummary);
+  assert(task.completed_at);
+  assert.equal(run.runtime_id, 'openclaw');
+  assert.equal(run.status, 'completed', 'The claimed native chat run must complete');
+  assert.equal(run.error_code, null);
+  assert.equal(run.result_summary, expectedSummary);
+  assert(run.completed_at);
+  const completions = events.filter(event => event.event_type === 'task.completed');
+  assert.equal(completions.length, 1, 'Native chat must persist exactly one completion receipt');
+  assert.deepEqual(completions[0].metadata, {
+    runId: run.id,
+    protocol: 'openclaw-chat-v1',
+    outcome: 'reply',
+    effectVerification: 'unavailable',
+    childProjection: 'native-owned',
+  }, 'The completion receipt must identify chat reply settlement without claiming effect verification');
+  assert.equal(events.some(event => event.event_type === 'task.reconciliation_required'), false,
+    'The agent-v1 root reconciliation lifecycle must not be used for a completed chat reply');
+}
+
+function fixtureGatewayHello() {
+  return {
+    type: 'hello-ok',
+    server: { buildId: 'keeper-fixture', bootId: 'keeper-fixture-boot', connId: crypto.randomUUID() },
+    auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
+    features: { methods: [...CONVERSATION_METHODS] },
+  };
+}
+
+function fixtureKeeperTools(pluginModule, endpoint, context) {
+  const tools = {};
+  pluginModule.default.register({
+    pluginConfig: { endpoint },
+    on() {},
+    registerTool(definition, registration) {
+      for (const name of registration.names || []) {
+        const tool = definition.create(context);
+        assert.ok(tool, `The shipped Keeper plugin did not create registered tool ${name}`);
+        assert.equal(tool.name, name, `The shipped Keeper plugin registered the wrong tool for ${name}`);
+        assert.equal(Object.hasOwn(tools, name), false, `The shipped Keeper plugin registered ${name} more than once`);
+        tools[name] = tool;
+      }
+    },
+  });
+  assertRequiredKeeperTools(tools);
+  return tools;
+}
 
 function serverFunction(source, name) {
   const match = source.match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'));
@@ -263,11 +337,7 @@ async function main() {
       `data:text/javascript;base64,${Buffer.from(loadableSource).toString('base64')}`,
     );
     const context = { ...identity, assertInvocationCurrent() {} };
-    const tools = Object.fromEntries(pluginModule.createKeeperTools({
-      config: { endpoint },
-      context,
-    }).map(tool => [tool.name, tool]));
-    assert.equal(Object.keys(tools).length, 8);
+    const tools = fixtureKeeperTools(pluginModule, endpoint, context);
 
     async function invoke(name, input = {}, activeTools = tools) {
       const response = await activeTools[name].execute(`keeper-composed-${name}`, input);
@@ -325,9 +395,7 @@ async function main() {
       ...identity, sessionKey: `agent:main:unbound-${crypto.randomUUID()}`,
       runId: crypto.randomUUID(), assertInvocationCurrent() {},
     };
-    const unboundTools = Object.fromEntries(pluginModule.createKeeperTools({
-      config: { endpoint }, context: unboundContext,
-    }).map(tool => [tool.name, tool]));
+    const unboundTools = fixtureKeeperTools(pluginModule, endpoint, unboundContext);
     assert.equal((await invoke('keeper_capabilities', {}, unboundTools)).capabilities.graph.available, true,
       'Native background runs do not require an SNFX task');
 
@@ -369,7 +437,7 @@ async function main() {
     const gatewayCalls = [];
     const toolExecution = {};
     const gatewaySessionId = crypto.randomUUID();
-    const gatewayCapabilities = ['mcp.final_effect_approval.v1', 'subagents.spawn_parent_outcome.v1'];
+    const gatewaySessionRevision = 'keeper-fixture-session-revision';
     class FixtureGatewayClient {
       constructor(options) {
         this.options = options;
@@ -377,18 +445,32 @@ async function main() {
       }
 
       start() {
-        this.options.onHelloOk({
-          type: 'hello-ok',
-          server: { buildId: 'keeper-fixture', bootId: 'keeper-fixture-boot', connId: crypto.randomUUID() },
-          auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
-          features: { capabilities: gatewayCapabilities },
-        });
+        this.options.onHelloOk(fixtureGatewayHello());
       }
 
       async request(method, params) {
         gatewayCalls.push({ kind: 'request', method, params });
         if (method === 'chat.history') return { messages: [] };
-        if (method === 'agent') {
+        if (method === 'sessions.describe') return {
+          session: {
+            key: params.key,
+            sessionId: gatewaySessionId,
+            lifecycleRevision: gatewaySessionRevision,
+            sessionModelRevision: gatewaySessionRevision,
+          },
+        };
+        if (method === 'sessions.patch') return {
+          ok: true,
+          key: params.key,
+          entry: { sessionId: gatewaySessionId, modelOverride: null, providerOverride: null },
+        };
+        if (method === 'sessions.messages.subscribe') return {
+          subscribed: true,
+          key: params.key,
+          agentId: params.agentId,
+          approvalReplay: { sessionKey: params.key, approvals: [], truncated: false },
+        };
+        if (method === 'chat.send') {
           const nativeIdentity = {
             agentId: params.agentId,
             sessionKey: params.sessionKey,
@@ -398,60 +480,47 @@ async function main() {
           assert.equal(nativeIdentity.sessionKey, admittedNative.sessionKey);
           assert.equal(nativeIdentity.runId, admittedNative.runId);
           assert.equal(resolveNativeKeeperScope(nativeIdentity), PRIVATE_KEEPER_OWNER,
-            'A live Gateway turn uses the shared private store');
+            'A live native conversation uses the shared private store');
 
           const unboundIdentity = { ...nativeIdentity, runId: crypto.randomUUID() };
-          const unboundTools = Object.fromEntries(pluginModule.createKeeperTools({
-            config: { endpoint },
-            context: { ...unboundIdentity, assertInvocationCurrent() {} },
-          }).map(tool => [tool.name, tool]));
+          const unboundTools = fixtureKeeperTools(pluginModule, endpoint, {
+            ...unboundIdentity, assertInvocationCurrent() {},
+          });
           const backgroundResult = await unboundTools.keeper_entities_search.execute('keeper-fabric-unbound', {
               query: fabricEntityName, limit: 5,
             });
           assert.deepEqual(JSON.parse(backgroundResult.content[0].text).entities.map(item => item.id),
             [fabricEntity.id], 'A native run without SNFX admission reads the same private store');
 
-          const runtimeTools = Object.fromEntries(pluginModule.createKeeperTools({
-            config: { endpoint },
-            context: { ...nativeIdentity, assertInvocationCurrent() {} },
-          }).map(tool => [tool.name, tool]));
+          const runtimeTools = fixtureKeeperTools(pluginModule, endpoint, {
+            ...nativeIdentity, assertInvocationCurrent() {},
+          });
           const callId = 'keeper-fabric-gateway-call';
-          this.options.onEvent({ event: 'agent', payload: {
-            runId: nativeIdentity.runId, sessionKey: nativeIdentity.sessionKey,
-            sessionId: gatewaySessionId, seq: 1, stream: 'tool',
-            data: { phase: 'start', toolName: 'keeper_entities_search', toolCallId: callId,
-              args: { query: fabricEntityName, limit: 5 } },
-          } });
           const output = await runtimeTools.keeper_entities_search.execute(callId, {
             query: fabricEntityName, limit: 5,
           });
           toolExecution.identity = nativeIdentity;
           toolExecution.entities = JSON.parse(output.content[0].text).entities;
-          this.options.onEvent({ event: 'agent', payload: {
-            runId: nativeIdentity.runId, sessionKey: nativeIdentity.sessionKey,
-            sessionId: gatewaySessionId, seq: 2, stream: 'tool',
-            data: { phase: 'result', status: 'completed', toolName: 'keeper_entities_search',
-              toolCallId: callId },
+          this.options.onEvent({ event: 'chat', payload: {
+            runId: nativeIdentity.runId,
+            sessionKey: nativeIdentity.sessionKey,
+            agentId: nativeIdentity.agentId,
+            seq: 1,
+            state: 'final',
+            message: { content: 'Keeper fixture tool result verified.' },
           } });
           return {
-            status: 'accepted', runId: nativeIdentity.runId,
-            sessionKey: nativeIdentity.sessionKey, agentId: nativeIdentity.agentId,
+            status: 'started', runId: nativeIdentity.runId,
           };
         }
         if (method === 'agent.wait') {
-          return { runId: params.runId, status: 'ok',
-            terminalReply: { disposition: 'visible', text: 'Keeper fixture tool result verified.' } };
-        }
-        if (method === 'audit.list') return {
-          runId: params.runId,
-          sessionKey: admittedNative.sessionKey,
-          agentId: 'main',
-          events: [{
-            kind: 'tool_action', action: 'tool.action.finished', status: 'succeeded',
-            toolName: 'keeper_entities_search', toolCallId: 'keeper-fabric-gateway-call',
+          return {
             runId: params.runId,
-          }],
-        };
+            status: 'ok',
+            terminalReceipt: { runId: params.runId, sessionId: gatewaySessionId },
+            terminalReply: { disposition: 'visible', text: 'Keeper fixture tool result verified.' },
+          };
+        }
         throw new Error(`Unexpected fixture Gateway request: ${method}`);
       }
 
@@ -494,6 +563,7 @@ async function main() {
     assert.equal(admitted.task.status, 'queued');
     admittedNative = admitted.task.repository_context.nativeAgent;
     assert.equal(admittedNative.origin, 'openclaw-native-v1');
+    assert.equal(admittedNative.transport, 'openclaw-chat-v1');
     assert.equal(admittedNative.conversationId, conversationId);
     assert.match(admittedNative.sessionKey, /^agent:main:/);
     assert.match(admittedNative.runId, /^[0-9a-f-]{36}$/i);
@@ -509,17 +579,16 @@ async function main() {
     const persistedAfterTurn = await fabricRepository.getTask(fabricTaskId, fabricOwner, {
       includeObjective: true,
     });
-    assert.equal(persistedAfterTurn.status, 'running');
-    assert.equal(persistedAfterTurn.error_code, 'native_delegation_unreconciled',
-      'The native root remains pending its separately-owned lifecycle reconciliation');
     assert.deepEqual(persistedAfterTurn.repository_context.nativeAgent, admittedNative);
-    const { rows: [claimedRun] } = await pool.query(
-      `SELECT id,runtime_id,status,completed_at FROM frost_agent_runs WHERE task_id=$1`,
+    const { rows: claimedRuns } = await pool.query(
+      `SELECT id,runtime_id,status,error_code,result_summary,completed_at
+       FROM frost_agent_runs WHERE task_id=$1`,
       [fabricTaskId],
     );
-    assert.equal(claimedRun.runtime_id, 'openclaw');
-    assert.equal(claimedRun.status, 'completed');
-    assert(claimedRun.completed_at);
+    assert.equal(claimedRuns.length, 1, 'The admitted conversation must claim exactly one persisted run');
+    const [claimedRun] = claimedRuns;
+    assertNativeChatCompletion(persistedAfterTurn, claimedRun,
+      await fabricRepository.listEvents(fabricTaskId), 'Keeper fixture tool result verified.');
     assert.notEqual(claimedRun.id, admittedNative.runId,
       'The persisted SNFX run row ID must remain distinct from OpenClaw native runId');
     assert.deepEqual(toolExecution.identity, {
@@ -529,16 +598,15 @@ async function main() {
     assert.notEqual(foreignEntity.id, fabricEntity.id);
     assert.equal(resolveNativeKeeperScope(toolExecution.identity), PRIVATE_KEEPER_OWNER,
       'SNFX completion does not revoke the native service credential');
-    const completedTools = Object.fromEntries(pluginModule.createKeeperTools({
-      config: { endpoint },
-      context: { ...toolExecution.identity, assertInvocationCurrent() {} },
-    }).map(tool => [tool.name, tool]));
+    const completedTools = fixtureKeeperTools(pluginModule, endpoint, {
+      ...toolExecution.identity, assertInvocationCurrent() {},
+    });
     const completedResult = await completedTools.keeper_entities_search.execute('keeper-fabric-completed', {
         query: fabricEntityName, limit: 5,
       });
     assert.deepEqual(JSON.parse(completedResult.content[0].text).entities.map(item => item.id), [fabricEntity.id]);
-    assert(gatewayCalls.some(call => call.kind === 'request' && call.method === 'agent'),
-      'The real OpenClaw adapter must dispatch a Gateway agent turn');
+    assert(gatewayCalls.some(call => call.kind === 'request' && call.method === 'chat.send'),
+      'The native OpenClaw adapter must dispatch a Gateway conversation turn');
     assert.equal(gatewayCalls.filter(call => call.kind === 'client').length, 2,
       'One Gateway connection qualifies admission and another runs the admitted turn');
     console.log('Keeper Fabric acceptance: native conversation persistence, OpenClaw adapter, HTTPS plugin and independent background reads passed through a disposable Gateway transport.');
@@ -594,7 +662,76 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(`Keeper composed acceptance failed: ${error.message}`);
-  process.exitCode = 1;
-});
+async function verifyFixtureContracts() {
+  const summary = 'Keeper fixture tool result verified.';
+  const task = { status: 'completed', error_code: null, progress: 100,
+    current_activity: 'Native reply received', result_summary: summary, completed_at: new Date() };
+  const run = { id: crypto.randomUUID(), runtime_id: 'openclaw', status: 'completed',
+    error_code: null, result_summary: summary, completed_at: new Date() };
+  const events = [{ event_type: 'task.completed', metadata: {
+    runId: run.id, protocol: 'openclaw-chat-v1', outcome: 'reply',
+    effectVerification: 'unavailable', childProjection: 'native-owned',
+  } }];
+  assertNativeChatCompletion(task, run, events, summary);
+  const rejectLifecycle = (candidateTask, candidateRun, candidateEvents) =>
+    assert.throws(() => assertNativeChatCompletion(candidateTask, candidateRun, candidateEvents, summary),
+      { code: 'ERR_ASSERTION' });
+  rejectLifecycle({ ...task, status: 'running' }, run, events);
+  rejectLifecycle(task, { ...run, status: 'running' }, events);
+  rejectLifecycle({ ...task, error_code: 'native_delegation_unreconciled' }, run, events);
+  rejectLifecycle(task, { ...run, error_code: 'native_delegation_unreconciled' }, events);
+  rejectLifecycle(task, run, [{ ...events[0], metadata: {
+    ...events[0].metadata, protocol: 'openclaw-agent-v1',
+  } }]);
+  rejectLifecycle(task, run, [{ ...events[0], metadata: {
+    ...events[0].metadata, effectVerification: 'verified',
+  } }]);
+  rejectLifecycle({ ...task, result_summary: 'Wrong reply' }, run, events);
+  rejectLifecycle(task, { ...run, result_summary: 'Wrong reply' }, events);
+  rejectLifecycle(task, run, [...events, { event_type: 'task.reconciliation_required' }]);
+  console.log('Keeper chat lifecycle controls: exact completion accepted; wrong task/run status, error, protocol, effect claim, result and reconciliation rejected.');
+
+  const hello = fixtureGatewayHello();
+  assert.equal(conversationAdmission(hello).ok, true,
+    'The fake Gateway hello must satisfy the current native conversation admission contract');
+  const missingMethod = { ...hello, features: { methods: hello.features.methods.filter(
+    method => method !== CONVERSATION_METHODS[0],
+  ) } };
+  assert.equal(conversationAdmission(missingMethod).ok, false,
+    'The admission control must reject a Gateway missing a required conversation method');
+
+  const pluginFile = path.join(applicationRoot, 'integrations', 'openclaw', 'snfx-keeper-native', 'index.mjs');
+  const importLine = "import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';";
+  const pluginSource = fs.readFileSync(pluginFile, 'utf8');
+  assert.equal(pluginSource.split(importLine).length, 2,
+    'Only the SDK entry wrapper may be replaced to load the shipped tool factory in this fixture');
+  const pluginModule = await import(
+    `data:text/javascript;base64,${Buffer.from(
+      pluginSource.replace(importLine, 'const definePluginEntry = entry => entry;'),
+    ).toString('base64')}`,
+  );
+  const tools = fixtureKeeperTools(pluginModule, 'https://127.0.0.1/api/frost/keeper-native', {
+    agentId: 'main',
+    sessionKey: 'agent:main:keeper-fixture-contract',
+    runId: crypto.randomUUID(),
+    assertInvocationCurrent() {},
+  });
+  assertRequiredKeeperTools({ ...tools, keeper_future_tool: {} });
+  const missingTool = { ...tools };
+  delete missingTool.keeper_semantic_index;
+  assert.throws(() => assertRequiredKeeperTools(missingTool), /keeper_semantic_index/,
+    'The registered-tool control must fail when a required shipped tool is absent');
+  console.log('Keeper composed fixture contracts: current Gateway admission, missing-method denial, shipped plugin registrations, additive tools, and missing-tool denial passed.');
+}
+
+if (process.env.KEEPER_COMPOSED_CONTRACT_ONLY === 'yes') {
+  verifyFixtureContracts().catch(error => {
+    console.error(`Keeper composed fixture contract failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+} else {
+  main().catch(error => {
+    console.error(`Keeper composed acceptance failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
