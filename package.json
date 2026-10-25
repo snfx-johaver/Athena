@@ -28,7 +28,7 @@
     "test:keeper:image-compatibility": "node tests/keeper-image-compatibility.js",
     "test:keeper:composed": "node tests/keeper-composed-acceptance.js",
     "test:keeper:real-gateway": "node tests/keeper-real-gateway-acceptance.js",
-    "test:native-entry": "node tests/frost-native-entry.js && node tests/openclaw-conversation.js && node tests/openclaw-conversation-recovery.js && node tests/conversation-model-modes.js && node tests/native-composer.js && node tests/native-turn-id.js && node tests/native-browser.js",
+    "test:native-entry": "node tests/frost-native-entry.js && node tests/openclaw-conversation.js && node tests/openclaw-conversation-recovery.js && node tests/conversation-model-modes.js && node tests/native-composer.js && node tests/native-turn-id.js && node tests/native-browser.js && node tests/agent-cancellation-contract.js",
     "test:guidance-sync": "node tests/openclaw-guidance-sync.cjs && node tests/openclaw-native-cli.cjs && node tests/frost-rebuild.js && node tests/nemotron-template.js && node tests/nemotron-budget.js && node tests/nemotron-exact-fetch.js && node tests/nemotron-tool-replay.cjs",
     "test:unifi": "node tests/unifi-direct.js && node tests/openclaw-native-candidate.js",
     "test:keeper-native": "node tests/keeper-native.js && node tests/openclaw-keeper-native.js",
