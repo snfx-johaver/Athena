@@ -44,6 +44,11 @@ presentation tabs when no instance role exists; configured names and visibility
 still take precedence. The Council tab inventory does not depend on the current agent
 filter or the board-list pagination ceiling.
 
+Historical or unregistered boards may retain `agent_key: null`. Council widgets
+leave these ungrouped records untouched and exclude them from persona briefings
+and actions, without rejecting other valid boards in the same snapshot. Missing
+or malformed grouping fields still make the snapshot unavailable.
+
 A board success requires `accepted: 1`, `rejected: 0` and a receipt matching the
 exact slug, persona and private visibility. An invalid receipt is **not proof
 that nothing was stored**. Never automatically retry, delete, move or normalize

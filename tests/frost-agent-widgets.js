@@ -496,6 +496,45 @@ const snapshot = {
     assert.equal(rows('curator', { home: { connected: true,
       badges: [{ id: 'sensor.sabnzbd_speed', values: [null] }] } }).SABnzbd, 'Unavailable');
   });
+  await check('persisted ungrouped boards do not poison grouped briefings, actions or source refresh', async () => {
+    const grouped = { slug: 'fixture-nexus', agent_key: 'nexus', title: 'Measured fixture briefing',
+      metadata: { action_items: [{ id: 'fixture-detail', label: 'Inspect fixture detail' }] } };
+    const ungrouped = { slug: 'fixture-ungrouped', agent_key: null, title: 'Preserved ungrouped history',
+      metadata: { action_items: [{ id: 'unattributed', label: 'Unattributed fixture action' }] } };
+    let boards = [grouped, ungrouped];
+    assert.equal(rows('nexus', { boards: { boards } }).Briefings, 1);
+    assert.equal(rows('nexus', { boards: { boards } })['Latest report'], grouped.title);
+    assert.equal(rows('nexus', { boards: { boards } })['Available actions'], 1);
+    assert.equal(rows('nexus', { boards: { boards: [ungrouped] } }).Briefings, 0);
+    const registered = new Map();
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {},
+      async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('boards') ? { boards }
+          : url.includes('/tasks') ? { tasks: [] }
+            : url.includes('/agents') ? { agents: [] } : { openclaw: { reachable: false } } };
+      },
+    });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'nexus'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      const panel = registered.get('agent-nexus');
+      assert.match(panel.text, /Measured fixture briefing/);
+      assert.match(panel.text, /Inspect fixture detail/);
+      assert.doesNotMatch(panel.text, /Preserved ungrouped history/);
+      assert.doesNotMatch(panel.text, /Unattributed fixture action/);
+      assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
+      for (const invalid of [null, {}, { agent_key: '' }, { agent_key: 0 }, { agent_key: [] }]) {
+        boards = [grouped, invalid];
+        assert.equal(rows('nexus', { boards: { boards } }).Briefings, 'Unavailable');
+        await assert.rejects(widgets.refreshWidget('agent-nexus'), /boards unavailable/);
+        assert.doesNotMatch(panel.text, /Measured fixture briefing/);
+      }
+      assert.equal(ungrouped.agent_key, null, 'Rendering must not repair or reassign stored grouping');
+    } finally { widgets.stop(); }
+  });
   await check('canonical widgets aggregate work and private history under one identity', () => {
     const data = { boards: { boards: [
       { agent_key: 'keeper', title: 'Work', updated_at: '2026-09-29T10:00:00Z' },

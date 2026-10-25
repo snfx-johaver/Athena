@@ -14,6 +14,8 @@ const number = value => typeof value === 'number' && Number.isFinite(value) && v
 const count = (value, label) => number(value) === null ? 'Unavailable' : `${value} ${label}`;
 const records = (value, key) => Array.isArray(value)
   && value.every(item => item && typeof item[key] === 'string' && item[key].length > 0);
+const boardRecords = value => Array.isArray(value) && value.every(item => item && (
+  item.agent_key === null || (typeof item.agent_key === 'string' && item.agent_key.length > 0)));
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
   'sentinel-life': 'sentinel',
@@ -122,7 +124,7 @@ export function agentRows(key, data) {
           + (link.state === 'retired-reference' ? ' (retired link)' : '')).join(', ') || 'None configured' : 'Unavailable'],
     );
   }
-  const boards = records(data.boards?.boards, 'agent_key')
+  const boards = boardRecords(data.boards?.boards)
     ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
   const publishedReports = boards?.filter(board => board.metadata?.profile_board !== true);
   const latest = publishedReports?.slice().sort((a, b) =>
@@ -526,7 +528,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         if (focusedComponent === problem.id) button.focus({ preventScroll: true });
       }
     }
-    const actionableBoards = records(current.boards?.boards, 'agent_key')
+    const actionableBoards = boardRecords(current.boards?.boards)
       ? current.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
         && Array.isArray(board.metadata?.action_items) && board.metadata.action_items.length)
         .sort((a, b) => (Date.parse(b.published_at || b.updated_at) || 0)
@@ -643,7 +645,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const response = await fetchImpl(SOURCES[source], { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const value = await response.json();
-      const valid = source === 'boards' ? records(value?.boards, 'agent_key')
+      const valid = source === 'boards' ? boardRecords(value?.boards)
         : source === 'tasks' ? records(value?.tasks, 'agent_id')
           : source === 'agents' ? Array.isArray(value?.agents)
             && value.agents.every(agent => agent && typeof (agent.id || agent.key) === 'string')
