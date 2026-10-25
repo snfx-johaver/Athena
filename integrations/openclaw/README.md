@@ -9,6 +9,35 @@ The private integration snapshot stays separate from active staging files.
 See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
+### Private native task continuity
+
+The existing owner-authenticated task detail route now includes `continuity`
+for private native chat tasks. It reconstructs the original goal, constraint
+provenance, exact task/session/run scope, current progress, bounded persisted
+event references, structured result handoff and the next observation or
+reconciliation step from existing task/event storage. It adds no schema,
+transcript mirror, execution plan, permission store or task dispatcher.
+User constraints remain in the original intent for OpenClaw to interpret;
+SNFX does not classify or manufacture a separate constraint plan.
+References do not grant authority, and a retained answer does not verify effects.
+
+Recovery only observes the reserved native run. Unknown outcomes remain pending
+and cannot cause another send, spawn or effect replay. A yielded root's visible
+acknowledgment is not a finalized continuation answer. The pinned native wait
+projection exposes the root receipt/reply and `yielded`, not the legacy
+application validator's successor-lineage envelope; without authoritative
+successor proof, the task stays reconciliation-required. Native session
+send/spawn/yield/history, scheduling, memory and approval authority are unchanged.
+
+`tests/native-task-continuity.js` exercises the actual SDK callback adapter,
+Fabric, existing private HTTP task route and disk-backed PostgreSQL-compatible
+storage across separate Node processes. Synthetic controls cover unknown and
+yielded outcomes, retained answers/history, concurrent settlement, foreign
+owners/task/run/session/privacy bindings and zero repeated sends/effects.
+Planted yield, ownership, privacy and replay regressions must each fail their
+specific assertion. These are offline contract controls, not model execution,
+native successor recovery acceptance or a production cutover.
+
 ## Native Home Assistant setup
 
 Official Home Assistant 2026.10.4's `/api/mcp/assist` endpoint supports the

@@ -798,6 +798,34 @@ function createAgentFabricRepository(pool) {
       return rows;
     },
 
+    async readNativeContinuity(taskId, owner) {
+      const { rows } = await pool.query(
+        `SELECT t.id AS task_id, t.objective AS goal, t.status, t.sensitivity, t.updated_at,
+           t.repository_context->'nativeAgent'->>'runId' AS native_run_id,
+           t.repository_context->'nativeAgent'->>'sessionKey' AS native_session_key,
+           COALESCE((
+             SELECT jsonb_agg(e ORDER BY e.id DESC) FROM (
+               SELECT id, task_id, event_type, safe_summary, created_at,
+                 metadata->>'runtimeRunId' AS runtime_run_id,
+                 metadata->'nativeSubmission'->>'runId' AS submitted_run_id
+               FROM frost_agent_events
+               WHERE task_id = t.id AND sensitivity = t.sensitivity
+                 AND event_type IN ('task.created', 'task.started', 'task.progress',
+                   'task.native_projection', 'task.reconciliation_required',
+                   'task.completed', 'task.failed', 'task.cancelled')
+               ORDER BY id DESC LIMIT 51
+             ) e
+           ), '[]'::jsonb) AS events
+         FROM frost_agent_tasks t
+         WHERE t.id = $1 AND t.owner = $2 AND t.runtime_id = 'openclaw'
+           AND t.parent_task_id IS NULL AND t.sensitivity = 'private'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'`,
+        [taskId, owner],
+      );
+      return rows[0] || null;
+    },
+
     async listArtifacts(taskId) {
       const { rows } = await pool.query(
         `SELECT id, task_id, artifact_type, title, uri, metadata, sensitivity, created_at
