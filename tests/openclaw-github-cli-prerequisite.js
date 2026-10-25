@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -40,6 +41,8 @@ assert.match(dockerfile, /gh --version/,
   'the built binary version is checked');
 assert.match(dockerfile, /gh version \$\{gh_version\}/,
   'a different binary version fails the image build');
+assert.match(dockerfile, /"gh version \$\{gh_version\} "\*/,
+  'the version guard requires a token boundary after the exact version');
 assert.doesNotMatch(dockerfile, /(?:COPY|ADD).*(?:gh|github).*(?:config|token|credential)/i,
   'native image build does not copy GitHub credentials');
 assert.doesNotMatch(dockerfile, /GH_TOKEN|GITHUB_TOKEN|GH_CONFIG_DIR|githubTokenEncrypted/i,
@@ -69,4 +72,48 @@ assert.notEqual(
   'altered archive bytes fail the checksum control'
 );
 
-console.log('  20 checks passed');
+const bash = process.platform === 'win32'
+  ? [
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+  ].find((candidate) => fs.existsSync(candidate))
+  : 'bash';
+assert.ok(bash, 'a shell is available to execute the extracted Dockerfile version guard');
+const guardStart = dockerfile.indexOf('gh_version_output="$(gh --version)";');
+const guardEnd = dockerfile.indexOf('rm -rf /usr/local/src/github-cli', guardStart);
+assert.ok(guardStart >= 0 && guardEnd > guardStart, 'the actual Dockerfile version guard is extractable');
+const extractedGuard = dockerfile.slice(guardStart, guardEnd)
+  .replace(/\\\r?\n\s*/g, ' ');
+
+function runVersionGuard(mode) {
+  const script = [
+    'set -eu',
+    "gh_version='2.67.0'",
+    'gh() {',
+    '  case "$GH_TEST_MODE" in',
+    '    exact) printf "%s\\n" "gh version ${gh_version} (fixture)" ;;',
+    '    near) printf "%s\\n" "gh version ${gh_version}1 (fixture)" ;;',
+    '    wrong) printf "%s\\n" "gh version 2.66.9 (fixture)" ;;',
+    '    absent) echo "gh: command not found" >&2; return 127 ;;',
+    '  esac',
+    '}',
+    extractedGuard,
+  ].join('\n');
+  return childProcess.spawnSync(bash, ['-c', script], {
+    encoding: 'utf8',
+    env: { ...process.env, GH_TEST_MODE: mode },
+  });
+}
+
+const exactVersion = runVersionGuard('exact');
+assert.equal(exactVersion.status, 0, 'the exact pinned gh version passes the extracted image guard');
+for (const [mode, description] of [
+  ['near', 'a numeric-prefix near miss fails the extracted image guard'],
+  ['wrong', 'a different gh version fails the extracted image guard'],
+  ['absent', 'a missing gh executable fails the extracted image guard'],
+]) {
+  const result = runVersionGuard(mode);
+  assert.notEqual(result.status, 0, description);
+}
+
+console.log('  25 checks passed');

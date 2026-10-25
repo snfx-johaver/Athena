@@ -26,7 +26,7 @@ RUN set -eu; \
     tar -xzf "${gh_asset}"; \
     install "gh_${gh_version}_linux_${gh_arch}/bin/gh" /usr/local/bin/gh; \
     gh_version_output="$(gh --version)"; \
-    case "${gh_version_output}" in "gh version ${gh_version}"*) ;; \
+    case "${gh_version_output}" in "gh version ${gh_version} "*) ;; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
