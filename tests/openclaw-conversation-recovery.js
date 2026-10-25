@@ -260,6 +260,72 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
     }
     count++;
     console.log('ok concurrent retry after a stale first correlation read preserves exact turn idempotency');
+    unknown = true;
+    retainedUnknown = true;
+    const forceReleased = await create(service);
+    await service.executeTask(forceReleased.id);
+    await repository.updateTask(forceReleased.id, {
+      status: 'cancellation_requested',
+      cancellationState: 'unconfirmed',
+      errorCode: 'native_cancel_unconfirmed',
+      currentActivity: 'Native cancellation remains unconfirmed',
+    });
+    const deniedRelease = await service.forceReleaseNativeCancellation(forceReleased.id, 'bob');
+    assert.equal(deniedRelease.ok, false);
+    assert.equal(deniedRelease.status, 404);
+    const release = await service.forceReleaseNativeCancellation(forceReleased.id, 'alice');
+    assert.equal(release.ok, true);
+    assert.equal(release.task.status, 'failed');
+    assert.equal(release.task.cancellation_state, 'force_released');
+    assert.equal(release.task.error_code, 'native_cancellation_force_released');
+    assert.match(release.task.current_activity, /may still be running/);
+    assert.equal(await repository.updateTask(forceReleased.id, {
+      status: 'completed', resultSummary: 'Late result must not overwrite force-release',
+    }), null);
+    const sendsBeforeNextTurn = sends;
+    const nextAfterRelease = await service.createTask({
+      mode: 'native-agent', runtimeId: 'openclaw',
+      conversationId: forceReleased.repository_context.nativeAgent.conversationId,
+      turnId: crypto.randomUUID(), objective: 'Start a fresh turn after explicit force-release',
+    }, 'alice');
+    assert.equal(nextAfterRelease.ok, true, JSON.stringify(nextAfterRelease));
+    assert.equal(sends, sendsBeforeNextTurn, 'Admission does not replay either task');
+    count++;
+    console.log('ok explicit force-release frees only the owner conversation and protects its warning from late results');
+    const ordinaryFailure = await create(service);
+    await repository.updateTask(ordinaryFailure.id, { status: 'failed', errorCode: null });
+    const updatedFailure = await repository.updateTask(ordinaryFailure.id, {
+      currentActivity: 'Ordinary failure diagnostics remain writable',
+    });
+    assert.equal(updatedFailure?.current_activity, 'Ordinary failure diagnostics remain writable',
+      'The force-release guard must not reject ordinary failures with a null error code');
+    const oldRelease = repository.forceReleaseNativeCancellation;
+    let finishActive;
+    let startedActive;
+    const activeStarted = new Promise(resolve => { startedActive = resolve; });
+    const originalStart = adapter.startNativeTurn;
+    adapter.startNativeTurn = async () => {
+      startedActive();
+      return new Promise(resolve => { finishActive = resolve; });
+    };
+    const active = await create(service);
+    const execution = service.executeTask(active.id);
+    await activeStarted;
+    await repository.updateTask(active.id, {
+      status: 'cancellation_requested', cancellationState: 'unconfirmed',
+    });
+    repository.forceReleaseNativeCancellation = async () => { throw new Error('inert storage failure'); };
+    await assert.rejects(service.forceReleaseNativeCancellation(active.id, 'alice'), /inert storage failure/);
+    repository.forceReleaseNativeCancellation = oldRelease;
+    finishActive({ protocol: 'openclaw-chat-v1', ok: true,
+      nativeSubmission: { state: 'terminal', runId: active.repository_context.nativeAgent.runId },
+      text: 'Retained after unsuccessful force-release', outcome: 'reply' });
+    await execution;
+    adapter.startNativeTurn = originalStart;
+    assert.equal((await repository.getTask(active.id, 'alice')).status, 'completed',
+      'A failed force-release must not discard the active native result');
+    count++;
+    console.log('ok force-release storage failure preserves active completion and null-code failure updates');
     console.log(`${count} PostgreSQL conversation recovery checks passed`);
   } finally {
     await db.close();

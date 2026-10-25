@@ -9,6 +9,8 @@ const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
 const hologram = fs.readFileSync(path.join(root, 'public/js/frost/hologram.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/ui/styles/frost-hologram.css'), 'utf8');
+const siteCss = fs.readFileSync(path.join(root, 'public/css/style.css'), 'utf8');
+const themeCss = fs.readFileSync(path.join(root, 'public/ui/styles/instance-themes.css'), 'utf8');
 
 const start = app.indexOf('      var FROST_STATE_HUE =');
 const end = app.indexOf('      var messagesEl', start);
@@ -29,7 +31,7 @@ assert.match(frost, /window\._frostSetVisualState\(name\)/);
 assert.match(frost, /name: window\._frostGetVisualState \? window\._frostGetVisualState\(\) : 'idle'/);
 
 assert.doesNotMatch(app, /initWidgetParticles|drawParticles|initPanelParticles/);
-assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=11'/);
+assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=14'/);
 assert.match(frost, /\[\[panel, 'chat'\], \[orb, 'corner'\]\]/);
 assert.match(frost, /panel: surface, placement, readState: readHologramState/);
 assert.match(frost, /readAudio: readVisualAudio, isIdleStatus: \(\) => statusIsIdle/);
@@ -39,7 +41,26 @@ assert.match(hologram, /displayMaterial = new THREE\.ShaderMaterial\([\s\S]*?gl_
   'The second pass only copies the verified avatar texture, not a separate avatar design');
 assert.match(hologram, /const bounds = hologramBounds\(panel\.clientWidth, placement\)/);
 assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: 156px;[^}]*height: 68\.64px;/);
+assert.match(hologram, /frost-hologram\.css\?v=8/);
 assert.match(css, /flex: 0 0 128px/);
+assert.match(app, /orb\.appendChild\(muteBtn\)/);
+assert.doesNotMatch(app, /document\.body\.appendChild\(muteBtn\)/);
+assert.match(siteCss, /\.frost-mute-btn\s*\{[^}]*position:\s*absolute;[^}]*top:\s*16px;[^}]*left:\s*calc\(100%\s*\+\s*12px\);/s);
+assert.doesNotMatch(siteCss.match(/\.frost-orb:hover \.frost-avatar\s*\{([^}]*)\}/)[1], /transform\s*:/);
+for (const animation of ['frostOrbPulse', 'frostLabelPulse']) {
+  const frames = siteCss.match(new RegExp(`@keyframes ${animation}\\s*\\{([^}]*)\\}`))[1];
+  assert.doesNotMatch(frames, /\btransform\b|scale\(/, `${animation} must not move the widget`);
+}
+for (const { id } of require('../lib/instanceThemes').listThemes()) {
+  const selector = new RegExp(
+    `html\\[data-instance-theme="${id}"\\]([^{}]*\\.frost-(?:orb|avatar|mute-btn)\\b[^{}]*)\\{([^{}]*)\\}`, 'g');
+  for (const [, ruleSelector, declarations] of themeCss.matchAll(selector)) {
+    const layoutProperties = /::after\b/.test(ruleSelector)
+      ? /\b(?:transform|animation|left|right|top|bottom)\s*:/i
+      : /\b(?:position|inset|transform|animation|left|right|top|bottom)\s*:/i;
+    assert.doesNotMatch(declarations, layoutProperties, `${id} theme must not alter avatar or microphone layout`);
+  }
+}
 
 const mutated = frost.replace("[[panel, 'chat'], [orb, 'corner']]", "[[panel, 'chat']]");
 assert.notEqual(mutated, frost, 'negative control must change the actual wiring');

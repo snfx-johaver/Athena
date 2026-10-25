@@ -4,6 +4,19 @@
   Version and Node runtime values come directly from the serving process.
 </div>
 
+<!-- architecture-alignment:start -->
+<div class="zone cyan">
+  <h2>Database capabilities and source boundaries</h2>
+  <p>Keeper reports PostgreSQL version, schema readiness, Apache AGE and pgvector through
+    authenticated read-only queries. Missing reports remain unknown; an installed extension
+    is not proof of overall database health or successful inference.</p>
+  <p>Portainer is represented by its Loki log observations only; the Architecture refresh has no
+    authenticated Portainer API binding. UniFi device inventory remains unsupported until an
+    authorized native read binding is injected. Neither source is replaced with a guessed
+    credential, a new identity, or a favorable status when its reader is absent.</p>
+</div>
+<!-- architecture-alignment:end -->
+
 <div class="zone green">
   <h2>Live measurements</h2>
   <table>
@@ -16,6 +29,7 @@
     <tr><td>Stack Pulse</td><td>Linux host load and the process-wide XTTS queue depth / peak.</td><td>Unsupported host readings are absent. Queue depth is a snapshot, not throughput.</td></tr>
     <tr><td>Infrastructure widget providers</td><td>Linux CPU / uptime, configured external Unraid metrics, and Synology external metrics or Home Assistant sensors.</td><td>Missing metrics remain unmeasured. Resource utilization does not prove overall host health.</td></tr>
     <tr><td>Process telemetry</td><td>Uptime, heap and the DAL's database connection flag.</td><td>The connection flag is process state, not a new database query.</td></tr>
+    <tr><td>Keeper database capabilities</td><td>Authenticated read-only PostgreSQL version, Keeper schema, Apache AGE and pgvector extension/storage capability data.</td><td>When the Keeper route is unavailable, capability nodes remain unknown. Extension availability is not overall database health or proof that inference ran.</td></tr>
     <tr><td>Curator media probes</td><td>Plex library counts, Seerr's bounded request sample, Sonarr / Radarr inventory and queues, and Kometa run summaries.</td><td>Loaded when a media component is inspected, then refreshed while its popup is open. Available, degraded and unavailable remain distinct; a Kometa log file is not proof its process is healthy.</td></tr>
   </table>
 </div>

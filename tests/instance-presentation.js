@@ -519,6 +519,17 @@ function testNatureJourney() {
   assert.ok(context.natureParticleOpacity(0.04) < context.natureParticleOpacity(0.1));
   assert.ok(context.natureParticleOpacity(0.96) < context.natureParticleOpacity(0.8));
   assert.equal(context.natureParticleOpacity(0.5), 1);
+  const particleCount = 384, pathCount = 892, visitedPaths = new Set();
+  for (let cycle = 0; cycle < Math.ceil(pathCount / particleCount); cycle++) {
+    for (let particle = 0; particle < particleCount; particle++) {
+      visitedPaths.add(context.naturePathIndex(particle, cycle, particleCount, pathCount));
+    }
+  }
+  assert.equal(visitedPaths.size, pathCount, 'Repeated particle cycles must cover every canopy tip');
+  const descending = [{ y: 5 }, { y: 7 }, { y: 3 }, { y: 4 }];
+  assert.equal(context.descendNaturePoints(descending), descending);
+  assert.deepEqual(descending.map(point => point.y), [5, 5, 3, 3],
+    'A particle path must never climb while it flows from the canopy');
   const mutant = pure.replace("themeId === 'gaia' &&", '');
   assert.notEqual(mutant, pure);
   vm.runInNewContext(mutant, context);
@@ -529,6 +540,9 @@ function testNatureJourney() {
   assert.ok(scene.includes("spineModel !== 'none' && !natureRootMode"));
   assert.ok(scene.includes('if (fox && !natureJourney && !galaxyJourney) fox.update(time)'));
   assert.ok(scene.includes('natureJourney.follow(camera, scroll01)'));
+  assert.match(source, /return tips\.map\(\(branch, i\) => \{/);
+  assert.match(source, /descendNaturePoints\(curve\.getSpacedPoints\(255\)\)/);
+  assert.match(source, /this\.model\.rotation\.y = this\.baseRotationY \+ t \* 0\.28/);
   assert.ok(source.includes('this.reducedMotion ? 0 : time'));
   assert.ok(source.includes('mobile ? 160 : 384'));
   assert.ok(source.includes('this.points.geometry.dispose()'));

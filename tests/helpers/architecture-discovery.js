@@ -59,6 +59,33 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.ok(section.topology.system.nodes.some(node => node.id === 'unraid'));
     assert.deepEqual(section.topology.system.inventory, imported.system.inventory);
   });
+  await check('persisted catalogues receive platform additions without overwriting private inventory or tabs', async () => {
+    const imported = migrateLegacyInstance(topology.getTopology());
+    const additions = new Set(['pgvector', 'apache-age', 'personas']);
+    imported.system.nodes = imported.system.nodes.filter(node => !additions.has(node.id));
+    imported.system.edges = imported.system.edges.filter(edge => !additions.has(edge.from) && !additions.has(edge.to));
+    imported.routing.nodes = imported.routing.nodes.filter(node => !additions.has(node.id));
+    imported.routing.edges = imported.routing.edges.filter(edge => !additions.has(edge.from) && !additions.has(edge.to));
+    imported.tabs = [
+      { id: 'flow', label: 'Private flow', html: '<p>Retained local flow.</p>' },
+      { id: 'evidence', label: 'Private evidence', html: '<p>Retained local evidence.</p>' },
+    ];
+    imported.endpointDefaults.lokiUrl = 'http://retained.invalid';
+    const before = structuredClone(imported);
+    const upgraded = topology.getTopology({ instance: imported });
+    assert.deepEqual(imported, before, 'Rendering must not mutate persisted instance content');
+    assert.deepEqual(upgraded.system.inventory, before.system.inventory);
+    assert.deepEqual(upgraded.routing.layers.map(layer => layer.id),
+      ['frost-ui', 'athena-backend', 'openclaw-gateway', 'frost-core', 'personas-workers', 'integrations']);
+    for (const id of additions) assert.ok(upgraded.routing.nodes.some(node => node.id === id), id);
+    for (const id of ['pgvector', 'apache-age']) assert.ok(upgraded.system.nodes.some(node => node.id === id), id);
+    assert.match(upgraded.tabs[0].html, /Retained local flow/);
+    assert.match(upgraded.tabs[0].html, /not independent agents/);
+    assert.match(upgraded.tabs[1].html, /Retained local evidence/);
+    assert.match(upgraded.tabs[1].html, /authorized native read binding/);
+    const twice = topology.getTopology({ instance: { ...before, tabs: upgraded.tabs } });
+    assert.equal(twice.tabs[0].html.split('<!-- architecture-alignment:start -->').length, 2);
+  });
   await check('endpoint migration retains explicit settings and existing stored defaults without inventing hosts', async () => {
     let stored;
     const repository = {
@@ -112,7 +139,11 @@ module.exports = async function architectureDiscoveryContracts() {
       const inventoryNode = section.topology.system.nodes.find(node => node.inventoryDiscovered);
       assert.equal(section.status.nodes[inventoryNode.binding].state, 'unknown');
       assert.equal(section.status.nodes[inventoryNode.binding].source, 'inventory');
-      assert.equal(section.topology.routing.nodes.find(node => node.id === inventoryNode.id).label, inventoryNode.label);
+      const routingNode = section.topology.routing.nodes.find(node => node.id === inventoryNode.id);
+      assert.equal(routingNode.label, inventoryNode.label);
+      assert.equal(routingNode.layer, 'integrations');
+      assert.equal(section.topology.routing.layers.length, 6);
+      assert.ok(!section.topology.routing.layers.some(layer => layer.id === 'discovery'));
       assert.ok(section.topology.tabs.every(tab => tab.revision === section.revision && tab.html.includes(section.revision)));
       assert.equal(section.status.discovery.sources.find(source => source.id === 'unifi-network').complete, true);
       assert.equal(section.status.discovery.completeness, 'partial', 'One complete inventory is not complete infrastructure');

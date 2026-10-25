@@ -2740,7 +2740,7 @@ body.cursor-hover .cursor-ring {
   position: relative;
   width: var(--frost-avatar-size);
   height: var(--frost-avatar-size);
-  transition: transform 0.3s ease, filter 0.3s ease;
+  transition: filter 0.3s ease;
 }
 .frost-orb .frost-avatar {
   --frost-avatar-size: 64px;
@@ -2777,8 +2777,8 @@ body.cursor-hover .cursor-ring {
   visibility: inherit;
 }
 @keyframes frostOrbPulse {
-  0%, 100% { opacity: 0.4; transform: translate(-50%, -50%) scale(1); }
-  50% { opacity: 0.8; transform: translate(-50%, -50%) scale(1.15); }
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
 }
 .frost-mic-level-ring {
   position: absolute;
@@ -2795,13 +2795,12 @@ body.cursor-hover .cursor-ring {
   z-index: 2;
 }
 .frost-orb:hover .frost-avatar {
-  transform: scale(1.12);
   filter: brightness(1.2);
 }
 .frost-mute-btn {
-  position: fixed;
-  bottom: 28px;
-  left: 130px;
+  position: absolute;
+  top: 16px;
+  left: calc(100% + 12px);
   z-index: 9001;
   display: none;
   width: 32px;
@@ -2848,8 +2847,8 @@ body.cursor-hover .cursor-ring {
   box-shadow: 0 0 12px rgba(108, 140, 255, 0.1);
 }
 @keyframes frostLabelPulse {
-  0%, 100% { opacity: 0.4; transform: scale(0.97); }
-  50% { opacity: 1; transform: scale(1.03); box-shadow: 0 0 20px rgba(108, 140, 255, 0.3); }
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
 }
 
 /* Full-page Frost panel overlay */

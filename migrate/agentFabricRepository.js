@@ -293,8 +293,27 @@ function createAgentFabricRepository(pool) {
         : '';
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks SET ${fields.join(', ')}
-         WHERE id = $1 ${cancellationGuard} RETURNING ${taskProjection()}`,
+         WHERE id = $1 ${cancellationGuard}
+           AND (status <> 'failed' OR error_code IS DISTINCT FROM 'native_cancellation_force_released')
+         RETURNING ${taskProjection()}`,
         params
+      );
+      return rows[0] || null;
+    },
+
+    async forceReleaseNativeCancellation(taskId, owner) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET status = 'failed', cancellation_state = 'force_released',
+             error_code = 'native_cancellation_force_released',
+             current_activity = 'Conversation force-released; the native action may still be running',
+             completed_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND owner = $2
+           AND status = 'cancellation_requested' AND cancellation_state = 'unconfirmed'
+           AND runtime_id = 'openclaw' AND parent_task_id IS NULL
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         RETURNING ${taskProjection()}`,
+        [taskId, owner],
       );
       return rows[0] || null;
     },

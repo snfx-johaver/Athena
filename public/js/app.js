@@ -8950,8 +8950,8 @@
         syncVoiceMuteControl();
       });
 
+      orb.appendChild(muteBtn);
       document.body.appendChild(orb);
-      document.body.appendChild(muteBtn);
       document.body.appendChild(panel);
       frostNodes = [orb, muteBtn, panel];
 
@@ -11258,10 +11258,22 @@
         var controls = document.createElement('div');
         var button = document.createElement('button');
         var status = document.createElement('span');
+        var forceButton = document.createElement('button');
         button.type = 'button';
         button.textContent = 'Cancel task';
+        forceButton.type = 'button';
+        forceButton.textContent = 'Force release conversation';
+        forceButton.hidden = true;
         controls.className = 'frost-agent-task-controls';
-        controls.append(button, status);
+        controls.append(button, status, forceButton);
+        controls.updateTask = function(latest) {
+          var native = latest && latest.repository_context && latest.repository_context.nativeAgent;
+          var canForceRelease = latest && latest.status === 'cancellation_requested'
+            && latest.cancellation_state === 'unconfirmed' && latest.runtime_id === 'openclaw'
+            && native && native.origin === 'openclaw-native-v1';
+          forceButton.hidden = !canForceRelease;
+          if (canForceRelease && latest.current_activity) status.textContent = latest.current_activity;
+        };
         button.addEventListener('click', function() {
           if (button.disabled || !window.confirm(
             'Request cancellation of this Agent task? Effects already executed may not be reversible.'
@@ -11277,6 +11289,7 @@
             return response.json().then(function(payload) {
               if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
               if (!payload.task || !payload.task.status) throw new Error('Task cancellation returned no task status');
+              controls.updateTask(payload.task);
               status.textContent = payload.task.status === 'cancellation_requested' && payload.task.current_activity
                 ? payload.task.current_activity
                 : 'Task status: ' + payload.task.status.replace(/_/g, ' ');
@@ -11285,6 +11298,36 @@
           }).catch(function(error) {
             status.textContent = error.message || 'Task cancellation failed';
             button.disabled = false;
+          });
+        });
+        forceButton.addEventListener('click', function() {
+          if (forceButton.disabled || !window.confirm(
+            'Force-release this conversation? The old native action may still continue and overlap with new requests.'
+          )) return;
+          forceButton.disabled = true;
+          status.textContent = 'Releasing conversation; the native action may still be running…';
+          window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(taskId) + '/force-release', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json',
+              'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+            body: JSON.stringify({}),
+          }).then(function(response) {
+            return response.json().then(function(payload) {
+              if (!response.ok) throw new Error(payload.error || 'Conversation force-release failed');
+              var latest = payload.task;
+              if (!latest || latest.status !== 'failed'
+                  || latest.error_code !== 'native_cancellation_force_released'
+                  || latest.cancellation_state !== 'force_released') {
+                throw new Error('Conversation force-release returned no confirmed release state');
+              }
+              controls.updateTask(latest);
+              status.textContent = latest.current_activity;
+              button.disabled = true;
+              reconcile();
+            });
+          }).catch(function(error) {
+            status.textContent = error.message || 'Conversation force-release failed';
+            forceButton.disabled = false;
           });
         });
         return controls;
@@ -11662,6 +11705,7 @@
             fetch: fetch,
             EventSource: EventSource,
             onSnapshot: function(latest) {
+              cancelControl.updateTask(latest);
               if (turn.interrupted || !latest.native_projection) return;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {

@@ -49,7 +49,7 @@
       import('three'),
       import('three/addons/loaders/GLTFLoader.js'),
       import('./theme-model-assets.js?v=5'),
-      import('./space-galaxy-journey.js?v=1'),
+      import('./space-galaxy-journey.js?v=2'),
     ]).catch(error => {
       modules = null;
       throw error;

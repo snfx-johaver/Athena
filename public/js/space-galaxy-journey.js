@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { natureParticleOpacity } from './nature-root-journey.js?v=2';
+import { natureParticleOpacity } from './nature-root-journey.js?v=3';
 
 export function usesSpaceGalaxyJourney(themeId, filename) {
   return themeId === 'space' && filename === 'space.glb';

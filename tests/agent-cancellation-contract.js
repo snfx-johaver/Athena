@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { create } = require('../public/js/agent-task-recovery');
+const { createAgentRouter } = require('../lib/agentRouter');
 
 const task = { id: '05114493-ae15-4b0a-9d88-14211ab1d32a', status: 'running' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -52,7 +53,7 @@ const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js')
 const cancelSource = app.match(/function createAgentTaskCancelControl\(task, reconcile\) \{[\s\S]*?\n      \}/)?.[0];
 assert.ok(cancelSource, 'extract actual production cancel control');
 
-function cancelControl(fetch, { confirm = true, source = cancelSource } = {}) {
+function cancelControl(fetch, { confirm = true, source = cancelSource, initialTask = task } = {}) {
   const requests = [];
   let reconciliations = 0;
   let confirmations = 0;
@@ -71,10 +72,11 @@ function cancelControl(fetch, { confirm = true, source = cancelSource } = {}) {
     },
   };
   const factory = vm.runInNewContext(`(${source})`, context);
-  const controls = factory(task, () => { reconciliations++; });
-  const [button, status] = controls.children;
-  return { button, status, requests,
+  const controls = factory(initialTask, () => { reconciliations++; });
+  const [button, status, forceButton] = controls.children;
+  return { button, status, forceButton, controls, requests,
     click() { button.listeners.click(); },
+    forceRelease() { forceButton.listeners.click(); },
     get reconciliations() { return reconciliations; },
     get confirmations() { return confirmations; } };
 }
@@ -203,6 +205,58 @@ async function stoppedFetch(factory = create) {
     assert.equal(f.reconciliations, 1);
     assert.equal(f.button.disabled, true);
     assert.equal(f.status.innerHTML, undefined, 'No diagnostic HTML execution');
+  });
+  await check('force release requires the exact unconfirmed native task and validates its terminal receipt', async () => {
+    const nativeTask = { ...task, status: 'cancellation_requested', cancellation_state: 'unconfirmed',
+      runtime_id: 'openclaw', repository_context: { nativeAgent: { origin: 'openclaw-native-v1' } } };
+    const diagnostic = 'Native stop unavailable; the task remains unsettled.';
+    const released = { ...nativeTask, status: 'failed', cancellation_state: 'force_released',
+      error_code: 'native_cancellation_force_released',
+      current_activity: 'Conversation force-released; the native action may still be running' };
+    const f = cancelControl(async url => {
+      assert.equal(url, '/api/frost/tasks/' + task.id + '/force-release');
+      return { ok: true, json: async () => ({ task: released }) };
+    }, { initialTask: nativeTask });
+    f.controls.updateTask({ ...nativeTask, current_activity: diagnostic });
+    assert.equal(f.forceButton.hidden, false);
+    assert.equal(f.status.textContent, diagnostic);
+    f.forceRelease();
+    await flush();
+    assert.equal(f.requests[0].url, '/api/frost/tasks/' + task.id + '/force-release');
+    assert.equal(f.requests[0].init.method, 'POST');
+    assert.equal(f.requests[0].init.headers['X-CSRF-Token'], 'inert-csrf');
+    assert.equal(f.forceButton.hidden, true);
+    assert.equal(f.status.textContent, released.current_activity);
+    assert.equal(f.reconciliations, 1);
+  });
+  await check('force release route is owner-scoped and audited', async () => {
+    const calls = [];
+    const router = createAgentRouter({
+      repository: {}, readIntegrations: () => ({}),
+      audit: (...args) => calls.push(['audit', ...args]),
+      service: { forceReleaseNativeCancellation: async (id, username) => {
+        calls.push(['release', id, username]);
+        return username === 'alice'
+          ? { ok: true, task: { id, status: 'failed', error_code: 'native_cancellation_force_released' } }
+          : { ok: false, status: 404, error: 'Task not found' };
+      } },
+    });
+    const route = router.stack.find(layer => layer.route
+      && layer.route.path === '/tasks/:taskId/force-release').route.stack[0].handle;
+    for (const username of ['alice', 'bob']) {
+      const result = {
+        status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return this; },
+      };
+      await route({ params: { taskId: task.id }, session: { username }, ip: '127.0.0.1' },
+        result, error => { throw error; });
+      assert.equal(result.code || 200, username === 'alice' ? 200 : 404);
+    }
+    assert.deepEqual(calls.slice(0, 2), [
+      ['release', task.id, 'alice'], ['audit', 'alice', 'frost.task.force_release',
+        { taskId: task.id }, '127.0.0.1'],
+    ]);
+    assert.deepEqual(calls[2], ['release', task.id, 'bob']);
   });
   await check('ambiguous cancellation transport failure is visible and is never auto-replayed', async () => {
     const f = cancelControl(async () => { throw new Error('inert uncertain cancellation'); });

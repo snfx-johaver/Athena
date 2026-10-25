@@ -43,8 +43,8 @@ void main() {
   ice = mix(ice,vec3(.76,.3,1.),uError);
   vec3 white = mix(ice,vec3(1.),.32);
   float radius = length(p);
-  float breath = sin(uTime*1.3)*uProcessing*.02;
-  vec2 crystal = p/(1.+uLevel*.07);
+
+  vec2 crystal = p;
   float edge = 10.;
   float facet = 0.;
   for (int arm=0; arm<6; arm++) {
@@ -97,7 +97,7 @@ void main() {
   vec3 color = white*snow*(.9+uLevel*.6)+ice*glow;
   color += ice*facet*(.14+uLevel*.25);
 
-  float shellRadius = .665+breath+uLevel*.065;
+  float shellRadius = .665;
   float rim = light(abs(radius-shellRadius),.012);
   float sphereZ = sqrt(max(0.,shellRadius*shellRadius-radius*radius));
   float refract = sin(atan(p.y,p.x)*12.+sphereZ*27.-uTime*1.2)*.5+.5;
@@ -415,7 +415,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=7';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=8';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -469,10 +469,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     }).join(', ')})`;
     fallback.style.color = color;
     fallback.style.stroke = color;
-    const breath = Math.sin(time * 1.3) * uniforms.uProcessing.value * .02;
-    const scale = 1 + level * .07;
-    crystal.setAttribute('transform', `scale(${scale})`);
-    shell.setAttribute('r', .665 + breath + level * .065);
+    shell.setAttribute('r', .665);
     seams.setAttribute('transform', `rotate(${time * .35 * 180 / Math.PI})`);
     rings.forEach(({ node, line, scan }, index) => {
       const rotation = time * (.25 + index * .09) * (index === 1 ? -1 : 1) * 180 / Math.PI;
@@ -568,7 +565,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     uniforms.uProcessing.value = smoothState(uniforms.uProcessing.value, processing, seconds);
     uniforms.uListening.value = smoothState(uniforms.uListening.value,
       !state.muted && (state.listening || mode.listening) && !speaking && !processing ? 1 : 0, seconds);
-    elapsed += seconds*(1+level*.85+uniforms.uProcessing.value*2.6);
+    elapsed += seconds;
     uniforms.uTime.value = elapsed;
     uniforms.uLevel.value = level;
     uniforms.uError.value = Math.max(0, 1-(now-errorAt)/900);

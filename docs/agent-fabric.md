@@ -969,6 +969,7 @@ CSRF token, task creation is rate limited, and mutations are audit logged.
 | `GET` / `POST` | `/api/frost/tasks` | List or create owned tasks |
 | `GET` | `/api/frost/tasks/:taskId` | Task detail and approval state |
 | `POST` | `/api/frost/tasks/:taskId/cancel` | Request cancellation |
+| `POST` | `/api/frost/tasks/:taskId/force-release` | Explicitly release an unconfirmed native conversation reservation; not proof of stop |
 | `POST` | `/api/frost/tasks/:taskId/approve` | Approve a pending action |
 | `POST` | `/api/frost/tasks/:taskId/reject` | Reject a pending action |
 | `POST` | `/api/frost/tasks/:taskId/message` | Follow up when the runtime supports it |
@@ -1090,6 +1091,13 @@ Active Agent chat receipts and the Agent Tasks widget have a separate
 confirmation it requests whole-task cancellation, displays the returned
 durable status or error, and reconciles live recovery. Approval cancellation
 remains separate. Completed effects may not be reversible.
+
+An unconfirmed native conversation cancellation also offers **Force release
+conversation** with a separate warning. This owner-scoped action marks the task
+`failed` with `cancellation_state=force_released`, retains its audit trail, and
+allows another conversation turn. It does not abort or verify the old native
+action; that action may continue and overlap new requests. Late results cannot
+overwrite the release warning. A failed release never discards an active result.
 
 ## Request routing and voice ownership
 

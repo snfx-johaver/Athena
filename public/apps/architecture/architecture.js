@@ -572,6 +572,37 @@
         : process.data.db?.connected === false ? 'down' : 'unknown', source: 'SNFX DAL',
         reason: 'process connection flag; not a new database probe' };
     }
+    const keeperCapabilities = model.readings.keeperCapabilities;
+    const capabilities = keeperCapabilities?.data;
+    if (node.id === 'postgres' && capabilities) {
+      add('PostgreSQL version', capabilities.postgres_version);
+      add('Keeper schema ready', capabilities.core_schema?.ready);
+      add('Apache AGE extension version', capabilities.graph?.version || 'not installed');
+      add('pgvector extension version', capabilities.semantic?.version || 'not installed');
+    }
+    if (node.id === 'pgvector' || node.id === 'apache-age') {
+      const semantic = node.id === 'pgvector';
+      const capability = capabilities?.[semantic ? 'semantic' : 'graph'];
+      const installed = Boolean(capability?.version);
+      const storageReady = semantic ? capability?.storage_available === true : installed;
+      const available = capability?.available === true;
+      checkedAt = keeperCapabilities?.checkedAt;
+      ttl = 90000;
+      evidence = !capability
+        ? { state: 'unknown', source: 'Keeper capability query',
+          reason: keeperCapabilities?.error || 'not measured' }
+        : { state: available ? 'live' : storageReady ? 'degraded' : installed ? 'degraded' : 'disabled',
+          source: 'Keeper capability query',
+          reason: available ? 'extension-capability-available'
+            : storageReady ? 'extension-storage-present-but-capability-unavailable'
+              : installed ? 'extension-installed-but-not-ready' : 'extension-not-installed' };
+      add('Extension version', capability?.version || 'not installed');
+      add('Capability available', capability?.available);
+      if (semantic) {
+        add('Vector storage available', capability?.storage_available);
+        add('Embedding provider configured', capability?.provider?.configured);
+      }
+    }
     if (node.id === 'direct') {
       add('Process uptime (s)', process?.data?.uptime);
       add('Heap (MiB)', process?.data?.memHeapUsedMb);
@@ -1410,6 +1441,7 @@
   async function readOperationalData(current) {
     const urls = {
       gateway: '/api/frost/gateway/status',
+      keeperCapabilities: '/api/frost/keeper/capabilities',
       pulse: '/api/frost/pulse',
       widgets: '/api/frost/widgets/data',
       process: '/api/telemetry',

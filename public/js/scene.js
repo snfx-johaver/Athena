@@ -15,8 +15,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
 import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyThemeTexture,
   attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=5';
-import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=2';
-import { SpaceGalaxyJourney, usesSpaceGalaxyJourney } from './space-galaxy-journey.js?v=1';
+import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=3';
+import { SpaceGalaxyJourney, usesSpaceGalaxyJourney } from './space-galaxy-journey.js?v=2';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----

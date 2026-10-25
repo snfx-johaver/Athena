@@ -14,6 +14,17 @@ export function natureParticleOpacity(phase) {
   return smooth(phase / 0.08) * smooth((1 - phase) / 0.12);
 }
 
+export function naturePathIndex(particleIndex, cycle, particleCount, pathCount) {
+  return (particleIndex + cycle * particleCount) % pathCount;
+}
+
+export function descendNaturePoints(points) {
+  for (let i = 1; i < points.length; i++) {
+    points[i].y = Math.min(points[i].y, points[i - 1].y);
+  }
+  return points;
+}
+
 // Follow the camera-facing surface of each exported tube, in model coordinates.
 function surfacePath(mesh, inverse) {
   const positions = mesh.geometry.getAttribute('position');
@@ -56,8 +67,8 @@ export function sampleNaturePaths(model) {
   const tips = branches.filter(branch => branch[0].y > canopyBottom + (canopyTop - canopyBottom) * 0.75)
     .sort((a, b) => Math.atan2(a[0].z, a[0].x) - Math.atan2(b[0].z, b[0].x));
   if (!tips.length) throw new Error('Nature journey cannot find the supplied tree canopy tips');
-  return roots.map((root, i) => {
-    const branch = tips[Math.floor(i * tips.length / roots.length)];
+  return tips.map((branch, i) => {
+    const root = roots[Math.floor(i * roots.length / tips.length)];
     const points = [...branch];
     const visited = new Set([branch]);
     for (let depth = 0; depth < 32; depth++) {
@@ -79,7 +90,8 @@ export class NatureRootJourney {
   constructor(model, { mobile = false, reducedMotion = false } = {}) {
     this.model = model;
     this.reducedMotion = reducedMotion;
-    this.paths = sampleNaturePaths(model).map(curve => curve.getSpacedPoints(255));
+    this.paths = sampleNaturePaths(model).map(curve => descendNaturePoints(curve.getSpacedPoints(255)));
+    this.baseRotationY = model.rotation.y;
     this.bounds = new THREE.Box3().setFromObject(model);
     // Undo the generic avatar fit before composing the canopy rather than the whole tree.
     const inverse = model.matrixWorld.clone().invert();
@@ -150,6 +162,7 @@ export class NatureRootJourney {
   follow(camera, progress) {
     const t = Math.max(0, Math.min(1, progress));
     const y = (this.rootY - this.canopyY) * this.scale * t;
+    this.model.rotation.y = this.baseRotationY + t * 0.28;
     camera.position.set(0, y, this.distance);
     camera.lookAt(0, y, 0);
   }
@@ -176,8 +189,11 @@ export class NatureRootJourney {
     }
     const point = new THREE.Vector3();
     for (let i = 0; i < this.count; i++) {
-      const phase = (i / this.count + elapsed / (18 + i % 7)) % 1;
-      const path = this.paths[i % this.paths.length];
+      const cycleProgress = i / this.count + elapsed / (18 + i % 7);
+      const cycle = Math.floor(cycleProgress);
+      const phase = cycleProgress - cycle;
+      const pathIndex = naturePathIndex(i, cycle, this.count, this.paths.length);
+      const path = this.paths[pathIndex];
       const index = phase * (path.length - 1);
       const low = Math.floor(index);
       point.copy(path[low]).lerp(path[Math.min(low + 1, path.length - 1)], index - low);

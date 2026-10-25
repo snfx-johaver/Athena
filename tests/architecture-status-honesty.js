@@ -113,7 +113,7 @@ function rendererHarness(mutate = source => source) {
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
-      toggleAllSections, updateExpandControl, shell, routingShell,
+      toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
       setState(value) { state = value; }
     };
   })();`), {
@@ -777,18 +777,36 @@ async function main() {
       /Connection traces illustrate routes, not packets/);
   });
 
-  check('semantic layers separate provider IDs, backend protocols and the inventoried adapters', () => {
+  check('routing map follows the six target layers without confusing personas and workers with routing', () => {
     const graph = topology.getTopology().routing;
+    const expectedLayers = [
+      'frost-ui', 'athena-backend', 'openclaw-gateway',
+      'frost-core', 'personas-workers', 'integrations',
+    ];
+    assert.deepStrictEqual(graph.layers.map(layer => layer.id), expectedLayers);
+    assert.deepStrictEqual(graph.layers.map(layer => layer.label), [
+      '01 / FROST UI', '02 / ATHENA BACKEND', '03 / OPENCLAW GATEWAY',
+      '04 / FROST CORE AGENT', '05 / PERSONAS & OPTIONAL WORKERS',
+      '06 / INTEGRATION & DIGITAL ESTATE',
+    ]);
     for (const node of graph.nodes) {
       assert.ok(graph.layers.some(layer => layer.id === node.layer));
-      if (node.upstream) assert.strictEqual(node.layer, 'tools');
+      if (node.upstream) assert.strictEqual(node.layer, 'integrations');
     }
-    assert.deepStrictEqual(graph.nodes.filter(node => node.layer === 'providers').map(node => node.id),
-      ['local', 'openai', 'anthropic', 'hermes', 'openclaw', 'native-main']);
-    assert.strictEqual(graph.nodes.filter(node => node.layer === 'tools').length, 9);
-    assert.strictEqual(graph.nodes.find(node => node.id === 'whisper').layer, 'backends');
-    assert.strictEqual(graph.nodes.find(node => node.id === 'grafana').layer, 'observability');
+    assert.deepStrictEqual(graph.nodes.filter(node => node.layer === 'athena-backend')
+      .map(node => node.id).filter(id => ['local', 'openai', 'anthropic', 'hermes'].includes(id)),
+    ['local', 'openai', 'anthropic', 'hermes']);
+    assert.strictEqual(graph.nodes.filter(node => node.upstream).length, 6);
+    assert.strictEqual(graph.nodes.find(node => node.id === 'openclaw').layer, 'openclaw-gateway');
+    assert.strictEqual(graph.nodes.find(node => node.id === 'native-main').layer, 'frost-core');
+    assert.strictEqual(graph.nodes.find(node => node.id === 'personas').layer, 'personas-workers');
+    assert.strictEqual(graph.nodes.find(node => node.id === 'native-forge').layer, 'personas-workers');
+    assert.strictEqual(graph.nodes.find(node => node.id === 'whisper').layer, 'integrations');
+    assert.strictEqual(graph.nodes.find(node => node.id === 'grafana').layer, 'integrations');
     assert.ok(!graph.edges.some(edge => edge.from === 'anthropic' && edge.to === 'policy'));
+    control('restoring the legacy eight-layer hierarchy is rejected', () =>
+      assert.deepStrictEqual(graph.layers.map(layer => layer.id),
+        ['surfaces', 'dispatch', 'providers', 'backends', 'consumers', 'tools', 'state', 'observability']));
   });
 
   await checkAsync('Loki host discovery is bounded, preserves log-only evidence and tolerates independent failure', async () => {
@@ -1441,6 +1459,50 @@ async function main() {
     state.readings.gateway = { error: 'HTTP 503', data: null };
     assert.strictEqual(api.routingEvidence(node('gateway')).state, 'unknown');
     assert.match(JSON.stringify(api.routingEvidence(node('gateway'))), /HTTP 503/);
+  });
+
+  await checkAsync('Refresh now reads PostgreSQL extension capabilities without treating missing evidence as failure', async () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    state.routing.selected = 'postgres';
+    const system = state.topology.system;
+    assert.ok(system.nodes.some(item => item.id === 'pgvector'));
+    assert.ok(system.nodes.some(item => item.id === 'apache-age'));
+    assert.ok(system.edges.some(edge => edge.from === 'postgres' && edge.to === 'pgvector'));
+    assert.ok(system.edges.some(edge => edge.from === 'postgres' && edge.to === 'apache-age'));
+    const portainer = system.nodes.find(item => item.id === 'portainer');
+    assert.match(portainer.detail, /Loki logs only/);
+    const requested = [];
+    const capabilityData = {
+      postgres_version: '17.6',
+      core_schema: { ready: true },
+      graph: { available: true, version: '1.6.0' },
+      semantic: { available: false, storage_available: true, version: '0.8.1',
+        provider: { configured: false } },
+    };
+    state.read = async url => {
+      requested.push(url);
+      return url === '/api/frost/keeper/capabilities' ? capabilityData : {};
+    };
+    api.setState(state);
+    await api.readOperationalData(state);
+    assert.ok(requested.includes('/api/frost/keeper/capabilities'));
+
+    const node = id => state.topology.routing.nodes.find(item => item.id === id);
+    assert.strictEqual(api.routingEvidence(node('portainer')).state, 'unknown');
+    assert.strictEqual(api.routingEvidence(node('apache-age')).state, 'live');
+    const vector = api.routingEvidence(node('pgvector'));
+    assert.strictEqual(vector.state, 'degraded');
+    assert.ok(vector.rows.some(([key, value]) => key === 'Extension version' && value === '0.8.1'));
+    assert.ok(vector.rows.some(([key, value]) => key === 'Vector storage available' && value === 'true'));
+    assert.ok(vector.rows.some(([key, value]) => key === 'Embedding provider configured' && value === 'false'));
+    assert.ok(api.routingEvidence(node('postgres')).rows.some(([key, value]) =>
+      key === 'PostgreSQL version' && value === '17.6'));
+
+    state.readings.keeperCapabilities = { checkedAt: null, data: null, error: 'unavailable: HTTP 404' };
+    assert.strictEqual(api.routingEvidence(node('apache-age')).state, 'unknown');
+    assert.match(JSON.stringify(api.routingEvidence(node('apache-age'))), /HTTP 404/);
   });
 
   control('missing protocol evidence must not be green', () => {

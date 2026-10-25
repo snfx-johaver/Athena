@@ -60,6 +60,10 @@
   .frost-hologram-mounted .frost-panel-orb {
     transition: none;
   }
+  .frost-hologram-invitation::after {
+    animation: none;
+    opacity: .8;
+  }
 }
 .frost-panel.frost-hologram-mounted .frost-panel-top,
 .frost-cc-active .frost-cc-main > .frost-panel.frost-hologram-mounted .frost-panel-top,
@@ -98,10 +102,10 @@ body[data-frost-standalone="true"] .frost-panel.frost-hologram-mounted .frost-pa
   font-weight: 500;
   font-style: italic;
   text-transform: none;
-  animation: frostInvite 6s ease-in-out infinite;
+  animation: frostInvite 8s ease-in-out infinite;
 }
 
 @keyframes frostInvite {
-  0%, 38%, 100% { opacity: .55; transform: translateY(0) scale(1); text-shadow: 0 0 0 transparent; }
-  50%, 62% { opacity: 1; transform: translateY(-3px) scale(1.06); text-shadow: 0 0 12px rgba(90, 210, 255, .8); }
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
 }

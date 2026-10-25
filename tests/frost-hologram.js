@@ -329,7 +329,7 @@ check('glass bars interpolate measured bands and taper smoothly to a contained e
   assert.match(source, /color \*= 1\.-smoothstep\(\.96,1\./);
   assert.match(source, /ice\*body\*\.2\+white\*rim\*\.45/);
   assert.match(source, /particle<42/);
-  assert.match(source, /uniforms\.uProcessing\.value\*2\.6/);
+  assert.match(source, /elapsed \+= seconds;/);
 });
 check('frequency interpolation matches the original shader without repeating it per pixel', () => {
   const output = new Float32Array(24);
@@ -364,6 +364,12 @@ check('idle invitation requires an available microphone and yields to real activ
   assert.doesNotMatch(coordinates.split('\n').slice(1).join('\n'), /\bp\s*[-+*/]?=/,
     'Invitation must not translate, rotate or scale the whole shader avatar');
   assert.match(css, /@keyframes frostInvite/);
+  assert.match(css, /animation: frostInvite 8s ease-in-out infinite/);
+  const invitationAnimation = css.match(/@keyframes frostInvite\s*\{([\s\S]*?)\n\}/)?.[1] || '';
+  assert.match(invitationAnimation, /0%,\s*100%\s*\{\s*opacity:\s*\.55;\s*\}/);
+  assert.match(invitationAnimation, /50%\s*\{\s*opacity:\s*1;\s*\}/);
+  assert.doesNotMatch(invitationAnimation, /transform|text-shadow/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*?\.frost-hologram-invitation::after\s*\{\s*animation:\s*none;\s*opacity:\s*\.8;/);
   assert.match(css, /vertical-align: top/);
 });
 check('idle invitation keeps the fallback stage anchored while internal rings animate', () => {
@@ -531,7 +537,7 @@ check('WebGL failure, visibility and disposal remain handled; user requested con
     'cancelAnimationFrame(frame)', 'geometry?.dispose()', 'material?.dispose()',
     'renderer?.dispose()', 'Math.min(window.devicePixelRatio || 1, 1.75)',
     'now-measuredAt < 250', 'level = smoothLevel(level, target, seconds)',
-    'elapsed += seconds*(1+level*.85+uniforms.uProcessing.value*2.6)', 'frame = requestAnimationFrame(draw)']) {
+    'elapsed += seconds', 'frame = requestAnimationFrame(draw)']) {
     assert.ok(source.includes(fragment), fragment);
   }
   assert.doesNotMatch(source, /motion\.matches|matchMedia/);
@@ -571,7 +577,7 @@ check('themes change only center icon and colors while retaining shared animatio
   assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'idle')), [.035, .55, 1]);
   assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'working')), [.65, .18, 1]);
 });
-check('software avatar keeps its idle core still, follows measured bands and stops on disposal', () => {
+check('software avatar keeps its core geometry steady while following measured bands', () => {
   const g = fixture();
   let disposedAudio = 0;
   const state = { name: 'idle', muted: false };
@@ -587,7 +593,9 @@ check('software avatar keeps its idle core still, follows measured bands and sto
   const firstTransform = crystal.attributes.transform;
   g.tick(200);
   assert.equal(crystal.attributes.transform, firstTransform);
-  assert.match(source, /vec2 crystal = p\/\(1\.\+uLevel\*\.07\);/);
+  assert.match(source, /vec2 crystal = p;/);
+  assert.match(source, /float shellRadius = \.665;/);
+  assert.doesNotMatch(source, /crystal\.setAttribute\('transform'|float breath =|uLevel\*\.065/);
   assert.doesNotMatch(source, /crystal\.x\s*\/=|vec2 crystal = turn/);
   const silentBars = stage.children.find(node => node.attributes['data-hologram-part'] === 'spectrum').children;
   assert.equal(silentBars.length, 48);
@@ -596,7 +604,7 @@ check('software avatar keeps its idle core still, follows measured bands and sto
   audio.bands.fill(.6);
   audio.speaking = true;
   for (let frame = 3; frame < 25; frame++) g.tick(frame * 100);
-  assert.notEqual(crystal.attributes.transform, firstTransform, 'Measured voice still animates the core');
+  assert.equal(crystal.attributes.transform, firstTransform, 'Measured voice must not deform the avatar core');
   assert(silentBars.some(node => node.attributes.opacity > .5));
   assert.equal(svg.style.color, 'rgb(255, 14, 24)');
   audio.level = 0;

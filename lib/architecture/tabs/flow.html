@@ -1,4 +1,20 @@
 <div class="arch-routing"></div>
+<!-- architecture-alignment:start -->
+<div class="zone cyan">
+  <h2>Target architecture layers</h2>
+  <p>The Routing &amp; tool flow map now follows the supplied six-layer model:
+    Frost UI, Athena backend, OpenClaw Gateway, Frost core agent, Personas &amp;
+    optional workers, and Integration &amp; digital estate. Persona lenses add
+    context within Frost Core; they are not independent agents, routes or tool
+    grants. Workers remain bounded execution aids.</p>
+  <p><b>Current-state divergence:</b> Local, OpenAI, Anthropic and Hermes direct
+    provider turns still stream through Athena/Frost rather than the single
+    OpenClaw-owned Frost reasoning loop. The map shows those existing paths
+    rather than silently changing provider or capability behavior; consolidating
+    them requires a separately qualified migration.</p>
+</div>
+<!-- architecture-alignment:end -->
+
 <div class="zone blue">
   <h2>Routing reference</h2>
   <div class="call">
@@ -20,6 +36,10 @@
     The system view includes frost-linkwatch's direct curl probes to the WhatsApp,
     Signal, Home Assistant, PostgreSQL, Ollama and media MCP proxies.
     Those probes are not model tool grants and do not pass through MCPO.
+    PostgreSQL exposes Apache AGE and pgvector as extension capabilities through the
+    authenticated, read-only Keeper report; missing capability evidence stays unknown.
+    Portainer is log-only here, and UniFi inventory stays unsupported until its authorized
+    native reader is wired into refresh.
   </div>
 </div>
 
