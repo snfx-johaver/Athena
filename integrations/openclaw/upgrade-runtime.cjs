@@ -6,6 +6,7 @@ const { patchDeferredResultProjection, patchDeferredSearchExactOperation,
   patchUnknownDirectToolRecovery } = require('./deferred-result-projection.cjs');
 const { patchCompactionThinkingOverride } = require('./compaction-thinking-override.cjs');
 const { prepareDurableTerminalPatch } = require('./durable-terminal-receipts.cjs');
+const { prepareAgentRunAuthorityPatch } = require('./agent-run-authority.cjs');
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Release transport anchor missing or ambiguous');
@@ -75,14 +76,26 @@ function patchRelease(root) {
   const admissionFile = path.join(root, 'dist', 'agent-core-CTKWI3oI.mjs');
   const admissionPatched = patchUnknownDirectToolRecovery(fs.readFileSync(admissionFile, 'utf8'));
   const terminalOutputs = prepareDurableTerminalPatch(root);
+  const authorityOutputs = prepareAgentRunAuthorityPatch(root);
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
     [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],
     [`${admissionFile}.${process.pid}.tmp`, admissionFile, admissionPatched],
     ...terminalOutputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
+    ...authorityOutputs.map(([file, content]) => {
+      const owner = fs.existsSync(file) ? fs.statSync(file)
+        : { ...fs.statSync(path.dirname(file)), mode: 0o644 };
+      return [`${file}.${process.pid}.tmp`, file, content, owner];
+    }),
     [`${exactFetch}.${process.pid}.tmp`, exactFetch, fetchSource]];
   try {
-    for (const [temporary, , content] of staged) fs.writeFileSync(temporary, content, { flag: 'wx' });
+    for (const [temporary, , content, owner] of staged) {
+      fs.writeFileSync(temporary, content, { flag: 'wx' });
+      if (owner) {
+        fs.chmodSync(temporary, owner.mode & 0o777);
+        if (process.platform !== 'win32') fs.chownSync(temporary, owner.uid, owner.gid);
+      }
+    }
     for (const [temporary, file] of staged) fs.renameSync(temporary, file);
   } catch (error) {
     for (const [temporary] of staged) fs.rmSync(temporary, { force: true });

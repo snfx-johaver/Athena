@@ -212,6 +212,54 @@ There is no reconstruction of outcomes that were already lost before this
 runtime build: missing receipts, idle sessions and bare wait timeouts remain
 unknown, and do not unlock unsettled tasks.
 
+## Admitted agent-run plugin authority
+
+The pinned `upgrade-runtime.Dockerfile` builds `agent-run-authority.cjs` and
+`plugin-effect-context.mjs` into the derivative while root, before syntax checks
+and the final node/browser qualifier. It reproduces the five reviewed dist
+outputs from patch SHA-256
+`f5194115598a530dd3cdf846e08aca3838c0963e2a85a0d98286521aef903e11`.
+Four input hashes, all five output hashes, and three native supporting-module
+hashes are mandatory. Missing/ambiguous anchors, drift and reapplication refuse
+before the existing staged writes. Only the named dist targets are prepared;
+the terminal patch is not applied twice. The new module's reviewed CRLF bytes
+are reproduced explicitly, independently of the repository's LF checkout.
+
+This bridge is **only for actual admitted embedded agent runs**. It forwards
+the host's run ID into the plugin factory and captures a permission reader in
+the actual coding-tool hook. The existing native current-run assertion remains
+the guard; no run ID, permission, policy or operator authority is invented.
+Execution retains the native host-selected read-only session database plan,
+checks session ID and lifecycle revision, and intersects initial/current native
+permission modes on every read. Missing session authority refuses rather than
+masquerading as a real row with default permissions. Policy narrowing, source or
+lifecycle replacement, run revocation and scope exit invalidate effects; scope
+exit releases the retained native claim. Plugin grants, exact arguments,
+approval, cancellation, finalization and one-use effect checks remain unchanged.
+
+Offline controls run in `test:unit` via `test:native-entry`; they use an explicit
+synthetic host adapter around in-memory SQLite and inert Keeper transport.
+`qualify-agent-authority.mjs` additionally checks exact installed hashes, module
+imports, real native admission/revocation and the real disposable native
+SQLite owner/retained reader. Run it only in an owned network-none, read-only,
+UID1000 derivative container with private writable `/tmp` tmpfs, mounting this
+qualifier read-only. It refuses without `SNFX_AGENT_AUTHORITY_DISPOSABLE=yes`.
+Its `--source-controls` mode instead uses the exact pinned official upstream
+image: it copies only named public build inputs into private `/tmp`, tests
+all input/output drift and reapplication, then exercises the actual complete
+`patchRelease` entry point, exact outputs, terminal preservation and file
+ownership. Neither mode modifies `/app` at runtime.
+It never starts a Gateway or invokes a model/provider/device/real tool effect.
+These are host-owner authority controls, not full Gateway/model/tool-write
+acceptance or production qualification.
+
+Operator `tools.invoke` is a separate boundary and is not widened by this
+bridge. A baseline direct-operator v2 invocation can succeed independently;
+full operator live-policy hook coverage is not established here. The shared
+board fixture's cause remains unknown and is not diagnosed by this patch.
+No installation, production restart, shared fixture change or external write
+is part of this build qualification.
+
 ## Native tool activity
 
 The conversation callback projects bound native tool starts and result failures

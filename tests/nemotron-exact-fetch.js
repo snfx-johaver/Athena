@@ -395,7 +395,9 @@ function checkReleasePatcher() {
   const patcherFile = require.resolve('../integrations/openclaw/upgrade-runtime.cjs');
   const patcherRequire = createRequire(patcherFile);
   let terminalPreparationUnavailable = true;
+  let authorityPreparationUnavailable = true;
   const terminalSource = 'export const syntheticTerminalFixture = true;';
+  const authoritySource = 'export const syntheticAuthorityFixture = true;';
   // Synthetic transport fixtures cannot impersonate the hash-pinned native terminal owners.
   const patchRelease = vm.compileFunction(fs.readFileSync(patcherFile, 'utf8')
     + '\nreturn module.exports.patchRelease;', ['require', 'module', '__dirname'])(
@@ -403,7 +405,11 @@ function checkReleasePatcher() {
       ? { prepareDurableTerminalPatch: root => {
         if (terminalPreparationUnavailable) throw new Error('Synthetic terminal preparation unavailable');
         return [[path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), terminalSource]];
-      } } : patcherRequire(name),
+      } } : name === './agent-run-authority.cjs'
+        ? { prepareAgentRunAuthorityPatch: root => {
+          if (authorityPreparationUnavailable) throw new Error('Synthetic authority preparation unavailable');
+          return [[path.join(root, 'dist', 'plugin-effect-context.mjs'), authoritySource]];
+        } } : patcherRequire(name),
     { exports: {} }, path.dirname(patcherFile));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
   const directory = path.join(root, 'node_modules', '@openclaw', 'ai', 'dist');
@@ -487,7 +493,24 @@ if (clampedMaxTokens > remainingBudget) {
     }
     assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false);
     terminalPreparationUnavailable = false;
+    assert.throws(() => patchRelease(root), /Synthetic authority preparation unavailable/);
+    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
+      [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
+      assert.equal(fs.readFileSync(file, 'utf8'), expected,
+        'Authority preflight failure must prevent all existing release writes');
+    }
+    assert.equal(fs.existsSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs')), false);
+    assert.equal(fs.existsSync(path.join(root, 'dist', 'plugin-effect-context.mjs')), false);
+    authorityPreparationUnavailable = false;
     patchRelease(root);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'plugin-effect-context.mjs'), 'utf8'),
+      authoritySource, 'Authority participates in the existing staged release write');
+    const authorityStat = fs.statSync(path.join(root, 'dist', 'plugin-effect-context.mjs'));
+    if (process.platform !== 'win32') {
+      assert.equal(authorityStat.mode & 0o777, 0o644);
+      assert.equal(authorityStat.uid, fs.statSync(path.join(root, 'dist')).uid);
+      assert.equal(authorityStat.gid, fs.statSync(path.join(root, 'dist')).gid);
+    }
     assert.equal(fs.readFileSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), 'utf8'),
       terminalSource, 'Prepared terminal outputs participate in the existing staged release writes');
     assert.match(fs.readFileSync(simple, 'utf8'),
