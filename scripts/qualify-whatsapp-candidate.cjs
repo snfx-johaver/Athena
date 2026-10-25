@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
 const { stripTypeScriptTypes } = require('node:module');
 const { DatabaseSync } = require('node:sqlite');
 const { remediateWhatsAppCandidate } = require('../integrations/openclaw/remediate-whatsapp-candidate.cjs');
@@ -26,6 +28,41 @@ async function qualify(input) {
     name, (...args) => logs.push([name, ...args]),
   ]));
   const controls = [];
+  const cliFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'whatsapp-candidate-cli-'));
+  const sourceDirectory = path.join(cliFixture, 'source');
+  const outputDirectory = path.join(cliFixture, 'output');
+  const names = ['mcp', 'database', 'whatsapp'];
+  try {
+    fs.mkdirSync(sourceDirectory);
+    for (const name of names) fs.writeFileSync(path.join(sourceDirectory, `${name}.ts`), input[name]);
+    const args = [
+      path.join(__dirname, '..', 'integrations', 'openclaw', 'remediate-whatsapp-candidate.cjs'),
+      '--source-directory', sourceDirectory, '--output-directory', outputDirectory,
+    ];
+    const invokeCli = () => spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10000 });
+    const created = invokeCli();
+    assert.equal(created.status, 0, created.stderr);
+    for (const name of names) {
+      assert.equal(fs.readFileSync(path.join(outputDirectory, `${name}.ts`), 'utf8'), patched[name]);
+      assert.deepEqual(fs.readFileSync(path.join(sourceDirectory, `${name}.ts`)), input[name]);
+    }
+    assert.notEqual(invokeCli().status, 0, 'CLI cannot replace an existing output directory');
+    for (const name of names) {
+      assert.equal(fs.readFileSync(path.join(outputDirectory, `${name}.ts`), 'utf8'), patched[name]);
+    }
+    controls.push('actual CLI writes exact remediated sources, preserves pinned inputs and refuses output overwrite');
+  } finally {
+    for (const directory of [outputDirectory, sourceDirectory]) {
+      if (fs.existsSync(directory)) {
+        for (const name of names) {
+          const file = path.join(directory, `${name}.ts`);
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        }
+        fs.rmdirSync(directory);
+      }
+    }
+    fs.rmdirSync(cliFixture);
+  }
   const dbApi = vm.runInNewContext(executable(patched.database) + '\n;({ initializeDatabase, getMessages, getChats, getChat, getMessagesAround, searchDbForContacts, searchMessages, getMessageForReply })', {
     DatabaseSync: function () { return db; }, path, fs: { existsSync: () => true },
     console: { error: () => {} }, Date,

@@ -77,8 +77,9 @@ node .\scripts\qualify-whatsapp-candidate.cjs --source-directory C:\private\what
 ```
 
 The input directory contains original `mcp.ts`, `database.ts`, and `whatsapp.ts`.
-The first command writes patched source only; the second composes the actual
-generated handlers with in-memory SQLite and fake MCP/Baileys dependencies.
+The first command writes patched source only; the second verifies CLI generation
+and non-overwrite behavior, then composes the actual generated handlers with
+in-memory SQLite and fake MCP/Baileys dependencies.
 It makes no network connection. It is not a package build or installed native
 authorization test. Ordinary unit coverage rejects unreviewed source without
 requiring external downloads; this separate source qualification requires the
