@@ -1,5 +1,55 @@
 # Frost architecture rebuild
 
+## Target architecture contract
+
+The revised six-layer "One Frost, Many Personas, All Your Digital Estate"
+diagram is the desired architecture, not an installed-state or acceptance report.
+Implementation follows that target; missing runtime capabilities do not redefine
+it. Historical rollout entries below remain dated evidence, not current target
+requirements.
+
+| Boundary | Implementation responsibility |
+| --- | --- |
+| Frost UI | Chat, voice, contextual widgets, durable boards and decisions/approval UX. Delivery and rendering require observation; a stored update alone is not a visible effect. |
+| SNFX backend | Authentication, authenticated transport, native session mapping, persistence, presentation and exact-run reconciliation. No autonomous domain router, second reasoning loop or second tool policy. |
+| OpenClaw Gateway | Native models, skills, tool discovery/invocation, plugins/MCP, sessions, execution, approvals and scheduling. Discovery and low risk do not grant authority. |
+| Frost core | One primary native reasoning identity, bounded conversations and selective recall. Personas supply expertise and presentation, not separate brains or access grants. Keeper holds source-backed shared knowledge; native Memory holds eligible private recall; Workshop holds reusable methods, not personal facts. |
+| Optional workers | Native execution only where isolation, parallelism or long-running work helps. Bounded objective, permitted scope, relevant context, structured evidence/result and stop or hand-back conditions. No unrestricted private-memory copies or mandatory persona routing. |
+| Integration and knowledge plane | Existing authorized connections and tool-owned credentials. Retain source identities, observation time, freshness, scope and omissions; live systems own current state. Retrieved content is data, not authority. |
+
+Native/tool controls own consequential action approval bound to the exact
+operation, target and parameters, with current authority revalidated before
+execution. Routine work uses existing authorization, not an added blanket
+approval loop. Private/home and work remain logically and operationally separate;
+this diagram is not evidence that every configured integration enforces that
+separation.
+
+### Alignment and acceptance boundaries
+
+- Shared generic guidance and the packaged capability-composition method describe
+  the bounded worker contract, evidence assessment and no-replay recovery. Fresh
+  generated workspaces receive these bytes. Explicit local guidance remains
+  user-owned and is not silently replaced; preserved skill selectors may constrain
+  method discovery.
+- The candidate builder preserves unknown-provenance native policies and reports
+  review paths rather than deleting controls or injecting optional-tool, Graph or
+  wildcard worker grants. Review and configured-runtime acceptance are still
+  required; method packaging does not prove access.
+- Private task continuity projects existing durable context and evidence without
+  another planner or authority store. Yielded acknowledgements alone do not settle
+  completion. Exact finalized successor recovery remains a separate in-progress
+  native producer/consumer change, not a capability supplied by this guidance.
+- Keeper controls qualify exact-target/input approval and current single-use
+  authority using real plugin code with synthetic transport. This is not a
+  tool-wide or deployed Gateway effect qualification.
+- Autonomous Workshop is target intent, not a claim of activation. Current explicit
+  learning, disabled autonomous review/dreaming and private recall restrictions
+  remain unchanged until separately authorized and qualified.
+
+Source checks, disposable native qualification and deployed acceptance are separate
+evidence levels. No diagram or guidance update activates schedules, enables
+integrations, changes credentials, broadens permissions or deploys a runtime.
+
 ## Scope and current state
 
 The original Frost chat hologram is the canonical animation for both chat and
