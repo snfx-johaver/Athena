@@ -149,6 +149,38 @@ async function qualify(input) {
     assert.equal(parsed.coverage.completeHistory, false);
     assert.equal(parsed.coverage.source, 'local-synced-store');
     controls.push('actual MCP list handler returns bounded messages and explicit incomplete local coverage');
+    const searched = await invoke('search_messages', { chat_jid: chat, query: 'synthetic',
+      limit: 20, page: 0, ...bounds });
+    assert.notEqual(searched.isError, true);
+    const searchResult = JSON.parse(searched.content[0].text);
+    assert.equal(searchResult.messages.length, 20);
+    assert.equal(searchResult.coverage.completeHistory, false);
+    assert.ok(searchResult.messages.every(message => message.chat_jid === chat
+      && message.content === 'SYNTHETIC_MESSAGE'));
+    insert.run('search-selected', chat, chat, 'WINDOW_CONTROL', new Date(now - 1000).toISOString(), 0);
+    insert.run('search-other-chat', other, other, 'WINDOW_CONTROL', new Date(now - 500).toISOString(), 0);
+    insert.run('search-outside-window', chat, chat, 'WINDOW_CONTROL', new Date(now - 10 * 86400000).toISOString(), 0);
+    const windowSearch = await invoke('search_messages', {
+      chat_jid: chat, query: 'WINDOW_CONTROL', limit: 100, page: 0, ...bounds,
+    });
+    const windowMessages = JSON.parse(windowSearch.content[0].text).messages;
+    assert.equal(windowMessages.length, 1);
+    assert.equal(windowMessages[0].id, 'search-selected');
+    for (const invalid of [
+      { chat_jid: undefined }, { after: undefined }, { before: undefined },
+      { after: new Date(now - 8 * 86400000).toISOString() },
+      { limit: 101 }, { page: 1001 }, { query: '' }, { query: 'x'.repeat(513) },
+    ]) {
+      const deniedSearch = await invoke('search_messages', {
+        chat_jid: chat, query: 'synthetic', limit: 20, page: 0, ...bounds, ...invalid,
+      });
+      assert.equal(deniedSearch.isError, true);
+    }
+    const emptySearch = await invoke('search_messages', { chat_jid: chat,
+      query: 'NO_MATCH', limit: 20, page: 0, ...bounds });
+    assert.equal(JSON.parse(emptySearch.content[0].text).messages.length, 0);
+    assert.equal(JSON.parse(emptySearch.content[0].text).coverage.completeHistory, false);
+    controls.push('search shares exact chat/window/count bounds, excludes foreign/old rows and labels empty incomplete coverage');
     const sent = await invoke('send_message', { recipient: chat, message: 'APPROVED_SYNTHETIC_CONTENT' });
     assert.equal(sent.isError, undefined);
     assert.equal(calls.at(-1).options, undefined);
@@ -202,6 +234,10 @@ async function qualify(input) {
     insert.run('large', chat, chat, 'x'.repeat(70000), new Date(now - 500).toISOString(), 0);
     const oversized = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
     assert.equal(oversized.isError, true);
+    const oversizedSearch = await invoke('search_messages', {
+      chat_jid: chat, query: 'xxx', limit: 20, page: 0, ...bounds,
+    });
+    assert.equal(oversizedSearch.isError, true);
     controls.push('64KiB UTF-8 output ceiling rejects oversized history explicitly');
     socket.sendMessage = async () => ({ key: {} });
     const unacknowledged = await invoke('send_message', { recipient: chat, message: 'SYNTHETIC_NO_ACK' });
@@ -211,6 +247,10 @@ async function qualify(input) {
     db.close();
     const failure = await invoke('list_messages', { chat_jid: chat, limit: 20, page: 0, ...bounds });
     assert.equal(failure.isError, true);
+    const searchFailure = await invoke('search_messages', {
+      chat_jid: chat, query: 'synthetic', limit: 20, page: 0, ...bounds,
+    });
+    assert.equal(searchFailure.isError, true);
     controls.push('actual database failure is MCP error, never empty success');
     const digest = value => crypto.createHash('sha256').update(value).digest('hex');
     return { status: 'passed', revision: patched.revision, controls,

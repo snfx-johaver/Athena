@@ -95,8 +95,12 @@ exact recipient chat. Incoming group quotes require a stored sender; stored
 media summaries cannot reconstruct actual media quotes and refuse rather than
 fabricate one. This does not remove the existing channel's media capabilities.
 
-`list_messages` requires explicit ISO `after`/`before` bounds (at most seven
-days), 1..100 messages per page and bounded pagination. Results label coverage
+`list_messages` and `search_messages` require an exact chat and explicit ISO
+`after`/`before` bounds (at most seven days), 1..100 messages per page and bounded
+pagination. Both use the same database boundary; search cannot bypass the
+history window by omitting a chat or searching account-wide. Search text is a
+literal case-insensitive substring of at most 512 characters, not SQL wildcard
+syntax. Results, including empty results, label coverage
 as incomplete local synced history, not account-wide completeness. Output is
 capped at 64 KiB UTF-8, query failures become MCP errors rather than empty
 success, and other query/context counts are bounded. `get_message_context`
@@ -108,6 +112,57 @@ replaced. Packaging, a real private pairing UI/callback, reconnect lifecycle,
 native invocation/effect qualification and an explicit fixture recipient remain
 installation work; do not install or link this source candidate as if those
 steps had passed.
+
+## Native WhatsApp send/reply source candidate
+
+The official OpenClaw `2026.10.6` core image does not bundle the WhatsApp
+channel. At upstream revision `fe06181dc5ecc01cf8904abbfc26925925efefbc`,
+`extensions/whatsapp` declares the external `@openclaw/whatsapp` plugin.
+Its existing-channel outbound adapter supports text sends and `replyToId`,
+including group quotes. Its action runtime does not expose message-history
+read/search. The bundled `wacli` skill uses its own authenticated local store;
+it is not a route to reuse native-channel credentials. Preserve any already
+installed channel and its account/auth directory. Neither a core `message`
+tool listing nor these source controls prove that the channel is installed,
+linked, authorized or connected.
+
+The upstream quote cache is account/chat/message scoped, with a ten-minute
+TTL and 500-entry ceiling. In that exact source, an explicit reply with no
+cached original text/media silently becomes an ordinary unquoted send.
+`remediate-native-whatsapp.cjs` produces a separate, pinned source candidate
+that refuses an explicit reply lacking original quote content **before** the
+socket send. Ordinary unquoted sends and complete quotes keep their native
+behavior. This is a quote-semantics correction, not another permission gate.
+
+```powershell
+node .\integrations\openclaw\remediate-native-whatsapp.cjs --source-file C:\private\openclaw\extensions\whatsapp\src\quoted-message.ts --output-file C:\private\quoted-message-candidate.ts
+node .\scripts\qualify-native-whatsapp.cjs --source-directory C:\private\openclaw\extensions\whatsapp\src
+```
+
+Both commands require the exact reviewed public source. The candidate output
+must not exist; input files remain unchanged. The qualifier pins seven actual
+native source files, reproduces the original unquoted socket dispatch, then
+composes native outbound/quote/send code and the actual provider-ID normalizer
+with a fake socket. It checks direct/group quotes, wrong chat/account,
+missing/expired original, and missing provider ID. SDK receipt aggregation,
+native caller authorization and delivery hooks are explicit test shims, not
+qualified by this test. Provider acceptance is not recipient delivery.
+The ordinary `test:unit` chain includes source-pin refusal controls through
+`tests/openclaw-native-candidate.js`; positive source composition requires
+the separately retained public inputs, not a network download during CI.
+
+This is one replacement **source file for a build of the pinned external
+plugin**, not a complete package, installation script or new linked device.
+Retain the upstream package/license and remaining source files. Apply the
+candidate only to an isolated copy, build with that revision's native
+packaging, and qualify registration/effect authority before any cutover.
+The public npm lookup for `@openclaw/whatsapp@2026.10.6` returned 404 during
+qualification; do not substitute an unpinned latest package or claim an
+installed artifact from this source result. No package installation, login,
+account reset, auth copying or actual message send is performed here.
+The separately authenticated bounded-history MCP candidate above remains
+independent; it does not retroactively qualify native history or account
+readiness and is not automatically registered.
 
 ## Keeper native knowledge bridge
 

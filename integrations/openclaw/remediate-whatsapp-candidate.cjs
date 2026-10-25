@@ -65,10 +65,10 @@ function remediateWhatsAppCandidate(input) {
     '              "Storing received WhatsApp message"');
 
   database = section(database, 'export function getMessages(\n', 'export function getChats(\n', `
-export function getMessages(
-  chatJid: string, limit: number = 20, page: number = 0,
+function historyParameters(
+  chatJid: string, limit: number, page: number,
   after?: string, before?: string,
-): Message[] {
+): [string, string, string, number, number] {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100
       || !Number.isSafeInteger(page) || page < 0 || page > 1000) {
     throw new Error("History requires limit 1..100 and page 0..1000");
@@ -82,12 +82,20 @@ export function getMessages(
   if (!/^(?:[0-9]+(?::[0-9]+)?@(?:s\\.whatsapp\\.net|lid)|[0-9]+(?:-[0-9]+)?@g\\.us)$/.test(chatJid)) {
     throw new Error("History requires an exact personal or group chat JID");
   }
+  return [chatJid, new Date(lower).toISOString(), new Date(upper).toISOString(), limit, page * limit];
+}
+
+export function getMessages(
+  chatJid: string, limit: number = 20, page: number = 0,
+  after?: string, before?: string,
+): Message[] {
+  const parameters = historyParameters(chatJid, limit, page, after, before);
   const db = getDb();
   const rows = db.prepare(
     "SELECT m.*, c.name AS chat_name FROM messages m JOIN chats c ON m.chat_jid=c.jid " +
     "WHERE m.chat_jid=? AND m.timestamp>=? AND m.timestamp<? " +
     "ORDER BY m.timestamp DESC, m.id DESC LIMIT ? OFFSET ?"
-  ).all(chatJid, new Date(lower).toISOString(), new Date(upper).toISOString(), limit, page * limit) as any[];
+  ).all(...parameters) as any[];
   return rows.map(rowToMessage);
 }
 
@@ -97,6 +105,25 @@ export function getMessageForReply(chatJid: string, messageId: string): Message 
   ).get(chatJid, messageId);
   if (!row) throw new Error("Reply message was not found in the selected chat");
   return rowToMessage(row);
+}
+
+`);
+  database = section(database, 'export function searchMessages(\n', 'export function closeDatabase()', `
+export function searchMessages(
+  searchQuery: string, chatJid: string, limit: number = 10, page: number = 0,
+  after?: string, before?: string,
+): Message[] {
+  if (typeof searchQuery !== "string" || !searchQuery.trim() || searchQuery.length > 512) {
+    throw new Error("Search requires text of at most 512 characters");
+  }
+  const [chat, lower, upper, count, offset] = historyParameters(chatJid, limit, page, after, before);
+  const rows = getDb().prepare(
+    "SELECT m.*, c.name AS chat_name FROM messages m JOIN chats c ON m.chat_jid=c.jid " +
+    "WHERE m.chat_jid=? AND m.timestamp>=? AND m.timestamp<? " +
+    "AND instr(lower(m.content),lower(?))>0 " +
+    "ORDER BY m.timestamp DESC, m.id DESC LIMIT ? OFFSET ?"
+  ).all(chat, lower, upper, searchQuery, count, offset) as any[];
+  return rows.map(rowToMessage);
 }
 
 `);
@@ -189,6 +216,36 @@ export function getMessageForReply(chatJid: string, messageId: string): Message 
     '        const result = await sendWhatsAppMessage(',
   ].join('\n'));
   mcp = once(mcp, '          message,\n        );', '          message,\n          quoted,\n        );');
+  mcp = section(mcp, '    "search_messages",\n', '  server.resource("db_schema"', [
+    '    "search_messages",',
+    '    {',
+    '      query: z.string().min(1).max(512),',
+    '      chat_jid: z.string().min(1).describe("Exact chat JID; never account-wide search"),',
+    '      after: z.string().datetime().describe("Inclusive ISO UTC lower bound"),',
+    '      before: z.string().datetime().describe("Exclusive ISO UTC upper bound; at most seven days"),',
+    '      limit: z.number().int().positive().max(100).optional().default(10),',
+    '      page: z.number().int().nonnegative().max(1000).optional().default(0),',
+    '    },',
+    '    async ({ chat_jid, query, limit, page, after, before }) => {',
+    '      try {',
+    '        const messages = searchMessages(query, chat_jid, limit, page, after, before);',
+    '        return { content: [{ type: "text", text: boundedJson({',
+    '          messages: messages.map(formatDbMessageForJson), coverage: {',
+    '            source: "local-synced-store", completeHistory: false,',
+    '            after, before, page, limit, pageFull: messages.length === limit,',
+    '            note: "Only locally synced messages in the requested chat and window",',
+    '          },',
+    '        }) }] };',
+    '      } catch {',
+    '        mcpLogger.error("Bounded WhatsApp search failed");',
+    '        return { isError: true, content: [{ type: "text",',
+    '          text: "Bounded WhatsApp search failed; check exact chat, time window and result limits",',
+    '        }] };',
+    '      }',
+    '    },',
+    '  );',
+    '',
+  ].join('\n'));
   return { revision: REVISION, mcp, database, whatsapp };
 }
 

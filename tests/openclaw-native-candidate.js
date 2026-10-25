@@ -244,4 +244,17 @@ assert.match(REVISION, /^[a-f0-9]{40}$/);
 for (const inputValue of [undefined, {}, { mcp: Buffer.from('unreviewed') }]) {
   assert.throws(() => remediateWhatsAppCandidate(inputValue), /does not match reviewed/);
 }
+const {
+  remediateNativeWhatsApp, REVISION: nativeWhatsAppRevision, PIN: nativeQuotePin,
+} = require('../integrations/openclaw/remediate-native-whatsapp.cjs');
+const { verifySources, PINS: nativeWhatsAppPins } = require('../scripts/qualify-native-whatsapp.cjs');
+assert.match(nativeWhatsAppRevision, /^[a-f0-9]{40}$/);
+assert.match(nativeQuotePin, /^[a-f0-9]{64}$/);
+assert.equal(nativeWhatsAppPins['quoted-message.ts'], nativeQuotePin);
+for (const value of [undefined, '', Buffer.from('unreviewed')]) {
+  assert.throws(() => remediateNativeWhatsApp(value), /does not match reviewed/);
+}
+for (const value of [undefined, {}, { 'quoted-message.ts': Buffer.from('unreviewed') }]) {
+  assert.throws(() => verifySources(value), /source pin invalid/);
+}
 console.log('Native HA setup: exact native create-only command, preserved auth/channels, no probe, URL/credential/overwrite denial controls passed');
