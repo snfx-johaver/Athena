@@ -57,6 +57,21 @@ There is no reconstruction of outcomes that were already lost before this
 runtime build: missing receipts, idle sessions and bare wait timeouts remain
 unknown, and do not unlock unsettled tasks.
 
+## Native tool activity
+
+The conversation callback projects bound native tool starts and result failures
+into the existing persisted `task.progress` feed. Only a safe tool identifier,
+fixed status code, run binding and generated summary are included: never tool
+arguments, result bodies or raw error text. Receiving a result is not a claim
+of successful external effects or a complete native tool audit.
+
+The native `tool_call` wrapper forwards its concrete result with a different
+call ID. Its `parentToolCallId` links the inner result to that wrapper. Identical
+typed widget intents from that pair are presented once; separate concrete calls
+remain separate, even when their intents match. This follows the pinned
+OpenClaw source's `tool-search-runtime.ts`, `tool-search.ts` and
+`embedded-agent-subscribe.handlers.tools.completion.ts`, not ledger row shapes.
+
 ## Primary Frost native candidate (no live cutover)
 
 Frost is the identity/guidance of OpenClaw native `main`, not another agent
