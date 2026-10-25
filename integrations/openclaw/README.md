@@ -1182,3 +1182,17 @@ is not proof that the harness executed.
   Gateway, and verify `openclaw status` to roll back configuration.
 - Disable/remove the plugin only after no active session depends on its
   per-agent `copilotHome`.
+
+## Native GitHub skill CLI prerequisite
+
+The bundled native `github` skill calls the GitHub CLI (`gh`); the OpenClaw
+plugin named `github` is not that API. The upgrade runtime image installs the
+upstream `cli/cli` v2.67.0 Linux release for `amd64` and `arm64`, verifies the
+selected archive against that release's checksum manifest, and fails the image
+build for unsupported architectures or a mismatched binary version.
+
+The image includes no GitHub credential. Native `gh` authentication must be
+configured separately in the OpenClaw runtime; Frost's encrypted dashboard
+widget token is a different integration credential and must not be copied or
+used as native skill authentication. Confirm the built image with
+`gh --version` before attempting read-only GitHub retrieval.
