@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { buildNativeCandidate, alignGraphNativeAccess } = require('../integrations/openclaw/build-native-candidate.cjs');
+const { buildNativeCandidate, alignGraphNativeAccess, preservedPolicyPaths } = require('../integrations/openclaw/build-native-candidate.cjs');
 
 const source = {
   agents: { ownership: 'explicit', defaults: { models: { 'github-copilot/auto': { agentRuntime: { id: 'copilot' } } } },
@@ -36,26 +36,49 @@ assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models
 assert.equal(Object.hasOwn(candidate.agents.entries.main, 'default'), false);
 assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);
 assert.deepEqual(candidate.agents.entries.grid.identity, source.agents.entries.grid.identity);
-assert.equal(candidate.agents.entries.main.tools.deny, undefined);
-assert.equal(candidate.agents.entries.grid.tools.allow, undefined);
-assert.equal(candidate.tools.byProvider, undefined);
-assert.equal(candidate.tools.profile, 'full');
-assert.deepEqual(candidate.tools.alsoAllow, ['copilot', 'snfx-unifi']);
+assert.deepEqual(candidate.agents.entries.main.tools, source.agents.entries.main.tools);
+assert.deepEqual(candidate.agents.entries.grid.tools, source.agents.entries.grid.tools);
+assert.deepEqual(candidate.tools.byProvider, source.tools.byProvider);
+assert.equal(candidate.tools.profile, source.tools.profile);
+assert.equal(candidate.tools.alsoAllow, undefined, 'Enabled plugins do not imply optional tool grants');
 assert.deepEqual(candidate.tools.exec, source.tools.exec);
 assert.deepEqual(candidate.tools.toolSearch, { enabled: true, mode: 'tools' });
 const directory = structuredClone(source);
 directory.tools.toolSearch = { enabled: true, mode: 'directory', searchDefaultLimit: 4, maxSearchLimit: 12 };
 assert.deepEqual(buildNativeCandidate(directory).tools.toolSearch,
-  { enabled: true, mode: 'tools', searchDefaultLimit: 4, maxSearchLimit: 12 });
+  directory.tools.toolSearch);
+const disabledDiscovery = structuredClone(source);
+disabledDiscovery.tools.toolSearch = { enabled: false, mode: 'directory' };
+assert.deepEqual(buildNativeCandidate(disabledDiscovery).tools.toolSearch, disabledDiscovery.tools.toolSearch);
+const unrestricted = structuredClone(source);
+delete unrestricted.tools;
+delete unrestricted.agents.entries.main.tools;
+delete unrestricted.agents.entries.grid.tools;
+const shared = buildNativeCandidate(unrestricted);
+assert.deepEqual(shared.tools, { profile: 'full', toolSearch: { enabled: true, mode: 'tools' } });
+assert.equal(shared.agents.entries.main.tools, undefined, 'No persona-specific route or allowlist is required');
+assert.equal(shared.agents.entries.grid.tools, undefined);
+const restrictive = structuredClone(source);
+restrictive.tools.alsoAllow = ['existing'];
+restrictive.tools.deny = ['exec', 'snfx-unifi'];
+restrictive.tools.toolsBySender = { fixture: { allow: ['read'] } };
+restrictive.agents.defaults.tools = { deny: ['write'] };
+assert.deepEqual(buildNativeCandidate(restrictive).tools,
+  { ...restrictive.tools, toolSearch: { enabled: true, mode: 'tools' } });
+assert.deepEqual(buildNativeCandidate(restrictive).agents.defaults.tools, restrictive.agents.defaults.tools);
+assert.deepEqual(preservedPolicyPaths(source), [
+  'agents.entries.grid.tools.allow', 'agents.entries.main.tools.deny',
+  'agents.entries.main.tools.profile', 'tools.allow', 'tools.byProvider', 'tools.profile',
+]);
 assert.equal(candidate.tools.elevated, undefined);
 assert.equal(candidate.agents.defaults.elevatedDefault, undefined);
-assert.deepEqual(candidate.agents.defaults.subagents, { allowAgents: ['*'] });
+assert.equal(candidate.agents.defaults.subagents, undefined);
 const delegation = structuredClone(source);
 delegation.agents.defaults.subagents = { allowAgents: [], maxSpawnDepth: 2 };
 delegation.agents.entries.main.subagents = { allowAgents: ['main'], thinking: 'off' };
 const delegated = buildNativeCandidate(delegation);
-assert.deepEqual(delegated.agents.defaults.subagents, { allowAgents: ['*'], maxSpawnDepth: 2 });
-assert.deepEqual(delegated.agents.entries.main.subagents, { thinking: 'off' });
+assert.deepEqual(delegated.agents.defaults.subagents, delegation.agents.defaults.subagents);
+assert.deepEqual(delegated.agents.entries.main.subagents, delegation.agents.entries.main.subagents);
 assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
@@ -108,6 +131,8 @@ graph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
     },
   },
 } };
+assert.deepEqual(buildNativeCandidate(graph).plugins.entries['microsoft-graph'],
+  graph.plugins.entries['microsoft-graph'], 'Candidate discovery must not union explicit integration grants');
 alignGraphNativeAccess(graph);
 const policy = graph.plugins.entries['microsoft-graph'].config.policy;
 for (const id of ['main', 'grid']) {
@@ -163,7 +188,10 @@ const cli = path.join(__dirname, '..', 'integrations', 'openclaw', 'build-native
 const run = (out = output) => spawnSync(process.execPath, [cli, '--source', input, '--output', out], { encoding: 'utf8' });
 try {
   fs.writeFileSync(input, JSON.stringify(source));
-  assert.equal(run().status, 0);
+  const created = run();
+  assert.equal(created.status, 0, created.stderr);
+  assert.match(created.stderr, /agents\.entries\.main\.tools\.deny/);
+  assert.doesNotMatch(created.stderr, /private-fixture|credentialFiles|network\.json/);
   assert.deepEqual(JSON.parse(fs.readFileSync(output)), candidate);
   assert.notEqual(run().status, 0, 'existing output cannot be replaced');
   assert.notEqual(run(input).status, 0, 'source cannot be replaced');
@@ -176,7 +204,7 @@ try {
   for (const file of [input, output]) fs.unlinkSync(file);
   fs.rmdirSync(dir);
 }
-console.log('Native integration candidate: preservation, reset, rejection, CLI non-overwrite and redaction controls passed');
+console.log('Native integration candidate: native-policy preservation, discovery defaults, rejection, CLI non-overwrite and redaction controls passed');
 
 const {
   configureHomeAssistantMcp, nativeHomeAssistantSetupArgs, applyNativeHomeAssistantSetup,
@@ -258,3 +286,12 @@ for (const value of [undefined, {}, { 'quoted-message.ts': Buffer.from('unreview
   assert.throws(() => verifySources(value), /source pin invalid/);
 }
 console.log('Native HA setup: exact native create-only command, preserved auth/channels, no probe, URL/credential/overwrite denial controls passed');
+const { verifySources: verifyCapabilitySources, PINS: capabilityPins, REVISION: capabilityRevision } =
+  require('../scripts/qualify-skill-capability-runtime.cjs');
+assert.equal(capabilityRevision, 'fe06181dc5ecc01cf8904abbfc26925925efefbc');
+assert.equal(Object.keys(capabilityPins).length, 13);
+for (const pin of Object.values(capabilityPins)) assert.match(pin, /^[a-f0-9]{64}$/);
+for (const name of Object.keys(capabilityPins)) {
+  assert.throws(() => verifyCapabilitySources({ [name]: Buffer.from('unreviewed') }), /source pin invalid/);
+}
+assert.throws(() => verifyCapabilitySources(), /source pin invalid/);

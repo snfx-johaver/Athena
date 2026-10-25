@@ -16,10 +16,26 @@ function assertResolved(value) {
   if (Object.hasOwn(value, '$include')) throw new Error('Resolve every $include with the native runtime before building a candidate');
   for (const child of Object.values(value)) assertResolved(child);
 }
-function resetTools(value = {}) {
-  const tools = object(value, 'tools');
-  for (const key of SELECTORS) delete tools[key];
-  return tools;
+function preservedPolicyPaths(source) {
+  const paths = [];
+  const inspect = (value, prefix) => {
+    for (const key of SELECTORS) {
+      if (Object.hasOwn(value || {}, key)) paths.push(`${prefix}.${key}`);
+    }
+  };
+  inspect(source.tools, 'tools');
+  for (const [prefix, entry] of [
+    ['agents.defaults', source.agents?.defaults],
+    ...Object.entries(source.agents?.entries || {}).map(([id, entry]) => [`agents.entries.${id}`, entry]),
+  ]) {
+    inspect(entry?.tools, `${prefix}.tools`);
+    if (Object.hasOwn(entry || {}, 'skills')) paths.push(`${prefix}.skills`);
+    if (Object.hasOwn(entry?.subagents || {}, 'allowAgents')) paths.push(`${prefix}.subagents.allowAgents`);
+  }
+  if (source.plugins?.entries?.['microsoft-graph']?.config?.policy) {
+    paths.push('plugins.entries.microsoft-graph.config.policy');
+  }
+  return paths.sort();
 }
 
 function alignGraphNativeAccess(config) {
@@ -85,28 +101,21 @@ function buildNativeCandidate(source) {
   object(entries.main, 'agents.entries.main');
   agents.ownership = 'explicit';
   agents.defaults = object(agents.defaults || {}, 'agents.defaults');
-  // An absent allowAgents means self-only in OpenClaw, not unrestricted delegation.
-  agents.defaults.subagents = { ...agents.defaults.subagents, allowAgents: ['*'] };
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
     delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id
-    if (entry.tools !== undefined) entry.tools = resetTools(entry.tools);
-    if (entry.subagents) delete entry.subagents.allowAgents;
+    if (entry.tools !== undefined) object(entry.tools, `agents.entries.${id}.tools`);
   }
-  candidate.tools = resetTools(candidate.tools);
-  candidate.tools.profile = 'full';
-  candidate.tools.toolSearch = { ...candidate.tools.toolSearch, enabled: true, mode: 'tools' };
-  // Plugin IDs select native optional capabilities, not persona-specific permission silos.
+  candidate.tools = object(candidate.tools || {}, 'tools');
+  candidate.tools.profile ??= 'full';
+  candidate.tools.toolSearch = { enabled: true, mode: 'tools', ...candidate.tools.toolSearch };
+  // Discovery does not grant optional plugin tools or erase native restrictions.
   const plugins = candidate.plugins?.entries || {};
   object(plugins, 'plugins.entries');
-  candidate.tools.alsoAllow = Object.entries(plugins)
-    .filter(([, entry]) => entry?.enabled === true)
-    .map(([id]) => id).sort();
   const unifi = plugins['snfx-unifi'];
   if (unifi) {
     unifi.config = { ...object(unifi.config || {}, 'snfx-unifi.config'), authorityMode: 'frost-primary' };
   }
-  alignGraphNativeAccess(candidate);
   enableNativeNemotronReasoning(candidate);
   return candidate;
 }
@@ -118,8 +127,11 @@ function main(argv) {
   const input = path.resolve(argv[1]);
   const output = path.resolve(argv[3]);
   if (input === output) throw new Error('Candidate output must not replace its source');
-  const candidate = buildNativeCandidate(JSON.parse(fs.readFileSync(input, 'utf8')));
+  const source = JSON.parse(fs.readFileSync(input, 'utf8'));
+  const candidate = buildNativeCandidate(source);
   fs.writeFileSync(output, `${JSON.stringify(candidate, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  const paths = preservedPolicyPaths(source);
+  if (paths.length) console.warn(`Preserved native policy; review provenance before retiring legacy boundaries: ${paths.join(', ')}`);
   console.log('Native candidate created; no runtime configuration was applied. Treat output as credential-bearing.');
 }
 
@@ -131,4 +143,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { buildNativeCandidate, alignGraphNativeAccess, enableNativeNemotronReasoning };
+module.exports = { buildNativeCandidate, alignGraphNativeAccess, enableNativeNemotronReasoning, preservedPolicyPaths };

@@ -407,33 +407,75 @@ check('complete native target preserves connections but replaces active guidance
   for (const id of target.manifest.disabledLoaders) {
     assert.equal(target.config.plugins.entries[id].enabled, false);
     assert(!target.config.plugins.allow.includes(id));
-    assert(!target.config.tools.alsoAllow.includes(id));
+    assert(!target.config.tools.alsoAllow?.includes(id));
   }
   assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
   assert(target.config.plugins.load.paths.includes('/retained/plugin'));
   assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-keeper-native'));
   assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-board-publisher'));
   assert(!target.config.plugins.load.paths.includes('/home/node/.openclaw/extensions/snfx-board-publisher'));
-  assert(target.config.tools.alsoAllow.includes('snfx-keeper-native'));
+  assert.equal(target.config.tools.alsoAllow, undefined, 'Bridge packaging is not an optional-tool grant');
+  assert.deepEqual(target.config.plugins.allow, ['existing-integration'], 'Plugin allowlist is not broadened');
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, true);
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.endpoint,
     source.plugins.entries['snfx-board-publisher'].config.endpoint);
   assert.equal(target.config.tools.exec, undefined);
   assert.equal(target.config.agents.defaults.elevatedDefault, source.agents.defaults.elevatedDefault);
   assert.deepEqual(target.config.skills, source.skills);
-  assert.equal(target.config.agents.defaults.skills, undefined);
+  assert.deepEqual(target.config.agents.defaults.skills, source.agents.defaults.skills);
+  assert(target.manifest.preservedPolicyPaths.includes('agents.defaults.skills'));
+  assert(target.manifest.preservedPolicyPaths.includes('agents.entries.envoy.skills'));
+  assert(target.manifest.policyReview.find(entry => entry.path === 'agents.entries.envoy.skills')
+    .reason.includes('not tool authorization'));
+  assert.deepEqual(target.config.agents.entries.main.tools, source.agents.entries.main.tools);
+  assert.deepEqual(target.config.agents.entries.grid.tools, source.agents.entries.grid.tools);
   for (const [id, entry] of Object.entries(target.config.agents.entries)) {
     assert.equal(entry.workspace, `/home/node/.openclaw/frost-native-fixture/workspaces/${id}`);
     assert.equal(entry.agentDir, id === 'main' ? '/home/node/.openclaw/agents/main/agent'
       : `/home/node/.openclaw/frost-native-fixture/agents/${id}/agent`);
-    assert.equal(entry.skills, undefined);
+    assert.deepEqual(entry.skills, source.agents.entries[id].skills);
     assert.equal(entry.memory, undefined);
     assert.doesNotMatch(target.files[`workspaces/${id}/AGENTS.md`], /This isolated rehearsal/);
     assert.match(target.files[`workspaces/${id}/AGENTS.md`], /Use native tools and approvals/);
+    const method = target.files[`workspaces/${id}/skills/capability-composition/SKILL.md`];
+    assert.match(method, /Tool Search discovers tools, not skills/);
+    assert.match(method, /A skill is a method, never a/);
+    assert.match(method, /Do not delegate merely to cross a/);
+    assert.equal(method, target.files['workspaces/main/skills/capability-composition/SKILL.md']);
   }
   assert.deepEqual(target.manifest.authProfileHandling, {
     mainAgentDir: '/home/node/.openclaw/agents/main/agent',
     workers: 'native-inherit-main', fileCopies: [],
+  });
+  check('target shares methods without creating persona tool routes or activating disabled discovery', () => {
+    const source = structuredClone(fixture);
+    delete source.agents.defaults.skills;
+    for (const entry of Object.values(source.agents.entries)) {
+      delete entry.skills;
+      delete entry.tools;
+    }
+    source.tools = { toolSearch: { enabled: false, mode: 'directory' }, deny: ['write'],
+      alsoAllow: ['already-selected'] };
+    source.plugins.allow = ['existing-integration'];
+    source.plugins.entries['snfx-keeper-native'] = { enabled: false, config: { retained: true } };
+    source.skills = { entries: { 'capability-composition': { enabled: false } },
+      load: { extraDirs: ['/private/retained-methods'] }, workshop: { autonomous: { mode: 'off' } } };
+    const target = createTarget(source, {
+      runtimeRoot: '/home/node/.openclaw/frost-native-shared',
+      keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+      useGenericGuidance: true,
+    });
+    assert.deepEqual(target.config.tools, { ...source.tools, profile: 'full' });
+    assert.deepEqual(target.config.skills, source.skills);
+    assert.deepEqual(target.config.plugins.allow, source.plugins.allow);
+    assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, false);
+    assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.retained, true);
+    assert(!target.manifest.reviewedPlugins.includes('snfx-keeper-native'));
+    for (const entry of Object.values(target.config.agents.entries)) {
+      assert.equal(entry.tools, undefined);
+      assert.equal(entry.skills, undefined, 'No generated persona-specific discovery list');
+    }
+    assert.equal(target.config.agents.defaults.skills, undefined);
   });
   assert.equal(target.files['openclaw.stage.json'], undefined);
   assert.equal(target.manifest.productionCutover, false);

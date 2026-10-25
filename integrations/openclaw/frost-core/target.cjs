@@ -1,9 +1,10 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { createStage } = require('./stage.cjs');
-const { buildNativeCandidate } = require('../build-native-candidate.cjs');
+const { buildNativeCandidate, preservedPolicyPaths } = require('../build-native-candidate.cjs');
 
 const STATE_ROOT = '/home/node/.openclaw';
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -28,6 +29,7 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
   }
   const rehearsal = createStage(source, { guidance });
   const config = buildNativeCandidate(source);
+  const compositionSkill = fs.readFileSync(path.join(__dirname, 'skills', 'capability-composition', 'SKILL.md'), 'utf8');
   const files = {};
   for (const [name, content] of Object.entries(rehearsal.files)) {
     if (name === 'openclaw.stage.json') continue;
@@ -43,12 +45,10 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
     }
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
     entry.agentDir = id === 'main' ? oldAgentDir : `${runtimeRoot}/agents/${id}/agent`;
-    delete entry.skills;
     delete entry.memory;
-    if (entry.subagents) delete entry.subagents.allowAgents;
+    files[`workspaces/${id}/skills/capability-composition/SKILL.md`] = compositionSkill;
   }
   config.agents.defaults.workspace = config.agents.entries.main.workspace;
-  delete config.agents.defaults.skills;
   config.agents.defaults.systemAgent = { agentId: 'main' };
   config.agents.defaults.heartbeat = { agentId: 'main', every: '0m' };
   config.agents.entries.main.identity = config.agents.entries.main.identity || { name: 'Frost' };
@@ -66,7 +66,11 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
     publisher.config = { ...publisher.config, nativePrimary: true };
   }
   plugins.slots = { ...plugins.slots, memory: 'none' };
-  plugins.entries['snfx-keeper-native'] = { enabled: true, config: { endpoint: endpoint.toString() } };
+  plugins.entries['snfx-keeper-native'] = {
+    ...plugins.entries['snfx-keeper-native'],
+    enabled: plugins.entries['snfx-keeper-native']?.enabled !== false,
+    config: { ...plugins.entries['snfx-keeper-native']?.config, endpoint: endpoint.toString() },
+  };
   const reviewedPlugins = ['snfx-board-publisher', 'snfx-unifi', 'snfx-keeper-native']
     .filter(id => plugins.entries[id]?.enabled === true);
   plugins.load = {
@@ -78,11 +82,12 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
     ],
   };
   if (plugins.allow) {
-    plugins.allow = [...new Set([...plugins.allow, 'snfx-keeper-native'])]
+    plugins.allow = plugins.allow.filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id));
+  }
+  if (config.tools.alsoAllow) {
+    config.tools.alsoAllow = config.tools.alsoAllow
       .filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id));
   }
-  config.tools.alsoAllow = [...new Set([...config.tools.alsoAllow, 'snfx-keeper-native'])]
-    .filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id)).sort();
   files['openclaw.target.private.json'] = JSON.stringify(config, null, 2) + '\n';
   return {
     config,
@@ -102,9 +107,19 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
       },
       disabledLoaders: ['snfx-private-instruction-guidance', 'memory-core'],
       reviewedPlugins,
+      preservedPolicyPaths: preservedPolicyPaths(source),
+      policyReview: preservedPolicyPaths(source).map(policyPath => ({
+        path: policyPath,
+        reason: policyPath.endsWith('.skills')
+          ? 'Unknown-provenance skill discovery selection, not tool authorization; review generated persona origin before retiring.'
+          : 'Unknown-provenance native access setting; distinguish intentional control from generated legacy restriction before changing.',
+      })),
+      capabilitySelection: 'native; personas select expertise, not executable rights',
       schedulesEnabled: false,
       files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, digest(content)])),
       requiresBeforeCutover: [
+        'Review preservedPolicyPaths: distinguish intentional native controls from generated legacy selectors using provenance before removing either. Skill selectors affect discovery, not tool grants.',
+        'Review native plugin allow and optional-tool selection for the new Keeper bridge; packaging does not authorize its tools.',
         'Preserve the main native auth store; qualify worker profile inheritance without copying old prompts or memory.',
         'Install the reviewed plugin sources into the candidate and validate with the installed native build.',
         'Qualify native invocation, owner binding, final-effect approvals, recovery and typed/voice routing.',

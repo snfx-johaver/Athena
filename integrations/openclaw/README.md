@@ -302,24 +302,77 @@ build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
 The candidate preserves all identities, model/provider definitions (including
 Ollama/vLLM and native GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
-native transport settings. It removes legacy global/per-agent tool profile
-and allow/deny/provider/sender selection overrides. It selects native
-`tools.profile: "full"` with enabled plugin IDs in `tools.alsoAllow`, makes
+native transport settings. It preserves native tool profiles,
+allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
+a configured profile it defaults to native `tools.profile: "full"`; enabled
+plugins do not automatically acquire optional-tool grants. It makes
 `main` the native default agent id (legacy `default` markers are removed because
-installed OpenClaw rejects them under explicit ownership), retains `agents.ownership: "explicit"`, and selects native
-`agents.defaults.subagents.allowAgents: ["*"]`. Workers remain available;
-these are not persona-specific permission lists or mandatory delegation.
+installed OpenClaw rejects them under explicit ownership) and retains
+`agents.ownership: "explicit"`. It does not create wildcard worker grants.
+Workers are exceptional, not a prerequisite for crossing a domain boundary.
 Native shell host/sandbox, exec approval and elevated settings are preserved,
 not replaced with an assistant-imposed ask-always or read-only posture. Existing
 native exec-approval persistence is separate and must also be qualified.
 
-For an enabled Microsoft Graph v2 integration, existing mail, calendar, contacts
-and To Do resource/operation grants are aligned across the retained native
-identities; OneDrive remains bounded by each root's existing permissions.
-This preserves supported action grants as well as reads. It does not activate
-ungranted services, add OAuth consent, expand root permissions or change native
-approval settings. GitHub, M365, messaging and device integrations are not
+Microsoft Graph policies remain unchanged: catalogue enablement must not union
+one persona's grants into other identities. The exported
+`alignGraphNativeAccess` helper remains an explicit migration API, not an
+automatic candidate-building step; its cross-identity grant changes require
+separate review. GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
+
+### Skills and capability composition
+
+Native Tool Search defaults to enabled `tools` mode only where no explicit
+setting exists. Existing disabled discovery, directory mode, limits, MCP
+include/exclude filters, plugin load/allow settings and native approvals survive.
+Discovery does not authenticate an integration or authorize an effect.
+No SNFX capability router, persona permission map or model receipt is added.
+
+The complete target packages one identical `capability-composition` method in
+every fresh workspace, separate from the unchanged credential-free rehearsal.
+It teaches source-backed skill loading, exact native catalogue IDs and
+object-shaped deferred calls across domains, with native refusals preserved.
+It does not grant tools, add persona-specific routing, change global skill
+entries/load directories, or activate Workshop learning. Keeper packaging also
+does not broaden existing plugin allowlists or optional-tool grants; a disabled
+Keeper entry stays disabled.
+
+Unknown-provenance native selectors are **not** assumed to be intentional user
+policy or known generated legacy restrictions. `preservedPolicyPaths(source)`
+reports their exact configuration paths; the complete target manifest adds
+`policyReview` with reasons. Review those before retiring generated boundaries.
+Agent/default `skills` lists affect method discovery, not executable rights;
+preserving an ambiguous old list may still hide a shared workspace method.
+Consequently a candidate with unresolved selectors is not evidence of complete
+cross-domain readiness for that installation.
+
+At pinned native revision `fe06181dc5ecc01cf8904abbfc26925925efefbc`,
+Workshop methods bypass agent skill selection but still honor
+`skills.entries.<key>.enabled: false`. Native `skills.allowBundled: []` means
+no bundled allowlist, **not** disabled bundled skills; the isolated rehearsal's
+explicit `frost-context` skill selection is its discovery limit. Learned
+methods do not bypass tool policy or acquire authoring permissions.
+
+`scripts/qualify-skill-capability-runtime.cjs` verifies thirteen exact public
+source hashes, then executes unchanged native policy/group expansion,
+MCP filter, catalogue lookup and skill-selection code with synthetic tools.
+Retain source files from that revision in a private directory flattened as
+`src--agents--tool-policy-match.ts` etc.; `PINS` exports the complete input list.
+
+```powershell
+node .\scripts\qualify-skill-capability-runtime.cjs C:\private\native-public-source
+```
+
+Controls cover core/MCP/plugin cross-domain exact discovery, every layered
+denial, MCP exclusions, runtime empty caps, unknown/guessed IDs, current-catalogue
+loss, disabled skills, bundled filters and reusable Workshop selection.
+Native ID dispatch stops at an **inert scheduling shim**: no tool effect,
+approval hook, schema validator, live plugin loader, credential, network,
+Workshop publication or installed runtime is qualified. String-normalization,
+metadata/eligibility and SDK/audit dependencies are explicit fixtures.
+Ordinary `test:unit` enrollment through `test:unifi` includes candidate positive/
+negative controls and source-pin refusals without downloading public code.
 
 UniFi connection settings and `enableWrites` are preserved. Plugin
 `config.authorityMode: "frost-primary"` lets `main` use UniFi directly.
