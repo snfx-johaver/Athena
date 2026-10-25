@@ -243,7 +243,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
             || receipt.results[0].slug !== slug || receipt.results[0].agent_key !== params.persona
             || receipt.results[0].visibility !== "private") {
-          throw new Error("SNFX did not confirm the requested private board upsert");
+          throw new Error("SNFX did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
         }
         return result({ status: "persisted", ...receipt.results[0] });
       },

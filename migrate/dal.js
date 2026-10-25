@@ -471,6 +471,11 @@ const frost = {
     return rows.map(row => boardFramework.effective(row, 'board'));
   },
 
+  async boardAgentKeys() {
+    const { rows } = await getPool().query('SELECT DISTINCT agent_key FROM frost_boards WHERE agent_key IS NOT NULL');
+    return rows.map(row => row.agent_key);
+  },
+
   async getBoard(slug) {
     const { rows } = await getPool().query('SELECT * FROM frost_boards WHERE slug = $1', [slug]);
     return rows[0] ? boardFramework.effective(rows[0], 'board') : null;

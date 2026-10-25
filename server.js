@@ -28,7 +28,7 @@ const { createKeeperRouter } = require('./lib/keeperRouter');
 const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
 const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
-const { createFrostPresentationRouter } = require('./lib/frostPresentation');
+const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
@@ -1816,6 +1816,7 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
     const knownTabKeys = new Set([
       ...agents.map(a => a.key),
       ...FROST_STATIC_TABS.map(t => t.key),
+      ...COUNCIL_PERSONA_KEYS,
     ]);
 
     const results = [];
@@ -2041,11 +2042,14 @@ app.get('/api/frost/hub/sources/:employeeId/:sourceId', requireAuth, async (req,
 
 app.get('/api/frost/boards', requireAuth, async (req, res) => {
   try {
-    const [agents, boards, boardSettings] = await Promise.all([
-      dal.frost.agents(),
+    const [registeredAgents, boards, boardSettings, occupiedKeys] = await Promise.all([
+      dal.frost.agents({ includeHidden: true }),
       dal.frost.listBoards({ agentKey: req.query.agent || undefined }),
       dal.frost.boardSettings(),
+      dal.frost.boardAgentKeys(),
     ]);
+    const agents = registeredAgents.filter(agent => agent.visible === true);
+    const personaTabs = presentationBoardTabs(registeredAgents, occupiedKeys);
     const cataloguedBoards = boards.map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
@@ -2078,6 +2082,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
       tabs: [
         { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
         ...agents.map(a => ({ ...a, static: false })),
+        ...personaTabs,
         ...staticTabs,
       ],
       boards: cataloguedBoards,

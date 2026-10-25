@@ -10,7 +10,7 @@ is an optional report-publishing template, not a custom runtime router or a gran
 ## Native runtime presentation
 
 Frost is identity, guidance and skills on native OpenClaw main, not a second
-agent layer. The existing `snfx-board-publisher` plugin registers three tools:
+agent layer. The existing `snfx-board-publisher` plugin provides these capabilities:
 
 - `presentation_catalog` reads the server's canonical widget catalog, effective
   enabled IDs and Council persona keys. It does not read private widget data.
@@ -36,6 +36,21 @@ agent layer. The existing `snfx-board-publisher` plugin registers three tools:
   invocation context is an explicit publication failure. Existing Council UI
   tabs, including Hub and Atlas, must remain registered even when there are no
   corresponding native workers.
+
+Canonical ingest recognizes Council persona keys from the existing widget
+catalog, independently of instance role/worker rows. Publishing does not create
+a worker or seed instance configuration. Occupied Council groups appear as
+presentation tabs when no instance role exists; configured names and visibility
+still take precedence. The Council tab inventory does not depend on the current agent
+filter or the board-list pagination ceiling.
+
+A board success requires `accepted: 1`, `rejected: 0` and a receipt matching the
+exact slug, persona and private visibility. An invalid receipt is **not proof
+that nothing was stored**. Never automatically retry, delete, move or normalize
+the board after such a failure. Authenticated `GET /api/boards/:slug` reads the
+exact stored board independently of persona filters and list limits; its `404`
+means that exact slug was not found. Existing authenticated
+`GET /api/boards/:slug/history` preserves publication evidence.
 
 Both catalog and board requests use `SNFX_FROST_INGEST_TOKEN` and the configured
 canonical `/api/frost/boards` endpoint. The catalog URL is derived on the same
