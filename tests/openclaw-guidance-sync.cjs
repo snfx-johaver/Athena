@@ -27,6 +27,26 @@ async function main() {
   check(() => assert.equal(sync.replaceExact('prefix old suffix', 'old', '$&new'), 'prefix $&new suffix'));
   check(() => assert.throws(() => sync.replaceExact('old old', 'old', 'new'), /ambiguous/));
   check(() => assert.throws(() => sync.replaceExact('absent', 'old', 'new'), /Missing/));
+  const mainPolicy = 'ROLE Frost: Lead and route, do not absorb specialist mandates: NEXUS mail; GRID infrastructure.\nAct only within the owned operation and applicable authorization.';
+  const mainPatch = sync.patchRoutingGuidance(mainPolicy, 'main');
+  check(() => {
+    assert(mainPatch.content.includes("PERSONA CONTEXT: Compose relevant expertise in Frost's single reasoning loop"));
+    assert(mainPatch.content.endsWith('Act only within the owned operation and applicable authorization.'));
+    assert.equal(mainPatch.beforeHash, sync.digest(mainPolicy));
+    assert.equal(mainPatch.afterHash, sync.digest(mainPatch.content));
+  });
+  const workerPolicy = 'Stay in this mandate; route another owner explicitly, never do their job or redelegate an SNFX-invoked specialist task. This workspace memory is not shared.\nExact action approval and private/work boundaries remain binding.';
+  const workerPatch = sync.patchRoutingGuidance(workerPolicy, 'worker');
+  check(() => {
+    assert(workerPatch.content.startsWith('As a bounded worker, execute only the assigned objective'));
+    assert(workerPatch.content.includes('This workspace memory is not shared.'));
+    assert(workerPatch.content.endsWith('Exact action approval and private/work boundaries remain binding.'));
+    assert.equal(workerPatch.beforeHash, sync.digest(workerPolicy));
+    assert.equal(workerPatch.afterHash, sync.digest(workerPatch.content));
+  });
+  check(() => assert.throws(() => sync.patchRoutingGuidance('no route', 'main'), /Missing/));
+  check(() => assert.throws(() => sync.patchRoutingGuidance(`${mainPolicy}\n${mainPolicy.split('\n')[0]}`, 'main'), /ambiguous/));
+  check(() => assert.throws(() => sync.patchRoutingGuidance(mainPolicy, 'unknown'), /main or worker/));
   const message = `Instructions\nGovernance snapshot from canonical voice file, SHA256:${'a'.repeat(64)}.\nBEGIN CANONICAL VOICE SNAPSHOT\nOld voice\nEND CANONICAL VOICE SNAPSHOT\nJSON-only unchanged format.`;
   const updated = sync.refreshSnapshot(message, sources[1]);
   check(() => { assert(updated.endsWith('END CANONICAL VOICE SNAPSHOT\nJSON-only unchanged format.')); assert(updated.includes(sources[1].sha256)); assert(!updated.includes('Old voice')); });

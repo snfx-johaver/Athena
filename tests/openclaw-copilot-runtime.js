@@ -103,11 +103,17 @@ test('installer pins official package and validates before and after restart', (
   assert.match(INSTALLER, /copilot_auth action_required/);
 });
 
-test('documentation preserves embedded default and explicit routing', () => {
+test('documentation forbids persona routing and keeps the external runtime explicit', () => {
   assert.match(README, /`auto`\s+never selects it/);
-  assert.match(README, /never writes\s+`agents\.defaults/);
-  assert.match(README, /Other agents \| no route/);
+  assert.match(README, /separate reasoning loop/);
+  assert.match(README, /Do not select Copilot because\s+FORGE or GRID was selected as a contextual lens/);
+  assert.match(README, /not approval authority/);
   assert.match(README, /not proof that the harness executed/);
+  assert.match(FORGE, /only when the user explicitly chooses this alternate runtime/);
+  assert.match(FORGE, /not a Frost\s+persona or native OpenClaw worker/);
+  const GRID = fs.readFileSync(path.join(ROOT, 'integrations/openclaw/contracts/GRID.md'), 'utf8');
+  assert.match(GRID, /A KEEPER review can inform a\s+decision but cannot grant execution authority/);
+  assert.match(GRID, /user's authorization and native execution approval/);
 });
 
 test('FORGE contract carries bounded execution and receipt requirements', () => {

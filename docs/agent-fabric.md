@@ -467,11 +467,14 @@ public-only requests before dispatch until a native public-tool boundary is
 qualified. Recognition is only a conservative refusal signal, not evidence
 that arbitrary natural-language constraints are enforced.
 
-The Frost interface has two explicit interaction modes:
+The Frost interface has two explicit interaction modes, subject to the
+deployment's provider boundary:
 
-- **Chat** (internally `direct`) sends a synchronous streaming turn to Local/Ollama, OpenAI,
-  Anthropic, or Hermes. Frost owns the request, response stream, and any MCP
-  tool loop.
+- **Chat** (internally `direct`) sends a synchronous streaming turn to a
+  configured provider on installations that permit direct-provider turns.
+  When `cloudProvider` is `openclaw`, the server exposes OpenClaw alone and
+  rejects direct Local/Ollama, OpenAI, Anthropic and Hermes requests; their
+  stored settings are preserved but cannot override the OpenClaw boundary.
 - **Agent** creates a durable task for an agent runtime. OpenClaw owns its own
   orchestration and tools. Copilot is represented as the work-agent runtime,
   but its task transport remains `standby` until a protocol is implemented and
@@ -479,8 +482,11 @@ The Frost interface has two explicit interaction modes:
 
 The browser stores the mode in `frost:interactionMode` and the selected runtime
 in the existing `frost:chatProvider` key. A previous explicit OpenClaw
-selection initializes Agent mode, preserving that choice across the migration.
-Changing mode is always visible and never silently changes during a turn.
+selection initializes Agent mode. When OpenClaw is the configured exclusive
+provider, stale browser selections cannot restore direct mode; the server
+enforces this independently of client state. Native Agent mode controls
+continuous OpenClaw conversation behavior, while the older task mode remains
+distinct when its feature flag is off.
 Agent tasks retain the conversation generation captured at dispatch. Switching
 or reopening a conversation cannot attach late task creation, errors or results
 to the newly selected chat, including queued history writes. Task recovery still

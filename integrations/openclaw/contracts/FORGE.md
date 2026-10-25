@@ -1,8 +1,11 @@
 # FORGE: GitHub Copilot runtime contract
 
-Use `github-copilot/auto` with `agentRuntime.id: "copilot"` only for bounded
+This optional Copilot runtime is a separate reasoning runtime, not a Frost
+persona or native OpenClaw worker. Do not route work to it because the FORGE
+lens is useful. Use `github-copilot/auto` with `agentRuntime.id: "copilot"`
+only when the user explicitly chooses this alternate runtime for bounded
 repository implementation: coding, tests, refactoring, and PR-ready changes.
-Ordinary conversation and non-coding work stay on OpenClaw's embedded runtime.
+Ordinary conversation and other work stay on Frost/OpenClaw's native runtime.
 
 Every delegated task must provide:
 

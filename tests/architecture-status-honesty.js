@@ -1305,6 +1305,7 @@ async function main() {
       curatorServices: { resolveServiceConfig: () => ({ url: secretUrl, apiKey: 'SECRET' }) },
       architectureTopology: topology, architectureHeaders() {},
       isChatProviderUsable: id => id === 'local',
+      isOpenclawExclusive: require('../lib/chatProviderPolicy').isOpenclawExclusive,
       configuredModel: require('../lib/chatModelSelection').configuredModel,
       isMcpEnabledFor: id => id === 'local',
       resolveMcpServers: () => [{ name: 'hub', enabled: true, url: secretUrl, token: 'SECRET' }],

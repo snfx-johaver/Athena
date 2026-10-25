@@ -6,6 +6,15 @@ Ollama/LocalAI-compatible endpoint and the fixed model `qwen3.6:27b`. It never
 uses the Frost provider picker, cloud providers, OpenClaw, MCP, browser tasks,
 or tools.
 
+This remains a separate direct-local inference path when `cloudProvider` is
+`openclaw`; the OpenClaw-exclusive Frost chat policy does not cover it, so the
+Ollama-through-OpenClaw topology is not complete while this route remains.
+The transformer deliberately has no tools and treats editor content as
+untrusted input. Do not route that content through the broadly capable main
+agent unless a native OpenClaw no-tools boundary is implemented and qualified.
+A dedicated safe native path is required to migrate this feature without
+weakening its current isolation.
+
 Configure its **LLM Base URL** and optional API key in Administration's
 **Local services - speech and content writing** card. An absent endpoint
 returns an explicit not-configured error; there is no built-in LAN address.

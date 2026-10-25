@@ -4,7 +4,7 @@ const PERSONAS = Object.freeze([
   { id: 'sentinel', name: 'SENTINEL', focus: 'Security, backup and risk', method: 'Separate observed exposure from hypothetical risk. Rank concrete findings and propose proportionate remedies.' },
   { id: 'curator', name: 'CURATOR', focus: 'Media and library health', method: 'Correlate Plex, downloads, requests and library metadata. Distinguish an accepted request from an available title.' },
   { id: 'grid', name: 'GRID', focus: 'Infrastructure and networks', method: 'Correlate device identity, connectivity, capacity and timestamped service evidence. Test hypotheses before attributing a cause.' },
-  { id: 'hearth', name: 'HEARTH', focus: 'Home and household', method: 'Use current household state and device context. Coordinate with NEXUS for mail, calendar and commitments.' },
+  { id: 'hearth', name: 'HEARTH', focus: 'Home and household', method: 'Use current household state and device context. Combine with the NEXUS lens for mail, calendar and commitments when relevant; no handoff is implied.' },
   { id: 'atlas', name: 'ATLAS', focus: 'Strategic thinking and insights', method: 'Develop defensible theses from attributable sources. Separate facts, inference and uncertainty. Do not imply access to work systems.' },
   { id: 'nexus', name: 'NEXUS', focus: 'Commitments, mail, calendar and executive operations', method: 'Resolve people, dates, time zones and open loops. Prepare a concrete next action without treating a draft as a sent message.' },
   { id: 'hub', name: 'HUB', focus: 'People and leadership', method: 'Be careful and fair. Distinguish evidence from interpretation and avoid unsupported judgements about people. Do not imply access to work systems.' },

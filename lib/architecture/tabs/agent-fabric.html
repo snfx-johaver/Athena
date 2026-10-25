@@ -1,7 +1,8 @@
 <div class="bus">
-  <b>One UI, explicit execution modes.</b> Direct turns are synchronous model
-  interactions. Agent turns become durable tasks. Talk uses the same visible
-  conversation while its audio transport remains separate.
+  <b>One UI, native reasoning ownership.</b> OpenClaw-exclusive installations
+  use Frost's native reasoning loop. Compatibility direct turns are available
+  only on other deployments. Talk shares the visible conversation while its
+  audio transport remains separate.
 </div>
 
 <div class="zone amber">
@@ -18,7 +19,7 @@
   <h2>Execution paths</h2>
   <div class="grid g3">
     <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
-      <div class="t">Direct</div><div class="d">Local, OpenAI, Anthropic or Hermes. Provider identity is explicit; unusable providers fail without silent fallback.</div></div>
+      <div class="t">Compatibility direct chat</div><div class="d">Local, OpenAI, Anthropic or Hermes only where direct providers are admitted. OpenClaw-exclusive deployments reject these paths without deleting saved configuration.</div></div>
     <div class="node g"><span class="dot" data-arch-node="agent-fabric-api"></span>
       <div class="t">Agent</div><div class="d">Authenticated task, run, event, artifact, handoff, capability and approval APIs.</div></div>
     <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>

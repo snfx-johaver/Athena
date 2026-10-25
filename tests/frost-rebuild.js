@@ -12,6 +12,8 @@ const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE } = require('.
 const { replaceExact, cronMessagePatch, verifyCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
 const { main } = require('../scripts/stage-frost-rebuild');
 const { configurePrivateMemory } = require('../integrations/openclaw/frost-core/memory.cjs');
+const FROST_GUIDANCE = fs.readFileSync(
+  path.join(__dirname, '../integrations/openclaw/frost-core/guidance/FROST.md'), 'utf8');
 
 const fixture = {
   gateway: { port: 18789, auth: { token: 'fixture-old-gateway-token' } },
@@ -94,10 +96,23 @@ check('personas compose context without tool authority or worker claims', () => 
   assert.equal(result.grantsAuthority, false);
   assert.deepEqual(result.personas.map(persona => persona.name), ['HEARTH', 'GRID']);
   assert.equal(PERSONAS.length, 12);
+  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /NEXUS lens/);
+  assert.doesNotMatch(PERSONAS.find(persona => persona.id === 'hearth').method, /Coordinate with NEXUS/);
   assert(Object.isFrozen(result.personas[0]));
   assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
   assert.throws(() => personaContext(['invented']), /Unknown/);
   assert.throws(() => personaContext([]), /distinct/);
+});
+check('Frost policy is goal-led and preserves the native authority boundary', () => {
+  assert.match(FROST_GUIDANCE, /primary agent/);
+  assert.match(FROST_GUIDANCE, /SNFX\/Athena owns the experience and presentation/);
+  assert.match(FROST_GUIDANCE, /credentials and effect authority stay at native tool and source boundaries/);
+  assert.match(FROST_GUIDANCE, /ACT > OBSERVE > ADAPT/);
+  assert.match(FROST_GUIDANCE, /dynamically compose relevant permitted tools and skills/);
+  assert.match(FROST_GUIDANCE, /Consequential effects use native approval controls/);
+  assert.match(FROST_GUIDANCE, /Workers are isolated execution contexts/);
+  assert.match(FROST_GUIDANCE, /main's private memory/);
+  assert.match(FROST_GUIDANCE, /Scout and work-system integration are not part of this rebuild/);
 });
 
 check('native automation outputs match Council boards, not conflicting diagram labels', () => {
@@ -411,15 +426,21 @@ check('every native agent receives architecture-led knowledge methods without a 
 check('complete native target preserves connections but replaces active guidance and ownership', () => {
   const source = structuredClone(fixture);
   source.agents.entries.main.identity = { name: 'Fixture native identity', emoji: 'F' };
+  source.agents.defaults.heartbeat = { agentId: 'main', every: '30m', includeSystemPrompt: true };
+  source.cron = { enabled: true, triggers: { enabled: false }, jobs: [{ id: 'existing-job' }] };
   source.talk = { agentId: 'hearth', provider: 'existing-voice' };
   source.plugins.allow = ['existing-integration', 'snfx-private-instruction-guidance', 'memory-core'];
   source.plugins.entries['snfx-private-instruction-guidance'] = { enabled: true };
   source.plugins.entries['memory-core'] = { enabled: true };
+  source.plugins.slots = { memory: 'memory-core' };
   source.plugins.entries['snfx-board-publisher'] = {
     enabled: true, config: { endpoint: 'https://snfx.example.test/api/frost/boards' },
   };
+  source.plugins.entries['snfx-keeper-native'] = { enabled: true, config: { existing: 'retained' } };
   source.plugins.load = { paths: ['/retained/plugin', '/home/node/.openclaw/extensions/snfx-board-publisher'] };
   source.memory = { search: { enabled: true, model: 'old-memory' } };
+  source.agents.entries.main.memory = { search: { enabled: true, sources: ['memory'] } };
+  source.tools.alsoAllow = ['existing-tool', 'memory-core', 'snfx-private-instruction-guidance'];
   source.skills = { entries: { github: { enabled: true } } };
   const original = structuredClone(source);
   const target = createTarget(source, {
@@ -437,23 +458,38 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.talk.provider, 'existing-voice');
   assert(target.config.bindings.every(binding => binding.agentId === 'main'));
   assert.deepEqual(target.config.bindings.map(binding => binding.match), source.bindings.map(binding => binding.match));
-  assert.equal(target.config.cron.enabled, false);
-  assert.equal(target.config.cron.triggers.enabled, false);
-  assert.equal(target.config.agents.defaults.heartbeat.every, '0m');
-  assert.deepEqual(target.config.memory, { search: { enabled: false } });
-  assert.equal(target.config.plugins.slots.memory, 'none');
-  for (const id of target.manifest.disabledLoaders) {
-    assert.equal(target.config.plugins.entries[id].enabled, false);
-    assert(!target.config.plugins.allow.includes(id));
-    assert(!target.config.tools.alsoAllow?.includes(id));
-  }
+  assert.deepEqual(target.config.cron, source.cron, 'Existing schedules and trigger settings are preserved');
+  assert.deepEqual(target.config.agents.defaults.heartbeat, source.agents.defaults.heartbeat,
+    'Existing heartbeat policy is preserved');
+  assert.equal(target.manifest.schedulingPolicy,
+    'preserve-source-configuration; inventory-before-schedule-changes');
+  assert.equal(target.manifest.rolePolicyMigration,
+    'review-required; private workspace authority rules are not translated automatically');
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('does not inspect native job records')));
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('does not translate them into native ACLs')));
+  assert.deepEqual(target.config.memory, source.memory);
+  assert.equal(target.config.plugins.slots.memory, source.plugins.slots.memory);
+  assert.equal(target.manifest.memoryPolicy, 'preserve-native-configuration-without-enabling-or-importing-memory');
+  assert.equal(target.manifest.legacyGuidanceLoaderPolicy, 'preserve-source-state; review-before-transition');
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('autoload behavior')));
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('local embedding')));
+  assert.deepEqual(target.config.plugins.entries['snfx-private-instruction-guidance'],
+    source.plugins.entries['snfx-private-instruction-guidance']);
   assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
   assert(target.config.plugins.load.paths.includes('/retained/plugin'));
   assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-keeper-native'));
   assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-board-publisher'));
   assert(!target.config.plugins.load.paths.includes('/home/node/.openclaw/extensions/snfx-board-publisher'));
-  assert.equal(target.config.tools.alsoAllow, undefined, 'Bridge packaging is not an optional-tool grant');
-  assert.deepEqual(target.config.plugins.allow, ['existing-integration'], 'Plugin allowlist is not broadened');
+  assert.deepEqual(target.config.tools.alsoAllow, source.tools.alsoAllow,
+    'Memory and existing optional-tool selections are preserved, not broadened');
+  assert.deepEqual(target.config.plugins.allow,
+    ['existing-integration', 'snfx-private-instruction-guidance', 'memory-core'],
+    'Existing plugin allowlist is preserved, not broadened');
+  assert.equal(target.config.plugins.entries['memory-core'].enabled, true);
+  assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, true);
+  assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.existing, 'retained');
+  assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.endpoint,
+    'https://snfx.example.test/api/frost/keeper-native');
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, true);
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.endpoint,
     source.plugins.entries['snfx-board-publisher'].config.endpoint);
@@ -472,7 +508,7 @@ check('complete native target preserves connections but replaces active guidance
     assert.equal(entry.agentDir, id === 'main' ? '/home/node/.openclaw/agents/main/agent'
       : `/home/node/.openclaw/frost-native-fixture/agents/${id}/agent`);
     assert.deepEqual(entry.skills, source.agents.entries[id].skills);
-    assert.equal(entry.memory, undefined);
+    assert.deepEqual(entry.memory, source.agents.entries[id].memory);
     assert.doesNotMatch(target.files[`workspaces/${id}/AGENTS.md`], /This isolated rehearsal/);
     assert.match(target.files[`workspaces/${id}/AGENTS.md`], /Use native tools and approvals/);
     const method = target.files[`workspaces/${id}/skills/capability-composition/SKILL.md`];
@@ -481,10 +517,26 @@ check('complete native target preserves connections but replaces active guidance
     assert.match(method, /Do not delegate merely to cross a/);
     assert.equal(method, target.files['workspaces/main/skills/capability-composition/SKILL.md']);
   }
+  assert.deepEqual(target.config.agents.entries.main.memory, source.agents.entries.main.memory);
+  assert.equal(target.config.plugins.entries['memory-core'].enabled, source.plugins.entries['memory-core'].enabled);
   assert.deepEqual(target.manifest.authProfileHandling, {
     mainAgentDir: '/home/node/.openclaw/agents/main/agent',
     workers: 'native-inherit-main', fileCopies: [],
   });
+  const withoutSchedulingConfig = createTarget(fixture, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-no-schedule-config',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
+  });
+  assert.equal(withoutSchedulingConfig.config.cron, undefined, 'No scheduler config is invented');
+  assert.equal(withoutSchedulingConfig.config.agents.defaults.heartbeat, undefined,
+    'No heartbeat cadence is invented');
+  assert.equal(withoutSchedulingConfig.manifest.schedulingPolicy,
+    'preserve-source-configuration; inventory-before-schedule-changes');
+  assert.equal(withoutSchedulingConfig.config.plugins.entries['snfx-keeper-native'], undefined,
+    'An absent optional plugin is not added');
+  assert(!withoutSchedulingConfig.manifest.reviewedPlugins.includes('snfx-keeper-native'));
+  assert.deepEqual(withoutSchedulingConfig.config.tools.alsoAllow, fixture.tools.alsoAllow);
   check('target shares methods without creating persona tool routes or activating disabled discovery', () => {
     const source = structuredClone(fixture);
     delete source.agents.defaults.skills;
@@ -508,6 +560,8 @@ check('complete native target preserves connections but replaces active guidance
     assert.deepEqual(target.config.plugins.allow, source.plugins.allow);
     assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, false);
     assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.retained, true);
+    assert.equal(target.config.memory, undefined, 'Packaging does not invent memory configuration');
+    assert.equal(target.config.plugins.slots, undefined, 'Packaging does not select a memory plugin');
     assert(!target.manifest.reviewedPlugins.includes('snfx-keeper-native'));
     for (const entry of Object.values(target.config.agents.entries)) {
       assert.equal(entry.tools, undefined);

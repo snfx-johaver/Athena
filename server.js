@@ -108,6 +108,11 @@ const {
 } = require('./lib/preListener');
 const { createModelWarmer } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
+const {
+  isOpenclawExclusive,
+  isChatProviderAllowed,
+  resolveVoiceChatProvider,
+} = require('./lib/chatProviderPolicy');
 const { responsePolicyMessage } = require('./lib/aiResponsePolicy');
 const shortLinks = require('./lib/shortLinks');
 const {
@@ -2972,11 +2977,12 @@ function architectureConfiguration() {
   const provider = (id, model) => ({
     configured: isChatProviderUsable(id, int),
     model,
-    websiteMcp: isMcpEnabledFor(id, int),
+    websiteMcp: isChatProviderUsable(id, int) && isMcpEnabledFor(id, int),
   });
   return {
       checkedAt: Date.now(),
       source: 'Effective SNFX getters (stored settings, environment and application defaults)',
+      openclawExclusive: isOpenclawExclusive(int),
       providers: {
         local: provider('local', configuredModel('local', int)),
         openai: provider('openai', int.openaiModel || 'gpt-4o'),
@@ -6457,7 +6463,9 @@ function getSttRoute() {
 function getVoiceChatRoute() {
   const settings = readJSON('settings.json');
   const configured = settings.integrations ? settings.integrations.voiceChatProvider : undefined;
-  return resolveEffectiveVoiceChatRoute(configured, getCloudProvider());
+  const integrations = settings.integrations || {};
+  const provider = resolveEffectiveVoiceChatRoute(configured, getCloudProvider());
+  return resolveVoiceChatProvider(provider, integrations);
 }
 function getAiProviderName() {
   const settings = readJSON('settings.json');
@@ -6524,11 +6532,12 @@ function setExecutionVisibilityHeaders(res, metadata) {
 }
 
 // Whether a given provider id has enough configuration to actually be usable
-// right now. Local always is (it has an env/URL default even with no admin
-// config). This is the single source of truth for both the picker's
-// "configured providers" list and the /api/ai/chat allowlist gate — it must
-// never leak *what* is configured (keys, URLs), only whether it is.
+// right now. Local is otherwise always available (it has an env/URL default
+// even with no admin config), but an OpenClaw default makes OpenClaw exclusive
+// for chat. This is the single source of truth for both the picker's provider
+// list and the /api/ai/chat allowlist gate.
 function isChatProviderUsable(providerId, int) {
+  if (!isChatProviderAllowed(providerId, int)) return false;
   switch (providerId) {
     case 'local': return true;
     case 'openai': return Boolean(getOpenAIKey());
@@ -6712,10 +6721,11 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     openclawEnabled: int.openclawEnabled === true,
     hermesEnabled: int.hermesEnabled === true,
     // Runtime provider switching: the picker needs to know WHICH providers
-    // are usable right now, never what their credentials are. `cloudProvider`
-    // above remains "the default for a browser that has never chosen" — the
-    // picker's own choice (persisted client-side) takes over from there.
+    // are usable right now, never what their credentials are. In an OpenClaw
+    // deployment the server also marks that provider as exclusive, so a
+    // persisted browser choice cannot reopen a direct-provider route.
     configuredProviders: CHAT_PROVIDERS.filter((p) => isChatProviderUsable(p, int)),
+    openclawExclusive: isOpenclawExclusive(int),
     // Which providers have MCP tools live RIGHT NOW -- flag ticked, provider
     // capable, and at least one server enabled. A map rather than a single
     // boolean because the chat picker switches provider client-side, and the
@@ -6723,7 +6733,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // credentials, only whether tools are available, matching the discipline
     // `configuredProviders` above already follows.
     mcpProviders: Object.fromEntries(
-      CHAT_PROVIDERS.map((p) => [p, isMcpEnabledFor(p, int)]),
+      CHAT_PROVIDERS.map((p) => [p, isChatProviderUsable(p, int) && isMcpEnabledFor(p, int)]),
     ),
     webSearchDefaultEnabled: int.webSearchDefaultEnabled === true,
     mcpDefaultEnabled: int.mcpDefaultEnabled !== false,

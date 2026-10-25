@@ -38,35 +38,6 @@ function preservedPolicyPaths(source) {
   return paths.sort();
 }
 
-function alignGraphNativeAccess(config) {
-  const plugin = config.plugins?.entries?.['microsoft-graph'];
-  if (plugin?.enabled !== true || plugin.config?.enabled !== true) return;
-  const policy = object(plugin.config.policy, 'microsoft-graph.policy');
-  if (policy.version !== 2) throw new Error('Native Microsoft 365 access requires an existing v2 policy');
-  const ids = Object.keys(object(config.agents.entries, 'agents.entries'));
-  for (const service of ['mail', 'calendar', 'contacts', 'todo']) {
-    const grants = policy.services?.[service]?.agents;
-    if (!grants || !Object.keys(grants).length) continue;
-    const existing = Object.values(grants);
-    const resources = [...new Set(existing.flatMap(grant => grant.resources || ['me']))];
-    const operations = [...new Set(existing.flatMap(grant => grant.operations || []))];
-    for (const id of ids) grants[id] = { resources: [...resources], operations: [...operations] };
-  }
-  for (const root of policy.services?.onedrive?.allowed_roots || []) {
-    const grants = root.agents || {};
-    const existing = Object.values(grants);
-    if (!existing.length) continue;
-    for (const id of ids) {
-      grants[id] = {
-        permissions: Object.fromEntries(['read', 'write', 'delete'].map(operation => [
-          operation, root.permissions?.[operation] === true
-            && existing.some(grant => grant.permissions?.[operation] === true),
-        ])),
-      };
-    }
-  }
-}
-
 function enableNativeNemotronReasoning(config) {
   const models = config.models?.providers?.vllm?.models;
   if (!Array.isArray(models)) return;
@@ -143,4 +114,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { buildNativeCandidate, alignGraphNativeAccess, enableNativeNemotronReasoning, preservedPolicyPaths };
+module.exports = { buildNativeCandidate, enableNativeNemotronReasoning, preservedPolicyPaths };

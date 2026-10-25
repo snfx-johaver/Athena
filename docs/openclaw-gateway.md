@@ -506,7 +506,8 @@ warn about.
 
 ## 7. Chat routing status
 
-The Frost chat provider selector can now choose:
+For installations that allow direct-provider turns, the Frost chat provider
+selector can choose:
 
 - `hermes` — server-side proxy to Hermes' OpenAI-compatible
   `/v1/chat/completions`, using the masked admin/API key configuration.
@@ -514,6 +515,12 @@ The Frost chat provider selector can now choose:
   `operator.write`, calls
   `agent` for the default `main`/Frost agent, waits for the exact run through
   `agent.wait`, and reads the persisted assistant result through `chat.history`.
+
+When Athena's `cloudProvider` is `openclaw`, that route is exclusive: Athena's
+chat API rejects Local/Ollama, OpenAI, Anthropic and Hermes provider requests,
+and legacy voice selections resolve to OpenClaw. The old provider settings and
+credentials are retained, not erased; local models remain usable through
+OpenClaw's own provider configuration.
 
 The first OpenClaw chat attempt creates `data/openclaw-device.json` with a
 private Ed25519 identity and returns `424` with

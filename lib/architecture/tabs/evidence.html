@@ -25,7 +25,7 @@
     <tr><td>HTTP probes</td><td>Configured local inference and hub endpoints.</td><td>Non-success or timeout is down; no configured probe is unknown.</td></tr>
     <tr><td>MCP hub health</td><td>Current upstream readiness, tool count and registry generation.</td><td>Hub unavailable or unidentified is unknown unless a verified hub fails.</td></tr>
     <tr><td>Log plane</td><td>Recent container activity.</td><td>Recent logs prove logging, not service health; silence means unknown, never down.</td></tr>
-    <tr><td>Gateway / Hermes status</td><td>Paired Gateway protocol handshake and authenticated Hermes model response, with available version and latency.</td><td>A responding HTTP front door is not a Gateway handshake. An unavailable status endpoint is unmeasured.</td></tr>
+    <tr><td>Gateway / optional provider status</td><td>Paired Gateway protocol handshake and, where configured, compatibility provider responses with available version and latency.</td><td>A responding HTTP front door is not a Gateway handshake. An unavailable status endpoint is unmeasured; a saved endpoint does not admit a chat route.</td></tr>
     <tr><td>Stack Pulse</td><td>Linux host load and the process-wide XTTS queue depth / peak.</td><td>Unsupported host readings are absent. Queue depth is a snapshot, not throughput.</td></tr>
     <tr><td>Infrastructure widget providers</td><td>Linux CPU / uptime, configured external Unraid metrics, and Synology external metrics or Home Assistant sensors.</td><td>Missing metrics remain unmeasured. Resource utilization does not prove overall host health.</td></tr>
     <tr><td>Process telemetry</td><td>Uptime, heap and the DAL's database connection flag.</td><td>The connection flag is process state, not a new database query.</td></tr>

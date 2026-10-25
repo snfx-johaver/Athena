@@ -8397,11 +8397,9 @@
 
       // ---- Runtime chat provider switch ----
       //
-      // The admin `cloudProvider` setting is only "the default for a browser
-      // that has never chosen" (Joris's explicit intent). Once this browser
-      // has picked a provider, that pick survives a page reload via
-      // localStorage and wins over the admin default until changed again --
-      // it is never re-derived from the admin setting on every load.
+      // For ordinary installs, the admin `cloudProvider` setting is only the
+      // default for a browser that has never chosen. An OpenClaw default is
+      // exclusive: stale browser choices cannot restore direct-provider turns.
       //
       // The stored value is untrusted client input exactly like anything
       // else in localStorage: it is re-validated against the server's own
@@ -8419,6 +8417,7 @@
       var interactionMode = 'direct';
       var configuredDirectProviders = ['local'];
       var openclawConfigured = false;
+      var openclawExclusive = false;
       var browserWorkerCutoverEnabled = false;
       var configuredAgentRuntimes = [];
       var agentRuntimesReady = false;
@@ -8451,7 +8450,7 @@
       }
       function renderInteractionMode() {
         if (!providerSelect || !modeSelect) return;
-        if (window.SNFXNativeAgentModeEnabled === true) {
+        if (window.SNFXNativeAgentModeEnabled === true || openclawExclusive) {
           interactionMode = 'agent';
           currentProvider = 'openclaw';
         }
@@ -8462,9 +8461,11 @@
           syncStopResponseControl();
         }
         providerSelect.hidden = nativeConversation;
-        modeSelect.hidden = nativeConversation;
+        modeSelect.hidden = nativeConversation || openclawExclusive;
         var candidates = interactionMode === 'agent'
-          ? configuredAgentRuntimes
+          ? configuredAgentRuntimes.filter(function(runtime) {
+            return !openclawExclusive || runtime.id === 'openclaw';
+          })
           : PROVIDER_ORDER.map(function(id) {
             return {
               id: id,
@@ -8666,6 +8667,7 @@
         if (cfg && cfg.providerName) window.frostProviderName = cfg.providerName;
         var configured = (cfg && Array.isArray(cfg.configuredProviders)) ? cfg.configuredProviders : ['local'];
         openclawConfigured = configured.indexOf('openclaw') !== -1;
+        openclawExclusive = cfg && cfg.openclawExclusive === true;
         if (openclawConfigured) loadOpenclawModelOptions();
         browserWorkerCutoverEnabled = cfg && cfg.browserWorkerCutoverEnabled === true;
         window.SNFXNativeAgentModeEnabled = cfg && cfg.nativeAgentModeEnabled === true;
@@ -8680,10 +8682,10 @@
         // re-written to localStorage here. If the stored provider becomes
         // configured again later (e.g. OpenClaw re-paired), this browser's
         // original preference is honoured again without the user re-picking.
-        interactionMode = window.SNFXNativeAgentModeEnabled === true
+        interactionMode = window.SNFXNativeAgentModeEnabled === true || openclawExclusive
           ? 'agent' : storedMode || ((stored || adminDefault) === 'openclaw' ? 'agent' : 'direct');
         currentProvider = interactionMode === 'agent'
-          ? (window.SNFXNativeAgentModeEnabled === true ? 'openclaw'
+          ? (window.SNFXNativeAgentModeEnabled === true || openclawExclusive ? 'openclaw'
             : ((stored === 'openclaw' || stored === 'copilot') ? stored : 'openclaw'))
           : ((stored && configuredDirectProviders.indexOf(stored) !== -1)
             ? stored

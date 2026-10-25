@@ -45,32 +45,24 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
     }
     entry.workspace = `${runtimeRoot}/workspaces/${id}`;
     entry.agentDir = id === 'main' ? oldAgentDir : `${runtimeRoot}/agents/${id}/agent`;
-    delete entry.memory;
     files[`workspaces/${id}/skills/capability-composition/SKILL.md`] = compositionSkill;
   }
   config.agents.defaults.workspace = config.agents.entries.main.workspace;
   config.agents.defaults.systemAgent = { agentId: 'main' };
-  config.agents.defaults.heartbeat = { agentId: 'main', every: '0m' };
   config.agents.entries.main.identity = config.agents.entries.main.identity || { name: 'Frost' };
   config.skills = structuredClone(source.skills || {});
-  config.memory = { search: { enabled: false } };
-  config.cron = { ...config.cron, enabled: false, triggers: { enabled: false } };
   config.bindings = (config.bindings || []).map(binding => ({ ...binding, agentId: 'main' }));
   if (config.talk) config.talk.agentId = 'main';
   const plugins = config.plugins || (config.plugins = {});
   plugins.entries = plugins.entries || {};
-  plugins.entries['snfx-private-instruction-guidance'] = { enabled: false };
-  plugins.entries['memory-core'] = { enabled: false };
   if (plugins.entries['snfx-board-publisher']) {
     const publisher = plugins.entries['snfx-board-publisher'];
     publisher.config = { ...publisher.config, nativePrimary: true };
   }
-  plugins.slots = { ...plugins.slots, memory: 'none' };
-  plugins.entries['snfx-keeper-native'] = {
-    ...plugins.entries['snfx-keeper-native'],
-    enabled: plugins.entries['snfx-keeper-native']?.enabled !== false,
-    config: { ...plugins.entries['snfx-keeper-native']?.config, endpoint: endpoint.toString() },
-  };
+  const keeper = plugins.entries['snfx-keeper-native'];
+  if (keeper) {
+    keeper.config = { ...keeper.config, endpoint: endpoint.toString() };
+  }
   const reviewedPlugins = ['snfx-board-publisher', 'snfx-unifi', 'snfx-keeper-native']
     .filter(id => plugins.entries[id]?.enabled === true);
   plugins.load = {
@@ -81,13 +73,6 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
         !reviewedPlugins.some(id => value.replace(/\/+$/, '').endsWith(`/${id}`))),
     ],
   };
-  if (plugins.allow) {
-    plugins.allow = plugins.allow.filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id));
-  }
-  if (config.tools.alsoAllow) {
-    config.tools.alsoAllow = config.tools.alsoAllow
-      .filter(id => !['snfx-private-instruction-guidance', 'memory-core'].includes(id));
-  }
   files['openclaw.target.private.json'] = JSON.stringify(config, null, 2) + '\n';
   return {
     config,
@@ -105,8 +90,10 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
         workers: 'native-inherit-main',
         fileCopies: [],
       },
-      disabledLoaders: ['snfx-private-instruction-guidance', 'memory-core'],
+      memoryPolicy: 'preserve-native-configuration-without-enabling-or-importing-memory',
+      legacyGuidanceLoaderPolicy: 'preserve-source-state; review-before-transition',
       reviewedPlugins,
+      schedulingPolicy: 'preserve-source-configuration; inventory-before-schedule-changes',
       preservedPolicyPaths: preservedPolicyPaths(source),
       policyReview: preservedPolicyPaths(source).map(policyPath => ({
         path: policyPath,
@@ -114,16 +101,19 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
           ? 'Unknown-provenance skill discovery selection, not tool authorization; review generated persona origin before retiring.'
           : 'Unknown-provenance native access setting; distinguish intentional control from generated legacy restriction before changing.',
       })),
+      rolePolicyMigration: 'review-required; private workspace authority rules are not translated automatically',
       capabilitySelection: 'native; personas select expertise, not executable rights',
-      schedulesEnabled: false,
       files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, digest(content)])),
       requiresBeforeCutover: [
         'Review preservedPolicyPaths: distinguish intentional native controls from generated legacy selectors using provenance before removing either. Skill selectors affect discovery, not tool grants.',
         'Review native plugin allow and optional-tool selection for the new Keeper bridge; packaging does not authorize its tools.',
+        'Review the private-guidance loader implementation, enabled state and autoload behavior before changing its native entry or plugin/tool allowlists.',
+        'Retain native memory configuration as supplied; qualify local embedding and private recall boundaries before enabling any new memory capability.',
+        'Review private per-agent AGENTS.md and execution-contract gates; this candidate does not translate them into native ACLs or carry them forward automatically.',
         'Preserve the main native auth store; qualify worker profile inheritance without copying old prompts or memory.',
         'Install the reviewed plugin sources into the candidate and validate with the installed native build.',
         'Qualify native invocation, owner binding, final-effect approvals, recovery and typed/voice routing.',
-        'Inventory and retire old schedules before enabling replacement jobs with explicit cadences.',
+        'This candidate preserves source cron, trigger and heartbeat settings but does not inspect native job records; inventory active jobs before changing schedules.',
         'Take verified application, native configuration and database backups; verify rollback.',
       ],
     },

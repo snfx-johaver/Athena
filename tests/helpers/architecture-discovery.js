@@ -85,6 +85,15 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.match(upgraded.tabs[1].html, /authorized native read binding/);
     const twice = topology.getTopology({ instance: { ...before, tabs: upgraded.tabs } });
     assert.equal(twice.tabs[0].html.split('<!-- architecture-alignment:start -->').length, 2);
+    const outdated = structuredClone(upgraded.tabs);
+    outdated[0].html = outdated[0].html.replace(/<!-- architecture-alignment:start -->[\s\S]*?<!-- architecture-alignment:end -->/,
+      '<!-- architecture-alignment:start --><p>Obsolete platform claim.</p><!-- architecture-alignment:end -->');
+    const refreshed = topology.getTopology({ instance: { ...before, tabs: outdated } });
+    assert.doesNotMatch(refreshed.tabs[0].html, /Obsolete platform claim/);
+    assert.match(refreshed.tabs[0].html, /One Frost/);
+    assert.match(refreshed.tabs[0].html, /Retained local flow/);
+    outdated[0].html += '<!-- architecture-alignment:start --><!-- architecture-alignment:end -->';
+    assert.throws(() => topology.getTopology({ instance: { ...before, tabs: outdated } }), /Ambiguous/);
   });
   await check('endpoint migration retains explicit settings and existing stored defaults without inventing hosts', async () => {
     let stored;

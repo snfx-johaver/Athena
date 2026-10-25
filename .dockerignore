@@ -109,6 +109,10 @@ Deployment/
 !CHANGELOG.md
 !docs/
 !docs/**/*.md
+!integrations/openclaw/README.md
+!integrations/openclaw/contracts/FORGE.md
+!integrations/openclaw/contracts/GRID.md
+!integrations/openclaw/frost-core/**/*.md
 wakeword/
 # scripts/ is NOT ignored: package.json's `prepare` runs during npm ci and
 # requires scripts/install-git-hooks.js to be present in the deps stage.

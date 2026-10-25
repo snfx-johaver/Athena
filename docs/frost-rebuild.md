@@ -50,6 +50,11 @@ separation.
 - Autonomous Workshop is target intent, not a claim of activation. Current explicit
   learning, disabled autonomous review/dreaming and private recall restrictions
   remain unchanged until separately authorized and qualified.
+- When `cloudProvider` is `openclaw`, Athena chat exposes OpenClaw as the only
+  chat provider, ignores stale browser selections, and routes legacy direct
+  voice selections to OpenClaw. Other provider settings and credentials remain
+  stored but are not used by Athena chat; Ollama remains available when
+  configured as an OpenClaw-native model/provider.
 
 Source checks, disposable native qualification and deployed acceptance are separate
 evidence levels. No diagram or guidance update activates schedules, enables
@@ -1103,14 +1108,22 @@ fresh guidance/workspace generator. Its pure `createTarget(source, {
 runtimeRoot, keeperEndpoint })` API requires a new versioned
 `/home/node/.openclaw/frost-native-*` root and an HTTPS Keeper bridge. The
 returned private target configuration retains provider model/fallback choices,
-native transport/authentication, channels and MCP connections. Bindings, Talk
-and system-agent ownership select `main`. Cron/triggers and heartbeat remain
-disabled until the old inventory is reconciled and explicit cadences exist.
+native transport/authentication, channels, MCP connections, existing cron/trigger
+settings and heartbeat policy. Bindings, Talk and system-agent ownership select
+`main`. The builder neither creates nor disables schedules and does not inspect
+native job records; inventory active jobs before changing schedules.
 
-The target uses fresh per-agent workspaces and worker agent directories, exposes only
-the fresh `frost-context` skill, disables the old private-guidance loader and
-memory-core/search, and selects the owner-bound Keeper plugin. It does not
+The target uses fresh per-agent workspaces and worker agent directories, packages
+the repository's shared guidance and methods, preserves the source state of the
+old private-guidance loader and native memory configuration, and does not import
+memory contents. Existing plugin and tool grants remain source-controlled: the
+optional Keeper plugin stays disabled unless it was already enabled. Unknown-
+provenance native selectors are preserved and reported for review. The target does not
 reactivate legacy execution-contract prompts, tool silos or memory retrieval.
+It does not automatically translate private per-agent `AGENTS.md` or
+execution-contract rules into native tool ACLs. Before cutover, map every
+action-specific gate and private/work constraint to a verified native boundary;
+generic persona guidance is not a substitute for that migration.
 The main agent directory stays at its existing configured location, preserving
 the installed runtime's native SQLite auth store. Workers use native profile
 inheritance from main; no legacy JSON auth file or whole directory is copied.

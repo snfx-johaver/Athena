@@ -503,13 +503,20 @@ not replaced with an assistant-imposed ask-always or read-only posture. Existing
 native exec-approval persistence is separate and must also be qualified.
 
 Microsoft Graph policies remain unchanged: catalogue enablement must not union
-one persona's grants into other identities. The exported
-`alignGraphNativeAccess` helper remains an explicit migration API, not an
-automatic candidate-building step; its cross-identity grant changes require
-separate review. GitHub, M365, messaging and device integrations are not
+one persona's grants into other identities. Candidate generation preserves
+each service's exact per-agent Graph policy; no cross-identity grant-union
+helper is provided. GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
 
 ### Skills and capability composition
+
+The Athena image carries `frost-core/`, its candidate builder, guidance-sync
+helper, and the FORGE/GRID contracts under `/app/integrations/openclaw/` on both
+fresh installs and app upgrades. This is delivery of reusable configuration and
+policy sources, not a live Gateway configuration apply. Private native state,
+credentials and generated snapshots stay outside the image. Existing native
+configuration is changed only through a separately qualified guarded migration;
+an app restart never overwrites OpenClaw workspaces, grants, memory or schedules.
 
 Native Tool Search defaults to enabled `tools` mode only where no explicit
 setting exists. Existing disabled discovery, directory mode, limits, MCP
@@ -525,6 +532,12 @@ It does not grant tools, add persona-specific routing, change global skill
 entries/load directories, or activate Workshop learning. Keeper packaging also
 does not broaden existing plugin allowlists or optional-tool grants; a disabled
 Keeper entry stays disabled.
+
+Native memory settings and selectors are preserved as supplied in the source
+configuration, but packaging does not enable memory, import memory contents or
+add memory tools to an allowlist. Qualify local embedding, eligible recall
+sources and privacy boundaries before explicitly enabling a memory capability.
+The isolated rehearsal remains memory-free.
 
 Unknown-provenance native selectors are **not** assumed to be intentional user
 policy or known generated legacy restrictions. `preservedPolicyPaths(source)`
@@ -1078,9 +1091,19 @@ Run `node tests/isolated-talk-profile.cjs` for pure configuration boundary check
 
 `guidance-sync.cjs` builds hash-labelled, section-scoped projections from a
 private canonical policy root. It rejects missing, ambiguous, invalid and
-changed sources. Generated text and deployment snapshots stay in private
-storage, never in this repository. Scout-only startup, grants and writable
-memory procedures must not become OpenClaw prerequisites.
+changed sources. Repository-owned generic guidance and reusable methods are
+packaged into new versioned candidates; installation-specific identity and
+private governance remain local. For an existing installation, do not replace
+a complete `AGENTS.md` from a generic candidate. Review the exact local source
+and target, then use `patchRoutingGuidance` for the exact main/worker routing
+clauses only. It returns the complete candidate text and before/after hashes;
+all other content, including operation approvals, role-specific action limits,
+memory rules and private/work separation, remains byte-for-byte unchanged. CAS-
+apply only explicitly selected bootstrap files. A hash mismatch, unknown
+authority or private/work boundary conflict holds the affected update.
+Generated deployment snapshots stay in private storage, never in this
+repository. Scout-only startup, grants and writable memory procedures must not
+become OpenClaw prerequisites.
 
 Review actual loaded bootstrap files and all frozen scheduled snapshots before
 choosing the projection. Shared voice controls presentation, not authority:
@@ -1631,23 +1654,18 @@ Authoritative sources:
 - <https://github.com/openclaw/openclaw/blob/main/docs/concepts/agent-runtimes.md>
 - <https://github.com/openclaw/openclaw/blob/main/docs/providers/github-copilot.md>
 
-## SNFX routing policy
+## Explicit alternate runtime
 
-The runtime is not a replacement for the SNFX Agent Fabric. Frost/OpenClaw
-should select it only when an already-authorized agent needs a repository-aware
-implementation loop:
-
-| Agent | Use Copilot harness for | Keep ordinary OpenClaw for |
-| --- | --- | --- |
-| FORGE | coding, tests, refactoring, PR-ready implementation | planning, conversation, routing, approvals |
-| GRID | bounded IaC/config implementation when repository context matters | live operations, diagnosis, routine configuration |
-| KEEPER | never delegated as execution capability | approval of write, destructive, privileged, deploy, commit/push/PR actions |
-| Other agents | no route | all work unless separately justified and approved |
-
-The patcher adds a model-scoped route to only the named agents. It never writes
-`agents.defaults.*.agentRuntime`, provider-wide runtime policy, or a global
-default model. Selecting `github-copilot/auto` is therefore an explicit
-delegation decision.
+The optional Copilot integration runs a separate reasoning loop; it is not part
+of Frost's native OpenClaw loop, a native worker, or a persona router. Frost/main
+is the default reasoning owner and composes available native skills and tools
+from the goal, not from an agent-to-runtime table. Do not select Copilot because
+FORGE or GRID was selected as a contextual lens. Use this integration only when
+the user explicitly chooses the alternate runtime for a bounded repository task.
+The installer, plugin and existing agent identities remain available for
+installations that depend on them; this source change does not alter deployed
+configuration or grant new tools. KEEPER supplies shared knowledge and
+provenance, not approval authority; native user/runtime controls remain binding.
 
 ## Files and live paths
 

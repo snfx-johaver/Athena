@@ -7,11 +7,14 @@
     optional workers, and Integration &amp; digital estate. Persona lenses add
     context within Frost Core; they are not independent agents, routes or tool
     grants. Workers remain bounded execution aids.</p>
-  <p><b>Current-state divergence:</b> Local, OpenAI, Anthropic and Hermes direct
-    provider turns still stream through Athena/Frost rather than the single
-    OpenClaw-owned Frost reasoning loop. The map shows those existing paths
-    rather than silently changing provider or capability behavior; consolidating
-    them requires a separately qualified migration.</p>
+  <p><b>One Frost:</b> An OpenClaw-exclusive deployment admits only OpenClaw chat
+    and voice reasoning, including local models configured inside that runtime.
+    Residual Athena endpoint settings are not active chat routes. Optional direct
+    provider implementations remain compatibility paths for other deployments;
+    the effective configuration determines admission, not old browser selections.</p>
+  <p>The writing assistant is a separate no-tools text transformer, not Frost's
+    reasoning loop. Its direct-local inference needs a qualified native no-tools
+    replacement before it can move behind OpenClaw without weakening isolation.</p>
 </div>
 <!-- architecture-alignment:end -->
 
@@ -25,7 +28,8 @@
     Connection traces illustrate routes, not packets; no existing source measures per-edge traffic.
     Component badges and inspectors provide current configuration and measured readiness.
     Hosting connections are shown when a component is selected, keeping the overall blueprint readable.
-    Direct MCP is available for Local, OpenAI and Hermes under capability policy; Anthropic has no website MCP loop.
+    Optional direct-provider deployments can expose website MCP under their capability policy;
+    those paths are disabled for an OpenClaw-exclusive deployment.
     OpenClaw applies its own agent policy. MAIN's scoped native FORGE handoff is separate from SNFX task/UI persistence.
     Native configured MCP servers connect directly to their per-service endpoints, not through the website aggregate hub.
     Native HA uses its direct MCP service, separate from the old HA proxy and read-only SNFX widget.
@@ -47,7 +51,7 @@
   <h2>Typed chat and Agent tasks</h2>
   <table>
     <tr><th>Path</th><th>Execution</th><th>Recovery</th></tr>
-    <tr><td>Direct</td><td><span class="mono">POST /api/ai/chat</span> streams the selected provider with bounded search, RAG and allowed MCP tools.</td><td>True browser abandonment cancels; normal request completion does not.</td></tr>
+    <tr><td>Compatibility direct chat</td><td><span class="mono">POST /api/ai/chat</span> permits direct providers only outside an OpenClaw-exclusive deployment.</td><td>True browser abandonment cancels; normal request completion does not.</td></tr>
     <tr><td>Agent</td><td>Creates a durable task and follows authenticated server-sent events.</td><td>On stream loss, the client fetches task status and polls within a bound until terminal or reconnected.</td></tr>
     <tr><td>Browser task</td><td>Isolated worker handles navigation and accepts follow-up instructions.</td><td>Pause, stop, takeover and stale-snapshot invalidation remain explicit.</td></tr>
     <tr><td>Browser planner</td><td>Worker-owned model and endpoint, independent of SNFX and native model defaults. Grid does not read this binding through the worker's health API.</td><td>Worker jobs and SNFX ownership tracking are process-local; PostgreSQL creation audit is not resumable worker state.</td></tr>
@@ -82,6 +86,6 @@
     <div class="node b"><div class="t">Search</div><div class="d">Opt-in SearXNG request with deadlines and bounded context.</div></div>
     <div class="node b"><div class="t">Site RAG</div><div class="d">Enabled only by configuration; blog-post-only, model/dimension compatible, permission-filtered and citation-bearing.</div></div>
     <div class="node b"><div class="t">MCP</div><div class="d">Website hub catalogue entries are capability-filtered. Native per-server connections and per-agent tool admission remain separately owned; a configured endpoint is not capability or readiness.</div></div>
-    <div class="node b"><div class="t">Local model backends</div><div class="d">Nemotron uses its separate vLLM endpoint; other selectable local models use Ollama. The configured SNFX default is projected, not mistaken for native or worker model selection.</div></div>
+    <div class="node b"><div class="t">Local model backends</div><div class="d">OpenClaw owns native model/provider selection. Athena's retained local endpoint settings describe compatibility configuration, not an admitted direct route or the native model inventory.</div></div>
   </div>
 </div>

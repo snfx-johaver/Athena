@@ -62,6 +62,30 @@ function replaceExact(text, before, after) {
   return text.replace(before, () => after);
 }
 
+const ROUTING_REPLACEMENTS = Object.freeze({
+  main: Object.freeze({
+    before: 'ROLE Frost: Lead and route, do not absorb specialist mandates:',
+    after: "PERSONA CONTEXT: Compose relevant expertise in Frost's single reasoning loop; the domains below are expertise lenses, not mandatory handoffs or authority grants:",
+  }),
+  worker: Object.freeze({
+    before: 'Stay in this mandate; route another owner explicitly, never do their job or redelegate an SNFX-invoked specialist task.',
+    after: "As a bounded worker, execute only the assigned objective within this agent's native grants and exact operation scope; Frost retains the primary reasoning loop, can combine persona expertise directly, and receives the worker's evidence/result for reconciliation.",
+  }),
+});
+
+function patchRoutingGuidance(text, role) {
+  const replacement = ROUTING_REPLACEMENTS[role];
+  if (typeof text !== 'string' || !replacement) {
+    throw new Error('Expected existing guidance text and a main or worker role');
+  }
+  const updated = replaceExact(text, replacement.before, replacement.after);
+  return {
+    content: updated,
+    beforeHash: digest(text),
+    afterHash: digest(updated),
+  };
+}
+
 function refreshSnapshot(message, voice) {
   const begin = 'BEGIN CANONICAL VOICE SNAPSHOT';
   const end = 'END CANONICAL VOICE SNAPSHOT';
@@ -161,4 +185,7 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
   return changed;
 }
 
-module.exports = { digest, readSources, project, verifyProjection, replaceExact, refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles };
+module.exports = {
+  digest, readSources, project, verifyProjection, replaceExact, patchRoutingGuidance,
+  refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles,
+};

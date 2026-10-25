@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { buildNativeCandidate, alignGraphNativeAccess, preservedPolicyPaths } = require('../integrations/openclaw/build-native-candidate.cjs');
+const { buildNativeCandidate, preservedPolicyPaths } = require('../integrations/openclaw/build-native-candidate.cjs');
 
 const source = {
   agents: { ownership: 'explicit', defaults: { models: { 'github-copilot/auto': { agentRuntime: { id: 'copilot' } } } },
@@ -133,48 +133,12 @@ graph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
 } };
 assert.deepEqual(buildNativeCandidate(graph).plugins.entries['microsoft-graph'],
   graph.plugins.entries['microsoft-graph'], 'Candidate discovery must not union explicit integration grants');
-alignGraphNativeAccess(graph);
-const policy = graph.plugins.entries['microsoft-graph'].config.policy;
-for (const id of ['main', 'grid']) {
-  assert.deepEqual(policy.services.mail.agents[id], policy.services.mail.agents.nexus);
-  assert.deepEqual(policy.services.contacts.agents[id],
-    { resources: ['me'], operations: ['read', 'create', 'update', 'delete'] });
-  assert.deepEqual(policy.services.todo.agents[id], { resources: ['me'], operations: ['read', 'create'] });
-  assert.deepEqual(policy.services.onedrive.allowed_roots[0].agents[id].permissions,
-    { read: true, write: true, delete: false });
-}
-assert.deepEqual(policy.services.calendar.agents, {}, 'Do not activate an ungranted service');
-assert.deepEqual(policy.rules, { default: 'deny' });
-assert.equal(graph.plugins.entries['microsoft-graph'].config.warningApprovalsRequired, true);
-assert.equal(policy.services.onedrive.allowed_roots[0].item_id, 'fixture-item');
-const readOnlyContacts = structuredClone(graph);
-readOnlyContacts.plugins.entries['microsoft-graph'].config.policy.services.contacts.agents = {
-  hearth: { resources: ['me'], operations: ['read'] },
-};
-alignGraphNativeAccess(readOnlyContacts);
-assert.deepEqual(readOnlyContacts.plugins.entries['microsoft-graph'].config.policy.services.contacts.agents.main,
-  { resources: ['me'], operations: ['read'] }, 'Existing read-only consent is not expanded to writes');
-for (const contacts of [undefined, { agents: {} }]) {
-  const ungranted = structuredClone(graph);
-  const services = ungranted.plugins.entries['microsoft-graph'].config.policy.services;
-  if (contacts === undefined) delete services.contacts;
-  else services.contacts = contacts;
-  alignGraphNativeAccess(ungranted);
-  assert.deepEqual(services.contacts, contacts, 'Do not activate an absent or ungranted contacts service');
-}
-for (const flag of ['enabled', 'pluginEnabled']) {
-  const disabled = structuredClone(graph);
-  const plugin = disabled.plugins.entries['microsoft-graph'];
-  plugin.config.policy.services.contacts.agents = { hearth: { resources: ['me'], operations: ['read'] } };
-  if (flag === 'enabled') plugin.config.enabled = false;
-  else plugin.enabled = false;
-  const beforeDisabled = structuredClone(disabled);
-  alignGraphNativeAccess(disabled);
-  assert.deepEqual(disabled, beforeDisabled, 'Disabled Graph integrations are not activated or realigned');
-}
-const alignedGraph = structuredClone(graph);
-alignGraphNativeAccess(graph);
-assert.deepEqual(graph, alignedGraph);
+assert.deepEqual(graph.plugins.entries['microsoft-graph'].config.policy.services.contacts.agents,
+  { hearth: { resources: ['me'], operations: ['read', 'create', 'update'] },
+    nexus: { resources: ['me'], operations: ['read', 'delete'] } },
+  'Existing per-agent Graph authority remains distinct');
+assert.equal('alignGraphNativeAccess' in require('../integrations/openclaw/build-native-candidate.cjs'), false,
+  'No helper may union grants across agent identities');
 for (const invalid of [
   null, {}, { agents: { list: [] } }, { agents: { entries: [] } },
   { agents: { entries: { grid: {} } } },

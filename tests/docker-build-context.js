@@ -132,6 +132,12 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   // -------------------------------------------------------------------------
   eq(copies.length >= 6, true, 'COPY instructions are found in the Dockerfile');
   eq(copies.some((c) => c.fromStage), true, 'the multi-stage COPY --from is recognised');
+  for (const source of ['integrations/openclaw/frost-core/', 'integrations/openclaw/build-native-candidate.cjs',
+    'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/README.md',
+    'integrations/openclaw/contracts/FORGE.md', 'integrations/openclaw/contracts/GRID.md']) {
+    eq(contextCopies.some(copy => copy.sources.includes(source)), true,
+      `reusable OpenClaw deployment source is shipped: ${source}`);
+  }
   eq(contextCopies.every((c) => !c.sources.includes('/app/node_modules')), true,
     'a --from stage source is excluded from build-context checks');
   const nodeBases = [...dockerfile.matchAll(/^FROM\s+(node:[^\s]+)(?:\s+AS\s+\S+)?$/gmi)]
