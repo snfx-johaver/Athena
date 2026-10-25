@@ -556,7 +556,7 @@ check('themes change only center icon and colors while retaining shared animatio
   assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'idle')), [.035, .55, 1]);
   assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'working')), [.65, .18, 1]);
 });
-check('software avatar actually moves, follows measured bands and stops on disposal', () => {
+check('software avatar keeps its idle core still, follows measured bands and stops on disposal', () => {
   const g = fixture();
   let disposedAudio = 0;
   const state = { name: 'idle', muted: false };
@@ -571,7 +571,9 @@ check('software avatar actually moves, follows measured bands and stops on dispo
   g.tick(100);
   const firstTransform = crystal.attributes.transform;
   g.tick(200);
-  assert.notEqual(crystal.attributes.transform, firstTransform);
+  assert.equal(crystal.attributes.transform, firstTransform);
+  assert.match(source, /vec2 crystal = p\/\(1\.\+uLevel\*\.07\);/);
+  assert.doesNotMatch(source, /crystal\.x\s*\/=|vec2 crystal = turn/);
   const silentBars = stage.children.find(node => node.attributes['data-hologram-part'] === 'spectrum').children;
   assert.equal(silentBars.length, 48);
   assert(silentBars.every(node => node.attributes.opacity === 0));
@@ -579,6 +581,7 @@ check('software avatar actually moves, follows measured bands and stops on dispo
   audio.bands.fill(.6);
   audio.speaking = true;
   for (let frame = 3; frame < 25; frame++) g.tick(frame * 100);
+  assert.notEqual(crystal.attributes.transform, firstTransform, 'Measured voice still animates the core');
   assert(silentBars.some(node => node.attributes.opacity > .5));
   assert.equal(svg.style.color, 'rgb(255, 14, 24)');
   audio.level = 0;

@@ -15,7 +15,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
 import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyThemeTexture,
   attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=4';
-import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=1';
+import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=2';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -209,6 +209,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 let modelGlow = null;
 let modelVapor = null;
 let appliedSceneTheme = null;
+let instanceThemeId = 'frost';
 
 function documentSceneTheme() {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
@@ -453,7 +454,8 @@ function setThemeEffects(theme) {
     // Cool restrained rim glow keeps the model separate from the pale scene.
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(0.28, 0.36, 0.72);
+        m.material.uniforms.uColor.value.setRGB(...(instanceThemeId === 'gaia'
+          ? [0.12, 0.65, 0.22] : [0.28, 0.36, 0.72]));
         m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.09 : 0.035;
       });
       modelGlow.visible = true;
@@ -468,7 +470,8 @@ function setThemeEffects(theme) {
     // Soft organic glow in dark
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(0.35, 0.32, 0.9);
+        m.material.uniforms.uColor.value.setRGB(...(instanceThemeId === 'gaia'
+          ? [0.12, 0.9, 0.24] : [0.35, 0.32, 0.9]));
         m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.08 : 0.04;
       });
       modelGlow.visible = true;
@@ -3087,7 +3090,6 @@ async function init() {
   let mainModel = '';
   let spineModel = '';
   let siteTheme = 'dark';
-  let instanceThemeId = 'frost';
   let glowingEyes = true;
   let modelTexture = '';
   try {

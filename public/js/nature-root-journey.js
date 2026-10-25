@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+const isCanopyBranch = name => /^(?:Primary_.*_Branch_|Natural_Branch_)/.test(name);
+
 export function usesNatureRootJourney(themeId, filename) {
   return themeId === 'gaia' && filename === 'tree.glb';
 }
@@ -42,21 +44,23 @@ export function sampleNaturePaths(model) {
   let trunk;
   model.traverse(mesh => {
     if (!mesh.isMesh) return;
-    if (/^Primary_.*_Branch_/.test(mesh.name)) branches.push(surfacePath(mesh, inverse));
+    if (isCanopyBranch(mesh.name)) branches.push(surfacePath(mesh, inverse));
     else if (/^Deep_Primary_Root_/.test(mesh.name)) roots.push(surfacePath(mesh, inverse));
     else if (mesh.name === 'Main_Textured_Trunk') trunk = surfacePath(mesh, inverse);
   });
   if (!trunk || !branches.length || !roots.length) {
     throw new Error('Nature journey requires the supplied tree branch, trunk and primary-root geometry');
   }
-  const tips = branches.filter(branch => branch[0].y > 9.5)
+  const canopyTop = Math.max(...branches.map(branch => branch[0].y));
+  const canopyBottom = Math.min(...branches.map(branch => branch.at(-1).y));
+  const tips = branches.filter(branch => branch[0].y > canopyBottom + (canopyTop - canopyBottom) * 0.75)
     .sort((a, b) => Math.atan2(a[0].z, a[0].x) - Math.atan2(b[0].z, b[0].x));
   if (!tips.length) throw new Error('Nature journey cannot find the supplied tree canopy tips');
   return roots.map((root, i) => {
     const branch = tips[Math.floor(i * tips.length / roots.length)];
     const points = [...branch];
     const visited = new Set([branch]);
-    for (let depth = 0; depth < 5; depth++) {
+    for (let depth = 0; depth < 32; depth++) {
       const end = points.at(-1);
       const next = branches.filter(candidate => !visited.has(candidate)
         && candidate[0].y < points[0].y && candidate.at(-1).y < end.y - 0.2)
@@ -82,7 +86,7 @@ export class NatureRootJourney {
     this.bounds.applyMatrix4(inverse);
     const canopy = new THREE.Box3();
     model.traverse(mesh => {
-      if (!mesh.isMesh || !/^Primary_.*_Branch_/.test(mesh.name)) return;
+      if (!mesh.isMesh || !isCanopyBranch(mesh.name)) return;
       mesh.geometry.computeBoundingBox();
       canopy.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse));
     });
@@ -121,6 +125,14 @@ export class NatureRootJourney {
     this.points.name = 'gaia-root-flow';
     this.points.frustumCulled = false;
     model.add(this.points);
+    this.glowUniform = { value: 0.012 };
+    this.glowBindings = new Map();
+    this.glowMeshes = [];
+    model.traverse(mesh => {
+      if (mesh.isMesh && (isCanopyBranch(mesh.name) || /Trunk|Root_/.test(mesh.name))) {
+        this.glowMeshes.push(mesh);
+      }
+    });
     this.update(0);
   }
 
@@ -144,6 +156,24 @@ export class NatureRootJourney {
 
   update(time) {
     const elapsed = this.reducedMotion ? 0 : time;
+    this.glowUniform.value = 0.012 + Math.sin(elapsed * 0.7) * 0.002;
+    for (const mesh of this.glowMeshes) {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (this.glowBindings.has(material)) continue;
+        const compile = material.onBeforeCompile;
+        const cacheKey = material.customProgramCacheKey;
+        this.glowBindings.set(material, { compile, cacheKey });
+        material.onBeforeCompile = (shader, renderer) => {
+          compile.call(material, shader, renderer);
+          shader.uniforms.uNatureGlow = this.glowUniform;
+          shader.fragmentShader = 'uniform float uNatureGlow;\n' + shader.fragmentShader;
+          shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+            'outgoingLight += vec3(0.12, 1.0, 0.24) * uNatureGlow;\n#include <opaque_fragment>');
+        };
+        material.customProgramCacheKey = () => cacheKey.call(material) + ':nature-soft-glow';
+        material.needsUpdate = true;
+      }
+    }
     const point = new THREE.Vector3();
     for (let i = 0; i < this.count; i++) {
       const phase = (i / this.count + elapsed / (18 + i % 7)) % 1;
@@ -159,6 +189,12 @@ export class NatureRootJourney {
   }
 
   dispose() {
+    for (const [material, { compile, cacheKey }] of this.glowBindings) {
+      material.onBeforeCompile = compile;
+      material.customProgramCacheKey = cacheKey;
+      material.needsUpdate = true;
+    }
+    this.glowBindings.clear();
     this.points.removeFromParent();
     this.points.geometry.dispose();
     this.material.dispose();

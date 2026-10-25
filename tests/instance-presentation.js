@@ -324,8 +324,8 @@ function testThemeAssets() {
     assert.equal(json.buffers[0].uri, undefined, 'Default GLB geometry must be self-contained');
     if (theme.id === 'gaia') {
       const primitives = json.meshes.flatMap(mesh => mesh.primitives);
-      assert.equal(primitives.length, 658);
-      assert.equal(primitives.filter(primitive => primitive.attributes.TEXCOORD_0 !== undefined).length, 650);
+      assert.equal(primitives.length, 1460);
+      assert.equal(primitives.filter(primitive => primitive.attributes.TEXCOORD_0 !== undefined).length, 1452);
       for (const primitive of primitives.filter(item => item.attributes.TEXCOORD_0 !== undefined)) {
         const uv = json.accessors[primitive.attributes.TEXCOORD_0];
         assert.equal(uv.type, 'VEC2');
@@ -415,6 +415,17 @@ function testTreeTexture() {
 
 function testNatureJourney() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'nature-root-journey.js'), 'utf8');
+  const predicate = source.match(/const isCanopyBranch = .*;/)[0];
+  const branchContext = {};
+  vm.runInNewContext(predicate + '\nthis.matches = isCanopyBranch;', branchContext);
+  assert.equal(branchContext.matches('Primary_Upper_Branch_01'), true);
+  assert.equal(branchContext.matches('Natural_Branch_001'), true);
+  assert.equal(branchContext.matches('Natural_Branch_Trace_001'), true);
+  assert.equal(branchContext.matches('Deep_Primary_Root_01'), false);
+  const glb = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'tree.glb'));
+  const model = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)));
+  assert.ok(model.nodes.filter(node => branchContext.matches(node.name)).length >= 600,
+    'The installed replacement model must expose its actual canopy to the journey');
   const pure = source.slice(source.indexOf('export function usesNatureRootJourney'),
     source.indexOf('// Follow')).replaceAll('export ', '');
   const context = {};
@@ -442,6 +453,22 @@ function testNatureJourney() {
   assert.ok(source.includes('this.reducedMotion ? 0 : time'));
   assert.ok(source.includes('mobile ? 160 : 384'));
   assert.ok(source.includes('this.points.geometry.dispose()'));
+  const effects = scene.match(/function setThemeEffects\(theme\) \{[\s\S]*?\n\}/)[0];
+  const colors = [];
+  const glow = { children: [{ material: { uniforms: {
+    uColor: { value: { setRGB: (...rgb) => colors.push(rgb) } }, uIntensity: { value: 0 },
+  } } }] };
+  const globals = {
+    instanceThemeId: 'gaia', modelGlow: glow, modelVapor: {}, ensureModelEffects() {},
+    renderer: { setClearColor() {} }, scene: {}, bloom: {}, isMobile: false,
+    THREE: { FogExp2: function () {} },
+  };
+  vm.runInNewContext(effects + "\nsetThemeEffects('dark');setThemeEffects('light');", globals);
+  assert.equal(colors.length, 2);
+  assert.ok(colors.every(([red, green, blue]) => green > red && green > blue),
+    'The actual light and dark Nature effects must both use green');
+  assert.match(scene, /^let instanceThemeId = 'frost';/m,
+    'Theme effects must share the initialized instance theme outside init()');
 }
 
 async function testThemePreviewLoading() {

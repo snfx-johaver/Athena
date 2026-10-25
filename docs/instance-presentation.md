@@ -39,7 +39,11 @@ to use the current model and visual defaults.
 
 Only GAIA with `tree.glb` uses the root journey: branch bounds anchor a larger
 canopy at the hero centre; document scroll moves the camera down the model's
-roots. Green particles follow sampled branch, trunk and primary-root surfaces,
+roots. Both the original primary branches and replacement model's natural
+branches drive canopy positioning and particle paths. The Nature backdrop glow
+is green in light and dark mode. A very subtle green surface glow pulses over
+roughly nine seconds without moving or resizing the tree; reduced motion keeps
+it steady. Green particles follow sampled branch, trunk and primary-root surfaces,
 fading in at the branch tips and out at the root ends. Mobile uses fewer
 particles, reduced motion freezes their animation while allowing scroll
 navigation, and page teardown disposes the particle resources. Other themes

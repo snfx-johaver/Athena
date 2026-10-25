@@ -43,9 +43,8 @@ void main() {
   ice = mix(ice,vec3(.76,.3,1.),uError);
   vec3 white = mix(ice,vec3(1.),.32);
   float radius = length(p);
-  float breath = sin(uTime*1.3)*(.015+uProcessing*.02);
-  vec2 crystal = turn(uTime*.12)*p/(1.+breath+uLevel*.07);
-  crystal.x /= .94+.06*cos(uTime*.55);
+  float breath = sin(uTime*1.3)*uProcessing*.02;
+  vec2 crystal = p/(1.+uLevel*.07);
   float edge = 10.;
   float facet = 0.;
   for (int arm=0; arm<6; arm++) {
@@ -131,7 +130,7 @@ void main() {
   // Tilted orbital paths and moving glints remain decorative, not audio data.
   for (int orbit=0; orbit<2; orbit++) {
     float index = float(orbit);
-    float tilt = -.3+index*.6+sin(uTime*.28+index)*.12;
+    float tilt = -.3+index*.6;
     vec2 q = turn(tilt)*p;
     q /= vec2(1.72*reach,.38+index*.07);
     float angle = atan(q.y,q.x);
@@ -469,9 +468,9 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     }).join(', ')})`;
     fallback.style.color = color;
     fallback.style.stroke = color;
-    const breath = Math.sin(time * 1.3) * (.015 + uniforms.uProcessing.value * .02);
-    const scale = 1 + breath + level * .07;
-    crystal.setAttribute('transform', `rotate(${time * .12 * 180 / Math.PI}) scale(${scale * (.94 + .06 * Math.cos(time * .55))} ${scale})`);
+    const breath = Math.sin(time * 1.3) * uniforms.uProcessing.value * .02;
+    const scale = 1 + level * .07;
+    crystal.setAttribute('transform', `scale(${scale})`);
     shell.setAttribute('r', .665 + breath + level * .065);
     seams.setAttribute('transform', `rotate(${time * .35 * 180 / Math.PI})`);
     rings.forEach(({ node, line, scan }, index) => {
@@ -481,7 +480,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       scan.setAttribute('transform', `rotate(${(time * 1.1 + index * 2) * 180 / Math.PI})`);
     });
     orbits.forEach(({ node, line, glint }, index) => {
-      const tilt = -.3 + index * .6 + Math.sin(time * .28 + index) * .12;
+      const tilt = -.3 + index * .6;
       node.setAttribute('transform', `rotate(${tilt * 180 / Math.PI})`);
       line.setAttribute('rx', 1.72 * fallbackReach);
       const angle = time * (index ? -.45 : .65) + index * Math.PI;

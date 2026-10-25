@@ -72,7 +72,9 @@ The Ollama keep-warm loop skips Nemotron, which runs on the separate vLLM servic
 
 The corner and chat holograms stay anchored during the idle invitation: rings
 and audio-reactive details animate, but the invitation does not translate,
-tilt or scale the whole avatar. The corner transcription pill sits to its
+tilt or scale the whole avatar. The idle center icon also stays fixed in
+orientation and proportions; only measured audio scales it. Orbital glints and
+ring scans continue without rocking their orbital planes. The corner transcription pill sits to its
 right with a 16px gap and a viewport-bounded width.
 
 Typing or sending text is not a voice interaction. Direct Chat, Agent tasks,
