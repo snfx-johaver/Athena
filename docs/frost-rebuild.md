@@ -1000,6 +1000,14 @@ Run `node tests/frost-rebuild.js` and `node tests/openclaw-guidance-sync.cjs`. T
 
 When the explicit native mode flag is selected, the server mounts the service-authenticated presentation catalogue before interactive Frost middleware and mounts the session-authenticated Keeper API. Presentation and native result projection share the same effective widget availability, including the weather exclusion. Keeper reuses the existing server-owned embedding provider/model/dimensions only when embedding integration is enabled; missing schema, extension or provider remains unavailable. Selecting the flag does not apply Keeper migrations, install extensions or prove provider health.
 
+Native widget requests use the existing task event stream: the browser task
+recovery client subscribes to both `task.presentation_requested` and
+`task.presentation_unavailable`. These are passive events, not task completion
+or model progress. The existing current-conversation/task/run checks still
+apply before a request reaches the typed widget coordinator. A successful
+catalogue response or a persisted presentation event alone does not prove that
+the browser received or rendered the operation.
+
 ## Conversation model selection
 
 Native conversations default to **Auto**: SNFX omits a model override and leaves

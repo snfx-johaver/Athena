@@ -82,6 +82,60 @@ async function main() {
     ['task.artifact_created', 'event-artifact'],
     ['task.handoff_received', 'event-handoff'],
   ]);
+  {
+    const presentationEvents = [
+      ['task.presentation_requested', { id: 'event-widget', metadata: {
+        presentation: { type: 'widget.clear', widgetId: 'clock', taskId: task.id },
+      } }],
+      ['task.presentation_unavailable', { id: 'event-unavailable', metadata: {
+        reason: 'widget_unavailable',
+      } }],
+    ];
+    function verifyPresentationDelivery(createRecovery) {
+      const delivered = [];
+      let progressCalls = 0;
+      let fetchCalls = 0;
+      let terminalCalls = 0;
+      const handle = createRecovery({
+        task,
+        EventSource: FakeEventSource,
+        fetch() {
+          fetchCalls++;
+          return Promise.resolve({ ok: true, json: async () => ({ task: { ...task, status: 'running' } }) });
+        },
+        schedule() { return 1; },
+        cancelSchedule() {},
+        onEvent(type, data) { delivered.push([type, JSON.parse(JSON.stringify(data))]); },
+        onProgress() { progressCalls++; },
+        onReconnecting() {},
+        onTerminal() { terminalCalls++; },
+      }).start();
+      const presentationSource = FakeEventSource.instances.at(-1);
+      try {
+        assert.strictEqual(presentationSource.url, '/api/frost/tasks/' + task.id + '/events/stream');
+        for (const [type, data] of presentationEvents) presentationSource.emit(type, data);
+        assert.deepStrictEqual(delivered, presentationEvents,
+          'Presentation events must reach the existing task callback with their complete typed metadata');
+        assert.strictEqual(progressCalls, 0, 'Presentation delivery must not impersonate task progress');
+        assert.strictEqual(fetchCalls, 0, 'Passive presentation events do not reconcile or resubmit the task');
+        assert.strictEqual(terminalCalls, 0, 'A presentation request is not task completion');
+      } finally {
+        handle.stop();
+      }
+      for (const [type, data] of presentationEvents) presentationSource.emit(type, data);
+      assert.strictEqual(delivered.length, 2, 'Stopped task streams ignore late widget requests');
+    }
+    verifyPresentationDelivery(create);
+    const recoverySource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'agent-task-recovery.js'), 'utf8');
+    for (const [type] of presentationEvents) {
+      const mutation = recoverySource.replace(`    '${type}',\n`, '');
+      assert.notStrictEqual(mutation, recoverySource, 'The planted missing-listener control must change the shipped source');
+      const context = { module: { exports: {} }, setTimeout, clearTimeout, console };
+      vm.runInNewContext(mutation, context, { timeout: 1000 });
+      assert.throws(() => verifyPresentationDelivery(context.module.exports.create),
+        /Presentation events must reach/, 'Omitting either event subscription must fail the delivery assertion');
+    }
+  }
   source.onerror();
   await flush();
   assert.strictEqual(fetches.length, 1, 'SSE failure must immediately reconcile through authenticated GET');

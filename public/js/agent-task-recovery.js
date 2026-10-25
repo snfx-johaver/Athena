@@ -26,6 +26,8 @@
     'task.rejected',
     'task.artifact_created',
     'task.handoff_received',
+    'task.presentation_requested',
+    'task.presentation_unavailable',
   ];
   const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
   const TASK_RECONCILE_MS = 5000;
