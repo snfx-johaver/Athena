@@ -18,6 +18,19 @@ HA supports client-ID metadata documents, not dynamic client registration.
 The installed native CLI exposes the required setting. The legacy SNFX Admin
 MCP probe/list settings are **not** native MCP configuration or an OAuth store.
 
+**For an already-linked installation, inspect the existing linkage first.**
+Admin-backed Frost widget MCP settings can identify an existing private proxy
+endpoint with no bearer token, rather than HA's official OAuth endpoint. That
+link does not need a new client metadata document merely to remain usable.
+Resolve database-backed settings through exported `runtimeSettings` plus
+`resolveHomeAssistantTelemetryConfig` and the existing crypto owner; standalone
+container env and a legacy `settings.json` file are not authoritative after
+boot. Treat private URL paths as credentials: do not print them, copy them into
+committed configuration, or put them in process arguments. App-linked telemetry
+is not proof of native tool discovery or effect authorization. The following
+OAuth instructions are for an explicitly selected **new official connection**,
+not a migration or prerequisite imposed on an existing linked instance.
+
 `configure-homeassistant-mcp.cjs` accepts a private local JSON settings file with
 `serverName`, `url` (HTTPS `/api/mcp/assist`), `clientMetadataUrl` (HTTPS document
 URL), and `redirectUrl` (HTTPS or HTTP loopback callback). No token or password
@@ -74,7 +87,8 @@ reviewed inputs and exercises the positive and denial paths.
 Changes remove external QR upload/browser opening and QR/message text logging;
 fresh pairing requires an injected private local `onPairingCode` callback.
 Without it the socket closes and pairing refuses. Broadcast/newsletter traffic
-is ignored rather than all groups. Text sends retain actual returned message-ID
+is ignored rather than all groups, including legacy hyphenated group JIDs.
+Text sends retain actual returned message-ID
 checks, and optional `reply_to_message_id` quotes a stored message from the
 exact recipient chat. Incoming group quotes require a stored sender; stored
 media summaries cannot reconstruct actual media quotes and refuse rather than

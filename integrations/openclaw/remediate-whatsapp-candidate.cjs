@@ -79,7 +79,7 @@ export function getMessages(
       || upper > Date.now() + 60000) {
     throw new Error("History requires a valid explicit time window of at most seven days");
   }
-  if (!/^[0-9]+(?::[0-9]+)?@(s\\.whatsapp\\.net|lid|g\\.us)$/.test(chatJid)) {
+  if (!/^(?:[0-9]+(?::[0-9]+)?@(?:s\\.whatsapp\\.net|lid)|[0-9]+(?:-[0-9]+)?@g\\.us)$/.test(chatJid)) {
     throw new Error("History requires an exact personal or group chat JID");
   }
   const db = getDb();
@@ -174,7 +174,7 @@ export function getMessageForReply(chatJid: string, messageId: string): Message 
   mcp = once(mcp, '    async ({ recipient, message }) => {',
     '    async ({ recipient, message, reply_to_message_id }) => {');
   mcp = once(mcp, 'if (!normalizedRecipient.includes("@")) {',
-    'if (!/^[0-9]+(?::[0-9]+)?@(s\\.whatsapp\\.net|lid|g\\.us)$/.test(normalizedRecipient)) {');
+    'if (!/^(?:[0-9]+(?::[0-9]+)?@(?:s\\.whatsapp\\.net|lid)|[0-9]+(?:-[0-9]+)?@g\\.us)$/.test(normalizedRecipient)) {');
   mcp = once(mcp, '        const result = await sendWhatsAppMessage(', [
     '        const original = reply_to_message_id ? getMessageForReply(normalizedRecipient, reply_to_message_id) : undefined;',
     '        if (original && /^\\[(Image|Video|Document|Audio|Sticker|Location|Contact|Poll)\\]/.test(original.content)) {',

@@ -123,7 +123,30 @@ async function qualify(input) {
     assert.equal(calls.at(-1).options.quoted.key.remoteJid, chat);
     assert.equal(calls.at(-1).options.quoted.message.conversation, 'SYNTHETIC_MESSAGE');
     controls.push('actual MCP send and quoted reply pass exact target/message to fake Baileys socket');
+    const group = '999-111@g.us';
+    db.prepare('INSERT INTO chats(jid,name) VALUES(?,?)').run(group, 'Synthetic group');
+    insert.run('group-original', group, chat, 'SYNTHETIC_GROUP_MESSAGE', new Date(now - 2000).toISOString(), 0);
+    const groupReply = await invoke('send_message', {
+      recipient: group, message: 'SYNTHETIC_GROUP_REPLY', reply_to_message_id: 'group-original',
+    });
+    assert.equal(groupReply.isError, undefined);
+    assert.equal(calls.at(-1).options.quoted.key.participant, chat);
+    assert.equal(calls.at(-1).options.quoted.key.remoteJid, group);
+    assert.equal(dbApi.getMessages(group, 20, 0, bounds.after, bounds.before).length, 1);
+    controls.push('legacy hyphenated group JIDs retain history and exact-sender quoted replies');
     const count = calls.length;
+    insert.run('missing-sender', group, null, 'SYNTHETIC_UNKNOWN_SENDER', new Date(now - 2000).toISOString(), 0);
+    const noSender = await invoke('send_message', {
+      recipient: group, message: 'NO_SEND', reply_to_message_id: 'missing-sender',
+    });
+    assert.equal(noSender.isError, true);
+    assert.equal(calls.length, count);
+    socket.user = null;
+    const disconnected = await invoke('send_message', { recipient: chat, message: 'NO_SEND' });
+    assert.equal(disconnected.isError, true);
+    assert.equal(calls.length, count);
+    socket.user = { id: 'SYNTHETIC' };
+    controls.push('unknown group sender and disconnected account refuse before transport');
     const denied = await invoke('send_message', {
       recipient: chat, message: 'NO_SEND', reply_to_message_id: 'foreign',
     });
