@@ -30,9 +30,13 @@ allowlist from a persona name.
 5. When explicitly asked to learn or improve a reusable procedure, inspect related
    native Workshop skills first. Use native revisioned create/update/archive
    facilities with their actual requester permissions and report the returned
-   result. Keep personal facts, credentials and transcripts out of learned methods.
-   Do not activate autonomous learning. A saved revision is not necessarily attached
-   to this turn; respect the native refresh/selection response.
+   result. Generated native configurations enable autonomous Workshop review
+   and learning; it may revise reusable procedures and archive skills unused
+   for 30 days, with native version history and undo. This does not change tool
+   grants, private recall scope, dreaming or pre-compaction memory flush. Keep
+   personal facts, credentials and transcripts out of learned methods. A saved
+   revision is not necessarily attached to this turn; respect the native
+   refresh/selection response.
 
 ## Optional native workers and continuation
 

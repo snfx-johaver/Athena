@@ -27,9 +27,14 @@ For earlier conversations, omit `corpus` to search configured sources, or use
 `corpus: "sessions"` for transcript recall. `corpus: "memory"` excludes
 conversation transcripts. An empty memory-file search is not a transcript
 search result. Deferred tools use the native discovery/invocation contract.
-Learn or modify Workshop skills only on an explicit user request, including
-`/learn`; preserve native versioning. Do not run autonomous review, dreaming,
-consolidation or memory flush. Do not store personal facts in procedures.
+Generated native configurations enable autonomous Workshop review and
+learning. Workshop may revise reusable procedures and archive skills unused
+for 30 days; preserve native version history and undo support. Explicit
+`/learn` requests remain available. This does not enable dreaming or automatic
+pre-compaction memory flush, change private recall scope, or grant action
+authority. Keep personal facts, credentials and conversation excerpts out of
+learned procedures, and keep repository-authored skills in their source
+workflow.
 
 ## Native deferred tools
 

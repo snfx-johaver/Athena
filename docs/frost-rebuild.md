@@ -47,9 +47,11 @@ separation.
 - Keeper controls qualify exact-target/input approval and current single-use
   authority using real plugin code with synthetic transport. This is not a
   tool-wide or deployed Gateway effect qualification.
-- Autonomous Workshop is target intent, not a claim of activation. Current explicit
-  learning, disabled autonomous review/dreaming and private recall restrictions
-  remain unchanged until separately authorized and qualified.
+- Generated native candidates now set Workshop autonomous mode to `auto` by
+  user direction, preserving all other skill settings. This is not a claim of
+  live activation until the native existing-install patch is qualified and read
+  back; memory recall, dreaming, memory flush, credentials, grants and schedules
+  remain unchanged.
 - When `cloudProvider` is `openclaw`, Athena chat exposes OpenClaw as the only
   chat provider, ignores stale browser selections, and routes legacy direct
   voice selections to OpenClaw. Other provider settings and credentials remain
@@ -198,7 +200,8 @@ enabled; `cron.triggers.enabled: false` disables separate script/stream triggers
 not those schedules. Genuine unattended publication still awaits the scheduled
 batch. Physical wake and authenticated browser acceptance remain unqualified.
 
-Private recall remains main-only and local, with autonomous learning disabled.
+At this checkpoint, private recall remained main-only and local, and Workshop
+autonomous learning was still disabled.
 A real conversational test chose `corpus: "memory"` and found no transcript
 marker; that corpus deliberately excludes transcripts. Guidance now explains
 the native configured-source default and `corpus: "sessions"` instead of treating
@@ -250,7 +253,7 @@ The read-only live configuration/catalogue review distinguishes:
 | Area | Finding |
 | --- | --- |
 | Private memory | Main exposes `memory_search`/`memory_get`; the local embedding provider, worker exclusions, dreaming-off and memory-flush-off settings are intentional, not cleanup targets. Automatic recall remains unqualified; explicit source retrieval succeeded. |
-| Skill Workshop | `skill_workshop` is in the effective core catalogue while autonomous mode remains off. Keep explicit-learning guidance; do not enable background learning as cleanup. |
+| Skill Workshop | At this read-only review, `skill_workshop` was in the effective core catalogue while autonomous mode was off. The explicit-learning recommendation predates the user's later authorization for autonomous Workshop; see the migration and policy below. |
 | Native routing | Main identity/system-agent/channel bindings, twelve personas, delegation limits and existing plugin authority remain relevant. A configured tool is not a completed action. |
 | Tool/plugin lists | The actual session catalogue contains 44 core, 49 plugin and 163 MCP entries. Provider enablement and optional-plugin tool admission are different mechanisms; apparently repeated names are not sufficient evidence for removal. |
 | Browser | Effective tools report `browser-plugin-not-allowed`: legacy browser relay config remains, while the browser plugin is explicitly disabled and excluded from `plugins.allow`. Resolve whether native browser use is wanted; neither enable it nor remove the shared allowlist to silence the notice. |
@@ -607,14 +610,32 @@ supports OpenClaw >=2026.10.5 and loads in the candidate without changing
 existing resource grants. Gateway health must report empty plugin errors
 and unavailable lists, not merely `ok: true`.
 
-The former Workshop `propose` value is invalid in this release: use `off`
-pending an explicit decision about autonomous learning. Preserve disabled
-memory search and the `none` memory slot; persisted conversations are not
-active recall. Never promote the qualification config, which intentionally
-disables channels, MCP and scheduling. Production cutover additionally needs
-a quiesced complete state backup, supported plugin installation and
-authenticated checks with the real config; isolated health alone is not
-production or model-execution qualification.
+The former Workshop `propose` value is invalid in this release. The user has
+authorized `auto`; generated candidates set only
+`skills.workshop.autonomous.mode`, preserving other skills and native settings.
+For an existing installation, use native `config.get` and `config.patch` with
+the current `baseHash` and this single-path raw patch:
+
+```json
+{"skills":{"workshop":{"autonomous":{"mode":"auto"}}}}
+```
+
+Do not use a full-config replacement for this migration. Before applying, qualify
+an atomic idle/admission barrier that prevents new native work until mutation
+and readback finish; an idle inventory snapshot alone is insufficient. Verify
+the installed schema, an idle native session/run inventory, no pending native
+permissions, a complete cron inventory with no imminent run, a private
+credential-bearing config backup, an exercised readback/rollback path, and a
+current CAS base hash. Read the config
+back after the patch and verify only the Workshop mode changed; if validation
+fails, use a fresh base hash to restore the original mode only when the live
+config still matches the expected post-patch state. Preserve disabled dreaming,
+memory flush, private recall rules, memory slots, tool grants, credentials,
+approvals and schedules. Never promote the qualification config, which
+intentionally disables channels, MCP and scheduling. Production cutover
+additionally needs a quiesced complete state backup, supported plugin
+installation and authenticated checks with the real config; isolated health
+alone is not production or model-execution qualification.
 
 The fetch guard clones a `Request` input before inspection. Constructing a
 new request directly from the SDK's original request transfers its body:
@@ -666,12 +687,12 @@ The built-in memory provider enforces same-agent private recall and excludes
 the current conversation, groups/channels and unclassified sources. Ordinary
 session-tool permissions are not widened.
 
-Dreaming, pre-compaction memory flush and autonomous Workshop review/cleanup
-are explicitly disabled. Native `/learn` remains available on user request;
-native version history/undo owns learned skills. Foreground skill changes
-require an explicit user request in canonical guidance, not a new enforcement
-plugin. Existing file-write/tool permissions remain unchanged; these settings
-do not make the workspace immutable.
+Dreaming and pre-compaction memory flush remain disabled. The user has
+authorized autonomous Workshop review/learning/cleanup; it may archive skills
+unused for 30 days, with native version history/undo. Native `/learn` remains
+available. Repository-authored skills stay in their source workflow, existing
+file-write/tool permissions remain unchanged, and learned skills never grant
+action authority. These settings do not make the workspace immutable.
 
 Normal admitted SNFX conversation turns use native `chat.send`, including plain
 text, so OpenClaw's interactive memory hooks can run. File turns already used
@@ -1133,12 +1154,13 @@ assembly neither writes files nor installs, boots or deploys anything. The
 configuration contains preserved credentials and must remain private; only
 guidance/workspace files are credential-free. All generated bytes have hashes.
 
-The target also sets the board publisher's exact boolean `nativePrimary`
-option. This retires its legacy execution-contract knowledge search/sync and
-automatic specialist `agent_end` board publishing, avoiding a second path for
-old policy content or duplicate native boards. Explicit native presentation
-tools, the authenticated site action consumer and the separate drafting RPC
-remain. Default-off plugin configuration retains the disclosed legacy path.
+The target preserves the source value of the board publisher's `nativePrimary`
+option. Setting it to `true` retires legacy execution-contract knowledge
+search/sync and automatic specialist `agent_end` board publishing. Explicit
+native presentation tools, the authenticated site action consumer and the
+separate drafting RPC remain, but they do not replace exact document reads,
+contract-knowledge sync or automatic board publication. Keep the source value
+unchanged until those replacements are proven.
 
 Joris explicitly authorized build, deployment and cutover on 2026-10-23.
 That authorization does not waive the isolated acceptance, backup or rollback

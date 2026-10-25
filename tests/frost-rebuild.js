@@ -9,11 +9,16 @@ const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-cor
 const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
 const { createTarget } = require('../integrations/openclaw/frost-core/target.cjs');
 const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 const { replaceExact, cronMessagePatch, verifyCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
 const { main } = require('../scripts/stage-frost-rebuild');
 const { configurePrivateMemory } = require('../integrations/openclaw/frost-core/memory.cjs');
 const FROST_GUIDANCE = fs.readFileSync(
   path.join(__dirname, '../integrations/openclaw/frost-core/guidance/FROST.md'), 'utf8');
+const FROST_CONTEXT_SKILL = fs.readFileSync(
+  path.join(__dirname, '../integrations/openclaw/frost-core/skills/frost-context/SKILL.md'), 'utf8');
+const CAPABILITY_COMPOSITION_SKILL = fs.readFileSync(
+  path.join(__dirname, '../integrations/openclaw/frost-core/skills/capability-composition/SKILL.md'), 'utf8');
 
 const fixture = {
   gateway: { port: 18789, auth: { token: 'fixture-old-gateway-token' } },
@@ -42,6 +47,16 @@ const fixture = {
 };
 const token = 'fixture-new-token-'.repeat(3);
 let checks = 0;
+function workshopEnabledSkills(skills) {
+  return {
+    ...structuredClone(skills || {}),
+    workshop: {
+      ...structuredClone(skills?.workshop || {}),
+      autonomous: { ...structuredClone(skills?.workshop?.autonomous || {}), mode: 'auto' },
+    },
+  };
+}
+
 function check(label, fn) {
   fn();
   checks++;
@@ -51,6 +66,7 @@ function check(label, fn) {
 check('private memory stays local, main-only and non-consolidating without changing action authority', () => {
   const source = structuredClone(fixture);
   source.models.providers.ollama = { baseUrl: 'http://10.23.45.67:11434', apiKey: 'fixture-local' };
+  source.skills = { workshop: { autonomous: { mode: 'off' } }, load: { extraDirs: ['/private/methods'] } };
   source.tools.alsoAllow = ['existing-tool'];
   source.plugins.slots = { memory: 'none' };
   const before = structuredClone(source);
@@ -65,7 +81,7 @@ check('private memory stays local, main-only and non-consolidating without chang
   assert.equal(result.agents.entries.grid.memory.search.enabled, false);
   assert.equal(result.agents.defaults.compaction.memoryFlush.enabled, false);
   assert.equal(result.plugins.entries['memory-core'].config.dreaming.enabled, false);
-  assert.equal(result.skills.workshop.autonomous.mode, 'off');
+  assert.deepEqual(result.skills, source.skills, 'Private-memory setup does not control Workshop');
   assert.deepEqual(result.plugins.entries['active-memory'].config.allowedChatTypes, ['direct', 'explicit']);
   assert.deepEqual(result.channels, source.channels);
   assert.deepEqual(result.bindings, source.bindings);
@@ -88,6 +104,24 @@ check('private memory stays local, main-only and non-consolidating without chang
     invalid.models.providers.ollama.baseUrl = endpoint;
     assert.throws(() => configurePrivateMemory(invalid));
   }
+});
+
+check('native candidate enables authorized Workshop learning without changing other skill settings or grants', () => {
+  const source = structuredClone(fixture);
+  source.skills = {
+    entries: { 'capability-composition': { enabled: false } },
+    load: { extraDirs: ['/private/retained-methods'] },
+    workshop: { autonomous: { mode: 'off', review: { cadence: 'native-default' } } },
+  };
+  const before = structuredClone(source);
+  const candidate = buildNativeCandidate(source);
+  assert.deepEqual(source, before);
+  assert.deepEqual(candidate.skills, workshopEnabledSkills(source.skills));
+  assert.equal(candidate.skills.workshop.autonomous.mode, 'auto');
+  assert.deepEqual(candidate.tools.alsoAllow, source.tools.alsoAllow);
+  assert.deepEqual(candidate.tools.byProvider, source.tools.byProvider);
+  assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
+  assert.deepEqual(candidate.auth, source.auth);
 });
 
 check('personas compose context without tool authority or worker claims', () => {
@@ -113,6 +147,11 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
   assert.match(FROST_GUIDANCE, /Workers are isolated execution contexts/);
   assert.match(FROST_GUIDANCE, /main's private memory/);
   assert.match(FROST_GUIDANCE, /Scout and work-system integration are not part of this rebuild/);
+  for (const guidance of [FROST_GUIDANCE, FROST_CONTEXT_SKILL, CAPABILITY_COMPOSITION_SKILL]) {
+    assert.match(guidance, /autonomous Workshop/);
+    assert.match(guidance, /30 days/);
+    assert.doesNotMatch(guidance, /Do not activate autonomous learning|Do not run autonomous review/i);
+  }
 });
 
 check('native automation outputs match Council boards, not conflicting diagram labels', () => {
@@ -376,7 +415,7 @@ check('shared native guidance carries bounded worker and no-replay methods witho
   assert.deepEqual(target.config.agents.entries.grid.tools, fixture.agents.entries.grid.tools);
   assert.deepEqual(target.config.mcp, fixture.mcp);
   assert.deepEqual(target.config.channels, fixture.channels);
-  assert.deepEqual(target.config.skills, fixture.skills || {});
+  assert.deepEqual(target.config.skills, workshopEnabledSkills(fixture.skills));
 });
 check('all private board refreshes retain evidence scope and distinguish storage from verified effects', () => {
   for (const automation of AUTOMATIONS.filter(entry => entry.boards.length)) {
@@ -490,12 +529,21 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.existing, 'retained');
   assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.endpoint,
     'https://snfx.example.test/api/frost/keeper-native');
-  assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, true);
+  assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary,
+    source.plugins.entries['snfx-board-publisher'].config.nativePrimary);
   assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.endpoint,
     source.plugins.entries['snfx-board-publisher'].config.endpoint);
+  const explicitLegacyBoardMode = structuredClone(source);
+  explicitLegacyBoardMode.plugins.entries['snfx-board-publisher'].config.nativePrimary = false;
+  const preservedBoardMode = createTarget(explicitLegacyBoardMode, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-preserve-board-mode',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
+  });
+  assert.equal(preservedBoardMode.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, false);
   assert.equal(target.config.tools.exec, undefined);
   assert.equal(target.config.agents.defaults.elevatedDefault, source.agents.defaults.elevatedDefault);
-  assert.deepEqual(target.config.skills, source.skills);
+  assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
   assert.deepEqual(target.config.agents.defaults.skills, source.agents.defaults.skills);
   assert(target.manifest.preservedPolicyPaths.includes('agents.defaults.skills'));
   assert(target.manifest.preservedPolicyPaths.includes('agents.entries.envoy.skills'));
@@ -556,7 +604,9 @@ check('complete native target preserves connections but replaces active guidance
       useGenericGuidance: true,
     });
     assert.deepEqual(target.config.tools, { ...source.tools, profile: 'full' });
-    assert.deepEqual(target.config.skills, source.skills);
+    assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
+    assert.equal(target.manifest.skillLearningPolicy,
+      'user-authorized-native-workshop-auto; preserve-other-skill-settings');
     assert.deepEqual(target.config.plugins.allow, source.plugins.allow);
     assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, false);
     assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.retained, true);

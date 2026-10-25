@@ -50,15 +50,10 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
   config.agents.defaults.workspace = config.agents.entries.main.workspace;
   config.agents.defaults.systemAgent = { agentId: 'main' };
   config.agents.entries.main.identity = config.agents.entries.main.identity || { name: 'Frost' };
-  config.skills = structuredClone(source.skills || {});
   config.bindings = (config.bindings || []).map(binding => ({ ...binding, agentId: 'main' }));
   if (config.talk) config.talk.agentId = 'main';
   const plugins = config.plugins || (config.plugins = {});
   plugins.entries = plugins.entries || {};
-  if (plugins.entries['snfx-board-publisher']) {
-    const publisher = plugins.entries['snfx-board-publisher'];
-    publisher.config = { ...publisher.config, nativePrimary: true };
-  }
   const keeper = plugins.entries['snfx-keeper-native'];
   if (keeper) {
     keeper.config = { ...keeper.config, endpoint: endpoint.toString() };
@@ -91,6 +86,7 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
         fileCopies: [],
       },
       memoryPolicy: 'preserve-native-configuration-without-enabling-or-importing-memory',
+      skillLearningPolicy: 'user-authorized-native-workshop-auto; preserve-other-skill-settings',
       legacyGuidanceLoaderPolicy: 'preserve-source-state; review-before-transition',
       reviewedPlugins,
       schedulingPolicy: 'preserve-source-configuration; inventory-before-schedule-changes',

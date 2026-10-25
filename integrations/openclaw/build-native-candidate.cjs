@@ -62,10 +62,24 @@ function enableNativeNemotronReasoning(config) {
   };
 }
 
+function enableAutonomousWorkshop(config) {
+  const skills = object(config.skills ?? {}, 'skills');
+  const workshop = object(skills.workshop ?? {}, 'skills.workshop');
+  const autonomous = object(workshop.autonomous ?? {}, 'skills.workshop.autonomous');
+  config.skills = {
+    ...skills,
+    workshop: {
+      ...workshop,
+      autonomous: { ...autonomous, mode: 'auto' },
+    },
+  };
+}
+
 function buildNativeCandidate(source) {
   object(source, 'config');
   assertResolved(source);
   const candidate = structuredClone(source);
+  enableAutonomousWorkshop(candidate);
   const agents = object(candidate.agents, 'agents');
   if (Object.hasOwn(agents, 'list')) throw new Error('Use native agents.entries, not legacy agents.list');
   const entries = object(agents.entries, 'agents.entries');
@@ -114,4 +128,9 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { buildNativeCandidate, enableNativeNemotronReasoning, preservedPolicyPaths };
+module.exports = {
+  buildNativeCandidate,
+  enableAutonomousWorkshop,
+  enableNativeNemotronReasoning,
+  preservedPolicyPaths,
+};

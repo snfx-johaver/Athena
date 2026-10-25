@@ -40,13 +40,6 @@ function configurePrivateMemory(source) {
     ...config.agents.defaults.compaction,
     memoryFlush: { ...config.agents.defaults.compaction?.memoryFlush, enabled: false },
   };
-  config.skills = {
-    ...config.skills,
-    workshop: {
-      ...config.skills?.workshop,
-      autonomous: { ...config.skills?.workshop?.autonomous, mode: 'off' },
-    },
-  };
   config.plugins.slots = { ...config.plugins.slots, memory: 'memory-core' };
   config.plugins.entries['memory-core'] = {
     ...config.plugins.entries['memory-core'],
