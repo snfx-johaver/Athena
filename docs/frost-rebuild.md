@@ -37,8 +37,13 @@ separation.
   required; method packaging does not prove access.
 - Private task continuity projects existing durable context and evidence without
   another planner or authority store. Yielded acknowledgements alone do not settle
-  completion. Exact finalized successor recovery remains a separate in-progress
-  native producer/consumer change, not a capability supplied by this guidance.
+  completion. The native producer/consumer now retains guarded admission and
+  finalized successor lineage in the native registry transaction and uses exact
+  read-only proof to settle the existing task/history once. Reset pre-revokes
+  continuity under native lifecycle ownership; this is conservative ordering
+  across two databases, not a cross-database atomic transaction. Source and
+  disposable installed-runtime controls do not establish model-directed or
+  deployed end-to-end recovery.
 - Keeper controls qualify exact-target/input approval and current single-use
   authority using real plugin code with synthetic transport. This is not a
   tool-wide or deployed Gateway effect qualification.
