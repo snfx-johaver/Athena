@@ -70,6 +70,11 @@ The Ollama keep-warm loop skips Nemotron, which runs on the separate vLLM servic
 
 ## How a voice turn moves through it
 
+The GPU spectrum clamps fractional-power inputs against reciprocal rounding at
+the last band, which otherwise can make the entire shader transparent on some
+drivers. GPU readiness still requires visible render-target pixels; genuinely
+blank output or a lost context retains the animated SVG fallback.
+
 The corner and chat holograms stay anchored during the idle invitation: rings
 and audio-reactive details animate, but the invitation does not translate,
 tilt or scale the whole avatar. The idle center icon also stays fixed in

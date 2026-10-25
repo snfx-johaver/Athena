@@ -169,7 +169,8 @@ void main() {
   float barEnd = min(2.32,viewport.x-.3);
   for (int bar=0; bar<24; bar++) {
     float t = float(bar)/23.;
-    float taper = pow(1.-t,1.6);
+    // GPU reciprocal rounding can put the final band just above one.
+    float taper = pow(max(0.,1.-t),1.6);
     float x = mix(.97,barEnd,t);
     float height = uBars[bar]*.48*taper;
     float dx = abs(abs(p.x)-x);
@@ -182,7 +183,7 @@ void main() {
     color += (ice*body*.2+white*rim*.45+white*tip*.28+white*sheen*.25)*visible;
   }
   float side = clamp((abs(p.x)-.95)/max(.01,barEnd-.95),0.,1.);
-  float baseline = smoothstep(.92,1.,abs(p.x))*pow(1.-side,1.6);
+  float baseline = smoothstep(.92,1.,abs(p.x))*pow(max(0.,1.-side),1.6);
   color += ice*light(p.y,.009)*baseline*uLevel*.3;
   color *= 1.-smoothstep(.96,1.,max(abs(vUv.x*2.-1.),abs(vUv.y*2.-1.)));
   float alpha = clamp(max(color.r,max(color.g,color.b)),0.,1.);

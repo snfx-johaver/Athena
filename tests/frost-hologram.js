@@ -126,6 +126,21 @@ function fixture(threeFactory) {
 }
 
 const f = fixture();
+check('fractional GPU tapers remain finite when reciprocal rounding exceeds the last band', () => {
+  const shader = source.match(/const fragmentShader = `([\s\S]*?)`;/)[1];
+  const expressions = [...shader.matchAll(/pow\((max\(0\.,1\.-(?:t|side)\)),1\.6\)/g)];
+  assert.equal(expressions.length, 2, 'Both fractional spectrum powers must guard their domain');
+  for (const [, expression] of expressions) {
+    for (const value of [0, .5, 1, Math.fround(1 + 2 ** -23)]) {
+      const result = Math.pow(vm.runInNewContext(expression, { max: Math.max, t: value, side: value }), 1.6);
+      assert.ok(Number.isFinite(result));
+      assert.ok(result >= 0 && result <= 1);
+      if (value >= 1) assert.equal(result, 0);
+    }
+  }
+  assert.ok(Number.isNaN(Math.pow(1 - Math.fround(1 + 2 ** -23), 1.6)),
+    'The unguarded control must reproduce a non-finite contribution, even with silent audio');
+});
 check('GPU readiness requires visible avatar pixels, not only a successful render call', () => {
   let alpha = 255, lost = false, error = 0, prior = 0;
   let calls = 0;
@@ -305,7 +320,7 @@ check('state colors and intensity ease continuously at any frame rate', () => {
 check('glass bars interpolate measured bands and taper smoothly to a contained endpoint', () => {
   assert.match(source, /bar<24/);
   assert.match(source, /float height = uBars\[bar\]\*\.48\*taper/);
-  assert.match(source, /float taper = pow\(1\.-t,1\.6\)/);
+  assert.match(source, /float taper = pow\(max\(0\.,1\.-t\),1\.6\)/);
   assert.match(source, /min\(2\.32,viewport\.x-\.3\)/);
   assert.match(source, /vec2\(uSize\.x\/uSize\.y,1\.\)\*1\.22/);
   assert.match(source, /vec2\(cos\(phase\)\*reach,sin\(phase\)\*\.36\)\*r/);
