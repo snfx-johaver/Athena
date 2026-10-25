@@ -122,7 +122,12 @@ async function main() {
     widgetRegistry: new Map([['github', panel], ['agent-grid', panel]]), nativeActivityEnabled: true,
     activityWidgetId: id => id, widgetConnected: () => true,
     cancelWidgetPresentation: id => dismissed.push(['cancel-highlight', id]),
-    removeWidget: node => { assert.equal(node, panel); dismissed.push(['dismiss']); },
+    removeWidget: (node, persist) => {
+      assert.equal(node, panel);
+      assert.equal(persist, false, 'Native dismissal must not recompute unrelated widget placement');
+      dismissed.push(['dismiss']);
+    },
+    queueWidgetPreferences: () => dismissed.push(['save-existing-preferences']),
     renderGithub: value => sourceRenders.push(value), AbortSignal,
     agentWidgets: { refreshWidget: async id => ({ status: 'rendered', widgetId: id }) },
     fetch: async (url, options) => {
@@ -138,7 +143,7 @@ async function main() {
   assert.equal(sourceRenders[0].source, 'actual-private-source');
   assert.equal((await applyLive(mutation)).widgetId, 'agent-grid');
   await applyLive({ ...mutation, widgetId: 'github', type: 'widget.clear' });
-  assert.equal(dismissed.length, 2);
+  assert.equal(dismissed.length, 3);
   assert.equal(sourceReads.length, 1, 'Dismissal never writes or deletes source/board/history data');
   live.fetch = async () => ({ ok: false, status: 503 });
   await assert.rejects(applyLive({ ...mutation, widgetId: 'github' }), /HTTP 503/);
@@ -156,7 +161,42 @@ async function main() {
   live.fetch = async () => ({ ok: true, json: async () => { current = false; return { github: {} }; } });
   await assert.rejects(live.applyNativeWidgetAction({ ...mutation, widgetId: 'github' }, () => current), /retired/);
   await assert.rejects(live.applyNativeWidgetAction({ ...mutation, type: 'widget.clear' }), /no longer current/);
-  assert.equal(dismissed.length, 2, 'Unbound dismissal cannot mutate layout');
+  assert.equal(dismissed.length, 3, 'Unbound dismissal cannot mutate layout');
+  {
+    const removeStart = frost.indexOf('    function removeWidget(panel, persist = true) {');
+    const removeEnd = frost.indexOf('\n    function registerWidget(', removeStart);
+    assert(removeStart > 0 && removeEnd > removeStart);
+    const original = {
+      clock: { rail: 'left', column: 2, order: 3, minimized: false, removed: false },
+      github: { rail: 'right', column: 4, order: 8, minimized: true, removed: false },
+    };
+    async function dismissWith(source) {
+      let recomputations = 0;
+      const saved = [];
+      const node = { dataset: { widgetId: 'clock' }, remove() { this.removed = true; } };
+      const context = vm.createContext({
+        savedWidgetLayout: structuredClone(original), widgetPreferencesReady: true,
+        widgetRegistry: new Map([['clock', node]]), activityWidgetId: id => id,
+        nativeActivityEnabled: true, cancelWidgetPresentation() {}, refreshWidgetColumns() {},
+        persistWidgetLayout() { recomputations++; },
+        queueWidgetPreferences() {
+          saved.push(JSON.parse(JSON.stringify(context.savedWidgetLayout)));
+        },
+      });
+      vm.runInContext(frost.slice(removeStart, removeEnd) + source, context);
+      const result = await context.applyNativeWidgetAction({ type: 'widget.clear', widgetId: 'clock' }, () => true);
+      assert.equal(result.status, 'dismissed');
+      assert.equal(node.removed, true);
+      assert.equal(recomputations, 0, 'Dismiss only must not recompute columns or reorder other widgets');
+      assert.deepEqual(saved, [{ ...original, clock: { ...original.clock, removed: true } }]);
+    }
+    const shippedAction = frost.slice(mutationStart, start);
+    await dismissWith(shippedAction);
+    const legacyDismiss = shippedAction.replace('removeWidget(panel, false);', 'removeWidget(panel);');
+    assert.notEqual(legacyDismiss, shippedAction);
+    await assert.rejects(dismissWith(legacyDismiss), /must not recompute columns/,
+      'Restoring the old global placement rewrite must fail the actual dismiss control');
+  }
   class WidgetNode {
     constructor() { this.children = []; this.dataset = {}; this.attributes = {}; }
     append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }

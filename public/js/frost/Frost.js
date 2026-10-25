@@ -2361,7 +2361,8 @@ async function setupVoice() {
       if (!panel || panel.dataset.widgetReady === 'false') throw new Error(`Widget is unavailable: ${id}`);
       if (action.type === 'widget.clear') {
         cancelWidgetPresentation(id);
-        removeWidget(panel);
+        removeWidget(panel, false);
+        queueWidgetPreferences();
         return { status: 'dismissed', mode: 'dismiss' };
       }
       if (action.type !== 'widget.update') throw new Error('Unsupported widget operation');

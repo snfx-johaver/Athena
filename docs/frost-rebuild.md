@@ -1007,6 +1007,10 @@ or model progress. The existing current-conversation/task/run checks still
 apply before a request reaches the typed widget coordinator. A successful
 catalogue response or a persisted presentation event alone does not prove that
 the browser received or rendered the operation.
+Native dismissal saves the existing account preferences with only the selected
+widget's removed flag changed; it does not recalculate placement from the
+current viewport or reorder other widgets. Manual layout editing retains its
+existing placement calculation.
 
 ## Conversation model selection
 
