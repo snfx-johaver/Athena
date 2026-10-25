@@ -43,6 +43,7 @@ function fixture(settings = {}) {
     }
     async request(method, params) {
       calls.push({ method, params });
+      if (method === settings.unsupportedMethod) throw new Error('Unsupported fixture API');
       if (method === 'sessions.describe' && settings.describe) return { session: settings.describe(params) };
       if (method === 'sessions.describe') return { session: settings.session === null || settings.fresh && !created ? null : {
         key: params.key, sessionId, lifecycleRevision: revision, ...settings.session,
@@ -116,6 +117,83 @@ async function check(name, run) {
       { version: 1, allowedTools: [], extra: true }]) {
       assert.throws(() => normalizeCapabilityScope(input));
     }
+  });
+  await check('actual adapter routes only bound historical snapshots to the real metadata-only reader', async () => {
+    const inspect = async (mutation, settings = {}, createAdapter = createOpenClawRuntimeAdapter) => {
+      const f = fixture(settings);
+      if (settings.rpcTerminal) {
+        settings.wait = { runId: f.runId, status: 'error', stopReason: 'rpc', endedAt: 1 };
+        settings.session = { agentId: 'main', hasActiveRun: false, activeRunIds: [],
+          lastRunId: f.runId, ...settings.session };
+      }
+      const key = sessionKeyFor(f.options.sessionId, 'main');
+      const native = { origin: ORIGIN, sessionSeed: f.options.sessionId, sessionKey: key,
+        runId: f.runId, capabilityScope: scope };
+      const nativeScopeEvidence = { version: 1,
+        runtime: { buildId: 'fixture-build', bootId: 'fixture-boot', connId: 'fixture-connection' },
+        receipt: { version: 1, runId: f.runId, sessionKey: key, sessionId,
+          sessionLifecycleRevision: revision, scopePresent: true, appliedScope: scope } };
+      const task = { status: 'cancellation_requested', repository_context: { nativeAgent: native } };
+      const context = { nativeScopeEvidence };
+      mutation?.({ native, context });
+      const adapter = createAdapter({ ...f.options, nativeAgentAdmission: () => ({ ok: true }) });
+      const result = await adapter.reconcileNativeTurn(task, context);
+      assert.ok(f.calls.every(call => ['sessions.describe', 'sessions.list', 'agent.wait',
+        'sessions.messages.subscribe', 'sessions.messages.unsubscribe'].includes(call.method)),
+      JSON.stringify(f.calls));
+      return { result, calls: f.calls };
+    };
+    const positive = await inspect();
+    assert.equal(positive.result.ok, true, JSON.stringify(positive.result));
+    assert.ok(positive.calls.some(call => call.method === 'agent.wait'));
+    assert.ok(positive.calls.some(call => call.method === 'sessions.describe'));
+    assert.ok(positive.result.nativeProjection.nativeScopeEvidence);
+    assert.notEqual(positive.result.nativeProjection.cancellation?.status, 'terminal');
+    const terminal = await inspect(null, { rpcTerminal: true });
+    assert.equal(terminal.result.nativeProjection.cancellation.status, 'terminal');
+    assert.equal(terminal.result.nativeProjection.cancellation.evidenceSource, 'runtime-wait');
+    assert.equal(terminal.result.nativeProjection.cancellation.physicalQuiescence, false);
+    const foreignRun = await inspect(null, { rpcTerminal: true, session: { lastRunId: 'foreign' } });
+    assert.equal(foreignRun.result.nativeProjection.cancellation.status, 'unavailable');
+    for (const mutation of [
+      ({ native }) => { native.origin = 'spoof'; },
+      ({ native }) => { native.sessionKey = 'foreign'; },
+      ({ native }) => { native.runId = 'invalid'; },
+      ({ native }) => { native.transport = null; },
+      ({ native }) => { native.transport = 'unknown'; },
+      ({ context }) => { delete context.nativeScopeEvidence; },
+      ({ context }) => { context.nativeScopeEvidence.receipt.runId = crypto.randomUUID(); },
+      ({ context }) => { context.nativeScopeEvidence.receipt.appliedScope = { version: 1, allowedTools: [] }; },
+      ({ context }) => { context.nativeScopeEvidence.runtime.bootId = 'foreign'; },
+      ({ context }) => { context.nativeScopeEvidence.receipt.sessionId = 'foreign'; },
+    ]) {
+      const rejected = await inspect(mutation);
+      assert.equal(rejected.result.ok, false, JSON.stringify(rejected.result));
+    }
+    for (const unsupportedMethod of ['sessions.describe', 'sessions.list', 'agent.wait']) {
+      const unsupported = await inspect(null, { unsupportedMethod });
+      assert.notEqual(unsupported.result.nativeProjection?.cancellation?.status, 'terminal');
+      assert.ok(unsupported.result.ok === false
+        || unsupported.result.nativeProjection.graph.status === 'unavailable'
+        || unsupported.result.nativeProjection.cancellation.status === 'unavailable');
+    }
+    const missingScope = await inspect(null, { advertised: false });
+    assert.equal(missingScope.result.ok, false);
+    assert.ok(missingScope.calls.every(call => call.method === 'sessions.messages.unsubscribe'));
+    const weakIdle = await inspect(null, { session: { agentId: 'main', hasActiveRun: false,
+      activeRunIds: [], abortedLastRun: true, lastRunId: 'foreign', status: 'killed', endedAt: 1 } });
+    assert.notEqual(weakIdle.result.nativeProjection.cancellation.status, 'terminal');
+    const filename = require.resolve('../lib/agentRuntimeAdapters');
+    const source = require('node:fs').readFileSync(filename, 'utf8');
+    const mutated = source.replace('legacySnapshot ? runOpenclawAgentTurn : runOpenclawConversation',
+      'runOpenclawConversation');
+    assert.notEqual(mutated, source, 'CONTROL must remove the actual protocol route');
+    const compiled = { exports: {} };
+    require('node:vm').runInNewContext(mutated, { module: compiled,
+      require: require('node:module').createRequire(filename), process });
+    const broken = await inspect(null, {}, compiled.exports.createOpenClawRuntimeAdapter);
+    assert.throws(() => assert.equal(broken.result.ok, true),
+      'CONTROL must detect the original scoped recovery routing dead end');
   });
   await check('real transport subscribes before dispatch and accepts exact applied scope before ACK', async () => {
     const f = fixture({ events: (params, emit) =>
