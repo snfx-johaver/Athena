@@ -23,7 +23,7 @@ function plant(moduleName, before, after) {
 
 async function phase(stage, directory, mutation) {
   if (mutation === 'yield') plant('../lib/nativeAgentProjection',
-    "if (outcome.yielded === true) return unavailable('native_continuation_unavailable');", '');
+    'if (outcome.yielded === true) {', 'if (false) {');
   if (mutation === 'replay') plant('../lib/agentFabric',
     'return adapter.reconcileNativeTurn(task);',
     `const replay = await repository.readNativeContinuity(task.id, task.owner);
@@ -89,7 +89,19 @@ return adapter.reconcileNativeTurn(task);`);
           const session = Object.values(fixture.sessions).find(value => value.runId === params.runId);
           assert(session, 'Recovery must query an exact reserved run');
           if (session.unknown) return { runId: params.runId, status: 'timeout' };
-          return { runId: params.runId, status: 'ok', yielded: session.yielded,
+          const batch = { runIds: ['native-child'], yieldGeneration: 1, attempt: 1 };
+          const continuation = session.continued && stage !== 'seed' ? {
+            version: 1, originalRunId: params.runId, status: 'visible',
+            requester: { sessionKey: Object.keys(fixture.sessions).find(key => fixture.sessions[key] === session),
+              sessionId: session.physical, sessionLifecycleRevision: 'birth' },
+            batch, continuationRunId: `successor-${params.runId}`,
+            lineage: [{ originalRunId: params.runId, continuationRunId: `successor-${params.runId}`, batch }],
+            terminalReceipt: { runId: `successor-${params.runId}`, sessionId: session.physical,
+              terminalDisposition: 'visible' },
+            terminalReply: { disposition: 'visible', text: 'Final native successor result' },
+          } : undefined;
+          session.mutateContinuation?.(continuation);
+          return { runId: params.runId, status: 'ok', yielded: session.yielded, continuation,
             terminalReceipt: { runId: params.runId, sessionId: session.physical, terminalDisposition: 'visible' },
             terminalReply: { disposition: 'visible', text: session.yielded ? 'Handed to native child' : 'Retained result' } };
         }
@@ -98,7 +110,10 @@ return adapter.reconcileNativeTurn(task);`);
         effects++;
         const session = fixture.sessions[params.sessionKey];
         session.runId = params.idempotencyKey;
-        if (stage === 'seed') session.yielded = fixture.tasks.length === 0;
+        if (stage === 'seed') {
+          session.yielded = fixture.tasks.length !== 1;
+          session.continued = fixture.tasks.length === 2;
+        }
         for (const [index, phase] of ['start', 'result'].entries()) {
           this.options.onEvent({ event: 'agent', payload: { runId: params.idempotencyKey,
             sessionKey: params.sessionKey, sessionId: session.physical, agentId: 'main',
@@ -124,7 +139,7 @@ return adapter.reconcileNativeTurn(task);`);
       persistNativeAnswers: (owner, id) => history.recoverNativeAnswers(owner, id) });
     service.setDispatcher({ enqueue: async () => {} });
     if (stage === 'seed') {
-      for (const suffix of ['yielded', 'interrupted']) {
+      for (const suffix of ['yielded', 'interrupted', 'continued']) {
         const conversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
         const input = { mode: 'native-agent', runtimeId: 'openclaw', conversationId: conversation.id,
           turnId: crypto.randomUUID(), objective: `Goal ${suffix}: retain progress; do not repeat the completed effect.` };
@@ -139,13 +154,13 @@ return adapter.reconcileNativeTurn(task);`);
           safeSummary: 'WRONG_PRIVACY_SCOPE', sensitivity: 'public', metadata: {} });
         fixture.tasks.push({ id: created.task.id, goal: input.objective, conversationId: conversation.id });
       }
-      assert.equal(sends, 2);
-      assert.equal(effects, 2);
+      assert.equal(sends, 3);
+      assert.equal(effects, 3);
       fs.writeFileSync(fixtureFile, JSON.stringify(fixture));
-      console.log('PASS separate seed process persisted two native tasks and completed-effect progress');
+      console.log('PASS separate seed process persisted native tasks and completed-effect progress');
       return;
     }
-    const [yielded, interrupted] = fixture.tasks;
+    const [yielded, interrupted, continued] = fixture.tasks;
     const unknownSession = Object.values(fixture.sessions).find(session => !session.yielded);
     unknownSession.unknown = true;
     const uncertain = await service.readTask(interrupted.id, 'alice');
@@ -198,7 +213,35 @@ return adapter.reconcileNativeTurn(task);`);
       event.event_type === 'task.completed').length, 1, 'Concurrent reads cannot duplicate terminal projection');
     const saved = await history.get('alice', interrupted.conversationId);
     assert.equal(saved.messages.filter(message => message.role === 'assistant').length, 1);
-    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_agent_runs')).rows[0].count, 2);
+    const continuedSession = Object.values(fixture.sessions).find(session => session.continued);
+    for (const mutate of [
+      proof => { proof.originalRunId = 'foreign'; },
+      proof => { proof.requester.sessionKey = 'foreign'; },
+      proof => { proof.requester.sessionId = 'replacement'; },
+      proof => { proof.requester.sessionLifecycleRevision = 'reset'; },
+      proof => { proof.lineage[0].originalRunId = 'foreign'; },
+      proof => { proof.batch.attempt = 0; },
+      proof => { proof.terminalReceipt.runId = 'foreign'; },
+      proof => { proof.terminalReceipt.sessionId = 'foreign'; },
+      proof => { proof.terminalReply.disposition = 'empty'; },
+    ]) {
+      continuedSession.mutateContinuation = mutate;
+      assert.equal((await service.readTask(continued.id, 'alice')).status, 'running',
+        'Foreign/replaced/unfinalized native continuation cannot settle a task');
+    }
+    delete continuedSession.mutateContinuation;
+    const successorResults = await Promise.all(Array.from({ length: 4 }, () => service.readTask(continued.id, 'alice')));
+    assert(successorResults.every(task => task.status === 'completed'));
+    assert.equal(successorResults[0].continuity.handoff.result, 'Final native successor result');
+    assert.equal((await repository.listEvents(continued.id)).filter(event => event.event_type === 'task.completed').length, 1);
+    assert.equal((await history.get('alice', continued.conversationId)).messages.filter(message =>
+      message.role === 'assistant' && message.content === 'Final native successor result').length, 1);
+    const wrongBound = structuredClone(successorResults[0].native_projection.turn);
+    wrongBound.sessionKey = 'foreign';
+    wrongBound.continuation.requester.sessionKey = 'foreign';
+    assert.equal(await repository.settleNativeConversation(yielded.id,
+      wrongBound.runId, wrongBound), null, 'A receipt cannot settle a different durable task/root');
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_agent_runs')).rows[0].count, 3);
     const app = express();
     app.use((req, _res, next) => { req.session = { username: req.headers['x-test-owner'] || 'alice' }; next(); });
     app.use('/tasks-api', createAgentRouter({ repository, service }));

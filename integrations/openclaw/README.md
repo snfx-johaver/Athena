@@ -23,20 +23,67 @@ References do not grant authority, and a retained answer does not verify effects
 
 Recovery only observes the reserved native run. Unknown outcomes remain pending
 and cannot cause another send, spawn or effect replay. A yielded root's visible
-acknowledgment is not a finalized continuation answer. The pinned native wait
-projection exposes the root receipt/reply and `yielded`, not the legacy
-application validator's successor-lineage envelope; without authoritative
-successor proof, the task stays reconciliation-required. Native session
+acknowledgment is not a finalized continuation answer. The qualified native
+producer extends `agent.wait` with an exact successor-lineage envelope; missing,
+foreign, stale or unfinalized proof leaves the task reconciliation-required. Native session
 send/spawn/yield/history, scheduling, memory and approval authority are unchanged.
 
 `tests/native-task-continuity.js` exercises the actual SDK callback adapter,
 Fabric, existing private HTTP task route and disk-backed PostgreSQL-compatible
 storage across separate Node processes. Synthetic controls cover unknown and
-yielded outcomes, retained answers/history, concurrent settlement, foreign
+yielded outcomes, finalized successor answers/history, concurrent settlement, foreign
 owners/task/run/session/privacy bindings and zero repeated sends/effects.
 Planted yield, ownership, privacy and replay regressions must each fail their
 specific assertion. These are offline contract controls, not model execution,
-native successor recovery acceptance or a production cutover.
+live model-directed execution or a production cutover.
+
+### Native continuation ownership and journal
+
+The native producer captures original `chat.send` physical session and lifecycle
+facts at the existing guarded prepared-session callback, then attaches them to
+the actual admitted execution in the native reply runner. The ordinary `agent`
+admission owner supplies the equivalent facts for successors. Native caller
+normalization retains those host-owned facts; neither `execSession` nor a later
+session/history read is used as original admission proof.
+
+Before native yield releases its requester, the existing child registry records
+retain the original requester and exact bounded batch/rearm generation.
+Successor identity is committed through the existing native registry mutation
+before native acceptance and execution. Only the exact native finalized visible
+receipt and bounded reply can settle that lineage. The native mutation kernel
+archives those facts before retiring registry rows in the same SQLite
+transaction. SNFX validates the envelope and atomically settles its existing
+task/history once; it never dispatches recovery work.
+
+`native-continuity-journal.mjs` owns the native shared-state journal, not an
+application execution or permission store. Membership is immutable within a
+generation, retries invalidate prior nonfinal admissions, and cancellation,
+rearm and lifecycle tombstones prevent stale proof from reappearing. A
+cancellation tombstone is unavailable proof, not an invented cancellation
+terminal. Incognito origins, successors and children are not retained.
+The exact readonly worker command is
+`{type:'subagents.continuity',runId,requester:{sessionKey,sessionId,sessionLifecycleRevision,agentId}}`.
+Existing native session authorization remains mandatory.
+
+Ordinary native session deletion invalidates the journal at the existing shared
+database deletion transaction. Context reset spans separate native agent and
+shared databases: it conservatively commits exact-generation revocation under
+the native lifecycle lease **before** resetting the agent database, with native
+session-source checks at worker transaction and commit. A failed or rolled-back
+reset leaves continuity unavailable; this is deliberately not a claim of
+cross-database atomicity. Missing original lifecycle identity remains
+unqualified, and reset cannot proceed on a missing revocation receipt unless
+the native owner proves the shared database absent.
+
+`tests/native-continuation-producer.cjs`, `tests/native-continuation-reset.cjs`
+and `tests/native-continuity-journal.js` are enrolled in `test:native-entry`.
+The opt-in source qualifiers in `scripts/qualify-native-continuation.cjs`,
+`scripts/qualify-native-continuity.cjs` and
+`scripts/qualify-native-continuation-runtime.cjs` cover pinned actual owner
+functions and disposable installed SQLite/kernel/worker paths. Their synthetic
+inputs do not establish model execution, external effects or production
+readiness. The runtime recipe prepares every pinned owner before writing any
+output and composes caller changes with the existing native authority bridge.
 
 ## Native Home Assistant setup
 

@@ -396,19 +396,38 @@ function checkReleasePatcher() {
   const patcherRequire = createRequire(patcherFile);
   let terminalPreparationUnavailable = true;
   let authorityPreparationUnavailable = true;
+  let continuityPreparationUnavailable = 'producer';
   const terminalSource = 'export const syntheticTerminalFixture = true;';
   const authoritySource = 'export const syntheticAuthorityFixture = true;';
+  const continuityPreparations = {
+    './native-continuation-producer.cjs': ['prepareNativeContinuationProducerPatch', 'producer'],
+    './native-continuity-journal-patch.cjs': ['prepareNativeContinuityJournalPatch', 'journal'],
+    './native-continuation-reset.cjs': ['prepareNativeContinuityResetPatch', 'reset'],
+  };
   // Synthetic transport fixtures cannot impersonate the hash-pinned native terminal owners.
   const patchRelease = vm.compileFunction(fs.readFileSync(patcherFile, 'utf8')
     + '\nreturn module.exports.patchRelease;', ['require', 'module', '__dirname'])(
-    name => name === './durable-terminal-receipts.cjs'
+    name => Object.hasOwn(continuityPreparations, name) ? {
+      [continuityPreparations[name][0]]: (root, staged) => {
+        const phase = continuityPreparations[name][1];
+        if (continuityPreparationUnavailable === phase) throw new Error(`Synthetic ${phase} preparation unavailable`);
+        const outputs = [[path.join(root, 'dist', `synthetic-${phase}.mjs`), `export const ${phase} = true;`]];
+        if (phase === 'producer') {
+          const caller = path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs');
+          assert.equal(staged.find(([file]) => file === caller)?.[1], authoritySource);
+          outputs.push([caller, authoritySource + '\nexport const syntheticContinuityFixture = true;']);
+        }
+        return outputs;
+      },
+    } : name === './durable-terminal-receipts.cjs'
       ? { prepareDurableTerminalPatch: root => {
         if (terminalPreparationUnavailable) throw new Error('Synthetic terminal preparation unavailable');
         return [[path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), terminalSource]];
       } } : name === './agent-run-authority.cjs'
         ? { prepareAgentRunAuthorityPatch: root => {
           if (authorityPreparationUnavailable) throw new Error('Synthetic authority preparation unavailable');
-          return [[path.join(root, 'dist', 'plugin-effect-context.mjs'), authoritySource]];
+          return [[path.join(root, 'dist', 'plugin-effect-context.mjs'), authoritySource],
+            [path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs'), authoritySource]];
         } } : patcherRequire(name),
     { exports: {} }, path.dirname(patcherFile));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
@@ -502,7 +521,22 @@ if (clampedMaxTokens > remainingBudget) {
     assert.equal(fs.existsSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs')), false);
     assert.equal(fs.existsSync(path.join(root, 'dist', 'plugin-effect-context.mjs')), false);
     authorityPreparationUnavailable = false;
+    for (const phase of ['producer', 'journal', 'reset']) {
+      continuityPreparationUnavailable = phase;
+      assert.throws(() => patchRelease(root), new RegExp(`Synthetic ${phase} preparation unavailable`));
+      for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
+        [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
+        assert.equal(fs.readFileSync(file, 'utf8'), expected,
+          'Every continuity owner must qualify before any staged release writes');
+      }
+      assert.equal(fs.existsSync(path.join(root, 'dist', 'plugin-effect-context.mjs')), false);
+      assert.equal(fs.existsSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs')), false);
+    }
+    continuityPreparationUnavailable = null;
     patchRelease(root);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs'), 'utf8'),
+      authoritySource + '\nexport const syntheticContinuityFixture = true;',
+      'Overlapping caller patches must retain authority plus continuity rather than overwrite or stage twice');
     assert.equal(fs.readFileSync(path.join(root, 'dist', 'plugin-effect-context.mjs'), 'utf8'),
       authoritySource, 'Authority participates in the existing staged release write');
     const authorityStat = fs.statSync(path.join(root, 'dist', 'plugin-effect-context.mjs'));

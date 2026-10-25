@@ -9,7 +9,14 @@ const { pathToFileURL } = require('node:url');
 const { patchAgentJob, patchIdentityEvents, prepareDurableTerminalPatch } = require('../integrations/openclaw/durable-terminal-receipts.cjs');
 
 const fixture = `
-function captureAgentJobSession(routing) { return routing; }
+function captureAgentJobSession(routing) {
+  return {
+    sessionKey: routing.sessionKey,
+    sessionId: routing.sessionId,
+		agentId: routing.agentId,
+		lifecycleGeneration: routing.lifecycleGeneration
+  };
+}
 function getAgentJobSession(runId) {
   const job = agentJobs.get(runId);
   return job;
@@ -36,7 +43,7 @@ async function main() {
   const { createTerminalStore } = await import(storeUrl);
   const store = createTerminalStore(directory);
   const session = { sessionKey: 'agent:main:fixture', sessionId: 'session-one',
-    agentId: 'main', lifecycleGeneration: 'old-boot' };
+    agentId: 'main', lifecycleGeneration: 'old-boot', sessionLifecycleRevision: 'original-lifecycle' };
   const receipt = { runId: 'run-one', source: 'lifecycle', version: 1,
     session, status: 'error', stopReason: 'rpc', endedAt: 1 };
   try {
@@ -84,10 +91,13 @@ async function main() {
       'agentJobState', 'nextAgentRunVersion', 'getAgentRunLifecycleGeneration', 'isIncognitoSessionKey',
       'enforceAgentRunCacheMaxEntries',
       patched.replace(/^import .+;\n/gm, '')
-      + '\nreturn { record, beginAgentJob, snapshot, timing, getAgentJobSession };')(
+      + '\nreturn { record, beginAgentJob, snapshot, timing, getAgentJobSession, captureAgentJobSession };')(
       createTerminalStore, () => directory, agentJobs, state, () => ++version, () => 'new-boot',
       key => key.startsWith('incognito:'), () => {});
     runtime.record(receipt);
+    assert.equal(runtime.captureAgentJobSession(session).sessionLifecycleRevision, 'original-lifecycle');
+    assert.equal(runtime.captureAgentJobSession({ ...session, sessionLifecycleRevision: undefined })
+      .sessionLifecycleRevision, undefined, 'Boot lifecycle generation is not physical session lifecycle proof');
     agentJobs.clear();
     const job = runtime.getAgentJobSession('run-one');
     const restored = job.snapshotsBySource.get('lifecycle');
@@ -95,6 +105,7 @@ async function main() {
     assert.equal(restored.stopReason, 'rpc');
     assert.equal(restored.session.sessionId, 'session-one');
     assert.equal(restored.session.lifecycleGeneration, 'new-boot');
+    assert.equal(restored.session.sessionLifecycleRevision, 'original-lifecycle');
     assert.equal(runtime.snapshot({ runId: 'foreign' }), undefined);
     assert.equal(runtime.timing({ runId: 'run-one' }).session.sessionId, 'session-one');
     runtime.beginAgentJob('run-one');

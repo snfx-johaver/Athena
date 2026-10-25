@@ -30,7 +30,7 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
     && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs \
@@ -46,10 +46,30 @@ RUN node --check /app/dist/openclaw-tools-CxUqgPlW.mjs \
     && node --check /app/dist/gateway-caller-context-B7uUpcbg.mjs \
     && node --check /app/dist/tool-authority.runtime-BXEQPc-G.mjs \
     && node --check /app/dist/plugin-effect-context.mjs
+RUN node --check /app/dist/agent-turn-service-BYPyyepV.mjs \
+    && node --check /app/dist/chat-send-handler-D6ZFHaia.mjs \
+    && node --check /app/dist/agent-runner-run-DG5k7lnU.mjs \
+    && node --check /app/dist/internal-facade-Bgzq2Q3d.mjs \
+    && node --check /app/dist/subagent-registry-BKR5xEUf.mjs \
+    && node --check /app/dist/subagent-announce.requester-settle-wake-BOuWAJm0.mjs \
+    && node --check /app/dist/subagent-announce-delivery-CPJ8Ah6O.mjs \
+    && node --check /app/dist/subagent-completion-mutation.kernel-B8NByZr3.mjs \
+    && node --check /app/dist/session-request-targets-CENcpsGJ.mjs \
+    && node --check /app/dist/snfx-native-continuation-producer.mjs \
+    && node --check /app/dist/snfx-native-continuation-read.mjs \
+    && node --check /app/dist/snfx-native-continuity-sql.mjs \
+    && node --check /app/dist/snfx-native-continuation-reset.mjs \
+    && node --check /app/dist/subagent-registry.store.sqlite-2_jZFaYc.mjs \
+    && node --check /app/dist/openclaw-state-read-worker-cK1CpIpd.mjs \
+    && node --check /app/dist/state/openclaw-state-read.worker.js \
+    && node --check /app/dist/github-personal-publication-lifecycle-BSt1tezv.mjs \
+    && node --check /app/dist/session-accessor.sqlite-deletion-Db73CZM2.mjs \
+    && node --check /app/dist/openclaw-state-worker-runtime-C2bD2ltd.mjs
 LABEL org.snfx.reasoning-budget="model-configured-exact-context-v3"
 LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
 LABEL org.snfx.terminal-receipts="native-durable-snapshots-v1"
+LABEL org.snfx.native-continuity="native-registry-journal-v1"
 LABEL org.snfx.agent-run-authority="f5194115598a530dd3cdf846e08aca3838c0963e2a85a0d98286521aef903e11"
 COPY qualify-browser-runtime.mjs /tmp/snfx-upgrade/
 USER node

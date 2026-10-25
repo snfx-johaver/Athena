@@ -7,6 +7,9 @@ const { patchDeferredResultProjection, patchDeferredSearchExactOperation,
 const { patchCompactionThinkingOverride } = require('./compaction-thinking-override.cjs');
 const { prepareDurableTerminalPatch } = require('./durable-terminal-receipts.cjs');
 const { prepareAgentRunAuthorityPatch } = require('./agent-run-authority.cjs');
+const { prepareNativeContinuationProducerPatch } = require('./native-continuation-producer.cjs');
+const { prepareNativeContinuityJournalPatch } = require('./native-continuity-journal-patch.cjs');
+const { prepareNativeContinuityResetPatch } = require('./native-continuation-reset.cjs');
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Release transport anchor missing or ambiguous');
@@ -77,12 +80,14 @@ function patchRelease(root) {
   const admissionPatched = patchUnknownDirectToolRecovery(fs.readFileSync(admissionFile, 'utf8'));
   const terminalOutputs = prepareDurableTerminalPatch(root);
   const authorityOutputs = prepareAgentRunAuthorityPatch(root);
+  const nativeOutputs = new Map([...terminalOutputs, ...authorityOutputs,
+    ...prepareNativeContinuationProducerPatch(root, authorityOutputs),
+    ...prepareNativeContinuityJournalPatch(root), ...prepareNativeContinuityResetPatch(root)]);
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
     [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],
     [`${admissionFile}.${process.pid}.tmp`, admissionFile, admissionPatched],
-    ...terminalOutputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
-    ...authorityOutputs.map(([file, content]) => {
+    ...[...nativeOutputs].map(([file, content]) => {
       const owner = fs.existsSync(file) ? fs.statSync(file)
         : { ...fs.statSync(path.dirname(file)), mode: 0o644 };
       return [`${file}.${process.pid}.tmp`, file, content, owner];

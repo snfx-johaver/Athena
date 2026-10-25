@@ -1,5 +1,7 @@
 'use strict';
 
+const { nativeContinuation } = require('../lib/nativeAgentProjection');
+
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
   'sentinel-life': 'sentinel',
@@ -426,14 +428,24 @@ function createAgentFabricRepository(pool) {
     },
 
     async settleNativeConversation(taskId, runId, turn) {
-      if (turn?.runId !== runId || !['reply_observed', 'failed', 'aborted'].includes(turn.status)
+      const continued = turn?.status === 'continuation_observed';
+      if (continued) {
+        const proof = nativeContinuation({ runId, continuation: turn.continuation }, {
+          runId, sessionKey: turn.sessionKey, sessionId: turn.sessionId,
+          sessionLifecycleRevision: turn.sessionLifecycleRevision,
+        });
+        if (proof.status !== 'visible' || proof.terminalReply.text !== turn.text) {
+          throw new TypeError('Native conversation continuation requires an exact finalized successor receipt');
+        }
+      }
+      if (turn?.runId !== runId || !['reply_observed', 'continuation_observed', 'failed', 'aborted'].includes(turn.status)
           || typeof turn.sessionId !== 'string'
           || turn.status === 'reply_observed' && (turn.receipt?.runId !== runId
             || turn.receipt.sessionId !== turn.sessionId
             || typeof turn.text !== 'string' || !turn.text.trim())) {
         throw new TypeError('Native conversation recovery requires a bound runtime outcome');
       }
-      const status = turn.status === 'reply_observed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed';
+      const status = continued || turn.status === 'reply_observed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed';
       const summary = status === 'completed' ? turn.text
         : status === 'cancelled' ? 'Native conversation stopped; physical effects unverified'
           : turn.error || 'Native conversation failed';
@@ -450,6 +462,8 @@ function createAgentFabricRepository(pool) {
                  AND $7::jsonb->>'status' = 'aborted'
                  AND $7::jsonb->>'evidenceSource' = 'native-session-terminal'))
              AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND ($7::jsonb->>'status' <> 'continuation_observed'
+               OR t.repository_context->'nativeAgent'->>'sessionKey' = $7::jsonb->>'sessionKey')
              AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')
              AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
            FOR UPDATE OF t, r

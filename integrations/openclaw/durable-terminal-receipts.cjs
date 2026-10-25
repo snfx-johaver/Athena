@@ -52,6 +52,10 @@ function captureAgentJobSession(routing) {`);
     + '\n\tsnapshotsBySource.set(entry.source, sourceSnapshot);');
   result = replaceOnce(result, 'function beginAgentJob(runId, startedAt) {',
     'function beginAgentJob(runId, startedAt) {\n\tdurableTerminals.remove(runId);');
+  result = replaceOnce(result, '\t\tagentId: routing.agentId,\n\t\tlifecycleGeneration: routing.lifecycleGeneration',
+    '\t\tagentId: routing.agentId,\n'
+    + '\t\t...(typeof routing.sessionLifecycleRevision === "string" ? { sessionLifecycleRevision: routing.sessionLifecycleRevision } : {}),\n'
+    + '\t\tlifecycleGeneration: routing.lifecycleGeneration');
   result = replaceOnce(result,
     'const lifecycle = key && agentJobs.get(key.runId)?.snapshotsBySource.get("lifecycle");',
     'const lifecycle = key && getRetainedAgentJob(key.runId)?.snapshotsBySource.get("lifecycle");');
