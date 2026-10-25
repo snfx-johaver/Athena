@@ -192,6 +192,18 @@ async function stoppedFetch(factory = create) {
     assert.equal(f.reconciliations, 0);
     assert.equal(f.button.disabled, false);
   });
+  await check('unconfirmed cancellation displays actionable persisted diagnostic as text without claiming stop', async () => {
+    const diagnostic = '[native_exact_abort_unavailable] Exact-run cancellation API unavailable; task remains unsettled.';
+    const f = cancelControl(async () => ({ ok: true, json: async () => ({
+      task: { ...task, status: 'cancellation_requested', current_activity: diagnostic },
+    }) }));
+    f.click();
+    await flush();
+    assert.equal(f.status.textContent, diagnostic);
+    assert.equal(f.reconciliations, 1);
+    assert.equal(f.button.disabled, true);
+    assert.equal(f.status.innerHTML, undefined, 'No diagnostic HTML execution');
+  });
   await check('ambiguous cancellation transport failure is visible and is never auto-replayed', async () => {
     const f = cancelControl(async () => { throw new Error('inert uncertain cancellation'); });
     f.click();

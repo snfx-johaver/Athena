@@ -11277,7 +11277,9 @@
             return response.json().then(function(payload) {
               if (!response.ok) throw new Error(payload.error || 'Task cancellation failed');
               if (!payload.task || !payload.task.status) throw new Error('Task cancellation returned no task status');
-              status.textContent = 'Task status: ' + payload.task.status.replace(/_/g, ' ');
+              status.textContent = payload.task.status === 'cancellation_requested' && payload.task.current_activity
+                ? payload.task.current_activity
+                : 'Task status: ' + payload.task.status.replace(/_/g, ' ');
               reconcile();
             });
           }).catch(function(error) {

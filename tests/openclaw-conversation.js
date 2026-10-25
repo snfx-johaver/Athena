@@ -2,16 +2,19 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const vm = require('node:vm');
 const { createOpenClawRuntimeAdapter, createNativeAgentAdmission } = require('../lib/agentRuntimeAdapters');
 const { METHODS, conversationAdmission, runConversation } = require('../lib/openclawConversation');
 const { readConversationOutcome } = require('../lib/nativeAgentProjection');
 const { sessionKeyFor } = require('../lib/openclawAgent');
+const { createAgentFabric } = require('../lib/agentFabric');
+const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt } = {}) {
+  abortReceipt, failureError } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -25,7 +28,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
     stop() { calls.push({ method: 'stop' }); }
     async request(method, params) {
       calls.push({ method, params });
-      if (failure === method) throw new Error('inert transport failure');
+      if (failure === method) throw failureError || new Error('inert transport failure');
       if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
       if (method === 'sessions.patch') return { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
       if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'main',
@@ -187,6 +190,77 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.deepEqual(f.calls.find(call => call.method === 'sessions.abort').params,
         { key: f.task.repository_context.nativeAgent.sessionKey, agentId: 'main', runId: 'reserved-run' });
     }
+  });
+  await check('actual adapter cancellation errors retain distinct safe diagnostics through fabric and browser task projection', async () => {
+    const cases = [
+      { settings: {}, expected: 'native_exact_abort_unavailable' },
+      { settings: { mutateHello: value => ({ ...value, auth: { role: 'operator', scopes: [] } }) },
+        expected: 'native_cancel_auth_failed' },
+      { settings: { mutateHello: value => ({ ...value, features: {
+        methods: value.features.methods.filter(method => method !== 'chat.history'),
+      } }) }, expected: 'native_cancel_api_unavailable' },
+      { settings: { mutateHello: value => ({ ...value, features: {
+        methods: [...value.features.methods, 'sessions.abort'],
+      } }), failure: 'sessions.abort', failureError: Object.assign(new Error('PRIVATE_TOKEN_SENTINEL'), {
+        details: { code: 'AUTH_TOKEN_MISMATCH' },
+      }) }, expected: 'native_cancel_auth_failed' },
+      { settings: { mutateHello: value => ({ ...value, features: {
+        methods: [...value.features.methods, 'sessions.abort'],
+      } }), failure: 'sessions.abort' }, expected: 'native_cancel_transport_failed' },
+      { settings: { mutateHello: value => ({ ...value, features: {
+        methods: [...value.features.methods, 'sessions.abort'],
+      } }), abortReceipt: { ok: true, status: 'no-active-run', abortedRunId: null,
+        warning: 'PRIVATE_TOKEN_SENTINEL' } }, expected: 'native_cancel_unconfirmed' },
+      { settings: { mutateHello: value => ({ ...value, features: {
+        methods: [...value.features.methods, 'sessions.abort'],
+      } }) }, expected: 'native_cancel_acknowledged' },
+    ];
+    for (const item of cases) {
+      const f = fixture(item.settings);
+      delete f.task.repository_context.nativeAgent.transport;
+      Object.assign(f.task, { id: 'owned-task', owner: 'alice', runtime_id: 'openclaw', status: 'running' });
+      const events = [];
+      const repository = {
+        async getTask(id, actor) { return id === f.task.id && (!actor || actor === 'alice') ? f.task : null; },
+        async updateTask(_id, patch) {
+          if (patch.currentActivity) f.task.current_activity = patch.currentActivity;
+          if (patch.status) f.task.status = patch.status;
+          if (patch.cancellationState) f.task.cancellation_state = patch.cancellationState;
+        },
+        async addEvent(value) { events.push(value); return value; },
+        async listChildren() { return []; },
+        async isQueuedUnclaimed() { return false; },
+      };
+      const service = createAgentFabric({ repository, adapters: new Map([['openclaw', f.adapter]]) });
+      const response = await service.cancelTask(f.task.id, 'alice');
+      assert.equal(response.ok, true, 'Accepted request is not a confirmed native stop');
+      assert.equal(response.task.status, 'cancellation_requested');
+      assert.equal(response.task.cancellation_state, 'unconfirmed');
+      const event = events.find(value => value.eventType === 'task.cancellation_unconfirmed');
+      assert.equal(event.metadata.cancellationDiagnostic.code, item.expected);
+      assert.match(response.task.current_activity, new RegExp(item.expected));
+      assert.equal(event.metadata.nativeCancellation.physicalQuiescence, false);
+      assert.equal(JSON.stringify(events).includes('PRIVATE_TOKEN_SENTINEL'), false);
+      assert.equal(f.calls.some(call => call.method === 'chat.send'), false);
+      assert.equal(events.some(value => value.eventType === 'task.cancelled'), false);
+      assert.equal(await service.readTask(f.task.id, 'bob'), null);
+    }
+    const poisoned = cancellationDiagnostic({ code: 'PRIVATE_TOKEN_SENTINEL', summary: 'PRIVATE_TOKEN_SENTINEL',
+      cancellationError: { code: 'PRIVATE_TOKEN_SENTINEL', stage: 'PRIVATE_TOKEN_SENTINEL',
+        summary: 'PRIVATE_TOKEN_SENTINEL' } });
+    assert.equal(poisoned.code, 'native_cancel_unavailable');
+    assert.equal(JSON.stringify(poisoned).includes('PRIVATE_TOKEN_SENTINEL'), false);
+    const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'nativeCancellationDiagnostic.js'), 'utf8');
+    const mutation = source.replace('return { code, stage, summary: MESSAGES[code] };',
+      "return { code: 'native_cancel_unavailable', stage, summary: MESSAGES.native_cancel_unavailable };");
+    assert.notEqual(mutation, source, 'CONTROL must mutate the actual diagnostic return');
+    const context = { module: { exports: {} } };
+    vm.runInNewContext(mutation, context);
+    const collapsed = context.module.exports.cancellationDiagnostic({
+      cancellationError: { code: 'native_cancel_auth_failed', stage: 'connect' },
+    });
+    assert.throws(() => assert.equal(collapsed.code, 'native_cancel_auth_failed'),
+      'CONTROL: collapsing distinct auth failure must fail the real diagnostic assertion');
   });
   await check('expired wait cache can recover only exact stable persistent native cancellation', async () => {
     const binding = { sessionKey: 'owned', agentId: 'main', runId: 'reserved' };
