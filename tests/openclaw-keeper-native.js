@@ -266,6 +266,18 @@ async function main() {
       assert.equal(originalApproval.requireApproval.pluginId, 'snfx-keeper-native');
       assert.match(originalApproval.requireApproval.description, /Input SHA-256 [0-9a-f]{64}/);
       assert.notEqual(changedApproval.requireApproval.description, originalApproval.requireApproval.description);
+      const changedTarget = hooks[0].handler({ toolName: name, params: {
+        ...retraction, id: '123e4567-e89b-42d3-a456-426614174002',
+      } }, hookContext);
+      assert.notEqual(changedTarget.requireApproval.description, originalApproval.requireApproval.description,
+        'A changed target cannot reuse the original approval binding');
+      // Persona, skill, approval and credential fields are never tool authority; the schema is closed.
+      for (const field of ['persona', 'skill', 'approved', 'approval', 'authorization', 'authorizationRef',
+        'grant', 'token', 'credential']) {
+        assert.equal(hooks[0].handler({ toolName: name, params: { ...inputByName[name], [field]: 'x' } },
+          hookContext).block, true, `${field} is not a write input`);
+        assert.throws(() => prepare(name, { ...inputByName[name], [field]: 'x' }), /Invalid Keeper write input/);
+      }
       const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
         'snfx-keeper-native', 'openclaw.plugin.json'), 'utf8'));
       assert.deepEqual(manifest.contracts.tools, names);

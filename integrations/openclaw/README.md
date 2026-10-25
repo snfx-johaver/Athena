@@ -285,9 +285,20 @@ acceptance or production qualification.
 Operator `tools.invoke` is a separate boundary and is not widened by this
 bridge. A baseline direct-operator v2 invocation can succeed independently;
 full operator live-policy hook coverage is not established here. The shared
-board fixture's cause remains unknown and is not diagnosed by this patch.
-No installation, production restart, shared fixture change or external write
+board failure was a stored `agent_key` NULL (Council persona depending on
+absent legacy role rows, fixed in 87114b8); it was not an operator-context
+issue. No installation, production restart, shared fixture change or external write
 is part of this build qualification.
+
+Keeper tool permission contract (enforced by `tests/openclaw-keeper-native.js`):
+read and write credentials are separate and never fall back to each other;
+write inputs are a closed schema, so persona, skill, approval, authorization
+or credential fields are rejected and never grant authority; routine reads and
+ordinary writes need no added prompt and follow native policy; retraction
+approval binds the exact operation, target and full-input SHA-256; each write
+binding is single-use and revalidates native session, policy mode, plugin
+config and expiry before dispatch. The controls use a fake fetch (synthetic
+transport) with the real plugin source.
 
 ## Native tool activity
 
