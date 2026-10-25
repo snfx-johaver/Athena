@@ -9,15 +9,17 @@ The private integration snapshot stays separate from active staging files.
 See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
-## Keeper native read bridge
+## Keeper native knowledge bridge
 
 The optional `snfx-keeper-native/` plugin calls the separately mounted,
 read-token-protected `/api/frost/keeper-native` router using native
 `main`/session/run identity. The server derives the data owner only from one
-active persisted private SNFX native task/run; unbound sessions such as cron
-fail closed. This first slice exposes read-only ontology/entity/observation/
-state, AGE traversal and pgvector search. It does not expose Keeper entity
-resolution (which creates identity links), indexing, or data writes.
+active native invocation. The current plugin exposes ontology/entity/observation/
+state reads, AGE traversal and pgvector search, plus inventory reconciliation,
+entity resolution, observation corrections/retractions, expiring state writes
+and semantic indexing. Writes use the separate write credential and native
+invocation/permission checks; observation retraction requires native destructive
+approval. Ordinary knowledge writes do not add a blanket approval prompt.
 
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in
@@ -55,12 +57,19 @@ and allow/deny/provider/sender selection overrides. It selects native
 `tools.profile: "full"` with enabled plugin IDs in `tools.alsoAllow`, makes
 `main` the native default agent id (legacy `default` markers are removed because
 installed OpenClaw rejects them under explicit ownership), retains `agents.ownership: "explicit"`, and selects native
-`subagents.delegationMode: "suggest"` rather than automatic delegation.
-Workers remain available; these are not persona-specific permission lists.
-Native shell host/sandbox settings remain, with explicit
-`exec.security: "allowlist"`, `exec.ask: "always"`,
-`elevated.enabled: false` and `elevatedDefault: "off"`. Existing native
-exec-approval persistence is separate and must also be qualified.
+`agents.defaults.subagents.allowAgents: ["*"]`. Workers remain available;
+these are not persona-specific permission lists or mandatory delegation.
+Native shell host/sandbox, exec approval and elevated settings are preserved,
+not replaced with an assistant-imposed ask-always or read-only posture. Existing
+native exec-approval persistence is separate and must also be qualified.
+
+For an enabled Microsoft Graph v2 integration, existing mail, calendar, contacts
+and To Do resource/operation grants are aligned across the retained native
+identities; OneDrive remains bounded by each root's existing permissions.
+This preserves supported action grants as well as reads. It does not activate
+ungranted services, add OAuth consent, expand root permissions or change native
+approval settings. GitHub, M365, messaging and device integrations are not
+read-only products merely because an acceptance check exercises only reads.
 
 UniFi connection settings and `enableWrites` are preserved. Plugin
 `config.authorityMode: "frost-primary"` lets `main` use UniFi directly.
@@ -71,6 +80,16 @@ cancellation, config-scope revocation and one-use execution checks remain.
 Each mutation still requires native plugin `allow-once`/`deny` approval,
 never a model-authored receipt. Do not rerun the legacy GRID installer over
 a primary-Frost candidate.
+
+Tool registration is not effect-contract qualification. A source-only check
+of official OpenClaw 2026.10.6 found that its agent-run hook context does not
+supply the live `getPermissionMode` getter required by the current UniFi and
+Keeper write-tool preparation. Its plugin factory context also omits Keeper's
+run identity. These compatibility gaps must be resolved with supported native
+invocation/approval authority and exact argument binding, not a synthetic
+permission getter or removed checks. They are not intended read-only product
+limits, and this source observation does not establish the behavior of another
+installed version or a compatibility-adapted fixture.
 
 **A generated candidate is not a qualified production reset.** In an isolated
 runtime matching production, validate configuration and prove optional-plugin

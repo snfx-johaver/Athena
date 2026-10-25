@@ -28,7 +28,7 @@ function alignGraphNativeAccess(config) {
   const policy = object(plugin.config.policy, 'microsoft-graph.policy');
   if (policy.version !== 2) throw new Error('Native Microsoft 365 access requires an existing v2 policy');
   const ids = Object.keys(object(config.agents.entries, 'agents.entries'));
-  for (const service of ['mail', 'calendar', 'todo']) {
+  for (const service of ['mail', 'calendar', 'contacts', 'todo']) {
     const grants = policy.services?.[service]?.agents;
     if (!grants || !Object.keys(grants).length) continue;
     const existing = Object.values(grants);
