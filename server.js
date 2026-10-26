@@ -1368,7 +1368,8 @@ function verifyCsrf(req, res, next) {
   next();
 }
 
-app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users }));
+app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
+  microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
 
 app.use('/api/admin/openclaw/copilot', createCopilotAuthRouter({
   manager: copilotAuthManager,

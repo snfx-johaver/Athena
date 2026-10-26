@@ -344,10 +344,13 @@ async function main() {
   });
   await test('HTTP authorization: anonymous, expired, nonadmin, CSRF and arbitrary target controls', async () => {
     const app = express();
+    const microsoft = { clientId: 'configured-client', allowedEmail: 'owner@example.test' };
+    const linkedAdmins = new Set(['linked@example.test']);
     app.use(express.json());
     app.use((req, res, next) => {
       req.session = req.headers['x-test-user'] ? {
         authenticated: true, username: req.headers['x-test-user'],
+        ...(req.headers['x-microsoft'] ? { microsoftIdentity: { issuer: 'verified', subject: 'subject' } } : {}),
         createdAt: req.headers['x-expired'] ? Date.now() - 25 * 3600000 : Date.now(),
       } : {};
       next();
@@ -361,7 +364,10 @@ async function main() {
     app.use('/api/admin/updates', createUpdatesRouter({
       requireAuth: sessionGuard.requireAuth,
       verifyCsrf: (req, res, next) => req.headers['x-csrf-token'] === 'test-token' ? next() : res.sendStatus(403),
-      users: { getByUsername: async username => ({ role: username === 'admin' ? 'admin' : 'reader' }) }, service,
+      users: {
+        getByUsername: async username => ({ role: username === 'admin' ? 'admin' : 'reader' }),
+        isAdminAllowedEmail: async email => linkedAdmins.has(email),
+      }, microsoftConfig: () => microsoft, service,
     }));
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -371,6 +377,19 @@ async function main() {
       assert.equal((await fetch(url, { headers: { 'x-test-user': 'reader' } })).status, 403);
       assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin', 'x-expired': '1' } })).status, 401);
       assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin' } })).status, 200);
+      const msHeaders = { 'x-test-user': 'owner@example.test', 'x-microsoft': '1' };
+      assert.equal((await fetch(url, { headers: msHeaders })).status, 200);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'owner@example.test' } })).status, 403,
+        'An email-shaped local username is not proof of Microsoft login');
+      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-expired': '1' } })).status, 401);
+      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'linked@example.test' } })).status, 200);
+      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'reader@example.test' } })).status, 403);
+      linkedAdmins.clear();
+      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'linked@example.test' } })).status, 403);
+      microsoft.allowedEmail = 'replacement@example.test';
+      assert.equal((await fetch(url, { headers: msHeaders })).status, 403, 'Existing session loses revoked authority');
+      microsoft.clientId = '';
+      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'replacement@example.test' } })).status, 403);
       assert.equal((await fetch(url + '/check', { method: 'POST', headers: { 'x-test-user': 'admin' } })).status, 403);
       const headers = { 'x-test-user': 'admin', 'x-csrf-token': 'test-token', 'Content-Type': 'application/json' };
       assert.equal((await fetch(url + '/apply', { method: 'POST', headers, body: JSON.stringify({ version: release.version, shell: 'bad' }) })).status, 400);
@@ -486,11 +505,11 @@ async function main() {
     };
     const status = { installedVersion: product.version, latestVersion: release.version, checkedAt: new Date().toISOString(),
       updateAvailable: true, release: { ...release, ...overrides }, executor: { available: true, operation: null } };
-    const control = { failStatus: false };
+    const control = { failStatus: false, authorized };
     const fetchMock = async (url, options) => {
       calls.push([url, options]);
-      if (url === '/api/auth/check') return { status: 200, ok: true, json: async () => ({ authenticated: authorized }) };
-      if (!authorized || control.denied) return { status: 401, ok: false };
+      if (url === '/api/auth/check') return { status: 200, ok: true, json: async () => ({ authenticated: control.authorized }) };
+      if (!control.authorized || control.denied) return { status: control.denied === 403 ? 403 : 401, ok: false };
       if (control.failStatus && !url.endsWith('/apply')) return { status: 500, ok: false, json: async () => ({ error: 'boom' }) };
       const body = url === '/api/csrf' ? { token: 'local-test' }
         : url.endsWith('/apply') ? { state: 'queued', request: { id: 'local-request' } }
@@ -518,6 +537,30 @@ async function main() {
     assert.equal(submitted[1].body, JSON.stringify({ version: release.version }));
     admin.listeners['snfx-auth']({ detail: { authenticated: false } });
     assert.ok(admin.inserted.every(b => b.hidden));
+  });
+  await test('Updates UI refreshes after in-page login and clears stale authorization errors', async () => {
+    const ui = await renderUi(false);
+    ui.control.authorized = true;
+    ui.listeners['snfx-auth']({ detail: { authenticated: true } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.elements['updates-installed'].textContent, product.version);
+    ui.control.denied = 401;
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(ui.elements['updates-message'].textContent, /Session expired/);
+    assert.equal(ui.elements['updates-installed'].textContent, 'Unavailable');
+    ui.control.denied = 403;
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.elements['updates-message'].textContent, 'Administrator permission required');
+    ui.control.denied = false;
+    ui.listeners['snfx-auth']({ detail: { authenticated: true } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.elements['updates-installed'].textContent, product.version);
+    assert.equal(ui.elements['updates-message'].textContent, '');
+    const admin = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+    const dashboard = admin.slice(admin.indexOf('function showDashboard()'), admin.indexOf('let authBootStarted'));
+    assert.match(dashboard, /dispatchEvent\(new CustomEvent\('snfx-auth', \{ detail: \{ authenticated: true \} \}\)\)/);
   });
   await test('Updates UI renders structured release details without raw text blocks or markup injection', async () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin', 'index.html'), 'utf8');
@@ -559,6 +602,13 @@ async function main() {
     await poll(ui); await poll(ui);
     assert.equal(ui.elements['updates-apply'].disabled, false, 'unchanged polls keep a verified preflight');
     assert.match(ui.elements['updates-message'].textContent, /^Preflight passed/);
+    for (const state of ['succeeded', 'rolled_back', 'failed', 'checkpoint_created']) {
+      const terminal = await uiHarness({});
+      terminal.status.executor.operation = { state, phase: 'verified' };
+      terminal.elements['updates-preflight'].listeners.click();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(terminal.elements['updates-apply'].disabled, false, state + ' must not block the next update');
+    }
     ui.status.release = { ...ui.status.release, image: 'registry.example.test/athena/app@sha256:' + 'c'.repeat(64) };
     await poll(ui);
     assert.equal(ui.elements['updates-apply'].disabled, true, 'a different release identity invalidates');
@@ -808,6 +858,27 @@ async function main() {
       assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_boards')).rows[0].n, 0);
       assert.equal((await db.query('SELECT count(*)::int AS n FROM blog_posts')).rows[0].n, 0);
       await db.query("INSERT INTO admin_users(username,password_hash) VALUES ('instance-admin','test-only')");
+      const dalModule = { exports: {} };
+      const dalPath = require.resolve('../migrate/dal');
+      const dalRequire = require('node:module').createRequire(dalPath);
+      vm.runInNewContext(fs.readFileSync(dalPath, 'utf8'), {
+        module: dalModule, process, console, Buffer,
+        require: name => name === 'pg' ? { Pool: class {
+          on() {}
+          query(sql, values) { return db.query(sql, values); }
+        } } : dalRequire(name),
+      });
+      await db.query('UPDATE admin_users SET allowed_emails=$1::jsonb WHERE username=$2',
+        [JSON.stringify([{ email: ' Linked@Example.test ' }]), 'instance-admin']);
+      await db.query("INSERT INTO admin_users(username,password_hash,role,allowed_emails) VALUES ($1,$2,$3,$4::jsonb)",
+        ['reader', 'test-only', 'reader', JSON.stringify([{ email: 'reader@example.test' }])]);
+      assert.equal(await dalModule.exports.users.isAdminAllowedEmail('linked@example.test'), true);
+      assert.equal(await dalModule.exports.users.isAdminAllowedEmail('reader@example.test'), false);
+      assert.equal(await dalModule.exports.users.isAdminAllowedEmail("x' OR true --"), false);
+      await db.query("UPDATE admin_users SET role='reader' WHERE username='instance-admin'");
+      assert.equal(await dalModule.exports.users.isAdminAllowedEmail('linked@example.test'), false);
+      await db.query("UPDATE admin_users SET role='admin',allowed_emails='[]' WHERE username='instance-admin'");
+      assert.equal(await dalModule.exports.users.isAdminAllowedEmail('linked@example.test'), false);
       await migrate(adapter);
       assert.equal((await db.query("SELECT count(*)::int AS n FROM admin_users WHERE username='instance-admin'")).rows[0].n, 1);
       let calls = 0;

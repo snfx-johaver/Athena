@@ -8,6 +8,15 @@ The existing release/tag/lockfile rules remain unchanged. The specification's
 retains `version` and adds product metadata; installed/latest/update availability
 are private administrator-only status, not public configuration.
 
+Updates recognize both local administrator accounts and verified Microsoft
+sessions. The configured primary Microsoft account or an email currently linked
+to an administrator has update authority; linked non-admin accounts do not.
+Current configuration and database roles are checked on every request, so
+revocation applies to existing sessions too. A completed operation remains
+visible as history but does not prevent a fresh preflight for the next release.
+Expired sessions require sign-in rather than appearing as an administrator-role
+failure.
+
 ## Supported boundary
 
 The new lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app

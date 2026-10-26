@@ -221,6 +221,7 @@
   }
 
   function showDashboard() {
+    document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: true } }));
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('admin-dashboard').classList.remove('hidden');
     loadDashboard();

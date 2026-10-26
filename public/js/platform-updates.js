@@ -10,7 +10,8 @@
   function clearReady() { readyIdentity = null; }
   function identityOf(data) {
     const r = data.release, op = data.executor && data.executor.operation;
-    if (!r || !data.updateAvailable || !data.executor || !data.executor.available || op) return null;
+    if (!r || !data.updateAvailable || !data.executor || !data.executor.available
+      || (op && !['succeeded', 'rolled_back', 'failed', 'checkpoint_created'].includes(op.state))) return null;
     return [r.version, r.image, data.latestVersion].join('|');
   }
   function text(id, value) { const el = document.getElementById(id); if (el) el.textContent = value; }
@@ -30,7 +31,8 @@
       permitted = false;
       clearReady();
       hideBadges();
-      throw new Error('Administrator permission required');
+      throw new Error(response.status === 401 ? 'Session expired; sign in again to manage updates'
+        : 'Administrator permission required');
     }
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Update request failed');
@@ -47,7 +49,8 @@
     text('updates-operation', op ? `${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation');
     const preflightText = data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : '';
     if (data.checkError || data.preflight) text('updates-message', data.checkError || preflightText);
-    else if (readyIdentity === null && message && /^Preflight passed/.test(message.textContent)) text('updates-message', '');
+    else if (readyIdentity === null || readyIdentity !== identityOf(data)
+      || !/^Preflight passed/.test(message?.textContent || '')) text('updates-message', '');
     const r = data.release;
     const details = document.getElementById('updates-release');
     if (details) details.hidden = !r;
@@ -106,7 +109,15 @@
       clearReady();
       hideBadges();
       text('updates-message', e.message);
-      if (panel) document.getElementById('updates-apply').disabled = true;
+      if (panel) {
+        document.getElementById('updates-apply').disabled = true;
+        document.getElementById('updates-preflight').disabled = true;
+        if (!permitted) {
+          text('updates-installed', 'Unavailable');
+          text('updates-availability', 'Authorization required');
+          text('updates-executor', 'Not checked');
+        }
+      }
     } finally { busy = false; }
   }
   if (panel) {

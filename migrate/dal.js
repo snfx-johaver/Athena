@@ -176,6 +176,18 @@ const users = {
     }
     return all;
   },
+
+  async isAdminAllowedEmail(email) {
+    const { rows } = await getPool().query(
+      `SELECT EXISTS (
+        SELECT 1 FROM admin_users
+        CROSS JOIN LATERAL jsonb_array_elements(allowed_emails) AS entry
+        WHERE role = 'admin' AND lower(btrim(entry->>'email')) = $1
+      ) AS allowed`,
+      [email]
+    );
+    return rows[0].allowed;
+  },
 };
 
 // ---- BLOG POSTS ----
