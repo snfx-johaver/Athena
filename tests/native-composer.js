@@ -76,7 +76,9 @@ async function main() {
   const style = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
   const orbRule = style.match(/\.frost-orb\s*\{([^}]+)\}/)[1];
   const labelRule = style.match(/\.frost-orb-label\s*\{([^}]+)\}/)[1];
-  assert.match(orbRule, /width:\s*64px/, 'Orb geometry must not depend on the wake label width');
+  assert.match(style.match(/\.frost-mute-btn\s*\{([^}]+)\}/)[1], /top:\s*calc\(50% - 16px\)/, 'Homepage mute must stay vertically centred on the avatar');
+  assert.match(orbRule, /width:\s*96px/, 'Orb geometry must not depend on the wake label width');
+  assert.match(style.match(/\.frost-orb \.frost-avatar\s*\{([^}]+)\}/)[1], /--frost-avatar-size:\s*96px/, 'Homepage avatar must keep its original 96px size');
   assert.match(labelRule, /position:\s*absolute/, 'Wake label must not participate in avatar layout');
   function controlAttributes(html, className) {
     const matches = html.match(new RegExp('<(?:button|textarea)\\b[^>]*class="' + className + '"[^>]*>', 'g')) || [];

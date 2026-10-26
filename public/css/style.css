@@ -2728,7 +2728,7 @@ body.cursor-hover .cursor-ring {
   position: fixed;
   bottom: 28px;
   left: 28px;
-  width: 64px;
+  width: 96px;
   z-index: 9000;
   display: none;
   cursor: pointer;
@@ -2744,7 +2744,7 @@ body.cursor-hover .cursor-ring {
   transition: filter 0.3s ease;
 }
 .frost-orb .frost-avatar {
-  --frost-avatar-size: 64px;
+  --frost-avatar-size: 96px;
 }
 .frost-avatar-canvas {
   position: absolute;
@@ -2800,7 +2800,7 @@ body.cursor-hover .cursor-ring {
 }
 .frost-mute-btn {
   position: absolute;
-  top: 16px;
+  top: calc(50% - 16px);
   left: calc(100% + 12px);
   z-index: 9001;
   display: none;
