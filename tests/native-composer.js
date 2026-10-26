@@ -49,6 +49,16 @@ class Element extends EventTarget {
 }
 
 async function main() {
+  const standaloneCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'frost', 'page.css'), 'utf8');
+  function checkStandaloneMute(css) {
+    assert.match(css, /body\[data-frost-standalone="true"\] \.frost-mute-btn:not\(\.frost-voice-mute\)\s*\{/,
+      'Standalone avatar hiding must exclude the shared composer microphone control');
+    assert.doesNotMatch(css, /\.frost-mute-btn\s*\{[^}]*display:\s*none/,
+      'Standalone page must not hide all shared microphone controls');
+  }
+  checkStandaloneMute(standaloneCss);
+  assert.throws(() => checkStandaloneMute(standaloneCss.replace(':not(.frost-voice-mute)', '')),
+    assert.AssertionError, 'Hiding the composer microphone with the standalone avatar must fail');
   const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   const panelSource = app.slice(app.indexOf("panel.className = 'frost-panel frost-widget-avatar';"));
   const assignment = panelSource.match(/panel\.innerHTML\s*=\s*([\s\S]*?);\s*\n/);

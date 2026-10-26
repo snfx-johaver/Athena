@@ -18,7 +18,7 @@ body[data-frost-standalone="true"] [role="button"] {
 }
 
 body[data-frost-standalone="true"] .frost-orb,
-body[data-frost-standalone="true"] .frost-mute-btn {
+body[data-frost-standalone="true"] .frost-mute-btn:not(.frost-voice-mute) {
   display: none !important;
 }
 
