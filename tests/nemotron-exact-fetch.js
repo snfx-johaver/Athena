@@ -630,7 +630,7 @@ if (clampedMaxTokens > remainingBudget) {
   checkReleasePatcher();
   const { withNemotronExactBudget } = await import('../integrations/openclaw/nemotron-exact-fetch.mjs');
   async function run({ count = 24576, output = 8192, invalid = false, truncated = false,
-    requestInput = false } = {}) {
+    requestInput = false, inspectError } = {}) {
     let sent = 0;
     const model = { provider: 'vllm', api: 'openai-completions', id: 'nemotron',
       baseUrl: 'http://127.0.0.1:18000/v1', maxTokens: 8192, contextWindow: 32768 };
@@ -654,6 +654,7 @@ if (clampedMaxTokens > remainingBudget) {
     const response = requestInput
       ? await wrapper(new Request(url, { method: 'POST', body }))
       : await wrapper(url, { method: 'POST', body });
+    if (inspectError) await inspectError(await response.json());
     return { status: response.status, sent };
   }
   assert.deepEqual(await run(), { status: 200, sent: 1 });
@@ -665,6 +666,29 @@ if (clampedMaxTokens > remainingBudget) {
   for (const options of [{ count: 24577 }, { output: 8193 }, { output: 0 }, { output: 1.5 },
     { invalid: true }, { truncated: true }]) {
     assert.deepEqual(await run(options), { status: 400, sent: 0 });
+  }
+  let overflow;
+  await run({ count: 24931, inspectError: value => { overflow = value.error; } });
+  assert.equal(overflow.code, 'context_length_exceeded');
+  assert.equal(overflow.message, "This model's maximum context length is 32768 tokens. However, your messages resulted in 33123 tokens (exact input 24931 plus reserved output 8192).");
+  if (process.argv[2] === '--native-overflow') {
+    const { pathToFileURL } = require('node:url');
+    const root = process.argv[3];
+    assert.ok(root, 'Pass the actual installed native dist directory');
+    const classifier = await import(pathToFileURL(path.join(root, 'classify-BRO0f9Sd.mjs')).href);
+    const helpers = await import(pathToFileURL(path.join(root, 'embedded-agent-helpers-BdPRoYnS.mjs')).href);
+    const patterns = await import(pathToFileURL(path.join(root, 'message-patterns-DU8N-ZQt.mjs')).href);
+    const accepted = message => {
+      assert.equal(classifier.r(message), true);
+      assert.equal(classifier.t(message), 'context_overflow');
+      assert.equal(patterns.d(message), false, 'Recoverable overflow is not a request-size ceiling');
+      assert.equal(helpers._(message), 33123);
+    };
+    accepted('400 ' + overflow.message);
+    assert.throws(() => accepted('400 Context window exceeded: exact input 24931 plus reserved output 8192 exceeds 32768.'),
+      assert.AssertionError, 'The old error contract must reproduce the missed native overflow classification');
+    assert.equal(classifier.r('rate limit TPM exceeded'), false);
+    console.log('Native exact-overflow classification and observed-token extraction passed; old-message negative control failed as expected.');
   }
   const fetch = () => {};
   assert.equal(withNemotronExactBudget({ provider: 'other' }, fetch), fetch);

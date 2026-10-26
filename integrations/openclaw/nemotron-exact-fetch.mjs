@@ -53,7 +53,7 @@ export function withNemotronExactBudget(model, completionFetch, tokenizerFetch =
     }
     const context = Math.min(model.contextWindow, measured.max_model_len);
     if (measured.count + output > context) {
-      return reject(`Context window exceeded: exact input ${measured.count} plus reserved output ${output} exceeds ${context}.`,
+      return reject(`This model's maximum context length is ${context} tokens. However, your messages resulted in ${measured.count + output} tokens (exact input ${measured.count} plus reserved output ${output}).`,
         'context_length_exceeded');
     }
     request.signal.throwIfAborted();

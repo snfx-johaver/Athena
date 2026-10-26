@@ -48,6 +48,19 @@ literally this conflicts with its own outcome-tracking loop and safe recovery of
 direct effects. Here it means no mandatory reconciliation workflow for simple
 replies, not removal of outcome recovery for actions Frost executes directly.
 
+### Exact-budget overflow recovery
+
+The Nemotron preflight guard must return native-recognized context-overflow
+wording as well as `context_length_exceeded`. The former custom wording was
+classified as a format failure by the installed native classifier, so it did
+not reliably enter the existing bounded compaction/recovery path. The guard now
+reports the configured context limit and exact input plus reserved output in
+the native-recognized form. Tokenizer enforcement, output limits and native
+replay-safety controls remain unchanged; no rejected completion is sent.
+Source and networkless classifier qualification do not establish deployment or
+successful model-driven compaction. The native runtime image must be qualified
+and deployed separately before this correction affects live conversations.
+
 ### Alignment and acceptance boundaries
 
 - Shared generic guidance and the packaged capability-composition method describe
