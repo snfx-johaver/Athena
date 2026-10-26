@@ -3763,6 +3763,10 @@
       document.getElementById('int-localai-url').value = data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
       document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
+      document.getElementById('int-writing-url').value = data.writingUrl || '';
+      document.getElementById('int-writing-model').value = data.writingModel || '';
+      document.getElementById('int-writing-key').value = '';
+      document.getElementById('int-writing-key').placeholder = data.writingApiKey || '(not set)';
       document.getElementById('int-localai-tts-voice').value = data.localaiTtsVoice || '';
       document.getElementById('int-localai-tts-url').value = data.localaiTtsUrl || '';
       document.getElementById('int-localai-speech-speed').value = data.localaiSpeechSpeed || '';
@@ -4237,6 +4241,9 @@
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
+      writingUrl: document.getElementById('int-writing-url').value.trim(),
+      writingModel: document.getElementById('int-writing-model').value.trim(),
+      writingApiKey: document.getElementById('int-writing-key').value.trim(),
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
       localaiTtsVoice: document.getElementById('int-localai-tts-voice').value.trim(),
@@ -4270,6 +4277,7 @@
 
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
+    if (!data.writingApiKey) delete data.writingApiKey;
     if (!data.openaiApiKey) delete data.openaiApiKey;
     if (!data.openclawPassword) delete data.openclawPassword;
     if (!data.seerrApiKey) delete data.seerrApiKey;

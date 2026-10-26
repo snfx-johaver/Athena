@@ -839,14 +839,36 @@
             </div>
           </div>
 
+          <div class="content-block" id="int-section-writing" data-integration-section="assistant">
+            <h3>AI writing service</h3>
+            <p class="block-desc">Connect a local OpenAI-compatible service such as vLLM or Ollama. This is a direct, text-only connection with reasoning disabled: no tools, agent history or publishing access. Changes remain unsaved drafts.</p>
+            <div class="form-group">
+              <label for="int-writing-url">Writing service URL</label>
+              <input type="url" id="int-writing-url" class="input" placeholder="http://model-server:8000" />
+              <small class="form-hint">Use the service origin without <code>/v1</code>. This connection is independent of speech and Frost's agent configuration.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-writing-model">Served model identifier</label>
+              <input type="text" id="int-writing-model" class="input" placeholder="Exact model ID from /v1/models" />
+              <small class="form-hint">Enter the exact model ID or serving alias. There is no fixed model or automatic fallback; the server checks availability before generation.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-writing-key">Writing API key (optional)</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-writing-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-writing-key" title="Show/hide">👁️</button>
+              </div>
+              <small class="form-hint">Leave blank to preserve the current encrypted key.</small>
+            </div>
+          </div>
           <div class="content-block" id="int-section-local" data-integration-section="assistant">
-            <h3>🏠 Local services — speech and content writing</h3>
-            <p class="block-desc">The content writing assistant uses this local LLM endpoint with <code>qwen3.6:27b</code>; keep it configured independently of Frost. STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here.</p>
+            <h3>🏠 Local services — speech</h3>
+            <p class="block-desc">STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here. The writing editor has its own connection above.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
               <label for="int-localai-url">LLM Base URL</label>
               <input type="text" id="int-localai-url" class="input" placeholder="http://server-host:10000" />
-              <small class="form-hint">AI editor connection: use the Ollama or OpenAI-compatible service origin, without <code>/v1</code>. Install <code>qwen3.6:27b</code> on that service. The editor connects directly with no tools, chat history or publishing access; it only changes your unsaved draft.</small>
+              <small class="form-hint">Local model catalogue used by the speech model selectors. Configure the writing editor separately above.</small>
             </div>
             <div class="form-group">
               <label for="int-localai-key">API Key</label>
@@ -1978,10 +2000,10 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/utils/writingAssistant.js?v=2"></script>
+  <script src="/utils/writingAssistant.js?v=3"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=108"></script>
+  <script src="/js/admin.js?v=109"></script>
   <script src="/js/platform-updates.js?v=4"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

@@ -149,7 +149,7 @@ test('integrations are divided into four complete categories', () => {
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 15, 'native source setup and overlays have separate cards; Microsoft lives in Users');
+  assert.strictEqual(blocks.length, 16, 'writing, speech, native source setup and overlays have separate cards; Microsoft lives in Users');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
 });
 

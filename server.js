@@ -86,7 +86,6 @@ const {
   validateLocalChatModelUpdate,
 } = require('./lib/chatModelSelection');
 const {
-  WRITING_MODEL,
   createWritingTransformer,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
@@ -699,6 +698,9 @@ function defaultIntegrations(settings = {}) {
   return {
     localaiUrl: process.env.LOCALAI_BASE_URL || '',
     localaiKey: process.env.LOCALAI_API_KEY || '',
+    writingUrl: process.env.WRITING_BASE_URL || '',
+    writingModel: process.env.WRITING_MODEL || '',
+    writingApiKey: process.env.WRITING_API_KEY || '',
     searxngUrl: process.env.SEARXNG_BASE_URL || '',
     localaiChatModel: '',
     localaiReasoningEffort: '',
@@ -5733,6 +5735,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const masked = { ...integrations };
   masked.msClientId = microsoftAuth.clientId;
   masked.msAllowedEmail = microsoftAuth.allowedEmail;
+  if (masked.writingApiKey) masked.writingApiKey = '••••';
   if (masked.localaiKey) {
     masked.localaiKey = masked.localaiKey.length > 4
       ? '••••••••' + masked.localaiKey.slice(-4)
@@ -5787,6 +5790,33 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   const body = req.body;
 
   const updated = { ...current };
+
+  if ('writingUrl' in body) {
+    const value = String(body.writingUrl || '').trim();
+    if (value) {
+      let url;
+      try { url = new URL(value); } catch {
+        return res.status(400).json({ error: 'Writing service URL must be an HTTP(S) origin' });
+      }
+      if (value.length > 300 || !['http:', 'https:'].includes(url.protocol)
+          || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+        return res.status(400).json({ error: 'Writing service URL must be an HTTP(S) origin without a path or credentials' });
+      }
+      updated.writingUrl = url.origin;
+    } else updated.writingUrl = '';
+  }
+  if ('writingModel' in body) {
+    const model = String(body.writingModel || '').trim();
+    if (model && !/^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]{0,199}$/.test(model)) {
+      return res.status(400).json({ error: 'Invalid writing model identifier' });
+    }
+    updated.writingModel = model;
+  }
+  if ('writingApiKey' in body) {
+    const key = String(body.writingApiKey || '').trim();
+    if (key.length > 500) return res.status(400).json({ error: 'Writing API key is too long' });
+    if (key && !key.startsWith('••')) updated.writingApiKey = key;
+  }
 
   // Local pipeline
   if ('aiProviderName' in body) {
@@ -6621,8 +6651,9 @@ const writingLimiter = rateLimit({
   message: { error: 'Too many writing requests, please slow down' },
 });
 const writingTransformer = createWritingTransformer({
-  getBaseUrl: getConfiguredLocalAIBase,
-  getApiKey: getLocalAIKey,
+  getBaseUrl: () => readJSON('settings.json').integrations?.writingUrl || process.env.WRITING_BASE_URL || '',
+  getModel: () => readJSON('settings.json').integrations?.writingModel || process.env.WRITING_MODEL || '',
+  getApiKey: () => readJSON('settings.json').integrations?.writingApiKey || process.env.WRITING_API_KEY || '',
   maxConcurrent: 2,
   timeoutMs: 45000,
 });
@@ -6633,9 +6664,9 @@ function writingErrorResponse(error) {
     case 'input_too_long':
       return { status: 400, error: error.message };
     case 'not_configured':
-      return { status: 424, error: 'Configure the local Ollama/LocalAI endpoint before using the writing assistant' };
+      return { status: 424, error: 'Configure the writing service URL and model in Admin AI & Voice' };
     case 'model_unavailable':
-      return { status: 424, error: `${WRITING_MODEL} is not available on the configured local AI service` };
+      return { status: 424, error: 'The configured writing model is not available on the writing service' };
     case 'local_auth_failed':
       return { status: 502, error: 'The configured local AI service rejected its credentials' };
     case 'busy':

@@ -8,7 +8,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
-  var MODEL = 'qwen3.6:27b';
+  var MODEL = 'configured writing model';
   var CONTEXT_LIMIT = 1500;
   var presets = {
     improve: 'Improve the writing for clarity, flow, and impact while preserving the meaning.',
@@ -397,7 +397,7 @@
         else adapter.replace(currentSnapshot, String(data.text || ''));
         undo.disabled = false;
         status.textContent = 'Draft ' + (mode === 'insert' ? 'inserted' : 'replaced')
-          + ' with ' + MODEL + '. Review it, then save normally.';
+          + ' with ' + String(data.model || MODEL) + '. Review it, then save normally.';
       }).catch(function (error) {
         status.textContent = error && error.name === 'AbortError'
           ? 'Writing request cancelled.'
