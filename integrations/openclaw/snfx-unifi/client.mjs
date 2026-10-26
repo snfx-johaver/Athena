@@ -151,14 +151,14 @@ export function createPinnedAgent(fingerprint) {
   return agent;
 }
 
-export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000 }) {
+export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000, allowQuery = false }) {
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
       || url.pathname !== '/') throw failure('invalid_console_origin');
   const agent = fingerprint ? createPinnedAgent(fingerprint) : new https.Agent({ keepAlive: false });
   return async function request(method, pathname, { headers = {}, body, signal, beforeSend } = {}) {
     if (!['GET', 'POST', 'PUT', 'PATCH'].includes(method) || !pathname.startsWith('/')
-        || pathname.startsWith('//') || /[\\?#]/.test(pathname)
+        || pathname.startsWith('//') || (allowQuery ? /[\\#]/ : /[\\?#]/).test(pathname)
         || new URL(pathname, url).origin !== url.origin) {
       throw failure('invalid_request');
     }
@@ -189,7 +189,8 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000 }) 
           }
           try {
             resolve({ data: JSON.parse(Buffer.concat(chunks).toString('utf8')),
-              cookies: res.headers['set-cookie'] || [], csrfToken: res.headers['x-csrf-token'] });
+              cookies: res.headers['set-cookie'] || [], csrfToken: res.headers['x-csrf-token'],
+              totalCount: res.headers['x-total-count'] });
           } catch { reject(failure('invalid_json_response')); }
         });
       });
@@ -223,13 +224,14 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
       || !/^[a-zA-Z0-9_-]{1,80}$/.test(site)) throw failure('invalid_configuration');
   let session = null;
   let authenticating = null;
-  async function authenticate(signal) {
+  async function authenticate(signal, assertCurrent) {
     signal?.throwIfAborted();
+    assertCurrent?.();
     if (session && session.expiresAt > now()) return session.cookie;
     if (!authenticating) {
       authenticating = (async () => {
         const result = await request('POST', '/api/auth/login', {
-          body: { username, password, rememberMe: false }, signal,
+          body: { username, password, rememberMe: false }, signal, beforeSend: assertCurrent,
         });
         const cookies = result.cookies.filter(value => typeof value === 'string')
           .map(value => value.split(';')[0]).filter(value => /^(?:TOKEN|UOS_TOKEN|unifises)=.+/.test(value));
@@ -253,19 +255,22 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
     return authenticating;
   }
   return {
-    async read(operation, { signal } = {}) {
+    async read(operation, { signal, assertCurrent } = {}) {
       if (!OPERATIONS[domain].includes(operation)) throw failure('unsupported_operation');
-      const cookie = await authenticate(signal);
+      assertCurrent?.();
+      const cookie = await authenticate(signal, assertCurrent);
+      assertCurrent?.();
       const paths = { health: 'stat/health', devices: 'stat/device', clients: 'stat/sta',
         networks: 'rest/networkconf', 'known-clients': 'rest/user', wifi: 'rest/wlanconf' };
       const pathname = domain === 'network'
         ? `/proxy/network/api/s/${site}/${paths[operation]}` : '/proxy/protect/api/bootstrap';
       let response;
-      try { response = await request('GET', pathname, { headers: { cookie }, signal }); }
+      try { response = await request('GET', pathname, { headers: { cookie }, signal, beforeSend: assertCurrent }); }
       catch (error) {
         session = null;
         throw error;
       }
+      assertCurrent?.();
       const data = domain === 'network'
         ? projectNetwork(operation, response.data) : projectProtect(operation, response.data, now());
       return { source: 'unifi-direct', domain, operation, observedAt: new Date(now()).toISOString(), data };

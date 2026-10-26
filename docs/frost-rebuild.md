@@ -1351,6 +1351,97 @@ their own native-boundary qualification before being counted as operational.
 
 Remaining acceptance includes one native consequential-effect approval boundary for concrete MCP calls, reconnection of preserved integrations without old policy baggage, unified typed/spoken routing, existing widget/board contracts, structured Keeper provenance and durable worker recovery. Inventory automation owners so old and new schedules cannot both execute. Do not automatically replay an ambiguous external effect.
 
+## Native-owned Architecture inventory setup
+
+Architecture's UniFi and Portainer discovery switches select inventory sources;
+they do not configure credentials, grant tool access or measure application
+health. The authenticated Admin Architecture panel provides separate native
+setup, status and read-test controls. Athena forwards these requests through
+its existing paired Gateway device; it must not create a new device, invent an
+agent/session identity, store service credentials in application settings or
+put secrets in browser storage. Native `tools.invoke` resolves the configured
+primary and applies its actual invocation authority and tool policy.
+
+Both plugins must be installed in the native owner's extension directory,
+including the updated UniFi helper files: Portainer imports the sibling UniFi
+HTTPS transport and native settings helper. Plugin installation is separate
+from deploying Athena. An app deployment alone cannot turn an unavailable
+native method into a configured connection.
+
+| Source | Admin inputs | Authenticated read proof |
+| --- | --- | --- |
+| UniFi Network | HTTPS console origin, site, local service-account username/password, optional SHA-256 certificate pin | Exact `unifi_network__read` devices result with complete count, unique managed-device IDs/names and current timestamp |
+| Portainer | HTTPS origin, API access token for a minimally scoped read-only account, optional SHA-256 certificate pin | Exact `portainer_inventory__read` result covering all Docker endpoints visible to that account, with stable endpoint pagination/count and complete container lists |
+
+Use a trusted HTTPS certificate or independently verified 64-hex certificate
+pin; an HTTP origin, URL credentials, arbitrary path/query, disabled TLS
+validation, borrowed token or guessed endpoint is not a supported substitute.
+Portainer uses only `X-API-Key` authenticated GETs to its endpoint list and
+Docker container-list proxy. It does not connect to a Docker socket, acquire a
+write grant or certify that the remote account itself has no additional rights.
+The administrator remains responsible for selecting the least-privileged
+account. UniFi's read override never redirects its separately approved write
+client or edits the existing read-only mounted credentials.
+
+Settings are native-private atomic files beneath
+`OPENCLAW_STATE_DIR/credentials/snfx-inventory`, or the native user's
+`.openclaw/credentials/snfx-inventory` when that variable is unset. Native SDK
+private-file checks and 0600/0700 permissions apply. Setup methods require
+current `operator.admin`; that management authority is not a substitute for
+tool invocation authorization. GET/status contains no password/token. A blank
+secret retains the current value; **Clear credential** stores an empty private
+override without falling back to mounted credentials. **Reset to deployment**
+explicitly removes override secrets and restores the original native source.
+Changing target origin or UniFi username requires a replacement secret.
+Revision conflicts require reloading status before another save.
+
+Configured status means credentials are present, **not tested**. Test performs
+the real native read and checks its structured source proof; an HTTP 200, SPA
+HTML, empty/malformed envelope, stale timestamp, failed native authority or
+partial inventory cannot pass. Portainer is limited to 20 authorized Docker
+endpoints and 200 total containers, with 10-endpoint pages, explicit count
+headers, a 201st-container truncation sentinel and a 12-second overall
+deadline. An inaccessible/down or non-Docker endpoint, inconsistent counts,
+duplicate identity or exceeded limit makes the source incomplete/error rather
+than a false empty success. Scope is the account's visible endpoints, not a
+claim to have discovered all infrastructure. Container `running` state is
+separate from application health, which is explicitly not measured. Previous
+nodes from a failed source remain stale without replacing fresh other-source
+nodes.
+
+### Bounded installation transaction
+
+`integrations/openclaw/inventory-configuration.cjs` is an internal stopped-owner
+primitive, not a new Gateway config RPC. The existing Workshop-only
+`gateway.suspend.config` contract remains unchanged. Its semantic enablement
+delta is fixed to four paths: append `snfx-portainer` to `plugins.allow`, append
+the Portainer sibling of the existing UniFi extension to `plugins.load.paths`,
+create absent `plugins.entries.snfx-portainer` as `{ "enabled": true }`, and
+append only `portainer_inventory__read` to `tools.alsoAllow`. Existing conflicting
+entries/denies or ambiguous installations require review, not automatic repair.
+
+A reviewed host owner must hold its normal lock, verify current app/native
+identity, quiescence and policy/session/cron/avatar invariants, create and
+verify native SQLite-aware backups with fresh restore, and separately back up
+the exact plugin bytes. Stop the exact Gateway container gracefully and prove
+no other writer shares its config before staging the reviewed plugin bytes.
+Run the primitive in an isolated native CLI process with no network: native
+batch dry-run, conditional no-op expected-current guard, immediate whole-file
+raw-hash recheck, native batch write with its own source CAS, and full semantic
+allowlist readback. Native conditional flags cannot be combined with batch
+mode or dry-run; the separate guard is intentional, not a claim otherwise.
+
+Keep the owner fence through native-only recreate, source/grant/credential
+readback, policy/session/cron/avatar checks, health and normal owner adoption.
+A persisted offline change is **restart required**, not applied runtime proof.
+Rollback must match the transaction-owned target raw hash and full expected
+semantics; restore plugin bytes only against their owned installed hashes.
+Unrelated edits must stop recovery rather than be overwritten. A failed or
+unconfirmed write retains the owner/receipts for reviewed recovery. This source
+description is not authorization to run an unfenced CLI, replace Athena, erase
+conversations, alter Workshop, or claim a production Portainer connection
+before the administrator supplies and tests its own endpoint/token.
+
 ## Canonical guidance and retirement
 
 `integrations/openclaw/frost-core/guidance/FROST.md` and `VOICE.md` are the candidate canonical sources. Every generated `AGENTS.md` is a hash-labelled projection; persona methods do not redefine the shared voice. At an approved cutover, explicitly replace the existing canonical source/projection wiring so two competing authorities cannot remain active.

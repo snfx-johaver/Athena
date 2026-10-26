@@ -378,6 +378,8 @@ module.exports = async function architectureDiscoveryContracts() {
       app: Object.fromEntries(['get', 'post', 'put'].map(method => [method, (route, ...handlers) =>
         routes.set(method + ' ' + route, handlers)])),
       requireAuth: auth, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
+      createInventoryAdminHandler: require('../../lib/nativeInventoryBridge').createInventoryAdminHandler,
+      nativeInventory: { manage: async () => { throw new Error('Unavailable synthetic native binding'); } },
       architecture: {
         getSection: async () => { if (fail) throw new Error('fixture failure'); return section; },
         invalidate: () => { invalidations++; },

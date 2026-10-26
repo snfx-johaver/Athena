@@ -2945,9 +2945,13 @@ app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (re
 // served from an API rather than shipped as a static page.
 const instanceSettingsRepository = createInstanceSettingsRepository(dal.getPool());
 const architectureConfig = createArchitectureConfig(instanceSettingsRepository);
+const { createNativeInventoryBridge, createInventoryAdminHandler } = require('./lib/nativeInventoryBridge');
+const nativeInventory = createNativeInventoryBridge();
 const architecture = architectureService.createArchitectureService({
   readSettings: () => readJSON('settings.json'),
   readArchitectureState: () => architectureConfig.read(),
+  readUnifiInventory: nativeInventory.readUnifiInventory,
+  readPortainerInventory: nativeInventory.readPortainerInventory,
   configuration: architectureConfiguration,
   runtime: { appVersion: pkg.version, nodeVersion: process.version },
   resolveMcpServers,
@@ -3100,6 +3104,17 @@ app.put('/api/admin/architecture/config', requireAuth, verifyCsrf, async (req, r
     });
   }
 });
+
+const nativeInventoryAdmin = action => createInventoryAdminHandler({
+  bridge: nativeInventory, action, invalidate: () => architecture.invalidate(),
+  audit: (req, operation, provider) => dal.audit.log(req.session.username,
+    'architecture.inventory.' + operation, { provider }, req.ip),
+  logError: metadata => logger.error('app', 'Native inventory binding request failed', metadata),
+});
+app.get('/api/admin/architecture/bindings/:provider', requireAuth, nativeInventoryAdmin('get'));
+app.put('/api/admin/architecture/bindings/:provider', requireAuth, verifyCsrf, nativeInventoryAdmin('update'));
+app.post('/api/admin/architecture/bindings/:provider/test', requireAuth, architectureRefreshLimiter,
+  verifyCsrf, nativeInventoryAdmin('test'));
 
 // Admin — flip visibility / remove a board.
 app.patch('/api/admin/frost/boards/:slug', requireAuth, verifyCsrf, async (req, res) => {

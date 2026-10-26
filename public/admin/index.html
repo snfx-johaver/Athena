@@ -1052,6 +1052,48 @@
               <label><input type="checkbox" id="int-arch-unifi" /> Include configured UniFi device inventory</label>
               <small class="form-hint">Requires an existing authorized native read binding. Enabling this does not grant a new identity or privilege. Unsupported bindings are reported explicitly; no credentials are copied here.</small>
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-arch-portainer" /> Include authorized Portainer container inventory</label>
+              <small class="form-hint">Container running state is not application health. Coverage is limited to Docker environments visible to the configured read-only account.</small>
+            </div>
+            <h4>Native-owned inventory credentials</h4>
+            <p class="block-desc">These forms send credentials to the authenticated server for forwarding to OpenClaw's private native secret store. Athena does not store service credentials. Save source setup separately from the discovery toggles. Blank passwords/tokens retain the current secret; clear disables that credential; reset explicitly returns to deployment configuration. Test reads real inventory, not an HTTP status page.</p>
+            <fieldset id="int-native-unifi" data-native-inventory="unifi">
+              <legend>UniFi Network read setup</legend>
+              <p class="form-hint">Use a local console account authorized to read the selected Network site. This read override never redirects separately approved write tools.</p>
+              <label for="int-native-unifi-origin">HTTPS console origin</label>
+              <input id="int-native-unifi-origin" class="input" type="url" placeholder="https://console.example" />
+              <label for="int-native-unifi-site">Site</label>
+              <input id="int-native-unifi-site" class="input" type="text" value="default" maxlength="80" />
+              <label for="int-native-unifi-username">Local username</label>
+              <input id="int-native-unifi-username" class="input" type="text" autocomplete="off" maxlength="160" />
+              <label for="int-native-unifi-secret">Password (blank retains current)</label>
+              <input id="int-native-unifi-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              <label for="int-native-unifi-pin">Optional administrator-verified SHA-256 certificate pin</label>
+              <input id="int-native-unifi-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              <label><input id="int-native-unifi-clear" type="checkbox" /> Clear saved read password (no fallback)</label>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to deployment source</button>
+              <p role="status" id="int-native-unifi-status">Load native status before editing. No credentials have been read into this page.</p>
+            </fieldset>
+            <fieldset id="int-native-portainer" data-native-inventory="portainer">
+              <legend>Portainer read setup</legend>
+              <p class="form-hint">Use an API access token belonging to a read-only Portainer user scoped to the intended Docker environments. HTTPS with normal CA validation or a separately verified certificate pin is required. No Docker socket or container actions are exposed.</p>
+              <label for="int-native-portainer-origin">HTTPS Portainer origin</label>
+              <input id="int-native-portainer-origin" class="input" type="url" placeholder="https://portainer.example:9443" />
+              <label for="int-native-portainer-secret">API access token (blank retains current)</label>
+              <input id="int-native-portainer-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              <label for="int-native-portainer-pin">Optional administrator-verified SHA-256 certificate pin</label>
+              <input id="int-native-portainer-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              <label><input id="int-native-portainer-clear" type="checkbox" /> Clear saved API token (no fallback)</label>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to unconfigured deployment source</button>
+              <p role="status" id="int-native-portainer-status">Native plugin, exact read grant and a read-only account token are required.</p>
+            </fieldset>
             <button type="button" class="btn btn-secondary" id="int-arch-refresh">Rebuild Architecture / test saved sources</button>
             <p id="int-arch-discovery-result" role="status"></p>
             <div class="form-group">
@@ -1867,7 +1909,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=105"></script>
+  <script src="/js/admin.js?v=106"></script>
   <script src="/js/platform-updates.js?v=3"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

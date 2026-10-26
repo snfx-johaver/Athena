@@ -3772,6 +3772,7 @@
       document.getElementById('int-arch-alloy').value = data.alloyUrl || '';
       document.getElementById('int-arch-openclaw').value = data.openclawHttpUrl || '';
       document.getElementById('int-arch-unifi').checked = data.architectureDiscovery?.unifi === true;
+      document.getElementById('int-arch-portainer').checked = data.architectureDiscovery?.portainer === true;
       document.getElementById('int-arch-overlays').value = JSON.stringify(data.architectureOverlays || { manualNodes: [], manualEdges: [] }, null, 2);
 
       // Status badges
@@ -3833,7 +3834,7 @@
     result.textContent = 'Rebuilding all views from saved source configuration...';
     try {
       const response = await fetch('/api/architecture/status/refresh', {
-        method: 'POST', headers: headers(), signal: AbortSignal.timeout(15000),
+        method: 'POST', headers: headers(), signal: AbortSignal.timeout(20000),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
@@ -3858,6 +3859,68 @@
     } catch (error) {
       result.textContent = 'Manual overlays were not saved: ' + error.message;
     }
+  });
+
+  const nativeInventoryRevisions = new Map();
+  document.querySelectorAll('[data-native-inventory]').forEach(panel => {
+    panel.addEventListener('click', async event => {
+      const button = event.target.closest('[data-native-inventory-action]');
+      if (!button) return;
+      const provider = panel.dataset.nativeInventory;
+      const action = button.dataset.nativeInventoryAction;
+      const field = name => document.getElementById('int-native-' + provider + '-' + name);
+      const status = field('status');
+      const secret = field('secret');
+      const buttons = panel.querySelectorAll('button');
+      buttons.forEach(item => { item.disabled = true; });
+      try {
+        const base = '/api/admin/architecture/bindings/' + provider;
+        let body;
+        if (action === 'save' || action === 'reset') {
+          if (!nativeInventoryRevisions.has(provider)) throw new Error('Load current native status before saving.');
+          body = { expectedRevision: nativeInventoryRevisions.get(provider) };
+          if (action === 'reset') body.resetToDeployment = true;
+          else {
+            body.values = { origin: field('origin').value.trim(), certificateSha256: field('pin').value.trim() };
+            if (provider === 'unifi') {
+              body.values.site = field('site').value.trim();
+              body.values.username = field('username').value.trim();
+            }
+            body.values[provider === 'unifi' ? 'password' : 'apiKey'] = secret.value;
+            body.clearCredentials = field('clear').checked;
+          }
+        }
+        const pending = fetch(base + (action === 'test' ? '/test' : ''), {
+          method: action === 'load' ? 'GET' : action === 'test' ? 'POST' : 'PUT',
+          headers: headers(), ...(body ? { body: JSON.stringify(body) } : {}),
+          signal: AbortSignal.timeout(20000),
+        });
+        // Secret input is never cached, echoed or retained after submission.
+        secret.value = '';
+        body = null;
+        const response = await pending;
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Native setup unavailable');
+        if (action === 'test') {
+          status.textContent = 'Authenticated inventory read: ' + data.count + ' records; ' + data.scope
+            + '; observed ' + data.observedAt + '. Running state is not application health.';
+        } else {
+          nativeInventoryRevisions.set(provider, data.revision);
+          field('origin').value = data.origin || '';
+          field('pin').value = data.certificateSha256 || '';
+          field('clear').checked = false;
+          if (provider === 'unifi') {
+            field('site').value = data.site || 'default';
+            field('username').value = data.username || '';
+          }
+          status.textContent = data.owner + '; ' + data.mode + '; '
+            + (data.secretConfigured ? 'credential configured, not yet tested' : 'credential missing or unavailable');
+        }
+      } catch (error) {
+        secret.value = '';
+        status.textContent = 'Native inventory setup: ' + error.message;
+      } finally { buttons.forEach(item => { item.disabled = false; }); }
+    });
   });
 
   function updateSearchIntegrationStatus(data) {
@@ -4171,7 +4234,8 @@
       grafanaUrl: document.getElementById('int-arch-grafana').value.trim(),
       alloyUrl: document.getElementById('int-arch-alloy').value.trim(),
       openclawHttpUrl: document.getElementById('int-arch-openclaw').value.trim(),
-      architectureDiscovery: { unifi: document.getElementById('int-arch-unifi').checked },
+      architectureDiscovery: { unifi: document.getElementById('int-arch-unifi').checked,
+        portainer: document.getElementById('int-arch-portainer').checked },
     };
 
     // Don't send empty keys (means keep current)

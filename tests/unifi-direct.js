@@ -12,6 +12,16 @@ const vm = require('node:vm');
 const { filterMcpCatalogue } = require('../lib/capabilityProfiles');
 const { unifiRouteDecision, runUnifiTurn } = require('../lib/unifiOpenclaw');
 
+function mockSettingsSdk(source, folder) {
+  return source.replace(
+    "import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
+    "const readSecretFileSync = () => { throw Object.assign(Error('missing synthetic store'), { code: 'not-found' }); }; const writePrivateSecretFileAtomic = () => { throw Error('unexpected settings write'); };"
+  ).replace(
+    "import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
+    "const dispatchGatewayMethod = () => { throw Error('unexpected management dispatch'); };"
+  ).replace("'./native-settings.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'native-settings.mjs')).href));
+}
+
 async function loadNativeEntry(clientUrl) {
   const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
   const source = fs.readFileSync(path.join(folder, 'index.mjs'), 'utf8');
@@ -22,7 +32,7 @@ async function loadNativeEntry(clientUrl) {
   const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;')
     .replace("'./client.mjs'", JSON.stringify(clientUrl || pathToFileURL(path.join(folder, 'client.mjs')).href))
     .replace("'./controls.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'controls.mjs')).href));
-  return (await import('data:text/javascript;base64,' + Buffer.from(moduleSource).toString('base64'))).default;
+  return (await import('data:text/javascript;base64,' + Buffer.from(mockSettingsSdk(moduleSource, folder)).toString('base64'))).default;
 }
 
 async function main() {
@@ -670,10 +680,10 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
       assert.equal(transformed.split(before).length, 2, 'entry fixture substitution must match exactly once');
       transformed = transformed.replace(before, after);
     }
-    transformed = 'export const probes = { credentialReads: 0, clientCreations: 0 };\n' + transformed;
+    transformed = 'export const probes = { credentialReads: 0, clientCreations: 0 };\n' + mockSettingsSdk(transformed, folder);
     const module = await import('data:text/javascript;base64,' + Buffer.from(transformed).toString('base64'));
     const descriptors = [], hooks = [];
-    module.default.register({ pluginConfig: { enableWrites: true },
+    module.default.register({ pluginConfig: { enableWrites: true }, registerGatewayMethod() {},
       on(_name, callback) { hooks.push(callback); },
       registerTool(descriptor, options) { descriptors.push({ descriptor, options }); } });
     for (const name of WRITE_TOOLS) {
@@ -785,7 +795,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-unifi');
     const plugin = await loadNativeEntry();
     const hooks = [], tools = [];
-    plugin.register({ pluginConfig: { enableWrites: true },
+    plugin.register({ pluginConfig: { enableWrites: true }, registerGatewayMethod() {},
       on(name, callback) { hooks.push({ name, callback }); },
       registerTool(tool, options) { tools.push({ tool, options }); } });
     assert.equal(hooks.length, 1);
@@ -831,7 +841,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
   function readFixture(config = {}) {
     probe.credentials = 0; probe.clients = 0; probe.reads = []; probe.beforeReturn = null;
     const tools = [], hooks = [];
-    readPlugin.register({ pluginConfig: config,
+    readPlugin.register({ pluginConfig: config, registerGatewayMethod() {},
       on(name, callback) { hooks.push({ name, callback }); },
       registerTool(tool, options) { tools.push({ descriptor: tool, options }); } });
     return { tools: tools.filter(({ options }) => READ_TOOLS.includes(options.names[0])), hooks };
