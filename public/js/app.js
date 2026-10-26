@@ -11332,6 +11332,7 @@
             forceButton.disabled = false;
           });
         });
+        controls.updateTask(task);
         return controls;
       }
       window._frostCreateAgentTaskCancelControl = createAgentTaskCancelControl;

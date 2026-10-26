@@ -21,6 +21,14 @@ site name/tagline, assistant/user display names, theme, model selections, and
 music defaults into the new rows. The values are seeded with insert-if-absent,
 so later restarts do not overwrite Admin changes.
 
+The Frost avatar keeps its core, shell and elliptical ring contours stationary;
+angular highlights and decorative particles animate inside that fixed geometry.
+While the microphone is available and no speech is being captured or processed,
+the idle "Hey Frost..." prompt repeats a 2.4-second opacity cycle. Ambient
+microphone level and a previous conversation do not suppress it. Actual speech,
+responses and claimed status messages take precedence; reduced-motion mode
+keeps the prompt steady.
+
 The authenticated Admin interface is served by `/api/instance/admin/config`
 and the related `/api/instance/admin/{identity,design,music}` write routes.
 Icon and music uploads use the `admin/icon` and `admin/music/uploads` routes,

@@ -12,7 +12,7 @@ import { VoiceController } from './VoiceController.js?v=98';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=14';
+import { mountFrostHologram } from './hologram.js?v=15';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -5177,7 +5177,7 @@ async function setupVoice() {
       || voiceController.isSynthesizing || voiceController.isStreaming
       || visualResponseControl?.hidden === false,
     inviting: voiceController.isListening && !voiceController.isRecording
-      && !voiceController.conversationActive && voiceController.preListenerState !== 'capturing'
+      && !voiceController.isSpeaking && voiceController.preListenerState !== 'capturing'
       && voiceController.preListenerState !== 'transcribing' && Date.now() >= statusClaimUntil
       && visualResponseControl?.hidden !== false,
   });

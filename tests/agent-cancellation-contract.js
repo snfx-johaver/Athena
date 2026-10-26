@@ -217,6 +217,7 @@ async function stoppedFetch(factory = create) {
       assert.equal(url, '/api/frost/tasks/' + task.id + '/force-release');
       return { ok: true, json: async () => ({ task: released }) };
     }, { initialTask: nativeTask });
+    assert.equal(f.forceButton.hidden, false, 'An already-unconfirmed task exposes release immediately on load');
     f.controls.updateTask({ ...nativeTask, current_activity: diagnostic });
     assert.equal(f.forceButton.hidden, false);
     assert.equal(f.status.textContent, diagnostic);

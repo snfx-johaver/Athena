@@ -356,21 +356,55 @@ check('idle invitation requires an available microphone and yields to real activ
     assert.equal(f.invitationAvailable({ ...idle, [flag]: true }, 0), false);
   }
   assert.equal(f.invitationAvailable({ inviting: false }, 0), false);
-  assert.equal(f.invitationAvailable(idle, .2), false);
-  assert.match(css, /content: 'Hi Frost\.\.'/);
+  assert.equal(f.invitationAvailable(idle, .2), true, 'Ambient microphone level is not detected speech');
+  assert.match(css, /content: 'Hey Frost\.\.\.'/);
   assert.match(css, /font-style: italic/);
   const coordinates = source.slice(source.indexOf('  vec2 p = (vUv-.5)'), source.indexOf('  vec3 ice ='));
   assert.match(coordinates, /invitationPulse/);
   assert.doesNotMatch(coordinates.split('\n').slice(1).join('\n'), /\bp\s*[-+*/]?=/,
     'Invitation must not translate, rotate or scale the whole shader avatar');
   assert.match(css, /@keyframes frostInvite/);
-  assert.match(css, /animation: frostInvite 8s ease-in-out infinite/);
+  assert.match(css, /animation: frostInvite 2\.4s ease-in-out infinite/);
   const invitationAnimation = css.match(/@keyframes frostInvite\s*\{([\s\S]*?)\n\}/)?.[1] || '';
-  assert.match(invitationAnimation, /0%,\s*100%\s*\{\s*opacity:\s*\.55;\s*\}/);
+  assert.match(invitationAnimation, /0%,\s*100%\s*\{\s*opacity:\s*\.2;\s*\}/);
   assert.match(invitationAnimation, /50%\s*\{\s*opacity:\s*1;\s*\}/);
   assert.doesNotMatch(invitationAnimation, /transform|text-shadow/);
   assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*?\.frost-hologram-invitation::after\s*\{\s*animation:\s*none;\s*opacity:\s*\.8;/);
   assert.match(css, /vertical-align: top/);
+});
+check('GPU ring contours stay fixed while angular highlights rotate', () => {
+  const shader = source.match(/const fragmentShader = `([\s\S]*?)`;/)[1];
+  const ring = shader.slice(shader.indexOf('for (int ring='), shader.indexOf('// Tilted orbital'));
+  assert.match(ring, /vec2 q = p;\s*q\.y \/= \.84\+index\*\.045;\s*q = turn\([^;]+\)\*q;/,
+    'Flatten world coordinates before rotating highlights, never rotate the ellipse itself');
+  function radiusAt(x, y, phase, flattenFirst) {
+    if (flattenFirst) y /= .84;
+    const qx = Math.cos(phase) * x - Math.sin(phase) * y;
+    const qy = Math.sin(phase) * x + Math.cos(phase) * y;
+    return Math.hypot(qx, flattenFirst ? qy : qy / .84);
+  }
+  for (let frame = 0; frame < 120; frame++) {
+    const phase = frame / 10;
+    assert.ok(Math.abs(radiusAt(.75, 0, phase, true) - .75) < 1e-12);
+    assert.ok(Math.abs(radiusAt(0, .75 * .84, phase, true) - .75) < 1e-12);
+  }
+  assert.ok(Math.abs(radiusAt(.75, 0, Math.PI / 2, false) - .75) > .1,
+    'The old rotate-before-flatten path must fail the fixed-contour control');
+});
+check('idle invitation resumes after conversation activity and uses speech capture rather than ambient level', () => {
+  const bridge = frost.match(/const readHologramState = \(\) => \(\{([\s\S]*?)\n  \}\);/);
+  assert.ok(bridge, 'Read the actual voice-to-avatar state bridge');
+  const voiceController = { isListening: true, conversationActive: true, preListenerState: 'listening' };
+  const context = { window: {}, voiceController, visualResponseControl: { hidden: true }, statusClaimUntil: 0, Date };
+  const readState = vm.runInNewContext('() => ({' + bridge[1] + '})', context);
+  assert.equal(readState().inviting, true, 'A completed conversation must not permanently suppress the prompt');
+  voiceController.preListenerState = 'capturing';
+  assert.equal(readState().inviting, false);
+  voiceController.preListenerState = 'transcribing';
+  assert.equal(readState().inviting, false);
+  voiceController.preListenerState = 'listening';
+  voiceController.isSpeaking = true;
+  assert.equal(readState().inviting, false);
 });
 check('idle invitation keeps the fallback stage anchored while internal rings animate', () => {
   const g = fixture();

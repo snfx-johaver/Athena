@@ -110,8 +110,9 @@ void main() {
 
   for (int ring=0; ring<3; ring++) {
     float index = float(ring);
-    vec2 q = turn(uTime*(.25+index*.09)*(ring==1?-1.:1.))*p;
+    vec2 q = p;
     q.y /= .84+index*.045;
+    q = turn(uTime*(.25+index*.09)*(ring==1?-1.:1.))*q;
     float angle = atan(q.y,q.x);
     float r = .75+index*.07;
     float dash = smoothstep(.16,.23,fract(angle*(6.+index)/PI-uTime*.22+index*.3));
@@ -213,8 +214,8 @@ export function smoothState(current, target, seconds) {
   return current + (target-current)*(1-Math.exp(-Math.max(0, seconds)/.32));
 }
 
-export function invitationAvailable(state, level) {
-  return !!state.inviting && !state.muted && !state.processing && !state.speaking && level < .08;
+export function invitationAvailable(state) {
+  return !!state.inviting && !state.muted && !state.processing && !state.speaking;
 }
 
 export function hologramBounds(panelWidth, placement = 'chat') {
@@ -415,7 +416,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=8';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=9';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -558,7 +559,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     interpolateFrequencyBands(history, uniforms.uBars.value);
     const speaking = (audio ? audio.speaking : state.speaking) ? 1 : 0;
     const processing = !speaking && (state.processing || mode.processing) ? 1 : 0;
-    const inviting = invitationAvailable(state, target) && !speaking && !processing && now-errorAt > 900;
+    const inviting = invitationAvailable(state) && !speaking && !processing && now-errorAt > 900;
     status.classList.toggle('frost-hologram-invitation', inviting);
     uniforms.uInvite.value = smoothState(uniforms.uInvite.value, inviting ? 1 : 0, seconds);
     uniforms.uSpeaking.value = smoothState(uniforms.uSpeaking.value, speaking, seconds);
