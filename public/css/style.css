@@ -3569,7 +3569,16 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
   width: 100%;
   margin-bottom: 4px;
 }
-.frost-voice-mute,
+.frost-mute-btn.frost-voice-mute {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  line-height: 1;
+}
 .frost-stop-response {
   min-height: 44px;
   padding: 0 10px;

@@ -8831,7 +8831,7 @@
               '</button>' +
             '</div>' +
             '<div class="frost-mic-row">' +
-              '<button class="frost-voice-mute" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">Mic off</button>' +
+              '<button class="frost-mute-btn frost-voice-mute muted" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">🚫</button>' +
               '<button class="frost-mic-btn" type="button" title="Voice input" aria-label="Voice input">' +
                 '<span class="frost-mic-icon">🎙️</span>' +
                 '<div class="frost-mic-particles"></div>' +
@@ -8886,9 +8886,12 @@
       var voiceMuteBtn = panel.querySelector('.frost-voice-mute');
       function syncVoiceMuteControl() {
         var muted = muteBtn.classList.contains('muted');
-        voiceMuteBtn.textContent = muted ? 'Mic off' : 'Mic on';
+        voiceMuteBtn.textContent = muted ? '🚫' : '🎙️';
+        voiceMuteBtn.classList.toggle('muted', muted);
         voiceMuteBtn.setAttribute('aria-pressed', String(muted));
         voiceMuteBtn.setAttribute('aria-label', muted ? 'Enable microphone' : 'Mute microphone');
+        muteBtn.setAttribute('aria-pressed', String(muted));
+        muteBtn.setAttribute('aria-label', muted ? 'Enable microphone' : 'Mute microphone');
         voiceMuteBtn.title = muted ? 'Microphone off - click to enable' : 'Mute microphone';
         var captureBtn = panel.querySelector('.frost-mic-btn');
         captureBtn.disabled = muted;

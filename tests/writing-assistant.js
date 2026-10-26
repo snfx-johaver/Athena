@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 const {
   WRITING_MODEL,
   MAX_INSTRUCTION_CHARS,
@@ -217,6 +218,78 @@ test('browser implementation renders model output as text and never autosaves', 
   assert.doesNotMatch(source, /\/api\/admin\/posts|\/api\/content|Save Post|Save Section/);
 });
 
+test('browser factory executes authenticated edits, selection, undo and synchronous transport recovery', async () => {
+  function node() {
+    const classes = new Set();
+    return {
+      dataset: {}, children: [], listeners: {}, value: '', textContent: '',
+      classList: {
+        contains: name => classes.has(name),
+        toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+        add: name => classes.add(name),
+      },
+      setAttribute() {}, focus() {}, dispatchEvent() {},
+      appendChild(child) { this.children.push(child); },
+      insertBefore(child) { this.children.push(child); },
+      addEventListener(type, callback) { this.listeners[type] = callback; },
+    };
+  }
+  const document = { createElement: node };
+  const calls = [];
+  const context = {
+    document, AbortController, Event: class {}, snfxCsrfToken: () => 'synthetic-csrf',
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      return response(200, { text: 'Revised draft' });
+    },
+  };
+  const source = fs.readFileSync(path.join(root, 'public', 'utils', 'writingAssistant.js'), 'utf8');
+  vm.runInNewContext(source, context);
+  const element = node();
+  Object.assign(element, { ownerDocument: document, parentElement: node(),
+    value: 'Original draft', selectionStart: 0, selectionEnd: 0,
+    setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); } });
+  const attachment = context.snfxWritingAssistant.attachTextControl(element);
+  const [trigger, panel] = attachment.host.children;
+  const [, , , actions, status] = panel.children;
+  const [apply, insert, undo] = actions.children;
+  trigger.listeners.click();
+  apply.listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/api/admin/writing/transform');
+  assert.equal(calls[0].options.headers['X-CSRF-Token'], 'synthetic-csrf');
+  assert.equal(JSON.parse(calls[0].options.body).source, 'Original draft');
+  assert.equal(element.value, 'Revised draft');
+  assert.equal(apply.disabled, false);
+  assert.equal(insert.disabled, false);
+  assert.equal(undo.disabled, false);
+  undo.listeners.click();
+  assert.equal(element.value, 'Original draft');
+  assert.match(status.textContent, /Nothing was saved/);
+  context.fetch = () => { throw Error('Synthetic transport unavailable'); };
+  apply.listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(apply.disabled, false);
+  assert.equal(insert.disabled, false);
+  assert.equal(status.textContent, 'Synthetic transport unavailable');
+  const rich = node();
+  rich.innerText = 'before SELECT after';
+  rich.contains = () => true;
+  context.getSelection = () => ({ rangeCount: 1, getRangeAt: () => ({
+    commonAncestorContainer: rich, startContainer: rich, startOffset: 7,
+    toString: () => 'SELECT', cloneRange: () => ({
+      selectNodeContents() {}, setEnd() {}, toString: () => 'before ',
+    }),
+  }) });
+  const selection = context.snfxWritingAssistant.contentEditableAdapter(rich).snapshot();
+  assert.equal(selection.source, 'SELECT');
+  assert.equal(selection.scope, 'selection');
+  assert.equal(selection.contextBefore, 'before ');
+  assert.equal(selection.contextAfter, ' after');
+  assert.match(source, /factory\(root\)/);
+});
+
 test('all supported editor families are wired idempotently with accessible controls', () => {
   assert.match(adminJs, /attachQuill\(editor/);
   assert.match(adminJs, /attachContentEditable\(editor\.root/);
@@ -239,7 +312,7 @@ test('all supported editor families are wired idempotently with accessible contr
 test('assets, model copy, supported surfaces, and exclusions are documented', () => {
   for (const html of [adminHtml, publicHtml]) {
     assert(html.includes('/css/writing-assistant.css?v=2'));
-    assert(html.includes('/utils/writingAssistant.js?v=1'));
+    assert(html.includes('/utils/writingAssistant.js?v=2'));
   }
   const adminVersion = adminHtml.match(/\/js\/admin\.js\?v=(\d+)/);
   assert(adminVersion && Number(adminVersion[1]) >= 90);

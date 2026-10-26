@@ -24,6 +24,14 @@ Retired Direct chat, work-agent, Hermes and duplicated tool-policy editors
 are no longer shown or submitted by Admin. Existing stored settings and
 blank-means-unchanged secrets remain intact.
 
+The browser and server use this same direct-local path for the Social editor
+and Admin fields. The browser wrapper passes its global object into the shared
+factory so selection handling and CSRF headers work on every supported editor.
+Synchronous transport errors also restore the controls and show an error rather
+than leaving Replace disabled. The connection is configured already when the
+local service origin is set and its catalogue contains the required model;
+adding a second service binding is not necessary.
+
 ## Supported authoring surfaces
 
 - Site Content Quill fields: hero headings, section headings, About body,

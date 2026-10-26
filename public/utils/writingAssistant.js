@@ -1,11 +1,11 @@
 (function (root, factory) {
   'use strict';
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(root);
   } else {
-    root.snfxWritingAssistant = factory();
+    root.snfxWritingAssistant = factory(root);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
   var MODEL = 'qwen3.6:27b';
@@ -376,7 +376,7 @@
       insert.disabled = true;
       cancel.textContent = 'Stop';
       status.textContent = 'Writing with ' + MODEL + '\u2026';
-      fetch('/api/admin/writing/transform', {
+      Promise.resolve().then(function () { return root.fetch('/api/admin/writing/transform', {
         method: 'POST',
         headers: csrfHeaders(),
         signal: controller.signal,
@@ -387,7 +387,7 @@
           contextAfter: currentSnapshot.contextAfter,
           scope: currentSnapshot.scope,
         }),
-      }).then(function (response) {
+      }); }).then(function (response) {
         return response.json().catch(function () { return {}; }).then(function (data) {
           if (!response.ok) throw new Error(data.error || 'Writing assistant failed');
           return data;

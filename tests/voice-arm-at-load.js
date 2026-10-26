@@ -152,19 +152,20 @@ section('extraction: every region the harness runs was actually found');
 
 check('the panel mute disables capture without changing the microphone preference', () => {
   const capture = {};
-  const control = { setAttribute() {} };
+  const control = { setAttribute() {}, classList: { toggle() {} } };
   let muted = true;
   const sync = new Function('muteBtn', 'voiceMuteBtn', 'panel',
     'return (' + extractBlock(appSource, 'function syncVoiceMuteControl() {') + ');')(
-    { classList: { contains: () => muted } }, control,
+    { classList: { contains: () => muted }, setAttribute() {} }, control,
     { querySelector: () => capture });
   sync();
   assert.equal(capture.disabled, true);
-  assert.equal(control.textContent, 'Mic off');
+  assert.equal(control.textContent, '🚫');
   muted = false;
   sync();
   assert.equal(capture.disabled, false, 'Unmute must make manual input reachable again');
-  assert.equal(control.textContent, 'Mic on');
+  assert.equal(control.textContent, '🎙️');
+  assert.match(appSource, /class="frost-mute-btn frost-voice-mute muted"/);
 });
 
 check('CONTROL: all six source anchors resolve in Frost.js', () => {
