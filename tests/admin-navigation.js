@@ -30,6 +30,15 @@ function test(name, fn) {
 
 console.log('Admin navigation');
 
+test('database storage names wrap without colliding with fixed row counts', () => {
+  const rule = selector => css.match(new RegExp(selector + '\\s*\\{([^}]+)\\}'))?.[1] || '';
+  assert.match(rule('\\.dash-storage-details'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(rule('\\.dash-storage-chip'), /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+max-content/);
+  assert.match(rule('\\.dash-storage-chip-name'), /overflow-wrap:\s*anywhere/);
+  assert.match(rule('\\.dash-storage-chip-val'), /white-space:\s*nowrap/);
+  assert.match(rule('\\.dash-storage-chip-val'), /font-variant-numeric:\s*tabular-nums/);
+});
+
 test('old appearance links activate Theme on initial load and direct navigation', () => {
   const nodes = new Map();
   function node() {
