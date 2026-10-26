@@ -57,8 +57,7 @@ function enableNativeNemotronReasoning(config) {
   const entry = entries['vllm/nemotron'] ||= {};
   entry.params = {
     ...entry.params,
-    thinking: 'low',
-    chat_template_kwargs: { ...entry.params?.chat_template_kwargs, enable_thinking: true },
+    thinking: entry.params?.thinking ?? 'off',
   };
 }
 

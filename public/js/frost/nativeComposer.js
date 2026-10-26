@@ -4,7 +4,7 @@
   else root.SNFXNativeComposer = api;
 }(typeof globalThis !== 'undefined' ? globalThis : this, function() {
   'use strict';
-  function mount(panel, win = window) {
+  function mount(panel, win = window, { onThinkingChange } = {}) {
     const doc = panel.ownerDocument;
     const box = panel.querySelector('.frost-input-box');
     const input = panel.querySelector('.frost-input');
@@ -40,12 +40,21 @@
     nativeLabel.className = 'frost-composer-runtime';
     nativeLabel.textContent = 'OpenClaw';
     nativeLabel.title = 'Native main owns tools, workers and approvals';
+    const thinking = doc.createElement('select');
+    thinking.className = 'frost-thinking-select';
+    thinking.setAttribute('aria-label', 'Conversation thinking');
+    thinking.title = 'Thinking applies to this conversation, including voice. Tools remain available.';
+    thinking.disabled = true;
+    thinking.addEventListener('change', () => {
+      if (onThinkingChange) onThinkingChange(thinking.value);
+    });
     toolbar.append(attach, nativeLabel);
     let enabled = false;
     let generation = 0;
     let pending = 0;
     let files = [];
     let busy = false;
+    let thinkingDisabled = true;
     function report(message) { status.textContent = message; }
     function render() {
       chips.replaceChildren();
@@ -127,7 +136,7 @@
           input.placeholder = 'Message Frost';
           panel.querySelector('.frost-model-select').setAttribute('aria-label', 'Conversation model');
           box.append(chips, status, picker, toolbar);
-          toolbar.append(modelRow, micRow, send, stop);
+          toolbar.append(modelRow, thinking, micRow, send, stop);
           send.textContent = '\u2191';
           send.setAttribute('aria-label', 'Send message');
           send.hidden = busy;
@@ -147,7 +156,33 @@
           else send.setAttribute('aria-label', original.sendLabel);
         }
       },
-      setBusy(value) { busy = value; send.hidden = enabled && busy; },
+      setBusy(value) {
+        busy = value;
+        send.hidden = enabled && busy;
+        thinking.disabled = busy || thinkingDisabled;
+      },
+      setThinking({ value = '', levels = [], defaultLevel = '', disabled = false } = {}) {
+        thinking.replaceChildren();
+        const binary = levels.some(level => level.label === 'on') && levels.some(level => level.id === 'off');
+        const available = binary ? levels.filter(level => level.id === 'off' || level.label === 'on'
+          || level.id === value) : levels;
+        const labelFor = level => level.label === 'on' ? 'On'
+          : level.id === 'off' ? 'Off' : level.label;
+        const defaultOption = doc.createElement('option');
+        defaultOption.value = '';
+        const selectedDefault = levels.find(level => level.id === defaultLevel);
+        defaultOption.textContent = 'Thinking: Default' + (selectedDefault ? ' (' + labelFor(selectedDefault) + ')' : '');
+        thinking.append(defaultOption);
+        for (const level of available) {
+          const option = doc.createElement('option');
+          option.value = level.id;
+          option.textContent = 'Thinking: ' + labelFor(level);
+          thinking.append(option);
+        }
+        thinking.value = value;
+        thinkingDisabled = disabled || !available.some(level => level.id !== 'off');
+        thinking.disabled = busy || thinkingDisabled;
+      },
       prepare() {
         if (pending) throw new Error('Attachments are still being read. Wait before sending.');
         policy.normalize(files);

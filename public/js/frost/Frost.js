@@ -8,7 +8,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
-import { VoiceController } from './VoiceController.js?v=99';
+import { VoiceController } from './VoiceController.js?v=100';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
@@ -5719,6 +5719,11 @@ async function setupVoice() {
   // This is the line that makes the wake word reachable without a click, and
   // therefore the line that turns the energy corpus on: v5.20.0 ships the
   // collection path but nothing has ever armed to feed it.
+  try {
+    voiceController.setOutputMuted(localStorage.getItem('frost:audio-muted') === 'true');
+  } catch (_) {
+    voiceController.setOutputMuted(false);
+  }
   if (!startMuted) armVoiceAtLoad();
 
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice };

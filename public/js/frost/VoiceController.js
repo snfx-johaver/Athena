@@ -534,11 +534,13 @@ export class VoiceController {
     // _wakeWordStatus().
     this.wakeWordUnsupported = null;
     this.muted = false; // When true, resumeListening() is suppressed
+    this.outputMuted = false;
     this.mediaStream = null;
     this.mediaRecorder = null;
     this.audioContext = null;
     this.ttsAudioContext = null; // Persistent AudioContext for TTS playback
     this.currentAudio = null;
+    this._realtimeOutputGain = null;
     // The in-flight streaming-speech pipeline, when an answer is being spoken
     // sentence by sentence. Held so an interruption can abandon queued and
     // mid-synthesis chunks, not just the clip currently audible.
@@ -560,6 +562,15 @@ export class VoiceController {
   _setState(key, value) {
     this[key] = value;
     this._emitState();
+  }
+
+  setOutputMuted(muted) {
+    this.outputMuted = Boolean(muted);
+    if (this.currentAudio) this.currentAudio.muted = this.outputMuted;
+    if (this._realtimeOutputGain) {
+      this._realtimeOutputGain.gain.value = this.outputMuted ? 0 : 1;
+    }
+    return this.outputMuted;
   }
 
   /**
@@ -1439,6 +1450,11 @@ export class VoiceController {
       this._ownsRealtimeCtx = true;
     }
     const ctx = this.realtimeAudioCtx;
+    if (!this._realtimeOutputGain || this._realtimeOutputGain.context !== ctx) {
+      this._realtimeOutputGain = ctx.createGain();
+      this._realtimeOutputGain.gain.value = this.outputMuted ? 0 : 1;
+      this._realtimeOutputGain.connect(ctx.destination);
+    }
 
     // Retained so _stopAudioPlayback can actually stop what is already
     // scheduled. Without this list, a barge-in only cleared the queue of
@@ -1491,7 +1507,7 @@ export class VoiceController {
         buffer.getChannelData(0).set(float32);
         const source = ctx.createBufferSource();
         source.buffer = buffer;
-        source.connect(ctx.destination);
+        source.connect(this._realtimeOutputGain);
 
         if (scheduledTime < ctx.currentTime) {
           // This chunk missed its slot: the gap between where it should
@@ -1588,6 +1604,7 @@ export class VoiceController {
     this._ownsRealtimeCtx = false;
     this.realtimeStream = null;
     this.realtimeAudioCtx = null;
+    this._realtimeOutputGain = null;
     if (this.realtimeWs) {
       this.realtimeWs.close();
       this.realtimeWs = null;
@@ -3253,6 +3270,7 @@ export class VoiceController {
   async _playSynthesized(handle, syncText) {
     const audio = new Audio(handle.url);
     audio.volume = 1.0;
+    audio.muted = this.outputMuted;
     this.currentAudio = audio;
 
     let revealTimer = null;
@@ -3435,6 +3453,7 @@ export class VoiceController {
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
       audio.volume = 1.0;
+      audio.muted = this.outputMuted;
       this.currentAudio = audio;
       this._httpBargeInDetected = false;
       if (voiceInput && allowBargeIn) this._armHttpBargeIn();

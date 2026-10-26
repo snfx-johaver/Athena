@@ -31,7 +31,7 @@ assert.match(frost, /window\._frostSetVisualState\(name\)/);
 assert.match(frost, /name: window\._frostGetVisualState \? window\._frostGetVisualState\(\) : 'idle'/);
 
 assert.doesNotMatch(app, /initWidgetParticles|drawParticles|initPanelParticles/);
-assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=14'/);
+assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=16'/);
 assert.match(frost, /\[\[panel, 'chat'\], \[orb, 'corner'\]\]/);
 assert.match(frost, /panel: surface, placement, readState: readHologramState/);
 assert.match(frost, /readAudio: readVisualAudio, isIdleStatus: \(\) => statusIsIdle/);
@@ -40,12 +40,16 @@ assert.equal((hologram.match(/new THREE\.ShaderMaterial\(\{ vertexShader, fragme
 assert.match(hologram, /displayMaterial = new THREE\.ShaderMaterial\([\s\S]*?gl_FragColor = texture2D\(image, vUv\)/,
   'The second pass only copies the verified avatar texture, not a separate avatar design');
 assert.match(hologram, /const bounds = hologramBounds\(panel\.clientWidth, placement\)/);
-assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: 156px;[^}]*height: 68\.64px;/);
-assert.match(hologram, /frost-hologram\.css\?v=8/);
+assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: 96px;[^}]*height: 176px;/);
+assert.match(hologram, /frost-hologram\.css\?v=10/);
 assert.match(css, /flex: 0 0 128px/);
-assert.match(app, /orb\.appendChild\(muteBtn\)/);
+assert.match(app, /orb\.querySelector\('\.frost-orb-cloud'\)\.appendChild\(speakerBtn\)/);
+assert.match(app, /orb\.querySelector\('\.frost-orb-cloud'\)\.appendChild\(muteBtn\)/);
 assert.doesNotMatch(app, /document\.body\.appendChild\(muteBtn\)/);
-assert.match(siteCss, /\.frost-mute-btn\s*\{[^}]*position:\s*absolute;[^}]*top:\s*16px;[^}]*left:\s*calc\(100%\s*\+\s*12px\);/s);
+assert.match(app, /frost-speaker-mute/);
+assert.match(app, /frost:audio-muted/);
+assert.match(siteCss, /\.frost-mute-btn\s*\{[^}]*left:\s*calc\(100%\s*\+\s*50px\);/s);
+assert.match(siteCss, /\.frost-mute-btn\.frost-mic-mute\s*\{[^}]*left:\s*calc\(100%\s*\+\s*88px\);/s);
 assert.doesNotMatch(siteCss.match(/\.frost-orb:hover \.frost-avatar\s*\{([^}]*)\}/)[1], /transform\s*:/);
 for (const animation of ['frostOrbPulse', 'frostLabelPulse']) {
   const frames = siteCss.match(new RegExp(`@keyframes ${animation}\\s*\\{([^}]*)\\}`))[1];

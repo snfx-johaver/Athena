@@ -74,6 +74,7 @@ async function main() {
   let published = 0;
   modelPicker.addEventListener = (_name, handler) => { onChange = handler; };
   const changeContext = {
+    nativeConversationMode: true, selectedNativeThinking: 'low',
     modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw',
     updateConversationMetadata: () => { saved++; }, publishFrostChatRoute: () => { published++; },
   };
@@ -83,6 +84,7 @@ async function main() {
     onChange();
     assert.equal(changeContext.selectedOpenclawModel, model);
     assert.equal(changeContext.currentModel, model);
+    assert.equal(changeContext.selectedNativeThinking, '', 'Changing model resets thinking to that model default');
   }
   assert.equal(saved, 3);
   assert.equal(published, 3);

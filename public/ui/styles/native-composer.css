@@ -53,6 +53,23 @@ body .frost-panel[data-native-composer] .frost-model-select {
   font-size: 11px;
 }
 
+.frost-thinking-select {
+  min-height: 44px;
+  max-width: 180px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border, #7b8397);
+  border-radius: 10px;
+  color: var(--text, #e2e0dd);
+  background: var(--bg, #141827);
+  font-size: 12px;
+}
+
+.frost-thinking-select:focus-visible {
+  outline: 2px solid var(--accent, #8cdcff);
+  outline-offset: 2px;
+}
+
 body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn,
 body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-send-btn,
 body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-stop-response,

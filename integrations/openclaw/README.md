@@ -9,6 +9,35 @@ The private integration snapshot stays separate from active staging files.
 See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
+### Native response efficiency
+
+`configure-model-efficiency.cjs` builds a pure candidate from an explicitly
+resolved private configuration and selected provider/model. For a configured
+reasoning model with native `qwen-chat-template` support, it makes thinking
+off by default, removes authored template booleans that would defeat native
+per-session overrides, and bounds the default Tool Search result count to
+three. It preserves tools-mode discovery, its maximum, all grants, fallback
+models, output/context budgets and unrelated configuration. It does not apply
+configuration or restart services.
+
+The generated workspace guidance explains schema discovery and exact
+`tool_call` envelopes; ordinary questions need no discovery. Directory mode
+is not a substitute: local-model qualification found that direct-name calls
+could flatten required nested arguments. Keep the existing native tool
+wrappers. The Frost conversation Thinking control uses native session
+settings for both typed and voice turns; binary providers show Off/On rather
+than invented reasoning levels.
+
+An isolated real-native qualification with a local Nemotron model and copied
+Frost guidance passed all twelve repeated direct-answer, nested-tool and
+source-unavailable cases with thinking off. Three explicit-On cases also
+passed with the actual inference flag enabled. In the repeated off runs,
+the simple answer's median first visible content was 364 ms and median
+completion was 579 ms. These are model-request measurements, not browser,
+voice or production end-to-end guarantees, nor proof of arbitrary external
+tool reliability. No speech, GPU, serving-capacity or architecture changes
+are required by this candidate.
+
 ### Private native task continuity
 
 The existing owner-authenticated task detail route now includes `continuity`

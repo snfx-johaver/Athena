@@ -51,7 +51,7 @@ class Element extends EventTarget {
 async function main() {
   const standaloneCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'frost', 'page.css'), 'utf8');
   function checkStandaloneMute(css) {
-    assert.match(css, /body\[data-frost-standalone="true"\] \.frost-mute-btn:not\(\.frost-voice-mute\)\s*\{/,
+    assert.match(css, /body\[data-frost-standalone="true"\] \.frost-mute-btn:not\(\.frost-voice-mute\):not\(\.frost-voice-speaker-mute\)\s*\{/,
       'Standalone avatar hiding must exclude the shared composer microphone control');
     assert.doesNotMatch(css, /\.frost-mute-btn\s*\{[^}]*display:\s*none/,
       'Standalone page must not hide all shared microphone controls');
@@ -135,7 +135,8 @@ async function main() {
   panel.append(row, models);
   let microphoneClicks = 0;
   record.addEventListener('click', () => microphoneClicks++);
-  const composer = mount(panel, win);
+  let thinkingChange;
+  const composer = mount(panel, win, { onThinkingChange: value => { thinkingChange = value; } });
   composer.setNative(true);
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
   assert.equal(record.getAttribute('aria-label'), 'Voice input');
@@ -146,12 +147,27 @@ async function main() {
   assert.equal(mic.parentNode, toolbar);
   assert.equal(send.parentNode, toolbar);
   assert.equal(stop.parentNode, toolbar);
+  const thinking = panel.querySelector('.frost-thinking-select');
+  assert.equal(thinking.getAttribute('aria-label'), 'Conversation thinking');
+  composer.setThinking({ levels: [
+    { id: 'off', label: 'off' }, { id: 'low', label: 'on' }, { id: 'ultra', label: 'ultra' },
+  ], defaultLevel: 'off' });
+  assert.deepEqual(thinking.children.map(option => [option.value, option.textContent]), [
+    ['', 'Thinking: Default (Off)'], ['off', 'Thinking: Off'], ['low', 'Thinking: On'],
+  ], 'Binary thinking must not pretend to have multiple effort levels');
+  thinking.value = 'low';
+  thinking.dispatchEvent(new Event('change'));
+  assert.equal(thinkingChange, 'low');
   record.click();
   assert.equal(microphoneClicks, 1, 'Reparenting preserves existing microphone listeners');
   composer.setBusy(true);
   assert.equal(send.hidden, true);
+  assert.equal(thinking.disabled, true);
   composer.setBusy(false);
   assert.equal(send.hidden, false);
+  assert.equal(thinking.disabled, false);
+  composer.setThinking({ levels: [] });
+  assert.equal(thinking.disabled, true, 'Models without native thinking options cannot expose a fake toggle');
   const picker = box.children.find(child => child.type === 'file');
   const status = panel.querySelector('.frost-composer-status');
   const chips = panel.querySelector('.frost-attachments');

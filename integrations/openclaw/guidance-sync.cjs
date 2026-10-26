@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
+const { NATIVE_TOOL_GUIDANCE } = require('./configure-model-efficiency.cjs');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
 function readSources(root, selections) {
@@ -44,6 +45,7 @@ function project(sources, runtimeInstructions) {
     '# Verified runtime guidance projection',
     'Generated, read-only source projection. Not a permission grant or a writable personality.',
     runtimeInstructions.trim(),
+    NATIVE_TOOL_GUIDANCE,
     ...sources.map(s => `\nSource: ${s.name}\nSHA256: ${s.sha256}\n\n${s.text.trimEnd()}`),
     '',
   ].join('\n\n');

@@ -140,9 +140,11 @@ function makeAudioClass(durationMs, opts = {}) {
     constructor(url) {
       this.url = url;
       this.volume = 0;
+      this.muted = false;
       this.onended = null;
       this.onerror = null;
       this._playListeners = [];
+      if (opts.created) opts.created.push(this);
     }
 
     addEventListener(name, cb) {
@@ -168,8 +170,10 @@ function makeAudioClass(durationMs, opts = {}) {
  */
 async function runReveal(syncText, audioMs, estimateMs, opts = {}) {
   const revealed = [];
+  const createdAudio = [];
   const ctx = {
     currentAudio: null,
+    outputMuted: opts.outputMuted === true,
     onResponse: (chunk) => revealed.push(chunk),
   };
 
@@ -188,16 +192,22 @@ async function runReveal(syncText, audioMs, estimateMs, opts = {}) {
   try {
     await fn.call(
       ctx, handle, syncText,
-      makeAudioClass(audioMs, opts), fakeURL, setInterval, clearInterval,
+      makeAudioClass(audioMs, { ...opts, created: createdAudio }), fakeURL, setInterval, clearInterval,
     );
   } catch (err) {
     error = err;
   }
 
-  return { revealed, joined: revealed.join(''), revokes, error, ctx };
+  return { revealed, joined: revealed.join(''), revokes, error, ctx, audio: createdAudio[0] };
 }
 
 const SENTENCE = 'The quick brown fox jumps over lazy';   // 7 words, 13 entries
+
+check('a saved speaker mute applies to newly created TTS audio', async () => {
+  const r = await runReveal('hello Frost', 10, 10, { outputMuted: true });
+  assert.ok(r.audio, 'the real playback method must construct an audio element');
+  assert.strictEqual(r.audio.muted, true, 'new TTS audio must honor the output mute state');
+});
 
 check('the whole reply is revealed when the estimate is accurate', async () => {
   const r = await runReveal(SENTENCE, 600, 600);

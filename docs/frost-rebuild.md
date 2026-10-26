@@ -33,7 +33,11 @@ acknowledgement finishes.
 
 Completed typed Direct and native Agent replies also play aloud without arming
 microphone capture; voice turns retain their own playback to avoid duplicates.
-The shared mute control sits beside the top avatar, not in the composer. The
+Separate microphone and speaker mute controls sit beside the avatar, not in the
+composer. Speaker mute persists in this browser and silences active and future
+HTTP and realtime Frost playback without changing microphone state. The paired
+controls share the same circular style and sit about one centimetre farther
+right than the former microphone-only control. The
 homepage wake label is out of flow so appearing text cannot move the avatar.
 The mounted homepage hologram retains the chat renderer's 176px height (about
 96px of visible shell), not merely a 96px hidden legacy wrapper. The native
@@ -87,7 +91,16 @@ browser-stored selection for another persona. Each agent offers New chat.
 Archive uses `sessions.patch(archived:true)`, never transcript deletion; active
 sessions cannot be archived here. Clear all chats is absent from the native UI.
 
-Native history, titles, model selection and archive state are authoritative.
+The composer Thinking selector uses native per-session `thinkingLevel` and the
+selected model's supported options. Nemotron exposes Default, Off and On, not
+fictitious Low/Medium/High effort distinctions. Other providers retain their
+native levels. Default clears the session override; changing model restores its
+default. The preference survives reopening and applies equally to typed and voice
+turns without changing tools, grants or global settings. Active/read-only sessions
+cannot change thinking, and unconfirmed saves block sending rather than silently
+using a different setting.
+
+Native history, titles, model selection, thinking and archive state are authoritative.
 Athena stores only an owner-scoped handle to the exact native agent, key and
 physical session ID; it adopts existing web mappings without cloning their
 sessions. New messages, attachments, approvals, cancellation, browser widgets

@@ -8782,7 +8782,8 @@
         '<div class="frost-panel-top">' +
           '<div class="frost-panel-orb frost-avatar">' +
             frostAvatarMarkup +
-            '<button class="frost-mute-btn frost-voice-mute muted" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">🚫</button>' +
+            '<button class="frost-mute-btn frost-speaker-mute frost-voice-speaker-mute" type="button" title="Mute Frost audio" aria-label="Mute Frost audio" aria-pressed="false"></button>' +
+            '<button class="frost-mute-btn frost-mic-mute frost-voice-mute muted" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">🚫</button>' +
           '</div>' +
         '</div>' +
         '<button class="frost-history-toggle" type="button" aria-expanded="false" aria-controls="frost-history-drawer" title="Open chat history">' +
@@ -8897,7 +8898,7 @@
       }
 
       var muteBtn = document.createElement('button');
-      muteBtn.className = 'frost-mute-btn';
+      muteBtn.className = 'frost-mute-btn frost-mic-mute';
       var startMuted = frostReadMuted();
       if (startMuted) {
         muteBtn.classList.add('muted');
@@ -8908,6 +8909,52 @@
         muteBtn.title = 'Mute Frost microphone';
       }
       var voiceMuteBtn = panel.querySelector('.frost-voice-mute');
+      var FROST_AUDIO_MUTE_KEY = 'frost:audio-muted';
+      function frostReadAudioMuted() {
+        try { return localStorage.getItem(FROST_AUDIO_MUTE_KEY) === 'true'; }
+        catch (e) { return false; }
+      }
+      function frostWriteAudioMuted(v) {
+        try { localStorage.setItem(FROST_AUDIO_MUTE_KEY, v ? 'true' : 'false'); }
+        catch (e) { /* ignore */ }
+      }
+      function frostSpeakerIcon(muted) {
+        return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+          '<path d="M4 10v4h3l5 4V6l-5 4H4z"></path>' +
+          (muted
+            ? '<path d="m16 9 5 6m0-6-5 6"></path>'
+            : '<path d="M16 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12"></path>') +
+          '</svg>';
+      }
+      var speakerBtn = document.createElement('button');
+      speakerBtn.className = 'frost-mute-btn frost-speaker-mute';
+      var voiceSpeakerBtn = panel.querySelector('.frost-voice-speaker-mute');
+      function syncSpeakerMuteControl() {
+        var muted = speakerBtn.classList.contains('muted');
+        [speakerBtn, voiceSpeakerBtn].forEach(function(button) {
+          button.innerHTML = frostSpeakerIcon(muted);
+          button.classList.toggle('muted', muted);
+          button.setAttribute('aria-pressed', String(muted));
+          button.setAttribute('aria-label', muted ? 'Unmute Frost audio' : 'Mute Frost audio');
+          button.title = muted ? 'Frost audio is muted — click to unmute' : 'Mute Frost audio';
+        });
+        var frost = window.Frost;
+        if (frost && frost.voiceController
+            && typeof frost.voiceController.setOutputMuted === 'function') {
+          frost.voiceController.setOutputMuted(muted);
+        }
+      }
+      if (frostReadAudioMuted()) speakerBtn.classList.add('muted');
+      speakerBtn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        speakerBtn.classList.toggle('muted');
+        var muted = speakerBtn.classList.contains('muted');
+        frostWriteAudioMuted(muted);
+        syncSpeakerMuteControl();
+      });
+      voiceSpeakerBtn.addEventListener('click', function() { speakerBtn.click(); });
+      syncSpeakerMuteControl();
+
       function syncVoiceMuteControl() {
         var muted = muteBtn.classList.contains('muted');
         voiceMuteBtn.textContent = muted ? '🚫' : '🎙️';
@@ -8988,6 +9035,7 @@
         syncVoiceMuteControl();
       });
 
+      orb.querySelector('.frost-orb-cloud').appendChild(speakerBtn);
       orb.querySelector('.frost-orb-cloud').appendChild(muteBtn);
       document.body.appendChild(orb);
       document.body.appendChild(panel);
@@ -9083,7 +9131,15 @@
       var providerSelect = panel.querySelector('.frost-provider-select');
       var modeSelect = panel.querySelector('.frost-mode-select');
       var capabilitySelect = panel.querySelector('.frost-capability-select');
-      var nativeComposer = window.SNFXNativeComposer.mount(panel);
+      var selectedNativeThinking = '';
+      var nativeThinkingState = {};
+      var nativeComposer = window.SNFXNativeComposer.mount(panel, window, {
+        onThinkingChange: function(value) {
+          selectedNativeThinking = value;
+          nativeComposer.setThinking(Object.assign({}, nativeThinkingState, { value: value, disabled: true }));
+          updateConversationMetadata();
+        },
+      });
       nativeComposer.setNative(window.SNFXNativeAgentModeEnabled === true);
       var historyToggle = panel.querySelector('.frost-history-toggle');
       var historyDrawer = panel.querySelector('.frost-history-drawer');
@@ -9157,6 +9213,17 @@
         return nativeConversationMode ? '/api/frost/native-conversations' : '/api/frost/conversations';
       }
 
+      function renderNativeThinking(conversation) {
+        selectedNativeThinking = conversation.thinkingLevel || '';
+        nativeThinkingState = {
+          value: selectedNativeThinking,
+          levels: conversation.thinkingLevels || [],
+          defaultLevel: conversation.thinkingDefault || '',
+          disabled: !!(conversation.readOnly || conversation.active),
+        };
+        nativeComposer.setThinking(nativeThinkingState);
+      }
+
       function startNativeConversation(agentId) {
         if (historyClearing || chatInFlight) return Promise.resolve();
         browserConversationGeneration += 1;
@@ -9167,6 +9234,7 @@
         currentNativeAgentId = agentId || nativeFrostAgentId;
         nativeConversationReadOnly = false;
         nativeModelWriteError = false;
+        renderNativeThinking({});
         nativeLoadedMessages = [];
         selectedOpenclawModel = '';
         interactionMode = 'agent';
@@ -9448,6 +9516,7 @@
             nativeConversationReadOnly = conversation.readOnly || conversation.active;
             nativeModelWriteError = false;
             nativeLoadedMessages = conversation.messages;
+            renderNativeThinking(conversation);
           }
           nativeComposer.reset();
           currentConversationId = conversation.id;
@@ -9645,7 +9714,8 @@
           title: currentConversationTitle, mode: interactionMode, provider: currentProvider,
           model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
         };
-        if (nativeConversationMode) metadata = { model: selectedOpenclawModel || '' };
+        if (nativeConversationMode) metadata = { model: selectedOpenclawModel || '',
+          thinkingLevel: selectedNativeThinking };
         historyWriteChain = historyWriteChain.then(function() {
           return window.snfxCsrfFetch(conversationApi() + '/' + encodeURIComponent(conversationId), {
             method: 'PATCH',
@@ -9655,17 +9725,28 @@
           }).then(function(response) {
             if (!response.ok) throw new Error('Conversation settings could not be saved');
             if (nativeConversationMode) return response.json().then(function(body) {
-              if (body.ok !== true) throw new Error('Native model setting was not confirmed.');
-              if (currentConversationId === conversationId && selectedOpenclawModel === metadata.model) nativeModelWriteError = false;
+              if (body.ok !== true || !body.conversation) throw new Error('Native conversation settings were not confirmed.');
+              if (currentConversationId === conversationId && selectedOpenclawModel === metadata.model
+                  && selectedNativeThinking === metadata.thinkingLevel) {
+                nativeModelWriteError = false;
+                renderNativeThinking(body.conversation);
+                nativeComposer.report('');
+              }
             });
           });
         }).catch(function(error) {
           console.error('[Frost] Conversation settings save failed:', error.message);
           if (currentConversationId === conversationId) {
+            if (nativeConversationMode && (selectedOpenclawModel !== metadata.model
+                || selectedNativeThinking !== metadata.thinkingLevel)) return;
             historyStatus.hidden = false;
             if (nativeConversationMode) {
-              if (selectedOpenclawModel === metadata.model) nativeModelWriteError = true;
-              historyStatus.textContent = 'Native model settings could not be saved. Select a model again before sending.';
+              if (selectedOpenclawModel === metadata.model && selectedNativeThinking === metadata.thinkingLevel) {
+                nativeModelWriteError = true;
+                nativeComposer.setThinking(Object.assign({}, nativeThinkingState, { value: selectedNativeThinking }));
+              }
+              historyStatus.textContent = 'Conversation settings could not be saved. Select the model or thinking setting again before sending.';
+              nativeComposer.report(historyStatus.textContent);
             } else historyStatus.textContent = 'Conversation settings could not be saved. The current selection applies to new tasks, but may not survive reopening.';
           }
         });
@@ -9789,6 +9870,7 @@
 
       // Show orb
       orb.style.display = 'flex';
+      speakerBtn.style.display = 'block';
       muteBtn.style.display = 'block';
 
       // Load models (filter out non-chat models: pipeline, TTS, STT, VAD, embedding)
@@ -9816,6 +9898,7 @@
         currentModel = modelSelect.value;
         if (interactionMode === 'agent' && currentProvider === 'openclaw') {
           selectedOpenclawModel = currentModel;
+          if (nativeConversationMode) selectedNativeThinking = '';
           updateConversationMetadata();
         } else {
           lastDirectModel = currentModel;
@@ -9899,6 +9982,7 @@
         orb.style.opacity = '0';
         orb.style.transform = 'scale(0.5)';
         orb.style.pointerEvents = 'none';
+        speakerBtn.style.display = 'none';
         muteBtn.style.display = 'none';
         if (typeof MutationObserver !== 'function') scrollConversationToLatestOnOpen();
         setTimeout(function() { inputEl.focus(); }, 600);
@@ -9926,6 +10010,7 @@
         orb.style.opacity = '1';
         orb.style.transform = 'scale(1)';
         orb.style.pointerEvents = 'auto';
+        speakerBtn.style.display = 'block';
         muteBtn.style.display = 'block';
       });
 
@@ -11873,7 +11958,7 @@
         var nativeTurnId;
         return Promise.resolve(historyWriteChain).then(function() {
           if (turn.interrupted) return null;
-          if (nativeTurn && nativeModelWriteError) throw new Error('The native model selection was not saved. Select a model again before sending.');
+          if (nativeTurn && nativeModelWriteError) throw new Error('The conversation settings were not saved. Select the model or thinking setting again before sending.');
           if (!ownsConversation() && !taskConversationId) return null;
           nativeTurnId = nativeTurn ? createNativeTurnId() : null;
           if (taskConversationId) return taskConversationId;

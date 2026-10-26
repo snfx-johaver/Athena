@@ -2801,7 +2801,7 @@ body.cursor-hover .cursor-ring {
 .frost-mute-btn {
   position: absolute;
   top: calc(50% - 16px);
-  left: calc(100% + 12px);
+  left: calc(100% + 50px);
   z-index: 9001;
   display: none;
   width: 32px;
@@ -2818,6 +2818,19 @@ body.cursor-hover .cursor-ring {
   transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   box-shadow: 0 2px 8px rgba(0,0,0,0.3);
   padding: 0;
+}
+.frost-mute-btn.frost-mic-mute {
+  left: calc(100% + 88px);
+}
+.frost-mute-btn.frost-speaker-mute svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
 .frost-mute-btn:hover {
   background: rgba(50, 50, 80, 0.9);
@@ -3662,7 +3675,8 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
   width: 100%;
   margin-bottom: 4px;
 }
-.frost-mute-btn.frost-voice-mute {
+.frost-mute-btn.frost-voice-mute,
+.frost-mute-btn.frost-voice-speaker-mute {
   position: absolute;
   top: calc(50% - 16px);
   display: inline-flex;
@@ -3685,6 +3699,7 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
 }
 .frost-stop-response[hidden] { display: none; }
 .frost-voice-mute:focus-visible,
+.frost-voice-speaker-mute:focus-visible,
 .frost-stop-response:focus-visible {
   outline: 2px solid var(--accent, #8cdcff);
   outline-offset: 2px;

@@ -39,7 +39,8 @@ async function backend() {
     const oldKey = sessionKeyFor(JSON.stringify([ORIGIN, 'alice', old.id, 'openclaw']));
     const row = (agentId, key, extra = {}) => ({ agentId, key, sessionId: crypto.randomUUID(),
       displayName: `${agentId} conversation`, classification: 'direct', archived: false,
-      hasActiveRun: false, lastInteractionAt: 10, ...extra });
+      hasActiveRun: false, lastInteractionAt: 10,
+      thinkingLevels: [{ id: 'off', label: 'off' }, { id: 'low', label: 'on' }], thinkingDefault: 'off', ...extra });
     const rows = [
       row('main', oldKey, { displayName: 'Latest Frost conversation', lastInteractionAt: 20 }),
       row('forge', 'agent:forge:main', { lastInteractionAt: 50 }),
@@ -55,6 +56,7 @@ async function backend() {
       { role: 'system', content: 'PRIVATE_SYSTEM', __openclaw: { id: 'system-event' } },
     ];
     const calls = [];
+    let staleThinkingReadback = false;
     let stops = 0;
     const request = async (method, params) => {
       calls.push({ method, params });
@@ -68,7 +70,10 @@ async function backend() {
         const offset = params.offset || 0;
         return { sessions: selected.slice(offset, offset + params.limit), hasMore: false };
       }
-      if (method === 'sessions.describe') return { session: rows.find(r => r.key === params.key) || null };
+      if (method === 'sessions.describe') {
+        const session = rows.find(r => r.key === params.key) || null;
+        return { session: staleThinkingReadback && session ? { ...session, thinkingLevel: 'off' } : session };
+      }
       if (method === 'sessions.create') {
         assert(!Object.hasOwn(params, 'message') && !Object.hasOwn(params, 'task'), 'Creation cannot infer');
         let target = rows.find(r => r.key === params.key);
@@ -84,6 +89,9 @@ async function backend() {
           const slash = (params.model || '').indexOf('/');
           target.providerOverride = params.model ? params.model.slice(0, slash) : undefined;
           target.modelOverride = params.model ? params.model.slice(slash + 1) : undefined;
+        }
+        if (Object.hasOwn(params, 'thinkingLevel')) {
+          target.thinkingLevel = params.thinkingLevel || undefined;
         }
         return { ok: true, key: target.key, entry: target };
       }
@@ -139,9 +147,26 @@ async function backend() {
     assert(createdBinding.native_session_key.startsWith('agent:forge:snfx-web-'));
     await service.patch('alice', forge.id, { model: 'vllm/nemotron' });
     await service.patch('alice', forge.id, { model: '' });
+    const thinkingOn = await service.patch('alice', forge.id, { thinkingLevel: 'low' });
+    assert.equal(thinkingOn.conversation.thinkingLevel, 'low');
+    assert.deepEqual(thinkingOn.conversation.thinkingLevels, [
+      { id: 'off', label: 'off' }, { id: 'low', label: 'on' },
+    ]);
+    assert.equal((await service.get('alice', forge.id)).thinkingLevel, 'low', 'Native thinking survives reopening');
+    staleThinkingReadback = true;
+    await assert.rejects(service.patch('alice', forge.id, { thinkingLevel: 'low' }),
+      error => error.status === 502 && /readback/.test(error.message));
+    staleThinkingReadback = false;
+    assert.equal((await service.patch('alice', forge.id, { thinkingLevel: '' })).conversation.thinkingLevel, '');
+    await assert.rejects(service.patch('alice', forge.id, { thinkingLevel: 'high' }), e => e.status === 400);
+    await assert.rejects(service.patch('alice', forge.id, { thinkingLevel: true }), e => e.status === 400);
+    const beforeForeignThinking = calls.length;
+    await assert.rejects(service.patch('bob', forge.id, { thinkingLevel: 'off' }), e => e.status === 404);
+    assert.equal(calls.length, beforeForeignThinking);
     await assert.rejects(service.patch('alice', forge.id, { model: '../bad' }), e => e.status === 400);
     const target = rows.find(r => r.key === createdBinding.native_session_key);
     target.hasActiveRun = true;
+    await assert.rejects(service.patch('alice', forge.id, { thinkingLevel: 'low' }), e => e.status === 409);
     await assert.rejects(service.patch('alice', forge.id, { archived: true }), e => e.status === 409);
     target.hasActiveRun = false;
     await service.patch('alice', forge.id, { archived: true });
@@ -249,7 +274,8 @@ async function browserState() {
     currentNativeAgentId: 'forge', nativeConversationReadOnly: false, nativeLoadedMessages: [],
     nativeAgentSelect: new Element('select'), historyStatus: {}, historyList: new Element('div'),
     nativeConversationLabel: new Element('p'),
-    messagesEl: new Element('div'), nativeBrowserView: null, nativeComposer: { reset() {} },
+    messagesEl: new Element('div'), nativeBrowserView: null, nativeComposer: { reset() {}, setThinking() {} },
+    selectedNativeThinking: '', nativeThinkingState: {},
     historyClearGeneration: 0, historyClearing: false, browserConversationGeneration: 0, conversationListGeneration: 0,
     currentConversationId: '', currentConversationTitle: '', conversationCache: [], systemPrompt: 'never resent',
     selectedOpenclawModel: '', chatHistory: [], historyReady: Promise.resolve(), historyWriteChain: Promise.resolve(),
@@ -263,7 +289,7 @@ async function browserState() {
   };
   c.window.snfxCsrfFetch = c.fetch;
   const names = ['conversationApi', 'renderConversationList', 'refreshConversationList', 'openConversation',
-    'renderOlderNativeHistory', 'reportNativeHistoryError'];
+    'renderOlderNativeHistory', 'reportNativeHistoryError', 'renderNativeThinking'];
   const startup = app.match(/^      var historyRestoreGeneration[^]*?^      \}\);/m);
   vm.runInNewContext(names.map(shipped).join('\n') + '\n' + startup[0], c);
   assert(requests[0].url.includes('/native-conversations?'));
@@ -345,6 +371,46 @@ async function startupConfiguration() {
   console.log('ok delayed startup config: native first mount, logout fence, explicit failure and legacy control');
 }
 
-async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); }
+async function thinkingWrites() {
+  const requests = [], reports = [];
+  const c = {
+    nativeConversationMode: true, currentConversationId: crypto.randomUUID(),
+    currentConversationTitle: 'Fixture', interactionMode: 'agent', currentProvider: 'openclaw',
+    selectedOpenclawModel: '', selectedNativeThinking: 'off', nativeThinkingState: {},
+    nativeModelWriteError: false, historyWriteChain: Promise.resolve(),
+    historyHeaders: () => ({}), console: { error() {} }, historyStatus: { hidden: true },
+    renderNativeThinking(conversation) { c.selectedNativeThinking = conversation.thinkingLevel; },
+    nativeComposer: { report(message) { reports.push(message); }, setThinking() {} },
+    window: { snfxCsrfFetch(url, options) {
+      return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
+    } },
+  };
+  vm.runInNewContext(shipped('conversationApi') + '\n' + shipped('updateConversationMetadata'), c);
+  const first = c.updateConversationMetadata();
+  await flush();
+  c.selectedNativeThinking = 'low';
+  const second = c.updateConversationMetadata();
+  assert.equal(requests.length, 1, 'Native setting writes must be serialized');
+  requests[0].reject(new Error('Old save failed'));
+  await first;
+  await flush();
+  assert.equal(c.nativeModelWriteError, false, 'A stale failure cannot poison the current selection');
+  assert.equal(reports.length, 0, 'A stale failure cannot replace current status');
+  assert.deepEqual(JSON.parse(requests[1].options.body), { model: '', thinkingLevel: 'low' });
+  requests[1].resolve({ ok: true, json: async () => ({ ok: true, conversation: { thinkingLevel: 'low' } }) });
+  await second;
+  assert.equal(c.selectedNativeThinking, 'low');
+  c.selectedNativeThinking = 'off';
+  const failure = c.updateConversationMetadata();
+  await flush();
+  requests[2].resolve({ ok: false });
+  await failure;
+  assert.equal(c.nativeModelWriteError, true, 'Unconfirmed current settings must fence new native turns');
+  assert.match(reports.at(-1), /could not be saved/);
+  assert.match(app, /return Promise\.resolve\(historyWriteChain\)\.then[^]*?nativeTurn && nativeModelWriteError[^]*?\/api\/frost\/tasks/);
+  console.log('ok native thinking writes: serialization, stale-failure fencing, confirmed saves and visible send-blocking failure');
+}
+
+async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await thinkingWrites(); }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { main };

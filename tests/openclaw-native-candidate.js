@@ -97,12 +97,20 @@ assert.deepEqual(thinking.models.providers.vllm.models[0], {
   compat: { supportsStore: false, thinkingFormat: 'qwen-chat-template' },
 });
 assert.deepEqual(thinking.agents.defaults.models['vllm/nemotron'], { alias: 'nemotron', params: {
-  temperature: 0.6, thinking: 'low',
-  chat_template_kwargs: { enable_thinking: true, fixture: true },
+  temperature: 0.6, thinking: 'off',
+  chat_template_kwargs: { enable_thinking: false, fixture: true },
 } });
 assert.deepEqual(thinking.models.providers.vllm.models[1], local.models.providers.vllm.models[1]);
 assert.equal(thinking.agents.defaults.thinkingDefault, undefined, 'Cloud defaults remain native');
 assert.deepEqual(buildNativeCandidate(thinking), thinking);
+const explicitThinking = structuredClone(local);
+explicitThinking.agents.defaults.models['vllm/nemotron'].params.thinking = 'high';
+assert.equal(buildNativeCandidate(explicitThinking).agents.defaults.models['vllm/nemotron'].params.thinking, 'high',
+  'A rebuild must preserve an explicitly configured reasoning preference');
+const nativeThinking = structuredClone(local);
+delete nativeThinking.agents.defaults.models['vllm/nemotron'].params.chat_template_kwargs;
+assert.deepEqual(buildNativeCandidate(nativeThinking).agents.defaults.models['vllm/nemotron'].params,
+  { temperature: 0.6, thinking: 'off' }, 'The native level must control thinking without a forced template flag');
 assert.equal(local.models.providers.vllm.models[0].reasoning, false, 'source is untouched');
 for (const maxTokens of [0, -1, 1.5, '8192', NaN, Infinity]) {
   const invalid = structuredClone(local);
