@@ -1008,35 +1008,28 @@
             <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. Keys are sent only from SNFX to the upstream API and are never returned to Curator.</small>
           </div>
 
-          <!-- SearXNG -->
-          <div class="content-block" data-integration-section="tools">
-            <h3>🔎 SearXNG service endpoint</h3>
-            <p class="block-desc">Retained for Grid service probes and pre-cutover Direct search. Configure native agent search tools in OpenClaw; this URL is not a native tool grant.</p>
-            <div class="integration-status" id="int-searxng-status"></div>
-            <div class="form-group">
-              <label for="int-searxng-url">Base URL</label>
-              <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
-            </div>
-            <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
-          </div>
-
-          <!-- MCP Servers -->
-          <div class="content-block" data-integration-section="tools">
-            <h3>🔌 Grid MCP endpoint inventory</h3>
-            <p class="block-desc">Grid still discovers enabled probe endpoints here. Native OpenClaw owns its own tools and access; this inventory does not configure native tools.</p>
-            <p class="block-desc block-warn">⚠️ Only add hubs you control. Native tool configuration lives in OpenClaw.</p>
-            <div class="mcp-servers-list" id="int-mcp-servers"></div>
-            <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
-          </div>
-
           <!-- Architecture discovery -->
-          <div class="content-block" data-integration-section="tools">
+          <div class="content-block" id="int-architecture-discovery" data-integration-section="tools">
             <h3>🏗️ Architecture discovery and probes</h3>
             <p class="block-desc">Refresh rebuilds all Architecture views from one versioned snapshot of configured read-only sources. Inventory, capability discovery, reachability and log observations are separate evidence. Discovery does not scan subnets, run inference or change infrastructure.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
-            <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
             <div class="integration-status" id="int-arch-status"></div>
             <dl class="arch-endpoint-evidence" id="int-arch-effective"></dl>
+            <h4>SearXNG reachability probe</h4>
+            <p class="block-desc">Optional HTTP probe of the search service, not a requirement for monitoring other services. Frost web search and its provider are managed in OpenClaw; this endpoint does not configure native search. The retained non-native website search route also uses this address.</p>
+            <p class="block-desc">Portainer can report container state and UniFi network reachability when authorized sources are connected. Loki and Alloy provide log observations. None of these alone proves that SearXNG can return search results; this probe establishes HTTP reachability only.</p>
+            <div class="integration-status" id="int-searxng-status"></div>
+            <div class="form-group">
+              <label for="int-searxng-url">SearXNG base URL</label>
+              <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
+            </div>
+            <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
+            <h4>MCP hub discovery endpoints</h4>
+            <p class="block-desc">Architecture identifies hubs from their health responses to report registry and upstream readiness, not target-service health. Native OpenClaw owns its own tools and access; this inventory does not configure native tools.</p>
+            <p class="block-desc block-warn">⚠️ Only add hubs you control. Native tool configuration lives in OpenClaw.</p>
+            <div class="mcp-servers-list" id="int-mcp-servers"></div>
+            <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
+            <h4>Observability and runtime probes</h4>
             <div class="form-group">
               <label for="int-arch-loki">Loki base URL</label>
               <input type="text" id="int-arch-loki" class="input" placeholder="http://server-host:7010" />
@@ -1874,7 +1867,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=104"></script>
+  <script src="/js/admin.js?v=105"></script>
   <script src="/js/platform-updates.js?v=3"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

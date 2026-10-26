@@ -4,6 +4,20 @@ Architecture is an authenticated infrastructure view, not another agent runtime.
 OpenClaw continues to own reasoning, native tools, identity and admission.
 Refresh never runs inference, scans subnets or mutates infrastructure.
 
+Admin groups the SearXNG reachability endpoint and MCP hub inventory under
+**Architecture discovery and probes**, alongside the observability endpoints.
+These retain their existing saved values and test/save behavior. Frost web
+search configuration and execution belong to OpenClaw, not this inventory.
+The SearXNG address also remains available to the retained non-native website
+search route; relocating the field does not activate that route for native Frost.
+
+SearXNG supplies search results; it is not needed to monitor other services.
+An authorized Portainer source can report container state, UniFi network
+reachability, and Loki/Alloy log observations. Those are distinct from
+application functionality: a running container or recent logs do not prove
+that search works. The existing SearXNG HTTP probe establishes reachability,
+not a successful search query.
+
 ## Snapshot contract
 
 `GET /api/architecture/status` returns status plus `topology`, with the same

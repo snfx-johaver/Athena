@@ -138,8 +138,25 @@ test('integrations are divided into four complete categories', () => {
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<div class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 14, 'unexpected integration card count after retired chat editors were removed');
+  assert.strictEqual(blocks.length, 12, 'search and MCP probes belong to the Architecture card');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
+});
+
+test('Architecture owns search and MCP probe controls without duplicating saved fields', () => {
+  const start = html.indexOf('<div class="content-block" id="int-architecture-discovery"');
+  assert(start >= 0, 'Architecture discovery card must exist');
+  const end = html.indexOf('<!-- Microsoft Auth -->', start);
+  assert(end > start);
+  const card = html.slice(start, end);
+  for (const id of ['int-searxng-url', 'test-searxng-btn', 'int-mcp-servers',
+    'int-mcp-add-btn', 'int-arch-loki', 'int-arch-refresh']) {
+    assert(card.includes(`id="${id}"`), `${id} must be inside Architecture discovery`);
+    assert.strictEqual(html.split(`id="${id}"`).length, 2, `${id} must occur exactly once`);
+  }
+  assert.strictEqual((card.match(/class="content-block"/g) || []).length, 1);
+  assert.match(card, /Frost web search and its provider are managed in OpenClaw/);
+  assert.match(card, /this probe establishes HTTP reachability only/);
+  assert.doesNotMatch(html, /<h3>[^<]*(?:SearXNG service endpoint|Grid MCP endpoint inventory)/);
 });
 
 test('navigation state is synchronized and reflected in the URL', () => {
@@ -297,7 +314,7 @@ test('Frost microphone default is exposed and persisted by Site Defaults', () =>
 });
 
 test('Curator services use one compact row per service', () => {
-  const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- SearXNG -->/);
+  const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- Architecture discovery -->/);
   assert(block, 'Curator media services block is missing');
   assert.strictEqual((block[1].match(/class="curator-service-row"/g) || []).length, 3);
   for (const service of ['Seerr', 'Radarr', 'Sonarr']) {

@@ -541,7 +541,7 @@
   const integrationGroupCopy = {
     assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
-    tools: 'Search, MCP tool hubs, and server-side Grid health probes.',
+    tools: 'Architecture discovery, service probes, and observability sources. Frost tools and web search are managed in OpenClaw.',
     identity: 'Authentication, analytics, and shared queue state.',
   };
 
