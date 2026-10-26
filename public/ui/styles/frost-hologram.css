@@ -10,13 +10,15 @@
   visibility: hidden;
 }
 
-.frost-orb.frost-hologram-mounted .frost-orb-cloud {
-  width: 156px;
-  height: 68.64px;
+.frost-orb.frost-hologram-mounted {
+  width: 312px;
+  max-width: calc(100vw - 56px);
+  zoom: 1.25;
 }
 
-.frost-orb.frost-hologram-mounted .frost-orb-label {
-  top: 0;
+.frost-orb.frost-hologram-mounted .frost-orb-cloud {
+  width: 96px;
+  height: 176px;
 }
 
 .frost-hologram {

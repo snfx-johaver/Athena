@@ -302,6 +302,49 @@ async function browserState() {
   console.log('ok shipped browser functions: native endpoints, latest Frost startup, agent grouping, inert titles and archive-only mutation');
 }
 
-async function main() { await backend(); await selectedAgentTransport(); await browserState(); }
+async function startupConfiguration() {
+  const start = app.indexOf('    async function buildFrostWidget()');
+  const end = app.indexOf('      // Public-safe projection', start);
+  assert(start > 0 && end > start);
+  const prefix = app.slice(start, end);
+  const pending = [];
+  const notice = { setAttribute() {} };
+  const errors = [];
+  const c = {
+    authChecked: false, frostBuildGeneration: 0, window: {}, mounted: [],
+    document: { querySelector: () => notice },
+    console: { error: (...args) => errors.push(args) },
+    fetch: () => new Promise(resolve => pending.push(resolve)),
+  };
+  vm.runInNewContext(prefix
+    + '\n mounted.push(window.SNFXNativeAgentModeEnabled === true); }\n', c);
+  const first = c.buildFrostWidget();
+  assert.equal(c.mounted.length, 0, 'No drawer may snapshot native mode before configuration arrives');
+  pending.shift()({ ok: true, json: async () => ({ nativeAgentModeEnabled: true }) });
+  await first;
+  assert.deepEqual(c.mounted, [true], 'The first mount must use native mode');
+  c.authChecked = false;
+  const stale = c.buildFrostWidget();
+  c.frostBuildGeneration++;
+  c.authChecked = false;
+  pending.shift()({ ok: true, json: async () => ({ nativeAgentModeEnabled: true }) });
+  await stale;
+  assert.equal(c.mounted.length, 1, 'Logout must invalidate an in-flight build');
+  const failure = c.buildFrostWidget();
+  pending.shift()({ ok: false });
+  await failure;
+  assert.equal(c.mounted.length, 1, 'Config failure must not mount a success-shaped legacy drawer');
+  assert.match(notice.textContent, /Reload to retry/);
+  assert.equal(errors.length, 1);
+  assert.equal(c.authChecked, false);
+  c.authChecked = false;
+  const legacy = c.buildFrostWidget();
+  pending.shift()({ ok: true, json: async () => ({ nativeAgentModeEnabled: false }) });
+  await legacy;
+  assert.deepEqual(c.mounted, [true, false], 'Explicit non-native installations retain legacy behavior');
+  console.log('ok delayed startup config: native first mount, logout fence, explicit failure and legacy control');
+}
+
+async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { main };

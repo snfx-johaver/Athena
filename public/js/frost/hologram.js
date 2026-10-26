@@ -219,7 +219,7 @@ export function invitationAvailable(state) {
 }
 
 export function hologramBounds(panelWidth, placement = 'chat') {
-  if (placement === 'corner') return { width: 156, height: 156*176/400 };
+  if (placement === 'corner') return { width: Math.max(0, Math.min(312, panelWidth)), height: 176 };
   return {
     height: 176,
     width: Math.max(0, Math.min(400, panelWidth-32)),
@@ -416,7 +416,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=9';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=10';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);

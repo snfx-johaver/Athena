@@ -6,6 +6,21 @@
 })(typeof globalThis === 'object' ? globalThis : this, function() {
   'use strict';
 
+  function navigationUrl(text) {
+    if (typeof text !== 'string') return null;
+    var match = text.trim().match(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open(?:\s+(?:a|the))?(?:\s+browser)?(?:\s+(?:to|at))?|navigate\s+to|go\s+to|browse\s+to)\s+((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'`]*)?)(?:\s+please)?[.!]?$/i);
+    if (!match) return null;
+    var value = match[1];
+    if (value.endsWith('.') && !value.includes('?') && !value.includes('#')) value = value.slice(0, -1);
+    try {
+      var url = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value);
+      return ['http:', 'https:'].includes(url.protocol) && url.hostname && !url.username && !url.password
+        ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
   function framePoint(frame, bounds, clientX, clientY) {
     if (!frame || !bounds || bounds.width <= 0 || bounds.height <= 0
         || ![frame.width, frame.height].every(function(value) { return Number.isFinite(value) && value > 0; })) {
@@ -99,7 +114,14 @@
         throw new Error('Open an authenticated native conversation first.');
       }
       binding = next;
-      return request('state');
+      var token = generation;
+      var state = await request('state');
+      if (!state || !current(token) || !next.url) return state;
+      var opened = await request('open', { url: next.url });
+      if (opened && (!opened.dashboard || !opened.dashboard.running || !opened.frame)) {
+        throw new Error('OpenClaw did not return a running browser with a screenshot. Refresh its view before retrying.');
+      }
+      return opened;
     }
     return { open: open, request: request, close: close,
       click: function(bounds, clientX, clientY) {
@@ -112,9 +134,9 @@
     options = options || {};
     var doc = options.document || document;
     var host = doc.createElement('section');
-    host.className = 'frost-native-browser';
+    host.className = 'frost-native-browser' + (options.host ? ' is-embedded' : '');
     host.hidden = true;
-    host.setAttribute('role', 'dialog');
+    host.setAttribute('role', options.host ? 'region' : 'dialog');
     host.setAttribute('aria-label', 'Native OpenClaw Browser');
     var heading = doc.createElement('h2');
     heading.textContent = 'OpenClaw Browser';
@@ -241,7 +263,7 @@
       }
     });
     host.append(heading, status, navigation, select, toolbar, screen, textForm);
-    doc.body.appendChild(host);
+    (options.host || doc.body).appendChild(host);
     var returnFocus;
     var accountScope = options.accountScope;
     function closeView() {
@@ -264,7 +286,10 @@
         returnFocus = doc.activeElement;
         host.hidden = false;
         address.focus();
-        return controller.open(binding).catch(function(error) { status.textContent = error.message; });
+        return controller.open(binding).catch(function(error) {
+          status.textContent = error.message;
+          throw error;
+        });
       },
       close: closeView,
       unavailable: function(message) {
@@ -274,5 +299,5 @@
       },
     };
   }
-  return { mount: mount, createController: createController, framePoint: framePoint };
+  return { mount: mount, createController: createController, framePoint: framePoint, navigationUrl: navigationUrl };
 });

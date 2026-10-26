@@ -8345,9 +8345,11 @@
   (function initFrost() {
     // Only build the widget after auth check confirms logged in
     var authChecked = false;
+    var frostBuildGeneration = 0;
     var frostNodes = [];
 
     function teardownFrostWidget() {
+      frostBuildGeneration++;
       if (window.Frost && window.Frost.voiceController
         && typeof window.Frost.voiceController.dismiss === 'function') {
         window.Frost.voiceController.dismiss();
@@ -8362,9 +8364,31 @@
       authChecked = false;
     }
 
-    function buildFrostWidget() {
+    async function buildFrostWidget() {
       if (authChecked) return;
       authChecked = true;
+      var buildGeneration = ++frostBuildGeneration;
+      var startupConfig;
+      try {
+        var configResponse = await fetch('/api/ai/config', { cache: 'no-store' });
+        if (!configResponse.ok) throw new Error('Frost configuration could not be loaded.');
+        startupConfig = await configResponse.json();
+        if (!startupConfig || typeof startupConfig.nativeAgentModeEnabled !== 'boolean') {
+          throw new Error('Frost configuration is invalid.');
+        }
+      } catch (error) {
+        if (buildGeneration !== frostBuildGeneration) return;
+        authChecked = false;
+        console.error('[Frost] Startup configuration failed:', error.message);
+        var startupNotice = document.querySelector('.frost-page-loading');
+        if (startupNotice) {
+          startupNotice.textContent = error.message + ' Reload to retry.';
+          startupNotice.setAttribute('role', 'alert');
+        }
+        return;
+      }
+      if (buildGeneration !== frostBuildGeneration || !authChecked) return;
+      window.SNFXNativeAgentModeEnabled = startupConfig.nativeAgentModeEnabled;
 
       // Public-safe projection of the canonical Frost voice constitution.
       // Identity and operating boundaries stay in the private vault; the
@@ -8667,7 +8691,7 @@
       }
 
       // Load configured default chat model from integrations
-      fetch('/api/ai/config').then(function(r) { return r.json(); }).then(function(cfg) {
+      Promise.resolve(startupConfig).then(function(cfg) {
         if (cfg && cfg.chatModel) {
           configuredChatModel = cfg.chatModel;
           if (!modelSelectionTouched) currentModel = cfg.chatModel;
@@ -8964,7 +8988,7 @@
         syncVoiceMuteControl();
       });
 
-      orb.appendChild(muteBtn);
+      orb.querySelector('.frost-orb-cloud').appendChild(muteBtn);
       document.body.appendChild(orb);
       document.body.appendChild(panel);
       frostNodes = [orb, muteBtn, panel];
@@ -9072,6 +9096,7 @@
       var closeBtn = panel.querySelector('.frost-close-btn');
       var currentConversationId = '';
       var nativeBrowserView = null;
+      var nativeBrowserOpening = false;
       var browserConversationGeneration = 0;
       var historyClearGeneration = 0;
       var historyClearing = false;
@@ -11217,6 +11242,8 @@
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
         if (window.SNFXNativeAgentModeEnabled === true) {
+          var navigation = tryNativeBrowserNavigation(text, signal);
+          if (navigation) return navigation;
           var nativeLast = chatHistory[chatHistory.length - 1];
           if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
             chatHistory.push({ role: 'user', content: text, channel: 'agent' });
@@ -11274,33 +11301,80 @@
         });
       };
 
-      window.addEventListener('frost:browser-task-launch', function(event) {
-        if (window.SNFXNativeAgentModeEnabled === true) {
-          if (!window.SNFXNativeBrowser || historyClearing) {
-            if (event && event.detail) event.detail.error = 'Native browser UI is unavailable.';
-            return;
-          }
-          if (!nativeBrowserView) nativeBrowserView = window.SNFXNativeBrowser.mount({ accountScope: mcpAccountScope });
-          var generation = browserConversationGeneration;
-          var browserAccountScope = mcpAccountScope;
-          ensureConversation('Browser').then(function(id) {
-            if (!id || generation !== browserConversationGeneration || browserAccountScope !== mcpAccountScope) return;
-            return nativeBrowserView.open({
+      function openNativeBrowser(url, signal) {
+        if (!window.SNFXNativeBrowser || historyClearing) {
+          return Promise.reject(new Error('Native browser UI is unavailable.'));
+        }
+        if (signal && signal.aborted) return Promise.resolve(null);
+        if (nativeBrowserOpening) return Promise.reject(new Error('A native browser operation is already pending.'));
+        var hostDetail = { error: 'The Frost Browser widget is unavailable.' };
+        window.dispatchEvent(new CustomEvent('frost:native-browser-host', { detail: hostDetail }));
+        if (!hostDetail.host || hostDetail.error) {
+          return Promise.reject(new Error(hostDetail.error || 'The Frost Browser widget is unavailable.'));
+        }
+        if (!nativeBrowserView) nativeBrowserView = window.SNFXNativeBrowser.mount({
+          accountScope: mcpAccountScope, host: hostDetail.host,
+        });
+        var view = nativeBrowserView;
+        var generation = browserConversationGeneration;
+        var browserAccountScope = mcpAccountScope;
+        nativeBrowserOpening = true;
+        var stop = function() { view.close(); };
+        if (signal) signal.addEventListener('abort', stop, { once: true });
+        return ensureConversation('Browser').then(function(id) {
+          if (!id || generation !== browserConversationGeneration || browserAccountScope !== mcpAccountScope
+              || signal && signal.aborted) return null;
+          return view.open({
               conversationId: id,
+              url: url,
               isCurrent: function() {
                 return generation === browserConversationGeneration && currentConversationId === id
                   && browserAccountScope === mcpAccountScope
-                  && window.SNFXNativeAgentModeEnabled === true && !historyClearing;
+                  && window.SNFXNativeAgentModeEnabled === true && !historyClearing
+                  && !(signal && signal.aborted);
               },
             });
-          }).catch(function(error) {
-            if (generation === browserConversationGeneration && browserAccountScope === mcpAccountScope) {
-              nativeBrowserView.unavailable(error.message || 'Native browser could not open.');
-            }
+        }).then(function(result) {
+          if (result && generation === browserConversationGeneration && browserAccountScope === mcpAccountScope) {
+            window.dispatchEvent(new CustomEvent('frost:browser-task', {
+              detail: { label: 'OpenClaw Browser', status: result.frame ? 'snapshot received' : 'ready — enter an address' },
+            }));
+          }
+          return result;
+        }).catch(function(error) {
+          if (generation !== browserConversationGeneration || browserAccountScope !== mcpAccountScope
+              || signal && signal.aborted) return null;
+          view.unavailable(error.message || 'Native browser could not open.');
+          throw error;
+        }).finally(function() {
+          if (signal) signal.removeEventListener('abort', stop);
+          nativeBrowserOpening = false;
+        });
+      }
+
+      function tryNativeBrowserNavigation(text, signal) {
+        if (!window.SNFXNativeBrowser) return null;
+        var url = window.SNFXNativeBrowser.navigationUrl(text);
+        if (!url) return null;
+        if (chatInFlight || nativeConversationReadOnly) {
+          return Promise.reject(new Error('Wait for the current native conversation to finish before opening its browser.'));
+        }
+        return openNativeBrowser(url, signal).then(function(view) {
+          return view ? { status: 'completed', surface: 'native-browser' } : null;
+        });
+      }
+
+      window.addEventListener('frost:browser-task-launch', function(event) {
+        if (window.SNFXNativeAgentModeEnabled === true) {
+          var operation = openNativeBrowser().catch(function(error) {
+            if (event && event.detail) event.detail.error = error.message;
+            window.dispatchEvent(new CustomEvent('frost:browser-task', {
+              detail: { error: error.message, status: 'failed' },
+            }));
           });
           if (event && event.detail) {
             delete event.detail.error;
-            event.detail.opened = true;
+            event.detail.operation = operation;
           }
           return;
         }
@@ -11339,7 +11413,33 @@
             return;
           }
           if (!text && !attachments.length) return;
+          var navigation = !attachments.length && tryNativeBrowserNavigation(text);
+          if (navigation) {
+            var draft = inputEl.value;
+            var navigationGeneration = browserConversationGeneration;
+            isStreaming = true;
+            sendBtn.disabled = true;
+            navigation.then(function(result) {
+              if (result && navigationGeneration === browserConversationGeneration && inputEl.value === draft) {
+                inputEl.value = '';
+                inputEl.style.height = 'auto';
+              }
+            }).catch(function(error) {
+              if (navigationGeneration === browserConversationGeneration) {
+                appendMessage('assistant', 'Browser could not open: ' + error.message);
+              }
+            }).finally(function() {
+              if (navigationGeneration === browserConversationGeneration) {
+                isStreaming = false;
+                sendBtn.disabled = false;
+              }
+            });
+            return;
+          }
           var objective = text || 'Please review the attached files.';
+          window.dispatchEvent(new CustomEvent('frost:widget-context', {
+            detail: { text: objective, presentationOnly: true },
+          }));
           var displayed = objective + (attachments.length
             ? '\n\nAttached: ' + attachments.map(function(file) { return file.fileName; }).join(', ') : '');
           appendMessage('user', displayed);

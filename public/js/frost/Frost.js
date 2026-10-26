@@ -12,7 +12,7 @@ import { VoiceController } from './VoiceController.js?v=99';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=15';
+import { mountFrostHologram } from './hologram.js?v=16';
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -1564,8 +1564,8 @@ async function setupVoice() {
     browserTaskLaunch.addEventListener('click', function() {
       const detail = { error: 'Browser surface is unavailable' };
       window.dispatchEvent(new CustomEvent('frost:browser-task-launch', { detail }));
-      browserTasksBody.textContent = detail.error || 'Browser ready — enter an address';
-      browserTasksBody.dataset.state = detail.error ? 'failed' : 'ready';
+      browserTasksBody.textContent = detail.error || (detail.operation ? 'Connecting to OpenClaw Browser…' : 'Browser ready — enter an address');
+      browserTasksBody.dataset.state = detail.error ? 'failed' : detail.operation ? 'connecting' : 'ready';
     });
     const browserTasksHeading = document.createElement('div');
     browserTasksHeading.className = 'frost-cc-browser-heading';
@@ -2471,6 +2471,22 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
+    const nativeBrowserHost = document.createElement('div');
+    browserTasksPanel.appendChild(nativeBrowserHost);
+    window.addEventListener('frost:native-browser-host', event => {
+      if (!event.detail || window.SNFXNativeAgentModeEnabled !== true) return;
+      if (modes.mode !== 'command-center') {
+        event.detail.error = 'Open Frost before opening its Browser widget.';
+        return;
+      }
+      const result = presentBrowserTasks('native_browser_requested');
+      if (!result.ok || result.mode !== 'active') {
+        event.detail.error = result.message || 'The Browser widget is unavailable. Enable it in widget settings.';
+        return;
+      }
+      event.detail.host = nativeBrowserHost;
+      delete event.detail.error;
+    });
     function presentRequestFlow(reason, source = 'local-intent') {
       return presentationCoordinator.present({
         type: 'widget.present',
@@ -3325,7 +3341,7 @@ async function setupVoice() {
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
       if (modes.mode !== 'command-center') return;
-      const commandResult = handleWidgetCommand(event.detail?.text);
+      const commandResult = event.detail?.presentationOnly ? null : handleWidgetCommand(event.detail?.text);
       if (commandResult?.handled) {
         if (event.detail && typeof event.detail === 'object') event.detail.result = commandResult;
         if (event.cancelable) event.preventDefault();
@@ -4787,8 +4803,8 @@ async function setupVoice() {
     heardEl.className = 'frost-heard';
     heardEl.setAttribute('aria-live', 'polite');
     heardEl.style.cssText = [
-      'position:fixed', 'bottom:34px', 'left:200px', 'z-index:9001',
-      'max-width:min(420px, calc(100vw - 216px))', 'box-sizing:border-box',
+      'position:fixed', 'bottom:220px', 'left:28px', 'z-index:9001',
+      'max-width:min(420px, calc(100vw - 56px))', 'box-sizing:border-box',
       'padding:6px 10px', 'border-radius:10px',
       'font-size:11px', 'line-height:1.35', 'letter-spacing:0.3px',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
@@ -5022,8 +5038,10 @@ async function setupVoice() {
       const nativeTurn = window.SNFXNativeAgentModeEnabled === true
         && window.SNFXFrostChatRouteSelection?.mode === 'agent'
         && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
-      if (!nativeTurn && !parseWidgetCommand(text)) {
-        window.dispatchEvent(new CustomEvent('frost:widget-context', { detail: { text } }));
+      if (nativeTurn || !parseWidgetCommand(text)) {
+        window.dispatchEvent(new CustomEvent('frost:widget-context', {
+          detail: { text, presentationOnly: nativeTurn },
+        }));
       }
       if (window._frostPersistChatMessage) {
         window._frostPersistChatMessage('user', text, {

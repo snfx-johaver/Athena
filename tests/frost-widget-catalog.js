@@ -114,7 +114,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /const handleWidgetCommand = text =>/);
   assert.match(frost, /if \(isExplicitWidgetCommand\(text\)\) \{[\s\S]*?applyTargetedWidgetCommand\(command, text\)/);
   assert.match(frost, /window\.SNFXHandleWidgetCommand = handleWidgetCommand/);
-  assert.match(frost, /const commandResult = handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
+  assert.match(frost, /const commandResult = event\.detail\?\.presentationOnly \? null : handleWidgetCommand\(event\.detail\?\.text\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(frost, /removeWidget\(panel\)/);
   assert.match(frost, /setWidgetMinimized\(panel, command\.action === 'minimize'\)/);
   assert.match(frost, /if \(command\.all\)/);
@@ -130,7 +130,7 @@ check('chat context reveals relevant widgets without replacing normal chat', () 
   assert.match(frost, /widgetRegistry\.get\('request-flow'\)/);
   assert.doesNotMatch(frost, /frost-cc-visual-open/);
   assert.match(frost, /tryWidgetTask: \(text\)/);
-  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(!nativeTurn && !parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'/);
+  assert.match(frost, /appendMessageToChat\(panel, 'user', text\);[\s\S]*?if \(nativeTurn \|\| !parseWidgetCommand\(text\)\)[\s\S]*?window\.dispatchEvent\(new CustomEvent\('frost:widget-context'[\s\S]*?presentationOnly: nativeTurn/);
   assert.match(frost, /modes\.mode !== 'command-center'/);
   assert.match(frost, /setWidgetMinimized\(panel, false\)/);
   assert.match(frost, /panel\.classList\.add\('is-context-widget'\)/);

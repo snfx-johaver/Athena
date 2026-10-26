@@ -288,19 +288,28 @@ check('enlarged overlapping centerpiece remains bounded by available panel width
   assert.equal(f.hologramBounds(390).width, 358);
   assert.equal(f.hologramBounds(20).width, 0);
 });
-check('corner uses the same hologram mount at a uniformly smaller aspect ratio', () => {
+check('corner keeps the full-size visible core instead of shrinking the rendered artwork', () => {
   const corner = fixture();
   corner.panel.classList.remove('open');
   const bounds = corner.hologramBounds(200, 'corner');
-  assert.equal(bounds.width, 156);
-  assert.equal(bounds.height/176, bounds.width/400);
+  assert.equal(bounds.width, 200);
+  assert.equal(bounds.height, 176);
+  const coreDiameter = size => .665 * size.height / 1.22;
+  assert.ok(coreDiameter(bounds) >= 95, 'Measure the visible shell, not its CSS wrapper');
+  assert.ok(coreDiameter({ height: 68.64 }) < 38, 'The old renderer must fail the visible-size requirement');
+  assert.equal(corner.hologramBounds(800, 'corner').width, 312);
+  assert.equal(corner.hologramBounds(264, 'corner').width, 264);
+  assert.match(css, /\.frost-orb\.frost-hologram-mounted\s*\{[^}]*zoom:\s*1\.25/,
+    'The homepage must cancel the site-wide 80% density like the command center');
+  assert.match(app, /orb\.querySelector\('\.frost-orb-cloud'\)\.appendChild\(muteBtn\)/,
+    'The mute button must anchor beside the visible core, not the wide decorative canvas');
   const handle = corner.mountFrostHologram({
     panel: corner.panel, placement: 'corner',
     readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
   });
   assert.ok(handle);
-  assert.equal(corner.orb.children[0].style.width, '156px');
-  assert.equal(corner.orb.children[0].style.height, '68.64px');
+  assert.equal(corner.orb.children[0].style.width, '312px');
+  assert.equal(corner.orb.children[0].style.height, '176px');
   assert.equal(corner.panel.classList.contains('frost-hologram-mounted'), true);
   handle.dispose();
   assert.equal(corner.panel.classList.contains('frost-hologram-mounted'), false);
@@ -441,14 +450,14 @@ check('transcription pill clears the corner avatar and stays inside narrow viewp
     + '\nglobalThis.pill = ensureHeardEl();', context);
   const styles = Object.fromEntries(context.pill.style.cssText.split(';')
     .map(rule => rule.split(/:(.*)/s).slice(0, 2)));
-  assert.equal(styles.left, '200px');
+  assert.equal(styles.left, '28px');
   assert.equal(styles['box-sizing'], 'border-box');
-  assert.equal(styles['max-width'], 'min(420px, calc(100vw - 216px))');
+  assert.equal(styles['max-width'], 'min(420px, calc(100vw - 56px))');
   const left = parseFloat(styles.left);
-  assert.ok(left - (28 + f.hologramBounds(800, 'corner').width) >= 16,
-    'The pill must have a real gap from the entire corner hologram');
+  assert.ok(parseFloat(styles.bottom) - (28 + f.hologramBounds(800, 'corner').height) >= 16,
+    'The pill must have a real vertical gap from the entire corner hologram');
   for (const viewport of [320, 375, 768, 1920]) {
-    assert.ok(left + Math.min(420, viewport - 216) <= viewport - 16);
+    assert.ok(left + Math.min(420, viewport - 56) <= viewport - 16);
   }
 });
 check('only existing states map to listening and processing; idle is not success', () => {

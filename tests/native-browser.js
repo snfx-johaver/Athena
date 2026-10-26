@@ -18,6 +18,21 @@ const ui = require('../public/js/frost/nativeBrowser');
 const id = 'e96baba3-8634-4c07-8bf2-7aa878184e3a';
 const agent = { id, mode: 'agent', provider: 'openclaw' };
 const image = { mimeType: 'image/jpeg', image: '/9j/2Q==', width: 800, height: 600, url: 'https://fixture.invalid/' };
+test('simple URL controls are narrow, explicit and never consume compound, quoted or negated objectives', () => {
+  for (const [text, url] of [
+    ['Open a browser to google.com.', 'https://google.com/'],
+    ['Please open https://example.com/path?q=1', 'https://example.com/path?q=1'],
+    ['Can you navigate to www.example.com', 'https://www.example.com/'],
+    ['Go to https://example.com/path please', 'https://example.com/path'],
+    ['Open the browser at example.com', 'https://example.com/'],
+  ]) assert.equal(ui.navigationUrl(text), url, text);
+  for (const text of [null, '', 'Do not open a browser to example.com', 'Never open https://example.com',
+    'Explain "Open https://example.com"', 'Open https://example.com and sign in',
+    'Search for weather in a browser', 'Open javascript:alert(1)', 'Open file:///private',
+    'Open https://user:password@example.com', 'Open a browser', 'What is example.com?',
+    'Open https://example.com then fill the form']) assert.equal(ui.navigationUrl(text), null, text);
+});
+
 function fixture(create = createNativeBrowser) {
   const calls = [];
   let sessionKey;
@@ -400,6 +415,41 @@ test('actual browser controller uses native-only routes, correct coordinate scal
     },
   });
 
+  test('explicit native navigation inspects then opens the requested URL once and requires real browser evidence', async () => {
+    const f = fixture();
+    const requests = [];
+    let current = true;
+    const controller = ui.createController({ render() {}, status() {},
+      fetch: async (url, options) => {
+        const operation = url.split('/').at(-1);
+        const body = JSON.parse(options.body);
+        requests.push({ operation, body });
+        return { ok: true, json: async () => f.execute(operation, body) };
+      } });
+    const target = 'https://fixture.invalid/requested';
+    const result = await controller.open({ conversationId: id, url: target, isCurrent: () => current });
+    assert.equal(result.dashboard.running, true);
+    assert.deepEqual(result.frame, image);
+    assert.deepEqual(requests.map(request => request.operation), ['state', 'open']);
+    assert.deepEqual(requests[1].body, { url: target, name: 'snfx-browser', instanceId: 'browser-instance-1' });
+    assert.equal(f.calls.filter(call => call.params.path === '/navigate').length, 1);
+    const incomplete = ui.createController({ render() {}, status() {},
+      fetch: async () => ({ ok: true, json: async () => ({
+        available: true, dashboards: [], dashboard: null,
+      }) }) });
+    await assert.rejects(incomplete.open({ conversationId: id, url: target, isCurrent: () => true }), /running browser/);
+    let calls = 0;
+    const retired = ui.createController({ render() {}, status() {},
+      fetch: async () => {
+        calls++;
+        current = false;
+        return { ok: true, json: async () => ({ available: true, dashboards: [], dashboard: null }) };
+      } });
+    current = true;
+    assert.equal(await retired.open({ conversationId: id, url: target, isCurrent: () => current }), null);
+    assert.equal(calls, 1, 'Retirement during inspect must prevent opening any URL');
+  });
+
   await controller.open({ conversationId: id, isCurrent: () => current });
   await controller.click({ left: 10, top: 20, width: 400, height: 300 }, 110, 95);
   assert.deepEqual(JSON.parse(requests.at(-1).options.body), {
@@ -438,7 +488,8 @@ test('mounted native Browser controls display fixture frame data and erase scree
     doc.createElement = tag => new Element(tag);
     const requests = [];
     const running = new Set();
-    const mounted = ui.mount({ document: doc, accountScope: 'scope-one',
+    const widget = new Element('browser-widget');
+    const mounted = ui.mount({ document: doc, host: widget, accountScope: 'scope-one',
       fetch: async (url, options) => {
         const operation = url.split('/').at(-1);
         const body = JSON.parse(options.body);
@@ -455,7 +506,10 @@ test('mounted native Browser controls display fixture frame data and erase scree
           ...operation !== 'state' && operation !== 'pause' ? { frame: { ...image, url: viewUrl } } : {},
         }) };
       } });
-    const host = doc.body.children[0];
+    assert.equal(doc.body.children.length, 0, 'The native view must be embedded in the designed widget, not a body overlay');
+    const host = widget.children[0];
+    assert.equal(host.attributes.role, 'region');
+    assert.match(host.className, /\bis-embedded\b/);
     const flatten = element => [element, ...element.children.flatMap(flatten)];
     const controls = flatten(host);
     const screenshot = controls.find(element => element.tag === 'img');
@@ -502,29 +556,91 @@ test('mounted native Browser controls display fixture frame data and erase scree
 
 test('native launcher executes the shipped handler without changing chat draft or invoking the legacy worker', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
-  const start = source.indexOf("      window.addEventListener('frost:browser-task-launch'");
+  const start = source.indexOf('      function openNativeBrowser(');
   const end = source.indexOf('\n      function sendMessage()', start);
   assert.ok(start > 0 && end > start);
   let listener;
   let opened;
+  const widget = {};
+  const events = [];
   const draft = { value: 'Keep my unsent draft' };
   const context = {
     window: { SNFXNativeAgentModeEnabled: true, SNFXNativeBrowser: { mount: () => ({
-      open: value => { opened = value; }, close() {}, unavailable: message => { throw new Error(message); },
-    }) }, addEventListener: (_event, fn) => { listener = fn; } },
-    historyClearing: false, nativeBrowserView: null, browserConversationGeneration: 4,
+      open: async value => { opened = value; return { dashboards: [] }; }, close() {}, unavailable: message => { throw new Error(message); },
+    }) }, addEventListener: (_event, fn) => { listener = fn; },
+      dispatchEvent(event) {
+        events.push(event);
+        if (event.type === 'frost:native-browser-host') { event.detail.host = widget; delete event.detail.error; }
+      } },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    historyClearing: false, nativeBrowserView: null, nativeBrowserOpening: false, browserConversationGeneration: 4,
     mcpAccountScope: 'fixture-scope', currentConversationId: id, inputEl: draft,
     ensureConversation: async () => id,
   };
   vm.runInNewContext(source.slice(start, end), context);
   const detail = { error: 'Old error' };
   listener({ detail });
-  await new Promise(resolve => setImmediate(resolve));
+  await detail.operation;
   assert.equal(draft.value, 'Keep my unsent draft');
   assert.equal(detail.error, undefined);
-  assert.equal(detail.opened, true);
+  assert.ok(detail.operation instanceof Promise || typeof detail.operation.then === 'function');
   assert.equal(opened.conversationId, id);
   assert.equal(opened.isCurrent(), true);
   context.browserConversationGeneration++;
   assert.equal(opened.isCurrent(), false);
+});
+
+test('shipped native text and voice route simple URLs once; compound requests and attachments stay native model turns', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const voiceStart = source.indexOf('      window._frostTryAgentTask = function(text, options) {');
+  const voiceEnd = source.indexOf('\n      function openNativeBrowser(', voiceStart);
+  const textStart = source.indexOf('      function sendMessage() {');
+  const textEnd = source.indexOf('\n        if (!text) return;\n        var publicSources', textStart);
+  assert(voiceStart > 0 && voiceEnd > voiceStart && textStart > 0 && textEnd > textStart);
+  const controls = [];
+  const modelTurns = [];
+  const presentations = [];
+  let attachments = [];
+  const context = vm.createContext({
+    window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => presentations.push(event.detail) },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    historyClearGeneration: 0, browserConversationGeneration: 1,
+    historyClearing: false, isStreaming: false, chatHistory: [],
+    sendBtn: { disabled: false }, inputEl: { value: '', style: {} },
+    nativeComposer: { prepare: () => attachments, report: message => { throw new Error(message); } },
+    appendMessage() {}, persistDurableMessage() {},
+    tryNativeBrowserNavigation: text => {
+      const url = ui.navigationUrl(text);
+      if (!url) return null;
+      controls.push(url);
+      return Promise.resolve({ status: 'completed', surface: 'native-browser' });
+    },
+    doAgentTask: (...args) => { modelTurns.push(args); return Promise.resolve({ status: 'completed' }); },
+  });
+  vm.runInContext(source.slice(voiceStart, voiceEnd) + source.slice(textStart, textEnd) + '\n}', context);
+  context.inputEl.value = 'Open a browser to example.com.';
+  context.sendMessage();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controls.length, 1);
+  assert.equal(modelTurns.length, 0, 'A direct browser control cannot also launch a model turn');
+  assert.equal(context.inputEl.value, '');
+  await context.window._frostTryAgentTask('Open https://fixture.invalid/');
+  assert.equal(controls.length, 2);
+  assert.equal(modelTurns.length, 0);
+  const complex = 'Open https://example.com and search for documentation';
+  context.inputEl.value = complex;
+  context.sendMessage();
+  assert.equal(modelTurns.length, 1);
+  assert.equal(modelTurns[0][0], complex);
+  assert.equal(presentations.at(-1).presentationOnly, true);
+  context.inputEl.value = 'What time is it?';
+  context.sendMessage();
+  assert.equal(modelTurns.length, 2);
+  assert.equal(presentations.at(-1).text, 'What time is it?');
+  attachments = [{ fileName: 'fixture.txt' }];
+  context.inputEl.value = 'Open https://example.com';
+  context.sendMessage();
+  assert.equal(controls.length, 2);
+  assert.equal(modelTurns.length, 3, 'Attached objectives must retain their files and model transport');
+  assert.equal(modelTurns.at(-1)[4].attachments, attachments);
 });

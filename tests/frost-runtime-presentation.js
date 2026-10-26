@@ -260,17 +260,65 @@ async function main() {
   const onTranscript = vm.runInNewContext(`(${transcript})`, {
     window: voiceWindow, appendMessageToChat: () => {}, panel: {},
     voiceHistoryClearGeneration: 0, parseWidgetCommand: () => null,
-    CustomEvent: class { constructor(type) { this.type = type; } },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
   });
   onTranscript('show the browser task widget');
-  assert.equal(dispatched.length, 0, 'Native voice intent must reach main, not local widget intent interception');
+  assert.equal(dispatched.length, 1, 'Native voice still presents relevant widgets');
+  assert.equal(dispatched[0].detail.presentationOnly, true, 'Presentation cannot intercept a native model turn');
   voiceWindow.SNFXFrostChatRouteSelection.mode = 'direct';
   onTranscript('show the browser task widget');
-  assert.equal(dispatched.length, 1, 'Direct voice preserves contextual widget handling');
+  assert.equal(dispatched.length, 2, 'Direct voice preserves contextual widget handling');
+  assert.equal(dispatched[1].detail.presentationOnly, false);
   voiceWindow.SNFXFrostChatRouteSelection.mode = 'agent';
   voiceWindow.SNFXNativeAgentModeEnabled = false;
   onTranscript('show the browser task widget');
-  assert.equal(dispatched.length, 2, 'Default-off preserves the existing voice path');
+  assert.equal(dispatched.length, 3, 'Default-off preserves the existing voice path');
+  {
+    const contextStart = frost.indexOf("    window.addEventListener('frost:widget-context', event => {");
+    const contextEnd = frost.indexOf("    window.addEventListener('frost:request-path'", contextStart);
+    assert(contextStart > 0 && contextEnd > contextStart);
+    const handler = frost.slice(contextStart, contextEnd);
+    const intentSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'widgetContext.js'), 'utf8');
+    const intents = await import('data:text/javascript;base64,' + Buffer.from(intentSource).toString('base64'));
+    const presentations = [];
+    let contextualListener;
+    const context = vm.createContext({
+      ...intents,
+      ...Object.fromEntries([...new Set(handler.match(/\b\w+CoordinatorEnabled\b/g))].map(name => [name, false])),
+      clockCoordinatorEnabled: true, weatherCoordinatorEnabled: true,
+      modes: { mode: 'command-center' },
+      window: { addEventListener: (_name, listener) => { contextualListener = listener; } },
+      handleWidgetCommand: () => { throw new Error('Native presentation executed a local command'); },
+      module: { exports: {} }, capturePresentation: action => presentations.push(action),
+      presentationRequestId: () => 'fixture-widget-presentation',
+      shadowPresentation() {}, revealContextWidgets: () => [],
+    });
+    const presenterStart = frost.indexOf('    function presentClock(reason) {');
+    const presenterEnd = frost.indexOf('    function presentHomeAssistant(reason) {', presenterStart);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'widgetCoordinator.js'), 'utf8'), context);
+    vm.runInContext(`
+      const ids = new Set(['clock', 'weather']);
+      const presentationCoordinator = module.exports.createWidgetCoordinator({
+        activeWidgetIds: ids,
+        policy: { knownWidgetIds: ids, enabledWidgetIds: ids, authorizedWidgetIds: ids },
+        presenter: capturePresentation,
+      });
+      ${frost.slice(presenterStart, presenterEnd)}
+      ${handler}
+    `, context);
+    for (const text of ['What time is it?', "What's the weather today?"]) {
+      contextualListener({ detail: { text, presentationOnly: true }, cancelable: false });
+    }
+    assert.deepEqual(presentations.map(action => action.widgetId), ['clock', 'weather']);
+    for (const action of presentations) assert.deepEqual([...action.behavior], ['open', 'expand', 'focus', 'highlight']);
+    contextualListener({ detail: { text: 'Do not open the clock', presentationOnly: true }, cancelable: false });
+    assert.equal(presentations.length, 2, 'Negated presentation must not reveal the clock');
+    const oldHandler = handler.replace('event.detail?.presentationOnly ? null : ', '');
+    assert.notEqual(oldHandler, handler);
+    vm.runInContext(oldHandler, context);
+    assert.throws(() => contextualListener({ detail: { text: 'What time is it?', presentationOnly: true } }),
+      /local command/, 'CONTROL: restoring native command interception must fail');
+  }
   const routeStart = frost.indexOf('  function stopLegacyTalkForNativeRoute(event) {');
   const routeEnd = frost.indexOf("\n  window.addEventListener('snfx-frost-route'", routeStart);
   assert.ok(routeStart > 0 && routeEnd > routeStart);
