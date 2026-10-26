@@ -3301,7 +3301,7 @@ input:checked + .toggle-slider--auth {
 }
 .dash-storage-details {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   font-size: 11px;
 }
@@ -3310,12 +3310,23 @@ input:checked + .toggle-slider--auth {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 10px;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 16px;
   align-items: center;
 }
-.dash-storage-chip-name { color: var(--muted); }
-.dash-storage-chip-val { color: var(--text); font-weight: 600; }
+.dash-storage-chip-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.dash-storage-chip-val {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---- USERS PANEL ---- */
 .users-list {
