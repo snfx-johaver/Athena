@@ -52,7 +52,15 @@ evidence without replaying effects.
 
 Routine execution details stay in Activity. Conversation shows the answer,
 useful progress, existing approvals, failures and relevant uncertainty, rather
-than internal projection/coverage diagnostics. Delivery is not proof of visible
+than internal projection/coverage diagnostics. Each native reply also offers a
+collapsed **OpenClaw activity** disclosure. Expanding it reads bounded recorded
+tool inputs/results for the exact owned run, including failures, without model
+inference or replay. It does not change prompts, delay the reply or enter speech.
+The normal conversation no longer includes the internal root-response disclaimer.
+Long or older history can be partial/unavailable and is labelled accordingly;
+credential fields are redacted, thinking/system prompts are excluded, and tool
+results do not independently establish physical effects or descendant completion.
+Delivery is not proof of visible
 effect. The slide's principle #11 says "Reconcile only delegated work"; interpreted
 literally this conflicts with its own outcome-tracking loop and safe recovery of
 direct effects. Here it means no mandatory reconciliation workflow for simple

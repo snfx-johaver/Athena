@@ -894,16 +894,19 @@ async function testNativeRootRecovery() {
     const appendSource = app.match(/^      function appendMessage\(role, content, metadata\) \{[^]*?^      \}/m)[0];
     const rendered = [];
     const context = { formatMarkdown: value => value, appendExecutionVisibility() {},
+      window: { SNFXNativeExecutionDetails: { append(node, metadata) {
+        node.children.push({ taskId: metadata.taskId });
+      } } },
       document: { createElement: () => ({ children: [], appendChild(child) { this.children.push(child); } }) },
       messagesEl: { appendChild(node) { rendered.push(node); } } };
     vm.runInNewContext(`${appendSource}\nthis.append = appendMessage;`, context);
     resumed.messages.forEach(message => context.append(message.role, message.content, message.metadata));
     assert.equal(rendered[1].innerHTML, answer);
-    assert.match(rendered[1].children[0].textContent, /Native root response.*tracked separately/);
+    assert.equal(rendered[1].children[0].taskId, original.id);
     const snapshotSource = app.match(/onSnapshot: (function\(latest\) \{[^]*?)\n            \},\n            onEvent:/)[1] + '\n}';
-    const snapshotContext = { turn: { interrupted: false }, nativeDecisionInFlight: false,
+    const snapshotContext = { turn: { interrupted: false }, nativeTurn: false, nativeDecisionInFlight: false,
       nativeDecisionNeedsRefresh: false, visibleNativeApproval: null,
-      task: { title: 'Native cancellation' }, taskExecution: {}, cancelControl: {},
+      task: { title: 'Native cancellation' }, taskExecution: {}, cancelControl: { updateTask() {} },
       taskMessage: { innerHTML: '', appendChild() {} }, formatMarkdown: value => value,
       appendExecutionVisibility() {}, renderVisibleApproval() {} };
     vm.runInNewContext(`this.snapshot = ${snapshotSource}`, snapshotContext);

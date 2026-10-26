@@ -1371,6 +1371,7 @@ snfx-online/
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
     nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
+    nativeExecutionTrace.js   Bounded exact-run tool records for on-demand UI inspection
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
     embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
@@ -1472,6 +1473,7 @@ snfx-online/
       app.js                  Public site logic
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
+      native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
       scene.js                Three.js 3D scene
@@ -1591,6 +1593,7 @@ snfx-online/
     keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
     keeper-structured-knowledge.js Structured Keeper knowledge
     native-composer.js      Native file and text composer
+    native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
     nemotron-budget.js      Native model context budgeting
     nemotron-exact-fetch.js Exact model artifact fetch
     nemotron-template.js    Model template contracts

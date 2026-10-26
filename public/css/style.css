@@ -3268,6 +3268,37 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
   font-size: 10px;
   line-height: 1.35;
 }
+.frost-native-execution {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 12px;
+}
+.frost-native-execution summary {
+  cursor: pointer;
+  color: var(--text-secondary, #a8a6a3);
+  padding: 5px 0;
+}
+.frost-native-execution summary:focus-visible {
+  outline: 2px solid var(--accent, #6c8cff);
+  outline-offset: 2px;
+}
+.frost-native-execution-body {
+  max-height: 420px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.frost-native-execution-body details {
+  padding: 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+.frost-native-execution-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11px;
+}
 .frost-msg-execution-marker {
   display: inline-grid;
   width: 16px;

@@ -11254,10 +11254,7 @@
         div.className = 'frost-msg frost-msg-' + role;
         div.innerHTML = formatMarkdown(content);
         if (role === 'assistant' && metadata && metadata.nativeRootResponse === true) {
-          var rootLabel = document.createElement('div');
-          rootLabel.className = 'frost-msg-execution-reason';
-          rootLabel.textContent = 'Native root response. Task and descendant status are tracked separately.';
-          div.appendChild(rootLabel);
+          window.SNFXNativeExecutionDetails.append(div, metadata);
         }
         if (role === 'assistant' && typeof appendExecutionVisibility === 'function') {
           appendExecutionVisibility(div, metadata);
@@ -11879,6 +11876,9 @@
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
                 taskMessage.innerHTML = formatMarkdown(body);
+                if (nativeTurn) window.SNFXNativeExecutionDetails.append(taskMessage, {
+                  taskId: latest.id || task.id, runtimeId: 'openclaw', nativeRootResponse: true,
+                });
                 if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
