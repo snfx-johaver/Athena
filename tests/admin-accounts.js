@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const express = require('express');
 const session = require('express-session');
+const YAML = require('yaml');
 const { PGlite } = require('@electric-sql/pglite');
 const { credentialError, createAccountSessionGate } = require('../lib/adminAccounts');
 const sessionGuard = require('../lib/sessionGuard');
@@ -187,6 +188,26 @@ async function main() {
       'Bootstrap restriction must precede all static/public and privileged routes');
     await uiContracts(overview.data);
     await inventoryContracts();
+    const workflow = YAML.parse(read('.github/workflows/regression.yml'));
+    const integration = Object.values(workflow.jobs).flatMap(job => job.steps || [])
+      .find(step => step.name === 'Integration suites (site + security)');
+    const bootstrap = integration.run.match(/node <<'NODE'\n([^]*?)\nNODE/)?.[1];
+    assert(bootstrap, 'Full regression must exercise required first-login rotation before integration suites');
+    for (const password of [replacement, 'invalid']) {
+      await db.exec('DELETE FROM admin_users');
+      env.INITIAL_ADMIN_PASSWORD = initial;
+      await users.ensureAdmin();
+      const fixtureProcess = { env: { BASE_URL: origin, INITIAL_ADMIN_USERNAME: 'admin',
+        INITIAL_ADMIN_PASSWORD: initial, ADMIN_USER: 'ci-admin', ADMIN_PASS: password }, exitCode: 0 };
+      const workflowContext = vm.createContext({
+        require, fetch, process: fixtureProcess, console: { error() {} },
+      });
+      await vm.runInContext(bootstrap, workflowContext);
+      assert.equal(fixtureProcess.exitCode, password === replacement ? 0 : 1,
+        'Workflow bootstrap must observe both successful and rejected credential rotation');
+      assert(await users.verifyPassword(password === replacement ? 'ci-admin' : 'admin',
+        password === replacement ? replacement : initial));
+    }
     console.log('Admin accounts: disposable PostgreSQL migration/seed/rotation, real HTTP sessions, scoped Microsoft save, Users DOM and native form handler controls passed');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
