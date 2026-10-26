@@ -9,7 +9,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { control, onlyImageChanged, nativeInvariant: sealNativeInvariant, waitNativeHealthy } = require('./native-maintenance-operator.cjs');
 const { assertOwnerIdle } = require('../integrations/openclaw/guidance-sync.cjs');
-const { pin, cas, backupImage } = require('./deploy-native-maintenance.cjs');
+const { pin, cas, backupImage, backup, backupExecution } = require('./deploy-native-maintenance.cjs');
 
 async function main() {
   assert.equal(process.env.NATIVE_MAINTENANCE_DISPOSABLE, '1');
@@ -43,8 +43,8 @@ async function main() {
     volumes: [`${state}:/home/node/.openclaw`], environment: { NATIVE_MAINTENANCE_DISPOSABLE: '1' },
     labels: { 'snfx.maintenance.qualification': project }, mem_limit: '2g', cpus: 1, pids_limit: 256,
   } } };
-  function run(program, args) {
-    try { return execFileSync(program, args, { encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
+  function run(program, args, timeout = 120000) {
+    try { return execFileSync(program, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
     catch { throw new Error(`Disposable ${program} operation failed`); }
   }
   const dockerCompose = (...args) => run('docker', ['compose', '--project-name', project, '-f', composeFile, ...args]);
@@ -79,6 +79,45 @@ async function main() {
     const initial = await client.request('inventory');
     let latest = initial;
     assert.equal(initial.value, 'off');
+    const retained = path.join(state, 'root-retained-synthetic');
+    const captured = path.join(state, 'root-capture-synthetic');
+    for (const dir of [retained, captured]) fs.mkdirSync(dir, { mode: 0o700 });
+    fs.writeFileSync(path.join(retained, 'retained.txt'), 'synthetic retained bytes\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(retained, 'openclaw.json'), '{"historical":"not-current"}\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(captured, '.openclaw-private-update-capture'),
+      'openclaw-private-update-capture-v1\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(captured, 'excluded.txt'), 'synthetic excluded bytes\n', { mode: 0o600 });
+    const denied = spawnSync('docker', ['exec', id, 'openclaw', 'backup', 'create',
+      '--verify', '--json', '--output', '/tmp/node-backup.tar.gz'], { encoding: 'utf8', timeout: 120000 });
+    assert.notEqual(denied.status, 0);
+    assert((denied.stdout || '').includes('Private update capture marker is unreadable'));
+    await client.request('prepare');
+    const receipts = await backup({ nativeId: id, directory }, {
+      atomicJson: (file, value) => fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 }),
+    }, client, initial);
+    assert.deepEqual(receipts.map(receipt => receipt.kind), ['full', 'config']);
+    assert(receipts.every(receipt => receipt.verified && receipt.stagingRestored && pin(receipt.file).sha256 === receipt.sha256));
+    const temporary = JSON.parse(fs.readFileSync(path.join(directory, 'backup.private.json'))).temporary;
+    const validate = `const fs=require('fs'),path=require('path'),files=[];
+      function walk(p){for(const e of fs.readdirSync(p,{withFileTypes:true})){
+        const f=path.join(p,e.name);if(e.isDirectory())walk(f);else files.push(f);}}
+      walk(${JSON.stringify(`${temporary}/full-restore`)});
+      const retained=files.filter(f=>f.endsWith('/root-retained-synthetic/retained.txt'));
+      if(retained.length!==1||fs.readFileSync(retained[0],'utf8')!=='synthetic retained bytes\\n'
+        ||files.some(f=>f.endsWith('/root-capture-synthetic/excluded.txt')))throw Error('Private capture boundary failed');`;
+    run('docker', [...backupExecution(id, temporary), 'node', '-e', validate]);
+    await client.request('resume');
+    assert.equal(fs.statSync(retained).uid, 0);
+    assert.equal(fs.statSync(retained).mode & 0o777, 0o700);
+    console.log('PASS production backup path retains root-private data, excludes native capture markers, verifies fresh restores and preserves permissions');
+    const originalLease = await client.request('prepare');
+    assert(Number.isFinite(originalLease.expiresAtMs));
+    run('sleep', ['125'], 140000);
+    const renewedLease = await client.request('lease-status');
+    assert(renewedLease.expiresAtMs > originalLease.expiresAtMs + 60000,
+      'Separate native controller must renew even while the host event loop is blocked beyond original lease expiry');
+    await client.request('resume');
+    console.log('PASS same-connection renewal survives 125-second synchronous host block beyond original 120-second expiry');
     const nativeInvariant = info => {
       const { applicationInvariant } = require(process.env.NATIVE_MAINTENANCE_OWNER_DRIVER || './athena-existing-driver.js');
       return sealNativeInvariant(info, applicationInvariant,
@@ -130,6 +169,11 @@ async function main() {
     qualified = true;
   } finally {
     client?.detach();
+    if (!qualified) {
+      for (const file of fs.readdirSync(directory).filter(file => file.endsWith('-failure.private.json'))) {
+        console.error(fs.readFileSync(path.join(directory, file), 'utf8'));
+      }
+    }
     const ids = run('docker', ['ps', '-aq', '--filter', `label=snfx.maintenance.qualification=${project}`]).split('\n').filter(Boolean);
     for (const id of ids) {
       const info = inspect(id);

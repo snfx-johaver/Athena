@@ -1,8 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { replacementReview, imageOverride, onlyImageChanged, seal } = require('../scripts/native-maintenance-operator.cjs');
-const { transaction } = require('../scripts/deploy-native-maintenance.cjs');
+const { run, backupExecution, verifyRestoredBackup, transaction } = require('../scripts/deploy-native-maintenance.cjs');
 
 const oldId = '1'.repeat(64), newId = '2'.repeat(64), otherId = '3'.repeat(64);
 const base = `sha256:${'4'.repeat(64)}`, target = `sha256:${'5'.repeat(64)}`;
@@ -11,6 +14,63 @@ async function test(name, action) {
   await action(); checks++; console.log(`PASS ${name}`);
 }
 async function main() {
+  await test('recovery verifies exact manifest-mapped config, not historical namesakes or arbitrary database files', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'maintenance-restore-check-'));
+    const archiveRoot = 'synthetic-archive', source = '/home/node/.openclaw/openclaw.json';
+    const root = path.join(directory, archiveRoot), state = path.join(root, 'state');
+    const expected = '{"current":true}\n';
+    const hash = require('node:crypto').createHash('sha256').update(expected).digest('hex');
+    fs.mkdirSync(path.join(state, 'history'), { recursive: true });
+    const config = path.join(state, 'openclaw.json');
+    fs.writeFileSync(config, expected);
+    fs.writeFileSync(path.join(state, 'history', 'openclaw.json'), expected);
+    fs.writeFileSync(path.join(state, 'history', 'not-a-database.db'), 'historical opaque data');
+    const manifest = { schemaVersion: 1, archiveRoot, paths: { configPath: source },
+      assets: [{ sourcePath: '/home/node/.openclaw', archivePath: `${archiveRoot}/state` }], sqliteSnapshots: [] };
+    const save = () => fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify(manifest));
+    try {
+      save();
+      verifyRestoredBackup(directory, source, hash, false);
+      fs.writeFileSync(config, '{"wrong":true}');
+      assert.throws(() => verifyRestoredBackup(directory, source, hash, false), /Exact native config recovery mismatch/);
+      fs.writeFileSync(config, expected);
+      assert.throws(() => verifyRestoredBackup(directory, source, hash, true), /No recovered native database/);
+      manifest.assets[0].archivePath = '../outside';
+      save();
+      assert.throws(() => verifyRestoredBackup(directory, source, hash, false), /escapes native archive root/);
+      manifest.assets[0].archivePath = `${archiveRoot}/state`;
+      manifest.assets.push({ ...manifest.assets[0] });
+      save();
+      assert.throws(() => verifyRestoredBackup(directory, source, hash, false), /no unique native asset mapping/);
+    } finally { fs.rmSync(directory, { recursive: true }); }
+  });
+  await test('backup uses exact native paths and transient root-private environment only', () => {
+    const temporary = '/tmp/native-maintenance-backup-synthetic123';
+    const args = backupExecution(oldId, temporary);
+    assert.deepEqual(args, ['exec', '--user', '0', '--env', 'OPENCLAW_STATE_DIR=/home/node/.openclaw',
+      '--env', 'OPENCLAW_CONFIG_PATH=/home/node/.openclaw/openclaw.json', '--env', `HOME=${temporary}`,
+      '--env', `TMPDIR=${temporary}`, '--env', `XDG_CACHE_HOME=${temporary}/.cache`, oldId]);
+    for (const invalid of ['/home/node/.openclaw', temporary + '/../state', temporary + ';echo']) {
+      assert.throws(() => backupExecution(oldId, invalid));
+    }
+    assert.throws(() => backupExecution('unreviewed-container-name', temporary));
+  });
+  await test('failed backup command preserves private diagnostics without echoing content or reporting success', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'maintenance-failure-log-'));
+    const file = path.join(directory, 'failure.private.json');
+    try {
+      assert.throws(() => run(process.execPath, ['-e',
+        "process.stderr.write('synthetic-private-diagnostic');process.exit(17)"], 10000, file),
+      error => error.message.includes('status=17') && !error.message.includes('synthetic-private-diagnostic'));
+      const receipt = JSON.parse(fs.readFileSync(file));
+      assert.equal(receipt.status, 17);
+      assert.equal(receipt.stderr, 'synthetic-private-diagnostic');
+      if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o077, 0);
+    } finally {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+      fs.rmdirSync(directory);
+    }
+  });
   await test('image selection changes exactly one existing service image', () => {
     const before = { services: { native: { image: base, environment: { KEEP: 'unchanged' } }, app: { image: 'unchanged' } } };
     const after = imageOverride(before, 'native', base, target);

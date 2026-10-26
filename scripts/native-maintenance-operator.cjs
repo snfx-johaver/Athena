@@ -153,7 +153,14 @@ async function nativeClient(passwordFile, assertIdle) {
       assert(raw.valid);
       return {
         pid: status.pid, sessionCount: pages[0].totalCount,
-        configHash: cfg.hash, rawHash: sha(fs.readFileSync(raw.path)),
+        observedAt: new Date().toISOString(), pages: pages.length,
+        collectedSessions: pages.reduce((count, page) => count + page.sessions.length, 0),
+        activeSessions: pages.flatMap(page => page.sessions).filter(session => session.hasActiveRun === true).length,
+        activeWork: status.shutdownBudget?.activeWork,
+        writeCustodyCount: status.shutdownBudget?.writeCustody?.length,
+        degradedPlugins: status.degradedPlugins.length,
+        degradedSecretOwners: status.degradedSecretOwners?.length,
+        configPath: raw.path, configHash: cfg.hash, rawHash: sha(fs.readFileSync(raw.path)),
         invariant: invariant(raw.sourceConfig), value: raw.sourceConfig.skills?.workshop?.autonomous?.mode,
         applied: true, cronCount: cron.jobs.length,
         cronDefinitions: hash(cron.jobs.map(({ state, ...job }) => job)),
@@ -191,7 +198,7 @@ async function nativeClient(passwordFile, assertIdle) {
           assert(lease && !failedRenewal);
           const status = await call('gateway.suspend.status', { suspensionId: lease.suspensionId });
           assert.equal(status.status, 'ready');
-          result = { ready: true };
+          result = { ready: true, expiresAtMs: status.expiresAtMs };
         } else if (action === 'patch') {
           clearInterval(timer);
           await renewal;

@@ -5,15 +5,22 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { createHash } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { seal, read, replacementReview, imageOverride, onlyImageChanged, nativeInvariant: sealNativeInvariant,
   waitNativeHealthy, control } = require('./native-maintenance-operator.cjs');
 const { assertOwnerIdle } = require('../integrations/openclaw/guidance-sync.cjs');
 const { FILES } = require('../integrations/openclaw/maintenance-config.cjs');
 
-function run(program, args, timeout = 120000) {
+function run(program, args, timeout = 120000, privateFailureLog) {
   try { return execFileSync(program, args, { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
-  catch { throw new Error(`${program} operation failed; private intent retained if recovery is required`); }
+  catch (error) {
+    if (privateFailureLog) {
+      fs.writeFileSync(privateFailureLog, JSON.stringify({ status: error.status, signal: error.signal,
+        code: error.code, stdout: error.stdout?.toString(), stderr: error.stderr?.toString() }, null, 2) + '\n',
+      { flag: 'wx', mode: 0o600 });
+    }
+    throw new Error(`${program} operation failed (status=${error.status ?? 'unknown'}, signal=${error.signal ?? 'none'}); private diagnostics/intent retained where applicable`);
+  }
 }
 
 function pin(file) {
@@ -156,32 +163,104 @@ function prepare(options) {
   return { planFile, sha256: pin(planFile).sha256, baseImage, targetImage, appImage, preservedCount: plan.preserved.length };
 }
 
-async function backup(plan, env, client, snapshot) {
-  const temporary = run('docker', ['exec', plan.nativeId, 'node', '-e',
-    "const f=require('fs');process.umask(0o077);const s=f.statfsSync('/tmp');if(s.bavail*s.bsize<8*1024**3)throw Error('Insufficient staging space');console.log(f.mkdtempSync('/tmp/native-maintenance-backup-'));"]);
+function backupExecution(id, temporary) {
+  assert(/^[a-f0-9]{64}$/.test(id));
   assert(/^\/tmp\/native-maintenance-backup-[a-zA-Z0-9]+$/.test(temporary));
+  return ['exec', '--user', '0', '--env', 'OPENCLAW_STATE_DIR=/home/node/.openclaw',
+    '--env', 'OPENCLAW_CONFIG_PATH=/home/node/.openclaw/openclaw.json',
+    '--env', `HOME=${temporary}`, '--env', `TMPDIR=${temporary}`,
+    '--env', `XDG_CACHE_HOME=${temporary}/.cache`, id];
+}
+
+function copyBackupArchive(execution, archive, target, privateFailureLog) {
+  const hashSource = `const fs=require('fs'),crypto=require('crypto');
+    const hash=crypto.createHash('sha256');
+    require('stream/promises').pipeline(fs.createReadStream(${JSON.stringify(archive)}),hash)
+      .then(()=>console.log(hash.digest('hex'))).catch(error=>{console.error(error.message);process.exitCode=1;});`;
+  const expected = run('docker', [...execution, 'node', '-e', hashSource], 600000, privateFailureLog);
+  assert(/^[a-f0-9]{64}$/.test(expected));
+  const fd = fs.openSync(target, 'wx', 0o600);
+  try {
+    const transfer = `require('stream/promises').pipeline(require('fs').createReadStream(${JSON.stringify(archive)}),
+      process.stdout).catch(error=>{console.error(error.message);process.exitCode=1;});`;
+    const result = spawnSync('docker', [...execution, 'node', '-e', transfer], {
+      timeout: 600000, stdio: ['ignore', fd, 'pipe'],
+    });
+    if (result.status !== 0 || result.error || result.signal) {
+      fs.writeFileSync(privateFailureLog, JSON.stringify({ status: result.status, signal: result.signal,
+        code: result.error?.code, stderr: result.stderr?.toString() }), { flag: 'wx', mode: 0o600 });
+      throw new Error('Private backup archive transfer failed; no interruption authorized');
+    }
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  assert.equal(pin(target).sha256, expected, 'Private backup archive transfer hash mismatch');
+  assert.equal(run('docker', [...execution, 'node', '-e', hashSource], 600000, privateFailureLog), expected,
+    'Native archive changed during transfer');
+}
+
+function verifyRestoredBackup(target, configPath, expectedHash, full) {
+  const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+  const assert = require('node:assert/strict');
+  const roots = fs.readdirSync(target);
+  assert.equal(roots.length, 1);
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, roots[0], 'manifest.json')));
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.archiveRoot, roots[0]);
+  assert.equal(manifest.paths.configPath, configPath);
+  function recovered(source) {
+    const assets = manifest.assets.filter(asset => {
+      const relative = path.relative(asset.sourcePath, source);
+      return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
+    });
+    assert.equal(assets.length, 1, 'Recovery source has no unique native asset mapping');
+    const asset = assets[0];
+    assert(!path.isAbsolute(asset.archivePath));
+    const archiveBase = path.resolve(target, manifest.archiveRoot);
+    const destination = path.resolve(target, asset.archivePath, path.relative(asset.sourcePath, source));
+    assert(destination.startsWith(archiveBase + path.sep), 'Recovery path escapes native archive root');
+    assert(fs.lstatSync(destination).isFile() && fs.realpathSync(destination) === destination);
+    return destination;
+  }
+  assert.equal(crypto.createHash('sha256').update(fs.readFileSync(recovered(configPath))).digest('hex'), expectedHash,
+    'Exact native config recovery mismatch');
+  if (full) {
+    const { DatabaseSync } = require('node:sqlite');
+    assert(Array.isArray(manifest.sqliteSnapshots) && manifest.sqliteSnapshots.length > 0, 'No recovered native database');
+    for (const snapshot of manifest.sqliteSnapshots) {
+      const db = new DatabaseSync(recovered(snapshot.sourcePath), { readOnly: true });
+      try {
+        const rows = db.prepare('PRAGMA integrity_check').all();
+        assert(rows.length === 1 && rows[0].integrity_check === 'ok', 'Integrity failure');
+      } finally { db.close(); }
+    }
+  }
+}
+
+async function backup(plan, env, client, snapshot) {
+  assert.equal(snapshot.configPath, '/home/node/.openclaw/openclaw.json');
+  const temporary = run('docker', ['exec', '--user', '0', plan.nativeId, 'node', '-e',
+    "const f=require('fs');process.umask(0o077);const s=f.statfsSync('/tmp');if(s.bavail*s.bsize<8*1024**3)throw Error('Insufficient staging space');console.log(f.mkdtempSync('/tmp/native-maintenance-backup-'));"],
+  120000, path.join(plan.directory, 'staging-failure.private.json'));
+  const execution = backupExecution(plan.nativeId, temporary);
+  env.atomicJson(path.join(plan.directory, 'backup-attempt.private.json'), { temporary, stage: 'create' });
   const receipts = [];
   for (const [name, extra] of [['full', []], ['config', ['--only-config']]]) {
     const archive = `${temporary}/${name}.tar.gz`;
-    const created = JSON.parse(run('docker', ['exec', plan.nativeId, 'openclaw', 'backup', 'create',
-      ...extra, '--verify', '--json', '--output', archive], 600000));
+    const created = JSON.parse(run('docker', [...execution, 'openclaw', 'backup', 'create',
+      ...extra, '--verify', '--json', '--output', archive], 600000,
+    path.join(plan.directory, `${name}-create-failure.private.json`)));
     assert.equal(created.verified, true);
-    run('docker', ['exec', plan.nativeId, 'openclaw', 'backup', 'verify', archive, '--json'], 600000);
-    run('docker', ['exec', plan.nativeId, 'openclaw', 'backup', 'restore', archive,
-      '--target', `${temporary}/${name}-restore`, '--json'], 600000);
-    const verifySource = `const fs=require('fs'),path=require('path'),crypto=require('crypto');
-      const files=[];function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){
-        const p=path.join(dir,e.name);if(e.isDirectory())walk(p);else if(e.isFile())files.push(p);}}
-      walk(${JSON.stringify(`${temporary}/${name}-restore`)});
-      const configs=files.filter(f=>path.basename(f)==='openclaw.json');
-      if(configs.length!==1||crypto.createHash('sha256').update(fs.readFileSync(configs[0])).digest('hex')!==${JSON.stringify(snapshot.rawHash)})throw Error('Config recovery mismatch');
-      if(${JSON.stringify(name)}==='full'){const {DatabaseSync}=require('node:sqlite');
-        const dbs=files.filter(f=>/\\.(?:sqlite3?|db)$/.test(f));if(!dbs.length)throw Error('No recovered native database');
-        for(const f of dbs){const db=new DatabaseSync(f,{readOnly:true});try{const rows=db.prepare('PRAGMA integrity_check').all();if(rows.length!==1||rows[0].integrity_check!=='ok')throw Error('Integrity failure');}finally{db.close();}}}`;
-    run('docker', ['exec', plan.nativeId, 'node', '-e', verifySource], 600000);
+    run('docker', [...execution, 'openclaw', 'backup', 'verify', archive, '--json'], 600000,
+      path.join(plan.directory, `${name}-verify-failure.private.json`));
+    run('docker', [...execution, 'openclaw', 'backup', 'restore', archive,
+      '--target', `${temporary}/${name}-restore`, '--json'], 600000,
+    path.join(plan.directory, `${name}-restore-failure.private.json`));
+    const verifySource = `(${verifyRestoredBackup.toString()})(${JSON.stringify(`${temporary}/${name}-restore`)},
+      ${JSON.stringify(snapshot.configPath)},${JSON.stringify(snapshot.rawHash)},${name === 'full'});`;
+    run('docker', [...execution, 'node', '-e', verifySource], 600000,
+      path.join(plan.directory, `${name}-recovery-failure.private.json`));
     const target = path.join(plan.directory, `${name}.tar.gz`);
-    run('docker', ['cp', `${plan.nativeId}:${archive}`, target], 600000);
-    fs.chmodSync(target, 0o600);
+    copyBackupArchive(execution, archive, target, path.join(plan.directory, `${name}-copy-failure.private.json`));
     receipts.push({ kind: name, sha256: pin(target).sha256, file: target, verified: true, stagingRestored: true });
     await client.request('lease-status');
   }
@@ -289,7 +368,8 @@ async function execute(planFile, expectedHash) {
         assert.equal(cached.reviewHash, seal(beforeHost.existing));
         connectionHash = seal(cached.connection);
         env.stableServices();
-        env.nativeInvariant(plan.nativeId, plan.baseImage, true);
+        assert.equal(env.nativeInvariant(plan.nativeId, plan.baseImage, true).State.StartedAt,
+          plan.nativeStartedAt, 'Native restarted after proposal review; prepare a fresh plan');
         assert.deepEqual(env.nativeModuleHashes(plan.nativeId, Object.keys(FILES), true), FILES);
         state.imageBackup = backupImage(plan.baseImage, path.join(plan.directory, 'previous-native-image.tar'));
         journal('rollback-image-verified');
@@ -435,4 +515,4 @@ async function main() {
   } else throw new Error('Use plan <root> <updater> <baseImage> <targetImage> <appImage> or execute <planFile> <planSHA256>');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { pin, cas, backupImage, prepare, execute, transaction };
+module.exports = { run, pin, cas, backupImage, backupExecution, verifyRestoredBackup, backup, prepare, execute, transaction };

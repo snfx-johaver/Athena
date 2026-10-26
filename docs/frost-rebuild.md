@@ -713,6 +713,8 @@ requires explicit immutable old-native, candidate-native and preserved-app
 image IDs. It writes only a private proposal. Review its returned plan hash
 before invoking `execute <planFile> <planSHA256>`; do not reuse a proposal after
 another app release, owner/source change or native restart.
+Use Docker inspect `.Image` for these image-ID comparisons; a registry
+RepoDigest or `.Config.Image` reference is not the Docker image ID.
 
 The transaction takes the existing `recovery/host.lock`, keeps a durable
 `recovery/native-maintenance.json` intent, verifies a private old-image archive
@@ -723,6 +725,20 @@ the cron guard, and non-draining atomic suspension must all pass. Thirty-second
 same-connection renewals keep the native 120-second lease alive during full-state
 and config backup/verification/private staging restoration; renewal is stopped
 and awaited before Workshop publication.
+
+The transient backup CLI runs as container uid 0 with explicit native state and
+config paths and a fresh root-private temporary HOME/cache. The Gateway and
+maintenance connection retain their original runtime user. This preserves
+root-owned retained directories without changing permissions or bypassing the
+native private-capture marker exclusions. Both full/config archives must pass
+native verification, fresh staging restore, exact config recovery and recovered
+SQLite integrity checks before interruption. Recovery uses the verified native
+manifest's source/asset mappings, not basename searches that confuse retained
+historical config files with the active configuration or arbitrary `.db` files
+with native SQLite snapshots. A successful dry run is not a
+backup. Any export/restore failure aborts and resumes before image selection.
+The rehearsal includes unreadable-to-node root-private directories, a marked
+capture exclusion, and renewal across a 125-second synchronous host I/O block.
 
 Normalized Compose must differ only in the selected native service image.
 The existing private image override is CAS-updated without changing other
