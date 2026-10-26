@@ -11,7 +11,7 @@ requirements.
 | Boundary | Implementation responsibility |
 | --- | --- |
 | Frost UI | Chat, voice, contextual widgets, durable boards and decisions/approval UX. Delivery and rendering require observation; a stored update alone is not a visible effect. |
-| SNFX backend | Authentication, authenticated transport, native session mapping, persistence, presentation and exact-run reconciliation. No autonomous domain router, second reasoning loop or second tool policy. |
+| SNFX backend | Authentication, authenticated transport, native session mapping, persistence and presentation. Lightweight replies; durable tracking when needed, not another execution loop. No autonomous domain router or second tool policy. |
 | OpenClaw Gateway | Native models, skills, tool discovery/invocation, plugins/MCP, sessions, execution, approvals and scheduling. Discovery and low risk do not grant authority. |
 | Frost core | One primary native reasoning identity, bounded conversations and selective recall. Personas supply expertise and presentation, not separate brains or access grants. Keeper holds source-backed shared knowledge; native Memory holds eligible private recall; Workshop holds reusable methods, not personal facts. |
 | Optional workers | Native execution only where isolation, parallelism or long-running work helps. Bounded objective, permitted scope, relevant context, structured evidence/result and stop or hand-back conditions. No unrestricted private-memory copies or mandatory persona routing. |
@@ -23,6 +23,30 @@ execution. Routine work uses existing authorization, not an added blanket
 approval loop. Private/home and work remain logically and operationally separate;
 this diagram is not evidence that every configured integration enforces that
 separation.
+
+### Direct before delegated
+
+Maintain goal, context, intent and constraints. Answer directly, compose only
+needed capabilities and delegate when useful. Track outcomes when needed, with
+no extra approval gates. Recover when needed, verify proportionately and complete.
+Existing broad capability access, autonomous action and permissions are unchanged.
+
+Conversations, automation and delegation share native sessions; sessions are not
+limited to delegated work. Effectful, long-running and delegated operations retain
+durable state. Simple replies do not require a task plan, worker, capability search
+or extra retained-outcome wait. Athena retains the exact-run tracking record for
+reload, cancellation and safe recovery; that record is not an execution workflow.
+An owned native chat final is sufficient to deliver a reply, not to claim effects
+or child completion. Interrupted or uncertain work still uses native retained
+evidence without replaying effects.
+
+Routine execution details stay in Activity. Conversation shows the answer,
+useful progress, existing approvals, failures and relevant uncertainty, rather
+than internal projection/coverage diagnostics. Delivery is not proof of visible
+effect. The slide's principle #11 says "Reconcile only delegated work"; interpreted
+literally this conflicts with its own outcome-tracking loop and safe recovery of
+direct effects. Here it means no mandatory reconciliation workflow for simple
+replies, not removal of outcome recovery for actions Frost executes directly.
 
 ### Alignment and acceptance boundaries
 

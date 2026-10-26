@@ -63,6 +63,17 @@ function check(label, fn) {
   console.log(`  ok ${label}`);
 }
 
+check('direct-first guidance keeps autonomy and methods optional without hiding uncertain effects', () => {
+  assert.match(FROST_GUIDANCE, /Answer directly when possible/);
+  assert.match(FROST_GUIDANCE, /Compose only the capabilities needed/);
+  assert.match(FROST_GUIDANCE, /no extra approval gates/);
+  assert.match(FROST_GUIDANCE, /Simple replies remain\nlightweight/);
+  assert.match(FROST_GUIDANCE, /This changes neither\nexisting permissions/);
+  assert.match(FROST_GUIDANCE, /Keep routine execution details in Activity/);
+  assert.match(FROST_GUIDANCE, /without repeating\ncompleted effects/);
+  assert.match(CAPABILITY_COMPOSITION_SKILL, /not mandatory calls before every answer/);
+});
+
 check('private memory stays local, main-only and non-consolidating without changing action authority', () => {
   const source = structuredClone(fixture);
   source.models.providers.ollama = { baseUrl: 'http://10.23.45.67:11434', apiKey: 'fixture-local' };

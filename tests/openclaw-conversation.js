@@ -130,6 +130,54 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         'A malformed description is not an absent session and cannot authorize metadata creation');
     }
   });
+  await check('owned final reply returns without retained-outcome RPCs or extra inference', async () => {
+    const f = fixture({ failure: 'agent.wait' });
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    assert.equal(result.text, 'Runtime-owned reply');
+    assert.equal(result.nativeOutcome.evidenceSource, 'native-chat-final');
+    assert.equal(result.effectVerification, 'unavailable');
+    assert.deepEqual(result.nativeOutcome.delegation, { status: 'unavailable' });
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    assert.equal(f.calls.filter(call => call.method === 'sessions.describe').length, 1,
+      'Only the existing pre-send session binding is needed');
+    assert.equal(f.calls.some(call => call.method === 'agent.wait'), false,
+      'CONTROL: an unavailable retained cache must not delay a delivered reply');
+    assert.equal(f.calls.some(call => call.method === 'sessions.list'), false);
+    const empty = fixture({ mutateChat: value => ({ ...value, message: { content: [] } }) });
+    assert.equal((await empty.run()).ok, false, 'A final without reply text is not success');
+  });
+  await check('native conversation hides routine diagnostics while preserving exceptions and Activity events', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const start = source.indexOf('          function renderNativeProgress(');
+    const end = source.indexOf('          function renderVisibleApproval(', start);
+    assert.ok(start >= 0 && end > start);
+    const message = { innerHTML: '', appendChild() {} };
+    const context = vm.createContext({ taskMessage: message, cancelControl: {},
+      formatMarkdown: value => value });
+    vm.runInContext(source.slice(start, end), context);
+    context.renderNativeProgress({ current_activity: 'Native conversation is working',
+      native_projection: { turn: { status: 'unknown' }, delegation: { status: 'unavailable' } } });
+    assert.equal(message.innerHTML, 'Thinking...');
+    context.renderNativeProgress(null, { safe_summary: 'Native tool started: session_status',
+      metadata: { code: 'tool_started', tool: 'session_status' } });
+    assert.equal(message.innerHTML, 'Thinking...');
+    context.renderNativeProgress(null, { metadata: { code: 'tool_failed' } });
+    assert.match(message.innerHTML, /could not complete/);
+    context.renderNativeProgress({ error_code: 'native_delegation_unreconciled', result_summary: 'Root answer' });
+    assert.match(message.innerHTML, /Root answer[\s\S]*Checking unfinished work/);
+    assert.doesNotMatch(message.innerHTML, /confirmed complete/);
+    const callbackStart = source.indexOf('            onSnapshot: function(latest)', source.indexOf('function doAgentTask('));
+    const callbackEnd = source.indexOf('            onEvent:', callbackStart);
+    const callback = source.slice(callbackStart, callbackEnd);
+    assert.doesNotMatch(callback, /var nativeTurn\b/, 'Do not shadow the enclosing native-mode flag');
+    const show = callback.indexOf('if (nativeTurn)');
+    assert.ok(show > 0 && show < callback.indexOf('var projectedTurn'));
+    assert.match(source.slice(source.indexOf('            onTerminal:', callbackEnd)),
+      /if \(!nativeTurn\) appendExecutionVisibility/);
+    const runtime = fs.readFileSync(path.join(__dirname, '../lib/openclawConversation.js'), 'utf8');
+    assert.match(runtime, /code: `tool_\$\{status\}`/, 'Detailed tool progress still feeds Activity');
+  });
   await check('foreign run/session, duplicate ordering, unknown submission and reconnect never become success', async () => {
     for (const settings of [{ mutateChat: value => ({ ...value, runId: 'foreign' }) },
       { mutateChat: value => ({ ...value, sessionKey: 'foreign' }) },

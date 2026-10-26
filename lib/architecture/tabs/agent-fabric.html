@@ -1,6 +1,8 @@
 <div class="bus">
   <b>One UI, native reasoning ownership.</b> OpenClaw-exclusive installations
-  use Frost's native reasoning loop. Compatibility direct turns are available
+  use Frost's native reasoning loop: answer directly, compose and delegate when
+  useful, and track outcomes when needed without extra approval gates.
+  Compatibility direct turns are available
   only on other deployments. Talk shares the visible conversation while its
   audio transport remains separate.
 </div>
@@ -29,6 +31,15 @@
 
 <div class="zone amber">
   <h2>Durability and recovery</h2>
+  <!-- architecture-alignment:start -->
+  <p>Lightweight replies; durable tracking when needed, not another execution loop.
+    Native chat finals deliver the reply without an extra retained-outcome wait.
+    Tracking records retain exact-run identity for interruption and cancellation;
+    their existence does not require a delegated workflow. Routine execution
+    details stay in Activity; relevant progress, approvals, failures and
+    uncertainty remain visible in conversation. A reply is not proof of tool
+    effects or delegated completion. Existing permissions are unchanged.</p>
+  <!-- architecture-alignment:end -->
   <div class="grid g3">
     <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
       <div class="t">PostgreSQL truth</div><div class="d">Tasks and owner-scoped conversations survive reloads and container replacement.</div></div>

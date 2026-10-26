@@ -597,6 +597,29 @@ async function main() {
       ['now', 'flow', 'agent-fabric', 'proposed', 'evidence']);
   });
 
+  check('direct-first platform guidance refreshes saved fabric tabs without replacing local content', () => {
+    const base = topology.getTopology();
+    const instance = {
+      profile: 'custom', system: base.system, routing: base.routing,
+      tabs: [{ id: 'agent-fabric', label: 'Local fabric',
+        html: '<p>Private fabric note.</p><!-- architecture-alignment:start -->'
+          + '<p>Old platform text.</p><!-- architecture-alignment:end -->' }],
+    };
+    const before = structuredClone(instance);
+    const html = topology.getTopology({ instance }).tabs[0].html;
+    assert.match(html, /Private fabric note/);
+    assert.match(html, /Native chat finals deliver the reply without an extra retained-outcome wait/);
+    assert.doesNotMatch(html, /Old platform text/);
+    assert.equal(html.split('<!-- architecture-alignment:start -->').length - 1, 1);
+    assert.deepStrictEqual(instance, before);
+    instance.tabs[0].html = '<p>Private fabric note.</p>';
+    const appended = topology.getTopology({ instance }).tabs[0].html;
+    assert.match(appended, /Private fabric note/);
+    assert.match(appended, /Existing permissions are unchanged/);
+    instance.tabs[0].html = html + '<!-- architecture-alignment:start --><!-- architecture-alignment:end -->';
+    assert.throws(() => topology.getTopology({ instance }), /Ambiguous/);
+  });
+
   check('the authenticated routing model has valid endpoints and scoped tool connections', () => {
     const model = topology.getTopology();
     const assertRetired = (graph, bindings) => {

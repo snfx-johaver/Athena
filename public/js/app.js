@@ -11453,7 +11453,8 @@
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
           repository_context: { chatModel: taskModel },
         }, true);
-        var taskMessage = appendMessage('assistant', 'Requesting agent task...', taskExecution);
+        var taskMessage = appendMessage('assistant', nativeTurn ? 'Thinking...' : 'Requesting agent task...',
+          nativeTurn ? undefined : taskExecution);
         var requestPath = publishRequestPath('agent-task', objective, surface || 'text', {
           agentName: requestedAgent.name,
           runtimeId: taskRuntime,
@@ -11533,9 +11534,9 @@
           if (ownsConversation()) hideTyping();
           var agentLabel = delegatedAgentLabel(taskExecution) || 'Agent';
           if (!ownsConversation()) taskMessage = document.createElement('div');
-          taskMessage.innerHTML = formatMarkdown(
-            '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'));
-          appendExecutionVisibility(taskMessage, taskExecution);
+          taskMessage.innerHTML = formatMarkdown(nativeTurn ? 'Thinking...'
+            : '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'));
+          if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
           var cancelControl = createAgentTaskCancelControl(task, function() {
             if (taskRecovery) taskRecovery.reconcile();
           });
@@ -11563,6 +11564,21 @@
           var visibleNativeApproval = null;
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
+          function renderNativeProgress(latest, progress) {
+            var text = 'Thinking...';
+            var metadata = progress && progress.metadata;
+            if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
+              text = metadata.rootAnswer + '\n\nFinishing delegated work...';
+            } else if (latest && ['native_delegation_unreconciled', 'native_root_failed_unreconciled']
+              .includes(latest.error_code)) {
+              text = (latest.result_summary ? latest.result_summary + '\n\n' : '')
+                + 'Checking unfinished work; no action has been resent.';
+            } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
+              text = 'A tool could not complete its request. Frost is checking the next step.';
+            }
+            taskMessage.innerHTML = formatMarkdown(text);
+            taskMessage.appendChild(cancelControl);
+          }
           function renderVisibleApproval(envelope) {
             var nativeSignature = envelope.nativeOwner ? JSON.stringify(envelope) : null;
             if (envelope.nativeOwner && (nativeDecisionInFlight || nativeDecisionNeedsRefresh
@@ -11717,7 +11733,11 @@
               }
               if (nativeDecisionInFlight || nativeDecisionNeedsRefresh) return;
               visibleNativeApproval = null;
-              var nativeTurn = latest.native_projection.turn;
+              if (nativeTurn) {
+                renderNativeProgress(latest);
+                return;
+              }
+              var projectedTurn = latest.native_projection.turn;
               var state;
               if (latest.native_projection.protocol === 'openclaw-chat-v1') {
                 var replyLabels = {
@@ -11726,9 +11746,9 @@
                   failed: 'Native reply failed',
                   unknown: 'Native reply state unknown',
                 };
-                state = replyLabels[nativeTurn && nativeTurn.status] || replyLabels.unknown;
+                state = replyLabels[projectedTurn && projectedTurn.status] || replyLabels.unknown;
                 state += '. Conversation reply only; tool effects and delegated work are not confirmed complete.';
-                var delegation = latest.native_projection.delegation || nativeTurn && nativeTurn.delegation;
+                var delegation = latest.native_projection.delegation || projectedTurn && projectedTurn.delegation;
                 state += delegation && delegation.status === 'observed' && delegation.attribution === 'session-only'
                   ? '\n\nDelegation observed at session-only scope, not current-turn completion or delivery proof.'
                   : '\n\nNative delegation coverage unavailable.';
@@ -11738,8 +11758,8 @@
                   ? 'Current native session graph: ' + (graph.nodes.length - 1) + ' descendants; '
                     + graph.activeCount + ' active; ' + graph.unknownCount + ' unknown.'
                   : 'Native session graph unavailable; descendant state is not settled.';
-                state += nativeTurn && nativeTurn.status !== 'unavailable'
-                  ? '\n\nCurrent turn: ' + nativeTurn.status + '; ' + nativeTurn.childCount + ' attributed descendants.'
+                state += projectedTurn && projectedTurn.status !== 'unavailable'
+                  ? '\n\nCurrent turn: ' + projectedTurn.status + '; ' + projectedTurn.childCount + ' attributed descendants.'
                   : '\n\nExact turn settlement unavailable.';
               }
               if (latest.native_projection.approvals && latest.native_projection.approvals.status !== 'available') {
@@ -11788,6 +11808,10 @@
               if (turn.interrupted) return;
               updateRequestPath('responding', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
+              if (nativeTurn) {
+                renderNativeProgress(null, data);
+                return;
+              }
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
                 + (data.metadata && data.metadata.rootTerminal === true
@@ -11801,6 +11825,11 @@
               if (turn.interrupted) return;
               updateRequestPath('interrupted', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
+              if (nativeTurn) {
+                taskMessage.innerHTML = formatMarkdown('Connection interrupted; checking the existing reply without resending.');
+                taskMessage.appendChild(cancelControl);
+                return;
+              }
               if (latest && latest.current_activity) {
                 taskMessage.innerHTML = formatMarkdown(
                   '**' + (latest.title || task.title || 'Agent task')
@@ -11833,11 +11862,12 @@
                   null,
                   requestPath.id
                 );
-                var body = '**' + agentLabel + ' ' + latest.status + '**';
-                if (latest.result_summary) body += '\n\n' + latest.result_summary;
+                var body = nativeTurn ? latest.result_summary || 'No reply was returned.'
+                  : '**' + agentLabel + ' ' + latest.status + '**'
+                    + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
                 taskMessage.innerHTML = formatMarkdown(body);
-                appendExecutionVisibility(taskMessage, taskExecution);
+                if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
                 if (ownsConversation()) {

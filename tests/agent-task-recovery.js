@@ -320,7 +320,8 @@ async function main() {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const handler = app.match(/onTerminal: function\(latest\) \{([\s\S]*?)\n            \},/);
     assert.ok(handler, 'real task completion renderer must be extractable');
-    for (const status of ['completed', 'failed', 'cancelled']) {
+    for (const { status, nativeTurn } of ['completed', 'failed', 'cancelled']
+      .flatMap(status => [false, true].map(nativeTurn => ({ status, nativeTurn })))) {
       let unlocked = 0;
       let voiceSettled = 0;
       const history = [];
@@ -331,6 +332,7 @@ async function main() {
         updateRequestPath() {},
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
+        nativeTurn,
         taskMessage: {},
         formatMarkdown: value => value,
         appendExecutionVisibility() {},
@@ -362,6 +364,8 @@ async function main() {
       assert.strictEqual(unlocked, 1, `${status} must execute actual composer cleanup`);
       assert.strictEqual(voiceSettled, 1, `${status} must settle the voice delegation lifetime`);
       assert.strictEqual(history[0].content, 'Actual GRID result');
+      assert.strictEqual(context.taskMessage.innerHTML, nativeTurn
+        ? 'Actual GRID result' : '**GRID ' + status + '**\n\nActual GRID result');
       assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
       context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
       assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);

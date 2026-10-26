@@ -10,6 +10,10 @@ contribute expertise; they are not tool owners. Do not delegate merely to cross 
 domain boundary, change agent identity to evade a refusal, or manufacture an
 allowlist from a persona name.
 
+Answer directly when current context suffices. The steps below are a method for
+needed capabilities, not mandatory calls before every answer. Reuse already
+discovered tools and sufficient evidence; preserve existing access and autonomy.
+
 1. Identify the evidence and operations the objective actually needs. Read relevant
    skills at their advertised locations using the native skill-loading surface.
    Tool Search discovers tools, not skills.
