@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=42" />
+  <link rel="stylesheet" href="/css/admin.css?v=43" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -63,6 +63,31 @@
         <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
         Sign in with Microsoft
       </button>
+    </div>
+  </div>
+
+  <div id="credential-setup-screen" class="hidden">
+    <div class="login-container">
+      <h1>Finish administrator setup</h1>
+      <p>Change both initial credentials before using Administration. Existing deployed accounts are not reset.</p>
+      <form id="credential-setup-form">
+        <div class="form-group">
+          <label for="setup-current">Initial password</label>
+          <input id="setup-current" type="password" class="input" autocomplete="current-password" required />
+        </div>
+        <div class="form-group">
+          <label for="setup-username">Your new username</label>
+          <input id="setup-username" type="text" class="input" autocomplete="username" maxlength="50" required />
+        </div>
+        <div class="form-group">
+          <label for="setup-password">New password</label>
+          <input id="setup-password" type="password" class="input" autocomplete="new-password" minlength="8" required aria-describedby="setup-password-hint" />
+          <small id="setup-password-hint" class="form-hint">8-72 UTF-8 bytes, including uppercase, lowercase, a number and a special character.</small>
+        </div>
+        <button type="submit" class="btn btn-primary">Save credentials and continue</button>
+        <div id="setup-status" class="status-msg" role="status"></div>
+      </form>
+      <button type="button" id="setup-logout" class="btn btn-secondary">Sign out</button>
     </div>
   </div>
 
@@ -1056,44 +1081,78 @@
               <label><input type="checkbox" id="int-arch-portainer" /> Include authorized Portainer container inventory</label>
               <small class="form-hint">Container running state is not application health. Coverage is limited to Docker environments visible to the configured read-only account.</small>
             </div>
-            <h4>Native-owned inventory credentials</h4>
+          </div>
+
+          <div class="content-block" data-integration-section="tools">
+            <h3>Native-owned inventory credentials</h3>
             <p class="block-desc">These forms send credentials to the authenticated server for forwarding to OpenClaw's private native secret store. Athena does not store service credentials. Save source setup separately from the discovery toggles. Blank passwords/tokens retain the current secret; clear disables that credential; reset explicitly returns to deployment configuration. Test reads real inventory, not an HTTP status page.</p>
-            <fieldset id="int-native-unifi" data-native-inventory="unifi">
-              <legend>UniFi Network read setup</legend>
+          </div>
+          <section class="content-block" id="int-native-unifi" data-native-inventory="unifi" data-integration-section="tools" aria-labelledby="native-unifi-title">
+              <h3 id="native-unifi-title">UniFi Network read setup</h3>
               <p class="form-hint">Use a local console account authorized to read the selected Network site. This read override never redirects separately approved write tools.</p>
+              <div class="native-inventory-form-grid">
+              <div class="form-group">
               <label for="int-native-unifi-origin">HTTPS console origin</label>
               <input id="int-native-unifi-origin" class="input" type="url" placeholder="https://console.example" />
+              </div>
+              <div class="form-group">
               <label for="int-native-unifi-site">Site</label>
               <input id="int-native-unifi-site" class="input" type="text" value="default" maxlength="80" />
+              </div>
+              <div class="form-group">
               <label for="int-native-unifi-username">Local username</label>
               <input id="int-native-unifi-username" class="input" type="text" autocomplete="off" maxlength="160" />
+              </div>
+              <div class="form-group">
               <label for="int-native-unifi-secret">Password (blank retains current)</label>
               <input id="int-native-unifi-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              </div>
+              <div class="form-group">
               <label for="int-native-unifi-pin">Optional administrator-verified SHA-256 certificate pin</label>
               <input id="int-native-unifi-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              </div>
+              </div>
+              <div class="form-group">
               <label><input id="int-native-unifi-clear" type="checkbox" /> Clear saved read password (no fallback)</label>
+              </div>
+              <div class="form-actions">
               <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to deployment source</button>
+              </div>
               <p role="status" id="int-native-unifi-status">Load native status before editing. No credentials have been read into this page.</p>
-            </fieldset>
-            <fieldset id="int-native-portainer" data-native-inventory="portainer">
-              <legend>Portainer read setup</legend>
+          </section>
+          <section class="content-block" id="int-native-portainer" data-native-inventory="portainer" data-integration-section="tools" aria-labelledby="native-portainer-title">
+              <h3 id="native-portainer-title">Portainer read setup</h3>
               <p class="form-hint">Use an API access token belonging to a read-only Portainer user scoped to the intended Docker environments. HTTPS with normal CA validation or a separately verified certificate pin is required. No Docker socket or container actions are exposed.</p>
+              <div class="native-inventory-form-grid">
+              <div class="form-group">
               <label for="int-native-portainer-origin">HTTPS Portainer origin</label>
               <input id="int-native-portainer-origin" class="input" type="url" placeholder="https://portainer.example:9443" />
+              </div>
+              <div class="form-group">
               <label for="int-native-portainer-secret">API access token (blank retains current)</label>
               <input id="int-native-portainer-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              </div>
+              <div class="form-group">
               <label for="int-native-portainer-pin">Optional administrator-verified SHA-256 certificate pin</label>
               <input id="int-native-portainer-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              </div>
+              </div>
+              <div class="form-group">
               <label><input id="int-native-portainer-clear" type="checkbox" /> Clear saved API token (no fallback)</label>
+              </div>
+              <div class="form-actions">
               <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to unconfigured deployment source</button>
+              </div>
               <p role="status" id="int-native-portainer-status">Native plugin, exact read grant and a read-only account token are required.</p>
-            </fieldset>
+          </section>
+          <div class="content-block" data-integration-section="tools">
+            <h3>Architecture refresh and manual overlays</h3>
             <button type="button" class="btn btn-secondary" id="int-arch-refresh">Rebuild Architecture / test saved sources</button>
             <p id="int-arch-discovery-result" role="status"></p>
             <div class="form-group">
@@ -1102,21 +1161,6 @@
               <small class="form-hint">manualNodes: unique manual-* id, label and detail. manualEdges: from, to, kind and label. Curated overlays survive discovery refresh; they are never treated as measured health.</small>
             </div>
             <button type="button" class="btn btn-secondary" id="int-arch-save-overlays">Save manual overlays</button>
-          </div>
-
-          <!-- Microsoft Auth -->
-          <div class="content-block" data-integration-section="identity">
-            <h3>🔐 Microsoft Authentication</h3>
-            <p class="block-desc">OAuth2 PKCE login with Microsoft Live ID.</p>
-            <div class="integration-status" id="int-ms-status"></div>
-            <div class="form-group">
-              <label for="int-ms-client-id">Client ID (App Registration)</label>
-              <input type="text" id="int-ms-client-id" class="input" placeholder="00000000-0000-0000-0000-000000000000" />
-            </div>
-            <div class="form-group">
-              <label for="int-ms-allowed-email">Allowed Email</label>
-              <input type="email" id="int-ms-allowed-email" class="input" placeholder="user@live.com" />
-            </div>
           </div>
 
           <!-- Google Analytics -->
@@ -1843,8 +1887,35 @@
 
         <div class="settings-sections">
           <div class="content-block">
+            <h3>Microsoft Authentication <button type="button" class="btn btn-secondary btn-sm" id="ms-setup-help-toggle" aria-label="Microsoft authentication setup instructions" aria-expanded="false" aria-controls="ms-setup-help">?</button></h3>
+            <p class="block-desc">Optional sign-in for personal Microsoft accounts using authorization code flow with PKCE. Local login remains available.</p>
+            <div id="ms-setup-help" hidden>
+              <ol>
+                <li>Open Microsoft Entra admin center, then Identity &gt; Applications &gt; App registrations &gt; New registration.</li>
+                <li>Choose <strong>Personal Microsoft accounts only</strong>, or the option including both organizational directories and personal accounts. This application uses the <code>consumers</code> authority: work/school-only registrations are not supported.</li>
+                <li>Under Authentication, add a <strong>Single-page application (SPA)</strong> platform with redirect URI <code id="ms-redirect-uri"></code>. Register the exact origin and <code>/auth-redirect.html</code> path for every deployed hostname. Use HTTPS except localhost development.</li>
+                <li>Copy the Application (client) ID from Overview below. No client secret is needed or accepted: the browser exchanges an authorization code using PKCE. Leave implicit access-token and ID-token grants disabled; do not enable the legacy implicit flow.</li>
+                <li>Enter the primary personal Microsoft account email below, save, then add other allowed emails in Accounts. Sign-in requests only <code>openid profile email</code>; no Microsoft Graph application permissions or admin consent are required for this login.</li>
+                <li>Keep a working local administrator login and test Microsoft sign-in in a separate browser session. Changing the app registration alone does not grant access: the verified email must also be allowed here.</li>
+              </ol>
+            </div>
+            <div class="integration-status" id="users-ms-status" role="status"></div>
+            <div class="form-group">
+              <label for="users-ms-client-id">Application (client) ID</label>
+              <input type="text" id="users-ms-client-id" class="input" placeholder="00000000-0000-0000-0000-000000000000" />
+            </div>
+            <div class="form-group">
+              <label for="users-ms-allowed-email">Primary allowed Microsoft email</label>
+              <input type="email" id="users-ms-allowed-email" class="input" placeholder="admin@example.com" />
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-primary" id="users-ms-save">Save Microsoft authentication</button>
+            </div>
+            <div id="users-ms-save-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
             <h3>🔒 Change Password</h3>
-            <p class="block-desc">Update credentials for the primary admin account.</p>
+            <p class="block-desc">Update your signed-in local account. Microsoft passwords are managed by Microsoft.</p>
             <div class="form-group">
               <label for="cred-current">Current Password</label>
               <input type="password" id="cred-current" class="input" autocomplete="current-password" />
@@ -1862,8 +1933,8 @@
           </div>
 
           <div class="content-block">
-            <h3>👥 Additional Users</h3>
-            <p class="block-desc">Grant admin access to other users by email. They can sign in with Microsoft OAuth.</p>
+            <h3>👥 Accounts</h3>
+            <p class="block-desc">Local database accounts, the configured primary Microsoft account, and linked Microsoft emails. Add an email to grant Microsoft sign-in access; this does not create a local password.</p>
             <div class="users-list" id="users-list">
               <!-- Populated dynamically -->
             </div>
@@ -1909,7 +1980,7 @@
   <script src="/utils/writingAssistant.js?v=1"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/admin.js?v=107"></script>
+  <script src="/js/admin.js?v=108"></script>
   <script src="/js/platform-updates.js?v=4"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

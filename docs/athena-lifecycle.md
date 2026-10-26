@@ -103,6 +103,29 @@ the client cannot submit an image, command, URL or migration path.
 
 ## Fresh install
 
+The first empty-database account is `admin` (or `INITIAL_ADMIN_USERNAME`).
+For direct source deployments supply `INITIAL_ADMIN_PASSWORD` privately in the
+deployment environment; there is no universal password. The installer generates
+a unique password in `state/secrets/runtime.env`, or accepts a deployer-provided
+`INITIAL_ADMIN_PASSWORD` environment value. Neither is printed by status or logs.
+On first local sign-in the server permits only the setup screen, its static
+resources, CSRF/auth status, logout and credential rotation. Both username and
+password must change before any administrator API, updates, Frost or social
+resources become available. Rotation is atomic and invalidates other local
+sessions. Passwords must be 8-72 UTF-8 bytes with uppercase, lowercase, a number
+and a special character. Keep the initial secret private and remove it from
+deployment configuration after setup; changing it later does not reset accounts.
+
+Migration `007_admin_bootstrap.sql` leaves existing database accounts unchanged
+and not requiring reset. It runs before seeding during normal startup and in
+the transactional platform migration. Never replace an existing database to
+make an account appear: **Administration > Users** enumerates actual local
+accounts plus the configured primary Microsoft email and linked emails.
+Microsoft app registration and the allowlist are managed there with a dedicated
+save button. The `?` button describes personal-account registration, exact SPA
+redirect URI and authorization-code PKCE setup; client secrets and work/school-only
+registrations are not supported by this consumer login flow.
+
 ### From a source checkout (no release publisher required)
 
 Prerequisites: Linux with Node >=24.20 and Docker Compose v2, available build

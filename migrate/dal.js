@@ -72,10 +72,23 @@ async function init() {
 const users = {
   async getByUsername(username) {
     const { rows } = await getPool().query(
-      'SELECT id, username, password_hash, role, allowed_emails, created_at, updated_at FROM admin_users WHERE username = $1',
+      'SELECT id, username, password_hash, role, allowed_emails, created_at, updated_at, must_change_credentials, credential_version FROM admin_users WHERE username = $1',
       [username]
     );
     return rows[0] || null;
+  },
+
+  async rotateCredentials(user, newUsername, newPassword) {
+    const hash = newPassword ? await bcrypt.hash(newPassword, 12) : user.password_hash;
+    const { rows } = await getPool().query(
+      `UPDATE admin_users SET username = $1, password_hash = $2,
+         must_change_credentials = FALSE, credential_version = credential_version + 1, updated_at = NOW()
+       WHERE id = $3 AND credential_version = $4
+       RETURNING username, credential_version`,
+      [newUsername || user.username, hash, user.id, user.credential_version]
+    );
+    if (!rows[0]) throw new Error('Credentials changed concurrently; sign in again');
+    return rows[0];
   },
 
   async verifyPassword(username, password) {
@@ -85,14 +98,21 @@ const users = {
     return valid ? user : null;
   },
 
-  async createUser(username, password, role = 'admin') {
+  async list() {
+    const { rows } = await getPool().query(
+      'SELECT id, username, role, created_at, must_change_credentials FROM admin_users ORDER BY created_at, username'
+    );
+    return rows;
+  },
+
+  async createUser(username, password, role = 'admin', mustChangeCredentials = false) {
     const hash = await bcrypt.hash(password, 12);
     const { rows } = await getPool().query(
-      `INSERT INTO admin_users (username, password_hash, role)
-       VALUES ($1, $2, $3)
+      `INSERT INTO admin_users (username, password_hash, role, must_change_credentials)
+       VALUES ($1, $2, $3, $4)
        ON CONFLICT (username) DO NOTHING
        RETURNING id, username, role, created_at`,
-      [username, hash, role]
+      [username, hash, role, mustChangeCredentials]
     );
     return rows[0] || null;
   },
@@ -122,21 +142,23 @@ const users = {
   },
 
   async addAllowedEmail(username, email) {
-    await getPool().query(
+    const { rowCount } = await getPool().query(
       `UPDATE admin_users 
        SET allowed_emails = allowed_emails || $1::jsonb, updated_at = NOW()
-       WHERE username = $2`,
+       WHERE id = (SELECT id FROM admin_users WHERE role = 'admin'
+         ORDER BY (username = $2) DESC, created_at, id LIMIT 1)`,
       [JSON.stringify([{ email, addedAt: new Date().toISOString() }]), username]
     );
+    if (rowCount !== 1) throw new Error('No local administrator is available to own this linked account');
   },
 
   async removeAllowedEmail(username, email) {
-    // Remove the entry matching this email from the JSONB array
-    const current = await users.getAllowedEmails(username);
-    const updated = current.filter(u => u.email !== email);
     await getPool().query(
-      'UPDATE admin_users SET allowed_emails = $1, updated_at = NOW() WHERE username = $2',
-      [JSON.stringify(updated), username]
+      `UPDATE admin_users SET allowed_emails = COALESCE(
+        (SELECT jsonb_agg(entry) FROM jsonb_array_elements(allowed_emails) entry
+          WHERE lower(btrim(entry->>'email')) <> $1), '[]'::jsonb), updated_at = NOW()
+       WHERE allowed_emails @> $2::jsonb`,
+      [email, JSON.stringify([{ email }])]
     );
   },
 
@@ -158,7 +180,11 @@ const users = {
         );
       }
       const username = process.env.INITIAL_ADMIN_USERNAME || 'admin';
-      await users.createUser(username, defaultPw, 'admin');
+      if (!/^[A-Za-z0-9_.-]{1,50}$/.test(username) || defaultPw.length < 8
+        || Buffer.byteLength(defaultPw, 'utf8') > 72) {
+        throw new Error('Initial username must be 1-50 safe characters and INITIAL_ADMIN_PASSWORD must be 8-72 UTF-8 bytes');
+      }
+      await users.createUser(username, defaultPw, 'admin', true);
       console.log(`[DAL] Default admin user created: ${username}`);
     }
   },

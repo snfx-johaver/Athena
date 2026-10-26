@@ -13,7 +13,7 @@ async function main() {
     // A real PostgreSQL engine must reject malformed DDL and unresolved types.
     await assert.rejects(db.exec('CREATE TABLE broken (id );'));
     await assert.rejects(db.exec('CREATE TABLE broken (id nonexistent_ci_type);'));
-    const migrations = ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql'];
+    const migrations = ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql', '007_admin_bootstrap.sql'];
     for (let pass = 0; pass < 2; pass++) {
       for (const migration of migrations) {
         await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', migration), 'utf8'));
@@ -33,7 +33,9 @@ async function main() {
     const retained = await db.query("SELECT value FROM instance_settings WHERE scope='system' AND setting_key='schema-control'");
     assert.deepEqual(retained.rows[0].value, { retained: true });
     await assert.rejects(db.query("INSERT INTO instance_settings(scope, setting_key, value) VALUES ('invalid scope', 'control', '{}')"));
-    console.log('Schema: three migrations applied twice in disposable PostgreSQL (PGlite); settings preservation and DDL/type rejection controls passed');
+    const credentials = await db.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'admin_users'");
+    for (const column of ['must_change_credentials', 'credential_version']) assert(credentials.rows.some(row => row.column_name === column));
+    console.log('Schema: four migrations applied twice in disposable PostgreSQL (PGlite); settings preservation and DDL/type rejection controls passed');
   } finally {
     await db.close();
   }

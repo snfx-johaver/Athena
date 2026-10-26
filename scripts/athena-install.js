@@ -8,7 +8,11 @@ const { fetchRelease, trustFromEnv } = require('../lib/platformRelease');
 const { atomicJson } = require('../lib/updateSpool');
 const { command } = require('./athena-host');
 
-function generateInstall({ root, trust, release, port = 9900, source = false }) {
+function generateInstall({ root, trust, release, port = 9900, source = false,
+  initialAdminPassword = process.env.INITIAL_ADMIN_PASSWORD }) {
+  if (initialAdminPassword !== undefined && (typeof initialAdminPassword !== 'string'
+    || initialAdminPassword.length < 8 || Buffer.byteLength(initialAdminPassword, 'utf8') > 72
+    || /[\r\n\0]/.test(initialAdminPassword))) throw new Error('Initial admin password must be 8-72 UTF-8 bytes without line breaks or NUL');
   if (!path.isAbsolute(root) || !Number.isInteger(port) || port < 1024 || port > 65535) {
     throw new Error('Absolute install root and unprivileged TCP port required');
   }
@@ -25,10 +29,12 @@ function generateInstall({ root, trust, release, port = 9900, source = false }) 
   fs.chmodSync(path.join(root, 'status'), 0o755);
   const secret = () => crypto.randomBytes(32).toString('hex');
   const password = secret();
+  const adminPassword = initialAdminPassword
+    ? JSON.stringify(initialAdminPassword).replace(/\$/g, '$$$$') : secret();
   const runtimeEnv = [
     'NODE_ENV=production', 'PORT=3000', 'PG_HOST=db', 'PG_PORT=5432',
     'PG_DATABASE=athena', 'PG_USER=athena', `PG_PASSWORD=${password}`,
-    `SESSION_SECRET=${secret()}`, 'SESSION_COOKIE_SECURE=false', 'INITIAL_ADMIN_USERNAME=admin', `INITIAL_ADMIN_PASSWORD=${secret()}`,
+    `SESSION_SECRET=${secret()}`, 'SESSION_COOKIE_SECURE=false', 'INITIAL_ADMIN_USERNAME=admin', `INITIAL_ADMIN_PASSWORD=${adminPassword}`,
     'REDIS_HOST=redis', 'REDIS_PORT=6379', 'ATHENA_INSTANCE_MODE=clean',
     ...(!source ? [
       `ATHENA_RELEASE_URL=${trust.url}`, `ATHENA_RELEASE_REPOSITORY=${trust.repository}`,

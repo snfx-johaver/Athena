@@ -1091,7 +1091,8 @@ Variable                  Default              Purpose
 NODE_ENV                  development          Production mode toggle
 PORT                      3000                 HTTP listen port
 SESSION_SECRET            (random on start)    Session encryption key
-INITIAL_ADMIN_PASSWORD    ChangeMe!2024        First-boot admin password
+INITIAL_ADMIN_USERNAME    admin                First-boot username; must change
+INITIAL_ADMIN_PASSWORD    (required)           Private first-boot password; must change
 ALLOWED_ORIGINS           http://localhost:3000 WebSocket origin whitelist.
                                                REQUIRED in production: the
                                                localhost default matches no
@@ -1292,6 +1293,7 @@ snfx-online/
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
+    adminAccounts.js          First-login credential validation and database-backed restricted-session gate
     clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
@@ -1604,6 +1606,7 @@ snfx-online/
     static-html-cache.js   HTML cache policy
     transcription-language.js Transcription language controls
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
+    admin-accounts.js        Disposable PostgreSQL bootstrap, account rotation, scoped Microsoft settings and inventory UI contracts
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
     agent-responsibility-projection.js Closed privacy projection, prompt denial and 50-run clean streak
     agent-responsibility-projection.mutations.js Must-fail controls for detection, schema and denial guards

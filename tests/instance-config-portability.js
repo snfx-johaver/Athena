@@ -257,7 +257,7 @@ async function dalContract(source = read('migrate/dal.js')) {
   let options;
   let count = '0';
   const context = vm.createContext({
-    module: { exports: {} }, process: { env }, console: { log() {} },
+    module: { exports: {} }, process: { env }, console: { log() {} }, Buffer,
     require: name => name === 'pg' ? { Pool: class {
       constructor(value) { options = value; }
       on() {}

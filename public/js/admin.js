@@ -213,7 +213,8 @@
       const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
       const data = await res.json();
       if (data.authenticated) {
-        showDashboard();
+        if (data.mustChangeCredentials) showCredentialSetup();
+        else showDashboard();
         return true;
       }
     } catch {}
@@ -221,6 +222,7 @@
   }
 
   function showDashboard() {
+    document.getElementById('credential-setup-screen').classList.add('hidden');
     document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: true } }));
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('admin-dashboard').classList.remove('hidden');
@@ -240,6 +242,37 @@
       if (initialLink) initialLink.click();
     }, 0);
   }
+
+  function showCredentialSetup() {
+    document.getElementById('login-screen').classList.add('hidden');
+    document.getElementById('admin-dashboard').classList.add('hidden');
+    document.getElementById('credential-setup-screen').classList.remove('hidden');
+    document.getElementById('setup-current').focus();
+  }
+
+  document.getElementById('credential-setup-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const status = document.getElementById('setup-status');
+    try {
+      await fetchCsrf();
+      const res = await fetch('/api/admin/credentials', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({
+          currentPassword: document.getElementById('setup-current').value,
+          newUsername: document.getElementById('setup-username').value.trim(),
+          newPassword: document.getElementById('setup-password').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not change credentials');
+      event.target.reset();
+      await fetchCsrf();
+      showDashboard();
+    } catch (error) { status.textContent = error.message; }
+  });
+  document.getElementById('setup-logout').addEventListener('click', async () => {
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+    window.location.reload();
+  });
 
   let authBootStarted = false;
   function bootAuth() {
@@ -271,7 +304,9 @@
       const data = await res.json();
       if (res.ok) {
         await fetchCsrf(); // refresh token after session regeneration
-        showDashboard();
+        document.getElementById('password').value = '';
+        if (data.mustChangeCredentials) showCredentialSetup();
+        else showDashboard();
       } else {
         errorEl.textContent = data.error || 'Login failed';
       }
@@ -543,7 +578,7 @@
     assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
     tools: 'Architecture discovery, service probes, and observability sources. Frost tools and web search are managed in OpenClaw.',
-    identity: 'Authentication, analytics, and shared queue state.',
+    identity: 'Analytics and shared queue state. Microsoft sign-in is managed under Users.',
   };
 
   function activateIntegrationGroup(group, updateLocation = true) {
@@ -3744,8 +3779,6 @@
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
 
       // Microsoft Auth
-      document.getElementById('int-ms-client-id').value = data.msClientId || '';
-      document.getElementById('int-ms-allowed-email').value = data.msAllowedEmail || '';
 
       // Google Analytics
       document.getElementById('int-ga-id').value = data.gaId || '';
@@ -3779,8 +3812,6 @@
       // Status badges
       updateSearchIntegrationStatus(data);
       updateArchIntegrationStatus(data);
-      const microsoftConfigured = data.msClientId && data.msAllowedEmail;
-      updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
       updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'standby', data.gaId ? 'Tracking ID configured' : 'Not configured');
       updateCuratorIntegrationStatus(data);
       updateRedisIntegrationStatus(data.redis);
@@ -4217,8 +4248,6 @@
       openaiApiKey: document.getElementById('int-openai-key').value.trim(),
       openaiTtsVoice: document.getElementById('int-openai-tts-voice').value,
       searxngUrl: document.getElementById('int-searxng-url').value.trim(),
-      msClientId: document.getElementById('int-ms-client-id').value.trim(),
-      msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
       openclawEnabled: document.getElementById('int-openclaw-enabled').checked,
       openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
@@ -4259,8 +4288,6 @@
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
         updateSearchIntegrationStatus(refreshed);
-        const microsoftConfigured = refreshed.msClientId && refreshed.msAllowedEmail;
-        updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');
         updateCuratorIntegrationStatus(refreshed);
         updateRedisIntegrationStatus(refreshed.redis);
@@ -4398,6 +4425,8 @@
     const result = await res.json();
 
     if (res.ok) {
+      await fetchCsrf();
+      void loadUsers();
       statusEl.textContent = '✓ Credentials updated';
       statusEl.className = 'status-msg success';
       document.getElementById('cred-current').value = '';
@@ -5128,26 +5157,56 @@
   })();
 
   // ---- USER MANAGEMENT ----
+  document.getElementById('ms-redirect-uri').textContent = window.location.origin + '/auth-redirect.html';
+  document.getElementById('ms-setup-help-toggle').addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    const expanded = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(expanded));
+    document.getElementById('ms-setup-help').hidden = !expanded;
+  });
+  document.getElementById('users-ms-save').addEventListener('click', async () => {
+    const status = document.getElementById('users-ms-save-status');
+    try {
+      const res = await fetch('/api/admin/users/microsoft', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({
+          msClientId: document.getElementById('users-ms-client-id').value.trim(),
+          msAllowedEmail: document.getElementById('users-ms-allowed-email').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Save failed');
+      status.textContent = 'Microsoft authentication saved';
+      await loadUsers();
+    } catch (error) { status.textContent = 'Save failed: ' + error.message; }
+  });
+
   async function loadUsers() {
     const listEl = document.getElementById('users-list');
     if (!listEl) return;
     try {
       const res = await fetch('/api/admin/users', { headers: headers() });
       const data = await res.json();
-      const emails = data.allowedEmails || [];
-      if (emails.length === 0) {
-        listEl.innerHTML = '<div class="users-empty">No additional users added yet.</div>';
-      } else {
-        listEl.innerHTML = emails.map(u => `
+      if (!res.ok) throw new Error(data.error || 'Failed to load accounts');
+      document.getElementById('users-ms-client-id').value = data.microsoft.clientId;
+      document.getElementById('users-ms-allowed-email').value = data.microsoft.allowedEmail;
+      const configured = data.microsoft.clientId && data.microsoft.allowedEmail;
+      updateIntegrationStatus('users-ms-status', configured ? 'configured' : 'not-configured',
+        configured ? 'Personal Microsoft sign-in configured' : 'Client ID and primary allowed email required');
+      const accounts = [
+        ...data.localUsers.map(user => ({ label: user.username, type: 'Local account (' + user.role + ')'
+          + (user.must_change_credentials ? ' - initial setup required' : '') })),
+        ...(data.microsoft.allowedEmail ? [{ label: data.microsoft.allowedEmail, type: 'Primary Microsoft account' }] : []),
+        ...data.allowedEmails.map(user => ({ label: user.email, type: 'Linked Microsoft account', removable: true })),
+      ];
+      listEl.innerHTML = accounts.length ? accounts.map(u => `
           <div class="user-item">
             <div>
-              <span class="user-item-email">${escapeHtml(u.email)}</span>
-              <span class="user-item-date">Added ${u.addedAt ? new Date(u.addedAt).toLocaleDateString() : '—'}</span>
+              <span class="user-item-email">${escapeHtml(u.label)}</span>
+              <span class="user-item-date">${escapeHtml(u.type)}</span>
             </div>
-            <button class="user-item-remove" data-email="${escapeHtml(u.email)}">Remove</button>
+            ${u.removable ? `<button class="user-item-remove" data-email="${escapeHtml(u.label)}">Remove</button>` : ''}
           </div>
-        `).join('');
-      }
+        `).join('') : '<div class="users-empty">No accounts configured.</div>';
     } catch {
       listEl.innerHTML = '<div class="users-empty">Failed to load users.</div>';
     }
@@ -5192,6 +5251,10 @@
         method: 'DELETE', headers: headers(),
       });
       if (res.ok) loadUsers();
+      else {
+        const data = await res.json();
+        document.getElementById('users-status').textContent = data.error || 'Failed to remove user';
+      }
     });
   }
 

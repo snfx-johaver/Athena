@@ -135,8 +135,10 @@ const publicRoute = serverSource.slice(
 eq(publicRoute.includes('msAllowedEmail'), false, 'the public settings route does not expose msAllowedEmail');
 
 const adminSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
-const badgeConditions = adminSource.match(/(?:data|refreshed)\.msClientId && (?:data|refreshed)\.msAllowedEmail/g) || [];
-eq(badgeConditions.length, 2, 'both Microsoft status badge call sites require client ID and allowed email');
+eq(adminSource.includes('data.microsoft.clientId && data.microsoft.allowedEmail'), true,
+  'Users Microsoft status requires both client ID and primary allowed email');
+eq(adminSource.includes("document.getElementById('int-ms-client-id')"), false,
+  'integration saves no longer depend on relocated Microsoft inputs');
 
 console.log('\u2500'.repeat(52));
 console.log(`passed ${pass}   failed ${fail}\n`);

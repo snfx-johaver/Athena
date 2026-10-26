@@ -41,7 +41,9 @@ test('old appearance links activate Theme on initial load and direct navigation'
     .map(match => ({ ...node(), dataset: { panel: match[1] } }));
   let hash = '#appearance';
   const context = {
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     document: {
+      dispatchEvent() {},
       getElementById: id => nodes.get(id),
       querySelectorAll: selector => selector.startsWith('.sidebar-link') ? links
         : selector === '.panel' ? [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value) : [],
@@ -137,15 +139,15 @@ test('integrations are divided into four complete categories', () => {
   }
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
-  const blocks = Array.from(integrationPanel[1].matchAll(/<div class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 12, 'search and MCP probes belong to the Architecture card');
+  const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
+  assert.strictEqual(blocks.length, 15, 'native source setup and overlays have separate cards; Microsoft lives in Users');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
 });
 
 test('Architecture owns search and MCP probe controls without duplicating saved fields', () => {
   const start = html.indexOf('<div class="content-block" id="int-architecture-discovery"');
   assert(start >= 0, 'Architecture discovery card must exist');
-  const end = html.indexOf('<!-- Microsoft Auth -->', start);
+  const end = html.indexOf('<!-- Google Analytics -->', start);
   assert(end > start);
   const card = html.slice(start, end);
   for (const id of ['int-searxng-url', 'test-searxng-btn', 'int-mcp-servers',
@@ -153,7 +155,8 @@ test('Architecture owns search and MCP probe controls without duplicating saved 
     assert(card.includes(`id="${id}"`), `${id} must be inside Architecture discovery`);
     assert.strictEqual(html.split(`id="${id}"`).length, 2, `${id} must occur exactly once`);
   }
-  assert.strictEqual((card.match(/class="content-block"/g) || []).length, 1);
+  assert.strictEqual((card.match(/class="content-block"/g) || []).length, 5,
+    'discovery, native setup explanation, provider cards and overlays stay conceptually separate');
   assert.match(card, /Frost web search and its provider are managed in OpenClaw/);
   assert.match(card, /this probe establishes HTTP reachability only/);
   assert.doesNotMatch(html, /<h3>[^<]*(?:SearXNG service endpoint|Grid MCP endpoint inventory)/);

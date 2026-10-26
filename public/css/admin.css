@@ -402,7 +402,8 @@ body {
 .admin-menu-backdrop.active { display: block; }
 
 /* ---- LOGIN ---- */
-#login-screen {
+#login-screen,
+#credential-setup-screen {
   min-height: 100vh;
   display: flex;
   align-items: center;
@@ -2704,6 +2705,20 @@ input:checked + .toggle-slider--auth {
   display: flex;
   flex-direction: column;
   gap: 32px;
+}
+
+.native-inventory-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0 24px;
+}
+
+[data-native-inventory] .form-actions {
+  flex-wrap: wrap;
+}
+
+[data-native-inventory] .form-group {
+  min-width: 0;
 }
 
 .widget-admin-settings {

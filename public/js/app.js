@@ -6789,6 +6789,10 @@
       try {
         const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
         const data = await res.json();
+        if (data.mustChangeCredentials) {
+          window.location.assign('/admin/');
+          return false;
+        }
         showAuthState(!!data.authenticated, data.accountScope);
         return !!data.authenticated;
       } catch {
@@ -6973,6 +6977,11 @@
         if (res.ok) {
           // Refresh CSRF after login
           await fetchCsrf();
+          if (data.mustChangeCredentials) {
+            document.getElementById('loginPass').value = '';
+            window.location.assign('/admin/');
+            return;
+          }
           const confirmed = await refreshAuthState();
           if (!confirmed) {
             errorEl.textContent = 'Login succeeded, but the browser did not keep the session cookie. Check the site URL/proxy cookie settings.';

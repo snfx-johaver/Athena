@@ -32,6 +32,7 @@ const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTa
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
+const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createUpdatesRouter, updateMaintenance } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
@@ -1104,6 +1105,8 @@ app.use(session({
   name: '__snfx_sid',
   cookie: SESSION_COOKIE_OPTIONS,
 }));
+
+app.use(createAccountSessionGate(dal.users));
 
 function ensureSessionState(req) {
   if (!req.session.csrfToken) {
@@ -4715,6 +4718,8 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
     req.session.authenticated = true;
     req.session.username = username;
     req.session.userId = `admin:${user.id}`;
+    req.session.mustChangeCredentials = user.must_change_credentials;
+    req.session.credentialVersion = user.credential_version;
     req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
     req.session.createdAt = Date.now();
     req.session.save((saveErr) => {
@@ -4724,7 +4729,7 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
       }
       dal.audit.log(username, 'login_success', null, req.ip);
       console.log(`[AUTH] Login successful: ${username}`);
-      res.json({ success: true });
+      res.json({ success: true, mustChangeCredentials: !!user.must_change_credentials });
     });
   });
 });
@@ -4754,8 +4759,10 @@ app.post('/api/logout', async (req, res) => {
 });
 
 app.get('/api/auth/check', (req, res) => {
+  const verdict = sessionGuard.evaluateSession(req);
   res.json({
-    authenticated: !!req.session.authenticated,
+    authenticated: verdict === sessionGuard.SESSION_OK || verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED,
+    mustChangeCredentials: verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED,
     accountScope: req.session.authenticated && req.session.userId ? widgetAccountScope(req.session.userId) : null,
   });
 });
@@ -5459,31 +5466,43 @@ app.delete('/api/admin/posts/:id', requireAuth, verifyCsrf, async (req, res) => 
 
 // Change credentials
 // --- SECURITY: Rate-limit credential changes ---
-app.put('/api/admin/credentials', authLimiter, requireAuth, verifyCsrf, async (req, res) => {
+app.put('/api/admin/credentials', authLimiter, (req, res, next) => {
+  const verdict = sessionGuard.evaluateSession(req);
+  if (verdict === sessionGuard.SESSION_OK || verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED) return next();
+  return sessionGuard.rejectJson(req, res, verdict);
+}, verifyCsrf, async (req, res) => {
   const { currentPassword, newUsername, newPassword } = req.body;
   const currentUser = req.session.username;
 
+  if (typeof currentPassword !== 'string' || !currentPassword) {
+    return res.status(400).json({ error: 'Current password is required' });
+  }
+  if (!String(req.session.userId || '').startsWith('admin:')) {
+    return res.status(400).json({ error: 'Microsoft credentials are managed by Microsoft' });
+  }
   const user = await dal.users.verifyPassword(currentUser, currentPassword);
   if (!user) {
     dal.audit.log(currentUser, 'credential_change_failed', { reason: 'wrong_password' }, req.ip);
     return res.status(401).json({ error: 'Current password is incorrect' });
   }
 
-  if (newUsername) {
-    await dal.users.updateUsername(currentUser, String(newUsername).slice(0, 50));
-    req.session.username = String(newUsername).slice(0, 50);
+  const error = credentialError(req.body, user);
+  if (error) return res.status(400).json({ error });
+  let updated;
+  try {
+    updated = await dal.users.rotateCredentials(user, newUsername, newPassword);
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'Username already exists' });
+    throw error;
   }
-  if (newPassword) {
-    if (newPassword.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    }
-    // --- SECURITY: Enforce password complexity ---
-    if (!/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) ||
-        !/[0-9]/.test(newPassword) || !/[^A-Za-z0-9]/.test(newPassword)) {
-      return res.status(400).json({ error: 'Password must include uppercase, lowercase, number, and special character' });
-    }
-    await dal.users.updatePassword(req.session.username, newPassword);
-  }
+  await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
+  req.session.authenticated = true;
+  req.session.username = updated.username;
+  req.session.userId = `admin:${user.id}`;
+  req.session.credentialVersion = updated.credential_version;
+  req.session.mustChangeCredentials = false;
+  req.session.createdAt = Date.now();
+  await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
 
   dal.audit.log(req.session.username, 'credential_change', { usernameChanged: !!newUsername, passwordChanged: !!newPassword }, req.ip);
   console.log(`[AUTH] Credentials updated by ${req.session.username}`);
@@ -5493,7 +5512,23 @@ app.put('/api/admin/credentials', authLimiter, requireAuth, verifyCsrf, async (r
 // ---- USER MANAGEMENT ----
 app.get('/api/admin/users', requireAuth, async (req, res) => {
   const allowedEmails = await dal.users.getAllAllowedEmails();
-  res.json({ allowedEmails });
+  const localUsers = await dal.users.list();
+  const microsoft = getMicrosoftAuthConfig(readJSON('settings.json'));
+  res.json({ localUsers, allowedEmails, microsoft });
+});
+
+app.put('/api/admin/users/microsoft', requireAuth, verifyCsrf, async (req, res) => {
+  const { msClientId, msAllowedEmail } = req.body;
+  if (typeof msClientId !== 'string' || (msClientId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(msClientId))
+    || typeof msAllowedEmail !== 'string' || msAllowedEmail.length > 200
+    || (msAllowedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(msAllowedEmail))) {
+    return res.status(400).json({ error: 'Enter a valid application client ID and allowed email, or leave them empty to disable' });
+  }
+  const settings = readJSON('settings.json');
+  settings.integrations = { ...settings.integrations, msClientId, msAllowedEmail: msAllowedEmail.trim().toLowerCase() };
+  if (!await persistSettingsForRequest(req, res, settings, 'Microsoft authentication')) return;
+  dal.audit.log(req.session.username, 'microsoft_auth_updated', null, req.ip);
+  res.json({ success: true });
 });
 
 app.post('/api/admin/users', requireAuth, verifyCsrf, async (req, res) => {
@@ -9499,6 +9534,7 @@ initData().then(async () => {
     console.warn('[DAL] Auth/audit migration note:', err.message);
   }
   // Ensure admin user exists in PostgreSQL
+  await dal.getPool().query(fs.readFileSync(path.join(__dirname, 'migrate', '007_admin_bootstrap.sql'), 'utf8'));
   await dal.users.ensureAdmin();
   // Apply the Frost Command Center tables. schema.sql as a whole is only run by
   // migrate/run.js, so the delimited block is extracted and applied here to keep
