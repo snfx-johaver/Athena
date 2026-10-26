@@ -3365,7 +3365,7 @@ export class VoiceController {
     }
   }
 
-  async speak(text, { syncText, voiceInput = true } = {}) {
+  async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {}) {
     if (!text) return;
     const generation = this._speechGeneration || 0;
 
@@ -3437,7 +3437,7 @@ export class VoiceController {
       audio.volume = 1.0;
       this.currentAudio = audio;
       this._httpBargeInDetected = false;
-      if (voiceInput) this._armHttpBargeIn();
+      if (voiceInput && allowBargeIn) this._armHttpBargeIn();
 
       // Start word-by-word text reveal synced to audio duration
       let revealTimer = null;

@@ -8,7 +8,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
-import { VoiceController } from './VoiceController.js?v=98';
+import { VoiceController } from './VoiceController.js?v=99';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=15';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
@@ -4884,7 +4884,8 @@ async function setupVoice() {
     voiceController.beginConversation();
     if (window._frostSetSpeaking) window._frostSetSpeaking(true);
     setStatus('✨ Wake detected!');
-    voiceController.speak('Hey! What can I help you with?');
+    // Do not transcribe speaker leakage from the wake acknowledgement itself.
+    voiceController.speak('Hey! What can I help you with?', { allowBargeIn: false });
   }
 
   let voiceHistoryClearGeneration = 0;
@@ -5332,9 +5333,8 @@ async function setupVoice() {
   }
 
   // Listen for completed chat responses (dispatched by app.js after streaming finishes)
-  // Speak responses only when NOT in active voice conversation (voice mode handles its own TTS)
+  // Only text completions emit this event; voice turns own their playback.
   document.addEventListener('frost-response', (e) => {
-    if (voiceController.conversationActive) return; // Voice pipeline handles TTS + sync
     if (e.detail && e.detail.text) {
       voiceTriggered = false;
       const clean = e.detail.text

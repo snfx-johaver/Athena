@@ -452,6 +452,28 @@ try {
     await standalone.speak('A failed standalone greeting.');
     assert.strictEqual(standaloneErrors.length, 1,
       'standalone synthesis failure must be visible, not console-only success');
+    const wakeGreeting = new VoiceController({}, { onStateChange() {} });
+    let greetingMonitor = 0;
+    let greetingPaused = 0;
+    let greetingContinued = 0;
+    wakeGreeting._speechText = standalone._speechText;
+    wakeGreeting._fetchWithRetry = async () => ({
+      ok: true, headers: new Headers({ 'Content-Type': 'audio/wav' }),
+      blob: async () => new Blob(['audio']),
+    });
+    wakeGreeting._noteTtsEngine = () => {};
+    wakeGreeting._pauseTriggerSources = () => { greetingPaused++; };
+    wakeGreeting._armHttpBargeIn = () => { greetingMonitor++; };
+    wakeGreeting._continueConversation = () => { greetingContinued++; return true; };
+    const greetingPlayback = wakeGreeting.speak('Hey! What can I help you with?', { allowBargeIn: false });
+    for (let index = 0; index < 10; index++) await Promise.resolve();
+    assert(wakeGreeting.currentAudio, 'wake greeting must reach real playback');
+    assert.equal(greetingPaused, 1, 'wake greeting must pause trigger capture');
+    assert.equal(greetingMonitor, 0, 'wake greeting must not record its own speaker output');
+    assert.equal(greetingContinued, 0, 'wake greeting must finish before user capture resumes');
+    wakeGreeting.currentAudio.onended();
+    await greetingPlayback;
+    assert.equal(greetingContinued, 1, 'wake greeting must resume conversation after playback');
     const delayed = new VoiceController({}, { onStateChange() {} });
     delayed._speechText = standalone._speechText;
     delayed._noteTtsEngine = () => {};
@@ -870,7 +892,9 @@ try {
       'this._convertToWav(audioBlob)', 'monitor audio must be trimmed'],
     ['playback settlement', 'this._resolveCurrentAudio = resolve;',
       '/* cancellation settlement removed */', 'interrupted playback never settled'],
-    ['standalone monitor', 'this._httpBargeInDetected = false;\n      if (voiceInput) this._armHttpBargeIn();',
+    ['wake greeting echo', 'if (voiceInput && allowBargeIn) this._armHttpBargeIn();',
+      'if (voiceInput) this._armHttpBargeIn();', 'wake greeting must not record its own speaker output'],
+    ['standalone monitor', 'this._httpBargeInDetected = false;\n      if (voiceInput && allowBargeIn) this._armHttpBargeIn();',
       'this._httpBargeInDetected = false;', 'standalone speech must also support HTTP barge-in'],
     ['turn ownership', 'if (this._activeSpeech !== pipeline) return;',
       '/* ownership guard removed */', 'a cancelled old response must not clear'],
@@ -918,6 +942,14 @@ try {
 
 const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const frostSource = fs.readFileSync(path.join(sourceDir, 'Frost.js'), 'utf8');
+const wakePanel = frostSource.match(/  function openWakePanel\(\) \{[\s\S]*?\n  \}/);
+assert(wakePanel, 'actual wake greeting entry must exist');
+let greetingOptions;
+vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
+  panel: null, orb: null, window: {}, setStatus() {},
+  voiceController: { beginConversation() {}, speak(_text, options) { greetingOptions = options; } },
+});
+assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
 const responseHandler = frostSource.match(/document\.addEventListener\('frost-response', \(e\) => \{[\s\S]*?\n  \}\);/);
 assert(responseHandler, 'actual typed response handler must be exercised');
 let typedResponse;
@@ -930,6 +962,14 @@ vm.runInNewContext(responseHandler[0], {
 typedResponse({ detail: { text: '**Typed answer**' } });
 assert.strictEqual(spokenOptions[0].options.voiceInput, false,
   'actual typed completion must choose playback without microphone ownership');
+typedResponse = null;
+vm.runInNewContext(responseHandler[0], {
+  document: { addEventListener(_name, callback) { typedResponse = callback; } },
+  voiceController: { conversationActive: true, speak(text, options) { spokenOptions.push({ text, options }); } },
+  voiceTriggered: false,
+});
+typedResponse({ detail: { text: 'Typed while voice is armed.' } });
+assert.equal(spokenOptions.length, 2, 'typed completion must speak even with an active voice conversation');
 
 function appHarness(source, cancellationFails = false) {
   const agentStart = source.indexOf('      function doAgentTask(');
@@ -939,6 +979,7 @@ function appHarness(source, cancellationFails = false) {
   assert(agentStart >= 0 && agentEnd > agentStart && chatStart >= 0 && chatEnd > chatStart,
     'the app lifecycle extractor must locate the shipped functions');
   const requests = [];
+  const events = [];
   const messages = [];
   const voiceTurns = [];
   let recovery;
@@ -1000,8 +1041,8 @@ function appHarness(source, cancellationFails = false) {
     readExecutionVisibility: () => null, readRagSources: () => [],
     applyRequestPathSignal() {}, appendRagCitations() {},
   };
-  sandbox.document.dispatchEvent = () => {};
-  sandbox.CustomEvent = class {};
+  sandbox.document.dispatchEvent = event => events.push(event);
+  sandbox.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
   sandbox.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
   sandbox.window.snfxCsrfFetch = (url, options) => {
     if (url.endsWith('/cancel')) {
@@ -1021,7 +1062,7 @@ function appHarness(source, cancellationFails = false) {
     return fn[0];
   }).join('\n');
   vm.runInContext(visibility + source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
-  return { sandbox, requests, messages, voiceTurns,
+  return { sandbox, requests, messages, voiceTurns, events,
     get recovery() { return recovery; }, get recoveryStops() { return recoveryStops; } };
 }
 
@@ -1047,6 +1088,24 @@ async function appPendingControls(source) {
   assert.strictEqual(ordinary.sandbox.stopResponseBtn.hidden, true, 'Settled quiet turns hide Stop response');
   assert.strictEqual(ordinary.voiceTurns[0].inputOptions.voiceInput, false,
     'typed response must not own a microphone monitor');
+  assert.equal(ordinary.events.filter(e => e.type === 'frost-response').length, 1,
+    'direct typed completion must emit exactly one spoken answer');
+
+  for (const surface of ['text', 'voice']) {
+    const native = appHarness(source);
+    const started = native.sandbox.doAgentTask('A native question.', surface, 'openclaw');
+    await settle();
+    native.requests[0].resolve({ ok: true,
+      json: async () => ({ task: { id: 'spoken-task', status: 'queued' } }) });
+    await settle();
+    assert(native.recovery, 'native completion must use the real recovery callback');
+    native.recovery.onTerminal({ id: 'spoken-task', status: 'completed', result_summary: 'A native answer.' });
+    await started;
+    const spoken = native.events.filter(e => e.type === 'frost-response');
+    assert.equal(spoken.length, surface === 'text' ? 1 : 0,
+      'native text must speak once and voice must not duplicate playback');
+    if (spoken.length) assert.equal(spoken[0].detail.text, 'A native answer.');
+  }
 
   const typed = appHarness(source);
   const oldRequest = typed.sandbox.doChat();
@@ -1219,8 +1278,8 @@ async function runAppControls() {
       'if (task) { /* late cancellation removed */ }', 'task identity arriving after interruption'],
     ['late client cleanup', 'if (turn && activeClientTurn !== turn) return;',
       '/* ownership guard removed */', 'late typed cleanup must not release'],
-    ['pending attribution', "appendMessage('assistant', 'Requesting agent task...', taskExecution)",
-      "appendMessage('assistant', 'Requesting agent task...', {})",
+    ['pending attribution', "nativeTurn ? undefined : taskExecution",
+      "{}",
       'pending delegated turn must visibly retain'],
     ['confirmed attribution', 'if (task) taskExecution = agentTaskVisibility(task, false);',
       '/* receipt identity ignored */', 'confirmed task owner must override'],

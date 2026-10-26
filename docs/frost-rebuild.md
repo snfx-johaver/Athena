@@ -26,6 +26,16 @@ separation.
 
 ### Direct before delegated
 
+The short wake acknowledgement pauses trigger capture and does not arm microphone
+barge-in during playback, so speaker leakage cannot become a user turn. Normal
+response interruption remains available; conversation capture resumes after the
+acknowledgement finishes.
+
+Completed typed Direct and native Agent replies also play aloud without arming
+microphone capture; voice turns retain their own playback to avoid duplicates.
+The shared mute control sits beside the top avatar, not in the composer. The
+homepage wake label is out of flow so appearing text cannot move the avatar.
+
 Maintain goal, context, intent and constraints. Answer directly, compose only
 needed capabilities and delegate when useful. Track outcomes when needed, with
 no extra approval gates. Recover when needed, verify proportionately and complete.

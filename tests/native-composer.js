@@ -64,6 +64,20 @@ async function main() {
   const assignment = panelSource.match(/panel\.innerHTML\s*=\s*([\s\S]*?);\s*\n/);
   assert(assignment, 'Actual Frost panel markup must be found');
   const markup = vm.runInNewContext(assignment[1], { frostAvatarMarkup: '' }, { timeout: 1000 });
+  function checkAvatarMute(html) {
+    const avatar = html.match(/<div class="frost-panel-orb frost-avatar">([\s\S]*?)<\/div>/);
+    assert(avatar && avatar[1].includes('frost-voice-mute'), 'Mute button belongs beside the top avatar');
+    assert(!html.slice(html.indexOf('<div class="frost-mic-row">')).includes('frost-voice-mute'),
+      'Composer must not contain the avatar mute button');
+  }
+  checkAvatarMute(markup);
+  assert.throws(() => checkAvatarMute(markup.replace('frost-panel-orb frost-avatar', 'removed')),
+    assert.AssertionError, 'Moving mute away from the avatar must fail');
+  const style = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+  const orbRule = style.match(/\.frost-orb\s*\{([^}]+)\}/)[1];
+  const labelRule = style.match(/\.frost-orb-label\s*\{([^}]+)\}/)[1];
+  assert.match(orbRule, /width:\s*64px/, 'Orb geometry must not depend on the wake label width');
+  assert.match(labelRule, /position:\s*absolute/, 'Wake label must not participate in avatar layout');
   function controlAttributes(html, className) {
     const matches = html.match(new RegExp('<(?:button|textarea)\\b[^>]*class="' + className + '"[^>]*>', 'g')) || [];
     assert.equal(matches.length, 1, 'Exactly one ' + className + ' control');

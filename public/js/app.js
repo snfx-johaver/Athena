@@ -8758,6 +8758,7 @@
         '<div class="frost-panel-top">' +
           '<div class="frost-panel-orb frost-avatar">' +
             frostAvatarMarkup +
+            '<button class="frost-mute-btn frost-voice-mute muted" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">🚫</button>' +
           '</div>' +
         '</div>' +
         '<button class="frost-history-toggle" type="button" aria-expanded="false" aria-controls="frost-history-drawer" title="Open chat history">' +
@@ -8831,7 +8832,6 @@
               '</button>' +
             '</div>' +
             '<div class="frost-mic-row">' +
-              '<button class="frost-mute-btn frost-voice-mute muted" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">🚫</button>' +
               '<button class="frost-mic-btn" type="button" title="Voice input" aria-label="Voice input">' +
                 '<span class="frost-mic-icon">🎙️</span>' +
                 '<div class="frost-mic-particles"></div>' +
@@ -11897,6 +11897,11 @@
                     privacyLabel: taskExecution.privacyLabel,
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
+                  if (surface !== 'voice' && latest.status === 'completed' && latest.result_summary) {
+                    document.dispatchEvent(new CustomEvent('frost-response', {
+                      detail: { text: latest.result_summary },
+                    }));
+                  }
                 }
               } finally {
                 if (clearGeneration === historyClearGeneration) endChatTurn(turn);
