@@ -1374,6 +1374,7 @@ snfx-online/
     nativeExecutionTrace.js   Bounded exact-run tool records for on-demand UI inspection
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
+    nativeConversations.js    Native agent-grouped chat directory, retained history and archive
     embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
     jobs/
       agentDispatch.js        Separate BullMQ agent dispatch queue and worker
@@ -1594,6 +1595,7 @@ snfx-online/
     keeper-structured-knowledge.js Structured Keeper knowledge
     native-composer.js      Native file and text composer
     native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
+    native-conversations.js   Native session mapping, history, archive and selected-agent controls
     nemotron-budget.js      Native model context budgeting
     nemotron-exact-fetch.js Exact model artifact fetch
     nemotron-template.js    Model template contracts

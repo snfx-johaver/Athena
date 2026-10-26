@@ -295,6 +295,7 @@ const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter } = require('./lib/agentRouter');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
+const { createNativeConversations } = require('./lib/nativeConversations');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
@@ -346,7 +347,7 @@ const agentFabricRepository = createAgentFabricRepository({
 });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
-  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).get(owner, id),
+  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
   readEnabledWidgets: () => frostEnabledWidgetIds(),
@@ -1440,6 +1441,16 @@ app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
 }));
 app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   repository: createChatHistoryRepository(dal.getPool()),
+  nativeConversations: createNativeConversations({
+    repository: createChatHistoryRepository(dal.getPool()),
+    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    validateModel: validateOpenclawModel,
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native conversations',
+    }),
+  }),
+  onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(), users: dal.users,

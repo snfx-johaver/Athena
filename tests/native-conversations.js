@@ -1,0 +1,307 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { PGlite } = require('@electric-sql/pglite');
+const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
+const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
+const { createNativeConversations } = require('../lib/nativeConversations');
+const { nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN } = require('../lib/nativeAgentMode');
+const { sessionKeyFor } = require('../lib/openclawAgent');
+const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+const { METHODS } = require('../lib/openclawConversation');
+
+const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function shipped(name) {
+  const match = app.match(new RegExp(`^      function ${name}\\([^]*?^      \\}`, 'm'));
+  assert(match, `Shipped ${name} must exist`);
+  return match[0];
+}
+
+async function backend() {
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  try {
+    await db.waitReady;
+    await db.exec('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
+    const block = schema.slice(schema.indexOf('CREATE TABLE IF NOT EXISTS frost_chat_conversations'),
+      schema.indexOf('-- <<< FROST CHAT HISTORY END'));
+    await db.exec(block);
+    await db.exec(block);
+    const query = (sql, params) => db.query(sql, params);
+    const repository = createChatHistoryRepository({ query, connect: async () => ({ query, release() {} }) });
+    const old = await repository.create('alice', { title: 'Old local title', mode: 'agent', provider: 'openclaw' });
+    const oldKey = sessionKeyFor(JSON.stringify([ORIGIN, 'alice', old.id, 'openclaw']));
+    const row = (agentId, key, extra = {}) => ({ agentId, key, sessionId: crypto.randomUUID(),
+      displayName: `${agentId} conversation`, classification: 'direct', archived: false,
+      hasActiveRun: false, lastInteractionAt: 10, ...extra });
+    const rows = [
+      row('main', oldKey, { displayName: 'Latest Frost conversation', lastInteractionAt: 20 }),
+      row('forge', 'agent:forge:main', { lastInteractionAt: 50 }),
+      row('main', 'agent:main:signal:dm:fixture', { channel: 'signal', lastInteractionAt: 5 }),
+      row('forge', 'agent:forge:subagent:worker', { classification: 'subagent' }),
+      row('main', 'agent:main:cron:job', { classification: 'cron' }),
+    ];
+    const runId = crypto.randomUUID();
+    const history = [
+      { role: 'user', content: 'Native user message', __openclaw: { id: 'user-event', runId } },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: 'PRIVATE_REASONING' },
+        { type: 'text', text: 'Canonical native answer' }], __openclaw: { id: 'reply-event', runId } },
+      { role: 'system', content: 'PRIVATE_SYSTEM', __openclaw: { id: 'system-event' } },
+    ];
+    const calls = [];
+    let stops = 0;
+    const request = async (method, params) => {
+      calls.push({ method, params });
+      if (method === 'agents.list') return { defaultId: 'main',
+        agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } }, { id: 'forge', name: 'Forge' }] };
+      if (method === 'sessions.list') {
+        let selected = rows.filter(r => !r.archived && (!params.agentId || r.agentId === params.agentId)
+          && (!params.excludeSubagents || r.classification !== 'subagent')
+          && (!params.excludeCron || r.classification !== 'cron'));
+        selected = selected.sort((a, b) => b.lastInteractionAt - a.lastInteractionAt);
+        const offset = params.offset || 0;
+        return { sessions: selected.slice(offset, offset + params.limit), hasMore: false };
+      }
+      if (method === 'sessions.describe') return { session: rows.find(r => r.key === params.key) || null };
+      if (method === 'sessions.create') {
+        assert(!Object.hasOwn(params, 'message') && !Object.hasOwn(params, 'task'), 'Creation cannot infer');
+        let target = rows.find(r => r.key === params.key);
+        if (!target) { target = row(params.agentId, params.key, { displayName: params.displayName }); rows.push(target); }
+        return { ok: true, key: target.key, sessionId: target.sessionId, runStarted: false };
+      }
+      if (method === 'sessions.patch') {
+        const target = rows.find(r => r.key === params.key);
+        assert.equal(params.agentId, target.agentId);
+        assert.equal(params.expectedSessionId, target.sessionId);
+        if (params.archived) { target.archived = true; target.archivedAt = Date.now(); }
+        if (Object.hasOwn(params, 'model')) {
+          const slash = (params.model || '').indexOf('/');
+          target.providerOverride = params.model ? params.model.slice(0, slash) : undefined;
+          target.modelOverride = params.model ? params.model.slice(slash + 1) : undefined;
+        }
+        return { ok: true, key: target.key, entry: target };
+      }
+      if (method === 'chat.history') {
+        const target = rows.find(r => r.key === params.sessionKey);
+        assert.equal(params.agentId, target.agentId);
+        return { sessionKey: target.key, sessionId: target.sessionId,
+          messages: params.offset ? history.slice(0, 1) : history, hasMore: !params.offset, nextOffset: 3 };
+      }
+      throw new Error(`Forbidden unexpected method: ${method}`);
+    };
+    const service = createNativeConversations({
+      repository, connect: async () => ({ request, stop() { stops++; },
+        methods: ['agents.list', 'sessions.list', 'sessions.describe', 'sessions.create', 'sessions.patch', 'chat.history'] }),
+      validateModel: async () => ({ ok: true }),
+    });
+    const list = await service.list('alice');
+    assert.equal(list.latestFrost.id, old.id, 'Adopt the exact existing local/native mapping, never clone a session');
+    assert.equal(list.conversations.length, 3);
+    assert.equal(list.conversations[0].agentId, 'forge', 'A newer persona must not replace the latest Frost default');
+    assert(!JSON.stringify(list).includes('PRIVATE_BLOB'), 'Directory must not relay agent config/avatar blobs');
+    assert(list.conversations.some(c => c.channel === 'signal'), 'Human channel conversations are included');
+    assert.equal((await service.list('alice', { includeBackground: true })).conversations.length, 5);
+    const binding = await repository.getMetadata('alice', old.id);
+    assert.equal(binding.native_session_key, oldKey);
+    assert.equal(binding.native_session_id, rows[0].sessionId);
+    const native = await nativeConversationBinding(old.id, 'alice', repository.getMetadata);
+    assert(validNativeBinding(native));
+    const ctx = await nativeAgentContext({ turnId: crypto.randomUUID(), conversationId: old.id,
+      objective: 'Only this new request', agentId: 'untrusted-client-agent' }, 'alice', repository.getMetadata);
+    assert.equal(ctx.context.nativeAgent.agentId, 'main');
+    assert.equal(ctx.context.nativeAgent.sessionKey, oldKey);
+    assert.equal(ctx.context.nativeAgent.sessionId, rows[0].sessionId);
+    const beforeUnauthorized = calls.length;
+    await assert.rejects(service.get('bob', old.id), error => error.status === 404);
+    assert.equal(calls.length, beforeUnauthorized, 'Foreign local handles cannot trigger native RPC reads');
+    const conversation = await service.get('alice', old.id);
+    assert.deepEqual(conversation.messages.map(m => m.content), ['Native user message', 'Canonical native answer']);
+    assert.equal(conversation.messages[1].metadata.nativeConversationId, old.id);
+    assert.equal(conversation.messages[1].metadata.nativeRunId, runId);
+    assert(!JSON.stringify(conversation).includes('PRIVATE_REASONING'));
+    assert.equal(conversation.nextOffset, 3);
+    assert.equal((await service.get('alice', old.id, { offset: 3 })).hasMore, false);
+    assert.equal((await service.trace('alice', old.id, runId)).status, 'available');
+    assert.equal((await service.trace('alice', old.id, crypto.randomUUID())).status, 'unavailable');
+    assert.equal(await repository.append('alice', old.id, { role: 'user', content: 'Do not mirror this locally' }), null);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages')).rows[0].count, 0,
+      'Reading native history never mirrors transcripts into local messages');
+    const forge = await service.create('alice', { agentId: 'forge', creationId: crypto.randomUUID(),
+      key: 'agent:main:client-forgery', owner: 'bob' });
+    assert.equal(forge.agentId, 'forge');
+    const createdBinding = await repository.getMetadata('alice', forge.id);
+    assert(createdBinding.native_session_key.startsWith('agent:forge:snfx-web-'));
+    await service.patch('alice', forge.id, { model: 'vllm/nemotron' });
+    await service.patch('alice', forge.id, { model: '' });
+    await assert.rejects(service.patch('alice', forge.id, { model: '../bad' }), e => e.status === 400);
+    const target = rows.find(r => r.key === createdBinding.native_session_key);
+    target.hasActiveRun = true;
+    await assert.rejects(service.patch('alice', forge.id, { archived: true }), e => e.status === 409);
+    target.hasActiveRun = false;
+    await service.patch('alice', forge.id, { archived: true });
+    assert(target.archivedAt);
+    assert.equal(history.length, 3, 'Native archive does not delete transcripts');
+    assert(!calls.some(call => ['sessions.delete', 'chat.send', 'agent'].includes(call.method)));
+    await assert.rejects(service.get('alice', forge.id), e => e.status === 409);
+    rows[0].sessionId = crypto.randomUUID();
+    await assert.rejects(service.get('alice', old.id), e => e.status === 409);
+    const refreshed = await service.list('alice');
+    assert.notEqual(refreshed.latestFrost.id, old.id, 'A reset gets a new handle rather than silently rebinding the visible old conversation');
+    assert.equal((await repository.getMetadata('alice', old.id)).native_session_id, binding.native_session_id);
+    await assert.rejects(service.list('alice', { offset: -1 }), e => e.status === 400);
+    assert(stops > 10, 'Every native operation closes its connection');
+    const router = createChatHistoryRouter({ repository, nativeConversations: service });
+    const handler = router.stack.find(layer => layer.route?.path === '/native-conversations/:id'
+      && layer.route.methods.get).route.stack[0].handle;
+    const response = { set() {}, status(code) { this.code = code; return this; },
+      json(body) { this.body = body; return this; } };
+    await handler({ params: { id: old.id }, query: {}, session: { username: 'bob' } }, response);
+    assert.equal(response.code, 404);
+    console.log('ok native directory: real PostgreSQL binding/adoption, owner isolation, native-only history, paging, agent creation and non-destructive archive');
+  } finally { await db.close(); }
+}
+
+async function selectedAgentTransport() {
+  const runId = crypto.randomUUID();
+  const native = { origin: ORIGIN, transport: 'openclaw-chat-v1', binding: 'native-session-v1',
+    sessionSeed: 'owned-fixture', sessionKey: 'agent:forge:existing-native-chat', agentId: 'forge',
+    sessionId: 'physical-forge-session', runId };
+  let replaced = false;
+  const calls = [];
+  class GatewayClient {
+    constructor(options) { this.options = options; }
+    start() { this.options.onHelloOk({ type: 'hello-ok', auth: { role: 'operator',
+      scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: METHODS } }); }
+    stop() {}
+    async request(method, params) {
+      calls.push({ method, params });
+      if (method === 'sessions.describe') return { session: { key: native.sessionKey,
+        sessionId: replaced ? 'replacement' : native.sessionId } };
+      if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'forge',
+        approvalReplay: { sessionKey: native.sessionKey, approvals: [], truncated: false } };
+      if (method === 'chat.send') {
+        assert.equal(params.agentId, 'forge');
+        assert.equal(params.sessionKey, native.sessionKey);
+        assert.equal(params.sessionId, native.sessionId);
+        assert.equal(params.message, 'New user request only');
+        const event = { runId, sessionKey: native.sessionKey, state: 'final', seq: 1,
+          message: { content: 'Correct selected-agent answer' } };
+        this.options.onEvent({ event: 'chat', payload: { ...event, agentId: 'main', seq: 999,
+          message: { content: 'FOREIGN_AGENT_REPLY' } } });
+        this.options.onEvent({ event: 'chat', payload: { ...event, agentId: 'forge' } });
+        return { status: 'started', runId };
+      }
+      if (method === 'chat.abort') return { aborted: true };
+      throw new Error(`Unexpected RPC: ${method}`);
+    }
+  }
+  const adapter = createOpenClawRuntimeAdapter({ env: { OPENCLAW_GATEWAY_URL: 'ws://inert-fixture',
+    OPENCLAW_GATEWAY_PASSWORD: 'fixture' }, clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
+  deviceStore: { loadOrCreateDeviceIdentity: () => ({}) }, nativeAgentAdmission: async () => ({ ok: true }) });
+  const task = { objective: 'New user request only', repository_context: { nativeAgent: native } };
+  const result = await adapter.startNativeTurn(task);
+  assert.equal(result.text, 'Correct selected-agent answer');
+  assert(!calls.some(call => call.method === 'sessions.create'), 'An imported native conversation must not be recreated');
+  assert(!calls.some(call => call.method === 'sessions.patch'), 'Preserve existing native model preferences unless explicitly changed');
+  const cancel = await adapter.reconcileNativeTurn(task, {}, { kind: 'cancel' });
+  assert.equal(cancel.cancellation.runId, runId);
+  assert.deepEqual(calls.find(call => call.method === 'chat.abort').params,
+    { sessionKey: native.sessionKey, agentId: 'forge', runId });
+  replaced = true;
+  const sent = calls.filter(call => call.method === 'chat.send').length;
+  assert.equal((await adapter.startNativeTurn(task)).ok, false);
+  assert.equal(calls.filter(call => call.method === 'chat.send').length, sent, 'A reset binding cannot dispatch or replay');
+  console.log('ok selected-agent transport: exact native agent/session/run, foreign-event rejection, model preservation and no reset replay');
+}
+
+class Element {
+  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.attributes = {}; this.style = {}; }
+  set innerHTML(value) { this.children = []; this.html = value; }
+  get innerHTML() { return this.html || ''; }
+  appendChild(child) { child.remove?.(); child.parent = this; this.children.push(child); return child; }
+  append(...children) { children.forEach(child => this.appendChild(child)); }
+  prepend(child) { child.remove?.(); child.parent = this; this.children.unshift(child); }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
+  querySelectorAll(selector) {
+    return this.children.flatMap(child => (child.className === selector.slice(1) ? [child] : [])
+      .concat(child.querySelectorAll ? child.querySelectorAll(selector) : []));
+  }
+}
+
+async function browserState() {
+  const requests = [];
+  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  const doc = { createElement: tag => new Element(tag) };
+  const c = {
+    console, Promise, Set, Error, String, encodeURIComponent, document: doc,
+    window: { SNFXChatHistoryState: require('../public/js/chat-history-state') },
+    nativeConversationMode: true, nativeIncludeBackground: false, nativeHistoryLoadError: false,
+    nativeAgents: [], nativeNextOffset: null, nativeFrostAgentId: 'main', nativeLatestFrostId: '',
+    currentNativeAgentId: 'forge', nativeConversationReadOnly: false, nativeLoadedMessages: [],
+    nativeAgentSelect: new Element('select'), historyStatus: {}, historyList: new Element('div'),
+    nativeConversationLabel: new Element('p'),
+    messagesEl: new Element('div'), nativeBrowserView: null, nativeComposer: { reset() {} },
+    historyClearGeneration: 0, historyClearing: false, browserConversationGeneration: 0, conversationListGeneration: 0,
+    currentConversationId: '', currentConversationTitle: '', conversationCache: [], systemPrompt: 'never resent',
+    selectedOpenclawModel: '', chatHistory: [], historyReady: Promise.resolve(), historyWriteChain: Promise.resolve(),
+    pendingConversationCreation: null, pendingConversationCreates: new Set(), chatInFlight: false,
+    activeConversationStore: { resolve() { throw new Error('Native startup must ignore browser-stored persona selection'); }, write() {} },
+    frostWriteStoredMode() {}, frostWriteStoredProvider() {}, renderInteractionMode() {},
+    renderEmptyConversation() {}, scrollConversationToLatestAfterLayout() {},
+    appendMessage(role, content) { const el = new Element('div'); el.role = role; el.textContent = content; c.messagesEl.append(el); return el; },
+    fetch(url, options) { return new Promise((resolve, reject) => requests.push({ url, options, reject,
+      reply(body) { resolve({ ok: true, json: async () => body }); } })); },
+  };
+  c.window.snfxCsrfFetch = c.fetch;
+  const names = ['conversationApi', 'renderConversationList', 'refreshConversationList', 'openConversation',
+    'renderOlderNativeHistory', 'reportNativeHistoryError'];
+  const startup = app.match(/^      var historyRestoreGeneration[^]*?^      \}\);/m);
+  vm.runInNewContext(names.map(shipped).join('\n') + '\n' + startup[0], c);
+  assert(requests[0].url.includes('/native-conversations?'));
+  requests[0].reply({ conversations: [{ id: ids[1], title: 'Newest persona', agentId: 'forge' }],
+    agents: [{ id: 'main', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'main',
+    latestFrost: { id: ids[0], title: '<img src=x onerror=bad()>', agentId: 'main' }, hasMore: false });
+  await flush();
+  assert.equal(requests[1].url, '/api/frost/native-conversations/' + ids[0], 'Always open latest Frost, not newest persona');
+  requests[1].reply({ conversation: { id: ids[0], native: true, mode: 'agent', provider: 'openclaw',
+    agentId: 'main', title: 'Native Frost', messages: [{ id: 'answer', role: 'assistant', content: 'Actual native answer' }] } });
+  await c.historyReady;
+  assert.equal(c.currentNativeAgentId, 'main');
+  assert.equal(c.messagesEl.children[0].textContent, 'Actual native answer');
+  assert.equal(c.historyList.querySelectorAll('.frost-history-agent').length, 2);
+  assert.equal(c.historyList.querySelectorAll('.frost-history-item')[1].children[0].textContent,
+    'Newest persona', 'Native rows remain grouped under actual agents');
+  assert.equal(c.historyList.querySelectorAll('.frost-history-item')[0].children[0].textContent,
+    '<img src=x onerror=bad()>', 'Session titles are inert text, not HTML');
+  vm.runInNewContext(shipped('persistDurableMessage'), c);
+  const priorRequests = requests.length;
+  await c.persistDurableMessage('user', 'Native request');
+  await c.persistDurableMessage('assistant', 'Native reply');
+  assert.equal(requests.length, priorRequests, 'Native turns neither duplicate messages nor wait for directory reads');
+  const archive = c.historyList.querySelectorAll('.frost-history-archive')[1];
+  c.historyHeaders = () => ({});
+  archive.listeners.click();
+  const mutation = requests.at(-1);
+  assert.equal(mutation.options.method, 'PATCH');
+  assert.deepEqual(JSON.parse(mutation.options.body), { archived: true });
+  mutation.reply({ ok: true });
+  await flush();
+  requests.at(-1).reply({ conversations: [], agents: [{ id: 'main', name: 'Frost' }],
+    frostAgentId: 'main', latestFrost: null, hasMore: false });
+  await flush();
+  assert.equal(c.currentConversationId, ids[0], 'Archiving another conversation cannot change current selection');
+  console.log('ok shipped browser functions: native endpoints, latest Frost startup, agent grouping, inert titles and archive-only mutation');
+}
+
+async function main() { await backend(); await selectedAgentTransport(); await browserState(); }
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { main };

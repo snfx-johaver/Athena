@@ -50,7 +50,7 @@ function fixture(create = createNativeBrowser) {
         return board();
       }
       assert.equal(method, 'browser.dashboard.request');
-      assert.equal(params.agentId, 'main');
+      assert.equal(params.agentId, state.conversation.native_agent_id || 'main');
       assert.deepEqual(params.dashboard, { name: state.widget.name, instanceId: state.widget.instanceId });
       if (params.path === '/dashboard') {
         if (params.method === 'POST') { state.paused = false; state.running = !state.openWithoutTab; }
@@ -91,6 +91,20 @@ test('native browser derives the existing owned main session and projects only n
   assert.equal(f.state.stops, 1);
   assert.ok(f.calls.every(call => !['agent', 'chat.send', 'config.patch', 'browser.request'].includes(call.method)));
   assert.ok(!JSON.stringify(result).includes('private-native-profile'));
+});
+
+test('native browser stays bound to the selected native agent and physical session', async () => {
+  const f = fixture();
+  f.state.conversation = { ...agent, native_agent_id: 'forge',
+    native_session_key: 'agent:forge:existing-conversation', native_session_id: f.state.sessionId };
+  await f.execute('open');
+  assert(f.calls.every(call => call.params.agentId === 'forge'));
+  assert(f.calls.every(call => (call.params.key || call.params.sessionKey) === 'agent:forge:existing-conversation'));
+  f.state.sessionId = 'replaced-physical-session';
+  const previous = f.calls.length;
+  await assert.rejects(f.execute('open'), error => error.code === 'native_browser_session_unavailable');
+  assert(f.calls.slice(previous).every(call => call.method === 'sessions.describe'),
+    'A reset must not create a replacement session, widget or browser');
 });
 
 test('missing session/widget is created only by explicit open with a URL, without inference or other board changes', async () => {

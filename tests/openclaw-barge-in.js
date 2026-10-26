@@ -1018,6 +1018,7 @@ function appHarness(source, cancellationFails = false) {
     historyWriteChain: Promise.resolve(), currentConversationId: 'conversation',
     currentProvider: 'openclaw', currentModel: 'existing-model', openclawConfigured: true,
     selectedOpenclawModel: '',
+    nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
     isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
     isMcpEnabled: false, lifecycleProjector: null,
     chatHistory: [{ role: 'user', content: 'A model question.', channel: 'direct' }],

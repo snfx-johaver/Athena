@@ -6,9 +6,11 @@
   'use strict';
 
   function append(message, metadata, options) {
-    if (!message || !metadata || !metadata.taskId
+    var uuid = /^[a-f0-9-]{36}$/i;
+    var conversationTrace = metadata && uuid.test(metadata.nativeConversationId || '')
+      && uuid.test(metadata.nativeRunId || '');
+    if (!message || !metadata || (!uuid.test(metadata.taskId || '') && !conversationTrace)
         || metadata.runtimeId !== 'openclaw' || !metadata.nativeRootResponse
-        || !/^[a-f0-9-]{36}$/i.test(metadata.taskId)
         || message.querySelector('.frost-native-execution')) return;
     var doc = options && options.document || document;
     var request = options && options.fetch || fetch;
@@ -41,7 +43,11 @@
       refresh.disabled = true;
       status.textContent = 'Loading recorded OpenClaw operations...';
       try {
-        var response = await request('/api/frost/tasks/' + encodeURIComponent(metadata.taskId) + '/execution',
+        var url = conversationTrace
+          ? '/api/frost/native-conversations/' + encodeURIComponent(metadata.nativeConversationId)
+            + '/execution?runId=' + encodeURIComponent(metadata.nativeRunId)
+          : '/api/frost/tasks/' + encodeURIComponent(metadata.taskId) + '/execution';
+        var response = await request(url,
           { credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) throw new Error('Activity could not be loaded (HTTP ' + response.status + ').');
         var payload = await response.json();

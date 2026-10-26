@@ -9086,6 +9086,81 @@
       var conversationListGeneration = 0;
       var pendingConversationCreation = null;
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
+      var nativeConversationMode = window.SNFXNativeAgentModeEnabled === true;
+      var nativeAgents = [];
+      var nativeFrostAgentId = 'main';
+      var nativeLatestFrostId = '';
+      var currentNativeAgentId = 'main';
+      var nativeConversationReadOnly = false;
+      var nativeModelWriteError = false;
+      var nativeNextOffset = null;
+      var nativeLoadedMessages = [];
+      var nativeIncludeBackground = false;
+      var nativeHistoryLoadError = false;
+      var nativeAgentSelect;
+      var nativeConversationLabel;
+      if (nativeConversationMode) {
+        clearConversationsBtn.hidden = true;
+        historyList.setAttribute('role', 'list');
+        nativeAgentSelect = document.createElement('select');
+        nativeAgentSelect.className = 'frost-history-filter';
+        nativeAgentSelect.setAttribute('aria-label', 'Agent for a new conversation');
+        newConversationBtn.before(nativeAgentSelect);
+        var nativeFilter = document.createElement('label');
+        nativeFilter.className = 'frost-history-filter';
+        var backgroundCheckbox = document.createElement('input');
+        backgroundCheckbox.type = 'checkbox';
+        nativeFilter.append(backgroundCheckbox, document.createTextNode(' Include automation and worker sessions'));
+        historyList.before(nativeFilter);
+        nativeConversationLabel = document.createElement('p');
+        nativeConversationLabel.className = 'frost-native-conversation-label';
+        nativeConversationLabel.textContent = 'Frost';
+        messagesEl.before(nativeConversationLabel);
+        backgroundCheckbox.addEventListener('change', function() {
+          nativeIncludeBackground = backgroundCheckbox.checked;
+          refreshConversationList().catch(reportNativeHistoryError);
+        });
+      }
+
+      function reportNativeHistoryError(error) {
+        console.warn('[Frost] Native conversation request failed:', error.message);
+        historyStatus.hidden = false;
+        historyStatus.textContent = error.message || 'Native conversations are unavailable. Reopen Chats to retry.';
+      }
+
+      function conversationApi() {
+        return nativeConversationMode ? '/api/frost/native-conversations' : '/api/frost/conversations';
+      }
+
+      function startNativeConversation(agentId) {
+        if (historyClearing || chatInFlight) return Promise.resolve();
+        browserConversationGeneration += 1;
+        if (nativeBrowserView) nativeBrowserView.close();
+        nativeComposer.reset();
+        currentConversationId = '';
+        currentConversationTitle = '';
+        currentNativeAgentId = agentId || nativeFrostAgentId;
+        nativeConversationReadOnly = false;
+        nativeModelWriteError = false;
+        nativeLoadedMessages = [];
+        selectedOpenclawModel = '';
+        interactionMode = 'agent';
+        currentProvider = 'openclaw';
+        chatHistory = [{ role: 'system', content: systemPrompt }];
+        renderInteractionMode();
+        nativeConversationLabel.textContent = (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name
+          || currentNativeAgentId;
+        renderEmptyConversation();
+        return ensureConversation('').then(function(id) {
+          if (id && id === currentConversationId) return openConversation(id);
+        }).then(function() {
+          setHistoryDrawer(false);
+          inputEl.focus();
+        }).catch(function(error) {
+          historyStatus.hidden = false;
+          historyStatus.textContent = error.message || 'Native conversation could not be created.';
+        });
+      }
 
       window.addEventListener('frost:approval-edit', function(event) {
         var envelope = event && event.detail && event.detail.envelope;
@@ -9127,18 +9202,46 @@
         historyStatus.hidden = !!conversations.length;
         historyStatus.textContent = conversations.length
           ? ''
-          : 'No saved chats yet. Start a message to create one.';
+          : nativeConversationMode ? 'No conversations in this view. Choose an agent to start one.'
+            : 'No saved chats yet. Start a message to create one.';
+        var groups = Object.create(null);
+        if (nativeConversationMode) {
+          nativeAgents.forEach(function(agent) {
+            var group = document.createElement('section');
+            group.className = 'frost-history-agent';
+            group.setAttribute('role', 'listitem');
+            var heading = document.createElement('div');
+            heading.className = 'frost-history-agent-heading';
+            var name = document.createElement('strong');
+            name.textContent = agent.name;
+            heading.appendChild(name);
+            if (!agent.retired) {
+              var create = document.createElement('button');
+              create.type = 'button';
+              create.textContent = 'New chat';
+              create.setAttribute('aria-label', 'New chat with ' + agent.name);
+              create.addEventListener('click', function() { startNativeConversation(agent.id); });
+              heading.appendChild(create);
+            }
+            group.appendChild(heading);
+            historyList.appendChild(group);
+            groups[agent.id] = group;
+          });
+        }
         conversations.forEach(function(conversation) {
           var button = document.createElement('button');
           button.type = 'button';
           button.className = 'frost-history-item';
           button.dataset.conversationId = conversation.id;
-          button.setAttribute('role', 'option');
-          button.setAttribute('aria-selected', conversation.id === currentConversationId ? 'true' : 'false');
+          if (!nativeConversationMode) button.setAttribute('role', 'option');
+          button.setAttribute(nativeConversationMode ? 'aria-current' : 'aria-selected',
+            conversation.id === currentConversationId ? 'true' : 'false');
           var title = document.createElement('strong');
           title.textContent = conversation.title;
           var meta = document.createElement('span');
-          meta.textContent = window.SNFXChatHistoryState.modeLabel(conversation);
+          meta.textContent = nativeConversationMode
+            ? [conversation.channel, conversation.classification, conversation.active ? 'Active' : ''].filter(Boolean).join(' · ')
+            : window.SNFXChatHistoryState.modeLabel(conversation);
           button.appendChild(title);
           button.appendChild(meta);
           button.addEventListener('click', function() {
@@ -9147,8 +9250,66 @@
               inputEl.focus();
             });
           });
-          historyList.appendChild(button);
+          if (nativeConversationMode) {
+            var row = document.createElement('div');
+            row.className = 'frost-history-native-row';
+            row.appendChild(button);
+            var archive = document.createElement('button');
+            archive.type = 'button';
+            archive.className = 'frost-history-archive';
+            archive.textContent = 'Archive';
+            archive.disabled = conversation.active === true;
+            archive.setAttribute('aria-label', 'Archive ' + conversation.title);
+            archive.addEventListener('click', function() {
+              var archiveGeneration = browserConversationGeneration;
+              archive.disabled = true;
+              window.snfxCsrfFetch(conversationApi() + '/' + encodeURIComponent(conversation.id), {
+                method: 'PATCH', headers: historyHeaders(), credentials: 'same-origin',
+                body: JSON.stringify({ archived: true }),
+              }).then(function(response) {
+                return response.json().then(function(body) {
+                  if (!response.ok) throw new Error(body.error || 'Native archive failed.');
+                  if (body.ok !== true) throw new Error('Native archive was not confirmed.');
+                  return refreshConversationList().then(function() {
+                    if (currentConversationId !== conversation.id || browserConversationGeneration !== archiveGeneration) return;
+                    browserConversationGeneration += 1;
+                    if (nativeBrowserView) nativeBrowserView.close();
+                    nativeComposer.reset();
+                    currentConversationId = '';
+                    if (nativeLatestFrostId) return openConversation(nativeLatestFrostId);
+                    nativeConversationReadOnly = false;
+                    currentNativeAgentId = nativeFrostAgentId;
+                    currentConversationTitle = '';
+                    selectedOpenclawModel = '';
+                    nativeLoadedMessages = [];
+                    activeConversationStore.clear();
+                    nativeConversationLabel.textContent = (nativeAgents.find(function(agent) { return agent.id === nativeFrostAgentId; }) || {}).name
+                      || nativeFrostAgentId;
+                    chatHistory = [{ role: 'system', content: systemPrompt }];
+                    renderEmptyConversation();
+                  });
+                });
+              }).catch(function(error) {
+                archive.disabled = false;
+                historyStatus.hidden = false;
+                historyStatus.textContent = error.message;
+              });
+            });
+            row.appendChild(archive);
+            (groups[conversation.agentId] || historyList).appendChild(row);
+          } else historyList.appendChild(button);
         });
+        if (nativeConversationMode && nativeNextOffset !== null) {
+          var more = document.createElement('button');
+          more.type = 'button';
+          more.className = 'frost-history-filter';
+          more.textContent = 'Load more conversations';
+          more.addEventListener('click', function() {
+            more.disabled = true;
+            refreshConversationList(undefined, nativeNextOffset).catch(reportNativeHistoryError);
+          });
+          historyList.appendChild(more);
+        }
       }
 
       function historyHeaders() {
@@ -9167,13 +9328,16 @@
         messagesEl.appendChild(empty);
       }
 
-      function refreshConversationList(selectId) {
+      function refreshConversationList(selectId, offset) {
         var clearGeneration = historyClearGeneration;
         var conversationGeneration = browserConversationGeneration;
         var listGeneration = ++conversationListGeneration;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Loading conversations…';
-        return fetch('/api/frost/conversations?limit=30', {
+        var listUrl = nativeConversationMode
+          ? conversationApi() + '?includeBackground=' + nativeIncludeBackground + '&offset=' + (offset || 0)
+          : '/api/frost/conversations?limit=30';
+        return fetch(listUrl, {
           cache: 'no-store',
           credentials: 'same-origin',
         }).then(function(response) {
@@ -9184,20 +9348,48 @@
               || conversationGeneration !== browserConversationGeneration
               || listGeneration !== conversationListGeneration) return [];
           var conversations = payload.conversations || [];
+          if (nativeConversationMode) {
+            if (!Array.isArray(payload.agents) || !Array.isArray(payload.conversations)
+                || typeof payload.hasMore !== 'boolean') throw new Error('Invalid native conversation list.');
+            nativeAgents = offset ? nativeAgents.concat(payload.agents).filter(function(agent, index, agents) {
+              return agents.findIndex(function(other) { return other.id === agent.id; }) === index;
+            }) : payload.agents;
+            nativeHistoryLoadError = false;
+            nativeFrostAgentId = payload.frostAgentId;
+            nativeNextOffset = payload.hasMore ? payload.nextOffset : null;
+            if (!offset) nativeLatestFrostId = payload.latestFrost && payload.latestFrost.id || '';
+            var nativeRows = offset ? conversationCache.concat(conversations) : conversations.slice();
+            if (!offset && payload.latestFrost) nativeRows.push(payload.latestFrost);
+            conversations = nativeRows.filter(function(row, index, rows) {
+              return rows.findIndex(function(other) { return other.id === row.id; }) === index;
+            });
+            nativeAgentSelect.replaceChildren();
+            nativeAgents.filter(function(agent) { return !agent.retired; }).forEach(function(agent) {
+              var option = document.createElement('option');
+              option.value = agent.id;
+              option.textContent = agent.name;
+              nativeAgentSelect.appendChild(option);
+            });
+            nativeAgentSelect.value = currentNativeAgentId;
+          }
           conversationCache = conversations;
-          currentConversationId = activeConversationStore.resolve(
+          if (!nativeConversationMode) currentConversationId = activeConversationStore.resolve(
             conversations,
             selectId || currentConversationId
           );
           renderConversationList(conversations);
           return conversations;
-        }).catch(function() {
+        }).catch(function(error) {
           if (clearGeneration !== historyClearGeneration || historyClearing
               || conversationGeneration !== browserConversationGeneration
               || listGeneration !== conversationListGeneration) return [];
           historyList.innerHTML = '';
           historyStatus.hidden = false;
           historyStatus.textContent = 'History failed to load. Your current chat is still available.';
+          if (nativeConversationMode) {
+            nativeHistoryLoadError = true;
+            throw error;
+          }
           return [];
         });
       }
@@ -9205,13 +9397,14 @@
       function openConversation(id) {
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
+        if (nativeConversationMode) nativeConversationReadOnly = true;
         var clearGeneration = historyClearGeneration;
         if (nativeBrowserView) nativeBrowserView.close();
         browserConversationGeneration += 1;
         var conversationGeneration = browserConversationGeneration;
         historyStatus.hidden = false;
         historyStatus.textContent = 'Opening chat…';
-        return fetch('/api/frost/conversations/' + encodeURIComponent(id), {
+        return fetch(conversationApi() + '/' + encodeURIComponent(id), {
           cache: 'no-store',
           credentials: 'same-origin',
         }).then(function(response) {
@@ -9221,9 +9414,24 @@
           if (clearGeneration !== historyClearGeneration || historyClearing
               || conversationGeneration !== browserConversationGeneration) return;
           var conversation = payload.conversation;
+          if (nativeConversationMode) {
+            if (!conversation || conversation.native !== true || !Array.isArray(conversation.messages)) {
+              throw new Error('Invalid native conversation history.');
+            }
+            currentNativeAgentId = conversation.agentId;
+            nativeAgentSelect.value = currentNativeAgentId;
+            nativeConversationReadOnly = conversation.readOnly || conversation.active;
+            nativeModelWriteError = false;
+            nativeLoadedMessages = conversation.messages;
+          }
           nativeComposer.reset();
           currentConversationId = conversation.id;
           currentConversationTitle = conversation.title;
+          if (nativeConversationMode) {
+            var conversationAgent = nativeAgents.find(function(agent) { return agent.id === conversation.agentId; });
+            nativeConversationLabel.textContent = (conversationAgent ? conversationAgent.name : conversation.agentId)
+              + ' · ' + conversation.title;
+          }
           activeConversationStore.write(currentConversationId);
           var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
           interactionMode = resumed.mode;
@@ -9237,11 +9445,23 @@
           resumed.messages.forEach(function(message) {
             appendMessage(message.role, message.content, message.metadata);
           });
+          if (nativeConversationMode) {
+            renderOlderNativeHistory(conversation, conversationGeneration);
+            if (nativeConversationReadOnly) {
+              var nativeNotice = document.createElement('p');
+              nativeNotice.setAttribute('role', 'status');
+              nativeNotice.textContent = conversation.readOnlyReason
+                || 'This session is currently active in OpenClaw. Refresh its history before sending another message.';
+              messagesEl.appendChild(nativeNotice);
+            }
+          }
           if (!resumed.messages.length) {
-            renderEmptyConversation('No messages yet. Past Agent tasks remain available in Frost.');
+            renderEmptyConversation(nativeConversationMode
+              ? 'No messages yet. Send a message to begin.' : 'No messages yet. Past Agent tasks remain available in Frost.');
           }
           Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
-            item.setAttribute('aria-selected', item.dataset.conversationId === conversation.id ? 'true' : 'false');
+            item.setAttribute(nativeConversationMode ? 'aria-current' : 'aria-selected',
+              item.dataset.conversationId === conversation.id ? 'true' : 'false');
           });
           historyStatus.hidden = true;
           scrollConversationToLatestAfterLayout();
@@ -9254,8 +9474,51 @@
         });
       }
 
+      function renderOlderNativeHistory(conversation, generation) {
+        if (!conversation.hasMore) return;
+        var older = document.createElement('button');
+        older.type = 'button';
+        older.className = 'frost-history-filter';
+        older.textContent = 'Load older messages';
+        messagesEl.prepend(older);
+        older.addEventListener('click', function() {
+          older.disabled = true;
+          fetch(conversationApi() + '/' + encodeURIComponent(conversation.id) + '?offset=' + conversation.nextOffset, {
+            credentials: 'same-origin', cache: 'no-store',
+          }).then(function(response) {
+            if (!response.ok) throw new Error('Older native messages could not be loaded.');
+            return response.json();
+          }).then(function(payload) {
+            if (generation !== browserConversationGeneration) return;
+            var page = payload.conversation;
+            if (!page || !Array.isArray(page.messages)) throw new Error('Invalid native history page.');
+            var incoming = page.messages.filter(function(message) {
+              return !nativeLoadedMessages.some(function(existing) { return existing.id && existing.id === message.id; });
+            });
+            nativeLoadedMessages = incoming.concat(nativeLoadedMessages);
+            var previousHeight = messagesEl.scrollHeight;
+            var previousTop = messagesEl.scrollTop;
+            older.remove();
+            var firstMessage = messagesEl.firstChild;
+            incoming.forEach(function(message) {
+              var element = appendMessage(message.role, message.content, message.metadata);
+              messagesEl.insertBefore(element, firstMessage);
+            });
+            renderOlderNativeHistory(page, generation);
+            messagesEl.scrollTop = previousTop + messagesEl.scrollHeight - previousHeight;
+          }).catch(function(error) {
+            if (generation !== browserConversationGeneration) return;
+            older.disabled = false;
+            older.textContent = error.message + ' Retry';
+          });
+        });
+      }
+
       function ensureConversation(firstContent) {
         if (historyClearing) return Promise.resolve(null);
+        if (nativeConversationMode && nativeHistoryLoadError) {
+          return Promise.reject(new Error('OpenClaw history is unavailable. Open Chats to retry before sending.'));
+        }
         if (currentConversationId) return Promise.resolve(currentConversationId);
         var conversationGeneration = browserConversationGeneration;
         if (pendingConversationCreation && pendingConversationCreation.generation === conversationGeneration) {
@@ -9263,7 +9526,7 @@
         }
         currentConversationTitle = String(firstContent || 'New conversation').trim().slice(0, 120)
           || 'New conversation';
-        var creation = window.snfxCsrfFetch('/api/frost/conversations', {
+        var creation = window.snfxCsrfFetch(conversationApi(), {
           method: 'POST',
           headers: historyHeaders(),
           credentials: 'same-origin',
@@ -9272,6 +9535,8 @@
             mode: interactionMode,
             provider: currentProvider,
             model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
+            ...(nativeConversationMode ? { agentId: currentNativeAgentId, creationId: createNativeTurnId(),
+              title: String(firstContent || '').trim().slice(0, 120) } : {}),
           }),
         }).then(function(response) {
           if (!response.ok) throw new Error('Conversation could not be saved');
@@ -9281,7 +9546,7 @@
           if (conversationGeneration !== browserConversationGeneration) return savedId;
           currentConversationId = payload.conversation.id;
           activeConversationStore.write(currentConversationId);
-          updateConversationMetadata();
+          if (!nativeConversationMode) updateConversationMetadata();
           return refreshConversationList(currentConversationId).then(function() {
             return savedId;
           });
@@ -9296,6 +9561,10 @@
       }
 
       function persistDurableMessage(role, content, metadata, conversationGeneration) {
+        if (nativeConversationMode) {
+          historyWriteChain = historyWriteChain.then(function() { return historyReady; });
+          return historyWriteChain;
+        }
         var clearGeneration = historyClearGeneration;
         var warningConversationGeneration = browserConversationGeneration;
         if (conversationGeneration === undefined) conversationGeneration = browserConversationGeneration;
@@ -9351,20 +9620,28 @@
           title: currentConversationTitle, mode: interactionMode, provider: currentProvider,
           model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
         };
+        if (nativeConversationMode) metadata = { model: selectedOpenclawModel || '' };
         historyWriteChain = historyWriteChain.then(function() {
-          return window.snfxCsrfFetch('/api/frost/conversations/' + encodeURIComponent(conversationId), {
+          return window.snfxCsrfFetch(conversationApi() + '/' + encodeURIComponent(conversationId), {
             method: 'PATCH',
             headers: historyHeaders(),
             credentials: 'same-origin',
             body: JSON.stringify(metadata),
           }).then(function(response) {
             if (!response.ok) throw new Error('Conversation settings could not be saved');
+            if (nativeConversationMode) return response.json().then(function(body) {
+              if (body.ok !== true) throw new Error('Native model setting was not confirmed.');
+              if (currentConversationId === conversationId && selectedOpenclawModel === metadata.model) nativeModelWriteError = false;
+            });
           });
         }).catch(function(error) {
           console.error('[Frost] Conversation settings save failed:', error.message);
           if (currentConversationId === conversationId) {
             historyStatus.hidden = false;
-            historyStatus.textContent = 'Conversation settings could not be saved. The current selection applies to new tasks, but may not survive reopening.';
+            if (nativeConversationMode) {
+              if (selectedOpenclawModel === metadata.model) nativeModelWriteError = true;
+              historyStatus.textContent = 'Native model settings could not be saved. Select a model again before sending.';
+            } else historyStatus.textContent = 'Conversation settings could not be saved. The current selection applies to new tasks, but may not survive reopening.';
           }
         });
         return historyWriteChain;
@@ -9382,10 +9659,17 @@
 
       historyToggle.addEventListener('click', function() {
         setHistoryDrawer(historyToggle.getAttribute('aria-expanded') !== 'true');
+        if (nativeConversationMode && historyToggle.getAttribute('aria-expanded') === 'true') {
+          refreshConversationList().catch(reportNativeHistoryError);
+        }
       });
       historyCloseBtn.addEventListener('click', function() { setHistoryDrawer(false); });
       historyBackdrop.addEventListener('click', function() { setHistoryDrawer(false); });
       newConversationBtn.addEventListener('click', function() {
+        if (nativeConversationMode) {
+          startNativeConversation(nativeAgentSelect.value || nativeFrostAgentId);
+          return;
+        }
         if (historyClearing) return;
         nativeComposer.reset();
         browserConversationGeneration += 1;
@@ -9406,6 +9690,7 @@
         inputEl.focus();
       });
       function clearAllConversations() {
+        if (nativeConversationMode) return Promise.resolve(false);
         if (historyClearing || !window.confirm(
           'Erase all your chat history? Agent tasks and external actions will not be cancelled; task and audit records are kept.'
         )) return Promise.resolve(false);
@@ -9561,8 +9846,17 @@
       var historyRestoreGeneration = browserConversationGeneration;
       historyReady = refreshConversationList().then(function(conversations) {
         if (historyRestoreGeneration !== browserConversationGeneration || historyClearing) return;
+        if (nativeConversationMode) {
+          currentNativeAgentId = nativeFrostAgentId;
+          if (nativeLatestFrostId) return openConversation(nativeLatestFrostId);
+          renderEmptyConversation();
+          return;
+        }
         if (currentConversationId) return openConversation(currentConversationId);
         else renderEmptyConversation();
+      }).catch(function(error) {
+        reportNativeHistoryError(error);
+        renderEmptyConversation('OpenClaw conversations could not be loaded. Open Chats to retry. No local history fallback was used.');
       });
 
       if (typeof MutationObserver === 'function') {
@@ -11372,6 +11666,10 @@
         };
         var taskRuntime = runtimeId || currentProvider;
         var nativeTurn = window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && taskRuntime === 'openclaw';
+        if (nativeTurn && nativeConversationReadOnly) {
+          appendMessage('assistant', 'This native session is active or read-only. Reopen it from Chats to refresh, or start a new conversation.');
+          return Promise.resolve(null);
+        }
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         if (nativeTurn && taskModel && (openclawModelError || !openclawModelEntries.some(function(entry) {
           return entry.id === taskModel && (entry.id === 'vllm/nemotron' || entry.dataBoundary === 'cloud');
@@ -11457,7 +11755,9 @@
             + task.status.replace(/_/g, ' ')
             + '. Effects already executed may not be reversible.');
         }
-        var requestedAgent = nativeTurn ? { id: 'main', name: 'Frost' } : resolveAgentTaskOwner(objective, taskRuntime);
+        var requestedAgent = nativeTurn ? { id: currentNativeAgentId,
+          name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || 'Frost' }
+          : resolveAgentTaskOwner(objective, taskRuntime);
         var taskExecution = agentTaskVisibility({
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
           repository_context: { chatModel: taskModel },
@@ -11473,6 +11773,7 @@
         var nativeTurnId;
         return Promise.resolve(historyWriteChain).then(function() {
           if (turn.interrupted) return null;
+          if (nativeTurn && nativeModelWriteError) throw new Error('The native model selection was not saved. Select a model again before sending.');
           if (!ownsConversation() && !taskConversationId) return null;
           nativeTurnId = nativeTurn ? createNativeTurnId() : null;
           if (taskConversationId) return taskConversationId;

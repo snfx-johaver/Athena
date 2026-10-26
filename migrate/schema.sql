@@ -626,6 +626,12 @@ CREATE INDEX IF NOT EXISTS idx_frost_chat_conversations_owner
   ON frost_chat_conversations(owner, updated_at DESC);
 
 ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS model VARCHAR(200) NOT NULL DEFAULT '';
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_agent_id VARCHAR(80);
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_session_key TEXT;
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_session_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_chat_native_binding
+  ON frost_chat_conversations(owner, native_agent_id, native_session_key, native_session_id)
+  WHERE native_session_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS frost_chat_messages (
   id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

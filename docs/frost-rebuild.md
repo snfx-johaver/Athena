@@ -60,6 +60,32 @@ The normal conversation no longer includes the internal root-response disclaimer
 Long or older history can be partial/unavailable and is labelled accordingly;
 credential fields are redacted, thinking/system prompts are excluded, and tool
 results do not independently establish physical effects or descendant completion.
+
+In native mode, Chats reads OpenClaw sessions and groups them by their actual
+agent. Human conversations (including channel conversations) are the default;
+an explicit filter includes automation, system and delegated-worker sessions.
+The list and older transcript pages are loaded on demand. Opening Frost selects
+the latest non-archived human conversation for the native default agent, not a
+browser-stored selection for another persona. Each agent offers New chat.
+Archive uses `sessions.patch(archived:true)`, never transcript deletion; active
+sessions cannot be archived here. Clear all chats is absent from the native UI.
+
+Native history, titles, model selection and archive state are authoritative.
+Athena stores only an owner-scoped handle to the exact native agent, key and
+physical session ID; it adopts existing web mappings without cloning their
+sessions. New messages, attachments, approvals, cancellation, browser widgets
+and activity reads use that same binding. Native transcripts are not copied
+into the local chat-message table or resent as prompts. Reset/removed sessions
+cannot be silently recreated by sending to an old handle.
+
+This reflects the currently shared administrator workspace: authenticated Athena
+accounts already share the admin surface and the paired native operator's
+authority. It is not per-person native channel isolation. A future lower-
+privilege Athena role must receive an explicitly scoped native principal before
+being admitted to this directory; a local conversation ID is not an access grant
+to a different Athena owner's handle. Gateway failures are shown explicitly,
+not replaced with a successful-looking empty local chat list.
+
 Delivery is not proof of visible
 effect. The slide's principle #11 says "Reconcile only delegated work"; interpreted
 literally this conflicts with its own outcome-tracking loop and safe recovery of

@@ -118,10 +118,10 @@ function createChatHistoryRepository(pool) {
     try {
       await client.query('BEGIN');
       const owned = await client.query(
-        'SELECT id FROM frost_chat_conversations WHERE id = $1 AND owner = $2 FOR UPDATE',
+        'SELECT id, native_session_key FROM frost_chat_conversations WHERE id = $1 AND owner = $2 FOR UPDATE',
         [conversationId, owner],
       );
-      const messages = owned.rows[0]
+      const messages = owned.rows[0] && !owned.rows[0].native_session_key
         ? await recoverNativeAnswersWithClient(client, owner, conversationId) : [];
       await client.query('COMMIT');
       return messages;
@@ -172,12 +172,45 @@ function createChatHistoryRepository(pool) {
   async function getMetadata(owner, id) {
     if (!UUID_RE.test(id)) return null;
     const conversation = await pool.query(
-      `SELECT id, title, mode, provider, model, created_at, updated_at
+      `SELECT id, title, mode, provider, model, created_at, updated_at,
+              native_agent_id, native_session_key, native_session_id
        FROM frost_chat_conversations
        WHERE id = $1 AND owner = $2`,
       [id, owner],
     );
     return conversation.rows[0] || null;
+  }
+
+  async function nativeCandidates(owner) {
+    const { rows } = await pool.query(
+      `SELECT id FROM frost_chat_conversations WHERE owner = $1
+       AND mode = 'agent' AND provider = 'openclaw' AND native_session_key IS NULL`, [owner],
+    );
+    return rows;
+  }
+
+  async function bindNative(owner, native, preferredId) {
+    const values = [owner, native.agentId, native.key, native.sessionId, text(native.title, 120)];
+    if (preferredId) {
+      await pool.query(
+        `UPDATE frost_chat_conversations SET native_agent_id = $2,
+           native_session_key = $3, native_session_id = $4
+         WHERE owner = $1 AND id = $5 AND native_session_key IS NULL
+           AND NOT EXISTS (SELECT 1 FROM frost_chat_conversations
+             WHERE owner = $1 AND native_agent_id = $2 AND native_session_key = $3 AND native_session_id = $4)`,
+        [owner, native.agentId, native.key, native.sessionId, preferredId],
+      );
+    }
+    const { rows } = await pool.query(
+      `INSERT INTO frost_chat_conversations
+         (owner, native_agent_id, native_session_key, native_session_id, title, mode, provider)
+       VALUES ($1, $2, $3, $4, $5, 'agent', 'openclaw')
+       ON CONFLICT (owner, native_agent_id, native_session_key, native_session_id) WHERE native_session_key IS NOT NULL
+       DO UPDATE SET title = EXCLUDED.title
+       RETURNING id, title, mode, provider, model, native_agent_id, native_session_key, native_session_id`,
+      values,
+    );
+    return rows[0];
   }
 
   async function get(owner, id) {
@@ -225,10 +258,10 @@ function createChatHistoryRepository(pool) {
     try {
       await client.query('BEGIN');
       const owned = await client.query(
-        'SELECT id FROM frost_chat_conversations WHERE id = $1 AND owner = $2 FOR UPDATE',
+        'SELECT id, native_session_key FROM frost_chat_conversations WHERE id = $1 AND owner = $2 FOR UPDATE',
         [conversationId, owner],
       );
-      if (!owned.rows[0]) {
+      if (!owned.rows[0] || owned.rows[0].native_session_key) {
         await client.query('ROLLBACK');
         return null;
       }
@@ -270,7 +303,7 @@ function createChatHistoryRepository(pool) {
     }
   }
 
-  return { append, clear, create, get, getMetadata, list, recoverNativeAnswers, update };
+  return { append, bindNative, clear, create, get, getMetadata, list, nativeCandidates, recoverNativeAnswers, update };
 }
 
 module.exports = { createChatHistoryRepository, UUID_RE };

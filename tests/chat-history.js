@@ -73,7 +73,8 @@ class MemoryPool {
           .map((row) => ({ ...row })),
       };
     }
-    if (normalized.startsWith('SELECT id FROM frost_chat_conversations')) {
+    if (normalized.startsWith('SELECT id FROM frost_chat_conversations')
+        || normalized.startsWith('SELECT id, native_session_key FROM frost_chat_conversations')) {
       const row = this.conversations.find((item) => item.id === params[0] && item.owner === params[1]);
       return { rows: row ? [{ id: row.id }] : [] };
     }
@@ -154,6 +155,7 @@ async function testClearAndCancelControls() {
     const effects = [];
     const context = {
       Promise, JSON, Array,
+      nativeConversationMode: false,
       nativeBrowserView: null,
       historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
       historyWriteChain: new Promise(resolve => { releaseWrites = resolve; }),
@@ -213,6 +215,7 @@ async function testClearAndCancelControls() {
   let writes = 0;
   const persistContext = {
     Promise, String, encodeURIComponent, console,
+    nativeConversationMode: false,
     historyClearing: false, historyClearGeneration: 1, browserConversationGeneration: 1,
     historyWriteChain: Promise.resolve(),
     historyReady: new Promise(resolve => { releaseReady = resolve; }),
@@ -250,6 +253,7 @@ async function testClearAndCancelControls() {
       let releaseSave;
       const context = {
         Promise, String, encodeURIComponent,
+        nativeConversationMode: false,
         console: { warn: (...args) => logs.push(args) },
         historyClearing: false, historyClearGeneration: 1, browserConversationGeneration: 1,
         historyWriteChain: Promise.resolve(), historyReady: Promise.resolve(),
@@ -410,6 +414,7 @@ async function testVoiceAgentLifetime(app) {
       historyClearGeneration: 0, browserConversationGeneration: 0,
       currentConversationId: 'conversation', currentProvider: 'openclaw',
       selectedOpenclawModel: '',
+      nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
       openclawConfigured: true, chatInFlight: false, isStreaming: false,
       historyWriteChain: Promise.resolve(), chatHistory: [], lifecycleProjector: null,
       sendBtn: {}, document: { createElement: node }, appendMessage: node,

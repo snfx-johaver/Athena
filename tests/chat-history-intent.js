@@ -24,6 +24,8 @@ function fixture(source = app, startup = false) {
   const requests = [], effects = [], storage = new Map();
   const c = {
     Promise, Error, String, Set, encodeURIComponent, console,
+    nativeConversationMode: false,
+    conversationApi: () => '/api/frost/conversations',
     historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
     conversationListGeneration: 0, pendingConversationCreation: null,
     pendingConversationCreates: new Set(), historyWriteChain: Promise.resolve(), historyReady: Promise.resolve(),

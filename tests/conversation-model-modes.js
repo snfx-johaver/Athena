@@ -48,6 +48,7 @@ async function main() {
   assert.equal(modelPicker.title, 'Catalogue is offline');
 
   const runtimeContext = {
+    openclawExclusive: false,
     window: { SNFXNativeAgentModeEnabled: true }, interactionMode: 'agent', currentProvider: 'openclaw',
     providerSelect: { appendChild() {} }, modeSelect: {}, modelSelect: {}, agentRuntimesReady: true,
     configuredAgentRuntimes: [{ id: 'copilot', configured: true, enabled: true, canStartTasks: true }],
@@ -88,6 +89,7 @@ async function main() {
 
   const writes = [];
   const saveContext = {
+    nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     currentConversationId: 'conversation-a', currentConversationTitle: 'Fixture',
     selectedOpenclawModel: 'vllm/nemotron', interactionMode: 'agent', currentProvider: 'openclaw',
     historyWriteChain: Promise.resolve(), historyHeaders: () => ({}), historyStatus: {},
@@ -119,6 +121,7 @@ async function main() {
 
   const restoredModels = [];
   const resumeContext = {
+    nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     nativeBrowserView: null,
     nativeComposer: { reset() {} },
     historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
@@ -162,6 +165,7 @@ async function main() {
   const dispatch = app.slice(dispatchStart, dispatchEnd) + 'return taskModel;\n}';
   const refused = [];
   const dispatchContext = {
+    nativeConversationReadOnly: false,
     historyClearGeneration: 0, browserConversationGeneration: 0, currentConversationId: 'conversation-a',
     currentProvider: 'openclaw', interactionMode: 'agent', selectedOpenclawModel: '',
     window: { SNFXNativeAgentModeEnabled: true }, openclawModelError: '',
