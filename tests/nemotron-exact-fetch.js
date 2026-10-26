@@ -397,6 +397,7 @@ function checkReleasePatcher() {
   let terminalPreparationUnavailable = true;
   let authorityPreparationUnavailable = true;
   let continuityPreparationUnavailable = 'producer';
+  let maintenancePreparationUnavailable = true;
   const terminalSource = 'export const syntheticTerminalFixture = true;';
   const authoritySource = 'export const syntheticAuthorityFixture = true;';
   const continuityPreparations = {
@@ -428,7 +429,12 @@ function checkReleasePatcher() {
           if (authorityPreparationUnavailable) throw new Error('Synthetic authority preparation unavailable');
           return [[path.join(root, 'dist', 'plugin-effect-context.mjs'), authoritySource],
             [path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs'), authoritySource]];
-        } } : patcherRequire(name),
+        } } : name === './maintenance-config.cjs'
+          ? { prepareMaintenanceConfigPatch: root => {
+            if (maintenancePreparationUnavailable) throw new Error('Synthetic maintenance preparation unavailable');
+            return [[path.join(root, 'dist', 'synthetic-maintenance.mjs'),
+              'export const syntheticMaintenanceFixture = true;']];
+          } } : patcherRequire(name),
     { exports: {} }, path.dirname(patcherFile));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
   const directory = path.join(root, 'node_modules', '@openclaw', 'ai', 'dist');
@@ -533,7 +539,17 @@ if (clampedMaxTokens > remainingBudget) {
       assert.equal(fs.existsSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs')), false);
     }
     continuityPreparationUnavailable = null;
+    assert.throws(() => patchRelease(root), /Synthetic maintenance preparation unavailable/);
+    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
+      [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
+      assert.equal(fs.readFileSync(file, 'utf8'), expected,
+        'Maintenance owner preparation failure must prevent every earlier release write');
+    }
+    assert.equal(fs.existsSync(path.join(root, 'dist', 'synthetic-maintenance.mjs')), false);
+    maintenancePreparationUnavailable = false;
     patchRelease(root);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'synthetic-maintenance.mjs'), 'utf8'),
+      'export const syntheticMaintenanceFixture = true;');
     assert.equal(fs.readFileSync(path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs'), 'utf8'),
       authoritySource + '\nexport const syntheticContinuityFixture = true;',
       'Overlapping caller patches must retain authority plus continuity rather than overwrite or stage twice');

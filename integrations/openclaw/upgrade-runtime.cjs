@@ -10,6 +10,7 @@ const { prepareAgentRunAuthorityPatch } = require('./agent-run-authority.cjs');
 const { prepareNativeContinuationProducerPatch } = require('./native-continuation-producer.cjs');
 const { prepareNativeContinuityJournalPatch } = require('./native-continuity-journal-patch.cjs');
 const { prepareNativeContinuityResetPatch } = require('./native-continuation-reset.cjs');
+const { prepareMaintenanceConfigPatch } = require('./maintenance-config.cjs');
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Release transport anchor missing or ambiguous');
@@ -82,7 +83,8 @@ function patchRelease(root) {
   const authorityOutputs = prepareAgentRunAuthorityPatch(root);
   const nativeOutputs = new Map([...terminalOutputs, ...authorityOutputs,
     ...prepareNativeContinuationProducerPatch(root, authorityOutputs),
-    ...prepareNativeContinuityJournalPatch(root), ...prepareNativeContinuityResetPatch(root)]);
+    ...prepareNativeContinuityJournalPatch(root), ...prepareNativeContinuityResetPatch(root),
+    ...prepareMaintenanceConfigPatch(root)]);
   const staged = [...outputs.map(([file, content]) => [`${file}.${process.pid}.tmp`, file, content]),
     [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],

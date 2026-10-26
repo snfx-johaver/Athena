@@ -30,7 +30,7 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
     && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs \
@@ -70,6 +70,14 @@ LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
 LABEL org.snfx.terminal-receipts="native-durable-snapshots-v1"
 LABEL org.snfx.native-continuity="native-registry-journal-v1"
+RUN node --check /app/dist/snfx-maintenance-config.mjs \
+    && node --check /app/dist/gateway-suspend-coordinator-T1XVdZkG.mjs \
+    && node --check /app/dist/gateway-work-admission-BI6ttcDD.mjs \
+    && node --check /app/dist/suspend-DmuAr7Ua.mjs \
+    && node --check /app/dist/server-methods-BX0E4PSb.mjs \
+    && node --check /app/dist/core-method-policy-DkntKRY_.mjs \
+    && node --check /app/dist/config-BbCfeRqf.mjs
+LABEL org.snfx.maintenance-config="lease-owned-workshop-cas-v1"
 LABEL org.snfx.agent-run-authority="f5194115598a530dd3cdf846e08aca3838c0963e2a85a0d98286521aef903e11"
 COPY qualify-browser-runtime.mjs /tmp/snfx-upgrade/
 USER node
