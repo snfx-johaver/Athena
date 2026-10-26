@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { replacementReview, imageOverride, onlyImageChanged, seal } = require('../scripts/native-maintenance-operator.cjs');
 const { run, backupExecution, verifyRestoredBackup, transaction } = require('../scripts/deploy-native-maintenance.cjs');
+const { assertRecoveryState } = require('../scripts/recover-native-maintenance.cjs');
 
 const oldId = '1'.repeat(64), newId = '2'.repeat(64), otherId = '3'.repeat(64);
 const base = `sha256:${'4'.repeat(64)}`, target = `sha256:${'5'.repeat(64)}`;
@@ -14,6 +15,18 @@ async function test(name, action) {
   await action(); checks++; console.log(`PASS ${name}`);
 }
 async function main() {
+  await test('candidate recovery rejects stale ownership, previous publication and unrelated phases', () => {
+    const plan = { id: 'reviewed', nativeId: oldId }, file = '/private/plan.json', hash = 'reviewed-hash';
+    const state = { id: plan.id, phase: 'candidate-created', planFile: file, planHash: hash,
+      before: { value: 'off' }, candidateId: newId };
+    const lock = { id: plan.id, kind: 'native-maintenance', planFile: file };
+    assertRecoveryState(plan, state, lock, file, hash);
+    for (const changed of [{ phase: 'workshop-published' }, { id: 'foreign' }, { planHash: 'stale' },
+      { after: { value: 'auto' } }, { candidateBefore: {} }, { candidateId: oldId }, { before: { value: 'auto' } }]) {
+      assert.throws(() => assertRecoveryState(plan, { ...state, ...changed }, lock, file, hash));
+    }
+    assert.throws(() => assertRecoveryState(plan, state, { ...lock, id: 'foreign' }, file, hash));
+  });
   await test('recovery verifies exact manifest-mapped config, not historical namesakes or arbitrary database files', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'maintenance-restore-check-'));
     const archiveRoot = 'synthetic-archive', source = '/home/node/.openclaw/openclaw.json';

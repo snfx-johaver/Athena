@@ -768,12 +768,23 @@ Do not delete that lock and rerun `execute`: inspect the private intent and
 backups, reconcile actual container/config/review hashes and finish or reverse
 the recorded transition. Never restore an archive over newer live histories.
 
+For an unpublished `candidate-created` intent only,
+`scripts/recover-native-maintenance.cjs <planFile> <planSHA256> <reviewedIntentSHA256>`
+can finish without another restart. It verifies the existing lock/intent,
+original source/owner pins, exact selected Compose image, private archive hashes,
+candidate modules/invariants and unchanged policy/schedules, then reacquires a
+fresh idle fence before Workshop CAS. Owner adoption and actual app health must
+pass before resume/readback and lock release. Previously published, uncertain,
+foreign or changed intents fail closed; this is not a general crash-replay tool.
+
 `scripts/qualify-native-maintenance-rollout.cjs <oldImageID> <candidateImageID>`
 is a separate opt-in (`NATIVE_MAINTENANCE_DISPOSABLE=1`) Linux-root rehearsal.
 It uses newly created synthetic state only, no network, denied tools, disabled
 plugins/cron and no inference. It exercises the real image entrypoint,
 image-only recreation/reverse/reapply, stopped/running private invariants,
 trusted-file authentication and native Workshop publication/readback/reverse.
+Recovery additionally exercises actual native publication and synthetic owner
+metadata adoption; its app-health stub does not qualify production HTTP health.
 It cannot establish that production is idle or authorize a live replacement.
 
 The fetch guard clones a `Request` input before inspection. Constructing a

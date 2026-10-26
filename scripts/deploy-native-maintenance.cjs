@@ -515,4 +515,4 @@ async function main() {
   } else throw new Error('Use plan <root> <updater> <baseImage> <targetImage> <appImage> or execute <planFile> <planSHA256>');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { run, pin, cas, backupImage, backupExecution, verifyRestoredBackup, backup, prepare, execute, transaction };
+module.exports = { run, pin, cas, backupImage, backupExecution, verifyRestoredBackup, backup, environment, prepare, execute, transaction };
