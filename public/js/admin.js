@@ -21,9 +21,7 @@
   // ---- CSRF ----
   async function fetchCsrf() {
     try {
-      const res = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
-      const data = await res.json();
-      csrfToken = data.token || '';
+      csrfToken = await window.snfxAuthSession.csrf();
       window.snfxAdminCsrfToken = csrfToken;
     } catch {
       csrfToken = '';
@@ -292,15 +290,7 @@
     const password = document.getElementById('password').value;
 
     try {
-      // Re-fetch CSRF token right before login to ensure it's fresh
-      await fetchCsrf();
-      const res = await fetch('/api/login', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: headers(),
-        body: JSON.stringify({ username, password }),
-      });
+      const res = await window.snfxAuthSession.signIn('/api/login', { username, password });
       const data = await res.json();
       if (res.ok) {
         await fetchCsrf(); // refresh token after session regeneration
@@ -310,8 +300,8 @@
       } else {
         errorEl.textContent = data.error || 'Login failed';
       }
-    } catch {
-      errorEl.textContent = 'Connection error';
+    } catch (error) {
+      errorEl.textContent = error.message || 'Connection error';
     }
   });
 
@@ -344,6 +334,7 @@
           errorEl.textContent = 'Microsoft login is not configured';
           return;
         }
+        await window.snfxAuthSession.prepareSignIn();
         const { verifier, challenge } = await generatePKCE();
         const state = generateRandomString(32);
 
@@ -402,16 +393,10 @@
             return;
           }
 
-          await fetchCsrf();
-          const res = await fetch('/api/auth/microsoft', {
-            method: 'POST',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: headers(),
-            body: JSON.stringify({ idToken: tokenData.id_token }),
-          });
+          const res = await window.snfxAuthSession.signIn('/api/auth/microsoft', { idToken: tokenData.id_token });
           const data = await res.json();
           if (res.ok) {
+            await fetchCsrf();
             showDashboard();
           } else {
             errorEl.textContent = data.error || 'Microsoft login failed';
@@ -422,7 +407,7 @@
           if (e.key !== 'ms_auth_result' || !e.newValue) return;
           window.removeEventListener('storage', storageHandler);
           clearInterval(pollTimer);
-          handleResult(JSON.parse(e.newValue));
+          handleResult(JSON.parse(e.newValue)).catch(error => { errorEl.textContent = error.message || 'Microsoft login failed'; });
         };
         window.addEventListener('storage', storageHandler);
 
@@ -431,7 +416,7 @@
           if (raw) {
             clearInterval(pollTimer);
             window.removeEventListener('storage', storageHandler);
-            handleResult(JSON.parse(raw));
+            handleResult(JSON.parse(raw)).catch(error => { errorEl.textContent = error.message || 'Microsoft login failed'; });
           }
           if (popup && popup.closed && !localStorage.getItem('ms_auth_result')) {
             clearInterval(pollTimer);
@@ -440,7 +425,7 @@
         }, 500);
       } catch (err) {
         console.error('[MS Auth]', err);
-        errorEl.textContent = 'Microsoft login failed';
+        errorEl.textContent = err.message || 'Microsoft login failed';
       }
     });
   }

@@ -5,7 +5,6 @@ const fs = require('fs');
 const path = require('path');
 const {
   DEFAULT_MODELS,
-  isRetiredLocalChatModel,
   configuredModel,
   normalizeLocalModelCatalogue,
   selectChatModel,
@@ -21,9 +20,9 @@ const integrations = {
 const available = ['qwen3:8b', 'nemotron', 'llama3.2:latest'];
 const isChatCapable = model => !model.includes('embed');
 
-assert.equal(DEFAULT_MODELS.local, 'nemotron');
-for (const stale of ['', 'qwen3:8b', 'qwen3.6:27b', 'ollama/Qwen3:8b']) {
-  assert.equal(configuredModel('local', { localaiChatModel: stale }), 'nemotron');
+assert.equal(DEFAULT_MODELS.local, '');
+for (const configured of ['', 'qwen3:8b', 'qwen3.6:27b', 'ollama/Qwen3:8b']) {
+  assert.equal(configuredModel('local', { localaiChatModel: configured }), configured);
 }
 assert.equal(configuredModel('local', { localaiChatModel: 'llama3.2:latest' }), 'llama3.2:latest');
 assert.equal(configuredModel('openai', { openaiModel: 'qwen-cloud-model' }), 'qwen-cloud-model');
@@ -32,13 +31,16 @@ for (const stale of ['qwen3:8b', 'qwen3.6:27b']) {
     provider: 'local', requestedModel: stale, integrations,
     availableLocalModels: [...available, 'qwen3.6:27b'],
   });
-  assert.equal(migrated.model, 'nemotron', 'installed retired Qwen must not win over the current chat default');
-  assert.equal(migrated.reconciled, true);
+  assert.equal(migrated.model, stale, 'installed Qwen is admitted without a model-family blacklist');
+  assert.equal(migrated.reconciled, false);
 }
 assert.equal(selectChatModel({
   provider: 'local', requestedModel: 'qwen3:8b', integrations,
   availableLocalModels: ['qwen3:8b', 'llama3.2:latest'],
-}).reason, 'model_unavailable', 'missing Nemotron must not silently fall back to installed Qwen');
+}).model, 'qwen3:8b', 'an installed requested model does not depend on Nemotron');
+assert.equal(selectChatModel({
+  provider: 'local', integrations: {}, availableLocalModels: available,
+}).reason, 'model_not_configured', 'missing configuration must not invent a local model');
 
 const topLevelCatalogue = normalizeLocalModelCatalogue(
   ['qwen3:8b', 'nemotron', { name: 'llama3.2:latest' }, { id: 'mistral:latest', owned_by: 'local' }],
@@ -176,7 +178,7 @@ const stale = selectChatModel({
 });
 assert.deepStrictEqual(stale, {
   ok: true,
-  model: 'nemotron',
+  model: 'qwen3:8b',
   source: 'provider-config',
   reconciled: true,
   reason: 'stale_model',
@@ -208,7 +210,7 @@ const unavailableConfigured = selectChatModel({
 assert.strictEqual(unavailableConfigured.ok, false);
 assert.strictEqual(unavailableConfigured.status, 424);
 assert.strictEqual(unavailableConfigured.reason, 'model_unavailable');
-assert.strictEqual(unavailableConfigured.model, 'nemotron');
+assert.strictEqual(unavailableConfigured.model, 'qwen3:8b');
 
 const providerMismatch = selectChatModel({
   provider: 'openai',
@@ -290,15 +292,15 @@ const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const admin = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
 const selectionSource = fs.readFileSync(path.join(root, 'lib/chatModelSelection.js'), 'utf8');
-const changedDefault = selectionSource.replace("local: 'nemotron'", "local: 'qwen3:8b'");
+const changedDefault = selectionSource.replace("return model;", "return model || 'nemotron';");
 assert.notEqual(changedDefault, selectionSource, 'mutation control must actually change the default');
 const mutant = { exports: {} };
 new Function('module', changedDefault)(mutant);
-assert.throws(() => assert.equal(mutant.exports.configuredModel('local'), 'nemotron'),
-  'MUST-FAIL control: restoring the retired Qwen default must fail the default contract');
-assert.match(fs.readFileSync(path.join(root, 'public/js/frost/config.js'), 'utf8'), /CHAT_MODEL: 'nemotron'/);
-assert.equal(require('../lib/writingAssistant').WRITING_MODEL, 'qwen3.6:27b',
-  'the separate writing-assistant Qwen model is not retired');
+assert.throws(() => assert.equal(mutant.exports.configuredModel('local'), ''),
+  'MUST-FAIL control: an implicit instance-specific default must fail the configuration contract');
+assert.match(fs.readFileSync(path.join(root, 'public/js/frost/config.js'), 'utf8'), /CHAT_MODEL: ''/);
+assert.match(fs.readFileSync(path.join(root, 'lib/writingAssistant.js'), 'utf8'), /getModel && getModel\(\)/,
+  'the separate writing assistant uses its configured model');
 const integrationsRouteStart = server.indexOf("app.put('/api/admin/integrations'");
 const integrationsRouteEnd = server.indexOf("app.post('/api/admin/integrations/test-localai'", integrationsRouteStart);
 const integrationsRoute = server.slice(integrationsRouteStart, integrationsRouteEnd);
@@ -335,20 +337,11 @@ sendSelectionError(selectionResponse, { status: 424, provider: 'local', reason: 
 assert.equal(selectionResponse.body.error, 'The configured local chat model is not installed');
 const resolveChatModelStateSource = extractFunction(app, 'resolveChatModelState');
 assert.ok(resolveChatModelStateSource);
-const retiredBypass = selectionSource.replace(extractFunction(selectionSource, 'isRetiredLocalChatModel'),
-  'function isRetiredLocalChatModel() { return false; }');
-assert.notEqual(retiredBypass, selectionSource);
-const bypassModule = { exports: {} };
-new Function('module', retiredBypass)(bypassModule);
-assert.throws(() => assert.equal(bypassModule.exports.selectChatModel({
-  provider: 'local', requestedModel: 'qwen3:8b', integrations: { localaiChatModel: 'nemotron' },
-  availableLocalModels: available,
-}).model, 'nemotron'), 'MUST-FAIL control: bypassing retirement must fail stale-selection migration');
 const resolveChatModelState = new Function(
   `${resolveChatModelStateSource}; return resolveChatModelState;`
 )();
 const modelsFirst = resolveChatModelState('', '', ['llama3.2:latest', 'nemotron'], false);
-assert.strictEqual(modelsFirst, 'nemotron');
+assert.strictEqual(modelsFirst, '');
 assert.strictEqual(
   resolveChatModelState(modelsFirst, 'nemotron', ['llama3.2:latest', 'nemotron'], false),
   'nemotron',
@@ -356,32 +349,32 @@ assert.strictEqual(
 );
 assert.strictEqual(
   resolveChatModelState('qwen3:8b', 'qwen3:8b', ['llama3.2:latest', 'nemotron'], false),
-  'nemotron',
-  'config-first then models must resolve to the same configured model'
+  'qwen3:8b',
+  'an unavailable configured model remains visible instead of selecting a different installed model'
 );
 assert.strictEqual(
   resolveChatModelState('retired-model', 'retired-model', ['llama3.2:latest'], false),
-  'llama3.2:latest',
-  'an unavailable configured model must visibly fall back to the first available model'
+  'retired-model',
+  'an unavailable configured model must remain explicit'
 );
-assert.equal(resolveChatModelState('qwen3.6:27b', 'qwen3:8b', available, true), 'nemotron',
-  'stale touched Qwen picks migrate too');
+assert.equal(resolveChatModelState('qwen3.6:27b', 'qwen3:8b', available, true), 'qwen3.6:27b',
+  'deliberate model pins are preserved, including unavailable models');
 assert.equal(resolveChatModelState('llama3.2:latest', 'nemotron', available, true), 'llama3.2:latest',
   'deliberate supported alternatives are preserved');
-assert.equal(resolveChatModelState('qwen3:8b', 'nemotron', ['qwen3:8b'], true), 'nemotron',
-  'a missing default stays explicit rather than reverting to Qwen');
-const localPickerFilter = server.match(/data:\s*(catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\) && !isRetiredLocalChatModel\(model\.id\)\))/);
+assert.equal(resolveChatModelState('qwen3:8b', 'nemotron', ['qwen3:8b'], true), 'qwen3:8b',
+  'an explicit installed Qwen selection is preserved');
+const localPickerFilter = server.match(/data:\s*(catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\))/);
 assert.ok(localPickerFilter);
-const pickerEntries = new Function('catalogue', 'isChatCapableModelId', 'isRetiredLocalChatModel',
+const pickerEntries = new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
   { entries: [{ id: 'qwen3.6:27b' }, { id: 'qwen3:8b' }, { id: 'nemotron' }, { id: 'llama3.2:latest' }] },
-  isChatCapable, isRetiredLocalChatModel
+  isChatCapable
 );
-assert.deepEqual(pickerEntries.map(entry => entry.id), ['nemotron', 'llama3.2:latest']);
-assert.deepEqual(new Function('catalogue', 'isChatCapableModelId', 'isRetiredLocalChatModel',
+assert.deepEqual(pickerEntries.map(entry => entry.id), ['qwen3.6:27b', 'qwen3:8b', 'nemotron', 'llama3.2:latest']);
+assert.deepEqual(new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
-  { entries: [{ id: 'qwen3:8b' }] }, isChatCapable, isRetiredLocalChatModel
-), [], 'the picker never invents Nemotron when its catalogue does not contain it');
+  { entries: [{ id: 'qwen3:8b' }] }, isChatCapable
+), [{ id: 'qwen3:8b' }], 'the picker exposes installed Qwen without inventing Nemotron');
 assert.match(app, /missingLocalOption\.textContent = currentModel \+ ' \(unavailable\)'/);
 assert.doesNotMatch(app, /dolphin-2\.6-mistral-7b/i);
 assert.match(server, /resolveRequestChatModel\(\s*provider,\s*requestedModel/);
@@ -398,7 +391,7 @@ assert.match(
 );
 assert.match(
   server,
-  /data:\s*catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\) && !isRetiredLocalChatModel\(model\.id\)\)/,
+  /data:\s*catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/,
   'the browser model endpoint must return canonical id-bearing catalogue entries'
 );
 assert.match(
@@ -448,13 +441,13 @@ async function runAtomicityControls() {
   const resolveModel = new Function(
     'process', 'localChatEndpoint', 'getLocalAIBase', 'getLocalAIKey',
     'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId', 'validateOpenclawModel',
-    'configuredModel', 'isRetiredLocalChatModel',
+    'configuredModel',
     `return async ${resolverSource};`
   )(runtime, localChatEndpoint, () => 'http://ollama:11434', () => 'ollama-key',
     async (signal, options) => {
       routeCalls.push(options);
       return { ok: true, models: liveModels };
-    }, selectChatModel, isChatCapable, async () => nativeAdmission, configuredModel, isRetiredLocalChatModel);
+    }, selectChatModel, isChatCapable, async () => nativeAdmission, configuredModel);
   const nativeModel = await resolveModel('openclaw', 'github-copilot/gpt-5-mini', integrations);
   assert.strictEqual(nativeModel.model, 'github-copilot/gpt-5-mini');
   assert.strictEqual(nativeModel.reconciled, false);
@@ -466,12 +459,15 @@ async function runAtomicityControls() {
   const selectedNemotron = await resolveModel('local', 'nemotron', integrations);
   assert.strictEqual(selectedNemotron.model, 'nemotron');
   assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });
-  for (const config of [{}, integrations, { localaiChatModel: 'nemotron' }]) {
+  for (const config of [{ localaiChatModel: 'nemotron' }]) {
     assert.strictEqual((await resolveModel('local', '', config)).model, 'nemotron');
     assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });
   }
-  assert.strictEqual((await resolveModel('local', 'qwen3:8b', integrations)).model, 'nemotron');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });
+  liveModels = ['qwen3:8b'];
+  assert.strictEqual((await resolveModel('local', 'qwen3:8b', integrations)).model, 'qwen3:8b');
+  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
+  assert.strictEqual((await resolveModel('local', '', {})).reason, 'model_not_configured');
+  routeCalls.pop();
   liveModels = ['llama3.2:latest'];
   assert.strictEqual((await resolveModel('local', 'llama3.2:latest', integrations)).model, 'llama3.2:latest');
   assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
@@ -509,7 +505,7 @@ async function runAtomicityControls() {
     REDIS_PORT: '6379',
   });
 
-  const accepted = await combinedSave({ ok: true, models: ['nemotron'] });
+  const accepted = await combinedSave({ ok: true, models: ['qwen3:8b'] });
   assert.strictEqual(accepted.result.ok, true);
   assert.strictEqual(accepted.persistedSocialSettings, '{"redis":{"host":"changed","port":6380}}');
   assert.deepStrictEqual(accepted.runtimeEnv, {

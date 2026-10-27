@@ -2,7 +2,7 @@
 
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
-is the single authoritative semantic product version, currently **5.35.2**.
+is the single authoritative semantic product version.
 The existing release/tag/lockfile rules remain unchanged. The specification's
 1.0.0 was an example, not permission to reset release history. `/api/version`
 retains `version` and adds product metadata; installed/latest/update availability
@@ -220,6 +220,15 @@ Bootstrap is local HTTP with `SESSION_COOKIE_SECURE=false`; before exposing
 through a TLS reverse proxy, set `SESSION_COOKIE_SECURE=true` and
 `ALLOWED_ORIGINS` to the exact HTTPS browser origin. Configure proxy trust and
 access controls as appropriate to that host. Never expose the database/cache.
+With secure cookies enabled, sign in through HTTPS rather than the direct
+HTTP container/LAN port. `/api/csrf` rejects that HTTP transport instead of
+issuing a token for a session the browser cannot retain. If the deployment
+sets an HTTPS `CANONICAL_ORIGIN`, a sign-in attempt navigates there without
+forwarding credentials; no instance hostname is built into the application.
+Both login portals refresh the session token before local/Microsoft sign-in,
+retry only a pre-authentication CSRF rejection once, and confirm the browser
+retained the authenticated session. Token-store failures and blocked cookies
+are reported rather than presenting a successful login.
 Infrastructure image tags in the generated Compose are explicit versions;
 operators should review/pin infrastructure digests separately. App updates do
 not upgrade PostgreSQL/Redis or run database-major upgrades.

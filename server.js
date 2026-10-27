@@ -80,7 +80,6 @@ const {
 } = require('./lib/aiChatOptions');
 const {
   configuredModel,
-  isRetiredLocalChatModel,
   normalizeLocalModelCatalogue,
   selectChatModel,
   validateLocalChatModelUpdate,
@@ -4703,9 +4702,22 @@ app.get('/api/textures', (req, res) => {
 
 // ---- AUTH ROUTES ----
 app.get('/api/csrf', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, private');
+  if (SESSION_COOKIE_SECURE && !req.secure) {
+    const origin = require('./lib/canonicalHost').CANONICAL_ORIGIN;
+    return res.status(409).json({
+      code: 'SESSION_HTTPS_REQUIRED',
+      error: 'Sign-in requires HTTPS because this deployment uses secure session cookies. Open the secure site URL to continue.',
+      ...(origin.startsWith('https://') ? { secureOrigin: origin } : {}),
+    });
+  }
   ensureSessionState(req);
   // Ensure session (with CSRF token) is persisted before responding
-  req.session.save(() => {
+  req.session.save((err) => {
+    if (err) {
+      logger.error('app', 'Failed to initialize sign-in session', { message: err.message }, req.ip);
+      return res.status(503).json({ error: 'Could not initialize the sign-in session. Please try again.' });
+    }
     res.json({ token: req.session.csrfToken });
   });
 });
@@ -6907,7 +6919,7 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
   }
   let availableLocalModels;
   if (provider === 'local') {
-    const requestedLocalModel = isRetiredLocalChatModel(requestedModel) ? '' : requestedModel;
+    const requestedLocalModel = requestedModel;
     const requestedNemotron = (requestedLocalModel || configuredModel('local', integrations)) === 'nemotron';
     if (requestedNemotron && !process.env.NEMOTRON_BASE_URL) {
       return { ok: false, status: 424, provider, model: 'nemotron', reason: 'model_unavailable' };
@@ -6960,6 +6972,8 @@ function sendChatModelSelectionError(res, selection) {
   const status = selection.status || 502;
   const error = selection.error || (selection.reason === 'model_not_chat_capable'
     ? 'The selected model does not support chat completions'
+    : selection.reason === 'model_not_configured'
+      ? 'Configure a local chat model in Admin > Integrations'
     : selection.reason === 'model_unavailable'
       ? 'The configured local chat model is not installed'
       : selection.reason === 'model_catalog_timeout'
@@ -7022,7 +7036,7 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     }
     res.json({
       ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
-      data: catalogue.entries.filter(model => isChatCapableModelId(model.id) && !isRetiredLocalChatModel(model.id)),
+      data: catalogue.entries.filter(model => isChatCapableModelId(model.id)),
     });
   } catch (e) {
     res.status(502).json({ error: `Cannot reach ${getAiProviderName()}` });

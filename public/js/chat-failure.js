@@ -92,6 +92,9 @@
         : 'Sorry, ' + providerProse(provider) + ' isn\'t configured right now. '
           + 'Pick another provider below.';
     }
+    if (status === 424 && reason === 'model_not_configured') {
+      return 'No local chat model is configured. Choose an installed chat model in Admin > Integrations.';
+    }
     if (status === 424 && reason === 'model_unavailable') {
       return spoken
         ? 'Sorry, the configured local chat model is not installed right now. '

@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "5.36.1",
+  "version": "5.36.3",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -49,7 +49,7 @@
     "test:social-oauth": "node tests/social-oauth-callback.js",
     "test:reconcile": "node tests/social-reconcile.js",
     "test:msauth": "node tests/microsoft-auth.js",
-    "test:accounts": "node tests/admin-accounts.js",
+    "test:accounts": "node tests/admin-accounts.js && node tests/login-csrf.js",
     "test:docker": "node tests/docker-build-context.js",
     "test:fonts": "node tests/homepage-font-payload.js",
     "test:readme": "node tests/readme-layout.js",

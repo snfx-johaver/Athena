@@ -30,6 +30,7 @@ export function withNemotronExactBudget(model, completionFetch, tokenizerFetch =
     headers.delete('content-length');
     headers.set('content-type', 'application/json');
     headers.set('accept', 'application/json');
+    const tokenizationStarted = performance.now();
     const measuredResponse = await tokenizerFetch(new URL('/tokenize', endpoint), {
       method: 'POST', headers,
       body: JSON.stringify({ ...payload,
@@ -52,6 +53,12 @@ export function withNemotronExactBudget(model, completionFetch, tokenizerFetch =
       return reject('Exact Nemotron tokenizer returned invalid count/token/context evidence; no completion was sent.');
     }
     const context = Math.min(model.contextWindow, measured.max_model_len);
+    console.info('[native-budget]', JSON.stringify({
+      provider: model.provider, model: model.id, inputTokens: measured.count,
+      reservedOutputTokens: output, contextTokens: context,
+      tokenizerMs: Math.round(performance.now() - tokenizationStarted),
+      status: measured.count + output > context ? 'overflow' : 'fits',
+    }));
     if (measured.count + output > context) {
       return reject(`This model's maximum context length is ${context} tokens. However, your messages resulted in ${measured.count + output} tokens (exact input ${measured.count} plus reserved output ${output}).`,
         'context_length_exceeded');

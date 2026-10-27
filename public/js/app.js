@@ -6700,10 +6700,7 @@
 
     async function fetchCsrf() {
       try {
-        const r = await fetch('/api/csrf', { cache: 'no-store', credentials: 'same-origin' });
-        if (!r.ok) return '';
-        const d = await r.json();
-        const nextToken = typeof d.token === 'string' ? d.token : '';
+        const nextToken = await window.snfxAuthSession.csrf();
         if (nextToken) csrfToken = nextToken;
         return nextToken;
       } catch {
@@ -6966,13 +6963,7 @@
       const username = document.getElementById('loginUser').value.trim();
       const password = document.getElementById('loginPass').value;
       try {
-        const res = await fetch('/api/login', {
-          method: 'POST',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
-          body: JSON.stringify({ username, password }),
-        });
+        const res = await window.snfxAuthSession.signIn('/api/login', { username, password });
         const data = await res.json();
         if (res.ok) {
           // Refresh CSRF after login
@@ -6991,8 +6982,8 @@
         } else {
           errorEl.textContent = data.error || 'Login failed';
         }
-      } catch {
-        errorEl.textContent = 'Connection error';
+      } catch (error) {
+        errorEl.textContent = error.message || 'Connection error';
       }
     });
 
@@ -7044,6 +7035,7 @@
             errorEl.textContent = 'Microsoft login is not configured';
             return;
           }
+          await window.snfxAuthSession.prepareSignIn();
           const { verifier, challenge } = await generatePKCE();
           const state = generateRandomString(32);
 
@@ -7105,14 +7097,7 @@
               return;
             }
 
-            await fetchCsrf();
-            const res = await fetch('/api/auth/microsoft', {
-              method: 'POST',
-              credentials: 'same-origin',
-              cache: 'no-store',
-              headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken() },
-              body: JSON.stringify({ idToken: tokenData.id_token }),
-            });
+            const res = await window.snfxAuthSession.signIn('/api/auth/microsoft', { idToken: tokenData.id_token });
             const data = await res.json();
             if (res.ok) {
               await fetchCsrf();
@@ -7132,7 +7117,7 @@
             if (e.key !== 'ms_auth_result' || !e.newValue) return;
             window.removeEventListener('storage', storageHandler);
             clearInterval(pollTimer);
-            handleResult(JSON.parse(e.newValue));
+            handleResult(JSON.parse(e.newValue)).catch(error => { errorEl.textContent = error.message || 'Microsoft login failed'; });
           };
           window.addEventListener('storage', storageHandler);
 
@@ -7142,7 +7127,7 @@
             if (raw) {
               clearInterval(pollTimer);
               window.removeEventListener('storage', storageHandler);
-              handleResult(JSON.parse(raw));
+              handleResult(JSON.parse(raw)).catch(error => { errorEl.textContent = error.message || 'Microsoft login failed'; });
             }
             if (popup && popup.closed && !localStorage.getItem('ms_auth_result')) {
               clearInterval(pollTimer);
@@ -7151,7 +7136,7 @@
           }, 500);
         } catch (err) {
           console.error('[MS Auth]', err);
-          errorEl.textContent = 'Microsoft login failed';
+          errorEl.textContent = err.message || 'Microsoft login failed';
         }
       });
     }
@@ -8585,15 +8570,8 @@
       }
 
       function resolveChatModelState(current, configured, available, touched) {
-        available = available.filter(function(id) { return !/(?:^|\/)qwen/i.test(id); });
-        if (/(?:^|\/)qwen/i.test(configured) || !configured) configured = 'nemotron';
-        if (/(?:^|\/)qwen/i.test(current)) current = '';
-        if (!available.length) return configured;
-        if (touched && available.indexOf(current) !== -1) return current;
-        if (available.indexOf(configured) !== -1) return configured;
-        if (configured === 'nemotron') return configured;
-        if (available.indexOf(current) !== -1) return current;
-        return available[0] || '';
+        if (touched && current) return current;
+        return configured || current || '';
       }
 
       function reconcileChatModelState() {
@@ -8623,24 +8601,15 @@
           var nativeModels = window.SNFXNativeAgentModeEnabled === true && currentProvider === 'openclaw';
           defaultOption.textContent = nativeModels ? 'Auto (default)' : 'OpenClaw default';
           modelSelect.appendChild(defaultOption);
-          if (nativeModels) {
-            var localAvailable = !openclawModelError && openclawModelEntries.some(function(entry) {
-              return entry.id === 'vllm/nemotron';
-            });
-            var localOption = document.createElement('option');
-            localOption.value = 'vllm/nemotron';
-            localOption.textContent = 'Local · Nemotron 3 Nano' + (localAvailable ? '' : ' (unavailable)');
-            localOption.disabled = !localAvailable;
-            modelSelect.appendChild(localOption);
-          }
           openclawModelEntries.forEach(function(entry) {
-            if (nativeModels && (entry.id === 'vllm/nemotron' || entry.dataBoundary !== 'cloud')) return;
             var option = document.createElement('option');
             option.value = entry.id;
+            var localModel = /^(ollama|vllm)\//.test(entry.id);
             option.textContent = nativeModels
-              ? 'Cloud · ' + entry.name
+              ? (entry.dataBoundary === 'cloud' ? 'Cloud · ' : localModel ? 'Local · ' : 'Runtime · ') + entry.name
               : entry.name + (entry.dataBoundary === 'cloud' ? ' (Cloud)' : '');
             option.title = entry.id;
+            option.disabled = Boolean(openclawModelError);
             modelSelect.appendChild(option);
           });
           if (selectedOpenclawModel && !Array.prototype.some.call(modelSelect.options, function(option) {
@@ -11731,12 +11700,16 @@
       function appendMessage(role, content, metadata) {
         var div = document.createElement('div');
         div.className = 'frost-msg frost-msg-' + role;
-        div.innerHTML = formatMarkdown(content);
+        div.innerHTML = formatMarkdown(content, role);
         if (role === 'assistant' && metadata && metadata.nativeRootResponse === true) {
           window.SNFXNativeExecutionDetails.append(div, metadata);
         }
         if (role === 'assistant' && typeof appendExecutionVisibility === 'function') {
           appendExecutionVisibility(div, metadata);
+        }
+        if (role === 'assistant' && String(content || '').trim()
+            && !stripAssistantStatusBlocks(content).trim() && div.childElementCount === 0) {
+          div.hidden = true;
         }
         messagesEl.appendChild(div);
         messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -11857,7 +11830,7 @@
         }
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
         if (nativeTurn && taskModel && (openclawModelError || !openclawModelEntries.some(function(entry) {
-          return entry.id === taskModel && (entry.id === 'vllm/nemotron' || entry.dataBoundary === 'cloud');
+          return entry.id === taskModel;
         }))) {
           appendMessage('assistant', 'The selected model is unavailable. No task was started. Select Auto or another available model.');
           return Promise.resolve(null);
@@ -12030,7 +12003,7 @@
           var agentLabel = delegatedAgentLabel(taskExecution) || 'Agent';
           if (!ownsConversation()) taskMessage = document.createElement('div');
           taskMessage.innerHTML = formatMarkdown(nativeTurn ? 'Thinking...'
-            : '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'));
+            : '**' + (task.title || 'Agent task') + '**\n\nStatus: ' + (task.status || 'queued'), 'assistant');
           if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
           var cancelControl = createAgentTaskCancelControl(task, function() {
             if (taskRecovery) taskRecovery.reconcile();
@@ -12071,7 +12044,7 @@
             } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
               text = 'A tool could not complete its request. Frost is checking the next step.';
             }
-            taskMessage.innerHTML = formatMarkdown(text);
+            taskMessage.innerHTML = formatMarkdown(text, 'assistant');
             taskMessage.appendChild(cancelControl);
           }
           function renderVisibleApproval(envelope) {
@@ -12263,7 +12236,7 @@
               taskMessage.innerHTML = formatMarkdown('**' + (task.title || 'Agent task') + '**\n\n'
                 + (latest.current_activity || latest.status) + '\n\n' + state
                 + (['native_delegation_unreconciled', 'native_root_failed_unreconciled'].includes(latest.error_code) && latest.result_summary
-                  ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : ''));
+                  ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : ''), 'assistant');
               appendExecutionVisibility(taskMessage, taskExecution);
               taskMessage.appendChild(cancelControl);
             },
@@ -12311,7 +12284,8 @@
                 '**' + (task.title || 'Agent task') + '**\n\n' + data.safe_summary
                 + (data.metadata && data.metadata.rootTerminal === true
                   && typeof data.metadata.rootAnswer === 'string'
-                  ? '\n\n**Root response (delegation not yet settled)**\n\n' + data.metadata.rootAnswer : '')
+                  ? '\n\n**Root response (delegation not yet settled)**\n\n' + data.metadata.rootAnswer : ''),
+                'assistant'
               );
               appendExecutionVisibility(taskMessage, taskExecution);
               taskMessage.appendChild(cancelControl);
@@ -12321,7 +12295,7 @@
               updateRequestPath('interrupted', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
-                taskMessage.innerHTML = formatMarkdown('Connection interrupted; checking the existing reply without resending.');
+                taskMessage.innerHTML = formatMarkdown('Connection interrupted; checking the existing reply without resending.', 'assistant');
                 taskMessage.appendChild(cancelControl);
                 return;
               }
@@ -12331,7 +12305,8 @@
                   + '**\n\n' + latest.current_activity
                   + (['native_delegation_unreconciled', 'native_root_failed_unreconciled'].includes(latest.error_code) && latest.result_summary
                     ? '\n\n**Root response (delegation not yet settled)**\n\n' + latest.result_summary : '')
-                  + '\n\nLive updates interrupted; reconnecting.'
+                  + '\n\nLive updates interrupted; reconnecting.',
+                  'assistant'
                 );
                 appendExecutionVisibility(taskMessage, taskExecution);
                 taskMessage.appendChild(cancelControl);
@@ -12339,7 +12314,8 @@
               }
               taskMessage.innerHTML = formatMarkdown(
                 '**' + (task.title || 'Agent task')
-                + '**\n\nLive updates interrupted; reconnecting.'
+                + '**\n\nLive updates interrupted; reconnecting.',
+                'assistant'
               );
               appendExecutionVisibility(taskMessage, taskExecution);
               taskMessage.appendChild(cancelControl);
@@ -12361,7 +12337,7 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                taskMessage.innerHTML = formatMarkdown(body);
+                taskMessage.innerHTML = formatMarkdown(body, 'assistant');
                 if (nativeTurn) window.SNFXNativeExecutionDetails.append(taskMessage, {
                   taskId: latest.id || task.id, runtimeId: 'openclaw', nativeRootResponse: true,
                 });
@@ -12557,8 +12533,15 @@
         }
       }
 
-      function formatMarkdown(text) {
+      function stripAssistantStatusBlocks(text) {
+        return String(text == null ? '' : text)
+          .replace(/<status\b[^>]*>[\s\S]*?(?:<\/status\s*>|$)/gi, '')
+          .replace(/<\/?status\b[^>]*>/gi, '');
+      }
+
+      function formatMarkdown(text, role) {
         // Basic markdown: bold, italic, code blocks, inline code, links
+        if (role === 'assistant') text = stripAssistantStatusBlocks(text);
         return escapeChatHtml(text)
           .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
           .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -13368,8 +13351,11 @@
               assistantText += content;
               tokensSinceTick++;
               tokenCount++;
-              msgDiv.innerHTML = formatMarkdown(assistantText);
+              msgDiv.innerHTML = formatMarkdown(assistantText, 'assistant');
               appendExecutionVisibility(msgDiv, executionVisibility);
+              msgDiv.hidden = !!assistantText.trim()
+                && !stripAssistantStatusBlocks(assistantText).trim()
+                && msgDiv.childElementCount === 0;
               messagesEl.scrollTop = messagesEl.scrollHeight;
             },
           });

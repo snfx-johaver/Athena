@@ -356,7 +356,8 @@ async function testClearAndCancelControls() {
           ? { token: 'fresh-csrf' } : { task: { id: alice.id, status: 'queued' } }), { status: 200 });
       },
     };
-    vm.runInNewContext(`${csrfSource}\n${approvalSource}\nthis.decide = decideVisibleApproval;`, context);
+    const authSessionSource = fs.readFileSync(path.join(__dirname, '../public/js/authSession.js'), 'utf8');
+    vm.runInNewContext(`${authSessionSource}\n${csrfSource}\n${approvalSource}\nthis.decide = decideVisibleApproval;`, context);
     await context.decide({
       approvalId: 'approval', actionId: 'action', revision: 2, fingerprint: 'frozen',
     }, decision);
@@ -591,6 +592,7 @@ function testLateVoiceResponses() {
 
 async function testLateDirectResponses(app) {
   const source = app.match(/^      function doChatInner\(turn, controller\) \{[^]*?^      \}/m)[0];
+  const statusSource = app.match(/^      function stripAssistantStatusBlocks\(text\) \{[^]*?^      \}/m)[0];
   for (const phase of ['before-response', 'during-stream', 'new-turn']) {
     const effects = [];
     let releaseResponse;
@@ -630,7 +632,7 @@ async function testLateDirectResponses(app) {
         }) },
       },
     };
-    vm.runInNewContext(`${source}\nthis.run = doChatInner;`, context);
+    vm.runInNewContext(`${statusSource}\n${source}\nthis.run = doChatInner;`, context);
     context.run({ interrupted: false }, { signal: undefined });
     if (phase === 'before-response') context.historyClearGeneration += 1;
     releaseResponse({ ok: true, headers: { get: () => null },
@@ -897,6 +899,7 @@ async function testNativeRootRecovery() {
     assert.equal(resumed.messages.filter(message => message.metadata.nativeRootResponse).length, 1);
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const appendSource = app.match(/^      function appendMessage\(role, content, metadata\) \{[^]*?^      \}/m)[0];
+    const statusSource = app.match(/^      function stripAssistantStatusBlocks\(text\) \{[^]*?^      \}/m)[0];
     const rendered = [];
     const context = { formatMarkdown: value => value, appendExecutionVisibility() {},
       window: { SNFXNativeExecutionDetails: { append(node, metadata) {
@@ -904,7 +907,7 @@ async function testNativeRootRecovery() {
       } } },
       document: { createElement: () => ({ children: [], appendChild(child) { this.children.push(child); } }) },
       messagesEl: { appendChild(node) { rendered.push(node); } } };
-    vm.runInNewContext(`${appendSource}\nthis.append = appendMessage;`, context);
+    vm.runInNewContext(`${statusSource}\n${appendSource}\nthis.append = appendMessage;`, context);
     resumed.messages.forEach(message => context.append(message.role, message.content, message.metadata));
     assert.equal(rendered[1].innerHTML, answer);
     assert.equal(rendered[1].children[0].taskId, original.id);
