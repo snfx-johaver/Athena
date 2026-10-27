@@ -17,6 +17,17 @@ async function main() {
   const sources = sync.readSources(root, selections);
   const projection = sync.project(sources, instructions);
   check(() => { assert(!projection.includes('Work-only module')); assert(sync.verifyProjection(root, selections, instructions, projection)); });
+  const canonicalFrost = '# Frost\n## Who I am\nIdentity.\n## How I work\n### Long method\nPrivate method details.\n## Knowledge\nKeep this section.';
+  const frostSource = { name: 'FROST.md', sha256: sync.digest(canonicalFrost), text: canonicalFrost };
+  const frostProjection = sync.project([frostSource], instructions);
+  check(() => {
+    assert.match(frostProjection, /## Operating contract/);
+    assert.match(frostProjection, /read the complete canonical `FROST\.md`/);
+    assert.doesNotMatch(frostProjection, /## How I work|Private method details/);
+    assert.match(frostProjection, /## Knowledge\nKeep this section\./);
+    assert.equal(frostSource.text, canonicalFrost, 'Projection must not alter on-demand canonical guidance');
+    assert.match(frostProjection, new RegExp(sync.digest(canonicalFrost)));
+  });
   check(() => assert.throws(() => sync.readSources(root, [{ name: 'missing.md' }]), /ENOENT/));
   check(() => assert.throws(() => sync.readSources(root, [{ name: 'identity.md', sections: ['Absent'] }]), /Missing/));
   check(() => assert.throws(() => sync.readSources(root, [{ name: 'identity.md', sections: [] }]), /Invalid/));

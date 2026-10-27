@@ -112,9 +112,15 @@ function mutateConversation(before, after) {
     ];
     const failed = await execute(failedFrames);
     const progress = failed.events.filter(event => event.event_type === 'task.progress');
-    assert.deepEqual(progress.map(event => event.metadata.code), ['tool_started', 'tool_failed']);
-    assert(progress.every(event => event.metadata.tool === 'presentation_catalog'
+    const toolProgress = progress.filter(event => event.metadata.code !== 'native_milestone');
+    const milestones = progress.filter(event => event.metadata.code === 'native_milestone');
+    assert.deepEqual(toolProgress.map(event => event.metadata.code), ['tool_started', 'tool_failed']);
+    assert(toolProgress.every(event => event.metadata.tool === 'presentation_catalog'
       && event.metadata.runtimeRunId === failed.sent.idempotencyKey));
+    assert(milestones.some(event => event.metadata.milestone === 'connected'));
+    assert(milestones.some(event => event.metadata.milestone === 'first_tool'));
+    assert(milestones.every(event => Number.isFinite(event.metadata.milestoneElapsedMs)
+      && event.metadata.nativeTimings && !Object.hasOwn(event.metadata.nativeTimings, 'prompt')));
     assert.equal(failed.events.some(event => event.event_type === 'task.presentation_requested'), false);
     assert.equal(failed.events.find(event => event.event_type === 'task.native_projection').metadata.toolAudit.status,
       'unavailable', 'Observed callbacks are not a complete tool audit');
@@ -127,18 +133,22 @@ function mutateConversation(before, after) {
 
     const unavailable = await execute([tool('result', 'presentation_catalog', 'unavailable',
       { result: { details: { ok: false, error: 'capability_unavailable', body: PRIVATE } } })]);
-    assert.equal(unavailable.events.find(event => event.event_type === 'task.progress').metadata.code,
+    assert.equal(unavailable.events.find(event => event.event_type === 'task.progress'
+      && event.metadata.code !== 'native_milestone').metadata.code,
       'tool_unavailable');
     const returned = await execute([tool('result', 'session_status', 'returned', { isError: false })]);
-    assert.equal(returned.events.find(event => event.event_type === 'task.progress').metadata.code,
+    assert.equal(returned.events.find(event => event.event_type === 'task.progress'
+      && event.metadata.code !== 'native_milestone').metadata.code,
       'tool_result_received', 'A returned result must not become external-effect success');
     const unsafe = await execute([tool('result', PRIVATE + ' invalid tool', 'unsafe', { isError: true })]);
-    assert.equal(unsafe.events.find(event => event.event_type === 'task.progress').metadata.tool, 'native_tool');
+    assert.equal(unsafe.events.find(event => event.event_type === 'task.progress'
+      && event.metadata.code !== 'native_milestone').metadata.tool, 'native_tool');
     for (const change of [payload => { payload.runId = 'foreign'; },
       payload => { payload.sessionKey = 'foreign'; }, payload => { payload.sessionId = 'foreign'; },
       payload => { payload.agentId = 'foreign'; }, payload => { payload.seq = null; }]) {
       const foreign = await execute(failedFrames, { mutateFrame: frame => { change(frame.payload); return frame; } });
-      assert.equal(foreign.lifecycle.length, 0, 'Foreign or malformed callbacks cannot project progress or widgets');
+      assert.equal(foreign.lifecycle.some(event => event.stage === 'tool' || event.presentation !== undefined), false,
+        'Foreign or malformed callbacks cannot project tool progress or widgets');
     }
 
     const presentations = result => result.events.filter(event => event.event_type === 'task.presentation_requested');

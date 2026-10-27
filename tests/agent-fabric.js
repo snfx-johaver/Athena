@@ -687,6 +687,43 @@ function memoryRepository() {
     }
   });
 
+  await check('native timing milestones and timing projection persist without prompt content', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    const nativeTimings = { connectMs: 8, admissionMs: 2, sessionPreparationMs: 11,
+      subscriptionMs: 3, dispatchMs: 5, dispatchToFirstStatusMs: 1,
+      timeToFirstToolMs: 4, agentWaitMs: 13, requestMessageBytes: 37, totalMs: 42,
+      prompt: 'MUST_NOT_PERSIST' };
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', {
+        capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn: async (task, context) => {
+          await context.onLifecycleEvent({ type: 'runtime.progress', stage: 'native',
+            code: 'native_milestone', milestone: 'first_tool', milestoneElapsedMs: 24,
+            nativeTimings, safeSummary: 'First native tool activity observed' });
+          return { ok: false, code: 'native_timeout', summary: 'Native outcome unknown',
+            nativeSubmission: { runId: task.repository_context.nativeAgent.runId, state: 'submission_unknown' },
+            nativeTimings };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      objective: 'Private prompt must not be persisted in timing events', conversationId: crypto.randomUUID(),
+      turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(created.task.id);
+    const progress = repository.events.find(event => event.event_type === 'task.progress'
+      && event.metadata.milestone === 'first_tool');
+    const projection = repository.events.find(event => event.event_type === 'task.native_projection');
+    assert.equal(progress.metadata.milestoneElapsedMs, 24);
+    assert.equal(progress.metadata.nativeTimings.requestMessageBytes, 37);
+    assert.equal(projection.metadata.nativeTimings.totalMs, 42);
+    assert.equal(Object.hasOwn(projection.metadata.nativeTimings, 'prompt'), false);
+    assert.doesNotMatch(JSON.stringify(repository.events), /Private prompt|MUST_NOT_PERSIST/);
+  });
+
   await check('native failed roots retain the conversation reservation until children and pending approvals settle', async () => {
     const crypto = require('crypto');
     for (const scenario of ['active-child', 'pending-approval', 'unknown-graph', 'empty', 'unknown-root', 'not-submitted']) {
