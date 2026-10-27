@@ -71,7 +71,7 @@ async function checkAsync(label, fn) {
     await assert.rejects(
       () => assertSafeUrl('https://public.example', async () => [{ address: '192.168.1.2' }]),
       (error) => {
-        assert.match(error.message, /private or unavailable/);
+        assert.match(error.message, /private address/);
         assert.strictEqual(error.status, 400);
         assert.strictEqual(error.code, 'invalid_browser_url');
         return true;
@@ -79,17 +79,31 @@ async function checkAsync(label, fn) {
     );
   });
 
-  await checkAsync('URL policy classifies DNS lookup failures as invalid destinations', async () => {
+  await checkAsync('DNS infrastructure failure is distinct from a blocked destination without leaking resolver internals', async () => {
     await assert.rejects(
       () => assertSafeUrl('https://unavailable.example', async () => {
         throw new Error('resolver internals');
       }),
       (error) => {
-        assert.strictEqual(error.message, 'Destination resolves to a private or unavailable address');
-        assert.strictEqual(error.status, 400);
-        assert.strictEqual(error.code, 'invalid_browser_url');
+        assert.strictEqual(error.message, 'Browser destination DNS lookup failed');
+        assert.strictEqual(error.status, 503);
+        assert.strictEqual(error.code, 'browser_dns_unavailable');
+        assert.strictEqual(error.cause.message, 'resolver internals');
         return true;
       }
+    );
+  });
+
+  await checkAsync('empty and mixed public/private DNS answers fail closed', async () => {
+    await assert.rejects(
+      () => assertSafeUrl('https://example.com', async () => []),
+      /has no DNS addresses/
+    );
+    await assert.rejects(
+      () => assertSafeUrl('https://example.com', async () => [
+        { address: '93.184.216.34' }, { address: '192.168.1.5' },
+      ]),
+      /private address/
     );
   });
 

@@ -22,7 +22,8 @@
 // in the same change. That naturally cascades -- bumping Frost.js's reference
 // to VoiceController.js edits Frost.js, which is itself referenced from
 // index.html with a `?v=`, so that must bump too. It terminates at index.html,
-// which nothing references with a version (it is served `no-store`).
+// which nothing references with a version (it is served `no-store`, including
+// direct static HTML URLs; tests/static-html-cache.js exercises that policy).
 //
 // That rule is enforced twice, against two different comparisons, because they
 // catch the mistake at two different moments:

@@ -1,0 +1,6 @@
+{
+  "name": "keeper-operator-probe",
+  "type": "module",
+  "private": true,
+  "openclaw": { "extensions": ["./index.mjs"] }
+}

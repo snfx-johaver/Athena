@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
 const MAX_TEXT = 20000;
 const ITEM_TYPES = new Set(["task", "issue", "risk", "blocker", "decision", "approval"]);
 const ITEM_STATUSES = new Set(["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"]);
@@ -71,7 +74,7 @@ function executiveMetadata(value, occurredAt, succeeded, runId) {
   const kpis = Array.isArray(source.kpis) ? source.kpis.slice(0, 24).map(raw => {
     const id = stableId(raw?.id);
     const label = String(raw?.label || "").replace(/\s+/g, " ").trim().slice(0, 160);
-    const value = String(raw?.value || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const value = String(raw?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
     const status = String(raw?.status || "neutral").toLowerCase();
     const url = safeUrl(raw?.url);
     if (!id || !label || !value || !KPI_STATUSES.has(status) || raw?.url && !url) return null;
@@ -92,6 +95,7 @@ function executiveMetadata(value, occurredAt, succeeded, runId) {
     items,
     kpis,
     source_links: links,
+    ...(source.source_sections !== undefined ? { source_sections: source.source_sections } : {}),
     as_of: occurredAt,
     stale_after: source.stale_after || "",
   };
@@ -124,42 +128,70 @@ export function messageText(content) {
     .trim();
 }
 
-export function latestMessage(messages, role) {
+export function latestMessage(messages, role, maxText = MAX_TEXT) {
   const list = Array.isArray(messages) ? messages : [];
   for (let index = list.length - 1; index >= 0; index -= 1) {
     if (list[index]?.role !== role) continue;
     const text = messageText(list[index].content);
-    if (text) return text.slice(0, MAX_TEXT);
+    if (text) return text.slice(0, maxText);
   }
   return "";
 }
 
+function resultContent(text) {
+  const candidate = text.replace(/^```json\s*\n([\s\S]*)\n```\s*$/, "$1").trim();
+  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return { text };
+  let value;
+  try {
+    value = JSON.parse(candidate);
+  } catch {
+    return { text };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { text };
+  return {
+    text: typeof value.summary === "string" ? value.summary : text,
+    board: value.executive && typeof value.executive === "object" ? value : null,
+  };
+}
+
 export function boardPayload({ agentId, event, context }) {
   const succeeded = event?.success === true;
-  const userText = String(event?.prompt || latestMessage(event?.messages, "user")).trim();
-  const latest = latestMessage(event?.messages, "assistant");
-  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : latest;
+  const userText = String(event?.prompt || latestMessage(event?.messages, "user", Infinity)).trim();
+  const latest = latestMessage(event?.messages, "assistant", Infinity);
+  const parsedResult = resultContent(latest);
+  const assistantText = /^(?:NO_REPLY|HEARTBEAT_OK)$/.test(latest) ? "" : parsedResult.text;
   if (succeeded && !assistantText) return null;
   const occurredAt = new Date().toISOString();
   const status = succeeded ? "completed" : "failed";
   const summary = succeeded
     ? (assistantText || "OpenClaw completed the run.")
     : "OpenClaw reported that the run failed.";
-  const body = [
+  const header = [
     "# Latest OpenClaw activity",
     "",
     `**Status:** ${status}`,
     `**Updated:** ${occurredAt}`,
     context?.sessionKey ? `**Session:** \`${String(context.sessionKey).slice(0, 200)}\`` : "",
     event?.runId ? `**Run:** \`${String(event.runId).slice(0, 200)}\`` : "",
-    "",
-    userText ? "## Request" : "",
-    userText,
-    "",
-    assistantText ? "## Result" : "",
-    assistantText,
   ].filter(Boolean).join("\n");
-  const structured = event?.board && typeof event.board === "object" ? event.board : {};
+  const requestHeading = userText ? "\n## Request\n" : "";
+  const resultHeading = assistantText ? "\n## Result\n" : "";
+  const requestNote = "\n[Request truncated to reserve the result within the 20000-code-unit board limit.]";
+  const resultNote = "\n[Result truncated to the board body limit; read the runtime transcript for the complete output.]";
+  const resultBudget = MAX_TEXT - header.length - resultHeading.length
+    - (userText ? requestHeading.length + requestNote.length : 0);
+  const resultTruncated = assistantText.length > resultBudget;
+  const result = resultTruncated
+    ? assistantText.slice(0, resultBudget - resultNote.length) + resultNote
+    : assistantText;
+  const requestBudget = MAX_TEXT - header.length - resultHeading.length
+    - result.length - requestHeading.length;
+  const requestTruncated = userText.length > requestBudget;
+  const requestText = requestTruncated
+    ? userText.slice(0, requestBudget - requestNote.length) + requestNote
+    : userText;
+  const body = header + requestHeading + requestText + resultHeading + result;
+  const structured = event?.board && typeof event.board === "object" ? event.board : parsedResult.board || {};
   const executive = executiveMetadata(
     structured.executive || event?.executive,
     occurredAt,
@@ -167,13 +199,33 @@ export function boardPayload({ agentId, event, context }) {
     event?.runId,
   );
   const actions = actionItems(structured.action_items || event?.action_items);
+  const publicDraft = agentId === "envoy" && succeeded ? publicPreviewAction(latest) : null;
+  if (publicDraft && !actions.some(item => item.id === publicDraft.id)) actions.push(publicDraft);
+  if (publicDraft) executive.items.push({
+    id: publicDraft.id, type: "decision", title: publicDraft.label,
+    detail: publicDraft.detail, status: "open", owner: "ENVOY",
+    due_date: "", priority: "medium", url: "", action_id: publicDraft.id,
+  });
+  if (succeeded && !executive.items.length && !executive.kpis.length && assistantText
+      && !/\b(?:current responsibilities|operating contract|how (?:this|the) (?:board|process) works|guardrails|tool allow\/deny|runtime identity)\b/i.test(assistantText)) {
+    executive.items.push({
+      id: "latest-result", type: "task", title: "Latest finding",
+      detail: assistantText.replace(/\s+/g, " ").trim().slice(0, 1000),
+      status: "done", owner: agentId.toUpperCase(), due_date: "",
+      priority: "low", url: "", action_id: "",
+    });
+  }
+  if (!executive.stale_after) {
+    executive.stale_after = new Date(Date.parse(occurredAt) + 2 * 60 * 60 * 1000).toISOString();
+  }
+  const headline = executive.headline || summary.slice(0, 240);
 
   return {
     slug: `openclaw-${agentId}-activity`,
     agent_key: agentId,
-    title: "Latest OpenClaw activity",
-    summary: summary.slice(0, 500),
-    body_md: body.slice(0, MAX_TEXT),
+    title: `${agentId.toUpperCase()} findings`,
+    summary: (succeeded ? headline : summary).slice(0, 500),
+    body_md: body,
     visibility: "private",
     source_path: `openclaw:${agentId}`,
     category: "Activity",
@@ -181,8 +233,9 @@ export function boardPayload({ agentId, event, context }) {
     sort_order: 0,
     synopsis: {
       status: succeeded ? "blue" : "red",
-      headline: summary.slice(0, 240),
-      items: userText ? [userText.slice(0, 240)] : [],
+      headline: headline.slice(0, 240),
+      items: executive.items.filter(item => !["done", "dismissed"].includes(item.status))
+        .slice(0, 5).map(item => item.title),
     },
     metadata: {
       producer: "openclaw",
@@ -191,6 +244,9 @@ export function boardPayload({ agentId, event, context }) {
       agentId,
       runId: event?.runId ? String(event.runId).slice(0, 200) : null,
       sessionKey: context?.sessionKey ? String(context.sessionKey).slice(0, 200) : null,
+      ...(requestTruncated || resultTruncated ? {
+        content_truncation: { request: requestTruncated, result: resultTruncated },
+      } : {}),
       executive,
       ...(actions.length ? { action_items: actions } : {}),
     },

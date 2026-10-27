@@ -150,6 +150,24 @@ const WAKE_HANDOFF_KEY = "const wakeHandoffKey = 'frost:wake-handoff';";
 
 section('extraction: every region the harness runs was actually found');
 
+check('the panel mute disables capture without changing the microphone preference', () => {
+  const capture = {};
+  const control = { setAttribute() {}, classList: { toggle() {} } };
+  let muted = true;
+  const sync = new Function('muteBtn', 'voiceMuteBtn', 'panel',
+    'return (' + extractBlock(appSource, 'function syncVoiceMuteControl() {') + ');')(
+    { classList: { contains: () => muted }, setAttribute() {} }, control,
+    { querySelector: () => capture });
+  sync();
+  assert.equal(capture.disabled, true);
+  assert.equal(control.textContent, '🚫');
+  muted = false;
+  sync();
+  assert.equal(capture.disabled, false, 'Unmute must make manual input reachable again');
+  assert.equal(control.textContent, '🎙️');
+  assert.match(appSource, /class="frost-mute-btn frost-voice-mute muted"/);
+});
+
 check('CONTROL: all six source anchors resolve in Frost.js', () => {
   for (const [name, anchor] of Object.entries(ANCHORS)) {
     assert.notStrictEqual(frostSource.indexOf(anchor), -1, `${name} anchor missing`);
@@ -314,6 +332,7 @@ function buildHarness(source, opts) {
       const d = this.wakeWordDetector;
       if (d && typeof d.pause === 'function') d.pause();
     },
+    stopCapture() {},
 
     async resumeListening() {
       if (this.muted) return;
@@ -575,6 +594,37 @@ check('unmute after a muted load acquires ONCE, not twice', async () => {
   // A second arm (panel open, say) must be a no-op rather than a second device.
   await h.api.armVoice();
   assert.strictEqual(h.env.initializeCalls, 1, 'the microphone was acquired twice');
+});
+
+check('failed initialization cannot latch the microphone as armed', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted' });
+  const initialize = h.voiceController.initialize;
+  h.voiceController.initialize = async () => {};
+  assert.strictEqual(await h.api.armVoice(), false);
+  assert.strictEqual(h.api.isArmed(), false);
+  h.voiceController.initialize = initialize;
+  assert.strictEqual(await h.api.armVoice(), true);
+  assert.strictEqual(h.api.isArmed(), true);
+});
+
+check('resuming a failed trigger cannot report a live microphone', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted' });
+  h.voiceController.wakeWordDetector = { running: false, suspended: false };
+  h.voiceController.resumeListening = async () => {};
+  assert.strictEqual(await h.api.startVoice(), false);
+});
+
+check('an explicit retry reacquires a previously unavailable wake microphone', async () => {
+  const h = buildHarness(frostSource, { stored: 'false', permission: 'granted' });
+  await h.api.armVoice();
+  const trigger = h.voiceController.activeTrigger();
+  trigger.running = false;
+  trigger.state = 'unavailable';
+  h.voiceController.resumeListening = async () => {
+    throw new Error('Unavailable triggers need acquisition, not a paused-recorder resume');
+  };
+  assert.strictEqual(await h.api.startVoice(), true);
+  assert.strictEqual(trigger.running, true);
 });
 
 // ---------------------------------------------------------------------------

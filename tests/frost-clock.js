@@ -504,6 +504,17 @@ check('agent card presentation recognizes Nexus status without intercepting life
     'Assign a task to Agent Nexus',
     'Configure the Nexus agent',
   ]) assert.equal(module.exports.agentCardPresentationIntent(text, 'nexus'), false, text);
+  for (const agent of ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
+    for (const surface of ['widget', 'board']) {
+      const text = `Open the ${agent} ${surface} and summarize its current briefing.`;
+      assert.equal(module.exports.agentCardPresentationIntent(text, agent), true, text);
+      assert.ok(module.exports.contextualWidgetIds(text).includes(`agent-${agent}`), text);
+      assert.equal(module.exports.parseWidgetCommand(text), null, 'the summary must still reach AI');
+      assert.equal(module.exports.agentCardPresentationIntent(`Do not open ${agent} ${surface}.`, agent), false);
+      assert.equal(module.exports.agentCardPresentationIntent(`Run ${agent} ${surface}.`, agent), false);
+    }
+  }
   assert.equal(module.exports.agentCardPresentationIntent('Show unknown agent', 'unknown'), false);
 });
 check('Clock coordinator stays local, persistent and independently reversible', () => {
@@ -773,7 +784,7 @@ check('Envoy Agent coordinator presents status without lifecycle authority', () 
 });
 check('voice search and live weather use the same server-side evidence path', () => {
   assert.match(app, /window\.SNFXFrostSearchEnabled = isSearchEnabled/);
-  assert.match(voice, /const webSearchRequested = typeof window[^]*SNFXFrostSearchEnabled === true/);
+  assert.match(voice, /const webSearchRequested = !conversationOnly && !sourcePolicy\.researchDenied && !privateRoutedTurn && typeof window[^]*SNFXFrostSearchEnabled === true/);
   assert.match(voice, /webSearch:\s*webSearchRequested[^]*grounding:\s*webSearchRequested \? 'web-search' : undefined/);
   assert.match(server, /req\.body\.webSearch === true[^]*searchSearxng/);
   assert.match(server, /loadWeatherForecast\(req\.ip\)[^]*use it instead of claiming real-time weather is unavailable/);

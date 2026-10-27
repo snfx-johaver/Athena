@@ -12,6 +12,143 @@ nowhere else.
 
 ---
 
+## Native GitHub Copilot account controls (OpenClaw 2026.9.8)
+
+SNFX Admin's GitHub Copilot subscription account controls use the built-in
+`github-copilot` provider, not the separate Copilot work-agent/SDK harness.
+Existing credentials are checked without automatically starting another login.
+Account state is credential health, not proof that a selected model can answer.
+Choose **Connect / change GitHub account**, authorize only the code you requested
+at `https://github.com/login/device`, and check the GitHub account before approving.
+Changing accounts follows OpenClaw's own replacement prompts; SNFX does not delete
+the old account before sign-in succeeds. **Disconnect saved account** removes only
+the selected removable profile from the selected agent, not the subscription.
+
+The server mount is `/api/admin/openclaw/copilot`:
+
+| Method | Path | Body / result |
+| --- | --- | --- |
+| GET | `/status` | Credential status, projected profile IDs/names, discovered device-login choices, capabilities and guidance |
+| POST | `/login` | `{choiceId}` from fresh status; returns `{requestId,done,status}` |
+| POST | `/login/:id/next` | `{}` to poll or `{answer:{stepId,value?}}` to answer the displayed prompt |
+| POST | `/login/:id/cancel` | `{}`; closes native input and reports the confirmed outcome |
+| POST | `/logout` | `{profileIds:[selectedId]}`; verifies current removal capability |
+
+All routes require Admin authentication and a browser session; mutations require
+the existing CSRF token. Sign-in requests belong to the browser session that
+started them. Only one login/account mutation can run at a time. A single paired
+Gateway connection stays open through the wizard because native login is bound
+to the originating client. `wizard.next` can wait for device authorization: HTTP
+returns `pending:true` after 20 seconds without starting a duplicate RPC. The
+local deadline is ten minutes; cancellation, timeout, completion and shutdown
+close the connection. If cancellation cannot be confirmed, check native Models
+settings for any saved changes instead of assuming nothing changed.
+
+`lib/openclawCopilotAuth.js` exports `connectGateway`,
+`createCopilotAuthManager` and `createCopilotAuthRouter`. The server must supply
+its runtime env/data directory, the same agent ID used by Frost, Admin auth and
+CSRF middleware, a safe error-code logger, and call `manager.stop()` on shutdown.
+Before destroying an authenticated Admin session, call
+`manager.cancelOwner(req.sessionID)` to close any sign-in it owns.
+The shared device store must implement `createDeviceStore(dataDir,
+{allowCreate:false})`; missing pairing must not generate a replacement identity.
+The existing device needs `operator.read` for status and `operator.admin` for
+login/logout. A read-only device gets status but disabled mutation controls.
+The native provider advertises login choices via `models.authStatus`; SNFX never
+invents choice IDs, models, credentials or OAuth endpoints.
+
+Source contracts were inspected at upstream tag `v2026.9.8`:
+`models.authStatus`, `models.authLogin`, `models.authLogout`, `wizard.next`,
+`wizard.cancel`, and the protocol's `HelloOkSchema`. Sensitive/text/multiselect
+steps and non-public-GitHub verification destinations require the native UI.
+The configured HTTP Control UI link (no embedded credentials/query/hash) and
+provider documentation remain available for unsupported flows. The supported
+terminal alternative on the OpenClaw host is
+`openclaw models auth login-github-copilot`; no desktop credential transfer is
+used. No separate chat sidecar is needed.
+
+Offline controls: `node tests/openclaw-copilot-auth.js` uses mocked Gateway
+responses, local HTTP auth/CSRF controls and an isolated Admin DOM harness.
+Deployment still needs actual paired-scope, login and selected-model checks;
+these tests do not authorize a real GitHub account.
+
+## Rebuilding host execution approvals
+
+`node scripts/rebuild-exec-policy.js <resolved-config.json>` generates a policy
+on stdout and a configuration digest plus decision review on stderr. It does
+not write native state or execute commands. Supply the current canonical
+configuration with resolved agent/tool sections; unresolved includes and
+unsupported explicit execution settings are refused.
+
+The rebuild is deterministic, not a repair of a particular malformed row.
+Defaults and agents without an exact `exec` tool grant deny execution. An
+explicit grant permits requesting a human approval for each command
+(`security: allowlist`, `ask: always`); approval unavailability denies execution,
+automatic skill approval is disabled, and no standing command or MCP grants
+are copied from the damaged policy. Tool denials and restrictive global
+allowlists take precedence. Group denials are conservatively treated as
+execution denials and require review if they are intended to permit exec.
+
+Review the generated decisions against fresh effective runtime configuration.
+Apply only through the qualified canonical `exec.approvals.set` writer using
+the fresh snapshot's `baseHash`, preserving socket configuration through that
+writer. Verify the stored schema and effective policy for every configured
+agent after applying. Never write SQLite directly, retry a stale CAS blindly,
+or regard generation as deployment. Re-run this procedure when agent/tool
+configuration changes; it deliberately does not enable execution for new
+agents implicitly. Native execution policy is separate from plugin/device
+approvals and does not grant a camera, messaging, or other plugin write.
+
+## Conversational cancellation and admission (2026.10.6 contracts)
+
+Current `openclaw-chat-v1` turns use exact-run `chat.abort`. Older native agent
+tasks without that transport marker use advertised `sessions.abort` with their
+existing key, agent and run ID. A `no-active-run` result is not proof of
+cancellation, and neither acknowledgement proves physical effects have stopped.
+
+When `agent.wait`'s transient outcome has expired, recovery can use two stable
+`sessions.describe` snapshots only if the native session retains the exact
+cancelled run: `status:killed`, `abortedLastRun:true`, the same physical session
+and nonempty model or lifecycle revision, a positive terminal timestamp, and no active run IDs.
+Conflicting wait outcomes, replaced sessions, newer runs and missing evidence
+remain unconfirmed. This proves root lifecycle cancellation, not descendant or
+device quiescence. Legacy recovery additionally requires a cancellation-requested
+task with one persisted application run and no capability scope.
+
+Admission reads and reconciles an existing active conversation task before
+inserting another turn. An unsettled task returns `native_conversation_busy`
+and its task ID rather than a misleading capacity message; the PostgreSQL
+single-active-conversation constraint remains the final concurrency guard.
+Recovery never resends the original request or automatically cancels another run.
+
+## Deferred tool discovery (2026.10.6 contracts)
+
+With native tool search enabled, concrete tools may be callable only through
+`tool_search`, `tool_describe` and `tool_call`. A direct invocation of a deferred
+tool name can legitimately return "Tool not found"; a search result is not a
+permission grant or execution receipt.
+
+The version-pinned image patch adds recovery guidance to an unknown direct-name
+admission error only when that turn declares all three discovery controls and
+has no direct deferred-tool resolver. The error remains an error and the rejected
+call executes nothing; it suggests search, schema inspection and
+`tool_call({id, args})`, without automatic dispatch or retry. Directory-mode
+resolution, missing-control surfaces, aborted calls, declared tools and argument
+validation remain unchanged. This improves recovery diagnostics, not proof that
+the model will recover. Offline installed-source controls can be run with
+`node tests/nemotron-exact-fetch.js --native-admission <installed-agent-core-module>`.
+The installer validates the unique admission/resolver anchors before writing any
+patched module and refuses unsupported or already patched sources.
+
+The qualified image patch prioritizes a visible MCP tool's exact operation name
+over incidental mentions in other tool descriptions. Existing exact native IDs
+and names keep precedence. Multiple matching servers remain separate results;
+callers still describe and invoke the returned exact ID. Visibility, approval
+enforcement, argument schemas and execution lookup are unchanged. Non-exact
+queries retain native lexical ranking. This is an offline-qualified discovery
+fix, not proof that a model follows the deferred-call protocol or that effects
+have succeeded; deployment and controlled model/tool acceptance remain separate.
+
 ## 1. Why a probe on this host needs a control
 
 The single most expensive thing to learn here: **OpenClaw's HTTP surface is a
@@ -369,7 +506,8 @@ warn about.
 
 ## 7. Chat routing status
 
-The Frost chat provider selector can now choose:
+For installations that allow direct-provider turns, the Frost chat provider
+selector can choose:
 
 - `hermes` — server-side proxy to Hermes' OpenAI-compatible
   `/v1/chat/completions`, using the masked admin/API key configuration.
@@ -377,6 +515,12 @@ The Frost chat provider selector can now choose:
   `operator.write`, calls
   `agent` for the default `main`/Frost agent, waits for the exact run through
   `agent.wait`, and reads the persisted assistant result through `chat.history`.
+
+When Athena's `cloudProvider` is `openclaw`, that route is exclusive: Athena's
+chat API rejects Local/Ollama, OpenAI, Anthropic and Hermes provider requests,
+and legacy voice selections resolve to OpenClaw. The old provider settings and
+credentials are retained, not erased; local models remain usable through
+OpenClaw's own provider configuration.
 
 The first OpenClaw chat attempt creates `data/openclaw-device.json` with a
 private Ed25519 identity and returns `424` with

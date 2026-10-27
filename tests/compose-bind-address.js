@@ -43,7 +43,7 @@ function eq(actual, expected, name, detail) {
 console.log('\ncompose bind address and kometa mounts\n' + '\u2500'.repeat(52));
 
 const ROOT = path.join(__dirname, '..');
-const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yml');
+const COMPOSE_PATH = path.join(ROOT, 'docker-compose.legacy.yml');
 const ENV_EXAMPLE_PATH = path.join(ROOT, '.env.example');
 
 // Minimal indentation-aware reader, deliberately dependency-free for the same
@@ -103,7 +103,7 @@ function parseComposeServices(text) {
 // below trivially true, which is exactly how the drift sat unnoticed. If this
 // file stops being tracked, or moves without this test moving with it, this
 // must go RED rather than quietly green.
-eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable',
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.legacy.yml is tracked at the repo root and readable',
   `expected a file at ${COMPOSE_PATH}`);
 
 if (fs.existsSync(COMPOSE_PATH)) {

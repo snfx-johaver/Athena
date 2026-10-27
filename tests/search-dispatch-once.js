@@ -98,8 +98,9 @@ function lift(name, signature) {
 }
 
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
-const SRC_DOCHAT = lift('doChat', 'doChat()');
-const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
+const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
 // The search fetch is wrapped in a deadline, so the helper that wraps it is
 // part of the path under test and is lifted too rather than faked. Faking it
 // would put a stub between this suite and the dispatch it counts, and the
@@ -137,7 +138,12 @@ function makeEl() {
 // opts.throwOnce     : only throw the first time (doChatInner)
 function run(opts) {
   const o = opts || {};
-  const state = { dispatches: 0, surfaced: null, chatHistory: [], errorBubbles: [] };
+  const state = {
+    dispatches: 0,
+    surfaced: null,
+    chatHistory: [{ role: 'user', content: 'q' }],
+    errorBubbles: [],
+  };
   const searchDiv = makeEl();
 
   const results = [{ title: 't', url: 'https://e.test', content: 'c' }];
@@ -157,7 +163,12 @@ function run(opts) {
     SEARCH_DEADLINE_MS: 10000,
     // ---- fakes the lifted code closes over ----
     isStreaming: false,
+    historyClearGeneration: 0,
     chatInFlight: false,
+    activeClientTurn: null,
+    clientTurnGeneration: 0,
+    syncStopResponseControl() {},
+    window: {},
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
     chatHistory: state.chatHistory,
@@ -193,7 +204,7 @@ function run(opts) {
 
   vm.runInContext(
     SRC_CTX_CONSTS + '\n'
-    + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_BEGINTURN + '\n' + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
     + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
     + SRC_COMPACT_REF + '\n' + SRC_REMEMBER + '\n' + SRC_SEARCH + '\n', sandbox);
 
@@ -215,6 +226,9 @@ function run(opts) {
       chatInFlight: vm.runInContext('chatInFlight', sandbox),
       sendDisabled: vm.runInContext('sendBtn.disabled', sandbox),
       historyLen: state.chatHistory.length,
+      searchRole: state.chatHistory.find(message => message.searchContext)?.role || null,
+      searchIndex: state.chatHistory.findIndex(message => message.searchContext),
+      latestUserIndex: state.chatHistory.map(message => message.role).lastIndexOf('user'),
     }));
 }
 
@@ -228,8 +242,13 @@ const SEARCH_FAILED = 'Search failed';
     const r = await run({ searchOutcome: 'ok' });
     eq(r.dispatches, 1, 'happy path dispatches the chat turn exactly once',
       'the whole point of the search path is that it ends in one chat turn');
-    ok(r.historyLen === 1, 'the search context was pushed into chatHistory',
+    ok(r.historyLen === 2, 'the search context was added alongside the user turn',
       'the results were fetched and rendered but never reached the model');
+    eq(r.searchRole, 'user', 'search snippets use an unprivileged message role',
+      'third-party text must not be placed in a system message');
+    ok(r.searchIndex >= 0 && r.searchIndex < r.latestUserIndex,
+      'the actual question remains the latest user message',
+      'search excerpts must precede, not replace or follow, the user question');
   }
 
   {
@@ -294,7 +313,7 @@ const SEARCH_FAILED = 'Search failed';
     // If the guard were on isStreaming, the happy path above would have
     // dispatched zero times. Assert the precondition explicitly so the reason
     // that test passes is visible rather than incidental.
-    ok(/function doSearchThenChat\(query\) \{\s*\n\s*isStreaming = true;/.test(SRC_SEARCH),
+    ok(/function doSearchThenChat\(query\) \{\s*var clearGeneration = historyClearGeneration;\s*isStreaming = true;/.test(SRC_SEARCH),
       'doSearchThenChat still sets isStreaming BEFORE dispatching',
       'if this stops being true, the "guard is not isStreaming" argument below\n      '
       + 'stops being load-bearing and this suite gets weaker without failing');
@@ -335,8 +354,7 @@ const SEARCH_FAILED = 'Search failed';
       'a .catch attached after the success handler also catches throws FROM\n      '
       + 'it, which is the entire mechanism of the double dispatch');
 
-    ok(/\.then\(function\(\) \{ doChat\(\); \}\);\s*$/.test(SRC_SEARCH.trimEnd())
-       || /\.then\(function\(\) \{ doChat\(\); \}\);/.test(SRC_SEARCH),
+    ok(/\.then\(function\(\) \{ if \(clearGeneration === historyClearGeneration\) doChat\(\); \}\);/.test(SRC_SEARCH),
       'dispatch happens in a TERMINAL .then, after both handlers have settled',
       'lifting it out of the handlers is what makes "exactly once" structural\n      '
       + 'rather than a property of how the handlers happen to be written');
@@ -362,14 +380,16 @@ const SEARCH_FAILED = 'Search failed';
     const counter = { n: 0 };
     const sandbox = {
       console: { log() {}, error() {} },
-      isStreaming: false, chatInFlight: false,
+      isStreaming: false, chatInFlight: false, activeClientTurn: null,
+      clientTurnGeneration: 0, syncStopResponseControl() {},
+      AbortController, window: {},
       sendBtn: { disabled: false },
       hideTyping() {}, appendMessage() {}, chatFailureMessage() { return ''; },
       doChatInner() { counter.n++; },
     };
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n', sandbox);
+    vm.runInContext(SRC_BEGINTURN + '\n' + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n', sandbox);
 
     vm.runInContext('doChat()', sandbox);
     eq(counter.n, 1, 'the first turn dispatches');
@@ -394,7 +414,7 @@ const SEARCH_FAILED = 'Search failed';
     // sites were open-coded before; a fourth condition to clear is exactly how
     // one gets missed, so assert the teardown is centralised rather than
     // trusting that it was.
-    const inner = APP_JS.slice(APP_JS.indexOf('      function doChatInner() {'));
+    const inner = APP_JS.slice(APP_JS.indexOf('      function doChatInner(turn, controller) {'));
     const strayClears = (inner.match(/isStreaming = false;/g) || []).length;
     eq(strayClears, 0,
       'no open-coded `isStreaming = false` survives inside the chat turn',

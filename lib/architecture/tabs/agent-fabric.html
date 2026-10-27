@@ -1,14 +1,27 @@
 <div class="bus">
-  <b>One UI, explicit execution modes.</b> Direct turns are synchronous model
-  interactions. Agent turns become durable tasks. Talk uses the same visible
-  conversation while its audio transport remains separate.
+  <b>One UI, native reasoning ownership.</b> OpenClaw-exclusive installations
+  use Frost's native reasoning loop: answer directly, compose and delegate when
+  useful, and track outcomes when needed without extra approval gates.
+  Compatibility direct turns are available
+  only on other deployments. Talk shares the visible conversation while its
+  audio transport remains separate.
+</div>
+
+<div class="zone amber">
+  <h2>Native ownership is separate</h2>
+  <p>Fabric owns the SNFX task, event, approval and UI persistence boundary, not native delegation itself.
+    OpenClaw MAIN owns scoped specialist dispatch through existing policy-filtered native tools.
+    A real FORGE spawn established availability, not full acceptance: lost task constraints remain a blocking defect.
+    Native sessions and role workspace memory are not PostgreSQL conversation history.
+    Canonical guidance is mirrored read-only and projected per role; OpenClaw does not inherit Scout startup,
+    work-only sources, shared-vault write authority or new grants from that mirror.</p>
 </div>
 
 <div class="zone green">
   <h2>Execution paths</h2>
   <div class="grid g3">
     <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
-      <div class="t">Direct</div><div class="d">Local, OpenAI, Anthropic or Hermes. Provider identity is explicit; unusable providers fail without silent fallback.</div></div>
+      <div class="t">Compatibility direct chat</div><div class="d">Local, OpenAI, Anthropic or Hermes only where direct providers are admitted. OpenClaw-exclusive deployments reject these paths without deleting saved configuration.</div></div>
     <div class="node g"><span class="dot" data-arch-node="agent-fabric-api"></span>
       <div class="t">Agent</div><div class="d">Authenticated task, run, event, artifact, handoff, capability and approval APIs.</div></div>
     <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
@@ -18,6 +31,15 @@
 
 <div class="zone amber">
   <h2>Durability and recovery</h2>
+  <!-- architecture-alignment:start -->
+  <p>Lightweight replies; durable tracking when needed, not another execution loop.
+    Native chat finals deliver the reply without an extra retained-outcome wait.
+    Tracking records retain exact-run identity for interruption and cancellation;
+    their existence does not require a delegated workflow. Routine execution
+    details stay in Activity; relevant progress, approvals, failures and
+    uncertainty remain visible in conversation. A reply is not proof of tool
+    effects or delegated completion. Existing permissions are unchanged.</p>
+  <!-- architecture-alignment:end -->
   <div class="grid g3">
     <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
       <div class="t">PostgreSQL truth</div><div class="d">Tasks and owner-scoped conversations survive reloads and container replacement.</div></div>
@@ -36,5 +58,8 @@
     <b>New chat</b> is the only normal boundary that clears it. Direct, Agent,
     provider and Talk metadata remain attached to the thread; completed Agent
     tasks remain authoritative and are not reconstructed as invented messages.
+    Chat-history deletion is owner-scoped. The Agent widget's clear-finished-history
+    control separately dismisses terminal revisions in this browser; active tasks,
+    pending approvals and audit records are preserved, and changed revisions can reappear.
   </div>
 </div>

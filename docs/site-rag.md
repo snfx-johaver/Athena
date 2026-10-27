@@ -26,6 +26,81 @@ count, and total reference characters, and asks the model to cite sources as
 returned in the `X-SNFX-RAG-Sources` response header. The text client renders
 links with DOM text nodes and a relative-URL allowlist.
 
+Retrieval requires a site-knowledge request (for example, the site's blog,
+Daily Brief, Frost boards or Grid tabs). A question mark, "latest", "status",
+or a generic summary request alone no longer triggers private retrieval.
+Exact-output turns and transformations of explicitly supplied text skip it.
+Source badges are shown only for numbered references present in the final
+answer, excluding code and Markdown link labels; original source numbers are
+preserved. These markers indicate attribution, not verified semantic support.
+
+All chat provider paths and durable OpenClaw tasks receive the shared response
+policy in `lib/aiResponsePolicy.js`: minimize private data, honor literal drafts
+and output limits, cite only used evidence, and do not equate search snippets
+or plausible domains with official publisher ownership. Primary
+publisher-controlled evidence and canonical links must be independently
+inspected before making an authority claim; unavailable evidence must be
+identified as such. The policy does not itself establish publisher ownership.
+The Anthropic path includes all system context, not just its first block.
+
+Durable tasks explicitly requiring official/canonical/authoritative sources
+check cited URL origins against independently vetted server-owned publisher
+metadata. Configure `SNFX_PUBLISHER_REGISTRY` as a JSON array of
+`{"publisher":"Publisher name","origin":"https://publisher.example.org","subjects":["Subject name"]}`.
+Operators must independently establish publisher identity and canonical origin
+before enrolling an entry; search snippets and the model are not enrolment
+authority. Subjects match the user's request, not model-supplied publisher
+fields. Matching metadata reaches the task prompt and all returned source URLs
+must match a vetted origin for that subject and an independently observed
+source URL returned by a successful `web_fetch` or `web_search` tool result.
+Search snippets do not establish ownership; registry evidence does.
+Model arguments and citations alone are not observation evidence. The runtime
+passes bounded `observedToolSources` from trusted run-correlated tool results;
+absent observations fail unverified. Domain resemblance, suffix spoofing,
+mixed unverified sources and model-supplied "verified" fields cannot pass.
+Optional `verificationUrls` enroll exact independently vetted metadata URLs,
+such as a publisher's repository API URL, without trusting an entire shared
+hosting origin. They can accompany a primary source only when also observed.
+
+Missing or mismatched metadata fails visibly with
+`publisher_authority_unverified`, retaining found public URLs (without query
+parameters) as authority-unverified sources, not a fulfilled official-source
+answer. The registry defaults to empty; it does not disable search. Malformed
+operator configuration fails explicitly. This proves origin identity only,
+not semantic support or freshness of the page claim. Ordinary public-source
+citations remain available without a registry entry.
+
+For Compose deployments, place the vetted JSON in `SNFX_PUBLISHER_REGISTRY`
+in the application checkout's `.env` (already consumed by `env_file`) and
+recreate the `snfx-online` application service. The adapter loads this registry
+at process startup; changing only an OpenClaw environment does not enroll it.
+Read back the running application's `loadPublisherRegistry()` result to verify
+the deployed value, then test both an observed canonical source and a lookalike
+or missing-observation negative control. A successful configuration readback
+proves enrollment only, not ownership vetting or a working live tool result.
+
+Durable task output is checked before publishing unambiguous literal-output
+and English sentence-count requests. Sentence counts use `Intl.Segmenter`;
+this is a mechanical boundary, not proof of semantic completeness.
+Uncontracted aggregate-only tasks require a closed JSON `counts` object with
+nonnegative safe integers and a fixed metric vocabulary (`total`, `completed`,
+`pending`, `overdue`, `active`, `blocked`, `failed`, `unknown`). Unsupported
+shapes fail visibly rather than being silently rewritten or defaulted to zero.
+Validated count objects are serialized from the closed projection, not echoed
+from raw JSON bytes, so duplicate-key input cannot retain a discarded private
+record. This is a structured data projection, not a rewrite of generated prose.
+Contracted channel-readiness and memory-hygiene tasks retain their existing
+closed projections. Other contracted aggregate requests fail explicitly when
+a safe projection is unavailable rather than retaining private receipt fields.
+Both visible text and the persisted receipt summary must satisfy recognized
+literal-output and sentence-count boundaries. Count accuracy still depends on
+source evidence.
+
+Streaming chat cannot retract already-emitted text, and publisher identity,
+arbitrary natural-language privacy exclusions and semantic citation support
+remain model-adherence limitations. This change does not claim those are
+deterministically enforced or that live model behavior has been verified.
+
 ## Model compatibility and lifecycle
 
 Admin settings retain the existing `enabled` and `model` fields and add an

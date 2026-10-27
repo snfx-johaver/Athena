@@ -1,0 +1,505 @@
+# ATHENA OS installation and updates
+
+ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
+It is the platform, not the configured instance name. `package.json.version`
+is the single authoritative semantic product version, currently **5.35.2**.
+The existing release/tag/lockfile rules remain unchanged. The specification's
+1.0.0 was an example, not permission to reset release history. `/api/version`
+retains `version` and adds product metadata; installed/latest/update availability
+are private administrator-only status, not public configuration.
+
+Updates recognize both local administrator accounts and verified Microsoft
+sessions. The configured primary Microsoft account or an email currently linked
+to an administrator has update authority; linked non-admin accounts do not.
+Current configuration and database roles are checked on every request, so
+revocation applies to existing sessions too. A completed operation remains
+visible as history but does not prevent a fresh preflight for the next release.
+Expired sessions require sign-in rather than appearing as an administrator-role
+failure.
+
+## Supported boundary
+
+The new lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
+container and a dedicated PostgreSQL database**. Fresh instances use the managed
+driver. An existing deployment requires the explicit reviewed driver below;
+having a compatible database is not itself permission to adopt it.
+Use root for host installation/checkpoints; recovery files contain credentials.
+Docker is exclusively host-owned. The app receives only a writable request
+directory and a **read-only host status** directory, never a Docker socket,
+host binary, arbitrary command, arbitrary image selector or release URL input.
+
+The checked-in default `docker-compose.yml` is the portable ATHENA app +
+PostgreSQL + Redis stack. The previous NAS-specific stack is preserved in
+`docker-compose.legacy.yml`; the NAS deploy/rollback scripts explicitly select
+that file and the existing `snfx-online` Compose project. Never invoke the new
+default against an existing NAS installation. Live `.env`, package name,
+database names, runtime names and `SNFX` aliases are not renamed. Existing
+deployments keep their behavior and are **not automatically adopted**. Their
+Updates panel can report releases, but execution is explicitly unavailable
+without a provisioned compatible host executor. Do not mount their existing
+database/data into the new installer or point a fresh install at production.
+
+| Platform-owned | Instance-owned, not replaced by updates |
+| --- | --- |
+| Immutable app image, application code, migration entrypoint | `state/data` (including content/settings), `state/uploads`, `state/config`, `state/custom` |
+| Built-in components/themes | Dedicated PostgreSQL volume under `database/` |
+| Version/release validation | `state/secrets/runtime.env`, `state/secrets/database.env` |
+| Host tooling in a separately maintained trusted checkout | Named private `recovery/` checkpoints, request/status directories |
+
+The app's legacy `/app/data` and `/app/public/uploads` paths are retained as
+mount targets. Larger custom resources have independent persistent mounts;
+this does not introduce a new theme/plugin discovery capability.
+Ordinary configuration is JSON/database state; generated credentials are
+separate private files. Integration secrets already stored by the existing app
+remain within its existing encryption/storage contract and are backed up too.
+
+## Release trust, not an invented release feed
+
+No GitHub release or image is published by these tools. There is no default
+"latest" version. A release publisher/operator must supply a real image and
+manifest, a pinned image repository, and an independently verified Ed25519
+public key. Keep the signing private key away from the instance and app.
+
+Configure all of:
+
+```dotenv
+ATHENA_RELEASE_URL=https://releases.example.org/athena/stable.json
+ATHENA_RELEASE_REPOSITORY=registry.example.org/athena/app
+ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem
+```
+
+The HTTPS URL cannot contain credentials, query or fragment and redirects are
+rejected. Requests have an **8-second total header/body deadline and 64 KiB
+body limit**. A check is single-flight and throttled to once per 30 seconds.
+Errors clear latest/update availability and appear in the panel; an unconfigured
+feed is unavailable, not "up to date". Cached release preflight expires after
+15 minutes. The host independently re-fetches/revalidates before every update.
+
+Manifest format (this is a schema illustration, **not an existing release**):
+
+```json
+{
+  "release": {
+    "schemaVersion": 1,
+    "version": "5.35.3",
+    "minimumVersion": "5.35.2",
+    "image": "registry.example.org/athena/app@sha256:<64 lowercase hex characters>",
+    "migrationRequired": true,
+    "notes": "Release notes",
+    "publishedAt": "2026-10-24T12:00:00Z",
+    "warnings": ["Read compatibility notes before upgrading"]
+  },
+  "signature": "<base64 Ed25519 signature>"
+}
+```
+
+Sign the UTF-8 bytes of **`JSON.stringify(envelope.release)` in its published
+property order**, without reformatting or sorting inside that object. Verification
+checks that exact serialization, the release schema, numeric semantic version,
+minimum supported source version, the exact pinned image repository and digest.
+The host pulls only that digest and reads the image's `package.json.version`
+before stopping the installed app. Request bodies accept only a release version;
+the client cannot submit an image, command, URL or migration path.
+
+## Fresh install
+
+The first empty-database account is `admin` (or `INITIAL_ADMIN_USERNAME`).
+For direct source deployments supply `INITIAL_ADMIN_PASSWORD` privately in the
+deployment environment; there is no universal password. The installer generates
+a unique password in `state/secrets/runtime.env`, or accepts a deployer-provided
+`INITIAL_ADMIN_PASSWORD` environment value. Neither is printed by status or logs.
+On first local sign-in the server permits only the setup screen, its static
+resources, CSRF/auth status, logout and credential rotation. Both username and
+password must change before any administrator API, updates, Frost or social
+resources become available. Rotation is atomic and invalidates other local
+sessions. Passwords must be 8-72 UTF-8 bytes with uppercase, lowercase, a number
+and a special character. Keep the initial secret private and remove it from
+deployment configuration after setup; changing it later does not reset accounts.
+
+Migration `007_admin_bootstrap.sql` leaves existing database accounts unchanged
+and not requiring reset. It runs before seeding during normal startup and in
+the transactional platform migration. Never replace an existing database to
+make an account appear: **Administration > Users** enumerates actual local
+accounts plus the configured primary Microsoft email and linked emails.
+Microsoft app registration and the allowlist are managed there with a dedicated
+save button. The `?` button describes personal-account registration, exact SPA
+redirect URI and authorization-code PKCE setup; client secrets and work/school-only
+registrations are not supported by this consumer login flow.
+
+### From a source checkout (no release publisher required)
+
+Prerequisites: Linux with Node >=24.20 and Docker Compose v2, available build
+disk space and internet access for the base images/packages. PostgreSQL and Redis
+are included; do not install them separately or point this at an existing DB.
+Run from a trusted checkout, choosing an **empty, separate** installation root:
+
+```sh
+sudo node scripts/athena-install.js --local /srv/athena 9900 --start
+```
+
+This uses the same `generateInstall` bootstrap and checked-in Compose topology
+as signed-release installations below. It builds this checkout's Dockerfile,
+generates private DB/session/admin credentials, prepares persistent directories
+and their ownership, applies the transactional schema, and verifies the running
+app. It never reads the checkout's `.env` or tracked `data/`. No release feed,
+downloaded update image or fabricated "latest" version is required. Updates
+remain unavailable until an operator configures a trusted release source and
+compatible host executor; generating a local `host.json` does not enable one.
+`--generate-only` produces reviewable artifacts without building or starting
+anything. It is not a completed installation; rerunning the installer on that
+nonempty root is refused. Prefer `--start` initially so image checks, ownership,
+schema migration and health verification are performed as one bootstrap. The root
+Compose file is valid Compose JSON and the canonical topology, not a
+secret-generating bootstrap: a bare `docker compose up` in an unprepared clone
+fails on missing `state/secrets/*.env` instead of connecting to someone else's
+installation. The generated Compose uses a project name derived from its
+installation root, so separate empty roots do not adopt each other's containers.
+
+Only the app publishes a loopback port. DB/Redis use an internal `backend`
+network with no host ports; the app also has a normal `application` network for
+outbound API access and published HTTP. Do not mark the app's only network
+`internal`: Docker can suppress host port bindings on that topology.
+PostgreSQL persists under `database/`; app content/uploads/config/custom
+resources persist under `state/`. Redis is an explicitly ephemeral cache/session
+dependency: restart may invalidate sessions, not PostgreSQL settings/content.
+Both dependencies have healthchecks and must be healthy before app startup.
+Do not use `down --volumes` or remove persistent directories as an update step.
+
+Whisper, XTTS, OpenClaw, model servers and other AI services remain independently
+deployed and maintained. They are **not** required Compose services, model
+downloads, NAS mounts or GPU dependencies of the core application. Configure
+their reachable URLs and credentials in Administration after sign-in; loopback
+inside the app container is not the host. Use your operator-controlled service
+DNS/address, with appropriate authentication and network access. An unconfigured
+external service is unavailable, not silently provisioned by this installer.
+
+### From a trusted signed release
+
+Maintain a trusted checkout containing these tools and supply a real signed
+release as described above. This command refuses a nonempty destination:
+
+```sh
+sudo node /opt/athena-tools/scripts/athena-install.js \
+  /srv/athena \
+  https://releases.example.org/athena/stable.json \
+  registry.example.org/athena/app \
+  /secure/operator/release-public.pem \
+  9900 --start
+```
+
+Use `--generate-only` instead of `--start` to create artifacts without starting
+containers. That is **not** a completed installation. Artifacts include
+`compose.yaml` (Compose accepts JSON), `active-image.json`, `host.json`,
+generated secrets, generic content and empty persistent directories.
+`--start` verifies the image version, sets fresh bind-mount ownership to the
+image's non-root UID/GID, starts the database/cache, runs a fail-closed
+transactional schema-only migration, starts the app and verifies health,
+version and database access. No legacy `settings.json` is generated: its presence
+would select the existing-instance import path. Fresh settings, identity, design
+and music are initialized in PostgreSQL by the app.
+
+Read the generated initial password locally in
+`/srv/athena/state/secrets/runtime.env`; **do not paste it into logs/chat**.
+Sign in as `admin`, change the password, then remove the initial password value
+from runtime configuration. Configure identity, AI and integrations yourself.
+The installer supplies no personal endpoints, relationships, Council/Board rows,
+blog posts, example publisher, or external credentials.
+`ATHENA_INSTANCE_MODE=clean` deliberately suppresses legacy seed behavior at
+every boot. Missing/invalid clean content is fatal rather than silently
+restoring someone else's example content. Do not apply this mode to an existing
+deployment. The original schema and legacy mode are preserved.
+
+PostgreSQL `instance_settings` is authoritative for settings/presentation and
+encrypted integrations. A legacy `data/settings.json`, if present on an existing
+instance, is an import source only when `system/settings` is absent; it is not an
+ongoing persistence target. Database checkpoints include these rows as well as
+Boards and content. Generated runtime secrets remain separate private files.
+
+The app binds host **127.0.0.1:9900**, database/cache are not published.
+Bootstrap is local HTTP with `SESSION_COOKIE_SECURE=false`; before exposing
+through a TLS reverse proxy, set `SESSION_COOKIE_SECURE=true` and
+`ALLOWED_ORIGINS` to the exact HTTPS browser origin. Configure proxy trust and
+access controls as appropriate to that host. Never expose the database/cache.
+Infrastructure image tags in the generated Compose are explicit versions;
+operators should review/pin infrastructure digests separately. App updates do
+not upgrade PostgreSQL/Redis or run database-major upgrades.
+
+## Explicit adoption of an existing deployment
+
+`driver: "existing-compose"` selects a **host-only driver of the same updater**,
+not another update API, installer, release mechanism, or automatic adoption.
+Do not use the managed driver with a shared/external PostgreSQL server.
+Only an operator can prepare/review this configuration. The app still only
+queues a signed version; it cannot choose driver settings or commands.
+
+Keep the tools, `host.json`, `active-image.json`, `recovery/`, and private native
+connection cache in a separate private operator root. Prepare `requests/` for the
+app UID and `status/` as host-owned `0755`; status files/public key are `0644`.
+Mount requests writable, status and release trust read-only. Adding those mounts
+and trust environment to an old deployment requires a controlled **old-image-only
+app recreate**, not a quiet code update. Review the actual resulting inventory
+before enabling the executor. Keep the explicitly selected legacy Compose path
+and its original project; never substitute the new root Compose topology.
+
+The ordinary host configuration fields (`root`, `project`, `port`, `repository`,
+`manifestUrl`, and `root/release-public.pem`) still apply. For this mode add:
+
+Optional host-level `healthHost` selects the reviewed existing app's bind IP
+without changing its port or topology, for example `"healthHost": "192.168.1.5"`.
+It is used only for the fixed `/api/health` and `/api/version` probes. Omission
+retains `127.0.0.1`, including managed installs. Only IPv4 loopback/RFC1918 and
+IPv6 loopback/unique-local literals are accepted; no DNS names, public or
+link-local addresses, wildcard binds, zones, URLs, credentials, paths or ports.
+IPv6 is bracketed when constructing the HTTP origin. The operator must select
+the actual local published bind address; a private IP is not automatic proof
+that it belongs to this host. Configuration is host-owned, never request input.
+
+| `existing` field | Required private operator review |
+| --- | --- |
+| `service`, `appContainerId`, `applicationSha256` | Exact Compose service, initial full container ID, SHA-256 of `JSON.stringify(applicationInvariant(dockerInspectResult))` exported by `scripts/athena-existing-driver.js` |
+| `projectDirectory`, `composeFiles` | Absolute original project directory and ordered absolute Compose paths; all Compose files must also appear in `files` |
+| `files` | Array of `{path, sha256}` for every Compose/environment/configuration input, including transitively referenced env/config files; no automatic repinning |
+| `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
+| `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
+| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory |
+| `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
+
+`applicationInvariant` hashes environment **values** without publishing them.
+It pins the container name, command/user, host settings, full mount inventory,
+network IDs and persistent network configuration. Equivalent ordering of
+environment keys/bind specifications is normalized; duplicate environment keys
+are rejected. The operator must independently review the real inventory, not
+blindly accept a generated hash. Do not print `docker inspect` environment or
+private configuration into tickets/logs. The app's actual PG connection is also
+checked against the separately observed server/database identity.
+
+Every mount must be classified. Read-only mounts use `policy: "readonly"`.
+Writable directory bind mounts use `"checkpoint"` or explicit `"external"`;
+`/app/data` and `/app/public/uploads` **must** be checkpointed. All other
+application-owned mutable persistent paths also need checkpoint coverage.
+Unsupported overlapping paths and symlinked checkpoint sources are rejected.
+Writable named volumes cannot silently be treated as directory checkpoints.
+External operator resources require a meaningful `reason`: independently
+written media/runner queues, for example, are neither checkpointed nor restored.
+Their writers must not write the application DB/checkpointed paths during the
+operation. Request-spool coordination is likewise not application state.
+An exclusion is a declared rollback boundary, not a claim that its state is
+transactionally recoverable.
+
+The native gate reuses the trusted checkout's `scripts/openclaw-native-cli.cjs`
+PG-backed credential bridge and `assertOwnerIdle`. It only calls
+`sessions.list({limit:100,offset})` and `status({})`, with bounded RPCs and at most
+50 pages. It requires complete coherent global pagination, unique session keys,
+no active runs, all five zero active-work counters, empty write custody and no
+degraded plugins. Native Docker ID/start time are checked before and after.
+Missing credentials, missing bridge, incomplete status or active work disables
+execution; HTTP health alone never establishes idle.
+
+Before app shutdown the driver privately caches the authoritative native
+connection in host-only `native-gate-secret.json` (`0600`), bound to the review.
+Stopped-app/crash recovery can therefore use the same bridge without starting
+the app merely to read its settings. The cache must be owned by the host worker,
+never mounted into the app or published with status. Invalid permissions,
+configuration binding, credentials, or native identity fail closed; credential
+rotation during a stopped operation requires operator recovery. A running app
+refreshes the cache from PostgreSQL. Credentials are streamed privately, not
+included in host command arguments or error/status messages.
+
+Updates select only a separate image override for the reviewed app service and
+use `--no-deps`; they never restart/replace the external DB/cache/native/worker
+services. Recovery stops only the exact reviewed app and any separately recorded
+owned migration one-off, not all containers carrying inherited Compose labels.
+Checkpoint manifests bind the deployment review, image and archive checksums.
+Archives include the exact dedicated DB, checkpointed directories and private
+configuration evidence. Full restore uses the host-created archive to recreate
+**only that verified dedicated application DB**, including its definition/ACLs;
+it never restores a cluster, drops roles, or touches unrelated databases.
+Successful recreation records the new DB OID under the host lock. Displaced
+directories are retained alongside their original sources under unique private
+names, and displaced DB contents are retained in recovery.
+
+The driver fails closed on external inventory/configuration drift. It does not
+overwrite newly edited Compose/env files from a checkpoint. An interruption
+between dropping/recreating the dedicated DB and recording its new OID can
+require explicit operator identity inspection/review before retry; it must not
+be bypassed by weakening identity checks. Interrupted app recreation and a
+missing checkpoint directory during directory restoration have explicit
+host-owned transition records. All failed rollback validation/stop/restore
+phases remain `rollback_failed`, keeping unsafe HTTP writes blocked.
+
+Disposable qualification uses actual Docker, application, external PostgreSQL,
+authenticated Admin requests, signed synthetic manifests and a synthetic
+two-page native CLI owner. It proves image update/version readback, named full
+rollback, destructive migration failure/automatic rollback, unchanged independent
+container IDs/start times, unrelated DB preservation, encrypted settings/upload
+preservation and excluded operator-resource preservation. This is **not** proof
+of a particular production native runtime, scene assets, or an actually
+published release. Production adoption still requires the operator's real
+inventory/native-idle check, tested checkpoint and reviewed release.
+
+## Host worker and Admin UI
+
+Run the host CLI from the separately maintained trusted checkout, not a
+request-supplied location. `host.json` and `recovery/` are private host-owned
+files. The worker checks a pinned SHA-256 of `compose.yaml` to prevent drift.
+Changing that file requires explicit operator review and updating the hash
+in `host.json`. Never automatically repin arbitrary edited configuration.
+Do not make `status/` writable in the app's container.
+
+```sh
+sudo node /opt/athena-tools/scripts/athena-host.js tick /srv/athena/host.json
+```
+
+Schedule this **same command every 30 seconds** with the host's service manager,
+with no overlapping instances. For example, create an operator-reviewed
+systemd oneshot service with the above `ExecStart`, and a timer with
+`OnBootSec=30s`, `OnUnitInactiveSec=30s`, `Unit=athena-updater.service`.
+Use a service timeout of at least 30 minutes and `UMask=0077`; enable the timer
+only after manually running a successful idle tick. This documentation does
+not claim that generating files has installed/enabled a host service.
+
+The installer explicitly makes only the host-owned `status/` mount traversable
+(`0755`) and release public key readable (`0644`) by the non-root app.
+Atomic status records explicitly retain `0644` even with `UMask=0077`; private
+records/secrets remain `0600` and private directories `0700`. Do not compensate
+for an unreadable status mount by disabling the maintenance guard.
+
+Each tick runs Docker/Compose/database prevalidation and publishes a readiness
+heartbeat. Readiness older than **90 seconds** disables the web update action.
+A separate exclusive host lock protects all operations; the app has no access
+to it. The app uses a single durable request lock plus atomic, fsynced request
+publication. Host status writes are also atomic/fsynced.
+
+The primary Admin **Administration > Updates** panel displays installed/latest,
+notes/date/migration/compatibility warnings, executor readiness and operation
+phase/checkpoint/error. Database `admin` role is checked on every API call;
+authentication alone is insufficient. Existing OAuth accounts without an
+`admin_users` username/role record are not implicitly granted update permission.
+All mutations also require the existing CSRF token.
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/admin/updates` | Private status; never performs a release check |
+| `POST /api/admin/updates/check` | Bounded configured release check |
+| `POST /api/admin/updates/preflight` | `{version}`; reports errors/ready |
+| `POST /api/admin/updates/apply` | `{version}`; `202 queued`, **not completed** |
+
+Markup: `data-panel="updates"`, `panel-updates`, `updates-*` controls.
+Authorized update badges are inserted next to `navLogoBtn` and
+`admin-brand-menu-button` and link to `/admin#updates`; no public endpoint
+returns latest/release notes. Badges are removed on logout/auth failure.
+Status polls do not perform outbound release checks.
+
+## Update and named checkpoint recovery
+
+Host operation order:
+
+1. Validate configuration, running image/version, database, signed manifest and compatibility.
+2. Pull the pinned image and verify its package version.
+3. Stop the app; create a **named** image archive, PostgreSQL custom dump, and
+   full persistent `state` archive (configuration/assets/secrets included).
+4. Require nonempty artifacts, validate archive/dump readability, write SHA-256
+   checksums and checkpoint manifest before any migration.
+5. Select only the validated image. Run its fixed `migrate/platform.js` entrypoint
+   when the manifest requires it; no request-specified SQL/path is executed.
+6. Restart and verify exact running version, HTTP health and live database query.
+7. Persist `succeeded/verified` or failure/rollback evidence.
+
+Managed images pause unsafe HTTP requests while the host journal is running or
+requires recovery. Keep external writers/workers quiesced during the maintenance
+window: this workflow cannot freeze an unrelated integration connected directly
+to the database. Successful health checks alone do not prove every optional AI
+integration works. Optional AGE/pgvector extension installation is operator-owned;
+the schema runner never silently installs those subsystems.
+
+Create a named baseline without changing the app version (brief downtime):
+
+```sh
+sudo node /opt/athena-tools/scripts/athena-host.js backup /srv/athena/host.json before-upgrade
+```
+
+Restore **that exact named checkpoint**, with checksum validation before stop:
+
+```sh
+sudo node /opt/athena-tools/scripts/athena-host.js restore /srv/athena/host.json before-upgrade
+```
+
+There is **no default historical target and no arbitrary-version downgrade**.
+Rollback here is a **full point-in-time instance restore**, not a code-only
+rollback against a potentially incompatible newer schema. It restores the
+recorded image, matching database dump and complete persistent state, then
+verifies the recorded version. State displaced during restore is retained under
+`recovery/displaced-*`, never deleted. The current database is also dumped there
+before replacement. Recovery uses the maintenance `postgres` connection to
+drop/recreate **only the managed `athena` database**, then restores the checkpoint
+transactionally into that empty database. This removes objects introduced by
+newer migrations, which `pg_restore --clean` alone cannot do. Other databases
+are not dropped or restored. Data written after a checkpoint is not
+merged into its database snapshot. Retain/check external logs and failed-state
+data before a manual later restore; perform recovery during an authorized
+maintenance window. The worker does not prune checkpoints.
+
+Migration/health failures attempt this matching full restore and record
+`rolled_back`; failure of recovery is `rollback_failed` and blocks further
+updates. Power loss/interruption never auto-replays a migration. A surviving
+`running` journal becomes `recovery_required` on the next tick. Inspect the
+recorded checkpoint/phase; stop the timer before recovery. A crashed process
+may leave a host lock:
+
+```sh
+sudo node /opt/athena-tools/scripts/athena-host.js unlock /srv/athena/host.json
+```
+
+`unlock` refuses when the recorded PID still exists; it does not execute or
+complete recovery. If interrupted **before migration**, and the checkpoint is
+incomplete, `recover-original` may restart the journal's recorded original image
+without changing database/state. It refuses this shortcut for migration/restart/
+health phases. Otherwise use `restore` with a complete verified checkpoint.
+Always inspect host errors; never infer rollback from the old page still loading.
+
+The old `deploy-snfx-5.0.sh` is NAS-specific and has historical backup-warning
+paths; it is not this generic executor. `rollback-snfx-5.0.sh` defaults to the
+**pre-5.0 4.24.3 image**, not the currently deployed 5.x image. Neither script is
+used here, and their historical behavior is not represented as current recovery.
+Historical images can also replay personal Council/Board seeds on startup.
+Do not substitute one into a clean managed installation: compatibility must be
+verified for both the image and the checkpoint's schema/state.
+The parent's pre-ATHENA production checkpoint is a separate operator-owned
+format/runbook, not automatically interchangeable with this managed manifest.
+
+## Evidence and limitations
+
+`npm run test:updates` is enrolled in `test:unit`: signature/source/digest/version
+negative controls, response body/deadline errors, auth/role/CSRF, durable spool,
+stale/unconfigured executor, host ordering/backup/migration/health/rollback
+failures, checksum corruption, lock/interruption, clean artifacts and real
+disposable PostgreSQL (PGlite) migrations/replay/rollback. Host Docker commands
+in that suite use an injected driver and **are not Docker execution evidence**.
+
+`sudo npm run test:updates:docker` is explicit opt-in Linux Docker acceptance.
+It builds the actual app, creates unique disposable registry/Compose resources,
+uses locally signed fixture manifests (not public releases), and exercises
+clean schema/no personal content, real backup/update/full restore, failed
+migration recovery and DB/config/upload/secret persistence. It requires the
+PG-backed settings/identity implementation in the tested source/image, not just
+the lifecycle scripts. The runner seeds distinctive actual settings/identity
+rows and a credential canary encrypted by the app's real crypto module.
+Only a SHA-256 of ordered row JSON leaves the app container; exact value
+equality and successful canary decryption are checked after update, full restore
+and failing migration recovery. A post-checkpoint row mutation must change that
+digest before restore. The failing migration must commit a settings mutation
+and exit 41, not merely fail to connect. A conflicting legacy JSON file is left
+unchanged across restarts to verify that PG remains authoritative. It never reads a
+live `.env` or targets an existing deployment. It requires available Docker,
+Linux root, substantial image-build time/space and image-pull connectivity.
+No network-dependent container test is silently skipped as successful.
+The runner prints fixed lifecycle stage labels before Docker/build/install and
+recovery operations, and repeats the failed stage without subprocess arguments
+or output. Its local registry must answer the actual `/v2/` readiness request
+with the Docker registry protocol header within 30 seconds before builds/pushes.
+
+The Windows implementation environment has no Docker executable; consequently
+real Docker acceptance is **not verified there**. Run the explicit isolated
+acceptance command on an appropriate non-production Linux host before enabling
+the worker. No production deployment/access or GitHub release publication is
+performed by this workstream.

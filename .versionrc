@@ -10,8 +10,8 @@
     { "type": "test",     "section": "Maintenance", "hidden": true },
     { "type": "ci",       "section": "Maintenance", "hidden": true }
   ],
-  "commitUrlFormat": "https://github.com/snfx-johaver/snfx-online/commit/{{hash}}",
-  "compareUrlFormat": "https://github.com/snfx-johaver/snfx-online/compare/{{previousTag}}...{{currentTag}}",
+  "commitUrlFormat": "https://github.com/snfx-johaver/Athena/commit/{{hash}}",
+  "compareUrlFormat": "https://github.com/snfx-johaver/Athena/compare/{{previousTag}}...{{currentTag}}",
   "bumpFiles": [
     {
       "filename": "package.json",

@@ -74,9 +74,8 @@ function assertRoleKeySchema(source) {
   assert.ok(source.includes(add), 'existing databases do not add role_key idempotently');
   assert.ok(backfill, 'existing rows are not deterministically backfilled from key');
 
-  const seedStart = source.indexOf('INSERT INTO frost_agents');
-  assert.ok(source.indexOf(add) < backfill.index && backfill.index < seedStart,
-    'the additive migration must run before seeded rows are read or updated');
+  assert.ok(source.indexOf(add) < backfill.index,
+    'the additive migration must run before existing rows are backfilled');
 }
 
 const start = appJs.indexOf('  const frostAgentAliases = Object.freeze({');
@@ -89,7 +88,7 @@ const poll = (appJs.match(/let frostActionPollTimer = null;\n/) || [''])[0];
 const exportedFunctions = [
   'frostTabOf', 'frostBoardsFor', 'frostRoleTabs', 'frostBoardsForRole',
   'frostResolveTab', 'frostRenderIndex', 'frostRenderOverview',
-  'frostBadge',
+  'frostBadge', 'frostSynopsis', 'frostWorstStatus',
 ];
 // eslint-disable-next-line no-new-func
 const F = new Function('document', 'window',
@@ -106,7 +105,7 @@ const agents = [
   ['curator', ['openclaw']],
   ['grid', ['openclaw']],
   ['hearth', ['openclaw']],
-  ['aureus', ['openclaw']],
+  ['aureus', ['scout', 'openclaw']],
   ['pulse', ['openclaw']],
   ['envoy', ['scout', 'openclaw']],
 ];
@@ -140,6 +139,7 @@ function board(agentKey, runtime, suffix, status = 'blue') {
 }
 
 const data = {
+  boardSettings: { role_label: 'Council' },
   tabs,
   boards: [
     board('keeper', 'scout', 'work'),
@@ -191,11 +191,17 @@ check('dual-runtime agents render Work and Private sections from board metadata'
   assert.match(html, /keeper scout report/);
   assert.match(html, /keeper openclaw report/);
   assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'));
+  for (const [key] of agents) {
+    const empty = F.frostRenderIndex(key, { ...data, boards: [], ingestConfigured: true });
+    assert.match(empty, /Under construction/, key);
+    assert.match(empty, /publisher/, key);
+    assert.doesNotMatch(empty, /Waiting on the next push|Nothing published here yet/, key);
+  }
 });
 
 check('the boards API data source includes agent runtimes', () => {
   const agentsQuery = dalJs.match(
-    /async agents\(\{ includeHidden = false \} = \{\}\) \{[\s\S]*?return rows;\n  \}/,
+    /async agents\(\{ includeHidden = false \} = \{\}\) \{[\s\S]*?\n  \}/,
   );
   assert.ok(agentsQuery, 'could not isolate dal.frost.agents()');
   assert.match(agentsQuery[0], /COALESCE\(runtimes,\s*'\[\]'::jsonb\)\s+AS runtimes/);
@@ -205,23 +211,18 @@ check('fresh and upgraded schemas provide a deterministic role_key', () => {
   assertRoleKeySchema(schemaSql);
 });
 
-check('seeded agents keep explicit role identities without overwriting custom groups', () => {
-  const seed = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
-  assert.match(seed, /\(key, role_key, name,/);
+check('instance roles keep stable identities without platform seeding', () => {
+  const roles = require('./fixtures/board-roles.json');
   for (const key of agents.map(([agentKey]) => agentKey)) {
-    assert.match(seed, new RegExp(`\\('${key}',\\s*'${key}',`),
-      `${key} is not seeded with its canonical role identity`);
+    assert.ok(roles.some(role => role.key === key), `${key} missing from legacy instance fixture`);
   }
-  assert.match(
-    seed,
-    /role_key = COALESCE\(NULLIF\(frost_agents\.role_key, ''\), EXCLUDED\.role_key\)/,
-    'an idempotent reapply would erase or fail to repair role assignments',
-  );
+  assert.doesNotMatch(schemaSql, /INSERT INTO frost_agents/);
+  assert.match(dalJs, /ON CONFLICT \(key\) DO UPDATE SET name = EXCLUDED.name/);
 });
 
 check('the DAL and boards endpoint consume the migrated role_key without masking errors', () => {
   const agentsQuery = dalJs.match(
-    /async agents\(\{ includeHidden = false \} = \{\}\) \{[\s\S]*?return rows;\n  \}/,
+    /async agents\(\{ includeHidden = false \} = \{\}\) \{[\s\S]*?\n  \}/,
   );
   assert.ok(agentsQuery, 'could not isolate dal.frost.agents()');
   assert.match(agentsQuery[0], /COALESCE\(role_key,\s*key\)\s+AS role_key/);
@@ -246,7 +247,7 @@ check('MUST-FAIL CONTROL: removing the upgrade ALTER is detected', () => {
 
 check('Envoy is one identity with two trust-domain sections', () => {
   const html = F.frostRenderIndex('envoy', data);
-  assert.match(html, /One agent, two trust domains/);
+  assert.match(html, /One role, two trust domains/);
   assert.match(html, /envoy scout report/);
   assert.match(html, /envoy openclaw report/);
 });
@@ -298,9 +299,13 @@ check('shared board grids fill their available domain or single-runtime column',
 });
 
 check('single-runtime agents do not grow an invented empty section', () => {
-  const html = F.frostRenderIndex('aureus', data);
+  const html = F.frostRenderIndex('curator', data);
   assert.doesNotMatch(html, /fcc-role-columns/);
-  assert.match(html, /aureus openclaw report/);
+  assert.match(html, /CURATOR/);
+  const aureus = F.frostRenderIndex('aureus', data);
+  assert.match(aureus, /WORK \(Scout\)/);
+  assert.match(aureus, /PRIVATE \(OpenClaw\)/);
+  assert.match(aureus, /aureus openclaw report/);
 });
 
 check('legacy private keys remain navigable during migration', () => {
@@ -319,13 +324,18 @@ check('MUST-FAIL CONTROL: an unknown key does not resolve', () => {
   assert.strictEqual(F.frostResolveTab('not-an-agent', data), '');
 });
 
-check('schema contains only canonical agent names and all new agents', () => {
-  const seed = schemaSql.match(/INSERT INTO frost_agents[\s\S]*?tools = EXCLUDED\.tools;/)[0];
-  assert.doesNotMatch(seed, /'(?:nexus|sentinel|forge|keeper)-life'/);
-  assert.doesNotMatch(seed, /NEXUS WORK|SENTINEL LIFE|FORGE WORK|KEEPER LIFE/);
+check('legacy instance configuration contains canonical names without becoming a platform default', () => {
+  const roles = require('./fixtures/board-roles.json');
+  assert.ok(roles.every(role => !role.key.endsWith('-life')));
+  assert.doesNotMatch(schemaSql, /INSERT INTO frost_agents/);
   for (const key of ['aureus', 'pulse', 'envoy']) {
-    assert.match(seed, new RegExp(`\\('${key}'`));
+    assert.ok(roles.some(role => role.key === key));
   }
+  const profile = board('pulse', 'openclaw', 'mandate');
+  profile.metadata.profile_board = true;
+  assert.match(F.frostSynopsis(profile, true), /Under construction/);
+  assert.match(F.frostSynopsis(profile, true), /data-tone="unknown"/);
+  assert.strictEqual(F.frostWorstStatus([profile]), '');
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

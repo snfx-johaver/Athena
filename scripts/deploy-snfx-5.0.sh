@@ -6,6 +6,9 @@
 #
 #     bash /mnt/user/appdata/snfx-online/scripts/deploy-snfx-5.0.sh /tmp/snfx-payload.tar
 #
+# The default app scope preserves independently deployed workers. First install
+# or an intentional full-stack update requires DEPLOY_SCOPE=stack.
+#
 # Before a real deploy, validate retention without deleting anything:
 #
 #     DRY_RUN=1 KEEP_BACKUPS=10 bash /mnt/user/appdata/snfx-online/scripts/deploy-snfx-5.0.sh --backup-only snfx-5.0
@@ -90,6 +93,8 @@ if [ "$PAYLOAD" = "--backup-only" ]; then
 fi
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
+export COMPOSE_FILE="${DEPLOY_DIR}/docker-compose.legacy.yml"
+export COMPOSE_PROJECT_NAME="snfx-online"
 CONTAINER="snfx-online"
 KOMETA_RUNNER_SERVICE="kometa-runner"
 BROWSER_SERVICE="browser-worker"
@@ -99,6 +104,11 @@ LABEL="${DEPLOY_LABEL:-snfx-5.0}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 # Set DRY_RUN=1 to print every retention target without creating backups or deleting anything.
 DRY_RUN="${DRY_RUN:-0}"
+DEPLOY_SCOPE="${DEPLOY_SCOPE:-app}"
+case "$DEPLOY_SCOPE" in
+  app|stack) ;;
+  *) die "DEPLOY_SCOPE must be app or stack" ;;
+esac
 case "$DRY_RUN" in
   0|1) ;;
   *) die "DRY_RUN must be 0 or 1" ;;
@@ -112,6 +122,8 @@ say "Preflight"
 
 [ -d "$DEPLOY_DIR" ] || die "deploy dir $DEPLOY_DIR is missing"
 cd "$DEPLOY_DIR" || die "cannot enter $DEPLOY_DIR"
+# Explicit COMPOSE_FILE disables default-file discovery, including the generic installer stack.
+# An initial migration payload may introduce the legacy file during extraction below.
 
 if [ -n "$BACKUP_ONLY" ]; then
   ok "backup-only: no payload, nothing will be extracted, rebuilt or restarted"
@@ -1185,6 +1197,9 @@ say "Building and starting"
 # ---------------------------------------------------------------------------
 
 if ! grep -qE '^BROWSER_WORKER_TOKEN=.{32,}$' .env 2>/dev/null; then
+  [ "$DEPLOY_SCOPE" = stack ] ||
+    die "app-only deployment requires the existing BROWSER_WORKER_TOKEN.
+    Bootstrap dependencies explicitly with DEPLOY_SCOPE=stack; do not rotate a live worker token."
   BROWSER_WORKER_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
   [ "${#BROWSER_WORKER_TOKEN}" -eq 64 ] ||
     die "could not generate BROWSER_WORKER_TOKEN"
@@ -1192,10 +1207,6 @@ if ! grep -qE '^BROWSER_WORKER_TOKEN=.{32,}$' .env 2>/dev/null; then
   chmod 600 .env 2>/dev/null || true
   ok "generated dedicated browser-worker token"
 fi
-
-docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" \
-  || die "build or start failed. The previous image is preserved as
-    snfx-rollback:pre-${LABEL} -- see scripts/rollback-snfx-5.0.sh"
 
 compose_container_id() {
   local service="$1" ids count
@@ -1222,10 +1233,51 @@ $(printf '%s\n' "$ids" | sed 's/^/           /')
   esac
 }
 
+worker_is_healthy() {
+  local container="$1" worker="$2" unavailable="$3" status healthy=""
+  for _ in $(seq 1 45); do
+    sleep 2
+    status="$(docker inspect -f '{{.State.Health.Status}}' "$container" 2>/dev/null || echo unknown)"
+    if [ "$status" = "healthy" ]; then
+      healthy="yes"; break
+    fi
+    if [ "$status" = "unhealthy" ]; then break; fi
+  done
+  [ -n "$healthy" ] || die "${worker} did not become healthy.
+    docker logs --tail 100 ${container}
+    ${unavailable}"
+  ok "${worker} is healthy and private"
+}
+
+start_deploy_services() {
+  [ -f "$COMPOSE_FILE" ] || die "explicit legacy Compose file is missing; refusing generic stack fallback"
+  local service dependency_id running
+  if [ "$DEPLOY_SCOPE" = app ]; then
+    for service in redis "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" "$KOMETA_RUNNER_SERVICE"; do
+      compose_container_id "$service"
+      dependency_id="$COMPOSE_CONTAINER_ID"
+      running="$(docker inspect -f '{{.State.Running}}' "$dependency_id" 2>/dev/null)" ||
+        die "cannot inspect existing ${service}; no app cutover performed"
+      [ "$running" = true ] || die "${service} is not running; no app cutover performed"
+      if [ "$service" != "$KOMETA_RUNNER_SERVICE" ]; then
+        worker_is_healthy "$dependency_id" "$service" \
+          "app-only deployment requires existing healthy dependencies; use DEPLOY_SCOPE=stack for explicit bootstrap"
+      fi
+    done
+    docker compose up -d --build --no-deps "$CONTAINER" ||
+      die "app build or start failed; see scripts/rollback-snfx-5.0.sh"
+  else
+    docker compose up -d --build "$CONTAINER" "$KOMETA_RUNNER_SERVICE" "$BROWSER_SERVICE" "$UNRAID_METRICS_SERVICE" ||
+      die "stack build or start failed; see scripts/rollback-snfx-5.0.sh"
+  fi
+}
+
+start_deploy_services
+
 # `container_name` is the requested final name, not a reliable runtime handle.
 # Compose can leave a healthy replacement under a generated name after a prior
-# recreate. Resolve the actual container IDs from the service model that `up`
-# just used, so verification observes the containers it started.
+# recreate. Resolve the actual container IDs from the service model, including
+# independently deployed workers preserved by the default app-only cutover.
 compose_container_id "$BROWSER_SERVICE"
 BROWSER_CONTAINER="$COMPOSE_CONTAINER_ID"
 compose_container_id "$UNRAID_METRICS_SERVICE"
@@ -1251,22 +1303,6 @@ done
     docker logs --tail 100 ${CONTAINER}
     rollback: bash ${DEPLOY_DIR}/scripts/rollback-snfx-5.0.sh"
 ok "container is healthy"
-
-worker_is_healthy() {
-  local container="$1" worker="$2" unavailable="$3" status healthy=""
-  for _ in $(seq 1 45); do
-    sleep 2
-    status="$(docker inspect -f '{{.State.Health.Status}}' "$container" 2>/dev/null || echo unknown)"
-    if [ "$status" = "healthy" ]; then
-      healthy="yes"; break
-    fi
-    if [ "$status" = "unhealthy" ]; then break; fi
-  done
-  [ -n "$healthy" ] || die "${worker} did not become healthy.
-    docker logs --tail 100 ${container}
-    ${unavailable}"
-  ok "${worker} is healthy and private"
-}
 
 worker_is_healthy "$BROWSER_CONTAINER" "browser worker" \
   "the main site may still be healthy, but browser tasks are unavailable"

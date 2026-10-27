@@ -52,12 +52,31 @@
   // another provider below" names a control that is not on screen during a
   // spoken turn, and telling someone to click something they cannot see is its
   // own small dishonesty. If that ever stops being true, delete the flag.
-  function chatFailureMessage(status, reason, provider, spoken) {
+  function chatFailureMessage(status, reason, provider, spoken, detail, stage) {
+    if (status === 401 || status === 403) {
+      return spoken
+        ? 'Your session expired. Sign in again to keep talking.'
+        : 'Your session expired. Sign in again to keep chatting.';
+    }
+    if (stage === 'routing') {
+      var classification = reason === 'invalid_intent_classification'
+        ? 'could not classify that request safely'
+        : reason === 'routing_timeout' ? 'timed out' : 'is unavailable';
+      var routingReason = typeof reason === 'string' && /^[a-z0-9_]{3,64}$/.test(reason)
+        ? ' (reason: ' + reason + ')' : status ? ' (error ' + status + ')' : '';
+      return 'Sorry, request routing ' + classification + '. No answer was requested and nothing was executed.' + routingReason;
+    }
     if (reason === 'empty_response' || reason === 'incomplete_stream') {
       const service = provider ? providerProse(provider) : 'The selected model service';
       return 'Sorry, ' + service + (reason === 'empty_response'
         ? ' returned an empty response.'
         : ' ended the response before it completed.') + ' Try again shortly.';
+    }
+    if (reason === 'context_overflow') {
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      return 'Sorry, ' + service + ' could not fit the request and required runtime guidance '
+        + 'within the selected model context window. Try a shorter request; if the problem '
+        + 'persists, ask an administrator to review the runtime guidance.';
     }
     var timedOut = ['timeout', 'model_timeout', 'tool_timeout', 'synthesis_timeout'].indexOf(reason) !== -1;
     if (timedOut || reason === 'upstream_error' || reason === 'malformed_stream') {
@@ -65,11 +84,6 @@
       return 'Sorry, ' + service + (timedOut
         ? ' timed out before the response completed.'
         : ' returned a response that could not be completed.') + ' Try again shortly.';
-    }
-    if (status === 401 || status === 403) {
-      return spoken
-        ? 'Your session expired. Sign in again to keep talking.'
-        : 'Your session expired. Sign in again to keep chatting.';
     }
     if (status === 424 && reason === 'not_configured' && provider) {
       return spoken
@@ -98,6 +112,13 @@
     }
     if (status) {
       return 'Sorry, the chat request failed (error ' + status + ').';
+    }
+    // A stream error event carries the server's own machine reason. Showing it
+    // is more honest than claiming the server was unreachable when it answered.
+    if (typeof reason === 'string' && /^[a-z0-9_]{3,64}$/.test(reason)) {
+      const service = provider ? providerProse(provider) : 'The selected model service';
+      const note = typeof detail === 'string' && detail.trim() ? ' ' + detail.trim().replace(/[.]*$/, '.') : '';
+      return 'Sorry, ' + service + ' could not complete that request.' + note + ' (reason: ' + reason + ')';
     }
     // No status at all means fetch itself rejected, so no response ever
     // arrived. From here that is indistinguishable between a dead server and a

@@ -32,10 +32,10 @@ const PHASE_FILTER = args.includes('--phase')
 // ---- Config ----
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const POOL_CONFIG = {
-  host: process.env.PG_HOST || '192.168.1.5',
-  port: parseInt(process.env.PG_PORT || '9999', 10),
+  host: process.env.PG_HOST || '127.0.0.1',
+  port: parseInt(process.env.PG_PORT || '5432', 10),
   database: process.env.PG_DATABASE || 'snfx',
-  user: process.env.PG_USER || 'homeadmin',
+  user: process.env.PG_USER || '',
   password: process.env.PG_PASSWORD || '',
   max: 5,
   connectionTimeoutMillis: 10000,
@@ -376,7 +376,12 @@ async function migratePhase3() {
   }
 
   // Attempt to generate embeddings via LocalAI
-  const localaiUrl = process.env.LOCALAI_BASE_URL || 'http://192.168.1.5:10000';
+  const localaiUrl = process.env.LOCALAI_BASE_URL || '';
+  if (!localaiUrl) {
+    stats.skipped += postsWithout.length;
+    warn('  Embeddings not generated: configure LOCALAI_BASE_URL for this instance');
+    return stats;
+  }
   const localaiKey = process.env.LOCALAI_API_KEY || '';
   const embeddingModel = process.env.EMBEDDING_MODEL || 'nomic-embed-text:latest';
   const embeddingDimensions = parseInt(process.env.EMBEDDING_DIMENSIONS || '768', 10);
@@ -541,6 +546,9 @@ async function verify() {
 // MAIN
 // ============================================================================
 async function main() {
+  if (!POOL_CONFIG.user) {
+    throw new Error('PG_USER must be configured before running a data migration');
+  }
   const startTime = Date.now();
   info('╔═══════════════════════════════════════════════════════╗');
   info('║   SNFX Data Migration                                ║');

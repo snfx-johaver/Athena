@@ -540,8 +540,10 @@ const ROOT_PARAM_ROUTE = /^\/:[A-Za-z_$][\w$]*$/;
 
 function pageRoutesFrom(src) {
   const routes = [];
-  for (const m of src.matchAll(/app\.get\(\s*['"]([^'"]+)['"]/g)) {
-    if (!m[1].startsWith('/api')) routes.push(m[1]);
+  for (const m of src.matchAll(/app\.get\(\s*(\[(?:\s*['"][^'"]+['"]\s*,?)+\]|['"][^'"]+['"])/g)) {
+    for (const literal of m[1].matchAll(/['"]([^'"]+)['"]/g)) {
+      if (!literal[1].startsWith('/api')) routes.push(literal[1]);
+    }
   }
   const unique = [...new Set(routes)];
   return {
@@ -553,6 +555,10 @@ function pageRoutesFrom(src) {
 async function checkLive(src) {
   console.log('\n3. live: must-pass paths still answer, must-fail paths 404');
 
+  const extractionControl = pageRoutesFrom("app.get(['/', '/index.html'], handler); app.get('/api/private', handler); app.get('/:slug', handler);");
+  ok(JSON.stringify(extractionControl.pages) === '["/","/index.html"]'
+    && JSON.stringify(extractionControl.catchAlls) === '["/:slug"]',
+  'route extraction includes array aliases without admitting API or root catch-all routes as pages');
   const { pages: routes, catchAlls } = pageRoutesFrom(src);
 
   // ANTI-VACUOUS. If the extraction returns nothing, every must-pass assertion

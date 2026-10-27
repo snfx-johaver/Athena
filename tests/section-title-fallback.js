@@ -7,9 +7,9 @@
  * infra and social. app.js only overwrites it when the stored title has real
  * text, so an empty stored title leaves the markup showing. That guard is
  * correct -- without it a heading would vanish whenever content.json had not
- * been filled in, and the repo seed ships `<p><br></p>` for exactly those
- * three, so that is the DEFAULT state and not a corner case (section 5 proves
- * it against the shipped seed rather than asserting it here).
+ * been filled in. Empty rich text such as `<p><br></p>` must preserve that
+ * fallback too; section 5 covers those authored states without reading
+ * installation-owned data.
  *
  * The cost was that clearing the Title box looked identical to a failed save.
  * The editor now says what empty means, and it gets the heading text by
@@ -185,24 +185,19 @@ eq(P('<section id="a"><h2 class="section-title">&amp;lt;script&amp;gt;</h2></sec
   '&lt;script&gt;', 'an escaped tag stays escaped after one decode');
 
 // ---------------------------------------------------------------------------
-// 5. THE FALLBACK PATH IS LIVE, NOT THEORETICAL.
+// 5. EMPTY AUTHORING STATES DO NOT DEPEND ON INSTALLATION-OWNED DATA.
 // ---------------------------------------------------------------------------
-console.log('\n5. the shipped seed really does leave these titles empty');
-
-const seed = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'content.json'), 'utf8'));
-const seedSections = seed.sections || [];
-ok(seedSections.length > 0, 'the seed has sections at all');
+console.log('\n5. empty authored titles retain a markup fallback');
 
 function isEmptyRichText(html) {
   return String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').trim() === '';
 }
 
 for (const id of ['blog', 'infra', 'social']) {
-  const s = seedSections.find(x => x.id === id);
-  ok(s !== undefined, `seed contains the ${id} section`);
-  ok(s !== undefined && isEmptyRichText(s.title),
-    `${id}: the seeded title is empty, so the markup heading is what a fresh install shows`,
-    'if this fails the fallback is no longer the default state and the hint may be describing a case that no longer happens');
+  for (const title of ['', '<p><br></p>', '<p>&nbsp;</p>', undefined]) {
+    ok(isEmptyRichText(title), `${id}: an empty authoring state uses the markup heading`);
+  }
+  ok(!isEmptyRichText('<p>Authored title</p>'), `${id}: actual authored text is not empty`);
   ok(Object.hasOwn(real, id), `${id}: and a fallback exists to explain it`);
 }
 

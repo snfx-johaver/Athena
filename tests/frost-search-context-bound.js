@@ -5,7 +5,7 @@
 //
 // THE DEFECT
 //
-// A web-search turn pushed a system message into chatHistory:
+// Historically a web-search turn pushed a system message into chatHistory:
 //
 //     chatHistory.push({ role: 'system', content: searchContext + '\nUse these
 //       results to answer the user\'s question. Cite sources when relevant.' });
@@ -54,10 +54,11 @@
 // the pre-fix source (where it does not exist and is not called) and fails on
 // the MEASURED SIZE rather than on a missing symbol.
 //
-// Sizes are measured implementation-agnostically: "every system message except
-// the original system prompt". A scheme that words its compact form
-// differently still measures correctly, and a scheme that renames its way out
-// of the measurement does not exist.
+// Search context now uses an untrusted user-role message so external snippets
+// cannot outrank system policy. Size is measured by the explicit searchContext
+// provenance marker, independent of role or wording. Compaction must preserve
+// that marker; changing the role cannot make unbounded context disappear from
+// this measurement.
 //
 // Run: node tests/frost-search-context-bound.js
 
@@ -106,12 +107,16 @@ function liftOptional(signature) { return liftSig(signature) || ''; }
 
 const SRC_SEND = lift('sendMessage', 'sendMessage()');
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
-const SRC_DOCHAT = lift('doChat', 'doChat()');
-const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
+const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
 const SRC_SHOULD_SEARCH = lift('shouldUseWebSearch', 'shouldUseWebSearch(text)');
-const SRC_AGENT_INFORMATION = lift('isAgentInformationRequest', 'isAgentInformationRequest(text)');
+const SRC_AGENT_INFORMATION = lift('explicitAgentTaskIntent', 'explicitAgentTaskIntent(text)') + '\n'
+  + lift('explicitAgentTaskId', 'explicitAgentTaskId(text)') + '\n'
+  + lift('isExplicitAgentDelegation', 'isExplicitAgentDelegation(text)') + '\n'
+  + lift('isAgentInformationRequest', 'isAgentInformationRequest(text)');
 const SRC_AGENT_STATUS = lift('isAgentStatusRequest', 'isAgentStatusRequest(text)');
 
 const SRC_DEADLINE = liftSig('searchJsonWithDeadline(url, options, timeoutMs)')
@@ -180,7 +185,16 @@ function converse(turns, searchEveryNth) {
     setTimeout, clearTimeout, AbortController,
     SEARCH_DEADLINE_MS: 10000,
     isStreaming: false,
+    historyClearGeneration: 0,
+    historyClearing: false,
+    window: {
+      FrostPersona: require('../public/js/frost/persona'),
+      FrostSourcePolicy: require('../public/js/frost/sourcePolicy'),
+    },
     chatInFlight: false,
+    activeClientTurn: null,
+    clientTurnGeneration: 0,
+    syncStopResponseControl() {},
     isSearchEnabled: false,
     browserWorkerCutoverEnabled: false,
     interactionMode: 'direct',
@@ -227,7 +241,7 @@ function converse(turns, searchEveryNth) {
   vm.createContext(sandbox);
   vm.runInContext(
     SRC_CTX_CONSTS + '\n' + SRC_ENTRIES + '\n'
-    + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_BEGINTURN + '\n' + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
     + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
     + SRC_SHOULD_SEARCH + '\n'
     + SRC_AGENT_INFORMATION + '\n' + SRC_AGENT_STATUS + '\n'
@@ -253,6 +267,8 @@ function converse(turns, searchEveryNth) {
           searches: searchNo,
           searchChars: searchContextChars(chatHistory),
           totalChars: JSON.stringify(chatHistory).length,
+          latestUser: chatHistory.filter((message) => message.role === 'user')
+            .at(-1)?.content,
           history: chatHistory.slice(),
         });
       });
@@ -260,11 +276,11 @@ function converse(turns, searchEveryNth) {
   return chain.then(() => ({ chatHistory, snapshots, searches: searchNo }));
 }
 
-// Implementation-agnostic: everything the system role carries that is not the
-// original prompt IS search context, whatever it is worded as.
+// Measure provenance, not role or marker-adjacent wording, so the guard still
+// catches growth when search excerpts use an untrusted non-system role.
 function searchContextChars(history) {
   return history
-    .filter((m, i) => m.role === 'system' && !(i === 0 && m.content === SYSTEM_PROMPT))
+    .filter((message) => message && message.searchContext === true)
     .reduce((n, m) => n + m.content.length, 0);
 }
 function serialised(history) { return JSON.stringify(history); }
@@ -279,6 +295,11 @@ function serialised(history) { return JSON.stringify(history); }
     ok(one && one.searchChars > 0,
       'a web-search turn does inject context (the harness is exercising the path)',
       'if this is 0 nothing below is measuring anything');
+    eq(one.latestUser, 'User question number 3, of a fairly ordinary length.',
+      'the actual question remains the latest user message after search');
+    ok(one.history.some((message) => message.searchContext === true && message.role === 'user'),
+      'search context is measured even though it now has user role',
+      'the provenance marker, not the message role, identifies bounded search data');
     console.log('      measured: one search block = ' + (one ? one.searchChars : 0)
       + ' chars (~' + tok(one ? one.searchChars : 0) + ' tokens, chars/4 estimate)');
   }
@@ -327,6 +348,13 @@ function serialised(history) { return JSON.stringify(history); }
       + ' chars (~' + tok(d40) + ' tokens)');
 
     eq(dense40.searches, 40, 'the dense run really did perform 40 searches');
+    ok(dense40.snapshots.every((snapshot) =>
+      snapshot.latestUser === 'User question number ' + snapshot.turn + ', of a fairly ordinary length.'),
+    'repeated searches and history eviction preserve the newest user question',
+    'search-context insertion and compaction must not displace the active question');
+    ok(dense40.chatHistory.filter((message) => message.searchContext === true)
+      .every((message) => message.role === 'user'),
+    'bounded dense-search history retains snippets only as untrusted user-role context');
 
     ok(d40 <= d10 * 1.2,
       'THIRTY MORE SEARCHES COST NOTHING MORE, AT THE WORST DENSITY',
@@ -408,7 +436,7 @@ function serialised(history) { return JSON.stringify(history); }
   // messages would satisfy every arm above while destroying the conversation.
   {
     const run = await converse(24, 3);
-    const users = run.chatHistory.filter((m) => m.role === 'user').length;
+    const users = run.chatHistory.filter((m) => m.role === 'user' && m.searchContext !== true).length;
     const assistants = run.chatHistory.filter((m) => m.role === 'assistant').length;
 
     eq(users, 24, 'every user message survives',
@@ -416,6 +444,9 @@ function serialised(history) { return JSON.stringify(history); }
       + 'recoverable by searching again, not out of the conversation, which\n      '
       + 'is not recoverable at all');
     eq(assistants, 24, 'every assistant message survives');
+    ok(run.chatHistory.filter((message) => message.searchContext === true)
+      .every((message) => message.role === 'user'),
+    'all retained search excerpts remain untrusted user-role data');
     eq(run.chatHistory[0].content, SYSTEM_PROMPT,
       'the system prompt is never evicted',
       'it is a system-role message like the search blocks are, and a bounding\n      '
@@ -458,11 +489,15 @@ function serialised(history) { return JSON.stringify(history); }
       'a cap of 0 makes eviction indistinguishable from deletion. Found '
       + (REFS ? REFS[1] : 'nothing'));
 
-    ok(/chatHistory\.push\(rememberSearchContext\(/.test(SRC_SEARCH),
-      'the injected block is registered for bounding at the point it is pushed',
-      'a push and a separate registration is how the registration gets missed,\n      '
-      + 'and a missed registration is a block that is never bounded and never\n      '
-      + 'noticed, because nothing about it looks wrong');
+    ok(/contextMessage\s*=\s*rememberSearchContext\(/.test(SRC_SEARCH)
+      && /searchContext:\s*true/.test(SRC_REMEMBER),
+      'the injected block is registered for bounding at creation',
+      'the message identity and searchContext provenance marker must remain\n      '
+      + 'together so role changes cannot bypass the bound');
+    ok(/rememberSearchContext\(/.test(SRC_SEARCH)
+      && /chatHistory\.splice\(latestUserIndex[\s\S]*?contextMessage\)/.test(SRC_SEARCH),
+    'typed search context is inserted before the latest user question',
+    'the actual user request must remain the latest user message for the model');
 
     ok(/searchContextEntries/.test(SRC_BOUND) && !/chatHistory\[\s*\w+\s*\]\s*=/.test(SRC_BOUND),
       'the bounding pass addresses messages by identity, not by index',

@@ -1,10 +1,15 @@
-import { appendFile, readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import os from "node:os";
+import { dirname } from "node:path";
 
 const require = createRequire(import.meta.url);
 const contractCatalog = require("./agent-execution-contracts.json");
+const {
+  actionInput, validateSource, ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+  projectIsolatedEmptyOutputDiagnostics,
+} = require("../../../lib/envoyDraftContract");
 const {
   channelStatusSchema,
   normalizeStatusChannels,
@@ -22,6 +27,7 @@ const DEFAULT_CAPABILITIES = [
   "memory.read",
   "message.send",
   "task.update",
+  "linkedin.scheduler.draft",
 ];
 const OPERATION_SCHEMAS = Object.freeze({
   "infrastructure.inspect": Object.freeze({ capability: "investigation.run", payload: ["scope"] }),
@@ -85,6 +91,9 @@ function executionPermission(action) {
     return { ok: false, summary: `Capability ${action.capability} is not owned by ${action.agent_key}.` };
   }
   const expected = operation[1].approval;
+  if (operation[1].runtimes && !operation[1].runtimes.includes("openclaw")) {
+    return { ok: false, summary: "Operation is unavailable on OpenClaw." };
+  }
   if (action.authorization_mode !== expected) {
     return { ok: false, summary: `Capability ${action.capability} requires ${expected} authorization.` };
   }
@@ -334,16 +343,17 @@ async function executeWithRetry(execute, input) {
   throw lastError || new Error("Agent execution failed");
 }
 
-async function loadSpool(path) {
+export async function loadSpool(path) {
   const records = new Map();
   try {
     const source = await readFile(path, "utf8");
     for (const line of source.split(/\r?\n/)) {
       if (!line.trim()) continue;
-      try {
-        const record = JSON.parse(line);
-        if (record && record.id && FINAL_STATUSES.has(record.status)) records.set(record.id, record);
-      } catch {}
+      const record = JSON.parse(line);
+      if (!record || !record.id || !FINAL_STATUSES.has(record.status)) {
+        throw new Error("Action receipt spool contains an invalid record; refusing to replay execution");
+      }
+      records.set(record.id, record);
     }
   } catch (error) {
     if (error && error.code !== "ENOENT") throw error;
@@ -351,8 +361,22 @@ async function loadSpool(path) {
   return records;
 }
 
-async function persistSpool(path, record) {
-  await appendFile(path, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
+export async function persistSpool(path, record) {
+  const file = await open(path, "a", 0o600);
+  try {
+    await file.writeFile(`${JSON.stringify(record)}\n`, "utf8");
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  if (process.platform !== "win32") {
+    const directory = await open(dirname(path), "r");
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
+  }
 }
 
 export function createActionConsumer({
@@ -366,6 +390,7 @@ export function createActionConsumer({
   agentIds,
   execute,
   inspectChannels,
+  prepareLinkedinDraft,
   logger = console,
 }) {
   const normalizedEndpoint = String(endpoint || "").replace(/\/+$/, "");
@@ -377,9 +402,23 @@ export function createActionConsumer({
   let timer = null;
   let running = false;
   let stopped = true;
+  const activeDrafts = new Set();
   let spool = new Map();
 
   async function acknowledge(action, result) {
+    if (action.capability === "linkedin.scheduler.draft" && result.status === "completed") {
+      if (typeof prepareLinkedinDraft?.verifyBeforeAck !== "function") {
+        throw new Error("Fresh ENVOY guidance/admission acknowledgement guard is unavailable");
+      }
+      try {
+        await prepareLinkedinDraft.verifyBeforeAck({ action, result });
+      } catch (error) {
+        result = { ...result, status: "blocked", summary: error.message,
+          errors: ["envoy_pre_ack_authority_changed"] };
+        await persistSpool(spoolPath, { id: action.id, ...result });
+        spool.set(action.id, { id: action.id, ...result });
+      }
+    }
     const arrayField = (value) => Array.isArray(value)
       ? value.slice(0, 100)
       : value && typeof value === "object" ? [value] : [];
@@ -395,6 +434,10 @@ export function createActionConsumer({
       validation: arrayField(result.validation),
       handoffs: arrayField(result.handoffs),
       errors: arrayField(result.errors),
+      ...(action.capability === "linkedin.scheduler.draft" ? {
+        final_preview: result.final_preview || "", title: result.title || "",
+        draft_binding: result.draft_binding || null,
+      } : {}),
     };
     const response = await requestJson(`${normalizedEndpoint}/${action.id}/ack`, {
       token: normalizedToken,
@@ -406,8 +449,39 @@ export function createActionConsumer({
         error: result.status === "failed" || result.status === "blocked" ? result.summary : "",
       },
     });
+    const terminal = response.body?.action;
+    if (action.capability === "linkedin.scheduler.draft" && terminal?.id === action.id
+        && ["cancelled", "blocked"].includes(terminal.status)) {
+      const failureDiagnostics = result.status === "blocked"
+        ? projectIsolatedEmptyOutputDiagnostics({
+          code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+          ...result.failure_diagnostics,
+        })
+        : null;
+      const final = {
+        id: action.id, status: "blocked", operation: "linkedin.draft",
+        summary: terminal.receipt?.summary || terminal.error || `SNFX ended this request as ${terminal.status}.`,
+        server_status: terminal.status,
+        ...(failureDiagnostics ? { failure_diagnostics: failureDiagnostics } : {}),
+      };
+      await persistSpool(spoolPath, final);
+      spool.set(action.id, final);
+      logger.info?.(`snfx-board-publisher: ENVOY draft ${action.id} ended as ${terminal.status}; no reinference.`);
+      return;
+    }
     if (!response.response.ok) {
       throw new Error(`SNFX action acknowledgement returned HTTP ${response.response.status}`);
+    }
+    if (action.capability === "linkedin.scheduler.draft" && result.status === "completed") {
+      const saved = response.body?.action;
+      if (saved?.status !== "completed" || !saved.receipt?.scheduler_post_id
+          || saved.receipt.scheduler_draft?.readback_verified !== true
+          || saved.receipt.scheduler_draft.action_id !== action.id
+          || saved.receipt.scheduler_draft.status !== "draft"
+          || saved.receipt.scheduler_draft.scheduled_at !== null
+          || JSON.stringify(saved.receipt.scheduler_draft.platforms) !== '["linkedin"]') {
+        throw new Error("SNFX did not verify saved scheduler draft persistence");
+      }
     }
   }
 
@@ -439,7 +513,7 @@ export function createActionConsumer({
       result = { status: "blocked", summary: "Immediate execution was not explicitly authorized." };
     } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };
-    } else if (action.capability !== "message.send" && !strictAgentOperation(action)) {
+    } else if (action.capability !== "message.send" && !strictAgentOperation(action) && !actionInput(action)) {
       result = {
         status: "blocked",
         summary: `Capability ${action.capability} has no strict OpenClaw board-action schema.`,
@@ -451,6 +525,57 @@ export function createActionConsumer({
         result = { status: "blocked", summary: messageApproval.summary };
       } else if (!permission.ok) {
         result = { status: "blocked", summary: permission.summary };
+      } else if (permission.operation === "linkedin.draft") {
+        if (typeof prepareLinkedinDraft !== "function") {
+          result = { status: "blocked", summary: "Isolated ENVOY draft adapter is unavailable." };
+        } else {
+          const controller = new AbortController();
+          activeDrafts.add(controller);
+          const sourceRead = async () => {
+            if (stopped) throw new Error("ENVOY draft consumer stopped");
+            const response = await requestJson(`${normalizedEndpoint}/${action.id}/source`, {
+              token: normalizedToken, timeoutMs, body: { worker_id: normalizedWorker },
+            });
+            if (!response.response.ok) throw new Error("Current ENVOY draft source or owner authorization is unavailable");
+            validateSource(action, response.body);
+            return response.body;
+          };
+          let checking = false;
+          const monitor = setInterval(async () => {
+            if (checking || controller.signal.aborted) return;
+            checking = true;
+            try {
+              await sourceRead();
+            } catch (error) {
+              controller.abort(error);
+            } finally {
+              checking = false;
+            }
+          }, 2000);
+          try {
+            const source = await sourceRead();
+            result = await prepareLinkedinDraft({
+              action, source, signal: controller.signal, assertCurrent: sourceRead,
+              workerId: normalizedWorker,
+            });
+            await sourceRead();
+          } catch (error) {
+            const diagnostics = error?.code === ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE
+              && error.failureDiagnostics && typeof error.failureDiagnostics === "object"
+              ? projectIsolatedEmptyOutputDiagnostics({
+                code: ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
+                ...error.failureDiagnostics,
+              })
+              : null;
+            result = { status: "blocked", operation: "linkedin.draft",
+              summary: error.message, errors: ["envoy_draft_preparation_blocked"],
+              ...(diagnostics ? { failure_diagnostics: diagnostics } : {}) };
+          } finally {
+            clearInterval(monitor);
+            activeDrafts.delete(controller);
+            controller.abort();
+          }
+        }
       } else if (permission.operation === "channels.inspect") {
         if (typeof inspectChannels !== "function") {
           result = {
@@ -551,6 +676,7 @@ export function createActionConsumer({
     },
     stop() {
       stopped = true;
+      for (const controller of activeDrafts) controller.abort(new Error("ENVOY draft service stopped"));
       if (timer) clearInterval(timer);
       timer = null;
     },

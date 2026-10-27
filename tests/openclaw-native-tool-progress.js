@@ -1,0 +1,192 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+const { PGlite } = require('@electric-sql/pglite');
+const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+const { createAgentFabric } = require('../lib/agentFabric');
+const { sessionKeyFor } = require('../lib/openclawAgent');
+const { METHODS, runConversation } = require('../lib/openclawConversation');
+
+const PRIVATE = 'INERT_DO_NOT_PROJECT';
+const intent = { type: 'widget.clear', version: 1, widgetId: 'clock',
+  reason: 'runtime-request', source: 'openclaw', ttlMs: 10000 };
+const directResult = { details: { presentation: intent } };
+const deferredResult = { details: { tool: { id: 'openclaw:plugin:presentation_clear_widget',
+  name: 'presentation_clear_widget' }, result: directResult } };
+const tool = (phase, name, callId, extra = {}) => ({ phase, name, toolCallId: callId, ...extra });
+const nested = parent => [
+  tool('start', 'tool_call', parent),
+  tool('start', 'presentation_clear_widget', `${parent}-inner`, { parentToolCallId: parent }),
+  tool('result', 'presentation_clear_widget', `${parent}-inner`,
+    { parentToolCallId: parent, isError: false, result: directResult }),
+  tool('result', 'tool_call', parent, { isError: false, result: deferredResult }),
+];
+
+function mutateConversation(before, after) {
+  const file = require.resolve('../lib/openclawConversation');
+  const source = fs.readFileSync(file, 'utf8');
+  assert.equal(source.split(before).length, 2, 'Planted callback mutation must match exactly once');
+  return vm.compileFunction(source.replace(before, after) + '\nreturn module.exports.runConversation;',
+    ['require', 'module', '__dirname'])(createRequire(file), { exports: {} }, path.dirname(file));
+}
+
+(async () => {
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    const repository = createAgentFabricRepository(db);
+    async function execute(data, { mutateFrame, conversation = runConversation } = {}) {
+      const lifecycle = [];
+      const connections = [];
+      const physical = crypto.randomUUID();
+      let sent;
+      class GatewayClient {
+        constructor(options) { this.options = options; connections.push(options); }
+        start() {
+          this.options.onHelloOk({ type: 'hello-ok', auth: { role: 'operator',
+            scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: METHODS } });
+        }
+        stop() {}
+        async request(method, params) {
+          if (method === 'sessions.describe') return { session: { key: params.key, sessionId: physical } };
+          if (method === 'sessions.patch') return { ok: true, key: params.key, entry: { sessionId: physical } };
+          if (method === 'sessions.messages.subscribe') return { subscribed: true, key: params.key,
+            agentId: 'main', approvalReplay: { sessionKey: params.key, approvals: [], truncated: false } };
+          if (method === 'agent.wait') return { runId: params.runId, status: 'timeout' };
+          assert.equal(method, 'chat.send');
+          sent = params;
+          data.forEach((item, index) => {
+            const frame = { event: 'agent', payload: { runId: params.idempotencyKey,
+              sessionKey: params.sessionKey, sessionId: physical, agentId: 'main',
+              seq: index + 1, stream: 'tool', data: item } };
+            this.options.onEvent(JSON.parse(JSON.stringify(mutateFrame ? mutateFrame(frame) : frame)));
+          });
+          this.options.onEvent({ event: 'chat', payload: { runId: params.idempotencyKey,
+            sessionKey: params.sessionKey, seq: 1, state: 'final', message: { content: 'Native reply' } } });
+          return { status: 'started', runId: params.idempotencyKey };
+        }
+      }
+      const adapter = {
+        capabilities: {},
+        admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn(task, context) {
+          const native = task.repository_context.nativeAgent;
+          return conversation({ sessionId: native.sessionSeed, reservedRunId: native.runId,
+            messages: [{ role: 'user', content: task.objective }],
+            clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
+            deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
+            onLifecycleEvent: async event => { lifecycle.push(event); await context.onLifecycleEvent(event); },
+            onLifecycleError: context.onLifecycleError,
+          }, { readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 2000 }),
+            sessionKeyFor });
+        },
+      };
+      const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+        adapters: new Map([['openclaw', adapter]]),
+        readConversation: async () => ({ mode: 'agent', provider: 'openclaw' }),
+        readEnabledWidgets: () => ['clock'],
+      });
+      service.setDispatcher({ enqueue: async () => {} });
+      const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(), objective: 'Inspect native activity' }, 'alice');
+      assert.equal(created.ok, true, JSON.stringify(created));
+      await service.executeTask(created.task.id);
+      const task = await repository.getTask(created.task.id, 'alice');
+      assert.equal(task.status, 'completed');
+      const events = await repository.listEvents(task.id);
+      assert.equal(JSON.stringify({ events, task, lifecycle }).includes(PRIVATE), false,
+        'Tool arguments, error text, result bodies and metadata must never reach persisted progress');
+      return { events, lifecycle, connection: connections[0], sent, physical };
+    }
+    const failedFrames = [
+      tool('start', 'presentation_catalog', 'catalog-one', { args: { password: PRIVATE } }),
+      tool('result', 'presentation_catalog', 'catalog-one', { isError: true,
+        toolErrorSummary: PRIVATE, result: { content: [{ type: 'text', text: PRIVATE }] } }),
+      tool('result', 'presentation_catalog', 'catalog-one', { isError: true }),
+    ];
+    const failed = await execute(failedFrames);
+    const progress = failed.events.filter(event => event.event_type === 'task.progress');
+    assert.deepEqual(progress.map(event => event.metadata.code), ['tool_started', 'tool_failed']);
+    assert(progress.every(event => event.metadata.tool === 'presentation_catalog'
+      && event.metadata.runtimeRunId === failed.sent.idempotencyKey));
+    assert.equal(failed.events.some(event => event.event_type === 'task.presentation_requested'), false);
+    assert.equal(failed.events.find(event => event.event_type === 'task.native_projection').metadata.toolAudit.status,
+      'unavailable', 'Observed callbacks are not a complete tool audit');
+    const before = failed.lifecycle.length;
+    failed.connection.onEvent({ event: 'agent', payload: { runId: failed.sent.idempotencyKey,
+      sessionKey: failed.sent.sessionKey, sessionId: failed.physical, seq: 100, stream: 'tool',
+      data: tool('start', 'presentation_catalog', 'late-call') } });
+    await Promise.resolve();
+    assert.equal(failed.lifecycle.length, before, 'Callbacks after SDK cleanup cannot project late activity');
+
+    const unavailable = await execute([tool('result', 'presentation_catalog', 'unavailable',
+      { result: { details: { ok: false, error: 'capability_unavailable', body: PRIVATE } } })]);
+    assert.equal(unavailable.events.find(event => event.event_type === 'task.progress').metadata.code,
+      'tool_unavailable');
+    const returned = await execute([tool('result', 'session_status', 'returned', { isError: false })]);
+    assert.equal(returned.events.find(event => event.event_type === 'task.progress').metadata.code,
+      'tool_result_received', 'A returned result must not become external-effect success');
+    const unsafe = await execute([tool('result', PRIVATE + ' invalid tool', 'unsafe', { isError: true })]);
+    assert.equal(unsafe.events.find(event => event.event_type === 'task.progress').metadata.tool, 'native_tool');
+    for (const change of [payload => { payload.runId = 'foreign'; },
+      payload => { payload.sessionKey = 'foreign'; }, payload => { payload.sessionId = 'foreign'; },
+      payload => { payload.agentId = 'foreign'; }, payload => { payload.seq = null; }]) {
+      const foreign = await execute(failedFrames, { mutateFrame: frame => { change(frame.payload); return frame; } });
+      assert.equal(foreign.lifecycle.length, 0, 'Foreign or malformed callbacks cannot project progress or widgets');
+    }
+
+    const presentations = result => result.events.filter(event => event.event_type === 'task.presentation_requested');
+    assert.equal(presentations(await execute(nested('outer-one'))).length, 1,
+      'Actual native inner result followed by the lossless deferred wrapper represents one widget intent');
+    const reordered = nested('outer-one');
+    reordered[3].result = { details: { ...deferredResult.details, result: { details: {
+      presentation: Object.fromEntries(Object.entries(intent).reverse()) } } } };
+    assert.equal(presentations(await execute(reordered)).length, 1,
+      'JSON object key order cannot turn a deferred echo into a second widget intent');
+    assert.equal(presentations(await execute([...nested('outer-one'), ...nested('outer-two')])).length, 2,
+      'Separate deferred calls remain separate even when their widget intents match');
+    assert.equal(presentations(await execute([
+      tool('result', 'presentation_clear_widget', 'direct-one', { result: directResult }),
+      tool('result', 'presentation_clear_widget', 'direct-two', { result: directResult }),
+    ])).length, 2);
+    const sibling = tool('result', 'presentation_clear_widget', 'second-inner',
+      { parentToolCallId: 'outer-one', result: directResult });
+    const sameParent = nested('outer-one');
+    sameParent.splice(3, 0, sibling);
+    assert.equal(presentations(await execute(sameParent)).length, 2,
+      'Different concrete call IDs sharing a parent must not be collapsed');
+    const duplicate = nested('outer-one');
+    duplicate.push(duplicate[2], duplicate[3]);
+    assert.equal(presentations(await execute(duplicate)).length, 1, 'Repeated native frames cannot duplicate intents');
+    let invalidField = true;
+    for (let index = 0; index < 1500; index++) invalidField = { nested: invalidField };
+    const malformed = await execute([tool('result', 'presentation_clear_widget', 'malformed',
+      { result: { details: { presentation: { ...intent, unexpected: invalidField } } } })]);
+    assert.equal(presentations(malformed).length, 0);
+    assert.equal(malformed.events.find(event => event.event_type === 'task.presentation_unavailable')
+      .metadata.reason, 'unexpected_field', 'Malformed nested intent must reach ordinary validation, not recursive hashing');
+
+    const missingProgress = mutateConversation(
+      "if (ownedToolEvent && ['start', 'result'].includes(payload.data.phase))",
+      "if (false && ownedToolEvent && ['start', 'result'].includes(payload.data.phase))");
+    const hidden = await execute(failedFrames, { conversation: missingProgress });
+    assert.throws(() => assert.deepEqual(hidden.events.filter(event => event.event_type === 'task.progress')
+      .map(event => event.metadata.code), ['tool_started', 'tool_failed']), assert.AssertionError,
+    'Restoring presentation-only callback projection must fail the required activity control');
+    const duplicateProjection = mutateConversation(
+      "if (toolName !== 'tool_call' || identity === null || !presentedParents.get(callId)?.has(identity))",
+      'if (true)');
+    const duplicated = await execute(nested('outer-one'), { conversation: duplicateProjection });
+    assert.throws(() => assert.equal(presentations(duplicated).length, 1), assert.AssertionError,
+      'Removing parent-linked suppression must fail the actual nested-result callback control');
+    console.log('Native tool progress: actual callback/PostgreSQL persistence, safe failure/status, exact ownership, cleanup, nested/direct/repeated presentation and planted failing controls passed.');
+  } finally {
+    await db.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

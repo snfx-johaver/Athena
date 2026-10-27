@@ -100,6 +100,7 @@ function executiveRenderer() {
 function boardCardRenderer() {
   const bundle = [
     'frostBoardViewTabs',
+    'frostPublicationHistory',
     'frostBoardCard',
   ].map(name => extractNamedFunction(app, name)).join('\n');
   return new Function(
@@ -160,6 +161,11 @@ check('accepts bounded executive items, KPIs, dates, links, and action bindings'
   assert.strictEqual(result.executive.items[0].owner, 'Joris');
   assert.strictEqual(result.executive.kpis[0].value, '4');
   assert.strictEqual(result.executive.source_links[0].type, 'issue');
+  const zero = normaliseExecutiveMetadata(executive({
+    kpis: [{ id: 'zero', label: 'Open commitments', value: 0 }],
+  }));
+  assert.ifError(zero.error);
+  assert.strictEqual(zero.executive.kpis[0].value, '0');
 });
 
 check('rejects unknown fields, duplicate IDs, invalid URLs, dates, and unbounded arrays', () => {
@@ -178,6 +184,28 @@ check('rejects unknown fields, duplicate IDs, invalid URLs, dates, and unbounded
       ...executive().items[0], id: `item-${index}`,
     })),
   })).error, /at most 100/);
+  const section = { id: 'library', label: 'Plex inventory', source: 'media__get_library',
+    state: 'available', detail: '0 items returned from the checked library.', observed_at: '2026-10-09T11:59:00.000Z' };
+  const sources = normaliseExecutiveMetadata(executive({ source_sections: [section] }));
+  assert.ifError(sources.error);
+  assert.strictEqual(sources.executive.source_sections[0].state, 'available');
+  for (const mutation of [
+    { ...section, state: 'healthy' }, { ...section, observed_at: '' }, { ...section, detail: '' },
+    { ...section, observed_at: '2026-10-09T12:01:00.000Z' }, { ...section, secret: true },
+  ]) assert.ok(normaliseExecutiveMetadata(executive({ source_sections: [mutation] })).error);
+  assert.match(normaliseExecutiveMetadata(executive({ source_sections: [section, section] })).error, /Duplicate/);
+  assert.match(normaliseExecutiveMetadata(executive({ source_sections: null })).error, /at most 24/);
+  for (const state of ['disabled', 'error', 'unavailable']) {
+    assert.ifError(normaliseExecutiveMetadata(executive({
+      source_sections: [{ ...section, state, observed_at: '' }],
+    })).error);
+  }
+  const context = require('../lib/agentBoardContext').executiveBoardText({
+    executive: executive({
+      source_sections: [{ ...section, state: 'error', observed_at: '' }],
+    }),
+  }, 500);
+  assert.match(context, /"source_coverage":\{"available":0,"unavailable":0,"error":1/);
 });
 
 check('direct-link sanitizer permits only HTTP(S) and same-origin absolute paths', () => {
@@ -195,7 +223,8 @@ check('process narration is explicitly excluded from executive derivation', () =
   ]) assert.strictEqual(isProcessNarration(text), true, text);
   assert.strictEqual(isProcessNarration('Approve the renewal by Friday'), false);
   assert.match(app, /frostIsProcessNarration/);
-  assert.match(app, /No open actions, decisions, blockers, risks, or measured KPIs/);
+  assert.match(app, /Under construction: executive summary/);
+  assert.match(app, /This is not an all-clear/);
   assert.doesNotMatch(app, /Open the current report for source detail/);
 });
 
@@ -263,6 +292,55 @@ check('action-bound executive items without source URLs render a deep action lin
   assert.match(html, />Open action<\/a>/);
   assert.match(html, /frostBoard=nexus-commitments/);
   assert.match(html, /frostView=actions/);
+  const resultHtml = render({
+    slug: 'openclaw-grid-runtime',
+    metadata: {
+      producer: 'openclaw',
+      action_items: [{ id: 'inspect', label: 'Inspect now', capability: 'investigation.run' }],
+      executive: executive({
+        items: [{ id: 'latest', type: 'task', title: 'Tool hub responds', detail: '7/7 upstreams ready.',
+          status: 'done', priority: 'low' }],
+        kpis: [], source_links: [],
+      }),
+    },
+  }, { current: '' });
+  assert.match(resultHtml, /Latest results/);
+  assert.match(resultHtml, /7\/7 upstreams ready/);
+  assert.doesNotMatch(resultHtml, /Needs Attention|Inspect now/,
+    'Available inspection commands must not masquerade as open obligations');
+  const empty = render({ slug: 'empty', metadata: { executive: executive({
+    headline: '', items: [], kpis: [], source_links: [],
+  }) } }, { current: '' });
+  assert.match(empty, /Under construction: executive summary/);
+  assert.match(empty, /frostView=markdown/);
+  assert.doesNotMatch(empty, /No action required|all systems operational/i);
+  const sourceBoard = { slug: 'partial', metadata: { executive: executive({
+    headline: 'Checked library', items: [], kpis: [],
+    stale_after: '2999-01-01T00:00:00.000Z',
+    source_sections: [
+      { label: 'Plex', source: 'media__get_library', state: 'available', detail: '0 items returned.', observed_at: '2026-10-09T12:00:00.000Z' },
+      { label: 'Subtitles', source: 'Bazarr', state: 'error', detail: 'Read failed; inspect existing connection.' },
+      { label: 'New requests', source: 'Seerr', state: 'disabled', detail: 'No read-only declaration.' },
+    ],
+  }) } };
+  const partialHtml = render(sourceBoard, { current: '' });
+  assert.match(partialHtml, /0 items returned/);
+  assert.match(partialHtml, /Source error/);
+  assert.match(partialHtml, /Disabled/);
+  assert.doesNotMatch(partialHtml, /Under construction \u2014 Checked library/);
+  sourceBoard.metadata.executive.source_sections[0].state = 'unavailable';
+  assert.match(render(sourceBoard, { current: '' }), /Under construction \u2014 Checked library/);
+  sourceBoard.metadata.executive.source_sections[0].state = 'stale';
+  assert.match(render(sourceBoard, { current: '' }), /Stale evidence/);
+  const profile = render({
+    slug: 'pulse-mandate', metadata: {
+      profile_board: true,
+      action_items: [{ id: 'inspect', label: 'Inspect available wellbeing data', capability: 'health.read' }],
+    },
+    synopsis: { status: 'blue', items: ['Health, sleep and recovery'] },
+  }, { current: '<p>12 declared tools; role goal, not a measurement.</p>' });
+  assert.match(profile, /Under construction: executive summary/);
+  assert.doesNotMatch(profile, /Needs Attention|Inspect available wellbeing data|Health, sleep and recovery/);
 });
 
 check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {
@@ -274,7 +352,7 @@ check('legacy boards always render exact tabs and honor empty Actions and Histor
     () => '<p class="fcc-exec-empty">No open actions.</p>',
     html => html,
     () => '',
-    { employeeViews: {} },
+    { employeeViews: {}, publicationHistory: { 'legacy-board': { items: [] } } },
   );
   const board = {
     slug: 'legacy-board',
@@ -284,7 +362,7 @@ check('legacy boards always render exact tabs and honor empty Actions and Histor
   };
   for (const [view, emptyText] of [
     ['actions', 'No open actions.'],
-    ['history', 'No previous reports.'],
+    ['history', 'No stored publication snapshots yet.'],
   ]) {
     const html = render(board, view);
     const labels = [...html.matchAll(/data-fcc-view="[^"]+">([^<]+)<\/button>/g)]
@@ -303,6 +381,15 @@ check('board tabs retain keyboard and URL state wiring', () => {
   assert.match(app, /aria-live="polite"/);
   assert.match(app, /data-fcc-action="reopen"/);
   assert.match(app, /window\.confirm\([\s\S]*Dismiss this item/);
+  const refresh = extractNamedFunction(app, 'frostScheduleBoardRefresh');
+  assert.match(refresh, /45000/);
+  assert.match(refresh, /visibilityState === 'hidden'/);
+  assert.match(refresh, /requestState !== frostState/);
+  assert.match(refresh, /response\.status === 401[\s\S]*resetFrostCommand/);
+  assert.match(refresh, /preservePanelState: true/);
+  assert.match(refresh, /finally[\s\S]*requestState === frostState/);
+  assert.match(extractNamedFunction(app, 'resetFrostCommand'), /clearTimeout\(frostBoardPollTimer\)/);
+  assert.match(app, /hosts\.forEach\(host => frostRenderCockpit\(host, data\)\);[\s\S]*frostScheduleBoardRefresh\(\)/);
 });
 
 check('report prose uses the card width while retaining wrapping and code overflow safety', () => {

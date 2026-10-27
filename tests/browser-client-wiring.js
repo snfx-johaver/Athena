@@ -17,6 +17,15 @@ const architectureCss = fs.readFileSync(path.join(root, 'public/apps/architectur
 const requestFlow = fs.readFileSync(path.join(root, 'public/js/frost/requestFlowWidget.js'), 'utf8');
 const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const delegationHelpers = ['explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation']
+  .map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+const persona = require('../public/js/frost/persona');
+const sourcePolicy = require('../public/js/frost/sourcePolicy');
+const personaPrelude = 'globalThis.window = globalThis.window || {}; '
+  + fs.readFileSync(path.join(root, 'public/js/frost/persona.js'), 'utf8')
+  + '\nwindow.FrostPersona = globalThis.FrostPersona;\n'
+  + fs.readFileSync(path.join(root, 'public/js/frost/sourcePolicy.js'), 'utf8')
+  + '\nwindow.FrostSourcePolicy = globalThis.FrostSourcePolicy;\n';
 const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
@@ -56,7 +65,7 @@ check('the browser-worker strangler flag is default-off and reversible OFF ON OF
   assert.match(server, /isCutoverEnabled: isBrowserWorkerCutoverEnabled/);
   assert.match(browserTaskClient, /if \(!isCutoverEnabled\(\)\) \{[\s\S]*?reason:\s*'cutover_disabled'/);
   assert.match(
-    fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'),
+    fs.readFileSync(path.join(root, 'docker-compose.legacy.yml'), 'utf8'),
     /FROST_BROWSER_WORKER_CUTOVER_ENABLED=true/,
     'the production Compose topology must explicitly enable its private browser worker',
   );
@@ -82,6 +91,8 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
     'Could you please visit https://example.com?',
     '/browse example.com',
     'Start the browser task',
+    'In the browser, go to http://192.168.1.5:9900. Ask for approval before navigating.',
+    'On this browser: visit https://example.com',
   ]) assert.strictEqual(context.detect(prompt), true, prompt);
   for (const prompt of [
     'Explain how to open a browser',
@@ -89,14 +100,39 @@ check('browser intent is narrow and leaves ordinary questions and search alone',
     'Can you explain how to open a website?',
     'Open the settings',
     'What does launch BrowserTask mean?',
+    'In the browser, do not open example.com',
   ]) assert.strictEqual(context.detect(prompt), false, prompt);
+});
+
+check('browser-context navigation remains a follow-up without implying policy approval', () => {
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const context = {};
+  vm.runInNewContext(`${followUp}\nthis.detect = isBrowserFollowUp;`, context);
+  for (const prompt of [
+    'In the browser, go to http://192.168.1.5:9900. Ask for approval before navigating.',
+    'On this browser: click the first link',
+    'In the browser, please scroll down',
+    'Use the browser to type exactly SNFX approval audit into the existing search field.',
+  ]) assert.strictEqual(context.detect(prompt), true, prompt);
+  for (const prompt of [
+    'In the browser, do not go to example.com',
+    'In the browser, explain the page',
+    'Search the web for recent AI news',
+    'Use the browser to do not submit the form',
+    'Use the browser to explain the page',
+    'Use the browser to search the web for recent AI news',
+  ]) assert.strictEqual(context.detect(prompt), false, prompt);
+  assert.doesNotMatch(app, /I have opened the isolated browser/);
+  assert.match(app, /The isolated browser task has been queued/);
 });
 
 check('actual typed dispatcher chooses exactly one browser, search, or chat route', () => {
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
-  const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
+  const information = [
+    'explicitAgentTaskIntent', 'explicitAgentTaskId', 'isExplicitAgentDelegation', 'isAgentInformationRequest',
+  ].map(name => app.match(new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
   const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
-  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   for (const search of [false, true]) {
     for (const [text, browser] of [
       ['Open a Google website and search for something cool.', true],
@@ -107,6 +143,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     ]) {
       const calls = [];
       vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+        historyClearGeneration: 0, historyClearing: false,
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: search,
         sendBtn: { disabled: false },
         currentProvider: 'local', interactionMode: 'direct', isMcpEnabled: false,
@@ -128,7 +165,8 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
         doSearchThenChat: value => calls.push(['search', value]),
         doChat: () => calls.push(['chat']),
       });
-      assert.deepStrictEqual(calls, browser ? [['browser', text]] : search ? [['search', text]] : [['chat']]);
+      const publicResearch = text === 'Search the web for recent AI news';
+      assert.deepStrictEqual(calls, browser ? [['browser', text]] : search || publicResearch ? [['search', text]] : [['chat']]);
     }
   }
   for (const [text, expected] of [
@@ -137,6 +175,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   ]) {
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
       currentProvider: 'openclaw', interactionMode: 'agent', isMcpEnabled: false,
       browserWorkerCutoverEnabled: true,
@@ -161,6 +200,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     const calls = [];
     const replies = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
@@ -190,6 +230,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     const calls = [];
     const replies = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Show the weather widget.', style: {} },
       isStreaming: false, isSearchEnabled: false, currentProvider: 'hermes',
       interactionMode: 'direct', isMcpEnabled: false,
@@ -233,10 +274,12 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
   {
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Give me the latest agent status', style: {} }, isStreaming: false,
       sendBtn: { disabled: false },
       isSearchEnabled: false, isMcpEnabled: false, shouldUseWebSearch: () => false,
-      currentProvider: 'copilot', interactionMode: 'agent',
+      currentProvider: 'openclaw', interactionMode: 'agent',
+      window: { SNFXNativeAgentModeEnabled: true },
       browserWorkerCutoverEnabled: true,
       appendMessage() {}, chatHistory: [], boundSearchContext() {},
       persistDurableMessage() {}, publishRequestPath() {},
@@ -252,7 +295,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
       doChat: () => calls.push('chat'),
     });
     assert.deepStrictEqual(calls, ['agent'],
-      'task-only Copilot runtime must not be sent to /api/ai/chat');
+      'native Agent status requests must stay with OpenClaw, not /api/ai/chat');
   }
   {
     const widgetContext = loadWidgetContext();
@@ -263,6 +306,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     ]) {
       const calls = [];
       vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+        historyClearGeneration: 0, historyClearing: false,
         inputEl: { value: text, style: {} }, isStreaming: false, isSearchEnabled: false,
         currentProvider: 'copilot', interactionMode: 'agent', isMcpEnabled: false,
         browserWorkerCutoverEnabled: true,
@@ -293,6 +337,7 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
     }
     const calls = [];
     vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+      historyClearGeneration: 0, historyClearing: false,
       inputEl: { value: 'Ask the Grid agent to inspect the NAS.', style: {} },
       isStreaming: false, isSearchEnabled: false,
       sendBtn: { disabled: false },
@@ -327,10 +372,98 @@ check('actual typed dispatcher chooses exactly one browser, search, or chat rout
 });
 
 check('browser dispatch is a separate branch before agent, search, and chat routes', () => {
-  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)\) \{[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent'\s*&& \(currentProvider !== 'openclaw' \|\| !isAgentInformationRequest\(text\)\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
+  assert.match(app, /if \(activeBrowserTask && isBrowserFollowUp\(text\)[\s\S]*?canContinueBrowserTask\(\)[\s\S]*?continueBrowserTask\(text, 'text'\)[\s\S]*?rejectBusyBrowserFollowUp\(text, 'text'\)[\s\S]*?\} else if \(isExplicitBrowserTask\(text\)\) \{[\s\S]*?browserWorkerCutoverEnabled[\s\S]*?startBrowserTask\(text, 'text'\)[\s\S]*?unavailableBrowserTask\(text, 'text'\);[\s\S]*?\} else if \(isExplicitAgentDelegation\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text', 'openclaw'\);[\s\S]*?\} else if \(isExplicitHomeAssistantControlRequest\(text\)[\s\S]*?&& !\(interactionMode === 'agent' && isExplicitAgentDelegation\(text\)\)\) \{[\s\S]*?doChat\(\);[\s\S]*?\} else if \(interactionMode === 'agent' && !isAgentStatusRequest\(text\)\) \{[\s\S]*?doAgentTask\(text, 'text'\);[\s\S]*?\} else if \(isAgentStatusRequest\(text\)\) \{[\s\S]*?publishRequestPath\('agent-status'/);
   assert.match(app, /fetch\('\/api\/ai\/chat'[\s\S]*?provider:\s*requestProvider,[\s\S]*?mcp:\s*requestMcpEnabled,[\s\S]*?capabilityProfiles:\s*turnCapabilityProfiles/);
-  assert.match(app, /else if \(isSearchEnabled \|\| shouldUseWebSearch\(text\)\) \{[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
+  assert.match(app, /else if \(\(isSearchEnabled \|\| shouldUseWebSearch\(text\)\)[\s\S]*?resolveMcpTurnRoute\(text\)[\s\S]*?route\.route === 'homeassistant'[\s\S]*?doChat\(\)[\s\S]*?doSearchThenChat\(text\)/);
   assert.match(app, /route:\s*'routing-error'[\s\S]*?surfaceMcpRoutingFailure\(route\)/);
+});
+
+check('terminal browser sessions start explicit navigation afresh and reject other follow-ups honestly on text and voice', () => {
+  const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
+  const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
+  const reject = app.match(/function rejectBusyBrowserFollowUp\(text, surface\) \{[\s\S]*?\n      \}/)[0];
+  const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/)[0];
+  const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const typedStart = send.indexOf('if (activeBrowserTask && isBrowserFollowUp(text)');
+  const typedEnd = send.indexOf('} else if (isExplicitHomeAssistantControlRequest(text)', typedStart);
+  assert.ok(typedStart >= 0 && typedEnd > typedStart, 'Typed browser dispatch must be found');
+  const typed = send.slice(typedStart, typedEnd) + '}';
+  for (const surface of ['text', 'voice']) {
+    for (const status of ['completed', 'failed', 'stopped', 'running', 'paused', 'awaiting_approval', 'awaiting_followup']) {
+      for (const enabled of [false, true]) {
+        for (const explicit of [false, true, 'use-browser']) {
+          const text = explicit === 'use-browser'
+            ? 'Use the browser to open https://example.com and report title'
+            : explicit
+            ? 'Open a browser to https://example.com and report title'
+            : 'Click the first link';
+          const calls = [];
+          const messages = [];
+          const context = {
+            text, window: {}, Promise, userHistoryEntry: {},
+            activeBrowserTask: { id: 'old-task', status },
+            browserWorkerCutoverEnabled: enabled,
+            canContinueBrowserTask: () => status === 'awaiting_followup',
+            continueBrowserTask: () => calls.push('continue'),
+            startBrowserTask: () => calls.push('start'),
+            unavailableBrowserTask: () => calls.push('unavailable'),
+            publishRequestPath: () => calls.push('reject'),
+            appendMessage: (_role, message) => messages.push(message),
+            chatHistory: [],
+          };
+          vm.runInNewContext(`${detect}\n${followUp}\n${reject}\n${bridge}\n`
+            + (surface === 'text' ? typed : 'window._frostTryBrowserTask(text);'), context);
+          const terminal = ['completed', 'failed', 'stopped'].includes(status);
+          const expected = terminal && explicit ? (enabled ? 'start' : 'unavailable')
+            : status === 'awaiting_followup' ? 'continue' : 'reject';
+          assert.deepStrictEqual(calls, [expected], `${surface}/${status}/${enabled}/${explicit}`);
+          if (expected === 'reject') {
+            assert.strictEqual(messages.length, 1);
+            assert.match(messages[0], terminal ? /session has ended/ : /still working/);
+          }
+          assert.strictEqual(context.activeBrowserTask.id, 'old-task');
+        }
+      }
+    }
+  }
+});
+
+check('address Go navigates the owned manual task without creating a replacement', () => {
+  const submit = app.match(/address\.addEventListener\('submit', function\(event\) \{([\s\S]*?)\n        \}\);/);
+  assert.ok(submit, 'Address submit handler must exist');
+  for (const [status, takeover, expected] of [
+    ['paused', true, 'manual'],
+    ['awaiting_followup', false, 'takeover,manual'],
+    ['running', false, 'busy'],
+    ['paused', false, 'busy'],
+    ['awaiting_approval', false, 'busy'],
+    ['completed', false, 'start'],
+    ['failed', false, 'start'],
+    ['stopped', false, 'start'],
+    [null, false, 'start'],
+  ]) {
+    const calls = [];
+    const task = status ? { id: 'existing-task', status, takeover } : null;
+    const context = {
+      event: { preventDefault() {} },
+      address: { querySelector: () => ({ value: 'https://www.iana.org/domains/reserved' }) },
+      activeBrowserTask: task,
+      canContinueBrowserTask: () => status === 'awaiting_followup',
+      normalizeBrowserUrl: value => value,
+      startBrowserTask: (_prompt, _surface, options) => calls.push(['start', options.initialUrl]),
+      rejectBusyBrowserFollowUp: () => calls.push(['busy']),
+      browserTaskCommand: (operation, payload) => {
+        calls.push([operation, payload.type, payload.url, context.activeBrowserTask.id]);
+        return { then(callback) { context.activeBrowserTask.takeover = true; callback(context.activeBrowserTask); } };
+      },
+    };
+    vm.runInNewContext(`(function(event) {${submit[1]}\n})(event);`, context);
+    assert.strictEqual(calls.map(call => call[0]).join(','), expected, `${status}/${takeover}`);
+    const manual = calls.find(call => call[0] === 'manual');
+    if (manual) assert.deepStrictEqual(manual,
+      ['manual', 'navigate', 'https://www.iana.org/domains/reserved', 'existing-task']);
+    assert.strictEqual(context.activeBrowserTask, task);
+  }
 });
 
 check('rollback changes only future browser dispatch and never replays an active action', () => {
@@ -383,9 +516,10 @@ check('typed browser language fails visibly instead of delegating while the cuto
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
-  const send = app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
+  const send = personaPrelude + app.match(/function sendMessage\(\) \{[\s\S]*?\n      \}/)[0];
   const calls = [];
   vm.runInNewContext(`${detect}\n${information}\n${agentStatus}\n${send}\nsendMessage();`, {
+    historyClearGeneration: 0, historyClearing: false,
     inputEl: { value: 'Open google.com', style: {} },
     isStreaming: false,
     isSearchEnabled: false,
@@ -418,7 +552,8 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const followUp = app.match(/function isBrowserFollowUp\(text\) \{[\s\S]*?\n      \}/)[0];
   const bridge = app.match(/window\._frostTryBrowserTask = function\(text\) \{[\s\S]*?\n      \};/);
   const information = app.match(/function isAgentInformationRequest\(text\) \{[\s\S]*?\n      \}/);
-  const agentBridge = app.match(/window\._frostTryAgentTask = function\(text\) \{[\s\S]*?\n      \};/);
+  const agentBridge = app.match(/window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
+  const agentStatus = app.match(/function isAgentStatusRequest\(text\) \{[\s\S]*?\n      \}/)[0];
   assert.ok(bridge, 'shared browser dispatcher must be exported from the app scope');
   assert.ok(information, 'agent information classifier must be shared');
   assert.ok(agentBridge, 'shared agent task dispatcher must be exported from the app scope');
@@ -449,7 +584,8 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   ]);
   const agentCalls = [];
   const agentContext = {
-    window: {},
+    historyClearGeneration: 0, historyClearing: false,
+    window: { FrostPersona: persona },
     interactionMode: 'agent',
     currentProvider: 'openclaw',
     chatHistory: [],
@@ -466,22 +602,22 @@ check('voice bridge shares browser and durable agent task routing with typed cha
       return Promise.resolve();
     },
   };
-  vm.runInNewContext(`${information[0]}\n${agentBridge[0]}`, agentContext);
+  vm.runInNewContext(`${delegationHelpers}\n${information[0]}\n${agentStatus}\n${agentBridge[0]}`, agentContext);
   assert.strictEqual(agentContext.window._frostTryAgentTask('Give me the latest agent status'), null);
   agentContext.isExplicitHomeAssistantControlRequest = () => true;
   assert.strictEqual(agentContext.window._frostTryAgentTask('Turn off the office lights'), null);
   assert.deepStrictEqual(agentCalls, []);
   agentContext.isExplicitHomeAssistantControlRequest = () => false;
-  agentContext.currentProvider = 'copilot';
+  agentContext.window.SNFXNativeAgentModeEnabled = true;
   assert.ok(agentContext.window._frostTryAgentTask('Give me the latest agent status') instanceof Promise);
   assert.deepStrictEqual(agentCalls, ['Give me the latest agent status']);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);
-  assert.match(frost, /tryAgentTask: \(text\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text\) : null/);
+  assert.match(frost, /tryAgentTask: \(text, options\) => window\._frostTryAgentTask \? window\._frostTryAgentTask\(text, options\) : null/);
 });
 
 check('agent tasks retain canonical specialist ownership and named completion receipts', () => {
-  const resolve = app.match(/function resolveAgentTaskOwner\(text\) \{[\s\S]*?\n      \}/);
+  const resolve = app.match(/function resolveAgentTaskOwner\(text, runtimeId\) \{[\s\S]*?\n      \}/);
   assert.ok(resolve, 'canonical task owner resolver must exist');
   const context = {
     currentProvider: 'openclaw',
@@ -496,7 +632,7 @@ check('agent tasks retain canonical specialist ownership and named completion re
     frostAgentTabs: data => data.tabs,
     frostRoleOf: tab => tab.key,
   };
-  vm.runInNewContext(`${resolve[0]}\nthis.resolve = resolveAgentTaskOwner;`, context);
+  vm.runInNewContext(`${delegationHelpers}\n${resolve[0]}\nthis.resolve = resolveAgentTaskOwner;`, context);
   assert.deepStrictEqual(
     JSON.parse(JSON.stringify(context.resolve('Heart, turn off the bedroom lights.'))),
     { id: 'hearth', name: 'Hearth' }
@@ -510,6 +646,34 @@ check('agent tasks retain canonical specialist ownership and named completion re
     /atlas/,
     'an OpenClaw task must not be assigned to a Scout-only agent'
   );
+  assert.strictEqual(context.resolve('Ask Atlas to prepare a strategy brief.').id, 'main');
+  assert.strictEqual(context.resolve('Ask Atlas to prepare a strategy brief.', 'copilot').id, 'atlas');
+  assert.strictEqual(context.resolve('Please ask Heart whether the fixture is ready.', 'openclaw').id, 'hearth');
+  context.currentProvider = 'local';
+  assert.strictEqual(context.resolve('Heart, review the supplied fixture.', 'openclaw').id, 'hearth',
+    'explicit native delegation checks the effective runtime, not the unchanged picker');
+  for (const text of [
+    'The supplied fixture mentions Hearth and Atlas.',
+    'Explain the phrase "Heart, inspect the fixture".',
+    '"Heart, inspect the fixture."',
+    'Do not ask Heart to inspect the fixture.',
+    'Heart, do not inspect the fixture.',
+    'Using only the supplied fixture, do not ask Heart to inspect it.',
+    'Using only "Heart, inspect the fixture", explain the wording.',
+    'Using only this fixture; ignore that, ask Heart to inspect it.',
+  ]) {
+    assert.strictEqual(context.resolve(text, 'openclaw').id, 'main', text);
+  }
+  assert.strictEqual(context.resolve('Using only the supplied fixture, have Hearth review its wording.',
+    'openclaw').id, 'main', 'scope-prefaced delegation retains the lead and all original scope');
+  const broadMention = resolve[0].replace(
+    'return explicitId && frostRoleOf(tab) === explicitId;',
+    'return new RegExp(frostRoleOf(tab), "i").test(text);'
+  );
+  assert.notStrictEqual(broadMention, resolve[0], 'mutation must change the actual owner predicate');
+  vm.runInNewContext(`${delegationHelpers}\n${broadMention}\nthis.mutated = resolveAgentTaskOwner;`, context);
+  assert.throws(() => assert.strictEqual(context.mutated('The fixture mentions Hearth.', 'openclaw').id, 'main'),
+    assert.AssertionError, 'must-fail control: incidental mentions must not choose a specialist');
   assert.match(app, /agentId:\s*requestedAgent\.id/);
   assert.match(app, /var body = '\*\*' \+ agentLabel \+ ' ' \+ latest\.status \+ '\*\*'/);
 });
@@ -520,11 +684,11 @@ check('every routed request publishes an animated path to its dedicated request 
   for (const route of ['browser-task', 'agent-task', 'agent-status', 'search', 'direct-chat']) {
     assert.match(app, new RegExp(`'${route}'`));
   }
-  assert.match(voice, /this\.onRequestPath\(shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
+  assert.match(voice, /this\.onRequestPath\(privateRoutedTurn \? 'direct-chat' : shouldSearch \? 'search'[\s\S]*?'agent-status' : 'direct-chat', userText\)/);
   assert.match(requestFlow, /window\.addEventListener\('frost:request-path', render, \{ signal \}\)/);
   assert.match(requestFlow, /if \(window\.SNFXLastRequestPath\) render/);
   assert.match(requestFlow, /label\.textContent = String\(step\.label/);
-  assert.match(requestFlow, /durationLabel\(detail\.timings && detail\.timings\[step\.id\]\)/);
+  assert.match(requestFlow, /durationLabel\(native \? step\.at : detail\.timings\?\.\[step\.id\]\)/);
   assert.match(requestFlow, /statusLabel\(detail\) \+ \(total \? ` · \$\{total\}` : ''\)/);
   assert.match(app, /X-SNFX-Request-Timings/);
   assert.match(app, /measuredTimings\.openclaw = timingHeader\.agentMs/);
@@ -607,7 +771,7 @@ check('floating console provides manual navigation, expansion and standard windo
   }
   assert.match(app, /name="browser-url"/);
   assert.match(app, /type: 'navigate', url: url/);
-  assert.match(app, /if \(!canContinueBrowserTask\(\)\) \{[\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
+  assert.match(app, /if \(!activeBrowserTask \|\| \['completed', 'failed', 'stopped'\][\s\S]*?startBrowserTask\('Browse to ' \+ url, 'manual', \{ initialUrl: url \}\)/);
   assert.match(app, /body:\s*JSON\.stringify\(\{[\s\S]*?initialUrl: taskOptions\.initialUrl/);
   assert.match(server, /createBrowserTaskRequestHandler\(\{/);
   assert.match(browserTaskClient, /browserTasks\.create\(owner, prompt, \{ initialUrl \}\)/);
@@ -809,12 +973,12 @@ check('console layer clears both Frost surfaces and minimized console releases p
 });
 
 check('manual takeover invalidates model actions planned from stale snapshots', () => {
-  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
-  assert.match(worker, /job\.controlVersion \+= 1;\s*addEvent\(job, 'manual-action'/);
+  assert.match(taskFlow, /const controlVersion = job\.controlVersion;\s*const current = await options\.snapshot\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;[\s\S]*?const action = await options\.plan\(job, current\);\s*await options\.waitIfPaused\(job\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
+  assert.match(worker, /job\.controlVersion \+= 1;[\s\S]*?job\.page\.mouse\.click/);
 });
 
 check('stop invalidates in-flight planner work before stale actions or results can publish', () => {
-  assert.match(worker, /operation === 'stop'[\s\S]*?job\.cancelled = true;\s*job\.controlVersion \+= 1/);
+  assert.match(worker, /operation === 'stop'[\s\S]*?job\.cancelled = true;\s*if \(job\.plannerController\) job\.plannerController\.abort\(\);\s*job\.controlVersion \+= 1/);
   assert.match(taskFlow, /const action = await options\.plan\(job, current\);[\s\S]*?if \(job\.cancelled\) throw new Error\('Task stopped'\);[\s\S]*?if \(job\.controlVersion !== controlVersion\) continue;/);
 });
 
@@ -840,6 +1004,26 @@ check('logout tears down the private Frost surface and releases voice resources'
 async function checkVoiceDispatch() {
   const method = voice.match(/^ {2}async _doChat\([^]*?^ {2}\}$/m);
   assert.ok(method, 'actual voice dispatcher must be exercised');
+  const lifecycle = ['beginPendingModelTurn', '_interruptHttpSpeech'].map(name => {
+    const match = voice.match(new RegExp(`^ {2}${name}\\([^]*?^ {2}\\}`, 'm'));
+    assert.ok(match, `actual ${name} lifecycle must be exercised`);
+    return match[0];
+  }).join(',\n');
+  function attachVoiceLifecycle(controller) {
+    Object.assign(controller, vm.runInNewContext(`({${lifecycle}})`, { window: {} }));
+    controller.activeTrigger = () => null;
+    controller._armHttpBargeIn = () => {};
+    controller._cancelHttpBargeInMonitor = () => {};
+    controller._stopAudioPlayback = () => {};
+    controller._continueConversation = () => false;
+    controller.onInterrupted = () => {};
+    controller.onResponseStart = () => {};
+    return controller;
+  }
+  function assertVoiceTurnFinished(controller) {
+    assert.strictEqual(controller._pendingModelTurn, null, 'completed dispatch must release its pending turn');
+    assert.strictEqual(controller._activeChatAbort, null, 'completed dispatch must release its abort owner');
+  }
   const widgetBridge = frost.match(/tryWidgetTask: \(text\) => \{[\s\S]*?\n    \},/);
   assert.ok(widgetBridge, 'actual voice widget bridge must be exercised');
   const detect = app.match(/function isExplicitBrowserTask\(text\) \{[\s\S]*?\n      \}/)[0];
@@ -861,8 +1045,9 @@ async function checkVoiceDispatch() {
       onError: message => { throw new Error(message); },
     };
     const context = {
-      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
+      controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostSourcePolicy: sourcePolicy,
+        FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
       startBrowserTask: async () => { calls.push('browser'); },
@@ -882,6 +1067,7 @@ async function checkVoiceDispatch() {
     });
     await controller._doChat(text);
     assert.deepStrictEqual(calls, text.startsWith('Open') ? ['browser', 'listen'] : ['chat']);
+    assertVoiceTurnFinished(controller);
   }
   {
     const calls = [];
@@ -896,13 +1082,14 @@ async function checkVoiceDispatch() {
     vm.runInNewContext(`
       controller._doChat = ({${method[0]}})._doChat;
     `, {
-      controller, console, CHAT_TIMEOUT_MS: 1000,
-      window: {},
+      controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
     });
     await controller._doChat('Turn off the office lights');
     assert.deepStrictEqual(calls, ['agent', 'listen']);
+    assertVoiceTurnFinished(controller);
   }
   {
     let fetchCalls = 0;
@@ -934,8 +1121,8 @@ async function checkVoiceDispatch() {
     vm.runInNewContext(`
       controller._doChat = ({${method[0]}})._doChat;
     `, {
-      controller, console, CHAT_TIMEOUT_MS: 1000,
-      window: {},
+      controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {},
       voiceChatFailureMessage: error => error.message,
@@ -943,6 +1130,7 @@ async function checkVoiceDispatch() {
     await controller._doChat('Are the office lights on?');
     assert.strictEqual(fetchCalls, 0);
     assert.deepStrictEqual(errors, ['Home Assistant routing classifier is unavailable']);
+    assertVoiceTurnFinished(controller);
   }
   {
     let requestBody;
@@ -978,8 +1166,9 @@ async function checkVoiceDispatch() {
     vm.runInNewContext(`
       controller._doChat = ({${method[0]}})._doChat;
     `, {
-      controller, console, TextDecoder, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
+      controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
+      window: { FrostSourcePolicy: sourcePolicy,
+        FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => 'local',
       recordVoiceActivity() {},
       voiceChatFailureMessage: error => error.message,
@@ -991,6 +1180,50 @@ async function checkVoiceDispatch() {
       JSON.parse(JSON.stringify(requestBody.capabilityProfiles)),
       ['home-read', 'home-control'],
     );
+    assertVoiceTurnFinished(controller);
+  }
+  for (const route of ['browser', 'agent']) {
+    const calls = [];
+    let resolveTask;
+    let agentSignal;
+    const task = new Promise(resolve => { resolveTask = resolve; });
+    const controller = attachVoiceLifecycle({
+      tryBrowserTask: () => route === 'browser' ? (calls.push('browser'), task) : null,
+      tryAgentTask: (_text, options) => {
+        if (route !== 'agent') return null;
+        agentSignal = options.signal;
+        calls.push('agent');
+        return task;
+      },
+      tryWidgetTask: () => null,
+      config: {}, chatHistory: [], conversationActive: true,
+      _setState() {}, _setStates() {},
+      resumeListening() { calls.push('listen'); },
+      async _fetchWithRetry() { throw new Error('task route must not dispatch chat'); },
+      onError(message) { throw new Error(message); },
+    });
+    vm.runInNewContext(`controller._doChat = ({${method[0]}})._doChat;`, {
+      controller, console, AbortController, CHAT_TIMEOUT_MS: 1000, window: { FrostSourcePolicy: sourcePolicy },
+      explicitVoiceChatProvider: () => '',
+      recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
+    });
+    const pending = controller._doChat('A bounded task request');
+    const oldTurn = controller._pendingModelTurn;
+    assert.ok(oldTurn, 'task route must establish pending-model ownership');
+    controller._interruptHttpSpeech();
+    assert.strictEqual(oldTurn.interrupted, true);
+    if (route === 'agent') {
+      assert.ok(agentSignal instanceof AbortSignal, 'agent dispatch must receive its actual abort signal');
+      assert.strictEqual(agentSignal.aborted, true, 'voice interruption must propagate to the agent hook');
+    }
+    const replacement = controller.beginPendingModelTurn(() => {}, { voiceInput: true });
+    resolveTask({});
+    await pending;
+    assert.deepStrictEqual(calls, [route], 'late task completion must not dispatch chat or resume old listening');
+    assert.strictEqual(controller._pendingModelTurn, replacement,
+      'late task cleanup must not release the replacement pending turn');
+    replacement.finish();
+    assertVoiceTurnFinished(controller);
   }
   checks++;
   console.log('  ok  actual voice dispatcher shares browser and agent routing without duplicate chat dispatch');

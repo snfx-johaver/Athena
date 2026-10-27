@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const rag = require('../social/embeddings');
 const siteKnowledge = require('../lib/siteKnowledgeSources');
 const embeddingStatus = require('../public/js/embedding-status');
@@ -390,6 +391,70 @@ async function withFetch(fake, fn) {
   const shouldUseSiteRag = new Function(`${ragIntentMatch[0]}; return shouldUseSiteRag;`)();
   assert.strictEqual(shouldUseSiteRag('Reply with exactly RECOVERY_OK and nothing else.'), false);
   assert.strictEqual(shouldUseSiteRag('What is in my latest Daily Brief?'), true);
+  for (const query of [
+    'What is 17 times 23?',
+    'Explain recursion in one sentence.',
+    'What is the latest weather forecast?',
+    'Summarize the following text: The website has three boards.',
+    'Summarize this paragraph: My website has a Daily Brief.',
+    'Summarize this: My website has Frost boards.',
+    'Translate the sentence: "The Daily Brief is ready."',
+    'What is the latest Node release?',
+    'What is the status of WhatsApp?',
+  ]) {
+    assert.strictEqual(shouldUseSiteRag(query), false, `irrelevant retrieval control: ${query}`);
+  }
+  for (const query of [
+    'Summarize my website in two sentences.',
+    'What is in our knowledge base?',
+    'Explain the Grid tabs.',
+    'Find the current Frost board.',
+  ]) {
+    assert.strictEqual(shouldUseSiteRag(query), true, `legitimate site grounding: ${query}`);
+  }
+  let retrievalCalls = 0;
+  const withSiteRagSource = serverSource.slice(
+    serverSource.indexOf('async function withSiteRag'),
+    serverSource.indexOf('async function withAgentBoardContext'),
+  );
+  const applyRag = new Function('loadSocialSettings', 'setSiteRagHeaders', 'agentBoardContext',
+    'siteEmbeddings', 'getSiteRagConfig',
+    `${ragIntentMatch[0]}\n${withSiteRagSource}\nreturn withSiteRag;`)(
+    () => ({ embeddings: { enabled: true } }),
+    (res, state, sources = []) => { res.state = state; res.sources = sources; },
+    { detectAgentBoardRequest: () => null },
+    {
+      search: async () => {
+        retrievalCalls += 1;
+        return [{
+          source_type: 'site_content', source_id: 'site', title: 'Site overview',
+          content: 'The website includes a knowledge base.', similarity: 0.9,
+          metadata: { url: '/overview' },
+        }];
+      },
+      buildContext: rag.buildContext,
+    },
+    () => ({}),
+  );
+  for (const content of [
+    'What is 17 times 23?',
+    'Summarize the supplied text: The website is online.',
+    'What is the weather tomorrow?',
+  ]) {
+    const messages = [{ role: 'user', content }];
+    const response = {};
+    assert.strictEqual(await applyRag(messages, { session: {} }, response), messages);
+    assert.strictEqual(response.state, 'not_requested');
+    assert.deepStrictEqual(response.sources, []);
+  }
+  assert.strictEqual(retrievalCalls, 0, 'irrelevant requests never call embedding retrieval');
+  const groundedResponse = {};
+  const grounded = await applyRag([{ role: 'user', content: 'Summarize my website.' }],
+    { session: {} }, groundedResponse);
+  assert.strictEqual(retrievalCalls, 1, 'positive control proves the mocked retriever can run');
+  assert.strictEqual(groundedResponse.state, 'ready');
+  assert.strictEqual(groundedResponse.sources.length, 1);
+  assert.match(grounded[0].content, /SITE REFERENCES/);
   assert.match(ragHelper, /if \(!shouldUseSiteRag\(query\)\)[\s\S]*?'not_requested'/);
   const dedupedContext = rag.buildContext([
     {
@@ -407,12 +472,40 @@ async function withFetch(fake, fn) {
   ]);
   assert.strictEqual(dedupedContext.sources.length, 1,
     'duplicate and materially irrelevant sources must not reach citation headers');
-  assert.match(serverSource, /const boardMessages = directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\)/);
+  assert.match(serverSource, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\)/);
   assert.match(serverSource, /withMcpToolInstructions\(modelMessages/);
   assert.match(serverSource, /runOpenclawAgentTurn\(\{[\s\S]*messages: modelMessages/);
   assert.match(serverSource, /surface \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'voice'/);
 
   assert.match(appSource, /function appendRagCitations/);
+  const citationFunction = appSource.slice(
+    appSource.indexOf('      function appendRagCitations('),
+    appSource.indexOf('      function readExecutionVisibility('),
+  );
+  const dom = {
+    createElement: tag => ({ tag, children: [], appendChild(child) { this.children.push(child); } }),
+    createTextNode: text => ({ text }),
+  };
+  const citationContext = { document: dom };
+  vm.runInNewContext(`${citationFunction}\nthis.append = appendRagCitations;`, citationContext);
+  const sources = [{ title: 'First', url: '/first' }, { title: 'Second', url: '/second' }];
+  for (const text of [
+    'The answer needs no site material.',
+    '`[1]` is an example.',
+    '```js\nconst indexes = [1];\n```',
+    'See [1](https://example.test).',
+  ]) {
+    const message = dom.createElement('div');
+    citationContext.append(message, sources, text);
+    assert.strictEqual(message.children.length, 0, `no attribution for unused references: ${text}`);
+  }
+  const citedMessage = dom.createElement('div');
+  citationContext.append(citedMessage, sources, 'The second source supports this [2].');
+  const links = citedMessage.children[0].children.filter(child => child.tag === 'a');
+  assert.strictEqual(links.length, 1);
+  assert.strictEqual(links[0].textContent, '[2] Second', 'filtered badges retain original reference numbers');
+  assert.strictEqual(links[0].href, '/second');
+  assert.match(appSource, /appendRagCitations\(msgDiv, ragSources, assistantText\)/);
   assert.match(appSource, /document\.createElement\('a'\)/);
   assert.match(appSource, /link\.textContent =/);
   assert.doesNotMatch(appSource, /frost-msg-citations[\s\S]{0,500}innerHTML/);

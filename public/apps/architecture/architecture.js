@@ -21,7 +21,6 @@
 // probes. Missing evidence is unknown, never an assumed healthy state.
 
 (function () {
-  const TOPOLOGY_URL = '/api/architecture/topology';
   const STATUS_URL = '/api/architecture/status';
   const REFRESH_URL = '/api/architecture/status/refresh';
   const POLL_MS = 60 * 1000;
@@ -89,7 +88,7 @@
 
   function initialState() {
     return {
-      loaded: false, topology: null, status: null, tab: null, busy: false,
+      loaded: false, topology: null, status: null, tab: null, busy: false, deepLinkApplied: false,
       readings: {},
       routing: { scope: 'system', mode: '3d', motion: true, angle: -20, tilt: 35, zoom: 1, fit: false, selected: null },
     };
@@ -103,6 +102,14 @@
     const r = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
+  }
+
+  function sectionSnapshot(status) {
+    if (!status?.revision || status.topology?.revision !== status.revision
+        || status.topology.tabs.some(tab => tab.revision !== status.revision)) {
+      throw new Error('Architecture returned inconsistent snapshot revisions');
+    }
+    return { status, topology: status.topology };
   }
 
   // Same reasoning as tubeqr.js: prefer app.js's live token, fall back to our
@@ -249,6 +256,35 @@
     el.innerHTML = html;
   }
 
+  function paintStack(host) {
+    const el = host.querySelector('.arch-stack-content');
+    const system = state.status?.system || state.topology?.system;
+    if (!el || !system) return;
+    const focused = el.contains(document.activeElement) ? document.activeElement?.dataset.archComponent : null;
+    const inventory = system.inventory;
+    el.innerHTML = '<p>'
+      + esc(system.coverage.note) + '</p>'
+      + (inventory ? '<p>Placement / capacity inventory: ' + esc(inventory.checkedAt)
+        + '. ' + esc(inventory.source) + '. This date does not refresh with health probes.</p>' : '')
+      + '<div class="grid g3">' + system.layers.map(layer => {
+        const members = system.nodes.filter(node => node.layer === layer.id);
+        return '<div class="node b"><div class="t">' + esc(layer.label) + '</div><div class="d">'
+          + members.map(node => {
+            const evidence = routingEvidence(node);
+            return '<button type="button" class="arch-pill" data-arch-component="' + esc(node.id)
+              + '" title="' + esc(node.detail + ' / ' + evidence.source + ': ' + evidence.reason) + '">'
+              + esc(node.label) + ' <em>' + esc(evidence.badge) + '</em></button>';
+          }).join(' ') + '</div></div>';
+      }).join('') + '</div>';
+    const links = state.topology?.configuration?.links;
+    if (Array.isArray(links)) el.innerHTML += '<h3>Configured application connections</h3><p>'
+      + (links.length ? links.map(link => pill(link.name + (link.state === 'retired-reference'
+        ? ' / retired service; link still configured' : ' / configured, not health-probed'))).join(' ')
+        : 'No infrastructure links configured.')
+      + '</p>';
+    if (focused) el.querySelector('[data-arch-component="' + focused + '"]')?.focus({ preventScroll: true });
+  }
+
   // ---- the dots -------------------------------------------------------------
   function paintDots(host) {
     const nodes = (state.status && state.status.nodes) || {};
@@ -296,8 +332,10 @@
     el.innerHTML = '<span class="arch-age' + (s.stale ? ' is-stale' : '') + '">Checked '
       + esc(ago(s.ageMs)) + (s.stale ? ' — stale' : '') + '.</span>'
       + (s.loki && s.loki.ok
-        ? ' Container liveness over a ' + esc(windowLabel(s.loki.windowMs)) + ' log window.'
-        : ' <span class="arch-warn">Log plane unreachable — container liveness unknown.</span>');
+        ? ' Log observations over a ' + esc(windowLabel(s.loki.windowMs)) + ' window; quiet is not down.'
+        : ' <span class="arch-warn">Log observations unavailable; service health is not inferred.</span>')
+      + (s.discovery ? ' Discovery: ' + esc(s.discovery.completeness) + ' coverage. Revision ' + esc(s.revision) + '.' : '')
+      + (state.error ? ' <span class="arch-error" role="alert">' + esc(state.error) + '</span>' : '');
   }
 
   function paintCounts(host) {
@@ -389,6 +427,7 @@
     let evidence = snapshot?.nodes?.[node.binding]
       || { state: 'unknown', source: 'none', reason: 'not measured' };
     let checkedAt = snapshot?.checkedAt;
+    if (node.inventoryDiscovered) checkedAt = Date.parse(node.observedAt);
     let ttl = snapshot?.ttlMs || SNAPSHOT_TTL_MS;
     const rows = [];
     const add = (label, value) => {
@@ -400,13 +439,34 @@
     add('Layer', currentGraph(model)?.layers?.find(layer => layer.id === node.layer)?.label);
     add('Container', node.container);
     if (node.container) add('Runtime (catalogue)', 'Docker; running state is not polled');
-    const host = model.topology.system?.edges.find(e => e.kind === 'hosting' && e.to === node.id);
-    if (host) add('Host (catalogue)', model.topology.system.nodes.find(n => n.id === host.from)?.label);
+    const graph = currentGraph(model);
+    const hosts = graph?.edges.filter(e => e.kind === 'hosting' && e.to === node.id) || [];
+    for (const host of hosts) add('Host (curated catalogue)',
+      graph.nodes.find(n => n.id === host.from)?.label);
+    if (node.observedHosts?.length) add('Host labels (logs only)', node.observedHosts.join(', '));
+    const inventory = model.topology.system?.inventory;
+    if (inventory) add('Placement inventory date', inventory.checkedAt);
+    for (const [key, value] of Object.entries(inventory?.hosts?.[node.id] || {})) {
+      add('Capacity / ' + key, value === null ? 'Unmeasured' : value);
+    }
+    if (node.id === 'protect') {
+      for (const [key, value] of Object.entries(inventory?.devices || {})) {
+        add('Dated devices / ' + key, value === null ? 'Unmeasured' : value);
+      }
+    }
     if (node.container || node.logNames) add('Recent log evidence', node.logObserved === true
       ? 'Seen in the ' + windowLabel(snapshot?.loki?.windowMs) + ' Loki window'
       : node.logObserved === false ? 'Quiet or not collected; this is not a failure verdict' : 'Not measured');
-    add('Inventory source', node.discovered ? 'Current Loki log window; host and role unclassified'
+    add('Inventory source', node.inventoryDiscovered ? node.source
+      : node.manual ? 'Manual instance overlay; not independently measured'
+        : node.discovered ? 'Current Loki log window; host and role unclassified'
       : node.container ? 'Component catalogue; recent log presence is measured separately' : 'Architectural component');
+    if (node.inventoryDiscovered) {
+      add('Source observed at', node.observedAt);
+      add('Source identity', node.sourceIdentity);
+      add('Inventory freshness', node.stale ? 'stale; source unavailable' : 'Current source receipt; not a health check');
+      for (const [key, value] of Object.entries(node.facts || {})) add('Inventory / ' + key, value);
+    }
     if (provider) {
       add('Configured', provider.configured ? 'yes (not a health check)' : 'no');
       add('Default model', provider.model || 'Gateway-owned; not read by SNFX');
@@ -438,6 +498,8 @@
     if (node.id === 'talk') {
       add('Processing', 'Half-duplex turns; cancellation interrupts playback and processing');
       add('Acoustics', 'Real-device echo rejection is unmeasured');
+      add('Browser relay enabled', config?.voice?.browserTalkEnabled);
+      add('Session ownership', 'SNFX saved conversation and OpenClaw native session transcripts are separate stores');
     }
     if (['talk', 'xtts', 'whisper'].includes(node.id) && config?.voice) {
       add('Frost voice enabled', config.voice.enabled);
@@ -454,6 +516,8 @@
       add('Tools', upstream?.tools);
       add('Transport', upstream?.transport);
       add('Registry state', upstream?.state);
+      add('Hub membership', node.registryListed === true ? 'listed in current snapshot'
+        : node.registryListed === false ? 'not listed; standalone adapter configuration is separate' : 'not measured');
     }
     if (node.id === 'hub') {
       add('Hub probe candidate origins', config?.hubCandidates?.join(', '));
@@ -467,7 +531,11 @@
       add('Meaning', 'Log presence, not end-to-end service health; absence is unknown');
     }
     if (node.id === 'ollama') add('Available models', snapshot?.live?.models?.map(model => model.name).join(', '));
-    if (node.id === 'ollama') add('SNFX default model', config?.providers?.local?.model);
+    if (['ollama', 'vllm'].includes(node.id)) {
+      add('SNFX configured local model', config?.providers?.local?.model);
+      add('SNFX default backend', config?.localBackend);
+      add('Native / worker model selection', 'Separately owned; not inferred from the SNFX default or local inventory');
+    }
     if (node.id === 'xtts') add('Speakers', snapshot?.live?.speakers?.join(', '));
     const gateway = model.readings.gateway;
     if (['gateway', 'hermes-api'].includes(node.id)) {
@@ -503,6 +571,37 @@
       evidence = { state: process.data.db?.connected === true ? 'live'
         : process.data.db?.connected === false ? 'down' : 'unknown', source: 'SNFX DAL',
         reason: 'process connection flag; not a new database probe' };
+    }
+    const keeperCapabilities = model.readings.keeperCapabilities;
+    const capabilities = keeperCapabilities?.data;
+    if (node.id === 'postgres' && capabilities) {
+      add('PostgreSQL version', capabilities.postgres_version);
+      add('Keeper schema ready', capabilities.core_schema?.ready);
+      add('Apache AGE extension version', capabilities.graph?.version || 'not installed');
+      add('pgvector extension version', capabilities.semantic?.version || 'not installed');
+    }
+    if (node.id === 'pgvector' || node.id === 'apache-age') {
+      const semantic = node.id === 'pgvector';
+      const capability = capabilities?.[semantic ? 'semantic' : 'graph'];
+      const installed = Boolean(capability?.version);
+      const storageReady = semantic ? capability?.storage_available === true : installed;
+      const available = capability?.available === true;
+      checkedAt = keeperCapabilities?.checkedAt;
+      ttl = 90000;
+      evidence = !capability
+        ? { state: 'unknown', source: 'Keeper capability query',
+          reason: keeperCapabilities?.error || 'not measured' }
+        : { state: available ? 'live' : storageReady ? 'degraded' : installed ? 'degraded' : 'disabled',
+          source: 'Keeper capability query',
+          reason: available ? 'extension-capability-available'
+            : storageReady ? 'extension-storage-present-but-capability-unavailable'
+              : installed ? 'extension-installed-but-not-ready' : 'extension-not-installed' };
+      add('Extension version', capability?.version || 'not installed');
+      add('Capability available', capability?.available);
+      if (semantic) {
+        add('Vector storage available', capability?.storage_available);
+        add('Embedding provider configured', capability?.provider?.configured);
+      }
     }
     if (node.id === 'direct') {
       add('Process uptime (s)', process?.data?.uptime);
@@ -563,6 +662,12 @@
         add('Run summary received', media?.checkedAt && new Date(media.checkedAt).toISOString());
       }
     }
+    if (node.routeState && (node.id === 'talk' || ['disabled', 'standby', 'unknown'].includes(node.routeState))) {
+      evidence = { state: node.routeState, source: 'configuration', reason: node.routeReason };
+      checkedAt = config?.checkedAt;
+    }
+    add('Route state', node.routeState);
+    add('Route boundary', node.routeReason);
     const expired = checkedAt && Date.now() - new Date(checkedAt).getTime() >= ttl;
     if (expired && !['static', 'self'].includes(evidence.source)) evidence = { ...evidence, state: 'stale' };
     add('Evidence', evidence.source + ' / ' + evidence.reason);
@@ -582,7 +687,7 @@
       if (!response.ok) throw new Error(`Routing map HTTP ${response.status}`);
       return response.json();
     };
-    const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
+    const { topology, status } = sectionSnapshot(await read(STATUS_URL));
     signal.throwIfAborted();
     const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
     Object.assign(model.routing, {
@@ -618,7 +723,12 @@
       note.setAttribute('role', 'status');
       note.textContent = 'Refreshing routing map...';
       try {
-        const [topology, status] = await Promise.all([read(TOPOLOGY_URL), read(STATUS_URL)]);
+        const response = await fetch(REFRESH_URL, {
+          method: 'POST', headers: await postHeaders(), credentials: 'same-origin',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        });
+        if (!response.ok) throw new Error('Architecture refresh HTTP ' + response.status);
+        const { topology, status } = sectionSnapshot(await response.json());
         signal.throwIfAborted();
         Object.assign(model, { topology, status });
         await readOperationalData(model);
@@ -867,11 +977,12 @@
       const bend = Math.max(65, Math.abs(y2 - y1) * 0.45);
       const d = 'M' + a.x + ' ' + y1 + ' C' + a.x + ' ' + (y1 + down * bend)
         + ' ' + b.x + ' ' + (y2 - down * bend) + ' ' + b.x + ' ' + y2;
-      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active ? '' : ' is-muted')
+      const routeAvailable = !['disabled', 'standby', 'unknown'].includes(edge.state);
+      markup += '<g class="arch-routing-edge is-' + esc(edge.kind) + (active && routeAvailable ? '' : ' is-muted')
         + '" data-routing-from="' + esc(edge.from) + '" data-routing-to="' + esc(edge.to) + '">'
-        + '<title>' + esc(edge.label) + '</title>'
+        + '<title>' + esc(edge.label + ' / ' + (edge.state || 'implemented') + ': ' + (edge.reason || 'Not measured traffic')) + '</title>'
         + '<path class="arch-routing-track" d="' + d + '"/>'
-        + '<path class="arch-routing-signal" d="' + d + '"/>'
+        + (routeAvailable ? '<path class="arch-routing-signal" d="' + d + '"/>' : '')
         + '<path class="arch-routing-arrow" d="M' + (b.x - 4) + ' ' + (y2 - down * 8)
           + ' L' + b.x + ' ' + y2 + ' L' + (b.x + 4) + ' ' + (y2 - down * 8) + '"/>'
         + '</g>';
@@ -935,7 +1046,8 @@
               + '" aria-label="' + esc(FACT_LABELS[key] || key) + '"></progress>' : '') + '</dd></div>').join('') + '</dl><h4>Connections</h4><ul>'
         + connections.map(edge => '<li><button type="button" data-routing-inspect="' + esc(edge.from) + '">'
           + esc(names.get(edge.from)) + '</button> → <button type="button" data-routing-inspect="' + esc(edge.to)
-          + '">' + esc(names.get(edge.to)) + '</button>: ' + esc(edge.label) + '</li>').join('') + '</ul>'
+          + '">' + esc(names.get(edge.to)) + '</button>: ' + esc(edge.label)
+          + ' / ' + esc(edge.state || 'implemented') + ': ' + esc(edge.reason || 'Not measured traffic') + '</li>').join('') + '</ul>'
       : '<p>Select a component to inspect its effective configuration, timestamped status and connections. '
         + 'Configured means enabled, logging means Loki saw logs, unknown means no health measurement. '
         + 'Animation is illustrative, not measured activity. Reduced-motion settings stop all line animations.</p>';
@@ -1020,6 +1132,7 @@
     clearUniverses(host);
     panel.innerHTML = tab.html;
     panel.dataset.archTab = tab.id;
+    panel.dataset.archRevision = t.revision || '';
     compactArchitecturePanel(panel);
     paintRouting(host);
     panel.setAttribute('aria-labelledby', 'arch-tab-' + tab.id);
@@ -1030,6 +1143,7 @@
     });
     updateExpandControl(host);
     paintDots(host);
+    paintStack(host);
   }
 
   function updateExpandControl(host) {
@@ -1058,8 +1172,8 @@
       paintFigures(host);
       paintLists(host);
       const panel = host.querySelector('.arch-panel');
-      if (!panel || panel.dataset.archTab !== state.tab) paintTab(host);
-      else { paintDots(host); paintRouting(host); }
+      if (!panel || panel.dataset.archTab !== state.tab || panel.dataset.archRevision !== (state.topology?.revision || '')) paintTab(host);
+      else { paintDots(host); paintRouting(host); paintStack(host); }
     });
   }
 
@@ -1104,15 +1218,14 @@
         method: 'POST',
         headers: await postHeaders(),
         credentials: 'same-origin',
+        signal: AbortSignal.timeout(15000),
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      const status = await r.json();
+      const section = sectionSnapshot(await r.json());
       if (state !== current) return;
-      state.status = status;
+      Object.assign(state, section, { error: null });
       await readOperationalData(current);
-      const topology = await getJSON(TOPOLOGY_URL);
       if (state !== current) return;
-      state.topology = topology;
     } catch (err) {
       if (state !== current) return;
       // A failed refresh must not repaint the page as healthy OR as dead. The
@@ -1120,9 +1233,12 @@
       // age, and the button says what happened. Rate limiting lands here too,
       // which is why the wording is about the refresh and not about the estate.
       btn.textContent = 'Refresh failed';
+      state.error = 'Architecture refresh failed: ' + err.message + '. Previous snapshot retained with its original age.';
+      paintAll();
       setTimeout(() => {
         btn.textContent = 'Refresh now';
         btn.disabled = false;
+        if (state !== current) return;
         state.busy = false;
       }, 4000);
       return;
@@ -1211,8 +1327,17 @@
       e.preventDefault();
       node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    host.addEventListener('click', (e) => {
+    host.addEventListener('click', async (e) => {
       const state = currentState();
+      const stackComponent = e.target.closest('[data-arch-component]');
+      if (stackComponent) {
+        const result = await window.openArchitectureComponent(stackComponent.dataset.archComponent);
+        if (!result.ok && state === currentState()) {
+          const message = host.querySelector('.arch-meta-text');
+          if (message) message.textContent = result.error;
+        }
+        return;
+      }
       if (suppressClick) {
         suppressClick = false;
         if (e.target.closest('.arch-routing-viewport')) return;
@@ -1316,6 +1441,7 @@
   async function readOperationalData(current) {
     const urls = {
       gateway: '/api/frost/gateway/status',
+      keeperCapabilities: '/api/frost/keeper/capabilities',
       pulse: '/api/frost/pulse',
       widgets: '/api/frost/widgets/data',
       process: '/api/telemetry',
@@ -1334,9 +1460,9 @@
     const current = state;
 
     try {
-      const topology = await getJSON(TOPOLOGY_URL);
+      const section = sectionSnapshot(await getJSON(STATUS_URL));
       if (state !== current) return;
-      state.topology = topology;
+      Object.assign(state, section, { error: null });
     } catch (err) {
       if (state !== current) return;
       list.forEach(host => {
@@ -1361,34 +1487,39 @@
       }
     });
 
-    // Status is fetched separately and is allowed to fail. Content without
-    // status is still worth reading; every dot is then `unknown`, which is
-    // exactly what it is.
-    try {
-      const [status] = await Promise.all([getJSON(STATUS_URL), readOperationalData(current)]);
-      if (state !== current) return;
-      state.status = status;
-    } catch (err) {
-      if (state !== current) return;
-      state.status = null;
-    }
+    await readOperationalData(current);
+    if (state !== current) return;
     paintAll();
 
     if (state !== current) return;
+    if (!state.deepLinkApplied) {
+      state.deepLinkApplied = true;
+      const component = new URLSearchParams(window.location.search).get('architectureComponent');
+      if (component) {
+        const result = await window.openArchitectureComponent(component);
+        if (state !== current) return;
+        if (!result.ok) {
+          list.forEach(host => {
+            const message = host.querySelector('.arch-meta-text');
+            if (message) message.textContent = result.error;
+          });
+        }
+      }
+    }
     // Operational endpoints refresh each minute; the Architecture sweep retains its server TTL.
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
       if (document.hidden || !Array.from(hosts()).some(host => host.getClientRects().length)) return;
       try {
-        const [status, topology] = await Promise.all([
-          getJSON(STATUS_URL), getJSON(TOPOLOGY_URL), readOperationalData(current),
+        const [status] = await Promise.all([
+          getJSON(STATUS_URL), readOperationalData(current),
         ]);
         if (state !== current) return;
-        state.status = status;
-        state.topology = topology;
+        Object.assign(state, sectionSnapshot(status), { error: null });
         paintAll();
       } catch (err) {
         if (state !== current) return;
+        state.error = 'Architecture update failed: ' + err.message + '. Previous snapshot retained.';
         hosts().forEach(host => {
           const button = host.querySelector('.arch-refresh');
           if (button) button.textContent = 'Update failed: ' + err.message;

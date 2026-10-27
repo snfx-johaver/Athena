@@ -1,0 +1,30 @@
+.snfx-code-rain {
+  position: fixed;
+  inset: 0;
+  /* Cancel base.css's global 80% shell density for this viewport surface. */
+  zoom: 1.25;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+  contain: strict;
+}
+
+.snfx-code-rain[hidden] {
+  display: none;
+}
+
+.snfx-nav-controls .code-rain-toggle.active {
+  color: #00d4ff;
+  border-color: rgba(0, 212, 255, .35);
+}
+
+[data-theme="light"] .snfx-nav-controls .code-rain-toggle.active {
+  color: #245dff;
+  border-color: rgba(36, 93, 255, .35);
+}
+
+.snfx-nav-controls .code-rain-toggle:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}

@@ -1,0 +1,323 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { createKeeperRepository } = require('../../migrate/keeperRepository');
+const { applyKeeperMigration, applyKeeperExtensionsMigration } = require('../../migrate/keeperMigration');
+const { createKeeperExtensions, graphName } = require('../../lib/keeperExtensions');
+const { write, verify } = require('../../scripts/keeper-native-import');
+
+async function runKeeperExtensionAcceptance(pool) {
+  let checks = 0;
+  async function check(name, action) {
+    await action();
+    checks++;
+    console.log(`  ok real extensions: ${name}`);
+  }
+  const server = await pool.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version");
+  assert.match(server.rows[0].db, /^keeper_test_/);
+  assert(server.rows[0].version >= 170000 && server.rows[0].version < 180000, 'Acceptance target must be PostgreSQL17');
+  await applyKeeperMigration(pool);
+  await applyKeeperExtensionsMigration(pool);
+  await applyKeeperExtensionsMigration(pool);
+  const repository = createKeeperRepository(pool);
+  const owner = 'fixture-' + randomUUID();
+  const other = 'fixture-' + randomUUID();
+  const configured = { baseUrl: 'http://fixture.invalid', model: 'keeper-fixture-3d', dimensions: 3 };
+  const embed = async input => input.includes('south') ? [0, 1, 0] : [1, 0, 0];
+  const service = createKeeperExtensions(pool, { embeddingConfig: configured, generateEmbedding: embed });
+  const now = Date.now();
+  const time = offset => new Date(now + offset).toISOString();
+  const source = { system: 'extension-fixture', key: 'explicit-source-revision' };
+  async function entity(scope, key, kind = 'service') {
+    return repository.resolveEntity(scope, {
+      idempotency_key: randomUUID(), kind, name: key, observed_at: time(-10000),
+      identities: [{ namespace: 'fixture', key }],
+    });
+  }
+  const a = await entity(owner, 'node-a');
+  const b = await entity(owner, 'node-b');
+  const c = await entity(owner, 'node-c');
+  const foreign = await entity(other, 'node-a');
+  function observation(subject, overrides = {}) {
+    return {
+      idempotency_key: randomUUID(), expected_revision: 0, entity_id: subject,
+      kind: 'fact', predicate: 'region', value: 'north', source,
+      observed_at: time(-10000), valid_from: time(-10000), ...overrides,
+    };
+  }
+  const ab = await repository.writeObservation(owner, observation(a.id, {
+    kind: 'relationship', target_id: b.id, predicate: 'depends_on',
+  }));
+  const bc = await repository.writeObservation(owner, observation(b.id, {
+    kind: 'relationship', target_id: c.id, predicate: 'depends_on',
+  }));
+  const foreignFact = await repository.writeObservation(other, observation(foreign.id));
+  let fact = await repository.writeObservation(owner, observation(a.id));
+  await check('engine identities are installed AGE1.7.0 and pgvector0.8.1, not emulated', async () => {
+    assert.deepEqual(await repository.status(), { ready: true, schema_version: 2 });
+    const capabilities = await service.capabilities();
+    assert.equal(capabilities.graph.available, true);
+    assert.equal(capabilities.graph.version, '1.7.0');
+    assert.equal(capabilities.semantic.available, true);
+    assert.equal(capabilities.semantic.version, '0.8.1');
+    assert.equal(capabilities.semantic.provider.dimensions, 3);
+    assert.notEqual(graphName(owner), graphName(other));
+  });
+  await check('inventory import verifies explicit location edges in AGE and indexes all five revisions', async () => {
+    const scope = 'fixture-import-' + randomUUID();
+    const payload = { batches: [{
+      idempotency_key: 'fixture-import', source: 'homeassistant', observed_at: time(-10000),
+      records: [
+        { key: 'floor:fixture', kind: 'place', name: 'Fixture floor', facts: { source_type: 'floor' } },
+        { key: 'area:fixture', kind: 'place', name: 'Fixture area', facts: { source_type: 'area' },
+          located_in: 'floor:fixture' },
+        { key: 'device:fixture', kind: 'device', name: 'Fixture device', facts: { source_type: 'device' },
+          located_in: 'area:fixture' },
+      ],
+    }] };
+    async function invoke(name, args) {
+      switch (name) {
+        case 'keeper_inventory_reconcile': return repository.inventory(scope, args);
+        case 'keeper_entities_search': return { entities: await repository.listEntities(scope, args) };
+        case 'keeper_observations_search': return { observations: await repository.listObservations(scope, args) };
+        case 'keeper_state_list': return { state: await repository.listState(scope, args) };
+        case 'keeper_capabilities': return { capabilities: await service.capabilities() };
+        case 'keeper_graph_traverse': return { graph: await service.traverse(scope, args) };
+        default: throw new Error('Unexpected isolated inventory tool ' + name);
+      }
+    }
+    const receipts = [];
+    await write(invoke, payload, receipt => receipts.push(receipt));
+    assert.equal(receipts[0].result.changed_observations, 5);
+    assert.equal(receipts[1].result.changed_observations, 0);
+    const verified = await verify(invoke, payload);
+    assert.equal(verified.verified_entities, 3);
+    assert.equal(verified.graph_paths, 2);
+    assert.equal(verified.relationships_inferred, 0);
+    assert.deepEqual([...verified.observation_ids].sort(), [...receipts[0].result.observation_ids].sort());
+    const indexed = await service.index(scope, { observation_ids: verified.observation_ids });
+    assert.equal(indexed.indexed.length, 5);
+    const { rows: [count] } = await pool.query(
+      'SELECT count(*)::int AS total FROM keeper.revisions WHERE owner=$1', [scope]);
+    assert.equal(count.total, 5);
+    await assert.rejects(verify(async (name, args) => name === 'keeper_graph_traverse'
+      ? { graph: { engine: 'apache_age', paths: [] } } : invoke(name, args), payload),
+    /missing from AGE readback/);
+  });
+  await check('actual AGE directed paths contain canonical owned revisions/provenance', async () => {
+    const result = await service.traverse(owner, { entity_id: a.id, depth: 2 });
+    assert.equal(result.engine, 'apache_age');
+    assert(Number.isFinite(Date.parse(result.snapshot.as_of)));
+    assert.deepEqual(result.paths.map(item => item.depth), [1, 2]);
+    assert.deepEqual(result.paths[1].entities.map(item => item.id), [a.id, b.id, c.id]);
+    assert.deepEqual(result.paths[1].relationships.map(item => item.id), [ab.id, bc.id]);
+    assert.equal(result.paths[0].relationships[0].source_key, source.key);
+    assert.equal(result.paths[0].relationships[0].live, false);
+    const client = await pool.connect();
+    try {
+      await client.query("LOAD 'age'");
+      await client.query('BEGIN');
+      await client.query('SET LOCAL search_path=ag_catalog,public');
+      const vertices = await client.query(
+        `SELECT total::text FROM ag_catalog.cypher('${graphName(owner)}',
+          $$MATCH (n:Entity) RETURN count(n)$$) AS (total ag_catalog.agtype)`);
+      assert.equal(Number(vertices.rows[0].total), 3);
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+  });
+  await check('incoming direction, depth and predicate filters execute real Cypher', async () => {
+    const incoming = await service.traverse(owner, { entity_id: c.id, direction: 'incoming', depth: 3 });
+    assert.deepEqual(incoming.paths.map(item => item.depth), [1, 2]);
+    assert.deepEqual(incoming.paths[1].entities.map(item => item.id), [c.id, b.id, a.id]);
+    assert.equal((await service.traverse(owner, { entity_id: a.id, depth: 1 })).paths.length, 1);
+    assert.equal((await service.traverse(owner, { entity_id: a.id, predicate: 'related_to' })).paths.length, 0);
+    assert.equal((await service.traverse(owner, { entity_id: a.id, depth: 2, limit: 1 })).truncated, true);
+  });
+  await check('graph rejects malformed/unbounded input and cross-owner path starts', async () => {
+    for (const input of [
+      { entity_id: 'not-uuid' }, { entity_id: a.id, depth: 4 }, { entity_id: a.id, depth: '2' },
+      { entity_id: a.id, limit: 51 }, { entity_id: a.id, direction: "outgoing'; DROP GRAPH" },
+      { entity_id: a.id, predicate: "x') RETURN n //" },
+    ]) await assert.rejects(service.traverse(owner, input));
+    await assert.rejects(service.traverse(other, { entity_id: a.id }), /Entity not found/);
+    assert.equal((await service.traverse(other, { entity_id: foreign.id })).paths.length, 0);
+    await assert.rejects(repository.writeObservation(owner, observation(a.id, {
+      kind: 'relationship', target_id: foreign.id, predicate: 'depends_on',
+    })), /Entity not found/);
+  });
+  await check('three-hop AGE paths are real and cyclic walks cannot repeat an entity', async () => {
+    const d = await entity(owner, 'node-d');
+    const cd = await repository.writeObservation(owner, observation(c.id, {
+      kind: 'relationship', target_id: d.id, predicate: 'depends_on',
+    }));
+    const ca = await repository.writeObservation(owner, observation(c.id, {
+      kind: 'relationship', target_id: a.id, predicate: 'related_to',
+    }));
+    const paths = await service.traverse(owner, { entity_id: a.id, depth: 3 });
+    assert.deepEqual(paths.paths.map(item => item.depth), [1, 2, 3]);
+    assert.deepEqual(paths.paths[2].entities.map(item => item.id), [a.id, b.id, c.id, d.id]);
+    for (const path of paths.paths) assert.equal(new Set(path.entities.map(item => item.id)).size, path.entities.length);
+    const incoming = await service.traverse(owner, { entity_id: d.id, direction: 'incoming', depth: 3, predicate: 'depends_on' });
+    assert.equal(incoming.paths[2].entities.at(-1).id, a.id);
+    for (const relation of [cd, ca]) {
+      await repository.writeObservation(owner, observation(c.id, {
+        id: relation.id, expected_revision: 1, kind: 'relationship',
+        target_id: relation.target_id, predicate: relation.predicate,
+        status: 'retracted', reason: 'Completed bounded traversal fixture',
+      }));
+    }
+  });
+  await check('correction/retraction immediately replace/remove graph edges, not stale projections', async () => {
+    const corrected = await repository.writeObservation(owner, {
+      ...observation(a.id), id: ab.id, expected_revision: 1, kind: 'relationship',
+      target_id: b.id, predicate: 'depends_on', value: 'corrected-edge', reason: 'Source corrected edge',
+    });
+    const read = await service.traverse(owner, { entity_id: a.id, depth: 2 });
+    assert.equal(read.paths[0].relationships[0].revision, corrected.revision);
+    assert.equal(read.paths[0].relationships[0].value, 'corrected-edge');
+    await repository.writeObservation(owner, {
+      ...observation(b.id), id: bc.id, expected_revision: 1, kind: 'relationship',
+      target_id: c.id, predicate: 'depends_on', status: 'retracted', reason: 'Source withdrew edge',
+    });
+    assert.deepEqual((await service.traverse(owner, { entity_id: a.id, depth: 3 })).paths.map(item => item.depth), [1]);
+    await repository.writeObservation(owner, observation(a.id, {
+      kind: 'relationship', target_id: c.id, predicate: 'related_to', valid_until: time(-1000),
+    }));
+    assert.equal((await service.traverse(owner, { entity_id: a.id })).paths.length, 1);
+  });
+  await check('real pgvector nearest-neighbor query joins owner and immutable provenance', async () => {
+    const indexed = await service.index(owner, { observation_ids: [fact.id] });
+    assert.equal(indexed.engine, 'pgvector');
+    assert.equal(indexed.indexed[0].revision, 1);
+    assert.match(indexed.indexed[0].content_sha256, /^[a-f0-9]{64}$/);
+    await service.index(other, { observation_ids: [foreignFact.id] });
+    const found = await service.search(owner, { query: 'north' });
+    assert.equal(found.engine, 'pgvector');
+    assert.equal(found.results.length, 1);
+    assert.equal(found.results[0].id, fact.id);
+    assert.equal(found.results[0].source_key, source.key);
+    assert.equal(found.results[0].revision, 1);
+    assert.equal(Number(found.results[0].similarity), 1);
+    assert.equal(found.provenance[0].content_sha256, indexed.indexed[0].content_sha256);
+    assert((await service.search(other, { query: 'north' })).results.every(row => row.owner === other));
+    await assert.rejects(service.index(other, { observation_ids: [fact.id] }), /not found/);
+  });
+  await check('correction cannot leak old vector; new revision reindex is explicit', async () => {
+    fact = await repository.writeObservation(owner, {
+      ...observation(a.id), id: fact.id, expected_revision: 1, value: 'south', reason: 'Source correction',
+    });
+    assert.equal((await service.search(owner, { query: 'north' })).results.length, 0);
+    await service.index(owner, { observation_ids: [fact.id] });
+    const updated = await service.search(owner, { query: 'south' });
+    assert.equal(updated.results[0].value, 'south');
+    assert.equal(updated.results[0].revision, 2);
+    const indexed = await pool.query('SELECT revision FROM keeper.revision_embeddings WHERE owner=$1 AND observation_id=$2 ORDER BY revision',
+      [owner, fact.id]);
+    assert.deepEqual(indexed.rows.map(row => row.revision), [1, 2]);
+  });
+  await check('cosine ordering is actual semantic vector ordering, not text matching', async () => {
+    const rankingOwner = 'fixture-ranking-' + randomUUID();
+    const subject = await entity(rankingOwner, 'ranking');
+    const north = await repository.writeObservation(rankingOwner, observation(subject.id, { value: 'north' }));
+    const south = await repository.writeObservation(rankingOwner, observation(subject.id, { value: 'south' }));
+    await service.index(rankingOwner, { observation_ids: [north.id, south.id] });
+    const results = await service.search(rankingOwner, { query: 'south' });
+    assert.deepEqual(results.results.map(row => row.id), [south.id, north.id]);
+    assert.equal(Number(results.results[0].similarity), 1);
+    assert.equal(Number(results.results[1].similarity), 0);
+  });
+  await check('correction during embedding generation rejects stale index transaction', async () => {
+    let corrected = false;
+    const racing = createKeeperExtensions(pool, {
+      embeddingConfig: configured,
+      generateEmbedding: async () => {
+        if (!corrected) {
+          corrected = true;
+          fact = await repository.writeObservation(owner, {
+            ...observation(a.id), id: fact.id, expected_revision: fact.revision,
+            value: 'newer north', reason: 'Correction while embedding was running',
+          });
+        }
+        return [1, 0, 0];
+      },
+    });
+    await assert.rejects(racing.index(owner, { observation_ids: [fact.id] }), /changed during embedding/);
+    assert.equal((await service.search(owner, { query: 'north' })).results.length, 0);
+    await service.index(owner, { observation_ids: [fact.id] });
+    assert.equal((await service.search(owner, { query: 'north' })).results[0].revision, 3);
+  });
+  await check('independent PostgreSQL connections serialize competing revision receipts', async () => {
+    const competingFact = await repository.writeObservation(owner, observation(a.id));
+    const writes = [1, 2].map(value => repository.writeObservation(owner, {
+      ...observation(a.id), id: competingFact.id, expected_revision: 1,
+      reason: 'Competing real connection', value,
+    }));
+    const outcome = await Promise.allSettled(writes);
+    assert.equal(outcome.filter(item => item.status === 'fulfilled').length, 1);
+    assert.equal(outcome.filter(item => item.status === 'rejected').length, 1);
+    assert.equal((await repository.history(owner, competingFact.id)).length, 2);
+  });
+  await check('model/dimension mismatch, invalid vectors and malformed requests never fallback', async () => {
+    const different = createKeeperExtensions(pool, {
+      embeddingConfig: { ...configured, model: 'other-model' }, generateEmbedding: embed,
+    });
+    assert.equal((await different.search(owner, { query: 'north' })).results.length, 0);
+    for (const result of [[1, 0], [0, 0, 0], [Infinity, 0, 0]]) {
+      const invalid = createKeeperExtensions(pool, { embeddingConfig: configured, generateEmbedding: async () => result });
+      await assert.rejects(invalid.search(owner, { query: 'north' }));
+    }
+    await assert.rejects(service.search(owner, { query: 'north', limit: 13 }));
+    await assert.rejects(service.search(owner, { query: '' }));
+    await assert.rejects(service.index(owner, { observation_ids: [] }));
+    await assert.rejects(createKeeperExtensions(pool).search(owner, { query: 'north' }), /unavailable/);
+    const four = createKeeperExtensions(pool, {
+      embeddingConfig: { ...configured, dimensions: 4 }, generateEmbedding: async () => [1, 0, 0, 0],
+    });
+    assert.equal((await four.search(owner, { query: 'north' })).results.length, 0);
+  });
+  await check('retraction and expired validity remove semantic results without deleting history', async () => {
+    const expired = await repository.writeObservation(owner, observation(a.id, { valid_until: time(-1) }));
+    await assert.rejects(service.index(owner, { observation_ids: [expired.id] }), /not found/);
+    await repository.writeObservation(owner, {
+      ...observation(a.id), id: fact.id, expected_revision: 3, status: 'retracted', reason: 'Withdrawn',
+    });
+    assert.equal((await service.search(owner, { query: 'north' })).results.length, 0);
+    assert.equal((await repository.history(owner, fact.id)).length, 4);
+    await assert.rejects(service.index(owner, { observation_ids: [fact.id] }), /not found/);
+  });
+  await check('database rejects malformed actual vector dimensions independently of client validation', async () => {
+    await assert.rejects(pool.query(
+      `INSERT INTO keeper.revision_embeddings(owner,observation_id,revision,embedding,embedding_model,embedding_dimensions,content_sha256)
+       VALUES ($1,$2,1,'[1,0]'::public.vector,'bad-dimension',3,$3)`,
+      [owner, fact.id, '0'.repeat(64)]), /check constraint/);
+  });
+  await check('actual AGE snapshot bounds reject oversized owners before building a partial graph', async () => {
+    const bigOwner = 'fixture-large-' + randomUUID();
+    await pool.query('INSERT INTO keeper.owners(owner) VALUES ($1)', [bigOwner]);
+    const inserted = await pool.query(
+      `INSERT INTO keeper.entities(owner,id,kind,name)
+       SELECT $1,gen_random_uuid(),'service','Bound fixture '||i FROM generate_series(1,501) AS i RETURNING id`, [bigOwner]);
+    await assert.rejects(service.traverse(bigOwner, { entity_id: inserted.rows[0].id }), /entity bound exceeded/);
+    const graph = await pool.query('SELECT graphid FROM ag_catalog.ag_graph WHERE name=$1', [graphName(bigOwner)]);
+    assert.equal(graph.rows.length, 0);
+    const edgeOwner = 'fixture-edges-' + randomUUID();
+    const left = await entity(edgeOwner, 'left');
+    const right = await entity(edgeOwner, 'right');
+    await pool.query(
+      `INSERT INTO keeper.observations(owner,id,entity_id,predicate,kind,target_id,revision)
+       SELECT $1,gen_random_uuid(),$2,'depends_on','relationship',$3,1 FROM generate_series(1,1001)`,
+      [edgeOwner, left.id, right.id]);
+    await pool.query(
+      `INSERT INTO keeper.revisions(owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
+       SELECT owner,id,1,'null'::jsonb,'asserted','fixture','bounded-edges',now()-interval '1 minute',now()-interval '1 minute'
+       FROM keeper.observations WHERE owner=$1`, [edgeOwner]);
+    await assert.rejects(service.traverse(edgeOwner, { entity_id: left.id }), /relationship bound exceeded/);
+    assert.equal((await pool.query('SELECT graphid FROM ag_catalog.ag_graph WHERE name=$1', [graphName(edgeOwner)])).rows.length, 0);
+  });
+  return checks;
+}
+
+module.exports = { runKeeperExtensionAcceptance };

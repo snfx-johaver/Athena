@@ -1,0 +1,375 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+async function loadPlugin() {
+  const file = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-keeper-native', 'index.mjs');
+  const source = fs.readFileSync(file, 'utf8');
+  const importLine = "import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';";
+  assert.equal(source.split(importLine).length, 2);
+  const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;');
+  return (await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`)).default;
+}
+
+async function main() {
+  const plugin = await loadPlugin();
+  const definitions = [];
+  const hooks = [];
+  plugin.register({ pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
+    registerTool(definition, options) { definitions.push({ definition, options }); },
+    on(name, handler) { hooks.push({ name, handler }); } });
+  const names = [
+    'keeper_capabilities', 'keeper_ontology', 'keeper_entities_search',
+    'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
+    'keeper_graph_traverse', 'keeper_semantic_search',
+    'keeper_inventory_reconcile',
+    'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',
+  ];
+  assert.equal(definitions.length, names.length);
+  for (const [index, entry] of definitions.entries()) {
+    assert.equal(entry.definition.contextVersion, 2);
+    assert.equal(entry.options.optional, true);
+    assert.deepEqual(entry.options.names, [names[index]]);
+  }
+
+  const context = {
+    agentId: 'main', sessionKey: 'agent:main:test',
+    runId: '123e4567-e89b-42d3-a456-426614174000',
+    assertInvocationCurrent() {},
+  };
+  const tools = definitions.map(entry => entry.definition.create(context));
+  assert.deepEqual(tools.map(item => item.name), names);
+  assert.deepEqual(tools.find(item => item.name === 'keeper_graph_traverse')
+    .parameters.properties.direction.enum, ['incoming', 'outgoing']);
+  for (const item of tools) {
+    assert.equal(item.parameters.additionalProperties, false, item.name);
+  }
+  const requests = [];
+  const fakeFetch = async (url, init) => {
+    requests.push({ url: String(url), init });
+    return { ok: true, status: 200, async text() { return '{"result":[]}'; } };
+  };
+  const envToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;
+  process.env.SNFX_KNOWLEDGE_READ_TOKEN = 'x'.repeat(40);
+  try {
+    const pluginSource = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
+      'snfx-keeper-native', 'index.mjs'), 'utf8')
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
+        'const definePluginEntry = entry => entry;');
+    const pluginModule = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
+    const ontologyTool = pluginModule.createKeeperTools({
+      config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' }, context, fetchImpl: fakeFetch,
+    }).find(tool => tool.name === 'keeper_ontology');
+    assert.deepEqual(ontologyTool.parameters.properties.format.enum, ['json', 'turtle', 'shacl']);
+    await ontologyTool.execute('ontology-call', { format: 'turtle' });
+    assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/keeper-native/ontology?format=turtle');
+    await ontologyTool.execute('ontology-default', {});
+    assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/keeper-native/ontology');
+    async function operatorTests() {
+      const start = requests.length;
+      const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+      const savedWrite = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+      let current = true;
+      let runtimeEndpoint = endpoint;
+      const operatorContext = {
+        agentId: 'main', sessionKey: 'agent:main:operator-fixture',
+        senderIsOwner: false, conversationReadOrigin: 'direct-operator',
+        assertInvocationCurrent() { if (!current) throw new Error('operator request expired'); },
+        getRuntimeConfig: () => ({ plugins: { entries: {
+          'snfx-keeper-native': { enabled: true, config: { endpoint: runtimeEndpoint } },
+        } } }),
+      };
+      const make = ctx => Object.fromEntries(pluginModule.createKeeperTools({
+        config: { endpoint }, context: ctx, fetchImpl: fakeFetch,
+      }).map(tool => [tool.name, tool]));
+      const input = { idempotency_key: 'operator-inventory', source: 'homeassistant',
+        observed_at: new Date().toISOString(), records: [
+          { key: 'area:operator', kind: 'place', name: 'Operator fixture', facts: {} },
+        ] };
+      try {
+        const operator = make(operatorContext);
+        await operator.keeper_capabilities.execute('rpc-operator-read', {});
+        assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], 'operator');
+        await operator.keeper_inventory_reconcile.execute('rpc-operator-write', input);
+        assert.deepEqual(JSON.parse(requests.at(-1).init.body), input);
+        assert.equal(requests.at(-1).init.headers['x-openclaw-tool-call-id'], 'rpc-operator-write');
+        assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], undefined,
+          'An operator request is never attributed to an invented model run');
+        const hook = { agentId: 'main', sessionKey: operatorContext.sessionKey, toolCallId: 'rpc-operator-write' };
+        assert.equal(hooks[0].handler({ toolName: 'keeper_inventory_reconcile', params: input }, hook), undefined);
+        const retraction = { idempotency_key: 'retract', entity_id: '123e4567-e89b-42d3-a456-426614174001',
+          kind: 'fact', predicate: 'note', value: null, source: { system: 'fixture', key: '1' },
+          observed_at: input.observed_at, valid_from: input.observed_at, expected_revision: 1, status: 'retracted' };
+        assert.deepEqual(hooks[0].handler({ toolName: 'keeper_observation_write', params: retraction }, hook)
+          .requireApproval.allowedDecisions, ['allow-once', 'deny']);
+        const count = requests.length;
+        for (const extra of [{ conversationReadOrigin: undefined },
+          { assertInvocationCurrent: undefined }, { runId: context.runId }]) {
+          await assert.rejects(make({ ...operatorContext, ...extra }).keeper_inventory_reconcile
+            .execute('rpc-forged', input), /native OpenClaw invocation|native final effect authority/);
+        }
+        for (const extra of [{ conversationReadOrigin: 'direct-operator' }, { senderIsOwner: true },
+          { owner: 'another' }, { toolCallId: 'forged' }]) {
+          await assert.rejects(operator.keeper_inventory_reconcile.execute('rpc-forged', { ...input, ...extra }),
+            /not tool inputs|Invalid Keeper write input/);
+        }
+        await assert.rejects(operator.keeper_inventory_reconcile.execute('bad call id', input), /native OpenClaw invocation/);
+        current = false;
+        await assert.rejects(operator.keeper_inventory_reconcile.execute('rpc-expired', input), /operator request expired/);
+        current = true;
+        runtimeEndpoint = 'https://other.invalid/api/frost/keeper-native';
+        await assert.rejects(operator.keeper_inventory_reconcile.execute('rpc-endpoint-change', input), /native final effect authority/);
+        assert.equal(requests.length, count, 'Forged, stale or reconfigured requests cannot reach the service');
+      } finally {
+        requests.splice(start);
+        if (savedWrite === undefined) delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+        else process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedWrite;
+      }
+    }
+    await operatorTests();
+    async function writeApprovalTests() {
+    const writeToken = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+    const savedReadToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;
+    const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+    let liveEndpoint = endpoint;
+    let enabled = true;
+    let mode = 'guarded';
+    let live = true;
+    let clock = 0;
+    const writeContext = {
+      ...context, sessionId: 'native-session',
+      getRuntimeConfig: () => ({ plugins: { entries: {
+        'snfx-keeper-native': { enabled, config: { endpoint: liveEndpoint } },
+      } } }),
+      assertInvocationCurrent() { if (!live) throw new Error('invocation revoked'); },
+    };
+    const hookContext = { ...writeContext, toolCallId: 'write-call', getPermissionMode: () => mode };
+    const writeTools = Object.fromEntries(pluginModule.createKeeperTools({
+      config: { endpoint }, context: writeContext, fetchImpl: fakeFetch, now: () => clock,
+    }).map(tool => [tool.name, tool]));
+    const inputByName = {
+      keeper_inventory_reconcile: { idempotency_key: 'inventory-fixture', source: 'homeassistant',
+        observed_at: '2026-10-23T00:00:00Z', records: [
+          { key: 'floor:fixture', kind: 'place', name: 'Fixture floor', facts: {} },
+        ] },
+      keeper_entity_resolve: { idempotency_key: 'entity-write', kind: 'service', name: 'Home service',
+        observed_at: '2026-10-23T00:00:00Z', identities: [{ namespace: 'fixture', key: 'home' }] },
+      keeper_observation_write: { idempotency_key: 'observation-write',
+        entity_id: '123e4567-e89b-42d3-a456-426614174001', kind: 'fact', predicate: 'note',
+        value: { note: 'approved nested value' }, source: { system: 'fixture', key: 'request-1' },
+        observed_at: '2026-10-23T00:00:00Z', valid_from: '2026-10-23T00:00:00Z', expected_revision: 0 },
+      keeper_state_write: { idempotency_key: 'state-write',
+        entity_id: '123e4567-e89b-42d3-a456-426614174001', key: 'health', value: 'ready',
+        source: { system: 'fixture', key: 'request-1' }, observed_at: '2026-10-23T00:00:00Z',
+        expires_at: '2026-10-24T00:00:00Z', expected_revision: 0 },
+      keeper_semantic_index: { observation_ids: ['123e4567-e89b-42d3-a456-426614174001'] },
+    };
+    function prepare(name, input = inputByName[name], overrides = {}) {
+      return writeTools[name].prepareBeforeToolCallParams(input, {
+        toolCallId: 'write-call', hookContext, ...overrides,
+      });
+    }
+    function finalize(name, input = inputByName[name]) {
+      const prepared = prepare(name, input);
+      return writeTools[name].finalizeBeforeToolCallParams(prepared, prepared);
+    }
+    try {
+      process.env.SNFX_KNOWLEDGE_READ_TOKEN = 'r'.repeat(40);
+      delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      assert.equal(hooks.length, 1);
+      assert.equal(hooks[0].name, 'before_tool_call');
+      assert.equal(hooks[0].handler({ toolName: 'keeper_entities_search' }, hookContext), undefined);
+      for (const [name, input] of Object.entries(inputByName)) {
+        const tool = writeTools[name];
+        const before = requests.length;
+        await assert.rejects(tool.execute('write-call', input), /native final effect authority/);
+        const prepared = prepare(name);
+        await assert.rejects(tool.execute('write-call', prepared), /native final effect authority/,
+          'Preparation alone cannot execute a write');
+        const approval = hooks[0].handler({ toolName: name, params: input }, hookContext);
+        assert.equal(approval, undefined, `${name} must not add an always-ask boundary to ordinary native writes`);
+        assert.equal(hooks[0].handler({ toolName: name, params: input }, { ...hookContext, toolCallId: '' }).block, true);
+        await assert.rejects(tool.execute('write-call', finalize(name)), /write credential is not configured/);
+        assert.equal(requests.length, before, 'No read-token fallback or unapproved request');
+        process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+        const final = finalize(name);
+        await tool.execute('write-call', final);
+        const sent = requests.at(-1);
+        assert.equal(sent.init.headers.authorization, `Bearer ${'w'.repeat(40)}`);
+        assert.equal(sent.init.redirect, 'error');
+        assert.deepEqual(JSON.parse(sent.init.body), input);
+        assert.equal(sent.init.method, name === 'keeper_state_write' ? 'PUT' : 'POST');
+        await assert.rejects(tool.execute('write-call', final), /native final effect authority/, 'Effect binding is single-use');
+        await assert.rejects(tool.execute('write-call', { ...final }), /native final effect authority/, 'JSON cloning is not authority');
+        const original = prepare(name);
+        assert.throws(() => tool.finalizeBeforeToolCallParams({ ...original, owner: 'other' }, original), /not tool inputs/);
+        assert.throws(() => tool.finalizeBeforeToolCallParams(original, original), /native final effect authority/,
+          'Failed finalization consumes the binding');
+        delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      }
+      const name = 'keeper_observation_write';
+      const tool = writeTools[name];
+      process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+      const prepared = prepare(name);
+      assert.equal(Object.isFrozen(prepared.value), true, 'Approval snapshot is deeply immutable');
+      assert.throws(() => { prepared.value.note = 'changed'; }, TypeError);
+      assert.throws(() => tool.finalizeBeforeToolCallParams({ ...prepared, value: 'changed' }, prepared), /native final effect authority/);
+      for (const change of [
+        () => { live = false; }, () => { mode = 'read-only'; }, () => { enabled = false; },
+        () => { liveEndpoint = 'https://other.invalid/api/frost/keeper-native'; },
+        () => { clock += 120001; },
+      ]) {
+        live = true; mode = 'guarded'; enabled = true; liveEndpoint = endpoint; clock = 0;
+        const final = finalize(name);
+        const before = requests.length;
+        change();
+        await assert.rejects(tool.execute('write-call', final), /native final effect authority|invocation revoked/);
+        assert.equal(requests.length, before, 'Revocation/expiry/config/permission changes prevent HTTP dispatch');
+      }
+      live = true; mode = 'guarded'; enabled = true; liveEndpoint = endpoint; clock = 0;
+      const before = requests.length;
+      const aborted = new AbortController();
+      const final = finalize(name);
+      aborted.abort(new Error('cancelled'));
+      await assert.rejects(tool.execute('write-call', final, aborted.signal), /cancelled/);
+      assert.equal(requests.length, before);
+      const cancelledPrepare = new AbortController();
+      const pending = prepare(name, inputByName[name], { signal: cancelledPrepare.signal });
+      cancelledPrepare.abort(new Error('cancelled while approving'));
+      assert.throws(() => tool.finalizeBeforeToolCallParams(pending, pending), /cancelled while approving/);
+      const wrongCall = finalize(name);
+      await assert.rejects(tool.execute('other-call', wrongCall), /native final effect authority/);
+      await assert.rejects(tool.execute('write-call', wrongCall), /native final effect authority/);
+      for (const allowedMode of [undefined, 'workspace', 'full']) {
+        mode = allowedMode;
+        await tool.execute('write-call', finalize(name));
+      }
+      mode = 'guarded';
+      assert.throws(() => prepare(name, inputByName[name], {
+        hookContext: { ...hookContext, runId: '223e4567-e89b-42d3-a456-426614174000' },
+      }), /native final effect authority/);
+      assert.throws(() => prepare(name, { ...inputByName[name], value: undefined }), /must be JSON/);
+      assert.throws(() => prepare(name, { ...inputByName[name], value: 'x'.repeat(17000) }), /exceeds 16KB/);
+      const retraction = { ...inputByName[name], id: '123e4567-e89b-42d3-a456-426614174001',
+        status: 'retracted', reason: 'user requested forgetting', expected_revision: 1 };
+      assert.equal(hooks[0].handler({ toolName: name, params: {
+        ...retraction, status: 'asserted',
+      } }, hookContext), undefined, 'Append-only revision correction preserves history and needs no added prompt');
+      const changedApproval = hooks[0].handler({ toolName: name, params: {
+        ...retraction, value: 'different final value',
+      } }, hookContext);
+      const originalApproval = hooks[0].handler({ toolName: name, params: retraction }, hookContext);
+      assert.deepEqual(originalApproval.requireApproval.allowedDecisions, ['allow-once', 'deny']);
+      assert.equal(originalApproval.requireApproval.pluginId, 'snfx-keeper-native');
+      assert.match(originalApproval.requireApproval.description, /Input SHA-256 [0-9a-f]{64}/);
+      assert.notEqual(changedApproval.requireApproval.description, originalApproval.requireApproval.description);
+      const changedTarget = hooks[0].handler({ toolName: name, params: {
+        ...retraction, id: '123e4567-e89b-42d3-a456-426614174002',
+      } }, hookContext);
+      assert.notEqual(changedTarget.requireApproval.description, originalApproval.requireApproval.description,
+        'A changed target cannot reuse the original approval binding');
+      // Persona, skill, approval and credential fields are never tool authority; the schema is closed.
+      for (const field of ['persona', 'skill', 'approved', 'approval', 'authorization', 'authorizationRef',
+        'grant', 'token', 'credential']) {
+        assert.equal(hooks[0].handler({ toolName: name, params: { ...inputByName[name], [field]: 'x' } },
+          hookContext).block, true, `${field} is not a write input`);
+        assert.throws(() => prepare(name, { ...inputByName[name], [field]: 'x' }), /Invalid Keeper write input/);
+      }
+      const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
+        'snfx-keeper-native', 'openclaw.plugin.json'), 'utf8'));
+      assert.deepEqual(manifest.contracts.tools, names);
+    } finally {
+      if (writeToken === undefined) delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      else process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = writeToken;
+      if (savedReadToken === undefined) delete process.env.SNFX_KNOWLEDGE_READ_TOKEN;
+      else process.env.SNFX_KNOWLEDGE_READ_TOKEN = savedReadToken;
+    }
+    }
+    const clientTools = pluginModule.createKeeperTools({
+      config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
+      context: {
+        agentId: 'main', sessionKey: 'agent:main:test',
+        runId: '123e4567-e89b-42d3-a456-426614174000',
+        assertInvocationCurrent() {},
+      },
+      fetchImpl: fakeFetch,
+    });
+    const byName = Object.fromEntries(clientTools.map(tool => [tool.name, tool]));
+    await byName.keeper_observation_history.execute('call-1', {
+      observation_id: '123e4567-e89b-42d3-a456-426614174001',
+    });
+    assert.match(requests.at(-1).url, /observations\/123e4567-e89b-42d3-a456-426614174001\/history$/);
+    await byName.keeper_semantic_search.execute('call-2', { query: 'hello', limit: 2 });
+    assert.equal(requests.at(-1).init.method, 'POST');
+    assert.deepEqual(JSON.parse(requests.at(-1).init.body), { query: 'hello', limit: 2 });
+    for (const request of requests) {
+      assert.equal(request.init.headers['x-openclaw-agent-id'], 'main');
+      assert.equal(request.init.headers['x-openclaw-session-key'], 'agent:main:test');
+      assert.equal(request.init.headers['x-openclaw-run-id'], '123e4567-e89b-42d3-a456-426614174000');
+      assert.equal(request.init.headers.authorization, `Bearer ${process.env.SNFX_KNOWLEDGE_READ_TOKEN}`);
+      assert.doesNotMatch(request.init.body || '', /owner|sessionKey|runId|agentId/i);
+    }
+    await assert.rejects(byName.keeper_graph_traverse.execute('call-3', {
+      entity_id: 'e', owner: 'attacker',
+    }), /not tool inputs/);
+    const workerTool = pluginModule.createKeeperTools({
+      config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
+      context: { ...context, agentId: 'keeper', sessionKey: 'agent:keeper:worker' },
+      fetchImpl: fakeFetch,
+    })[0];
+    await workerTool.execute('worker-call', {});
+    assert.equal(requests.at(-1).init.headers['x-openclaw-agent-id'], 'keeper');
+    assert.equal(requests.at(-1).init.headers['x-openclaw-session-key'], 'agent:keeper:worker');
+    await writeApprovalTests();
+  } finally {
+    if (envToken === undefined) delete process.env.SNFX_KNOWLEDGE_READ_TOKEN;
+    else process.env.SNFX_KNOWLEDGE_READ_TOKEN = envToken;
+  }
+
+  let currentChecks = 0;
+  const pluginSource = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
+    'snfx-keeper-native', 'index.mjs'), 'utf8')
+    .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
+      'const definePluginEntry = entry => entry;');
+  const pluginModule = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
+  const revokedDuringFetch = pluginModule.createKeeperTools({
+    config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
+    fetchImpl: fakeFetch,
+    context: {
+    agentId: 'main', sessionKey: 'agent:main:test',
+    runId: '123e4567-e89b-42d3-a456-426614174000',
+    assertInvocationCurrent() {
+      currentChecks += 1;
+      if (currentChecks > 1) throw new Error('invocation revoked during request');
+    },
+    },
+  })[0];
+  process.env.SNFX_KNOWLEDGE_READ_TOKEN = 'x'.repeat(40);
+  try {
+    await assert.rejects(revokedDuringFetch.execute('call', {}, undefined), /revoked during request/);
+  } finally {
+    if (envToken === undefined) delete process.env.SNFX_KNOWLEDGE_READ_TOKEN;
+    else process.env.SNFX_KNOWLEDGE_READ_TOKEN = envToken;
+  }
+
+  const stale = definitions[0].definition.create({
+    agentId: 'main', sessionKey: 'agent:main:test',
+    runId: '123e4567-e89b-42d3-a456-426614174000',
+    assertInvocationCurrent() { throw new Error('invocation closed'); },
+  });
+  await assert.rejects(stale.execute('call', {}), /invocation closed/);
+  for (const context of [
+    { agentId: '', sessionKey: 'x', runId: '123e4567-e89b-42d3-a456-426614174000', assertInvocationCurrent() {} },
+    { agentId: 'main', sessionKey: 'x', runId: 'bad', assertInvocationCurrent() {} },
+    { agentId: 'main', sessionKey: 'x', runId: '123e4567-e89b-42d3-a456-426614174000' },
+  ]) {
+    const tool = definitions[0].definition.create(context);
+    await assert.rejects(tool.execute('call', {}), /current native OpenClaw invocation/);
+  }
+  console.log('OpenClaw Keeper plugin: reads, distinct write credential, immutable single-use native prepare/finalize bindings, approval hook, cancellation and revocation passed');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

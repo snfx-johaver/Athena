@@ -20,9 +20,11 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=38" />
+  <link rel="stylesheet" href="/css/admin.css?v=43" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
-  <link rel="stylesheet" href="/ui/styles/navigation.css?v=3" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
+  <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
+  <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
 </head>
 <body>
@@ -64,6 +66,31 @@
     </div>
   </div>
 
+  <div id="credential-setup-screen" class="hidden">
+    <div class="login-container">
+      <h1>Finish administrator setup</h1>
+      <p>Change both initial credentials before using Administration. Existing deployed accounts are not reset.</p>
+      <form id="credential-setup-form">
+        <div class="form-group">
+          <label for="setup-current">Initial password</label>
+          <input id="setup-current" type="password" class="input" autocomplete="current-password" required />
+        </div>
+        <div class="form-group">
+          <label for="setup-username">Your new username</label>
+          <input id="setup-username" type="text" class="input" autocomplete="username" maxlength="50" required />
+        </div>
+        <div class="form-group">
+          <label for="setup-password">New password</label>
+          <input id="setup-password" type="password" class="input" autocomplete="new-password" minlength="8" required aria-describedby="setup-password-hint" />
+          <small id="setup-password-hint" class="form-hint">8-72 UTF-8 bytes, including uppercase, lowercase, a number and a special character.</small>
+        </div>
+        <button type="submit" class="btn btn-primary">Save credentials and continue</button>
+        <div id="setup-status" class="status-msg" role="status"></div>
+      </form>
+      <button type="button" id="setup-logout" class="btn btn-secondary">Sign out</button>
+    </div>
+  </div>
+
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
     <header class="admin-topbar snfx-nav-shell">
@@ -80,6 +107,7 @@
         <a href="#dashboard" class="admin-primary-link active" data-admin-group="overview" data-default-panel="dashboard">Overview</a>
         <a href="#content" class="admin-primary-link" data-admin-group="content" data-default-panel="content">Content</a>
         <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command">Frost</a>
+        <a href="#design" class="admin-primary-link" data-admin-group="appearance" data-default-panel="design">Layout &amp; Theme</a>
         <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Connections</a>
         <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
         <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
@@ -101,6 +129,11 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
             <path d="M12 5l-1.5 1.5M12 5l1.5 1.5M12 19l-1.5-1.5M12 19l1.5-1.5M5 12l1.5-1.5M5 12l1.5 1.5M19 12l-1.5-1.5M19 12l1.5 1.5"/>
+          </svg>
+        </button>
+        <button id="codeRainToggle" class="code-rain-toggle" type="button" aria-label="Toggle Code Rain" aria-pressed="false" title="Toggle Code Rain">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M8 5 3 10l5 5m8-10 5 5-5 5M13 3l-2 14M5 19v2m7-1v2m7-4v3"/>
           </svg>
         </button>
         <button id="themeToggle" class="theme-toggle" aria-label="Toggle theme" title="Theme: dark">
@@ -146,13 +179,13 @@
     <nav class="admin-section-tabs" aria-label="Current admin section">
       <div class="admin-section-tablist" data-admin-tabs="content" hidden>
         <a href="#content" class="sidebar-link" data-panel="content">Site Content</a>
+        <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#blog" class="sidebar-link" data-panel="blog">Blog Posts</a>
         <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks">Short Links</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
-        <a href="#command" class="sidebar-link" data-panel="command">Frost</a>
+        <a href="#command" class="sidebar-link" data-panel="command">Boards</a>
         <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
-        <a href="#models3d" class="sidebar-link" data-panel="models3d">3D Models</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
         <a href="#integrations" class="sidebar-link" data-panel="integrations">Integrations</a>
@@ -164,7 +197,10 @@
       </div>
       <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
         <a href="#users" class="sidebar-link" data-panel="users">Users</a>
+        <a href="#identity" class="sidebar-link" data-panel="identity">Identity</a>
+        <a href="#music" class="sidebar-link" data-panel="music">Music</a>
         <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
+        <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
       </div>
     </nav>
 
@@ -191,6 +227,7 @@
         <a href="#" class="sidebar-link" data-panel="content">
           <span class="icon" aria-hidden="true">📝</span> Site Content
         </a>
+        <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#" class="sidebar-link" data-panel="blog">
           <span class="icon" aria-hidden="true">📰</span> Blog Posts
         </a>
@@ -201,14 +238,15 @@
         <div class="sidebar-group">
           <div class="sidebar-group-label">Frost</div>
         <a href="#" class="sidebar-link" data-panel="command">
-          <span class="icon" aria-hidden="true">❄️</span> Frost
+          <span class="icon" aria-hidden="true">❄️</span> Boards
         </a>
         <a href="#" class="sidebar-link" data-panel="widgets">
           <span class="icon" aria-hidden="true">🧩</span> Widgets
         </a>
-        <a href="#" class="sidebar-link" data-panel="models3d">
-          <span class="icon fox-emoji" aria-hidden="true">🦊</span> 3D Models
-        </a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Layout &amp; Theme</div>
+        <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
         </div>
         <div class="sidebar-group">
           <div class="sidebar-group-label">Connections</div>
@@ -233,9 +271,16 @@
         <a href="#" class="sidebar-link" data-panel="users">
           <span class="icon" aria-hidden="true">👥</span> Users
         </a>
+        <a href="#" class="sidebar-link" data-panel="identity">
+          <span class="icon" aria-hidden="true">🏷️</span> Identity
+        </a>
+        <a href="#" class="sidebar-link" data-panel="music">
+          <span class="icon" aria-hidden="true">🎵</span> Music
+        </a>
         <a href="#" class="sidebar-link" data-panel="settings">
           <span class="icon" aria-hidden="true">⚙️</span> Settings
         </a>
+        <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
         </div>
       </nav>
     </aside>
@@ -446,6 +491,18 @@
         </div>
       </div>
 
+      <div class="panel" id="panel-layout">
+        <h2>Pages &amp; Order</h2>
+        <p class="panel-desc">Manage public-site layout, section visibility, access and page templates. Edit page text in Content.</p>
+        <div class="content-block">
+          <p class="block-desc">Toggle visibility and drag to reorder sections. Hero is always shown first. Saving includes pending page-content edits.</p>
+          <div id="page-manager" class="page-manager"></div>
+          <button class="btn btn-secondary" id="add-page-btn">+ Add Page</button>
+          <button class="btn btn-primary" id="save-layout-btn">Save Layout &amp; Content</button>
+          <div id="layout-status" class="status-msg" role="status"></div>
+        </div>
+      </div>
+
       <!-- Content Editor Panel -->
       <div class="panel" id="panel-content">
         <div class="panel-header-sticky">
@@ -460,16 +517,28 @@
         </div>
 
         <div class="content-sections">
-          <!-- Page Manager -->
           <div class="content-block">
-            <h3>Pages & Order</h3>
-            <p class="block-desc">Toggle visibility and drag to reorder sections on the public site. Hero is always shown first.</p>
-            <div id="page-manager" class="page-manager">
-              <!-- Rendered dynamically -->
+            <h3>Public site metadata</h3>
+            <p class="block-desc">Search and social previews belong to this installation. Blank title and description use the identity configured under Layout &amp; Theme. Public site URL is also used by the sitemap; host redirects are deployment configuration.</p>
+            <div class="form-group"><label for="ce-seo-title">Page title</label><input id="ce-seo-title" class="input" maxlength="200" /></div>
+            <div class="form-group"><label for="ce-seo-description">Description</label><textarea id="ce-seo-description" class="input" maxlength="500"></textarea></div>
+            <div class="form-group"><label for="ce-seo-author">Author</label><input id="ce-seo-author" class="input" maxlength="200" /></div>
+            <div class="form-group"><label for="ce-seo-keywords">Keywords</label><input id="ce-seo-keywords" class="input" maxlength="500" /></div>
+            <div class="form-group"><label for="ce-seo-siteUrl">Public site URL</label><input id="ce-seo-siteUrl" type="url" class="input" placeholder="https://site.example" /></div>
+            <div class="form-group">
+              <label for="ce-seo-image">Social preview image</label>
+              <div class="social-preview-editor">
+                <div class="social-preview-fields">
+                  <input id="ce-seo-image" class="input" placeholder="/uploads/preview.png" aria-describedby="ce-seo-image-status" />
+                  <button type="button" id="ce-seo-image-upload" class="btn btn-secondary">Upload image</button>
+                  <input type="file" id="ce-seo-image-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
+                  <p class="form-hint">PNG, JPEG, GIF or WebP, up to 5 MB. Save All Content to publish the change.</p>
+                  <p id="ce-seo-image-status" class="status-msg" role="status"></p>
+                </div>
+                <img id="ce-seo-image-preview" class="social-preview-image" alt="Social sharing image preview" referrerpolicy="no-referrer" hidden />
+              </div>
             </div>
-            <button class="btn btn-secondary" id="add-page-btn">+ Add Page</button>
           </div>
-
           <div class="content-block">
             <h3>Hero Section</h3>
             <div id="ce-hero-toolbar" class="section-toolbar"></div>
@@ -500,6 +569,14 @@
               <label>Section Label <small>(shown as nav label and as the kicker above the section)</small></label>
               <input type="text" id="ce-about-label" class="input" value="About" />
             </div>
+            <div class="form-group">
+              <label for="ce-about-photo">Photo URL</label>
+              <input id="ce-about-photo" class="input" placeholder="/uploads/profile.png" />
+              <small class="form-hint">An uploaded site-relative image or HTTP(S) URL. Empty means no photo.</small>
+            </div>
+            <div class="form-group"><label for="ce-about-photo-alt">Photo description</label><input id="ce-about-photo-alt" class="input" maxlength="200" /></div>
+            <div class="form-group"><label for="ce-about-roles">Role labels (one per line)</label><textarea id="ce-about-roles" class="input"></textarea></div>
+            <div class="form-group"><label for="ce-about-company">Organization</label><input id="ce-about-company" class="input" maxlength="200" /></div>
             <div class="form-group">
               <label>Bio Content</label>
               <div id="ce-about-editor"></div>
@@ -597,8 +674,8 @@
       <div class="panel" id="panel-command">
         <div class="panel-header-sticky">
           <div>
-            <h2>Frost Boards</h2>
-            <p class="panel-desc">Boards pushed in by Frost. Private by default — flip a board to public only if it belongs on the open site.</p>
+            <h2>Boards</h2>
+            <p class="panel-desc">Persistent reports from authorized publishers. Private by default. Roles organize reports; they do not grant runtime authority.</p>
           </div>
           <div class="panel-header-actions">
             <button class="btn btn-primary btn-sm" id="command-refresh-btn">↻ Refresh</button>
@@ -606,6 +683,19 @@
         </div>
 
         <div class="logs-summary" id="command-summary"></div>
+        <details class="content-block" id="board-framework-config">
+          <summary>Roles and Board presentation</summary>
+          <p class="block-desc">Instance settings survive updates and publisher refreshes. Report content is supplied by publishers, not edited here.</p>
+          <p id="board-framework-status" role="status"></p>
+          <form id="board-settings-form">
+            <label>Role group label <input class="input" name="role_label" maxlength="80" required></label>
+            <button class="btn btn-primary btn-sm" type="submit">Save Board settings</button>
+          </form>
+          <label>Role <select id="board-role-select" class="input"></select></label>
+          <form id="board-role-form"></form>
+          <label>Board <select id="board-config-select" class="input"></select></label>
+          <form id="board-config-form"></form>
+        </details>
 
         <div class="logs-filters">
           <select id="command-filter-agent" class="input input-sm" title="Filter by tab">
@@ -614,6 +704,7 @@
           <select id="command-filter-visibility" class="input input-sm" title="Filter by visibility">
             <option value="">All visibility</option>
             <option value="private">Private</option>
+            <option value="authenticated">Authenticated</option>
             <option value="public">Public</option>
           </select>
         </div>
@@ -674,53 +765,21 @@
         <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
 
         <div class="settings-sections integrations-grouped">
-          <!-- AI Pipeline Provider -->
-          <div class="content-block" data-integration-section="assistant">
-            <h3>🤖 Interaction default</h3>
-            <p class="block-desc">Local, OpenAI, Anthropic, and Hermes are direct model providers. OpenClaw is an agent runtime that owns its own orchestration and tools. Existing provider settings remain independent, and this selection only initializes a browser that has not made its own Direct/Agent choice.</p>
-            <div class="form-group">
-              <label>Default provider</label>
-              <!--
-                Each row is a <div>, not a single <label>. The MCP checkbox has to sit
-                OUTSIDE the radio's label element: a checkbox nested inside a label whose
-                control is the radio has its clicks forwarded to that radio, so ticking
-                "MCP tools" would silently switch the default provider instead.
-              -->
-              <div class="provider-radio-group" id="int-cloud-provider-group">
-                <div class="provider-row">
-                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="local" checked /> <span class="provider-label">🏠 Local <small>(Ollama + Coqui + Whisper)</small></span></label>
-                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="local" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
-                </div>
-                <div class="provider-row">
-                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="openai" /> <span class="provider-label">🟢 OpenAI</span></label>
-                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openai" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
-                </div>
-                <div class="provider-row">
-                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="anthropic" /> <span class="provider-label">🟣 Anthropic</span></label>
-                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="anthropic" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
-                </div>
-                <div class="provider-row">
-                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="hermes" /> <span class="provider-label">🪽 Hermes <small>(OpenAI-compatible)</small></span></label>
-                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="hermes" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
-                </div>
-                <div class="provider-row">
-                  <label class="provider-radio"><input type="radio" name="cloudProvider" value="openclaw" /> <span class="provider-label">🧊 OpenClaw <small>(gateway)</small></span></label>
-                  <label class="provider-mcp"><input type="checkbox" class="int-mcp-provider" data-provider="openclaw" /> <span class="provider-mcp-text">🔌 MCP tools</span></label>
-                </div>
-              </div>
-              <small class="form-hint">🔌 <strong>MCP tools</strong> applies only to Direct mode and lets Frost call the bounded capabilities configured below. OpenClaw owns tools in Agent mode, so its checkbox remains disabled. The chat surface shows the active mode explicitly.</small>
-            </div>
-            <div class="form-group">
-              <label for="int-ai-provider-name">Display name</label>
-              <input type="text" id="int-ai-provider-name" class="input" maxlength="80" placeholder="Ollama" />
-              <small class="form-hint">Used in Frost status and diagnostics. Leave blank to use <code>AI_PROVIDER</code> or Ollama.</small>
-            </div>
+          <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
+            <h3>Frost native Gateway integration</h3>
+            <p class="block-desc">Frost is the identity, guidance and skills on native OpenClaw main, not another agent layer, router, planner or orchestrator. Council personas are contextual lenses; workers are exceptional. OpenClaw owns sessions, reasoning, tools, delegation and approvals. SNFX owns authentication, persistence, UI transport and presentation, including the existing widgets and boards.</p>
+            <p id="int-frost-runtime-status" role="status" aria-live="polite">Runtime evidence has not been checked.</p>
+            <button type="button" class="btn" id="int-frost-runtime-refresh">Refresh runtime evidence</button>
+            <p class="form-hint">Configure the Gateway endpoint and password below, then save. Native admission is selected only for Agent + OpenClaw with server setting <code>SNFX_NATIVE_AGENT_MODE_ENABLED=true</code>. This is not a browser toggle or a readiness guarantee. Direct chat remains independent; an unavailable native path must report its reason, never silently fall back.</p>
+            <p class="form-hint">GitHub Copilot inside OpenClaw is a native model provider using the subscription account below. The separate Copilot work-agent endpoint is not that provider and is outside this rebuild. Provider sign-in does not prove a model can answer. Voice synthesis and transcription remain independently configured.</p>
+            <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code>, source refresh (<code>widget.update</code> where supported), dismissal (<code>widget.clear</code>) and private board publication. A native request is not proof that the browser applied it. Dismissal never deletes source data or history. No arbitrary HTML, replacement dashboard or widget-layout reset.</p>
+            <p id="int-frost-legacy-status" class="form-hint" role="status">Retired chat, work-agent and tool-policy editors have been removed. Existing stored values are retained; configure native models, tools and skills in OpenClaw.</p>
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
           <div class="content-block" data-integration-section="assistant">
             <h3>🎙️ Voice (TTS/STT) Provider</h3>
-            <p class="block-desc">Your custom voice and transcription pipeline, selected independently of which AI backend answers chat. Choosing OpenAI/Anthropic/Hermes/OpenClaw for chat above does NOT change your voice unless you set it here.</p>
+            <p class="block-desc">Speech synthesis and transcription remain SNFX services for native OpenClaw answers. These settings do not select the reasoning model or runtime. OpenAI speech credentials remain below if used.</p>
             <div class="form-group">
               <label for="int-tts-provider">Text-to-speech</label>
               <select id="int-tts-provider" class="input">
@@ -743,29 +802,10 @@
             </div>
             <div class="form-group">
               <label><input type="checkbox" id="int-stt-streaming" /> Streaming transcription (live partial transcripts)</label>
-              <small class="form-hint">Off by default. When on, speech is streamed to Faster-Whisper as you talk and partial text appears about 7.5 seconds earlier — roughly 4.5 seconds before you stop speaking. It does <strong>not</strong> make Frost reply any sooner: the final transcript lands within ~61 ms of where it does today, so the answer starts at the same moment. Costs GPU: one active stream pins the RTX PRO 4500 at 95–100% (vs 0% idle) and adds ~200 ms to speech synthesis running at the same time, because Whisper, Ollama and the Coqui voice share one card. Only applies to self-hosted Faster-Whisper; the batch upload path stays as the automatic fallback.</small>
+              <small class="form-hint">Off by default. Streams partial transcripts through a configured Faster-Whisper streaming endpoint; final transcripts still determine conversation turns. Availability, latency and GPU contention depend on your deployment. The batch upload path remains the fallback.</small>
             </div>
           </div>
 
-          <!-- Voice chat provider — which MODEL answers a spoken turn -->
-          <div class="content-block" data-integration-section="assistant">
-            <h3>🗣️ Voice Chat Backend</h3>
-            <p class="block-desc">Which AI backend answers a <strong>spoken</strong> turn. Independent of the chat/LLM provider above, which keeps answering typed turns exactly as it does now — changing this does not change text chat.</p>
-            <div class="form-group">
-              <label for="int-voice-chat-provider">Spoken answers come from</label>
-              <select id="int-voice-chat-provider" class="input">
-                <option value="">🏠 Local model — default</option>
-                <option value="local">🏠 Local model, always</option>
-                <option value="openai">🟢 OpenAI, always</option>
-                <option value="anthropic">🟣 Anthropic, always</option>
-                <option value="hermes">🪽 Hermes, always</option>
-                <option value="openclaw">🧊 OpenClaw, always</option>
-                <option value="openclaw-talk">🎙️ OpenClaw Talk Agent, always</option>
-                <option value="auto">🔁 Auto — mirror the text chat provider</option>
-              </select>
-              <small class="form-hint">OpenClaw is the existing completed-turn agent route. OpenClaw Talk Agent uses Gateway chat events so Frost can start synthesising the first complete sentence while the agent is still answering, while keeping Faster-Whisper and the configured XTTS voice. "Auto" mirrors the text chat provider. If the selected provider is not configured, spoken turns say so instead of failing silently.</small>
-            </div>
-          </div>
 
           <!-- Turn-taking — how long Frost waits before deciding you are done -->
           <div class="content-block" data-integration-section="assistant">
@@ -799,13 +839,36 @@
             </div>
           </div>
 
+          <div class="content-block" id="int-section-writing" data-integration-section="assistant">
+            <h3>AI writing service</h3>
+            <p class="block-desc">Connect a local OpenAI-compatible service such as vLLM or Ollama. This is a direct, text-only connection with reasoning disabled: no tools, agent history or publishing access. Changes remain unsaved drafts.</p>
+            <div class="form-group">
+              <label for="int-writing-url">Writing service URL</label>
+              <input type="url" id="int-writing-url" class="input" placeholder="http://model-server:8000" />
+              <small class="form-hint">Use the service origin without <code>/v1</code>. This connection is independent of speech and Frost's agent configuration.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-writing-model">Served model identifier</label>
+              <input type="text" id="int-writing-model" class="input" placeholder="Exact model ID from /v1/models" />
+              <small class="form-hint">Enter the exact model ID or serving alias. There is no fixed model or automatic fallback; the server checks availability before generation.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-writing-key">Writing API key (optional)</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-writing-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                <button type="button" class="btn-reveal" data-target="int-writing-key" title="Show/hide">👁️</button>
+              </div>
+              <small class="form-hint">Leave blank to preserve the current encrypted key.</small>
+            </div>
+          </div>
           <div class="content-block" id="int-section-local" data-integration-section="assistant">
-            <h3>🏠 Local Pipeline — AI + Coqui XTTS + Faster-Whisper</h3>
-            <p class="block-desc">Self-hosted AI services on your network. The display name above is used for status and diagnostics. The content writing assistant always uses this local endpoint with <code>qwen3.6:27b</code>, independently of the Frost chat provider picker.</p>
+            <h3>🏠 Local services — speech</h3>
+            <p class="block-desc">STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here. The writing editor has its own connection above.</p>
             <div class="integration-status" id="int-localai-status"></div>
             <div class="form-group">
               <label for="int-localai-url">LLM Base URL</label>
               <input type="text" id="int-localai-url" class="input" placeholder="http://server-host:10000" />
+              <small class="form-hint">Local model catalogue used by the speech model selectors. Configure the writing editor separately above.</small>
             </div>
             <div class="form-group">
               <label for="int-localai-key">API Key</label>
@@ -825,47 +888,29 @@
               <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://server-host:10024" />
               <small class="form-hint">Coqui XTTS server for the Frost custom voice.</small>
             </div>
-            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test AI Connection</button>
+            <button class="btn btn-secondary" id="test-localai-btn">🔍 Test Local Service Connection</button>
 
             <div class="int-models-section" id="int-models-section">
               <div class="int-models-header">
                 <div>
-                  <h4>Model Selection</h4>
-                  <p class="block-desc">Select which model to use for each capability. Connect to the AI provider first to populate options.</p>
+                  <h4>Speech models</h4>
+                  <p class="block-desc">These selections serve transcription and speech. The model list comes from the saved local LLM endpoint; a listed model does not prove availability on the separately configured speech services. Native reasoning models are managed in OpenClaw.</p>
                 </div>
                 <button class="btn btn-secondary" id="refresh-models-btn">🔄 Refresh Models</button>
               </div>
               <div class="form-group">
-                <label for="int-localai-pipeline-model">Pipeline Model (Realtime)</label>
-                <select id="int-localai-pipeline-model" class="input" title="Pipeline model for realtime voice">
-                  <option value="">(connect to load models)</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="int-localai-chat-model">LLM / Chat Model</label>
-                <select id="int-localai-chat-model" class="input" title="Model for chat completions">
-                  <option value="">(connect to load models)</option>
-                </select>
-              </div>
-              <div class="form-group">
                 <label for="int-localai-whisper-model">Transcription Model (STT)</label>
                 <select id="int-localai-whisper-model" class="input" title="Model for speech-to-text">
-                  <option value="">(connect to load models)</option>
+                  <option value="">(default: Systran/faster-whisper-large-v3)</option>
                 </select>
               </div>
               <div class="form-group">
                 <label for="int-localai-tts-model">TTS Model</label>
                 <select id="int-localai-tts-model" class="input" title="Model for text-to-speech">
-                  <option value="">(connect to load models)</option>
+                  <option value="">(default: tts-1)</option>
                 </select>
               </div>
-              <div class="form-group">
-                <label for="int-localai-vad-model">VAD Model (Voice Activity Detection)</label>
-                <select id="int-localai-vad-model" class="input" title="Model for voice activity detection">
-                  <option value="">(default: silero-vad-ggml)</option>
-                </select>
-                <small class="form-hint">Detects when speech starts and stops in the audio stream, so the voice pipeline knows an utterance has ended. Leave unset to use <code>silero-vad-ggml</code>.</small>
-              </div>
+              <p class="form-hint">Browser speech detection uses audio levels and the Turn-Taking settings above, not a selectable VAD model. Any transcription-service VAD is configured on that service. Previously saved VAD model values are retained but are not used by the browser.</p>
               <div class="form-group">
                 <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / configured AI provider — leave empty to use Coqui)</small></label>
                 <input type="text" id="int-localai-tts-url" class="input" placeholder="http://server-host:5001" />
@@ -880,15 +925,16 @@
               </div>
               <div class="form-group">
                 <label for="int-localai-wakeword-threshold">Wake Word Threshold</label>
-                <input type="number" id="int-localai-wakeword-threshold" class="input" placeholder="0.5" min="0.1" max="0.95" step="0.05" />
+                <input type="number" id="int-localai-wakeword-threshold" class="input" placeholder="0.85" min="0.1" max="0.95" step="0.05" />
+                <small class="form-hint">Only applies to the wake word model trigger. Leave blank for the default of 0.85; this does not tune speech-then-confirm or conversation turn-taking.</small>
               </div>
             </div>
           </div>
 
-          <!-- OpenAI (shown when provider=openai) -->
-          <div class="content-block" id="int-section-openai" data-integration-section="assistant" style="display:none;">
-            <h3>🟢 OpenAI</h3>
-            <p class="block-desc">Use OpenAI's API for chat, speech-to-text, and text-to-speech.</p>
+          <!-- Independent OpenAI speech credentials -->
+          <div class="content-block" id="int-section-openai" data-integration-section="assistant">
+            <h3>🟢 OpenAI speech credentials</h3>
+            <p class="block-desc">Used by OpenAI TTS or Whisper when selected above. Native Frost reasoning uses OpenClaw's provider account, not this API key.</p>
             <div class="form-group">
               <label for="int-openai-key">API Key</label>
               <div class="input-secret-wrap">
@@ -896,15 +942,6 @@
                 <button type="button" class="btn-reveal" data-target="int-openai-key" title="Show/hide">👁️</button>
               </div>
               <small class="form-hint">Leave blank to keep current key unchanged.</small>
-            </div>
-            <div class="form-group">
-              <label for="int-openai-model">Chat Model</label>
-              <select id="int-openai-model" class="input">
-                <option value="gpt-4o">gpt-4o</option>
-                <option value="gpt-4o-mini">gpt-4o-mini</option>
-                <option value="gpt-4-turbo">gpt-4-turbo</option>
-                <option value="gpt-3.5-turbo">gpt-3.5-turbo</option>
-              </select>
             </div>
             <div class="form-group">
               <label for="int-openai-tts-voice">TTS Voice</label>
@@ -919,35 +956,10 @@
             </div>
           </div>
 
-          <!-- Anthropic (shown when provider=anthropic) -->
-          <div class="content-block" id="int-section-anthropic" data-integration-section="assistant" style="display:none;">
-            <h3>🟣 Anthropic</h3>
-            <p class="block-desc">Use Anthropic's Claude for chat. TTS and STT will continue using local services.</p>
-            <div class="form-group">
-              <label for="int-anthropic-key">API Key</label>
-              <div class="input-secret-wrap">
-                <input type="password" id="int-anthropic-key" class="input" placeholder="sk-ant-..." autocomplete="off" />
-                <button type="button" class="btn-reveal" data-target="int-anthropic-key" title="Show/hide">👁️</button>
-              </div>
-              <small class="form-hint">Leave blank to keep current key unchanged.</small>
-            </div>
-            <div class="form-group">
-              <label for="int-anthropic-model">Chat Model</label>
-              <select id="int-anthropic-model" class="input">
-                <option value="claude-sonnet-4-20250514">claude-sonnet-4-20250514</option>
-                <option value="claude-3-5-haiku-20241022">claude-3.5-haiku</option>
-                <option value="claude-3-5-sonnet-20241022">claude-3.5-sonnet</option>
-              </select>
-            </div>
-            <div class="integration-status" style="margin-top:12px;">
-              <span>ℹ️ TTS and STT will use local Coqui XTTS and Faster-Whisper services.</span>
-            </div>
-          </div>
-
-          <!-- Agent runtimes + Hermes -->
+          <!-- Native agent runtime -->
           <div class="content-block" data-integration-section="assistant">
-            <h3>🧊 Agent runtimes and Hermes</h3>
-            <p class="block-desc">OpenClaw is the home/private agent runtime. Copilot is the work-agent identity replacing the Scout display name while retaining existing Scout URLs, tokens, keys, and board records as compatibility aliases. Hermes remains an optional direct model endpoint. Secrets are never returned after saving.</p>
+            <h3>🧊 Native OpenClaw Gateway and provider account</h3>
+            <p class="block-desc">OpenClaw owns native reasoning and tools. Its enable checkbox permits the integration; it does not select native admission or prove reachability. Leave secret fields blank to keep their saved values.</p>
             <div class="form-group">
               <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw runtime</label>
             </div>
@@ -967,37 +979,28 @@
               <input type="number" id="int-openclaw-timeout" class="input" min="1" max="30000" step="1" />
             </div>
             <div class="form-group">
-              <label><input type="checkbox" id="int-copilot-enabled" /> Enable Copilot work-agent runtime</label>
-            </div>
-            <div class="form-group">
-              <label for="int-copilot-url">Copilot task endpoint</label>
-              <input type="text" id="int-copilot-url" class="input" placeholder="https://copilot-agent.example.com" />
-              <small class="form-hint">Legacy <code>SCOUT_URL</code> remains a fallback. Configuration is shown as standby until a supported task transport is implemented and verified.</small>
-            </div>
-            <div class="form-group">
-              <label for="int-copilot-token">Copilot task token</label>
-              <div class="input-secret-wrap">
-                <input type="password" id="int-copilot-token" class="input" placeholder="(unchanged)" autocomplete="off" />
-                <button type="button" class="btn-reveal" data-target="int-copilot-token" title="Show/hide">👁️</button>
+              <h4>GitHub Copilot subscription account</h4>
+              <p class="form-hint">Managed by OpenClaw's native provider. Changing this account affects the selected OpenClaw agent's subscription access, not your SNFX login.</p>
+              <p id="int-openclaw-copilot-status" role="status" aria-live="polite">Account status has not been checked.</p>
+              <label for="int-openclaw-copilot-login-choice">GitHub sign-in method</label>
+              <select id="int-openclaw-copilot-login-choice" class="input" disabled></select>
+              <label for="int-openclaw-copilot-profile">Saved account to disconnect</label>
+              <select id="int-openclaw-copilot-profile" class="input" disabled></select>
+              <div>
+                <button type="button" class="btn" id="int-openclaw-copilot-refresh">Refresh account status</button>
+                <button type="button" class="btn" id="int-openclaw-copilot-connect" disabled>Connect / change GitHub account</button>
+                <button type="button" class="btn" id="int-openclaw-copilot-disconnect" disabled>Disconnect saved account</button>
               </div>
-            </div>
-            <div class="form-group">
-              <label><input type="checkbox" id="int-hermes-enabled" /> Enable Hermes runtime</label>
-            </div>
-            <div class="form-group">
-              <label for="int-hermes-url">Hermes API endpoint</label>
-              <input type="text" id="int-hermes-url" class="input" placeholder="http://host:port" />
-            </div>
-            <div class="form-group">
-              <label for="int-hermes-key">Hermes API key</label>
-              <div class="input-secret-wrap">
-                <input type="password" id="int-hermes-key" class="input" placeholder="(unchanged)" autocomplete="off" />
-                <button type="button" class="btn-reveal" data-target="int-hermes-key" title="Show/hide">👁️</button>
+              <div id="int-openclaw-copilot-wizard" hidden>
+                <p id="int-openclaw-copilot-step" style="white-space: pre-wrap" role="status" aria-live="polite"></p>
+                <p id="int-openclaw-copilot-code"></p>
+                <a id="int-openclaw-copilot-verify" target="_blank" rel="noopener noreferrer" hidden>Open GitHub device verification</a>
+                <p class="form-hint">Only authorize a code you requested here. Check the GitHub account shown before approving. Sign-in alone does not prove a model can answer.</p>
+                <div id="int-openclaw-copilot-answers"></div>
+                <button type="button" class="btn" id="int-openclaw-copilot-cancel">Cancel sign-in</button>
               </div>
-            </div>
-            <div class="form-group">
-              <label for="int-hermes-timeout">Hermes timeout (ms)</label>
-              <input type="number" id="int-hermes-timeout" class="input" min="1" max="30000" step="1" />
+              <p><a id="int-openclaw-copilot-ui" target="_blank" rel="noopener noreferrer" hidden>Open native OpenClaw UI (Models / GitHub Copilot)</a>
+                <a href="https://docs.openclaw.ai/providers/github-copilot" target="_blank" rel="noopener noreferrer">OpenClaw GitHub Copilot setup</a></p>
             </div>
           </div>
 
@@ -1053,52 +1056,32 @@
             <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. Keys are sent only from SNFX to the upstream API and are never returned to Curator.</small>
           </div>
 
-          <!-- SearXNG -->
-          <div class="content-block" data-integration-section="tools">
-            <h3>🔎 Web Search (SearXNG)</h3>
-            <p class="block-desc">Provides web search capabilities for the AI assistant.</p>
-            <div class="integration-status" id="int-searxng-status"></div>
-            <div class="form-group">
-              <label for="int-searxng-url">Base URL</label>
-              <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
-            </div>
-            <div class="form-group">
-              <label><input type="checkbox" id="int-web-search-default" /> Enable web search by default for new Frost sessions</label>
-              <small class="form-hint">The visible chat switch can still turn search off for the current session.</small>
-            </div>
-            <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
-          </div>
-
-          <!-- MCP Servers -->
-          <div class="content-block" data-integration-section="tools">
-            <h3>🔌 MCP Servers</h3>
-            <p class="block-desc">Model Context Protocol hubs whose tools the chat may call. Add a hub here, then tick <strong>🔌 MCP tools</strong> for the providers you want to use it. With no enabled server, or with no provider ticked, the chat cannot call tools.</p>
-            <p class="block-desc block-warn">⚠️ A hub exposes whatever its servers expose. That can include tools that send messages as you, change your network, or act on your home and cameras. Only add hubs you control. Every tool call the chat makes is written to the server log with its name and arguments.</p>
-            <div class="mcp-servers-list" id="int-mcp-servers"></div>
-            <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
-            <div class="form-group" style="margin-top:16px">
-              <label><input type="checkbox" id="int-mcp-default" /> Enable MCP tools by default for new Frost sessions</label>
-              <small class="form-hint">Only applies when the selected provider is granted MCP above and at least one server is enabled. The visible chat switch remains available.</small>
-            </div>
-            <div class="form-group" style="margin-top:16px">
-              <label for="int-mcp-timeout">Hub timeout (ms)</label>
-              <input type="number" id="int-mcp-timeout" class="input" min="1000" max="60000" step="500" />
-              <small class="form-hint">Applies to every call to a hub — listing tools and running them. A hub that does not answer inside this window is skipped and the chat continues without its tools.</small>
-            </div>
-          </div>
-
-          <!-- Grid page probes -->
-          <div class="content-block" data-integration-section="tools">
-            <h3>🏗️ Grid page probes</h3>
-            <p class="block-desc">Endpoints the <strong>Grid</strong> section probes server-side to decide whether each node is live. The browser never calls these — it asks snfx.nl, which probes on its behalf and returns states only, never addresses.</p>
+          <!-- Architecture discovery -->
+          <div class="content-block" id="int-architecture-discovery" data-integration-section="tools">
+            <h3>🏗️ Architecture discovery and probes</h3>
+            <p class="block-desc">Refresh rebuilds all Architecture views from one versioned snapshot of configured read-only sources. Inventory, capability discovery, reachability and log observations are separate evidence. Discovery does not scan subnets, run inference or change infrastructure.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
-            <p class="block-desc">The mcp-hub address is not listed here on purpose: it is discovered from <strong>MCP Servers</strong> above, so there is only ever one copy of it to keep correct.</p>
             <div class="integration-status" id="int-arch-status"></div>
             <dl class="arch-endpoint-evidence" id="int-arch-effective"></dl>
+            <h4>SearXNG reachability probe</h4>
+            <p class="block-desc">Optional HTTP probe of the search service, not a requirement for monitoring other services. Frost web search and its provider are managed in OpenClaw; this endpoint does not configure native search. The retained non-native website search route also uses this address.</p>
+            <p class="block-desc">Portainer can report container state and UniFi network reachability when authorized sources are connected. Loki and Alloy provide log observations. None of these alone proves that SearXNG can return search results; this probe establishes HTTP reachability only.</p>
+            <div class="integration-status" id="int-searxng-status"></div>
+            <div class="form-group">
+              <label for="int-searxng-url">SearXNG base URL</label>
+              <input type="text" id="int-searxng-url" class="input" placeholder="http://server-host:10002" />
+            </div>
+            <button class="btn btn-secondary" id="test-searxng-btn">🔍 Test Connection</button>
+            <h4>MCP hub discovery endpoints</h4>
+            <p class="block-desc">Architecture identifies hubs from their health responses to report registry and upstream readiness, not target-service health. Native OpenClaw owns its own tools and access; this inventory does not configure native tools.</p>
+            <p class="block-desc block-warn">⚠️ Only add hubs you control. Native tool configuration lives in OpenClaw.</p>
+            <div class="mcp-servers-list" id="int-mcp-servers"></div>
+            <button class="btn btn-secondary" id="int-mcp-add-btn" type="button">➕ Add MCP server</button>
+            <h4>Observability and runtime probes</h4>
             <div class="form-group">
               <label for="int-arch-loki">Loki base URL</label>
               <input type="text" id="int-arch-loki" class="input" placeholder="http://server-host:7010" />
-              <small class="form-hint">Container liveness comes from Loki's log labels. This is the only source that can see containers with no HTTP endpoint at all.</small>
+              <small class="form-hint">Windowed log labels and series are observations, not host inventory or running state. No recent logs never means absent or down.</small>
             </div>
             <div class="form-group">
               <label for="int-arch-grafana">Grafana base URL</label>
@@ -1113,21 +1096,94 @@
               <input type="text" id="int-arch-openclaw" class="input" placeholder="http://server-host:10003" />
               <small class="form-hint">Probed for reachability only. It answers 200 with its app shell whether or not the gateway behind it is working, so this node is marked as a weak signal rather than proof of health.</small>
             </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-arch-unifi" /> Include configured UniFi device inventory</label>
+              <small class="form-hint">Requires an existing authorized native read binding. Enabling this does not grant a new identity or privilege. Unsupported bindings are reported explicitly; no credentials are copied here.</small>
+            </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-arch-portainer" /> Include authorized Portainer container inventory</label>
+              <small class="form-hint">Container running state is not application health. Coverage is limited to Docker environments visible to the configured read-only account.</small>
+            </div>
           </div>
 
-          <!-- Microsoft Auth -->
-          <div class="content-block" data-integration-section="identity">
-            <h3>🔐 Microsoft Authentication</h3>
-            <p class="block-desc">OAuth2 PKCE login with Microsoft Live ID.</p>
-            <div class="integration-status" id="int-ms-status"></div>
+          <div class="content-block" data-integration-section="tools">
+            <h3>Native-owned inventory credentials</h3>
+            <p class="block-desc">These forms send credentials to the authenticated server for forwarding to OpenClaw's private native secret store. Athena does not store service credentials. Save source setup separately from the discovery toggles. Blank passwords/tokens retain the current secret; clear disables that credential; reset explicitly returns to deployment configuration. Test reads real inventory, not an HTTP status page.</p>
+          </div>
+          <section class="content-block" id="int-native-unifi" data-native-inventory="unifi" data-integration-section="tools" aria-labelledby="native-unifi-title">
+              <h3 id="native-unifi-title">UniFi Network read setup</h3>
+              <p class="form-hint">Use a local console account authorized to read the selected Network site. This read override never redirects separately approved write tools.</p>
+              <div class="native-inventory-form-grid">
+              <div class="form-group">
+              <label for="int-native-unifi-origin">HTTPS console origin</label>
+              <input id="int-native-unifi-origin" class="input" type="url" placeholder="https://console.example" />
+              </div>
+              <div class="form-group">
+              <label for="int-native-unifi-site">Site</label>
+              <input id="int-native-unifi-site" class="input" type="text" value="default" maxlength="80" />
+              </div>
+              <div class="form-group">
+              <label for="int-native-unifi-username">Local username</label>
+              <input id="int-native-unifi-username" class="input" type="text" autocomplete="off" maxlength="160" />
+              </div>
+              <div class="form-group">
+              <label for="int-native-unifi-secret">Password (blank retains current)</label>
+              <input id="int-native-unifi-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              </div>
+              <div class="form-group">
+              <label for="int-native-unifi-pin">Optional administrator-verified SHA-256 certificate pin</label>
+              <input id="int-native-unifi-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              </div>
+              </div>
+              <div class="form-group">
+              <label><input id="int-native-unifi-clear" type="checkbox" /> Clear saved read password (no fallback)</label>
+              </div>
+              <div class="form-actions">
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to deployment source</button>
+              </div>
+              <p role="status" id="int-native-unifi-status">Load native status before editing. No credentials have been read into this page.</p>
+          </section>
+          <section class="content-block" id="int-native-portainer" data-native-inventory="portainer" data-integration-section="tools" aria-labelledby="native-portainer-title">
+              <h3 id="native-portainer-title">Portainer read setup</h3>
+              <p class="form-hint">Use an API access token belonging to a read-only Portainer user scoped to the intended Docker environments. HTTPS with normal CA validation or a separately verified certificate pin is required. No Docker socket or container actions are exposed.</p>
+              <div class="native-inventory-form-grid">
+              <div class="form-group">
+              <label for="int-native-portainer-origin">HTTPS Portainer origin</label>
+              <input id="int-native-portainer-origin" class="input" type="url" placeholder="https://portainer.example:9443" />
+              </div>
+              <div class="form-group">
+              <label for="int-native-portainer-secret">API access token (blank retains current)</label>
+              <input id="int-native-portainer-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              </div>
+              <div class="form-group">
+              <label for="int-native-portainer-pin">Optional administrator-verified SHA-256 certificate pin</label>
+              <input id="int-native-portainer-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              </div>
+              </div>
+              <div class="form-group">
+              <label><input id="int-native-portainer-clear" type="checkbox" /> Clear saved API token (no fallback)</label>
+              </div>
+              <div class="form-actions">
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
+              <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to unconfigured deployment source</button>
+              </div>
+              <p role="status" id="int-native-portainer-status">Native plugin, exact read grant and a read-only account token are required.</p>
+          </section>
+          <div class="content-block" data-integration-section="tools">
+            <h3>Architecture refresh and manual overlays</h3>
+            <button type="button" class="btn btn-secondary" id="int-arch-refresh">Rebuild Architecture / test saved sources</button>
+            <p id="int-arch-discovery-result" role="status"></p>
             <div class="form-group">
-              <label for="int-ms-client-id">Client ID (App Registration)</label>
-              <input type="text" id="int-ms-client-id" class="input" placeholder="00000000-0000-0000-0000-000000000000" />
+              <label for="int-arch-overlays">Manual overlays (JSON)</label>
+              <textarea id="int-arch-overlays" class="input" rows="6" spellcheck="false"></textarea>
+              <small class="form-hint">manualNodes: unique manual-* id, label and detail. manualEdges: from, to, kind and label. Curated overlays survive discovery refresh; they are never treated as measured health.</small>
             </div>
-            <div class="form-group">
-              <label for="int-ms-allowed-email">Allowed Email</label>
-              <input type="email" id="int-ms-allowed-email" class="input" placeholder="user@live.com" />
-            </div>
+            <button type="button" class="btn btn-secondary" id="int-arch-save-overlays">Save manual overlays</button>
           </div>
 
           <!-- Google Analytics -->
@@ -1316,7 +1372,7 @@
               <div class="widget-admin-settings">
                 <div class="form-group">
                   <label for="widget-weather-location">Display location</label>
-                  <input type="text" id="widget-weather-location" class="input" maxlength="80" placeholder="Naarden, Netherlands" />
+                  <input type="text" id="widget-weather-location" class="input" maxlength="80" placeholder="Your forecast location" />
                 </div>
                 <div class="form-row">
                   <div class="form-group">
@@ -1338,7 +1394,7 @@
                     <input type="number" id="widget-weather-refresh" class="input" min="5" max="180" step="5" />
                   </div>
                 </div>
-                <small class="form-hint">Naarden defaults: 52.29583, 5.1625, Europe/Amsterdam. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while Frost is open.</small>
+                <small class="form-hint">Configure your location and coordinates before enabling forecasts. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while the assistant is open.</small>
               </div>
             </template>
             <template id="widget-github-settings-template">
@@ -1361,6 +1417,12 @@
             </template>
             <template id="widget-home-assistant-settings-template">
               <div class="widget-admin-settings">
+                <div class="form-group">
+                  <label for="widget-home-assistant-mapping">Home Assistant entity mapping (JSON)</label>
+                  <textarea id="widget-home-assistant-mapping" class="input" rows="10" spellcheck="false"></textarea>
+                  <p class="block-desc">Only configured entities are read by the Home widget. Empty mapping means not configured, not an empty home. Map optional temperatureEntity, shoppingListEntity, trashTodayEntity, trashTomorrowEntity and securityEntity. Badges support entity, name, MDI icon, relative dashboard path, fields, units, is/not, conditionEntity, hideName and alert. Aggregate telemetry also accepts energyEntity, downloadsEntity, infrastructureUptimeEntity and an explicit infrastructureQuery (up to 100 read-only discovery results), alongside generic domain summaries. No HA user ID grants access here; this widget remains site-authenticated and read-only.</p>
+                  <small class="form-hint">Example: {"badges":[{"entity":"light.example","name":"Lights","icon":"mdi:lightbulb","path":"/dashboard-lights"}],"shoppingListEntity":"todo.example"}. Replace example IDs with entities from your installation.</small>
+                </div>
                 <div class="form-group">
                   <label for="widget-home-assistant-url">Home Assistant URL</label>
                   <input type="url" id="widget-home-assistant-url" class="input" maxlength="500" autocomplete="off" placeholder="https://home.example.com/…" />
@@ -1390,10 +1452,49 @@
         </div>
       </div>
 
+      <section class="panel" id="panel-updates" aria-labelledby="updates-heading">
+        <h2 id="updates-heading">ATHENA OS Updates</h2>
+        <p class="panel-desc">Platform releases preserve instance configuration, content, assets and secrets. Updates run on the configured host, not in this web application.</p>
+        <p class="form-hint">Host setup is required: pin the signed release source, public key and image repository through local <code>ATHENA_RELEASE_*</code> configuration, and mount the private updater request/status directories for the host executor. They are not editable web settings. “Unavailable” below means setup or executor health is missing, not that an update succeeded. Keep checkpoints and signing credentials outside the repository.</p>
+        <div class="content-block">
+          <table class="updates-table">
+            <caption class="visually-hidden">Platform update status</caption>
+            <tbody>
+              <tr><th scope="row">Installed version</th><td id="updates-installed">Loading</td></tr>
+              <tr><th scope="row">Latest verified version</th><td id="updates-latest">Not checked</td></tr>
+              <tr><th scope="row">Availability</th><td id="updates-availability">Unknown</td></tr>
+              <tr><th scope="row">Host executor</th><td id="updates-executor">Unknown</td></tr>
+              <tr><th scope="row">Current operation</th><td id="updates-operation">No recorded operation</td></tr>
+            </tbody>
+          </table>
+          <p id="updates-message" class="updates-message" role="status" aria-live="polite"></p>
+          <div id="updates-release" class="updates-release" hidden>
+            <h3>Release details</h3>
+            <table class="updates-table">
+              <caption class="visually-hidden">Verified release details</caption>
+              <tbody>
+                <tr><th scope="row">Version</th><td id="updates-release-version"></td></tr>
+                <tr><th scope="row">Published</th><td id="updates-release-date"></td></tr>
+                <tr><th scope="row">Migration</th><td id="updates-release-migration"></td></tr>
+                <tr><th scope="row">Minimum version</th><td id="updates-release-minimum"></td></tr>
+                <tr id="updates-release-warnings-row" hidden><th scope="row">Warnings</th><td><ul id="updates-release-warnings" class="updates-warnings"></ul></td></tr>
+                <tr id="updates-release-notes-row" hidden><th scope="row">Notes</th><td id="updates-release-notes" class="updates-notes"></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="updates-actions">
+            <button type="button" class="btn btn-secondary" id="updates-check">Check for updates</button>
+            <button type="button" class="btn btn-secondary" id="updates-preflight" disabled>Pre-update validation</button>
+            <button type="button" class="btn btn-primary" id="updates-apply" disabled>Update</button>
+          </div>
+          <p class="block-desc updates-maintenance">Applying an update briefly stops the application. A named checkpoint includes the application image, database and persistent state. Failed updates attempt verified rollback; interrupted operations require host recovery. Checkpoints contain secrets and must remain private.</p>
+        </div>
+      </section>
+
       <!-- Settings Panel -->
       <div class="panel" id="panel-settings">
         <h2>Settings</h2>
-        <p class="panel-desc">Configure your site and security settings.</p>
+        <p class="panel-desc">Configure site identity and playback or microphone startup behavior. Visual settings are in Layout &amp; Theme.</p>
 
         <div class="settings-sections">
           <div class="content-block">
@@ -1406,6 +1507,143 @@
               <label for="set-tagline">Site Tagline</label>
               <input type="text" id="set-tagline" class="input" />
             </div>
+            <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
+            <div id="settings-status" class="status-msg"></div>
+          </div>
+
+          <div class="content-block">
+            <h3>Playback &amp; Microphone Defaults</h3>
+            <div class="form-group">
+              <label for="set-default-music">Music</label>
+              <select id="set-default-music" class="input" title="Music default">
+                <option value="off">Off</option>
+                <option value="random">Random</option>
+                <option value="specific">Specific Song</option>
+              </select>
+            </div>
+            <div class="form-group music-song-group" id="music-song-group">
+              <label for="set-default-music-song">Song</label>
+              <select id="set-default-music-song" class="input" title="Default song"></select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-music-loggedin">Keep playing when logged in</label>
+              <select id="set-default-music-loggedin" class="input" title="Off pauses the background music when you log in; On leaves it playing">
+                <option value="off">Off</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-default-frost-mic">Frost microphone on by default</label>
+              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
+                <option value="off">Off</option>
+                <option value="on">On (default; requires microphone permission)</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
+            <div id="defaults-status" class="status-msg"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-identity">
+        <h2>System Identity</h2>
+        <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Branding</h3>
+            <div class="form-group">
+              <label for="instance-system-name">System name</label>
+              <input type="text" id="instance-system-name" class="input" maxlength="48" required />
+            </div>
+            <div class="form-group">
+              <label for="instance-subtitle">Subtitle</label>
+              <input type="text" id="instance-subtitle" class="input" maxlength="120" />
+            </div>
+            <div class="form-group">
+              <label for="instance-icon">Icon / favicon</label>
+              <input type="file" id="instance-icon" class="input" accept="image/png,image/jpeg,image/webp" />
+              <p class="block-desc">PNG, JPEG, or WebP image, up to 5 MB. SVG and animated images are not accepted.</p>
+              <img id="instance-icon-preview" alt="Current system icon" width="64" height="64" />
+            </div>
+            <button type="button" class="btn btn-primary" id="instance-identity-save">Save Identity</button>
+            <div id="instance-identity-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Conversation Display</h3>
+            <div class="form-group">
+              <label for="instance-assistant-name">Assistant display name</label>
+              <input type="text" id="instance-assistant-name" class="input" maxlength="64" />
+            </div>
+            <div class="form-group">
+              <label for="instance-user-display-name">User display name (optional)</label>
+              <input type="text" id="instance-user-display-name" class="input" maxlength="64" />
+            </div>
+            <p class="block-desc">These values change human-facing conversation context only; they do not change account permissions.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-design">
+        <h2>Theme</h2>
+        <p class="panel-desc">Select a theme to edit its own models, texture and visual settings. Save Design applies the selected theme; other themes retain their settings. Colors and visitor startup effects are configured here too.</p>
+        <div class="settings-sections">
+          <div class="content-block">
+            <h3>Theme</h3>
+            <div class="form-group">
+              <label for="instance-theme">Visual theme</label>
+              <select id="instance-theme" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label for="instance-color-mode">Color mode</label>
+              <select id="instance-color-mode" class="input">
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+                <option value="auto">Follow system</option>
+              </select>
+            </div>
+            <div id="instance-theme-description" class="block-desc"></div>
+          </div>
+          <div class="content-block">
+            <h3>Theme Models &amp; Texture</h3>
+            <p class="block-desc">These selections belong only to the theme above. Theme default keeps the theme's built-in model or GAIA canopy.</p>
+            <div class="form-group">
+              <label for="instance-model-override">Main model</label>
+              <select id="instance-model-override" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label for="instance-spine-model-override">Spine model (below main)</label>
+              <select id="instance-spine-model-override" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label for="instance-texture-override">Texture</label>
+              <select id="instance-texture-override" class="input"></select>
+              <p class="block-desc">Choose None to retain a model's own materials and emissive glow, including the golden-root tree.</p>
+            </div>
+            <div class="form-group">
+              <label for="instance-model-upload">Upload custom model</label>
+              <input type="file" id="instance-model-upload" class="input" accept=".glb" />
+              <p class="block-desc">Self-contained GLB 2.0, up to 50 MB. Available for main and spine models after upload.</p>
+            </div>
+            <div class="form-group">
+              <label for="instance-texture-upload">Upload custom texture</label>
+              <input type="file" id="instance-texture-upload" class="input" accept="image/png,image/jpeg,image/webp" />
+              <p class="block-desc">PNG, JPEG or WebP, up to 5 MB. Uploads persist across updates; uploading does not change your selections.</p>
+            </div>
+            <div id="instance-asset-upload-status" class="status-msg" role="status"></div>
+            <label class="checkbox-label">
+              <input type="checkbox" id="instance-glowing-eyes" />
+              Glowing eyes
+            </label>
+            <button type="button" class="btn" id="instance-design-preview">Preview Theme Models</button>
+            <div class="form-group" id="model-preview-group" style="display:none;">
+              <canvas id="model-preview-canvas" class="model-preview-canvas" aria-label="Selected theme model preview"></canvas>
+            </div>
+            <div id="instance-preview-status" class="status-msg" role="status"></div>
+            <button type="button" class="btn btn-primary" id="instance-design-save">Save Design</button>
+            <div id="instance-design-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Colors</h3>
             <div class="form-group">
               <label for="set-accent">Accent Color</label>
               <input type="color" id="set-accent" class="input-color" />
@@ -1418,13 +1656,12 @@
                 <option value="auto">Auto (system)</option>
               </select>
             </div>
-            <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
-            <div id="settings-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="save-appearance-btn">Save Colors</button>
+            <div id="appearance-status" class="status-msg" role="status"></div>
           </div>
-
           <div class="content-block">
-            <h3>🎛️ Feature Defaults</h3>
-            <p class="block-desc">Set which features are on or off when the site first loads for a visitor.</p>
+            <h3>Visual Feature Defaults</h3>
+            <p class="block-desc">Set which visual effects are on or off when the site first loads for a visitor.</p>
             <div class="form-group">
               <label for="set-default-jellyfish">Jellyfish</label>
               <select id="set-default-jellyfish" class="input" title="Jellyfish default">
@@ -1447,6 +1684,13 @@
               </select>
             </div>
             <div class="form-group">
+              <label for="set-default-coderain">Code Rain</label>
+              <select id="set-default-coderain" class="input" title="Code Rain default">
+                <option value="off">Off (default)</option>
+                <option value="on">On</option>
+              </select>
+            </div>
+            <div class="form-group">
               <label for="set-default-theme">Theme</label>
               <select id="set-default-theme" class="input" title="Theme default">
                 <option value="auto">Auto (follow system)</option>
@@ -1454,77 +1698,46 @@
                 <option value="light">Light</option>
               </select>
             </div>
-            <div class="form-group">
-              <label for="set-default-music">Music</label>
-              <select id="set-default-music" class="input" title="Music default">
-                <option value="off">Off</option>
-                <option value="random">Random</option>
-                <option value="specific">Specific Song</option>
-              </select>
-            </div>
-            <div class="form-group music-song-group" id="music-song-group">
-              <label for="set-default-music-song">Song</label>
-              <select id="set-default-music-song" class="input" title="Default song">
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-music-loggedin">Keep playing when logged in</label>
-              <select id="set-default-music-loggedin" class="input" title="Off pauses the background music when you log in; On leaves it playing">
-                <option value="off">Off</option>
-                <option value="on">On</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-frost-mic">Frost microphone on by default</label>
-              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
-                <option value="off">Off</option>
-                <option value="on">On (default; requires microphone permission)</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
-            <div id="defaults-status" class="status-msg"></div>
+            <button class="btn btn-primary" id="save-visual-defaults-btn">Save Visual Defaults</button>
+            <div id="visual-defaults-status" class="status-msg" role="status"></div>
           </div>
         </div>
       </div>
 
-      <!-- 3D Models Panel -->
-      <div class="panel" id="panel-models3d">
-        <h2>3D Models</h2>
-        <p class="panel-desc">Configure 3D models and textures displayed on the site.</p>
-
+      <div class="panel" id="panel-music">
+        <h2>Music</h2>
+        <p class="panel-desc">Manage the background music catalogue and default playback behavior.</p>
         <div class="settings-sections">
           <div class="content-block">
-            <h3><span class="fox-emoji">🦊</span> Model &amp; Texture</h3>
-            <p class="block-desc">Select the main model and optionally apply a texture to it.</p>
+            <h3>Playback Defaults</h3>
             <div class="form-group">
-              <label for="set-main-model">Main Model (center)</label>
-              <select id="set-main-model" class="input" title="Main 3D model"></select>
-            </div>
-            <div class="form-group" id="model-preview-group" style="display:none;">
-              <canvas id="model-preview-canvas" class="model-preview-canvas"></canvas>
-            </div>
-            <div class="form-group">
-              <label for="set-model-texture">Texture (applied to main model)</label>
-              <select id="set-model-texture" class="input" title="Model texture">
-                <option value="">(none — use default shader)</option>
+              <label for="instance-music-mode">Default music</label>
+              <select id="instance-music-mode" class="input">
+                <option value="off">Off</option>
+                <option value="random">Random track</option>
+                <option value="specific">Specific track</option>
               </select>
             </div>
-            <div class="form-group" id="texture-preview-group" style="display:none;">
-              <img id="texture-preview" class="texture-preview" alt="Texture preview" />
-            </div>
-            <div class="form-group glowing-eyes-group">
-              <label for="set-glowing-eyes">Glowing Eyes</label>
-              <label class="toggle-switch">
-                <input type="checkbox" id="set-glowing-eyes">
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
             <div class="form-group">
-              <label for="set-spine-model">Spine Model (below main)</label>
-              <select id="set-spine-model" class="input" title="Spine model"></select>
+              <label for="instance-music-track">Specific track</label>
+              <select id="instance-music-track" class="input"></select>
             </div>
-            <button class="btn btn-primary" id="save-models-btn">Save Models</button>
-            <div id="models-status" class="status-msg"></div>
+            <label class="checkbox-label">
+              <input type="checkbox" id="instance-music-logged-in" />
+              Keep music playing when logged in
+            </label>
+            <button type="button" class="btn btn-primary" id="instance-music-save">Save Music Settings</button>
+            <div id="instance-music-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Uploaded Tracks</h3>
+            <div class="form-group">
+              <label for="instance-music-upload">Add an audio track</label>
+              <input type="file" id="instance-music-upload" class="input" accept="audio/mpeg,audio/wav,audio/ogg,audio/webm,audio/mp4,audio/aac,.mp3,.wav,.ogg,.webm,.m4a,.aac" />
+              <p class="block-desc">MP3, WAV, OGG, WebM, M4A, or AAC, up to 25 MB per file.</p>
+            </div>
+            <div id="instance-music-tracks" class="instance-music-tracks"></div>
+            <div id="instance-music-upload-status" class="status-msg" role="status"></div>
           </div>
         </div>
       </div>
@@ -1654,7 +1867,7 @@
            panel is the whole inventory surface. -->
       <div class="panel" id="panel-shortlinks">
         <h2>Short Links</h2>
-        <p class="panel-desc">Create and manage <code>snfx.nl/&lt;slug&gt;</code> redirects.</p>
+        <p class="panel-desc">Create and manage <code>/&lt;slug&gt;</code> redirects on this installation.</p>
 
         <div class="settings-sections">
           <div class="content-block">
@@ -1697,8 +1910,35 @@
 
         <div class="settings-sections">
           <div class="content-block">
+            <h3>Microsoft Authentication <button type="button" class="btn btn-secondary btn-sm" id="ms-setup-help-toggle" aria-label="Microsoft authentication setup instructions" aria-expanded="false" aria-controls="ms-setup-help">?</button></h3>
+            <p class="block-desc">Optional sign-in for personal Microsoft accounts using authorization code flow with PKCE. Local login remains available.</p>
+            <div id="ms-setup-help" hidden>
+              <ol>
+                <li>Open Microsoft Entra admin center, then Identity &gt; Applications &gt; App registrations &gt; New registration.</li>
+                <li>Choose <strong>Personal Microsoft accounts only</strong>, or the option including both organizational directories and personal accounts. This application uses the <code>consumers</code> authority: work/school-only registrations are not supported.</li>
+                <li>Under Authentication, add a <strong>Single-page application (SPA)</strong> platform with redirect URI <code id="ms-redirect-uri"></code>. Register the exact origin and <code>/auth-redirect.html</code> path for every deployed hostname. Use HTTPS except localhost development.</li>
+                <li>Copy the Application (client) ID from Overview below. No client secret is needed or accepted: the browser exchanges an authorization code using PKCE. Leave implicit access-token and ID-token grants disabled; do not enable the legacy implicit flow.</li>
+                <li>Enter the primary personal Microsoft account email below, save, then add other allowed emails in Accounts. Sign-in requests only <code>openid profile email</code>; no Microsoft Graph application permissions or admin consent are required for this login.</li>
+                <li>Keep a working local administrator login and test Microsoft sign-in in a separate browser session. Changing the app registration alone does not grant access: the verified email must also be allowed here.</li>
+              </ol>
+            </div>
+            <div class="integration-status" id="users-ms-status" role="status"></div>
+            <div class="form-group">
+              <label for="users-ms-client-id">Application (client) ID</label>
+              <input type="text" id="users-ms-client-id" class="input" placeholder="00000000-0000-0000-0000-000000000000" />
+            </div>
+            <div class="form-group">
+              <label for="users-ms-allowed-email">Primary allowed Microsoft email</label>
+              <input type="email" id="users-ms-allowed-email" class="input" placeholder="admin@example.com" />
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-primary" id="users-ms-save">Save Microsoft authentication</button>
+            </div>
+            <div id="users-ms-save-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
             <h3>🔒 Change Password</h3>
-            <p class="block-desc">Update credentials for the primary admin account.</p>
+            <p class="block-desc">Update your signed-in local account. Microsoft passwords are managed by Microsoft.</p>
             <div class="form-group">
               <label for="cred-current">Current Password</label>
               <input type="password" id="cred-current" class="input" autocomplete="current-password" />
@@ -1716,8 +1956,8 @@
           </div>
 
           <div class="content-block">
-            <h3>👥 Additional Users</h3>
-            <p class="block-desc">Grant admin access to other users by email. They can sign in with Microsoft OAuth.</p>
+            <h3>👥 Accounts</h3>
+            <p class="block-desc">Local database accounts, the configured primary Microsoft account, and linked Microsoft emails. Add an email to grant Microsoft sign-in access; this does not create a local password.</p>
             <div class="users-list" id="users-list">
               <!-- Populated dynamically -->
             </div>
@@ -1749,7 +1989,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=38"></script>
+  <script type="module" src="/js/scene.js?v=48"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
@@ -1760,9 +2000,15 @@
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/utils/writingAssistant.js?v=1"></script>
+  <script src="/utils/writingAssistant.js?v=3"></script>
   <script src="/js/embedding-status.js?v=2"></script>
-  <script src="/js/admin.js?v=90"></script>
+  <script src="/ui/codeRain.js?v=2"></script>
+  <script src="/js/admin.js?v=109"></script>
+  <script src="/js/platform-updates.js?v=4"></script>
+  <script src="/js/admin-boards.js?v=1"></script>
+  <script src="/js/theme-model-preview.js?v=7"></script>
+  <script src="/js/instance-admin.js?v=5"></script>
+  <script src="/js/instance-presentation.js?v=3"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -1888,7 +2134,7 @@
             <div class="tp-card"></div>
             <div class="tp-card"></div>
           </div>
-          <span class="template-name">Frost</span>
+          <span class="template-name">Boards</span>
           <span class="template-desc">Executive agent boards &amp; actions</span>
         </div>
         <div class="template-card" data-template="kometa">
@@ -1896,7 +2142,7 @@
             <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
             <div class="tp-col"><div class="tp-line"></div><div class="tp-line"></div></div>
           </div>
-          <span class="template-name">Curator</span>
+          <span class="template-name">Media</span>
           <span class="template-desc">Plex truth, TMDb people, Radarr lists, Kometa YAML, posters &amp; runs</span>
         </div>
         <div class="template-card" data-template="architecture">
@@ -1905,7 +2151,7 @@
             <div class="tp-card"></div>
             <div class="tp-card"></div>
           </div>
-          <span class="template-name">Grid</span>
+          <span class="template-name">Architecture</span>
           <span class="template-desc">Live Frost topology — admin only</span>
         </div>
       </div>

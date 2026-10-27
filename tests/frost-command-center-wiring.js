@@ -40,6 +40,14 @@ function test(name, fn) {
   catch (err) { console.log('  \u2717 ' + name); console.log('      ' + err.message); process.exitCode = 1; }
 }
 
+function publicSettingsRoute() {
+  const start = src.indexOf("app.get('/api/settings/public'");
+  assert.ok(start !== -1, 'the public settings route must exist');
+  const end = src.indexOf('\n});', start);
+  assert.ok(end > start, 'the public settings route must have a closing boundary');
+  return src.slice(start, end);
+}
+
 console.log('frost-command-center-wiring');
 
 test('the flag module is required', () => {
@@ -48,16 +56,13 @@ test('the flag module is required', () => {
 });
 
 test('the flag is exposed to the browser through /api/settings/public', () => {
-  const start = src.indexOf("app.get('/api/settings/public'");
-  assert.ok(start !== -1, 'the public settings route must exist');
-  const route = src.slice(start, start + 1200);
+  const route = publicSettingsRoute();
   assert.match(route, /frostCommandCenter: publicFlagPayload\(settings\)/,
     'the browser must learn the flag from the server, not decide for itself');
 });
 
 test('the public route uses the sanitised payload, not the raw setting', () => {
-  const start = src.indexOf("app.get('/api/settings/public'");
-  const route = src.slice(start, start + 1200);
+  const route = publicSettingsRoute();
   assert.doesNotMatch(route, /frostCommandCenterEnabled: settings\./,
     'passing the raw setting through would publish an unparsed value and skip the default');
 });
@@ -148,12 +153,14 @@ test('the existing Agent tasks widget is the attention queue', () => {
   assert.match(frost, /function taskAttentionGroup\(task\)/);
   assert.match(frost, /pending_approval_count/);
   assert.match(frost, /pending_approval_id/);
-  assert.doesNotMatch(frost, /task\.status === 'failed'\) return 'attention'/);
+  assert.match(frost, /task\.status === 'waiting_for_approval' \|\| task\.status === 'failed'\) return 'attention'/,
+    'failed outcomes belong in the attention queue until explicitly dismissed');
   assert.match(frost, /Needs attention/);
   assert.match(frost, /Recent outcomes/);
   assert.match(frost, /AGENT_TASK_ENTRY_LIMIT\s*=\s*12/);
   assert.match(frost, /\['attention', 'active', 'recent'\]\.forEach/);
-  assert.match(frost, /groups\[group\]\.slice\(0, remaining\)/);
+  assert.match(frost, /visible\[group\] = groups\[group\]\.slice\(0, remaining\)/);
+  assert.match(frost, /const visibleGroups = limitAgentTaskGroups\(groups\)/);
   assert.match(frost, /visibleGroups\[group\]\.forEach/);
   assert.match(frost, /\/api\/frost\/tasks\/\$\{encodeURIComponent\(taskId\)\}\/\$\{decision\}/);
   assert.match(frost, /X-CSRF-Token/);

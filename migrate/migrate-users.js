@@ -40,7 +40,7 @@ async function main() {
     host: process.env.PG_HOST || '127.0.0.1',
     port: parseInt(process.env.PG_PORT || '5432', 10),
     database: process.env.PG_DATABASE || 'snfx',
-    user: process.env.PG_USER || 'homeadmin',
+    user: process.env.PG_USER || 'snfx',
     password: process.env.PG_PASSWORD || '',
   });
 

@@ -1,0 +1,193 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
+const { NATIVE_TOOL_GUIDANCE } = require('./configure-model-efficiency.cjs');
+const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+
+function readSources(root, selections) {
+  const realRoot = fs.realpathSync(root);
+  return selections.map(({ name, sections }) => {
+    const file = fs.realpathSync(path.resolve(realRoot, name));
+    const relative = path.relative(realRoot, file);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || !fs.statSync(file).isFile()) {
+      throw new Error(`Source escapes policy root: ${name}`);
+    }
+    const bytes = fs.readFileSync(file);
+    const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
+    if (!text.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) {
+      throw new Error(`Empty or invalid policy source: ${name}`);
+    }
+    let selected = text;
+    if (sections) {
+      if (!Array.isArray(sections) || !sections.length || new Set(sections).size !== sections.length) {
+        throw new Error(`Invalid section selection: ${name}`);
+      }
+      const headings = [...text.matchAll(/^## (.+)\r?$/gm)];
+      selected = sections.map(section => {
+        const matches = headings.filter(h => h[1].trim() === section);
+        if (matches.length !== 1) throw new Error(`Missing or ambiguous section: ${name}: ${section}`);
+        const index = headings.indexOf(matches[0]);
+        return text.slice(matches[0].index, headings[index + 1]?.index ?? text.length).trimEnd();
+      }).join('\n\n');
+    }
+    return { name, sections, sha256: digest(bytes), text: selected };
+  });
+}
+
+function project(sources, runtimeInstructions) {
+  if (!sources.length || new Set(sources.map(s => s.name)).size !== sources.length ||
+      sources.some(s => !s.name || !/^[a-f0-9]{64}$/.test(s.sha256) || !s.text.trim()) ||
+      !runtimeInstructions.trim()) throw new Error('Missing or ambiguous projection inputs');
+  return [
+    '# Verified runtime guidance projection',
+    'Generated, read-only source projection. Not a permission grant or a writable personality.',
+    runtimeInstructions.trim(),
+    NATIVE_TOOL_GUIDANCE,
+    ...sources.map(s => `\nSource: ${s.name}\nSHA256: ${s.sha256}\n\n${s.text.trimEnd()}`),
+    '',
+  ].join('\n\n');
+}
+
+function verifyProjection(root, selections, runtimeInstructions, expected) {
+  const current = project(readSources(root, selections), runtimeInstructions);
+  if (current !== expected) throw new Error('Stale or altered guidance projection');
+  return true;
+}
+
+function replaceExact(text, before, after) {
+  if (!before || before === after || text.split(before).length !== 2) {
+    throw new Error('Missing, unchanged or ambiguous replacement');
+  }
+  return text.replace(before, () => after);
+}
+
+const ROUTING_REPLACEMENTS = Object.freeze({
+  main: Object.freeze({
+    before: 'ROLE Frost: Lead and route, do not absorb specialist mandates:',
+    after: "PERSONA CONTEXT: Compose relevant expertise in Frost's single reasoning loop; the domains below are expertise lenses, not mandatory handoffs or authority grants:",
+  }),
+  worker: Object.freeze({
+    before: 'Stay in this mandate; route another owner explicitly, never do their job or redelegate an SNFX-invoked specialist task.',
+    after: "As a bounded worker, execute only the assigned objective within this agent's native grants and exact operation scope; Frost retains the primary reasoning loop, can combine persona expertise directly, and receives the worker's evidence/result for reconciliation.",
+  }),
+});
+
+function patchRoutingGuidance(text, role) {
+  const replacement = ROUTING_REPLACEMENTS[role];
+  if (typeof text !== 'string' || !replacement) {
+    throw new Error('Expected existing guidance text and a main or worker role');
+  }
+  const updated = replaceExact(text, replacement.before, replacement.after);
+  return {
+    content: updated,
+    beforeHash: digest(text),
+    afterHash: digest(updated),
+  };
+}
+
+function refreshSnapshot(message, voice) {
+  const begin = 'BEGIN CANONICAL VOICE SNAPSHOT';
+  const end = 'END CANONICAL VOICE SNAPSHOT';
+  if (message.split(begin).length !== 2 || message.split(end).length !== 2 ||
+      !/^[a-f0-9]{64}$/.test(voice.sha256) || !voice.text.trim()) {
+    throw new Error('Missing or ambiguous frozen voice snapshot');
+  }
+  const start = message.indexOf(begin) + begin.length;
+  const finish = message.indexOf(end);
+  if (finish <= start) throw new Error('Reversed snapshot markers');
+  const prefix = message.slice(0, start);
+  const hashes = [...prefix.matchAll(/Governance snapshot from canonical voice file, SHA256:([a-f0-9]{64})/g)];
+  if (hashes.length !== 1) throw new Error('Missing or ambiguous snapshot provenance');
+  return prefix.replace(hashes[0][0], `Governance snapshot from canonical voice file, SHA256:${voice.sha256}`) +
+    '\n\n' + voice.text.trimEnd() + '\n\n' + message.slice(finish);
+}
+
+function cronMessagePatch(job, message) {
+  if (!job.id || !job.configRevision || job.payload?.kind !== 'agentTurn' ||
+      typeof message !== 'string' || !message.trim() || message === job.payload.message) {
+    throw new Error('Missing revision or invalid cron message update');
+  }
+  return { id: job.id, expectedConfigRevision: job.configRevision, patch: { payload: { kind: 'agentTurn', message } } };
+}
+
+function verifyCronReadback(before, after, message) {
+  cronMessagePatch(before, message);
+  const definition = job => {
+    const { updatedAtMs, configRevision, ...rest } = job;
+    return rest;
+  };
+  const expected = { ...before, payload: { ...before.payload, message } };
+  if (!after.configRevision || after.configRevision === before.configRevision ||
+      !isDeepStrictEqual(definition(after), definition(expected))) {
+    throw new Error('Cron message readback or unchanged semantics failed');
+  }
+  return true;
+}
+
+function assertOwnerIdle(pages, status, expectedPid) {
+  if (!pages.length || !Number.isInteger(expectedPid) || status.pid !== expectedPid) {
+    throw new Error('Unknown or changed runtime identity');
+  }
+  const total = pages[0].totalCount;
+  const sessions = pages.flatMap(p => p.sessions || []);
+  if (!Number.isInteger(total) || total < 0 ||
+      pages.some((p, index) => p.totalCount !== total || p.count !== p.sessions?.length ||
+        p.hasMore !== (index < pages.length - 1) ||
+        (p.hasMore && (!Number.isInteger(p.nextOffset) || p.nextOffset !== pages.slice(0, index + 1).reduce((n, x) => n + x.count, 0)))) ||
+      sessions.length !== total || new Set(sessions.map(s => s.key)).size !== total ||
+      sessions.some(s => typeof s.key !== 'string' || !s.key || s.hasActiveRun !== false ||
+        (s.activeRunIds !== undefined && (!Array.isArray(s.activeRunIds) || s.activeRunIds.length)))) {
+    throw new Error('Incomplete or active session inventory');
+  }
+  const budget = status.shutdownBudget;
+  const counters = ['rootRequests', 'cronRuns', 'sessionMutations', 'terminalPersistence', 'lifecycleWrites'];
+  if (!budget || counters.some(k => budget.activeWork?.[k] !== 0) ||
+      !Array.isArray(budget.writeCustody) || budget.writeCustody.length ||
+      !Array.isArray(status.degradedPlugins) || status.degradedPlugins.length) {
+    throw new Error('Active, degraded or unverifiable owner');
+  }
+  return true;
+}
+
+async function applyFiles({ files, read, write, idle, backup, verifySources }) {
+  if (!files.length || new Set(files.map(f => `${f.agentId}:${f.name}`)).size !== files.length) {
+    throw new Error('Missing or duplicate file targets');
+  }
+  const before = [];
+  for (const target of files) {
+    const actual = await read(target);
+    if (actual.missing || actual.hash !== target.expectedHash || digest(actual.content) !== actual.hash ||
+        typeof target.content !== 'string' || !target.content.trim() || target.content === actual.content) {
+      throw new Error(`Changed or invalid target: ${target.agentId}:${target.name}`);
+    }
+    before.push({ ...target, previous: actual });
+  }
+  await verifySources();
+  await idle();
+  await backup(before);
+  const changed = [];
+  try {
+    for (const target of before) {
+      await verifySources();
+      await idle();
+      await write({ agentId: target.agentId, name: target.name, content: target.content, expectedHash: target.expectedHash });
+      changed.push(`${target.agentId}:${target.name}`);
+      const result = await read(target);
+      if (result.missing || result.hash !== digest(target.content) || result.content !== target.content) {
+        throw new Error(`File readback failed: ${target.agentId}:${target.name}`);
+      }
+    }
+  } catch (error) {
+    error.changedFiles = changed;
+    throw error;
+  }
+  return changed;
+}
+
+module.exports = {
+  digest, readSources, project, verifyProjection, replaceExact, patchRoutingGuidance,
+  refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles,
+};

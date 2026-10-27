@@ -40,7 +40,7 @@
  * ---------------------------------------------------------------------------
  */
 
-import { VOICE_CONFIG } from './config.js?v=13';
+import { VOICE_CONFIG } from './config.js?v=15';
 import { fetchWithDeadline } from './errors.js?v=3';
 
 /**
@@ -134,6 +134,7 @@ export const PRE_LISTENER_STATES = Object.freeze({
   PAUSED: 'paused',
   // Device released. Only mute reaches this.
   SUSPENDED: 'suspended',
+  UNAVAILABLE: 'unavailable',
 });
 
 export class PreListener {
@@ -187,9 +188,18 @@ export class PreListener {
     this._acoustics = null;
 
     this._state = null;
+    this._generation = 0;
+    this._starting = null;
+    this._pendingTranscriptions = 0;
   }
 
   get state() { return this._state; }
+
+  _syncState() {
+    if (!this.running) return;
+    this._setState(this._capturing ? PRE_LISTENER_STATES.CAPTURING
+      : this._pendingTranscriptions ? PRE_LISTENER_STATES.TRANSCRIBING : PRE_LISTENER_STATES.IDLE);
+  }
 
   _setState(next) {
     if (this._state === next) return;
@@ -211,7 +221,24 @@ export class PreListener {
    */
   async start() {
     if (this.running) return true;
+    const generation = this._generation;
+    if (this._starting) {
+      const attempt = this._starting;
+      const started = await attempt.promise;
+      if (attempt.generation === generation) return started;
+      if (generation !== this._generation || this.suspended) return false;
+      return this.start();
+    }
+    const attempt = { generation, promise: this._acquire(generation) };
+    this._starting = attempt;
+    try {
+      return await attempt.promise;
+    } finally {
+      if (this._starting === attempt) this._starting = null;
+    }
+  }
 
+  async _acquire(generation) {
     const hub = typeof this._getAudioHub === 'function' ? this._getAudioHub() : null;
     if (!hub) return false;
 
@@ -220,6 +247,12 @@ export class PreListener {
       // rather than forcing a second one into existence. Everything below
       // reads the context at whatever rate the device supplies.
       const claim = await hub.acquire(AUDIO_CONSUMER_ID);
+      // Permission can resolve after mute, pause or stop. Serialize claims so
+      // releasing this retired acquisition cannot release a newer recorder.
+      if (generation !== this._generation || this.suspended) {
+        hub.release(AUDIO_CONSUMER_ID);
+        return false;
+      }
       this._hub = hub;
       this._claim = claim;
 
@@ -233,13 +266,16 @@ export class PreListener {
 
       this.running = true;
       this.suspended = false;
-      this._startRecorderCycle();
+      if (!this._startRecorderCycle()) return false;
       this._pollTimer = setInterval(() => this._poll(), POLL_MS);
       this._setState(PRE_LISTENER_STATES.IDLE);
       return true;
     } catch (err) {
+      if (generation !== this._generation || this.suspended) return false;
       console.warn('[Frost] Pre-listener could not start:', err && err.message);
       this._teardown();
+      this._setState(PRE_LISTENER_STATES.UNAVAILABLE);
+      this._report({ ok: false, reason: 'microphone-unavailable', message: err.message });
       return false;
     }
   }
@@ -268,8 +304,10 @@ export class PreListener {
    * releases -- see suspend().
    */
   pause() {
-    if (!this.running) return;
+    if (!this.running && !this._starting) return;
     this.running = false;
+    this._generation++;
+    this._pendingTranscriptions = 0;
 
     if (this._pollTimer) { clearInterval(this._pollTimer); this._pollTimer = null; }
     if (this._recycleTimer) { clearTimeout(this._recycleTimer); this._recycleTimer = null; }
@@ -307,7 +345,7 @@ export class PreListener {
 
     this.running = true;
     this._lastLoudAt = 0;
-    this._startRecorderCycle();
+    if (!this._startRecorderCycle()) return false;
     this._pollTimer = setInterval(() => this._poll(), POLL_MS);
     this._setState(PRE_LISTENER_STATES.IDLE);
     return true;
@@ -328,6 +366,7 @@ export class PreListener {
       // before the listener ever armed still sees the honest state, rather
       // than the null that means "never ran".
       this.suspended = true;
+      this._generation++;
       this._setState(PRE_LISTENER_STATES.SUSPENDED);
       return;
     }
@@ -349,6 +388,8 @@ export class PreListener {
 
   _teardown() {
     this.running = false;
+    this._generation++;
+    this._pendingTranscriptions = 0;
 
     if (this._pollTimer) { clearInterval(this._pollTimer); this._pollTimer = null; }
     if (this._recycleTimer) { clearTimeout(this._recycleTimer); this._recycleTimer = null; }
@@ -386,10 +427,9 @@ export class PreListener {
   // -------------------------------------------------------------------------
 
   _startRecorderCycle() {
-    if (!this._claim || !this._claim.stream) return;
-    if (typeof MediaRecorder === 'undefined') return;
-
     try {
+      if (!this._claim?.stream) throw new Error('Microphone stream is unavailable');
+      if (typeof MediaRecorder === 'undefined') throw new Error('This browser has no MediaRecorder');
       // Default mimeType, exactly as the conversation recorder does. The
       // server hands the bytes to faster-whisper, which decodes via ffmpeg and
       // does not care which container the browser chose.
@@ -397,10 +437,12 @@ export class PreListener {
       this._chunks = [];
 
       rec.ondataavailable = (e) => {
+        if (this._recorder !== rec || !this.running) return;
         if (e.data && e.data.size > 0) this._chunks.push(e.data);
       };
 
       rec.onstop = () => {
+        if (this._recorder !== rec || !this.running) return;
         const chunks = this._chunks;
         this._chunks = [];
         // `_capturing` is read at STOP time, not at start time: a segment that
@@ -414,13 +456,25 @@ export class PreListener {
         // listener is never deaf between utterances.
         if (this.running) this._startRecorderCycle();
       };
+      rec.onerror = event => {
+        if (this._recorder === rec) this._recorderUnavailable(event.error || new Error('Microphone recorder failed'));
+      };
 
       rec.start();
       this._recorder = rec;
       this._scheduleRecycle();
+      return true;
     } catch (err) {
-      console.warn('[Frost] Pre-listener recorder failed:', err && err.message);
+      this._recorderUnavailable(err);
+      return false;
     }
+  }
+
+  _recorderUnavailable(error) {
+    console.warn('[Frost] Pre-listener recorder failed:', error.message);
+    this._teardown();
+    this._setState(PRE_LISTENER_STATES.UNAVAILABLE);
+    this._report({ ok: false, reason: 'recorder-failed', message: error.message });
   }
 
   _scheduleRecycle() {
@@ -519,9 +573,10 @@ export class PreListener {
     // The send happens in onstop, where the encoded blob actually exists.
     const rec = this._recorder;
     if (rec && rec.state !== 'inactive') {
-      try { rec.stop(); } catch { this._capturing = false; }
+      try { rec.stop(); } catch (error) { this._recorderUnavailable(error); }
     } else {
       this._capturing = false;
+      this._syncState();
     }
   }
 
@@ -544,13 +599,16 @@ export class PreListener {
   // -------------------------------------------------------------------------
 
   async _send(chunks) {
-    if (!chunks || chunks.length === 0) { this._setState(PRE_LISTENER_STATES.IDLE); return; }
+    if (!this.running) return;
+    if (!chunks || chunks.length === 0) { this._syncState(); return; }
+    const generation = this._generation;
+    this._pendingTranscriptions++;
 
     const now = Date.now();
     this._lastSendAt = now;
     this._sendTimes.push(now);
 
-    this._setState(PRE_LISTENER_STATES.TRANSCRIBING);
+    this._syncState();
 
     const acoustics = this._acoustics;
     this._acoustics = null;
@@ -558,6 +616,7 @@ export class PreListener {
     try {
       const blob = new Blob(chunks, { type: (chunks[0] && chunks[0].type) || 'audio/webm' });
       const base64 = await this._blobToBase64(blob);
+      if (generation !== this._generation || !this.running) return;
 
       // BOUNDED. Until 5.24.8 this was a bare `fetch` with no deadline, and it
       // was the only transcribe call site in the codebase without one --
@@ -572,7 +631,10 @@ export class PreListener {
       // The expiry arrives as FrostTimeoutError and is caught below like any
       // other failure, so it reaches the owner as a visible message instead of
       // silence. See errors.js for why the deadline carries our own name.
-      const res = await fetchWithDeadline(fetch, VOICE_CONFIG.WHISPER_ENDPOINT, {
+      const res = await fetchWithDeadline(async (url, options) => {
+        const response = await fetch(url, options);
+        return { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+      }, VOICE_CONFIG.WHISPER_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -595,6 +657,7 @@ export class PreListener {
           source: 'frost-pre-listener',
         }),
       }, VOICE_CONFIG.PRE_LISTENER_TRANSCRIBE_TIMEOUT_MS);
+      if (generation !== this._generation || !this.running) return;
 
       if (!res.ok) {
         // A failed request is NOT a non-match. Reporting it as one would put a
@@ -604,7 +667,7 @@ export class PreListener {
         return;
       }
 
-      const data = await res.json();
+      const data = res.data;
 
       // `filtered` is the server's hallucination verdict and is null when the
       // transcript was kept. A dropped transcript must never be treated as a
@@ -641,9 +704,14 @@ export class PreListener {
         }
       }
     } catch (err) {
-      this._report({ ok: false, reason: 'error', message: err && err.message });
+      if (generation === this._generation && this.running) {
+        this._report({ ok: false, reason: 'error', message: err && err.message });
+      }
     } finally {
-      if (this.running) this._setState(PRE_LISTENER_STATES.IDLE);
+      if (generation === this._generation) {
+        this._pendingTranscriptions--;
+        this._syncState();
+      }
     }
   }
 

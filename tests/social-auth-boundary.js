@@ -19,7 +19,9 @@
 // Run: node tests/social-auth-boundary.js
 
 const express = require('express');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
 const sessionGuard = require('../lib/sessionGuard');
 
 let pass = 0, fail = 0;
@@ -73,6 +75,22 @@ socialRouter.get('/api/posts', (req, res) => res.json({ ok: true }));
 app.use('/social', sessionGuard.requireAuthOrRedirect, socialRouter);
 // Mirrors the server.js API tree.
 app.get('/api/admin/settings', sessionGuard.requireAuth, (req, res) => res.json({ ok: true }));
+
+const authDiagnostics = [];
+const chatSaveDiagnosticGuard = sessionGuard.createSessionGuard(
+  sessionGuard.rejectJson,
+  (req, verdict) => {
+    authDiagnostics.push({
+      requestId: req.id,
+      verdict,
+      sessionCookiePresent: sessionGuard.requestHasCookie(req, '__snfx_sid'),
+      sessionObjectPresent: Boolean(req.session),
+      sessionAuthenticated: Boolean(req.session && req.session.authenticated),
+      sessionCreatedAtPresent: Boolean(req.session && req.session.createdAt),
+    });
+  },
+);
+app.post('/api/frost/conversations/:id/messages', chatSaveDiagnosticGuard, (req, res) => res.sendStatus(201));
 
 async function req(path, as) {
   currentSession = as;
@@ -151,11 +169,75 @@ let port;
   res = await req('/api/admin/settings', 'nearlyStale');
   eq(res.status, 200, 'a session just inside the 24h cap is accepted on the server API tree');
 
-  // --- 7. An authenticated-but-flagless session is not a session. ---
+  // --- 7. Request-scoped save auth diagnostics contain no credential values. ---
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const routeGuard = serverSource.indexOf('const requireChatMessageSaveAuth =');
+  const routeMatcher = serverSource.indexOf('requireChatMessageSaveAuth(req, res');
+  eq(routeGuard >= 0 && routeMatcher > routeGuard, true,
+    'the request-scoped auth diagnostic is wired to Frost interactive auth');
+  const exactSavePath = '/conversations/ce4fa8e6-c5ed-4b81-9ffe-6fb56fd66652/messages';
+  eq(sessionGuard.isChatMessageSavePost({ method: 'POST', path: exactSavePath }), true,
+    'the diagnostic scopes to a UUID chat message POST');
+  eq(sessionGuard.isChatMessageSavePost({ method: 'GET', path: exactSavePath }), false,
+    'the diagnostic excludes reads');
+  eq(sessionGuard.isChatMessageSavePost({ method: 'POST', path: '/conversations/not-a-uuid/messages' }), false,
+    'the diagnostic excludes other POST paths');
+  eq(sessionGuard.requestHasCookie({ headers: { cookie: 'other=x; __snfx_sid=secret' } }, '__snfx_sid'), true,
+    'the helper detects the exact session-cookie name');
+  eq(sessionGuard.requestHasCookie({ headers: { cookie: '__snfx_sid_suffix=secret' } }, '__snfx_sid'), false,
+    'the helper does not confuse a similarly named cookie');
+  eq(sessionGuard.requestHasCookie({ headers: { cookie: 123 } }, '__snfx_sid'), false,
+    'the helper safely handles an absent or malformed cookie header');
+
+  const rejectedWithoutCookie = await runChatSaveGuard({
+    requestId: 'request-one', cookie: '', session: null,
+  });
+  eq(rejectedWithoutCookie.status, 401, 'an unauthenticated save keeps the existing 401 response');
+  eq(authDiagnostics[0] && authDiagnostics[0].verdict, 'unauthenticated',
+    'the diagnostic records only the shared session verdict');
+  eq(authDiagnostics[0] && authDiagnostics[0].requestId, 'request-one',
+    'the diagnostic preserves the server request correlation ID');
+  eq(authDiagnostics[0] && authDiagnostics[0].sessionCookiePresent, false,
+    'the diagnostic identifies an absent session cookie');
+
+  const rejectedWithCookie = await runChatSaveGuard({
+    requestId: 'request-two', cookie: '__snfx_sid=SECRET_SESSION_VALUE', session: {},
+  });
+  eq(rejectedWithCookie.status, 401, 'a cookie-present invalid session remains unauthorized');
+  eq(authDiagnostics[1] && authDiagnostics[1].sessionCookiePresent, true,
+    'the diagnostic distinguishes a presented session cookie');
+  eq(JSON.stringify(authDiagnostics).includes('SECRET_SESSION_VALUE'), false,
+    'the diagnostic never records the cookie value');
+  eq(JSON.stringify(authDiagnostics[1]) === JSON.stringify({
+    requestId: 'request-two',
+    verdict: 'unauthenticated',
+    sessionCookiePresent: true,
+    sessionObjectPresent: true,
+    sessionAuthenticated: false,
+    sessionCreatedAtPresent: false,
+  }), true, 'the diagnostic contains only request ID, verdict and bounded booleans');
+
+  const rejectedExpired = await runChatSaveGuard({
+    requestId: 'request-three', cookie: '__snfx_sid=another-secret',
+    session: { authenticated: true, createdAt: Date.now() - 25 * HOUR, destroy(callback) { callback(); } },
+  });
+  eq(rejectedExpired.status, 401, 'an expired save session keeps the existing 401 response');
+  eq(authDiagnostics[2] && authDiagnostics[2].verdict, 'expired',
+    'the diagnostic separates the absolute-age rejection');
+
+  const beforeAccepted = authDiagnostics.length;
+  const accepted = await runChatSaveGuard({
+    requestId: 'request-four', cookie: '__snfx_sid=valid-secret',
+    session: { authenticated: true, createdAt: Date.now() - HOUR },
+  });
+  eq(accepted.status, 201, 'a valid save session still reaches the route');
+  eq(authDiagnostics.length, beforeAccepted, 'successful requests do not emit rejection diagnostics');
+
+  // --- 8. An authenticated-but-flagless session is not a session. ---
   res = await req('/social/api/posts', 'anonymous');
   eq(res.status, 401, 'a session object without authenticated=true is refused');
 
-  // --- 8. The backstop. A route registered ABOVE the inner gate is the exact
+  // --- 9. The backstop. A route registered ABOVE the inner gate is the exact
   // future mistake the mount-level guard exists to absorb. ---
   res = await req('/social/rogue-added-above-the-gate', 'none');
   eq(res.status, 302, 'a route added above the inner gate is still caught by the mount guard');
@@ -163,7 +245,7 @@ let port;
   res = await req('/social/rogue-added-above-the-gate', 'stale');
   eq(res.status, 302, 'the rogue route also enforces the absolute session cap');
 
-  // --- 9. One definition of validity: the two guards must always agree on the
+  // --- 10. One definition of validity: the two guards must always agree on the
   // verdict and differ only in how they report it. ---
   for (const name of ['none', 'anonymous', 'fresh', 'stale', 'nearlyStale']) {
     const a = sessionGuard.evaluateSession({ session: SESSIONS[name]() });
@@ -179,6 +261,29 @@ let port;
   console.error(err);
   shutdown(1);
 });
+
+function runChatSaveGuard(fixture) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Chat save auth guard did not settle')), 100);
+    timeout.unref();
+    const req = {
+      id: fixture.requestId,
+      headers: { cookie: fixture.cookie },
+      session: fixture.session,
+    };
+    const settle = (result) => {
+      clearTimeout(timeout);
+      resolve(result);
+    };
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(body) { settle({ status: this.statusCode, body }); },
+      sendStatus(code) { settle({ status: code }); },
+    };
+    chatSaveDiagnosticGuard(req, res, () => settle({ status: 201 }));
+  });
+}
 
 function shutdown(code) {
   process.exitCode = code;

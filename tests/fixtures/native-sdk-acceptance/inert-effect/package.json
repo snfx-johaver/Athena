@@ -1,0 +1,7 @@
+{
+  "name": "snfx-inert-effect",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Acceptance-only inert effect tool; never packaged or deployed."
+}

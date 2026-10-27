@@ -1,6 +1,9 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const { create } = require('../public/js/agent-task-recovery');
 
 class FakeEventSource {
@@ -79,6 +82,60 @@ async function main() {
     ['task.artifact_created', 'event-artifact'],
     ['task.handoff_received', 'event-handoff'],
   ]);
+  {
+    const presentationEvents = [
+      ['task.presentation_requested', { id: 'event-widget', metadata: {
+        presentation: { type: 'widget.clear', widgetId: 'clock', taskId: task.id },
+      } }],
+      ['task.presentation_unavailable', { id: 'event-unavailable', metadata: {
+        reason: 'widget_unavailable',
+      } }],
+    ];
+    function verifyPresentationDelivery(createRecovery) {
+      const delivered = [];
+      let progressCalls = 0;
+      let fetchCalls = 0;
+      let terminalCalls = 0;
+      const handle = createRecovery({
+        task,
+        EventSource: FakeEventSource,
+        fetch() {
+          fetchCalls++;
+          return Promise.resolve({ ok: true, json: async () => ({ task: { ...task, status: 'running' } }) });
+        },
+        schedule() { return 1; },
+        cancelSchedule() {},
+        onEvent(type, data) { delivered.push([type, JSON.parse(JSON.stringify(data))]); },
+        onProgress() { progressCalls++; },
+        onReconnecting() {},
+        onTerminal() { terminalCalls++; },
+      }).start();
+      const presentationSource = FakeEventSource.instances.at(-1);
+      try {
+        assert.strictEqual(presentationSource.url, '/api/frost/tasks/' + task.id + '/events/stream');
+        for (const [type, data] of presentationEvents) presentationSource.emit(type, data);
+        assert.deepStrictEqual(delivered, presentationEvents,
+          'Presentation events must reach the existing task callback with their complete typed metadata');
+        assert.strictEqual(progressCalls, 0, 'Presentation delivery must not impersonate task progress');
+        assert.strictEqual(fetchCalls, 0, 'Passive presentation events do not reconcile or resubmit the task');
+        assert.strictEqual(terminalCalls, 0, 'A presentation request is not task completion');
+      } finally {
+        handle.stop();
+      }
+      for (const [type, data] of presentationEvents) presentationSource.emit(type, data);
+      assert.strictEqual(delivered.length, 2, 'Stopped task streams ignore late widget requests');
+    }
+    verifyPresentationDelivery(create);
+    const recoverySource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'agent-task-recovery.js'), 'utf8');
+    for (const [type] of presentationEvents) {
+      const mutation = recoverySource.replace(`    '${type}',\n`, '');
+      assert.notStrictEqual(mutation, recoverySource, 'The planted missing-listener control must change the shipped source');
+      const context = { module: { exports: {} }, setTimeout, clearTimeout, console };
+      vm.runInNewContext(mutation, context, { timeout: 1000 });
+      assert.throws(() => verifyPresentationDelivery(context.module.exports.create),
+        /Presentation events must reach/, 'Omitting either event subscription must fail the delivery assertion');
+    }
+  }
   source.onerror();
   await flush();
   assert.strictEqual(fetches.length, 1, 'SSE failure must immediately reconcile through authenticated GET');
@@ -118,7 +175,482 @@ async function main() {
   assert.strictEqual(immediateTerminal[0].error_code, 'runtime_failed',
     'terminal SSE must still render the authoritative GET payload');
 
-  console.log('Agent task recovery: 13 checks passed');
+  {
+    const timers = new Map();
+    let timerId = 0;
+    let polls = 0;
+    let completions = 0;
+    const reconnectMessages = [];
+    const snapshots = [
+      { ...task, status: 'running' },
+      { ...task, status: 'completed', result_summary: 'Completed without a terminal SSE event' },
+    ];
+    const handle = create({
+      task,
+      EventSource: FakeEventSource,
+      fetch: () => {
+        polls++;
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ task: snapshots.shift() }) });
+      },
+      schedule(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
+      cancelSchedule(id) { timers.delete(id); },
+      onProgress() {},
+      onReconnecting(latest) { reconnectMessages.push(latest); },
+      onTerminal(latest) {
+        assert.strictEqual(latest.result_summary, 'Completed without a terminal SSE event');
+        completions++;
+      },
+    }).start();
+    const liveSource = FakeEventSource.instances.at(-1);
+    liveSource.onopen();
+    liveSource.onopen();
+    assert.strictEqual(timers.size, 1, 'duplicate opens retain exactly one completion watchdog');
+    assert.strictEqual([...timers.values()][0].delay, 5000, 'healthy task reconciliation is bounded');
+    function tick() {
+      const [id, timer] = timers.entries().next().value;
+      timers.delete(id);
+      timer.fn();
+    }
+    tick();
+    await flush();
+    assert.strictEqual(reconnectMessages.length, 0, 'healthy snapshots must not claim disconnection');
+    assert.strictEqual(timers.size, 1, 'a nonterminal healthy snapshot schedules another check');
+    tick();
+    await flush();
+    assert.strictEqual(polls, 2);
+    assert.strictEqual(completions, 1, 'lost terminal SSE still completes the composer exactly once');
+    assert.strictEqual(liveSource.closed, true);
+    assert.strictEqual(timers.size, 0, 'terminal completion cancels all watchdog timers');
+    liveSource.emit('task.completed');
+    await handle.reconcile(true);
+    assert.strictEqual(completions, 1, 'late terminal signals cannot duplicate completion');
+  }
+
+  {
+    const timers = new Map();
+    let timerId = 0;
+    let settleSnapshot;
+    let requests = 0;
+    const results = [];
+    const handle = create({
+      task,
+      EventSource: FakeEventSource,
+      fetch: () => {
+        requests++;
+        if (requests === 1) {
+          return new Promise(resolve => { settleSnapshot = resolve; });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ task: { ...task, status: 'completed', result_summary: 'Raced completion' } }),
+        });
+      },
+      schedule(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
+      cancelSchedule(id) { timers.delete(id); },
+      onProgress() {},
+      onReconnecting() {},
+      onTerminal(latest) { results.push(latest); },
+    }).start();
+    const racingSource = FakeEventSource.instances.at(-1);
+    racingSource.onopen();
+    const pending = handle.reconcile(false);
+    racingSource.emit('task.completed');
+    racingSource.onopen();
+    assert.strictEqual(requests, 1, 'terminal hint during GET coalesces instead of overlapping fetches');
+    settleSnapshot({
+      ok: true,
+      json: () => Promise.resolve({ task: { ...task, status: 'running' } }),
+    });
+    await pending;
+    assert.strictEqual(timers.size, 1);
+    const [id, immediate] = timers.entries().next().value;
+    assert.strictEqual(immediate.delay, 0, 'pending terminal hint schedules a fresh GET after in-flight cleanup');
+    timers.delete(id);
+    immediate.fn();
+    await flush();
+    assert.strictEqual(requests, 2);
+    assert.strictEqual(results.length, 1, 'stale nonterminal snapshot cannot swallow terminal completion');
+    assert.strictEqual(results[0].result_summary, 'Raced completion');
+    assert.strictEqual(timers.size, 0);
+  }
+
+  {
+    const voiceSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+    const doChat = voiceSource.slice(voiceSource.indexOf('  async _doChat(userText) {'),
+      voiceSource.indexOf('\n  // ---- HTTP TTS (for greeting and fallback)'));
+    assert(doChat.startsWith('  async _doChat'));
+    const voiceFailure = voiceSource.match(/function voiceChatFailureMessage\(err\) \{[\s\S]*?\n\}/);
+    assert(voiceFailure);
+    async function routingFailureControl(mutate = source => source) {
+      let answerRequests = 0;
+      let followed = 0;
+      let finished = 0;
+      const errors = [];
+      const context = {
+        window: {
+          FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) },
+          SNFXChatFailure: require('../public/js/chat-failure'),
+        },
+        AbortController, console: { error() {} }, recordVoiceActivity() {},
+      };
+      const method = vm.runInNewContext(voiceFailure[0] + '\n({' + mutate(doChat) + '})._doChat', context);
+      const pending = { interrupted: false, finish() { finished++; } };
+      const voice = {
+        config: {}, beginPendingModelTurn() { this._pendingModelTurn = pending; return pending; },
+        tryWidgetTask: () => null, tryBrowserTask: () => null, tryAgentTask: () => null,
+        resolveTurnRoute: async () => ({ route: 'routing-error', status: 503, reason: 'invalid_intent_classification' }),
+        _fetchWithRetry() { answerRequests++; throw new Error('answer must not be requested'); },
+        _setState(key, value) { this[key] = value; },
+        _setStates(values) { Object.assign(this, values); },
+        _continueConversation(delay, usable) { assert.equal(delay, 400); assert.equal(usable, false); followed++; return true; },
+        onError(message) { errors.push(message); },
+      };
+      await method.call(voice, 'Tell me in 3 sentences what a rainbow is');
+      assert.equal(answerRequests, 0);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /request routing.*nothing was executed/i);
+      assert.doesNotMatch(errors[0], /model service|OpenClaw/);
+      assert.equal(voice.isProcessing, false);
+      assert.equal(followed, 1);
+      assert.equal(finished, 1);
+    }
+    await routingFailureControl();
+    await assert.rejects(routingFailureControl(source => source.replace("error.stage = 'routing';", '')),
+      /request routing/, 'planted missing stage must reproduce the model-service misattribution');
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const handler = app.match(/onTerminal: function\(latest\) \{([\s\S]*?)\n            \},/);
+    assert.ok(handler, 'real task completion renderer must be extractable');
+    for (const { status, nativeTurn } of ['completed', 'failed', 'cancelled']
+      .flatMap(status => [false, true].map(nativeTurn => ({ status, nativeTurn })))) {
+      let unlocked = 0;
+      let voiceSettled = 0;
+      const history = [];
+      const persisted = [];
+      const context = {
+        clearGeneration: 0,
+        historyClearGeneration: 0,
+        updateRequestPath() {},
+        requestPath: { id: 'request-1' },
+        agentLabel: 'GRID',
+        nativeTurn,
+        taskMessage: {},
+        formatMarkdown: value => value,
+        appendExecutionVisibility() {},
+        taskExecution: { agentId: 'grid', agentName: 'GRID' },
+        chatHistory: history,
+        persistDurableMessage: (...args) => persisted.push(args),
+        taskRuntime: 'openclaw',
+        ownsConversation: () => true,
+        conversationGeneration: 0,
+        task,
+        turn: { interrupted: false },
+        endChatTurn() { unlocked++; },
+        finishVoiceTask(latest) { voiceSettled++; assert.equal(latest.status, status); },
+      };
+      const onTerminal = vm.runInNewContext(`(function(latest) { ${handler[1]} })`, context);
+      create({
+        task,
+        EventSource: FakeEventSource,
+        fetch: () => Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ task: { ...task, status, result_summary: 'Actual GRID result' } }),
+        }),
+        onProgress() {},
+        onReconnecting() {},
+        onTerminal,
+      }).start();
+      FakeEventSource.instances.at(-1).emit('task.' + status);
+      await flush();
+      assert.strictEqual(unlocked, 1, `${status} must execute actual composer cleanup`);
+      assert.strictEqual(voiceSettled, 1, `${status} must settle the voice delegation lifetime`);
+      assert.strictEqual(history[0].content, 'Actual GRID result');
+      assert.strictEqual(context.taskMessage.innerHTML, nativeTurn
+        ? 'Actual GRID result' : '**GRID ' + status + '**\n\nActual GRID result');
+      assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
+      context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
+      assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);
+      assert.strictEqual(unlocked, 2, 'renderer failure must still unlock composer in finally');
+      assert.strictEqual(voiceSettled, 2, 'renderer failure must still settle voice ownership in finally');
+    }
+  }
+
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const source = app.match(/function doAgentTask\(objective, surface, runtimeId, signal, nativeInput\) \{[\s\S]*?\n      \}/);
+    assert.ok(source);
+    for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
+      let resolveCreation;
+      let recovery;
+      let ended = 0;
+      const displayed = [];
+      const persisted = [];
+      const requests = [];
+      let resolveHistory;
+      const context = {
+        historyClearGeneration: 0,
+        browserConversationGeneration: 0,
+        currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',
+        currentProvider: 'openclaw',
+        selectedOpenclawModel: '',
+        openclawConfigured: true,
+        chatInFlight: false, isStreaming: false,
+        sendBtn: {},
+        chatHistory: [{ role: 'user', content: 'Ask GRID to inspect' }],
+        historyWriteChain: switchAt === 'history' || switchAt === 'blank-history'
+          ? new Promise(resolve => { resolveHistory = resolve; }) : Promise.resolve(),
+        showTyping() {}, hideTyping() {},
+        resolveAgentTaskOwner: () => ({ id: 'grid', name: 'GRID' }),
+        explicitAgentTaskExecution: () => null,
+        publishRequestPath: () => ({ id: 'old-request' }),
+        updateRequestPath() {},
+        formatMarkdown: value => value,
+        appendExecutionVisibility() {},
+        appendMessage: (_role, text) => {
+          const message = { textContent: text, appendChild() {} };
+          displayed.push(message);
+          return message;
+        },
+        createAgentTaskCancelControl: () => ({}),
+        persistDurableMessage: (...args) => persisted.push(args),
+        beginClientTurn: () => ({ interrupted: false }),
+        endChatTurn() { ended++; },
+        lifecycleProjector: null,
+        document: { createElement: () => ({ appendChild() {} }) },
+        fetch() {}, EventSource: FakeEventSource,
+        window: {
+          SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },
+          snfxCsrfFetch: (url, init) => {
+            requests.push(JSON.parse(init.body));
+            return new Promise(resolve => { resolveCreation = resolve; });
+          },
+          SNFXAgentTaskRecovery: {
+            create(options) { recovery = options; return { start() {} }; },
+          },
+        },
+      };
+      const visibility = ['agentTaskVisibility', 'delegatedAgentLabel'].map(name =>
+        app.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`))[0]).join('\n');
+      const run = vm.runInNewContext(`${visibility}\n${source[0]}\ndoAgentTask`, context);
+      const pending = run('Ask GRID to inspect', 'text', 'openclaw');
+      const moveThread = () => {
+        context.browserConversationGeneration++;
+        context.currentConversationId = switchAt === 'reopen' ? 'original-thread' : 'unrelated-thread';
+        context.chatHistory = [];
+      };
+      if (switchAt === 'history' || switchAt === 'blank-history') {
+        moveThread();
+        resolveHistory();
+      }
+      await flush();
+      if (switchAt === 'blank-history') {
+        await pending;
+        assert.strictEqual(requests.length, 0, 'navigation before correlation creation cannot bind a task to the newly selected chat');
+        assert.strictEqual(ended, 1);
+        continue;
+      }
+      if (switchAt === 'create' || switchAt === 'error') moveThread();
+      resolveCreation({
+        ok: switchAt !== 'error',
+        json: () => Promise.resolve(switchAt === 'error'
+          ? { error: 'Task creation failed' }
+          : switchAt === 'invalid' ? {}
+          : { task: { ...task, agent_id: 'grid', runtime_id: 'openclaw' } }),
+      });
+      await pending;
+      assert.strictEqual(requests[0].correlationId, 'original-thread');
+      if (switchAt === 'invalid') {
+        assert.match(displayed[0].textContent, /no durable task/);
+        assert.strictEqual(ended, 1, 'invalid successful responses fail visibly and unlock');
+        continue;
+      }
+      if (switchAt === 'error') {
+        assert.strictEqual(displayed.length, 1, 'late task error cannot append into unrelated thread');
+        assert.strictEqual(displayed[0].textContent, 'Requesting agent task...');
+        assert.strictEqual(ended, 1);
+        continue;
+      }
+      if (switchAt === 'terminal' || switchAt === 'reopen' || switchAt === 'cleared') moveThread();
+      if (switchAt === 'cleared') context.historyClearGeneration++;
+      recovery.onProgress({ ...task, status: 'running', current_activity: 'Late progress' });
+      recovery.onTerminal({ ...task, status: 'completed', result_summary: 'GRID result', runtime_id: 'openclaw' });
+      assert.strictEqual(ended, switchAt === 'cleared' ? 0 : 1,
+        'late task releases its own lock but not a new post-clear turn');
+      if (switchAt !== 'never') {
+        assert.strictEqual(context.chatHistory.length, 0, 'late result cannot pollute current history');
+        assert.strictEqual(persisted.length, 0, 'late result cannot persist into current thread');
+        if (switchAt === 'create') {
+          assert.strictEqual(displayed.length, 1, 'late queued task cannot append into unrelated thread');
+          assert.strictEqual(displayed[0].textContent, 'Requesting agent task...');
+        }
+      } else {
+        assert.strictEqual(context.chatHistory.at(-1).content, 'GRID result');
+        assert.strictEqual(persisted[0][3], 0, 'persistence carries generation for queued-write guard');
+      }
+    }
+  }
+
+  {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const ensureSource = app.match(/function ensureConversation\(firstContent\) \{[\s\S]*?\n      \}/);
+    const persistSource = app.match(/function persistDurableMessage\([^]*?\n      \}/);
+    assert.ok(ensureSource && persistSource);
+    for (const switchAt of ['queued', 'creating', 'never']) {
+      let resolveHistory;
+      let resolveCreation;
+      const requests = [];
+      const activeWrites = [];
+      const context = {
+        historyClearGeneration: 0,
+        historyClearing: false,
+        pendingConversationCreates: new Set(),
+        pendingConversationCreation: null,
+        browserConversationGeneration: 0,
+        currentConversationId: '',
+        currentConversationTitle: '',
+        interactionMode: 'agent',
+        currentProvider: 'openclaw',
+        selectedOpenclawModel: '',
+        updateConversationMetadata() {},
+        historyWriteChain: switchAt === 'queued'
+          ? new Promise(resolve => { resolveHistory = resolve; }) : Promise.resolve(),
+        historyReady: Promise.resolve(),
+        historyHeaders: () => ({}),
+        activeConversationStore: { write: id => activeWrites.push(id) },
+        refreshConversationList: () => Promise.resolve(),
+        console,
+        window: {
+          snfxCsrfFetch(url) {
+            requests.push(url);
+            return new Promise(resolve => { resolveCreation = resolve; });
+          },
+        },
+      };
+      const persist = vm.runInNewContext(`${ensureSource[0]}\n${persistSource[0]}\npersistDurableMessage`, context);
+      const pending = persist('assistant', 'Original result', {}, 0);
+      function moveThread() {
+        context.browserConversationGeneration++;
+        context.currentConversationId = 'unrelated-thread';
+      }
+      if (switchAt === 'queued') {
+        moveThread();
+        resolveHistory();
+        await pending;
+        assert.strictEqual(requests.length, 0, 'queued stale persistence must not even create a conversation');
+      } else {
+        await flush();
+        if (switchAt === 'creating') moveThread();
+        resolveCreation({ ok: true, json: () => Promise.resolve({ conversation: { id: 'original-thread' } }) });
+        await flush();
+        if (switchAt === 'never') {
+          assert.strictEqual(requests[1], '/api/frost/conversations/original-thread/messages');
+          resolveCreation({ ok: true, json: () => Promise.resolve({}) });
+        }
+        await pending;
+        if (switchAt === 'creating') {
+          assert.strictEqual(context.currentConversationId, 'unrelated-thread', 'late creation cannot change selected conversation');
+          assert.strictEqual(activeWrites.length, 0);
+          assert.strictEqual(requests.length, 1, 'late creation cannot persist into new conversation');
+        } else {
+          assert.strictEqual(activeWrites[0], 'original-thread', 'positive persistence control saves the original thread');
+        }
+      }
+    }
+  }
+
+  {
+    const voiceSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'VoiceController.js'), 'utf8');
+    const doChat = voiceSource.slice(voiceSource.indexOf('  async _doChat(userText) {'),
+      voiceSource.indexOf('\n  // ---- HTTP TTS (for greeting and fallback)'));
+    assert(doChat.startsWith('  async _doChat'));
+    for (const [kind, status] of [
+      ...['completed', 'failed', 'cancelled', 'error', 'interrupted', 'superseded', 'superseded-error', 'inactive']
+        .map(status => ['agent', status]),
+      ['widget', 'completed'], ['widget', 'superseded'],
+      ['browser', 'completed'], ['browser', 'failed'], ['browser', 'superseded'],
+    ]) {
+      let settle;
+      const completion = new Promise((resolve, reject) => { settle = status.endsWith('error') ? reject : resolve; });
+      let followed = 0;
+      let resumed = 0;
+      let finished = 0;
+      let onError = 0;
+      const pending = { interrupted: false, finish() {
+        if (voice._pendingModelTurn === this) {
+          voice._pendingModelTurn = null;
+          voice.isProcessing = false;
+        }
+        finished++;
+      } };
+      const context = {
+        window: { FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) } },
+        AbortController, console: { error() {} }, recordVoiceActivity() {},
+        voiceChatFailureMessage: error => error.message,
+      };
+      const method = vm.runInNewContext('({' + doChat + '})._doChat', context);
+      const voice = {
+        config: {}, _pendingModelTurn: null,
+        beginPendingModelTurn() { this._pendingModelTurn = pending; this.isProcessing = true; return pending; },
+        tryWidgetTask: () => kind === 'widget' ? completion : null,
+        tryBrowserTask: () => kind === 'browser' ? completion : null,
+        tryAgentTask: () => kind === 'agent' ? completion : null,
+        _setState(key, value) { this[key] = value; },
+        _setStates(values) { Object.assign(this, values); },
+        _continueConversation(delay, usable) {
+          assert.equal(delay, 400);
+          assert.equal(usable, status === 'completed');
+          followed++;
+          return status !== 'inactive';
+        },
+        resumeListening() { resumed++; },
+        onError() { onError++; },
+      };
+      const result = method.call(voice, 'What is the weather today?');
+      assert.equal(voice.isProcessing, true);
+      if (status === 'interrupted') pending.interrupted = true;
+      if (status.startsWith('superseded')) voice._pendingModelTurn = { interrupted: false };
+      if (status.endsWith('error')) settle(new Error('synthetic task creation failure'));
+      else settle(kind === 'browser' && status === 'failed' ? null : { status });
+      await result;
+      assert.equal(voice.isProcessing, status.startsWith('superseded'), status + ' does not clear a newer waiting state');
+      assert.equal(followed, status === 'interrupted' || status.startsWith('superseded') ? 0 : 1,
+        status + ' reopens only its own bounded conversation recorder');
+      assert.equal(resumed, status === 'inactive' ? 1 : 0, 'only inactive conversations return to the wake-word trigger');
+      assert.equal(finished, 1);
+      assert.equal(onError, status === 'error' ? 1 : 0);
+    }
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const begin = app.match(/function beginClientTurn\(cancel, signal, voiceInput\) \{[\s\S]*?\n      \}/);
+    const end = app.match(/function endChatTurn\(turn, keepMonitor\) \{[\s\S]*?\n      \}/);
+    assert(begin && end);
+    let monitors = 0;
+    let monitorFinishes = 0;
+    let cancellations = 0;
+    const context = {
+      activeClientTurn: null, chatInFlight: true, isStreaming: true, sendBtn: { disabled: true },
+      clientTurnGeneration: 0, syncStopResponseControl() {},
+      window: { Frost: { voiceController: { beginPendingModelTurn() {
+        monitors++;
+        return { finish() { monitorFinishes++; } };
+      } } } },
+    };
+    vm.runInNewContext(begin[0] + '\n' + end[0], context);
+    const abort = new AbortController();
+    const delegated = context.beginClientTurn(() => { cancellations++; }, abort.signal, true);
+    assert.equal(monitors, 0, 'voice delegation must not overwrite the existing outer voice owner');
+    abort.abort();
+    assert.equal(cancellations, 1, 'the existing signal still interrupts delegated work exactly once');
+    assert.equal(delegated.interrupted, true);
+    context.endChatTurn(delegated);
+    const typed = context.beginClientTurn(() => {}, null, false);
+    assert.equal(monitors, 1, 'typed requests retain their own existing monitor lifecycle');
+    context.endChatTurn(delegated);
+    assert.equal(context.activeClientTurn, typed, 'late old cleanup cannot clear a newer task');
+    context.endChatTurn(typed);
+    assert.equal(monitorFinishes, 1);
+    assert.equal(context.chatInFlight, false);
+    assert.equal(context.sendBtn.disabled, false);
+  }
+  console.log('Agent task recovery: error recovery, healthy-stream watchdog and terminal races passed');
 }
 
 main().catch((error) => {

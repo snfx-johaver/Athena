@@ -69,12 +69,14 @@ export function mountChatModeBar(panel) {
   motion.addEventListener('change', motionChanged);
   let previous = null;
   function sync() {
+    const native = win.SNFXNativeAgentModeEnabled !== false;
+    bar.hidden = native;
     const mode = select.value === 'agent' ? 'agent' : 'direct';
     bar.dataset.mode = mode;
     buttons.forEach(button => {
       const checked = button.dataset.mode === mode;
       const option = Array.from(select.options).find(item => item.value === button.dataset.mode);
-      button.disabled = select.disabled || !option || option.disabled;
+      button.disabled = native || select.disabled || !option || option.disabled;
       button.setAttribute('aria-checked', String(checked));
       button.tabIndex = checked ? 0 : -1;
     });

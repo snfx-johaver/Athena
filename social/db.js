@@ -12,10 +12,10 @@ function getPool(opts) {
   if (pool) return pool;
 
   const config = {
-    host: opts?.host || process.env.PG_HOST || '192.168.1.5',
-    port: parseInt(opts?.port || process.env.PG_PORT || '9999', 10),
+    host: opts?.host || process.env.PG_HOST || 'localhost',
+    port: parseInt(opts?.port || process.env.PG_PORT || '5432', 10),
     database: opts?.database || process.env.PG_DATABASE || 'snfx',
-    user: opts?.user || process.env.PG_USER || 'homeadmin',
+    user: opts?.user || process.env.PG_USER || 'snfx',
     password: opts?.password || process.env.PG_PASSWORD || '',
     max: 20,
     idleTimeoutMillis: 30000,
@@ -238,10 +238,10 @@ async function migrate() {
  */
 async function testConnection(opts) {
   const testPool = new Pool({
-    host: opts?.host || process.env.PG_HOST || '192.168.1.5',
-    port: parseInt(opts?.port || process.env.PG_PORT || '9999', 10),
+    host: opts?.host || process.env.PG_HOST || 'localhost',
+    port: parseInt(opts?.port || process.env.PG_PORT || '5432', 10),
     database: opts?.database || process.env.PG_DATABASE || 'snfx',
-    user: opts?.user || process.env.PG_USER || 'homeadmin',
+    user: opts?.user || process.env.PG_USER || 'snfx',
     password: opts?.password || process.env.PG_PASSWORD || '',
     connectionTimeoutMillis: 5000,
   });

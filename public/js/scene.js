@@ -13,6 +13,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GPUComputationRenderer } from 'three/addons/misc/GPUComputationRenderer.js';
+import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyThemeTexture,
+  attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=5';
+import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=3';
+import { SpaceGalaxyJourney, usesSpaceGalaxyJourney } from './space-galaxy-journey.js?v=2';
 // FoxHead procedural image removed — models only
 
 // ---- MOBILE DETECTION ----
@@ -206,6 +210,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 let modelGlow = null;
 let modelVapor = null;
 let appliedSceneTheme = null;
+let instanceThemeId = 'frost';
 
 function documentSceneTheme() {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
@@ -443,14 +448,15 @@ function setThemeEffects(theme) {
   ensureModelEffects();
 
   if (theme === 'light') {
-    renderer.setClearColor(0xdce3ed);
-    scene.fog = new THREE.FogExp2(0xdce3ed, 0.0025);
+    renderer.setClearColor(instanceThemeId === 'space' ? 0xe9edf8 : 0xdce3ed);
+    scene.fog = new THREE.FogExp2(instanceThemeId === 'space' ? 0xe9edf8 : 0xdce3ed, 0.0025);
     renderer.toneMappingExposure = 1.08;
     bloom.strength = isMobile ? 0.08 : 0.14;
     // Cool restrained rim glow keeps the model separate from the pale scene.
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(0.28, 0.36, 0.72);
+        m.material.uniforms.uColor.value.setRGB(...(instanceThemeId === 'gaia'
+          ? [0.12, 0.65, 0.22] : [0.28, 0.36, 0.72]));
         m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.09 : 0.035;
       });
       modelGlow.visible = true;
@@ -458,20 +464,28 @@ function setThemeEffects(theme) {
     // Hide vapor in light mode
     if (modelVapor) modelVapor.visible = false;
   } else {
-    renderer.setClearColor(0x050508);
-    scene.fog = new THREE.FogExp2(0x050508, 0.003);
+    renderer.setClearColor(instanceThemeId === 'space' ? 0x050713 : 0x050508);
+    scene.fog = new THREE.FogExp2(instanceThemeId === 'space' ? 0x050713 : 0x050508, 0.003);
     renderer.toneMappingExposure = 1.4;
     bloom.strength = isMobile ? 0.2 : 0.35;
     // Soft organic glow in dark
     if (modelGlow) {
       modelGlow.children.forEach((m) => {
-        m.material.uniforms.uColor.value.setRGB(0.35, 0.32, 0.9);
+        m.material.uniforms.uColor.value.setRGB(...(instanceThemeId === 'gaia'
+          ? [0.12, 0.9, 0.24] : [0.35, 0.32, 0.9]));
         m.material.uniforms.uIntensity.value = m === modelGlow.children[0] ? 0.08 : 0.04;
       });
       modelGlow.visible = true;
     }
     // Soft vapor wisps in dark
     if (modelVapor) modelVapor.visible = true;
+  }
+  if (galaxyJourney) {
+    if (modelGlow) modelGlow.visible = false;
+    if (modelVapor) modelVapor.visible = false;
+    if (volumetric) volumetric.group.visible = false;
+    if (bubbles) bubbles.group.visible = false;
+    if (jellySwarm) jellySwarm.group.visible = false;
   }
 }
 
@@ -504,6 +518,17 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, 10, 75); // closer starting distance
 
 function applyResponsiveHeroComposition() {
+  if (galaxyJourney) {
+    galaxyJourney.resize(camera, window.innerWidth, window.innerHeight);
+    galaxyJourney.follow(camera, scroll01);
+    return;
+  }
+  if (natureJourney) {
+    natureJourney.resize(camera, window.innerWidth, window.innerHeight);
+    natureJourney.follow(camera, scroll01);
+    return;
+  }
+  if (gaiaTree) fitGaiaTreeViewport(gaiaTree);
   if (!fox) return;
   const width = window.innerWidth;
   fox.group.position.x = width <= 480 ? 7 : width <= 768 ? 5 : 0;
@@ -744,11 +769,15 @@ class ArcticFox {
         resolve();
       };
       const done = (obj) => {
+        orientThemeModel(obj, filename);
         try { this.applyLoadedModel(obj); } finally { resolve(); }
       };
 
       if (ext === 'glb' || ext === 'gltf') {
-        gltfLoader.load(modelPath, (gltf) => done(gltf.scene), undefined, onError);
+        gltfLoader.load(modelPath, (gltf) => {
+          this.animationClips = gltf.animations;
+          done(gltf.scene);
+        }, undefined, onError);
       } else if (ext === 'obj') {
         objLoader.load(modelPath, (obj) => done(obj), undefined, onError);
       } else if (ext === 'stl') {
@@ -838,68 +867,9 @@ class ArcticFox {
   }
 
   setupEyeGlowAtEstimatedPositions(model, center, size) {
-    // Use pre-scale coordinates so sprites are in model-local space
-
-    // Eyes: positioned at actual eye socket level on the fox
-    const eyeY = center.y + size.y * 0.06;
-    const eyeSpread = size.x * 0.13;
-    const eyeZ = center.z + size.z * 0.15;
-
-    const glowColor = new THREE.Color(0x44ccff);
-
-    // Create glow texture for sprites
-    const glowCanvas = document.createElement('canvas');
-    glowCanvas.width = 128;
-    glowCanvas.height = 128;
-    const gCtx = glowCanvas.getContext('2d');
-    const grad = gCtx.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(130, 220, 255, 1)');
-    grad.addColorStop(0.1, 'rgba(100, 200, 255, 0.9)');
-    grad.addColorStop(0.3, 'rgba(80, 160, 255, 0.5)');
-    grad.addColorStop(0.5, 'rgba(108, 99, 255, 0.2)');
-    grad.addColorStop(0.8, 'rgba(108, 99, 255, 0.05)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    gCtx.fillStyle = grad;
-    gCtx.fillRect(0, 0, 128, 128);
-    const glowTex = new THREE.CanvasTexture(glowCanvas);
-
-    const spriteMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: glowColor,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 1.0,
-      depthWrite: false,
-      depthTest: false,
-    });
-
-    // Left eye
-    const eyeScale = size.y * 0.18; // proportional to model size
-    const eyeLeftSprite = new THREE.Sprite(spriteMat.clone());
-    eyeLeftSprite.position.set(-eyeSpread, eyeY, eyeZ);
-    eyeLeftSprite.scale.set(eyeScale, eyeScale, 1);
-    eyeLeftSprite.renderOrder = 999;
-    model.add(eyeLeftSprite);
-
-    const lightDist = size.y * 0.4;
-    const eyeLeftLight = new THREE.PointLight(glowColor, 2.0, lightDist, 2);
-    eyeLeftLight.position.copy(eyeLeftSprite.position);
-    model.add(eyeLeftLight);
-
-    // Right eye
-    const eyeRightSprite = new THREE.Sprite(spriteMat.clone());
-    eyeRightSprite.position.set(eyeSpread, eyeY, eyeZ);
-    eyeRightSprite.scale.set(eyeScale, eyeScale, 1);
-    eyeRightSprite.renderOrder = 999;
-    model.add(eyeRightSprite);
-
-    const eyeRightLight = new THREE.PointLight(glowColor, 2.0, lightDist, 2);
-    eyeRightLight.position.copy(eyeRightSprite.position);
-    model.add(eyeRightLight);
-
-    // Store references for pulsing in update()
-    this.eyeGlowSprites = [eyeLeftSprite, eyeRightSprite];
-    this.eyeGlowLights = [eyeLeftLight, eyeRightLight];
+    const { sprites, lights } = attachEstimatedEyeGlow(model, center, size);
+    this.eyeGlowSprites = sprites;
+    this.eyeGlowLights = lights;
   }
 
   applyTexture(texturePath) {
@@ -939,25 +909,8 @@ class ArcticFox {
 
   _setTextureOnModel() {
     if (!this.textureMap || !this.model) return;
-    console.log('[scene] Applying texture as matcap to model');
-    let applied = 0;
-    this.model.traverse((child) => {
-      if (child.isMesh) {
-        const name = (child.name || '').toLowerCase();
-        if (name.includes('eye') || name.includes('iris') || name.includes('pupil')) return;
-
-        // Use MeshMatcapMaterial — maps texture based on surface normals relative to camera
-        // This gives a consistent material look regardless of UV quality
-        child.material = new THREE.MeshMatcapMaterial({
-          matcap: this.textureMap,
-          side: THREE.DoubleSide,
-          flatShading: false,
-        });
-        child.material.needsUpdate = true;
-        applied++;
-      }
-    });
-    console.log('[scene] Matcap texture applied to', applied, 'meshes');
+    const applied = applyThemeTexture(this.model, this.textureMap, this.pendingTexture);
+    console.log('[scene] Theme texture applied to', applied, 'meshes');
   }
 
   update(time) {
@@ -1290,6 +1243,7 @@ class DigitalSpine {
     const gltfLoader = new GLTFLoader();
 
     const onLoaded = (model) => {
+      orientThemeModel(model, filename);
       model.traverse((child) => {
         if (child.isMesh) {
           child.castShadow = true;
@@ -3129,7 +3083,7 @@ function whenCriticalAssetsReady(assets) {
 }
 
 // ---- INIT & ANIMATE ----
-let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground;
+let fox, spine, bubbles, bgField, volumetric, spineFlow, gpuParticles, helixDust, jellySwarm, abstractBackground, gaiaTree, natureJourney, galaxyJourney;
 let scrollProgress = 0;
 let scroll01 = 0;
 let smoothScroll = 0;
@@ -3161,6 +3115,7 @@ async function init() {
       if (settings.mainModel != null) mainModel = settings.mainModel;
       if (settings.spineModel != null) spineModel = settings.spineModel;
       siteTheme = settings.theme || 'dark';
+      instanceThemeId = settings.instancePresentation?.design?.themeId || 'frost';
       glowingEyes = settings.glowingEyes !== false;
       if (settings.modelTexture) modelTexture = settings.modelTexture;
     }
@@ -3192,13 +3147,55 @@ async function init() {
 
   // ---- Build scene objects with progress ----
   if (!isAdminPage) {
+    const natureRootMode = usesNatureRootJourney(instanceThemeId, mainModel);
+    const spaceGalaxyMode = usesSpaceGalaxyJourney(instanceThemeId, mainModel);
     fox = new ArcticFox();
     applyResponsiveHeroComposition();
-    fox.glowingEyesEnabled = glowingEyes;
-    if (mainModel) {
+    fox.glowingEyesEnabled = glowingEyes && !isTreeModel(mainModel) && !natureRootMode && mainModel !== 'space.glb';
+    const useProceduralTree = instanceThemeId === 'gaia' && !mainModel;
+    if (useProceduralTree) {
+      fox.group.visible = false;
+      gaiaTree = buildProceduralGaiaTree();
+      scene.add(gaiaTree);
+    } else if (mainModel) {
       fox.loadModel(mainModel);
+      if (natureRootMode) {
+        fox.ready = fox.ready.then(() => {
+          if (!fox.model) return;
+          natureJourney = new NatureRootJourney(fox.model, {
+            mobile: isMobile, reducedMotion: prefersReducedMotion,
+          });
+          applyResponsiveHeroComposition();
+        }).catch(error => {
+          console.error('[scene] Failed to initialize Nature root journey:', error);
+          throw error;
+        });
+      }
+      if (spaceGalaxyMode) {
+        fox.ready = fox.ready.then(async () => {
+          if (!fox.model) return;
+          await fox.textureReady;
+          galaxyJourney = new SpaceGalaxyJourney(fox.model, {
+            mobile: isMobile, reducedMotion: prefersReducedMotion,
+            texture: fox.textureMap, clips: fox.animationClips,
+          });
+          applyResponsiveHeroComposition();
+          setThemeEffects(resolvedTheme);
+        }).catch(error => {
+          console.error('[scene] Failed to initialize Space galaxy journey:', error);
+          throw error;
+        });
+      }
     }
-    if (modelTexture) {
+    if (modelTexture && useProceduralTree) {
+      fox.textureReady = new THREE.TextureLoader().loadAsync('/images/' + encodeURIComponent(modelTexture))
+        .then(texture => {
+          const applied = applyThemeMatcap(gaiaTree, texture, { canopyOnly: true });
+          console.log('[scene] GAIA texture applied to', applied, 'canopy meshes');
+        }).catch(error => {
+          console.error('[scene] Failed to apply GAIA texture:', modelTexture, error);
+        });
+    } else if (modelTexture) {
       fox.applyTexture(modelTexture);
     }
 
@@ -3218,11 +3215,13 @@ async function init() {
     }
     updateLoader('LIGHTING');
 
-    spine = new DigitalSpine();
-    if (spineModel) {
-      spine.loadModel(spineModel);
-    } else {
-      spine.buildNervousSystem();
+    if (spineModel !== 'none' && !natureRootMode && !spaceGalaxyMode) {
+      spine = new DigitalSpine();
+      if (spineModel) {
+        spine.loadModel(spineModel);
+      } else {
+        spine.buildNervousSystem();
+      }
     }
     updateLoader('NERVOUS SYSTEM');
   } else {
@@ -3265,8 +3264,12 @@ async function init() {
   // --- PERFORMANCE: Use passive scroll listener ---
   window.addEventListener('scroll', () => {
     const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-    scrollProgress = window.scrollY / maxScroll;
+    scrollProgress = window.scrollY / Math.max(1, maxScroll);
     scroll01 = THREE.MathUtils.clamp(scrollProgress || 0, 0, 1);
+    if ((natureJourney || galaxyJourney) && prefersReducedMotion) {
+      (natureJourney || galaxyJourney).follow(camera, scroll01);
+      composer.render();
+    }
   }, { passive: true });
 
   // --- PERFORMANCE: Debounced resize handler ---
@@ -3282,6 +3285,7 @@ async function init() {
       bloom.resolution.set(w, h);
       if (abstractBackground) abstractBackground.resize(w, h);
       applyResponsiveHeroComposition();
+      if (prefersReducedMotion) composer.render();
     }, 100);
   });
 
@@ -3305,7 +3309,7 @@ async function init() {
   }
 
   whenCriticalAssetsReady(criticalAssets).then(() => {
-    if (volumetric) volumetric.group.visible = true;
+    if (volumetric) volumetric.group.visible = !galaxyJourney;
     composer.render();
     hideLoader();
   });
@@ -3331,6 +3335,12 @@ function restartSceneAnimationFrame() {
 }
 
 window.addEventListener('pagehide', cancelSceneAnimationFrame);
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) {
+    natureJourney?.dispose();
+    galaxyJourney?.dispose();
+  }
+});
 window.addEventListener('pageshow', restartSceneAnimationFrame);
 
 // ---- PERFORMANCE: FPS monitoring + adaptive quality ----
@@ -3391,14 +3401,14 @@ function applyQualityPreset(level) {
     case 1: // Medium — reduce bloom, keep core visuals
       if (bloom) bloom.strength = 0.15;
       if (chromaPass) chromaPass.enabled = false;
-      if (jellySwarm) jellySwarm.group.visible = true;
+      if (jellySwarm) jellySwarm.group.visible = !galaxyJourney;
       if (helixDust) helixDust.points.visible = false;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
       break;
     case 2: // High — full quality
       if (bloom) bloom.strength = isMobile ? 0.2 : 0.35;
       if (chromaPass) chromaPass.enabled = true;
-      if (jellySwarm) jellySwarm.group.visible = true;
+      if (jellySwarm) jellySwarm.group.visible = !galaxyJourney;
       if (helixDust) helixDust.points.visible = true;
       renderer.setPixelRatio(pixelRatio);
       break;
@@ -3434,7 +3444,11 @@ function animate() {
   // ---- Smooth camera path along spine ----
   updateCameraDolly();
 
-  if (scrollProgress < 0.02) {
+  if (galaxyJourney) {
+    galaxyJourney.follow(camera, scroll01);
+  } else if (natureJourney) {
+    natureJourney.follow(camera, scroll01);
+  } else if (scrollProgress < 0.02) {
     // Hero: standard dolly-in with parallax
     const narrow = window.innerWidth <= 768;
     camera.position.x += ((narrow ? mouse.sx * 4 : mouse.sx * 15) - camera.position.x) * 0.02;
@@ -3471,7 +3485,10 @@ function animate() {
   }
 
   // Update all
-  if (fox) fox.update(time);
+  if (fox && !natureJourney && !galaxyJourney) fox.update(time);
+  if (natureJourney) natureJourney.update(time);
+  if (galaxyJourney) galaxyJourney.update(time);
+  if (gaiaTree) gaiaTree.rotation.y = Math.sin(time * 0.12) * 0.025;
   if (modelGlow && modelGlow.visible) {
     modelGlow.children.forEach(m => { m.material.uniforms.uTime.value = time; });
   }

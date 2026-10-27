@@ -207,15 +207,15 @@ const HANDLER_SRC = HANDLER ? HANDLER[0] : '';
   ok(/webSearchAutoDefaultMigrated:\s*true/.test(SERVER)
     && /webSearchAutoDefaultMigrated !== true[^]*?webSearchDefaultEnabled = false[^]*?webSearchAutoDefaultMigrated = true/.test(SERVER),
   'existing persisted always-search defaults migrate once to automatic/off before Admin reads them');
-  ok(/id="int-web-search-default"/.test(ADMIN_HTML)
-    && /webSearchDefaultEnabled:\s*document\.getElementById\('int-web-search-default'\)\.checked/.test(ADMIN_JS)
-    && /int-web-search-default'\)\.checked = data\.webSearchDefaultEnabled === true/.test(ADMIN_JS),
-  'the Admin web-search default is visible and round-trips');
+  ok(!/id="int-web-search-default"/.test(ADMIN_HTML)
+    && /'webSearchDefaultEnabled'/.test(ADMIN_JS)
+    && /for \(const key of FROST_LEGACY_KEYS\) delete payload\[key\]/.test(ADMIN_JS),
+  'retired Admin web-search policy stays removed and is excluded from integration saves');
 
   const classifier = /function shouldUseWebSearch\(text\) \{[^]*?^      \}/m.exec(APP_JS);
   ok(classifier !== null, 'the automatic web-search classifier is present');
   if (classifier) {
-    const context = {};
+    const context = { window: { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') } };
     require('vm').runInNewContext(classifier[0] + '\nthis.classify = shouldUseWebSearch;', context);
     eq(context.classify('Explain dependency injection'), false,
       'ordinary timeless questions do not invoke SearXNG');

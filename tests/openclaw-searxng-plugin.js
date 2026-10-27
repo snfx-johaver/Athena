@@ -22,6 +22,51 @@ function mustThrow(label, fn, pattern) {
 
 console.log('openclaw-searxng-plugin');
 
+check('search migration preserves unrelated permissions and deny-only agents', () => {
+  const agents = {
+    envoy: { tools: { allow: ['searxng__search', 'ollama__*', 'web_search'], deny: ['message.send'] } },
+    nexus: { tools: { allow: [], deny: ['*'] } },
+    fresh: { tools: { allow: ['web_search'] } },
+  };
+  assert.deepStrictEqual(script.searchAllowlistUpdates(agents), [{
+    path: 'agents.entries.envoy.tools.allow',
+    value: ['web_search', 'ollama__*'],
+  }]);
+  assert.deepStrictEqual(agents.envoy.tools.deny, ['message.send']);
+  assert.deepStrictEqual(agents.nexus.tools.allow, []);
+});
+
+mustThrow('an invalid agent response cannot masquerade as no updates',
+  () => script.searchAllowlistUpdates(null), /did not return an object/);
+mustThrow('unsafe agent identifiers cannot become configuration paths',
+  () => script.searchAllowlistUpdates({ 'envoy.other': { tools: { allow: ['searxng__search'] } } }),
+  /invalid agent/);
+
+check('native search migration keeps sibling web tools and unrelated models denied', () => {
+  const agents = {
+    envoy: {
+      model: { primary: 'ollama/qwen3.6:27b', fallbacks: ['ollama/qwen3:8b'] },
+      tools: { allow: ['web_search'] },
+    },
+    privateOnly: { model: 'private/model', tools: { allow: ['postgres__*'] } },
+  };
+  const providers = {
+    'ollama/qwen3.6:27b': { deny: ['group:web', 'browser', 'exec'], profile: 'minimal' },
+    'ollama/qwen3:8b': { deny: ['group:web', 'web_search', 'browser'] },
+    'private/model': { deny: ['group:web'] },
+  };
+  const update = script.searchProviderPolicyUpdate(agents, providers);
+  assert.strictEqual(update.path, 'tools.byProvider');
+  assert.deepStrictEqual(update.value['ollama/qwen3.6:27b'], {
+    deny: ['web_fetch', 'x_search', 'browser', 'exec'], profile: 'minimal',
+  });
+  assert.deepStrictEqual(update.value['ollama/qwen3:8b'].deny,
+    ['web_fetch', 'x_search', 'web_search', 'browser']);
+  assert.deepStrictEqual(update.value['private/model'], providers['private/model']);
+  assert.deepStrictEqual(providers['ollama/qwen3.6:27b'].deny, ['group:web', 'browser', 'exec']);
+  assert.strictEqual(script.searchProviderPolicyUpdate(agents, update.value), null);
+});
+
 check('the official package is exact and deliberately unpinned', () => {
   assert.strictEqual(script.OFFICIAL_PACKAGE, '@openclaw/searxng-plugin');
   assert.ok(!script.OFFICIAL_PACKAGE.includes('@2026.'));
@@ -84,13 +129,14 @@ check('the config patch uses an env SecretRef and selects web_search', () => {
   assert.doesNotMatch(patch, /192\.168\.|localhost|127\.0\.0\.1/);
 });
 
-check('architecture keeps the shared proxy but removes OpenClaw duplication', () => {
+check('architecture keeps bounded site search without inventing a removed MCP proxy', () => {
   const now = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'tabs', 'now.html'), 'utf8');
-  assert.match(now, /official SearXNG plugin/);
-  assert.match(now, /eight MCP proxies/);
+  assert.match(now, /bounded SearXNG endpoint\. OpenClaw uses the official plugin/);
+  assert.match(now, /no SearXNG MCP proxy was present/);
   assert.doesNotMatch(now, /all nine proxies by IP and port/);
   const topology = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'topology.js'), 'utf8');
-  assert.match(topology, /mcp-proxy-searxng/);
+  assert.match(topology, /'search', 'SearXNG search'/);
+  assert.doesNotMatch(topology, /mcp-proxy-searxng/);
 });
 
 check('the runbook requires the direct JSON GET API rather than an MCP endpoint', () => {
@@ -103,6 +149,7 @@ check('the runbook requires the direct JSON GET API rather than an MCP endpoint'
 
 check('activation removes MCP only after official runtime inspection succeeds', () => {
   const calls = [];
+  let agents = { envoy: { tools: { allow: ['searxng__search', 'ollama__*'] } } };
   const official = JSON.stringify({
     plugin: { id: 'searxng', packageName: '@openclaw/searxng-plugin' },
   });
@@ -120,6 +167,12 @@ check('activation removes MCP only after official runtime inspection succeeds', 
     if (args.join(' ') === 'config get mcp.servers.searxng --json') {
       return { status: 0, stdout: '{"url":"http://proxy.invalid/mcp"}', stderr: '' };
     }
+    if (args.join(' ') === 'config get agents.entries --json') {
+      return { status: 0, stdout: JSON.stringify(agents), stderr: '' };
+    }
+    if (args[0] === 'config' && args[1] === 'set' && !args.includes('--dry-run')) {
+      agents = { envoy: { tools: { allow: JSON.parse(args[3])[0].value } } };
+    }
     return { status: 0, stdout: '{}', stderr: '' };
   };
 
@@ -133,7 +186,39 @@ check('activation removes MCP only after official runtime inspection succeeds', 
       labels.indexOf('config unset mcp.servers.searxng')
   );
   assert.ok(labels.includes('gateway status --deep --require-rpc'));
+  assert.deepStrictEqual(agents.envoy.tools.allow, ['web_search', 'ollama__*']);
+  assert.ok(labels.findIndex(label => label.startsWith('config set --batch-json')) <
+    labels.indexOf('config unset mcp.servers.searxng'));
 });
+
+mustThrow('a successful write with unchanged configuration cannot pass activation', () => {
+  const official = JSON.stringify({ plugin: { id: 'searxng', packageName: '@openclaw/searxng-plugin' } });
+  const fakeRun = (_command, args) => {
+    if (args[0] === '--version') return { status: 0, stdout: '2026.7.1' };
+    if (args[0] === 'plugins') return { status: 0, stdout: official };
+    if (args.join(' ') === 'config get agents.entries --json') {
+      return { status: 0, stdout: '{"envoy":{"tools":{"allow":["searxng__search"]}}}' };
+    }
+    return { status: 0, stdout: '{}' };
+  };
+  script.main({ SEARXNG_BASE_URL: 'http://searxng:8080' }, fakeRun);
+}, /not persisted/);
+
+mustThrow('a successful model-policy write with unchanged deny rules cannot pass activation', () => {
+  const official = JSON.stringify({ plugin: { id: 'searxng', packageName: '@openclaw/searxng-plugin' } });
+  const fakeRun = (_command, args) => {
+    if (args[0] === '--version') return { status: 0, stdout: '2026.7.1' };
+    if (args[0] === 'plugins') return { status: 0, stdout: official };
+    if (args.join(' ') === 'config get agents.entries --json') {
+      return { status: 0, stdout: '{"envoy":{"model":"ollama/qwen3:8b","tools":{"allow":["web_search"]}}}' };
+    }
+    if (args.join(' ') === 'config get tools --json') {
+      return { status: 0, stdout: '{"byProvider":{"ollama/qwen3:8b":{"deny":["group:web","browser"]}}}' };
+    }
+    return { status: 0, stdout: '{}' };
+  };
+  script.main({ SEARXNG_BASE_URL: 'http://searxng:8080' }, fakeRun);
+}, /model policy update was not persisted/);
 
 mustThrow(
   'a community package cannot authorize deletion of the MCP route',

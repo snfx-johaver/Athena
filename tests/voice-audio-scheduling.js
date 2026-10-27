@@ -165,7 +165,8 @@ function makeFakeSource() {
     _stopped: false,
     _stopCallCount: 0,
     _throwOnStop: false,
-    connect() { this._connected = true; },
+    _output: null,
+    connect(output) { this._connected = true; this._output = output; },
     start(t) { this._startedAt = t; },
     stop() {
       this._stopCallCount += 1;
@@ -190,6 +191,15 @@ function makeFakeCtx({ onCreateSource } = {}) {
     get currentTime() { return ctx._t; },
     state: 'running',
     destination: {},
+    createGain() {
+      const gain = {
+        context: ctx,
+        gain: { value: 1 },
+        connectedTo: null,
+        connect(destination) { this.connectedTo = destination; },
+      };
+      return gain;
+    },
     createBuffer(channels, length, rate) {
       return {
         duration: length / rate,
@@ -241,6 +251,8 @@ function makeFakeThis(ctx) {
   return {
     isPlayingAudio: true,
     realtimeAudioCtx: ctx,
+    outputMuted: false,
+    _realtimeOutputGain: null,
     audioQueue: [],
     _scheduledSources: [],
     audioUnderrunCount: 0,
@@ -248,6 +260,25 @@ function makeFakeThis(ctx) {
     _setState() {},
   };
 }
+
+const muteBody = bodyAfter(src, 'setOutputMuted(muted) {');
+extractionCheck('CONTROL: setOutputMuted body was located', () => {
+  assert.ok(muteBody !== null && muteBody.length > 40, 'mute method missing or suspiciously short');
+});
+
+check('output mute immediately affects active HTTP audio and realtime gain', () => {
+  const setOutputMuted = new Function('return function (muted) {' + muteBody + '\n};')();
+  const currentAudio = { muted: false };
+  const realtimeOutputGain = { gain: { value: 1 } };
+  const fakeThis = { currentAudio, _realtimeOutputGain: realtimeOutputGain, outputMuted: false };
+
+  assert.strictEqual(setOutputMuted.call(fakeThis, true), true);
+  assert.strictEqual(currentAudio.muted, true, 'active HTML audio must mute immediately');
+  assert.strictEqual(realtimeOutputGain.gain.value, 0, 'active realtime output must mute immediately');
+  assert.strictEqual(setOutputMuted.call(fakeThis, false), false);
+  assert.strictEqual(currentAudio.muted, false, 'active HTML audio must unmute immediately');
+  assert.strictEqual(realtimeOutputGain.gain.value, 1, 'active realtime output must unmute immediately');
+});
 
 // ---------------------------------------------------------------------------
 // ARM 1 -- barge-in stops what is already scheduled
@@ -261,6 +292,10 @@ check('ARM 1: _stopAudioPlayback calls .stop() on every source already scheduled
   await realPlayFn().call(fakeThis);
 
   assert.strictEqual(created.length, 3, `expected 3 sources scheduled, got ${created.length}`);
+  assert.ok(fakeThis._realtimeOutputGain, 'realtime playback must use a dedicated output gain');
+  assert.strictEqual(fakeThis._realtimeOutputGain.connectedTo, ctx.destination);
+  assert.ok(created.every((source) => source._output === fakeThis._realtimeOutputGain),
+    'every scheduled source must pass through the mute gain');
   assert.strictEqual(fakeThis._scheduledSources.length, 3, 'all 3 should still be tracked before stop');
 
   realStopFn().call(fakeThis);

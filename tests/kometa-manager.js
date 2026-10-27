@@ -209,7 +209,7 @@ async function main() {
 
   await check('server mutations require auth and CSRF and web service has no Docker socket', async () => {
     const server = await fs.promises.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const compose = await fs.promises.readFile(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
+    const compose = await fs.promises.readFile(path.join(__dirname, '..', 'docker-compose.legacy.yml'), 'utf8');
     const deploy = await fs.promises.readFile(
       path.join(__dirname, '..', 'scripts', 'deploy-snfx-5.0.sh'), 'utf8'
     );

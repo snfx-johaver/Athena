@@ -26,7 +26,7 @@ const scenePath = path.join(__dirname, '..', 'public', 'js', 'scene.js');
 const src = fs.readFileSync(scenePath, 'utf8');
 const index = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 const style = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
-const settings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'settings.json'), 'utf8'));
+const { effectiveModels } = require('../lib/instanceThemeSettings');
 
 function test(name, fn) {
   try { fn(); console.log('  \u2713 ' + name); }
@@ -165,8 +165,8 @@ test('the October 1 atmosphere and background composition remain intact', () => 
     /if \(abstractBackground\) abstractBackground\.resize\(w, h\);\s*applyResponsiveHeroComposition\(\);/);
 });
 
-test('the fox keeps its native dark GLB material by default', () => {
-  assert.equal(settings.modelTexture, '');
+test('the Frost theme keeps its native dark GLB material without an explicit override', () => {
+  assert.equal(effectiveModels({}, { themeId: 'frost' }).modelTexture, '');
   assert.match(src, /if \(modelTexture\) \{\s*fox\.applyTexture\(modelTexture\);\s*\}/);
   assert.match(src, /Keep the model's original materials/);
 });

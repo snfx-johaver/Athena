@@ -1,0 +1,303 @@
+(function(root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.SNFXNativeBrowser = api;
+})(typeof globalThis === 'object' ? globalThis : this, function() {
+  'use strict';
+
+  function navigationUrl(text) {
+    if (typeof text !== 'string') return null;
+    var match = text.trim().match(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open(?:\s+(?:a|the))?(?:\s+browser)?(?:\s+(?:to|at))?|navigate\s+to|go\s+to|browse\s+to)\s+((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'`]*)?)(?:\s+please)?[.!]?$/i);
+    if (!match) return null;
+    var value = match[1];
+    if (value.endsWith('.') && !value.includes('?') && !value.includes('#')) value = value.slice(0, -1);
+    try {
+      var url = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value);
+      return ['http:', 'https:'].includes(url.protocol) && url.hostname && !url.username && !url.password
+        ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function framePoint(frame, bounds, clientX, clientY) {
+    if (!frame || !bounds || bounds.width <= 0 || bounds.height <= 0
+        || ![frame.width, frame.height].every(function(value) { return Number.isFinite(value) && value > 0; })) {
+      throw new Error('Refresh the native browser image before clicking.');
+    }
+    return { x: Math.max(0, Math.min(frame.width - 1, (clientX - bounds.left) * frame.width / bounds.width)),
+      y: Math.max(0, Math.min(frame.height - 1, (clientY - bounds.top) * frame.height / bounds.height)) };
+  }
+
+  function createController(options) {
+    var generation = 0;
+    var binding = null;
+    var busy = false;
+    var abort = null;
+    var view = null;
+    function current(token) {
+      return token === generation && binding && binding.isCurrent();
+    }
+    function close() {
+      generation++;
+      if (abort) abort.abort();
+      abort = null;
+      binding = null;
+      busy = false;
+      view = null;
+      options.render(null, false);
+    }
+    async function request(operation, body) {
+      if (!binding || !binding.isCurrent()) {
+        close();
+        throw new Error('The browser conversation changed. Reopen its current view.');
+      }
+      if (busy) throw new Error('A native browser operation is already pending.');
+      var token = generation;
+      var active = binding;
+      busy = true;
+      abort = new AbortController();
+      options.status('Waiting for OpenClaw Browser…');
+      options.render(view, true);
+      try {
+        var payload = Object.assign({}, body || {});
+        if (operation !== 'state' && view && view.dashboard) {
+          payload.name = view.dashboard.name;
+          payload.instanceId = view.dashboard.instanceId;
+        }
+        var response = await options.fetch('/api/frost/native-browser/conversations/'
+          + encodeURIComponent(active.conversationId) + '/' + operation, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+          body: JSON.stringify(payload),
+        });
+        var result = await response.json();
+        if (!current(token)) return null;
+        if (!response.ok) throw new Error(result.message || 'Native browser request failed.');
+        if (result.available !== true || !Array.isArray(result.dashboards)
+            || result.dashboard && (typeof result.dashboard.name !== 'string'
+              || typeof result.dashboard.instanceId !== 'string'
+              || typeof result.dashboard.running !== 'boolean' || typeof result.dashboard.paused !== 'boolean'
+              || typeof result.dashboard.url !== 'string')) {
+          throw new Error('OpenClaw returned an invalid browser view.');
+        }
+        if (result.frame && (result.frame.mimeType !== 'image/jpeg' || typeof result.frame.image !== 'string'
+            || !/^[A-Za-z0-9+/]+={0,2}$/.test(result.frame.image)
+            || !Number.isFinite(result.frame.width) || result.frame.width <= 0
+            || !Number.isFinite(result.frame.height) || result.frame.height <= 0)) {
+          throw new Error('OpenClaw returned an invalid browser image.');
+        }
+        view = result;
+        options.status(result.frame ? 'Native browser snapshot received. Controls act in this conversation.'
+          : result.dashboard ? result.dashboard.paused ? 'Native browser paused.'
+            : result.dashboard.running ? 'Native browser ready. Refresh its view.' : 'Open the native browser to start this view.'
+            : 'Enter an address to open an isolated native browser.');
+        return view;
+      } catch (error) {
+        if (!current(token)) return null;
+        view = view ? Object.assign({}, view, { frame: null }) : null;
+        options.status(error.message || 'Native browser unavailable.');
+        throw error;
+      } finally {
+        if (token === generation) {
+          busy = false;
+          abort = null;
+          if (binding && !binding.isCurrent()) close();
+          else options.render(view, false);
+        }
+      }
+    }
+    async function open(next) {
+      close();
+      if (!next || !next.conversationId || typeof next.isCurrent !== 'function' || !next.isCurrent()) {
+        throw new Error('Open an authenticated native conversation first.');
+      }
+      binding = next;
+      var token = generation;
+      var state = await request('state');
+      if (!state || !current(token) || !next.url) return state;
+      var opened = await request('open', { url: next.url });
+      if (opened && (!opened.dashboard || !opened.dashboard.running || !opened.frame)) {
+        throw new Error('OpenClaw did not return a running browser with a screenshot. Refresh its view before retrying.');
+      }
+      return opened;
+    }
+    return { open: open, request: request, close: close,
+      click: function(bounds, clientX, clientY) {
+        return request('act', { action: Object.assign({ kind: 'clickCoords' },
+          framePoint(view && view.frame, bounds, clientX, clientY)) });
+      } };
+  }
+
+  function mount(options) {
+    options = options || {};
+    var doc = options.document || document;
+    var host = doc.createElement('section');
+    host.className = 'frost-native-browser' + (options.host ? ' is-embedded' : '');
+    host.hidden = true;
+    host.setAttribute('role', options.host ? 'region' : 'dialog');
+    host.setAttribute('aria-label', 'Native OpenClaw Browser');
+    var heading = doc.createElement('h2');
+    heading.textContent = 'OpenClaw Browser';
+    var toolbar = doc.createElement('div');
+    toolbar.className = 'frost-native-browser-toolbar';
+    var status = doc.createElement('p');
+    status.setAttribute('role', 'status');
+    var address = doc.createElement('input');
+    address.type = 'url';
+    address.placeholder = 'https://example.com';
+    address.setAttribute('aria-label', 'Native browser address');
+    address.autocomplete = 'off';
+    var navigation = doc.createElement('form');
+    var select = doc.createElement('select');
+    select.setAttribute('aria-label', 'Existing native browser views');
+    var controls = [];
+    function button(label, handler, parent) {
+      var element = doc.createElement('button');
+      element.type = 'button';
+      element.textContent = label;
+      element.addEventListener('click', handler);
+      (parent || toolbar).appendChild(element);
+      return element;
+    }
+    function run(operation, body) {
+      return controller.request(operation, body).catch(function(error) { status.textContent = error.message; });
+    }
+    var image = doc.createElement('img');
+    image.alt = 'Native browser screenshot';
+    image.draggable = false;
+    var screen = doc.createElement('button');
+    screen.type = 'button';
+    screen.className = 'frost-native-browser-screen';
+    screen.setAttribute('aria-label', 'Click native browser image; use Tab and Enter controls for keyboard navigation');
+    screen.appendChild(image);
+    screen.disabled = true;
+    screen.addEventListener('click', function(event) {
+      var bounds = image.getBoundingClientRect();
+      controller.click(bounds, event.detail === 0 ? bounds.left + bounds.width / 2 : event.clientX,
+        event.detail === 0 ? bounds.top + bounds.height / 2 : event.clientY)
+        .catch(function(error) { status.textContent = error.message; });
+    });
+    var textForm = doc.createElement('form');
+    var text = doc.createElement('input');
+    text.type = 'text';
+    text.autocomplete = 'off';
+    text.maxLength = 8000;
+    text.setAttribute('aria-label', 'Text to insert into focused native browser field');
+    text.placeholder = 'Text for the focused page field';
+    var insert = button('Insert text', function() { textForm.requestSubmit(); }, textForm);
+    textForm.prepend(text);
+    textForm.addEventListener('submit', function(event) {
+      event.preventDefault();
+      if (!text.value) return;
+      var value = text.value;
+      text.value = '';
+      void run('act', { action: { kind: 'insertText', text: value } });
+    });
+    var open = button('Open / resume', function() {
+      void run('open', !(lastView && lastView.dashboard) && address.value ? { url: address.value } : {});
+    });
+    var refresh = button('Refresh view', function() { void run('frame'); });
+    var pause = button('Pause', function() { void run('pause'); });
+    ['Tab', 'Enter', 'Escape', 'Backspace', 'PageUp', 'PageDown'].forEach(function(key) {
+      controls.push(button(key, function() { void run('act', { action: { kind: 'press', key: key } }); }));
+    });
+    controls.push(insert, pause, refresh, screen);
+    var go = button('Go', function() { navigation.requestSubmit(); }, navigation);
+    navigation.prepend(address);
+    navigation.addEventListener('submit', function(event) {
+      event.preventDefault();
+      void run(lastView && lastView.dashboard && lastView.dashboard.running ? 'navigate' : 'open', { url: address.value });
+    });
+    select.addEventListener('change', function() {
+      void run('state', select.value ? { name: select.value } : {});
+    });
+    var lastView = null;
+    var controller = createController({
+      fetch: options.fetch || function(url, init) { return window.snfxCsrfFetch(url, init); },
+      status: function(message) { status.textContent = message; },
+      render: function(view, busy) {
+        var previousDashboard = lastView && lastView.dashboard;
+        var nextDashboard = view && view.dashboard;
+        var changedView = !previousDashboard || !nextDashboard
+          || previousDashboard.name !== nextDashboard.name || previousDashboard.instanceId !== nextDashboard.instanceId;
+        lastView = view;
+        host.setAttribute('aria-busy', busy ? 'true' : 'false');
+        open.disabled = go.disabled = address.disabled = select.disabled = busy;
+        controls.forEach(function(control) { control.disabled = busy || !view || !view.dashboard || !view.dashboard.running; });
+        if (view && view.dashboards) {
+          select.replaceChildren();
+          view.dashboards.forEach(function(dashboard) {
+            var option = doc.createElement('option');
+            option.value = dashboard.name;
+            option.textContent = dashboard.title;
+            option.selected = Boolean(view.dashboard && dashboard.name === view.dashboard.name);
+            select.appendChild(option);
+          });
+          select.hidden = view.dashboards.length < 2;
+        } else {
+          select.replaceChildren();
+          select.hidden = true;
+        }
+        if (view && view.frame) {
+          image.src = 'data:image/jpeg;base64,' + view.frame.image;
+          image.hidden = false;
+          if (view.frame.url) address.value = view.frame.url;
+        } else {
+          image.removeAttribute('src');
+          image.hidden = true;
+          screen.disabled = true;
+          if (!busy && changedView) address.value = nextDashboard ? nextDashboard.url : '';
+        }
+      },
+    });
+    button('Close', function() {
+      closeView();
+      if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+    });
+    host.addEventListener('keydown', function(event) {
+      if (event.key === 'Escape') {
+        closeView();
+        if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+      }
+    });
+    host.append(heading, status, navigation, select, toolbar, screen, textForm);
+    (options.host || doc.body).appendChild(host);
+    var returnFocus;
+    var accountScope = options.accountScope;
+    function closeView() {
+      controller.close();
+      host.hidden = true;
+      text.value = '';
+      address.value = '';
+      status.textContent = '';
+    }
+    doc.addEventListener('snfx-auth', function(event) {
+      var detail = event.detail || {};
+      var next = detail.authenticated ? detail.accountScope : '';
+      if (next !== accountScope || !detail.authenticated) {
+        closeView();
+      }
+      accountScope = next;
+    });
+    return {
+      open: function(binding) {
+        returnFocus = doc.activeElement;
+        host.hidden = false;
+        address.focus();
+        return controller.open(binding).catch(function(error) {
+          status.textContent = error.message;
+          throw error;
+        });
+      },
+      close: closeView,
+      unavailable: function(message) {
+        controller.close();
+        host.hidden = false;
+        status.textContent = message;
+      },
+    };
+  }
+  return { mount: mount, createController: createController, framePoint: framePoint, navigationUrl: navigationUrl };
+});

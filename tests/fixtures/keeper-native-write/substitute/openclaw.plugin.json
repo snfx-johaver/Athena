@@ -1,0 +1,8 @@
+{
+  "id": "keeper-write-substitute",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "name": "Keeper write substitution control",
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

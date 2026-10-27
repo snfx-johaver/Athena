@@ -213,9 +213,10 @@ jobs:
           PG_PASSWORD: testpass
           SESSION_SECRET: ci-test-secret-not-real
           INITIAL_ADMIN_PASSWORD: CiTest!2024
+          INITIAL_ADMIN_USERNAME: admin
           NODE_ENV: test
-          ADMIN_USER: homeadmin
-          ADMIN_PASS: CiTest!2024
+          ADMIN_USER: ci-admin
+          ADMIN_PASS: CiRotated!2024
           BASE_URL: http://localhost:3000
           # Must be >= 32 characters. Below that server.js disables ingest
           # altogether and the Frost assertions get 503 where they expect 401.
@@ -245,6 +246,37 @@ jobs:
             sleep 1
           done
           curl -f http://localhost:3000 >/dev/null || { kill $SERVER_PID 2>/dev/null || true; exit 1; }
+          # Exercise first-login rotation on this disposable DB before normal integration tests.
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const base = process.env.BASE_URL;
+          let cookie = '';
+          async function request(route, method = 'GET', body, token) {
+            const response = await fetch(base + route, {
+              method, headers: { Cookie: cookie, 'Content-Type': 'application/json',
+                ...(token ? { 'X-CSRF-Token': token } : {}) },
+              ...(body ? { body: JSON.stringify(body) } : {}),
+            });
+            const saved = response.headers.get('set-cookie');
+            if (saved) cookie = saved.split(';')[0];
+            assert.equal(response.status, 200, 'Disposable bootstrap request failed: ' + route);
+            return response.json();
+          }
+          (async () => {
+            const { token } = await request('/api/csrf');
+            const login = await request('/api/login', 'POST', {
+              username: process.env.INITIAL_ADMIN_USERNAME, password: process.env.INITIAL_ADMIN_PASSWORD,
+            }, token);
+            assert.equal(login.mustChangeCredentials, true);
+            await request('/api/admin/credentials', 'PUT', {
+              currentPassword: process.env.INITIAL_ADMIN_PASSWORD,
+              newUsername: process.env.ADMIN_USER, newPassword: process.env.ADMIN_PASS,
+            }, token);
+            const state = await request('/api/auth/check');
+            assert.equal(state.authenticated, true);
+            assert.equal(state.mustChangeCredentials, false);
+          })().catch(() => { console.error('Disposable first-login credential rotation failed'); process.exitCode = 1; });
+          NODE
           set +e
           npm run test:site;     SITE=$?
           npm run test:security; SEC=$?

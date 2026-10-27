@@ -71,6 +71,23 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
+  'keeper-composed-acceptance.js':
+    'Integration fixture requiring explicit KEEPER_TEST_ALLOW_DISPOSABLE=yes, ' +
+    'a keeper_test_* PostgreSQL database with AGE/vector, and fixture TLS ' +
+    'certificates. Writes synthetic records; run test:keeper:composed explicitly.',
+  'keeper-image-compatibility.js':
+    'Image upgrade integration fixture requiring an explicitly disposable ' +
+    'keeper_test_* PostgreSQL 17.8 database with pinned vector/vchord/AGE ' +
+    'extensions. Its --prepare mode writes tables/indexes; run ' +
+    'test:keeper:image-compatibility against the isolated image fixture.',
+  'keeper-real-gateway-acceptance.js':
+    'Integration fixture using a real isolated Gateway, disposable keeper_test_* ' +
+    'PostgreSQL database and TLS source fixtures, with explicit environment ' +
+    'opt-in. Run test:keeper:real-gateway in its disposable harness, not offline units.',
+  'keeper-native-unifi-refresh-postgres.js':
+    'Requires explicit disposable PostgreSQL 17.8 with AGE 1.7.0 and pgvector ' +
+    '0.8.1 and performs fixture writes. Run test:keeper:refresh:postgres with ' +
+    'KEEPER_TEST_ALLOW_DISPOSABLE=yes and a keeper_test_* database URL.',
   'site-rag.js':
     'Runs through npm test as the separate test:rag step. Keeping it outside the ' +
     'single Windows test:unit shell chain prevents that already-near-limit command ' +

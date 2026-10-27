@@ -206,10 +206,18 @@ check(
   'it was read but never written, so the duration was Date.now() minus zero'
 );
 
-check(
-  'the real recording start time is still used for the too-short check',
-  /Date\.now\(\) - recordingStartTime < 500/.test(voice)
-);
+const durationGuard = voice.match(/if \((Date\.now\(\) - recordingStartTime - speechStartOffsetMs < 500)\)/);
+check('the too-short check measures speech after its actual onset', Boolean(durationGuard));
+if (durationGuard) {
+  const tooShort = new Function('Date', 'recordingStartTime', 'speechStartOffsetMs',
+    `return ${durationGuard[1]};`);
+  const clock = { now: () => 10000 };
+  check('a long recording with only 499ms of speech is still too short',
+    tooShort(clock, 1000, 8501) === true);
+  check('exactly 500ms of speech is accepted', tooShort(clock, 1000, 8500) === false);
+  check('ordinary recording duration still uses the real start time',
+    tooShort(clock, 9501, 0) === true && tooShort(clock, 9500, 0) === false);
+}
 
 check(
   'the recorder hands its analyser back to the hub',

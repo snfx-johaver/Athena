@@ -1,5 +1,7 @@
 'use strict';
 
+const { nativeContinuation } = require('../lib/nativeAgentProjection');
+
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
   'sentinel-life': 'sentinel',
@@ -50,10 +52,20 @@ function createAgentFabricRepository(pool) {
     return `${p}id, ${p}owner, ${p}title,
       ${includeObjective ? `${p}objective,` : ''}
       ${p}status, ${p}runtime_id, ${p}agent_id, ${p}parent_task_id,
-      ${p}correlation_id, ${p}capability_profiles, ${p}repository_context,
+      ${p}correlation_id, ${p}capability_profiles,
+      ${includeObjective ? `${p}repository_context`
+        : `(${p}repository_context - 'handoffOutcome' - 'handoffChildCount') #- '{execution,handoffGrants}' AS repository_context`},
       ${p}sensitivity, ${p}current_activity, ${p}progress,
       ${p}result_summary, ${p}error_code, ${p}cancellation_state,
       ${p}created_at, ${p}started_at, ${p}completed_at, ${p}updated_at`;
+  }
+
+  function childProjection() {
+    return `child.id, child.owner, child.title, child.parent_task_id,
+      child.status, child.runtime_id, child.agent_id, child.sensitivity,
+      child.current_activity, child.progress, child.result_summary, child.error_code,
+      child.cancellation_state, child.created_at, child.started_at,
+      child.completed_at, child.updated_at`;
   }
 
   return {
@@ -87,10 +99,27 @@ function createAgentFabricRepository(pool) {
 
     async createTask(task) {
       const { rows } = await pool.query(
-        `INSERT INTO frost_agent_tasks
+        `WITH parent AS (
+           UPDATE frost_agent_tasks p
+           SET repository_context = jsonb_set(p.repository_context, '{handoffChildCount}',
+                 to_jsonb(COALESCE((p.repository_context->>'handoffChildCount')::int, 0) + 1)),
+               updated_at = NOW()
+           WHERE p.id = $6 AND p.owner = $1 AND p.parent_task_id IS NULL
+             AND (p.status IN ('queued', 'running', 'waiting_for_approval')
+                  AND p.runtime_id = $4 AND p.sensitivity = $10
+               OR p.status = 'completed' AND $5 = 'keeper'
+                  AND $9::jsonb->'execution'->>'operation' = 'memory.propose'
+                  AND $9::jsonb->'workflow'->>'sourceTaskId' = p.id::text)
+             AND COALESCE((p.repository_context->>'handoffChildCount')::int, 0) < 3
+             AND (SELECT count(*) FROM frost_agent_tasks c WHERE c.parent_task_id = p.id) < 3
+           RETURNING p.id
+         )
+         INSERT INTO frost_agent_tasks
           (owner, title, objective, runtime_id, agent_id, parent_task_id,
            correlation_id, capability_profiles, repository_context, sensitivity)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
+         WHERE $6::uuid IS NULL OR EXISTS (SELECT 1 FROM parent)
+         ${task.repositoryContext?.nativeAgent?.origin === 'openclaw-native-v1' ? 'ON CONFLICT DO NOTHING' : ''}
          RETURNING ${taskProjection('', true)}`,
         [
           task.owner, task.title, task.objective, task.runtimeId, task.agentId,
@@ -98,7 +127,7 @@ function createAgentFabricRepository(pool) {
           JSON.stringify(task.repositoryContext), task.sensitivity,
         ]
       );
-      return rows[0];
+      return rows[0] || null;
     },
 
     async getTask(taskId, owner, options = {}) {
@@ -118,7 +147,14 @@ function createAgentFabricRepository(pool) {
                 COALESCE((
                   SELECT jsonb_agg(h ORDER BY h.created_at ASC)
                   FROM frost_agent_handoffs h WHERE h.task_id = t.id
-                ), '[]'::jsonb) AS handoffs
+                ), '[]'::jsonb) AS handoffs,
+                COALESCE((
+                  SELECT jsonb_agg(c ORDER BY c.created_at ASC)
+                  FROM (SELECT ${childProjection()}
+                        FROM frost_agent_tasks child
+                        WHERE child.parent_task_id = t.id AND child.owner = t.owner
+                        ORDER BY child.created_at ASC LIMIT 3) c
+                ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}`,
         params
       );
@@ -134,6 +170,17 @@ function createAgentFabricRepository(pool) {
          LIMIT 1`,
         [owner, correlationId]
       );
+      return rows[0] || null;
+    },
+
+    async getActiveNativeConversationTask(owner, conversationId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('t')} FROM frost_agent_tasks t
+         WHERE t.owner = $1 AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'conversationId' = $2
+           AND t.status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested')
+         ORDER BY t.created_at DESC LIMIT 1`, [owner, conversationId]);
       return rows[0] || null;
     },
 
@@ -205,7 +252,14 @@ function createAgentFabricRepository(pool) {
                   SELECT COUNT(*)::int
                   FROM frost_agent_artifacts ar
                   WHERE ar.task_id = t.id
-                ), 0) AS artifact_count
+                ), 0) AS artifact_count,
+                COALESCE((
+                  SELECT jsonb_agg(c ORDER BY c.created_at ASC)
+                  FROM (SELECT ${childProjection()}
+                        FROM frost_agent_tasks child
+                        WHERE child.parent_task_id = t.id AND child.owner = t.owner
+                        ORDER BY child.created_at ASC LIMIT 3) c
+                ), '[]'::jsonb) AS children
          FROM frost_agent_tasks t WHERE ${where}
          ORDER BY t.created_at DESC LIMIT $${params.length}`,
         params
@@ -232,10 +286,269 @@ function createAgentFabricRepository(pool) {
       if (patch.status === 'running') fields.push('started_at = COALESCE(started_at, NOW())');
       if (['completed', 'failed', 'cancelled'].includes(patch.status)) fields.push('completed_at = NOW()');
       fields.push('updated_at = NOW()');
+      const cancellationGuard = patch.status === 'cancellation_requested'
+        ? `AND NOT (runtime_id = 'openclaw'
+             AND COALESCE(repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1', false)
+             AND status IN ('completed', 'failed', 'cancelled'))`
+        : '';
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks SET ${fields.join(', ')}
-         WHERE id = $1 RETURNING ${taskProjection()}`,
+         WHERE id = $1 ${cancellationGuard}
+           AND (status <> 'failed' OR error_code IS DISTINCT FROM 'native_cancellation_force_released')
+         RETURNING ${taskProjection()}`,
         params
+      );
+      return rows[0] || null;
+    },
+
+    async forceReleaseNativeCancellation(taskId, owner) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET status = 'failed', cancellation_state = 'force_released',
+             error_code = 'native_cancellation_force_released',
+             current_activity = 'Conversation force-released; the native action may still be running',
+             completed_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND owner = $2
+           AND status = 'cancellation_requested' AND cancellation_state = 'unconfirmed'
+           AND runtime_id = 'openclaw' AND parent_task_id IS NULL
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+         RETURNING ${taskProjection()}`,
+        [taskId, owner],
+      );
+      return rows[0] || null;
+    },
+
+    async readNativeCancellationEvidence(taskId, owner) {
+      const { rows } = await pool.query(
+        `SELECT e.id, e.metadata, r.id AS run_id FROM frost_agent_tasks t
+         JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+         JOIN frost_agent_events e ON e.task_id = t.id AND e.event_type = 'task.native_projection'
+         WHERE t.id = $1 AND t.owner = $2 AND t.status = 'cancellation_requested'
+           AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.error_code IN ('cancelled', 'cancellation_unconfirmed')
+           AND r.status = 'failed' AND r.completed_at IS NOT NULL
+           AND r.error_code IN ('cancelled', 'cancellation_unconfirmed')
+           AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+         ORDER BY e.id LIMIT 2`,
+        [taskId, owner],
+      );
+      return rows.length === 1 ? rows[0] : null;
+    },
+
+    async settleNativeCancellation(taskId, runId) {
+      const { rows } = await pool.query(
+        `WITH candidate AS (
+           SELECT t.id, r.id AS run_id FROM frost_agent_tasks t
+           JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+           WHERE t.id = $1 AND t.status = 'cancellation_requested'
+             AND t.error_code IN ('cancelled', 'cancellation_unconfirmed')
+             AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+             AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND r.status = 'failed' AND r.completed_at IS NOT NULL
+             AND r.error_code IN ('cancelled', 'cancellation_unconfirmed')
+             AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+           FOR UPDATE OF t, r
+         ), stopped_run AS (
+           UPDATE frost_agent_runs r SET status = 'cancelled', error_code = 'cancelled'
+           FROM candidate c WHERE r.id = c.run_id RETURNING c.id
+         )
+         UPDATE frost_agent_tasks t SET status = 'cancelled', cancellation_state = 'lifecycle_confirmed',
+           error_code = 'cancelled', completed_at = NOW(), updated_at = NOW(),
+           current_activity = 'Native cancellation lifecycle settled; physical effects remain unverified'
+         FROM stopped_run s WHERE t.id = s.id AND t.status = 'cancellation_requested'
+         RETURNING ${taskProjection('t')}`,
+        [taskId, runId],
+      );
+      return rows[0] || null;
+    },
+
+    async settleNativeContinuation(taskId, runId, status, answer, continuation, cancellationRequested = false) {
+      if (!['completed', 'failed', 'cancelled'].includes(status)
+          || cancellationRequested && status !== 'cancelled'
+          || status === 'cancelled' && continuation?.status !== 'cancelled'
+          || status === 'completed' && (typeof answer !== 'string' || !answer.trim()
+            || continuation?.status !== 'visible' || !continuation.continuationRunId
+            || continuation.terminalReceipt?.runId !== continuation.continuationRunId
+            || continuation.terminalReply?.text !== answer)) {
+        throw new TypeError('Native continuation settlement requires an exact outcome and visible answer');
+      }
+      const summary = status === 'completed' ? answer : status === 'cancelled'
+        ? 'Native continuation was cancelled' : 'Native continuation or correlated child failed';
+      const errorCode = status === 'completed' ? null : `native_continuation_${status}`;
+      const { rows } = await pool.query(
+        `WITH candidate AS (
+           SELECT t.id, t.sensitivity, r.id AS run_id FROM frost_agent_tasks t
+           JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+           WHERE t.id = $1 AND t.status = $8
+             AND (t.error_code = 'native_continuation_unavailable'
+               OR $8 = 'cancellation_requested' AND t.error_code IN ('cancelled', 'cancellation_unconfirmed'))
+             AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+             AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND (r.status = 'running' AND r.completed_at IS NULL
+               OR $8 = 'cancellation_requested' AND r.status = 'failed' AND r.completed_at IS NOT NULL
+                 AND r.error_code IN ('cancelled', 'cancellation_unconfirmed'))
+             AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+           FOR UPDATE OF t, r
+         ), settled_run AS (
+           UPDATE frost_agent_runs r SET status = $3, result_summary = $4,
+             error_code = $5, completed_at = NOW()
+           FROM candidate c WHERE r.id = c.run_id RETURNING c.id
+         ), evidence AS (
+           INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata, sensitivity)
+           SELECT c.id, 'task.native_projection', 'Native continuation outcome verified',
+             jsonb_build_object('runId', c.run_id,
+               'nativeSubmission', jsonb_build_object('runId', $2::text, 'state', 'terminal'),
+               'continuation', $7::jsonb), c.sensitivity
+           FROM candidate c JOIN settled_run s ON s.id = c.id RETURNING task_id
+         )
+         UPDATE frost_agent_tasks t SET status = $3, result_summary = $4,
+           cancellation_state = CASE WHEN $3::varchar = 'cancelled'
+             THEN 'lifecycle_confirmed' ELSE t.cancellation_state END,
+           progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE t.progress END,
+           error_code = $5, current_activity = $6, completed_at = NOW(), updated_at = NOW()
+         FROM evidence e WHERE t.id = e.task_id AND t.status = $8
+         RETURNING ${taskProjection('t')}`,
+        [taskId, runId, status, summary, errorCode,
+          status === 'completed' ? 'Native continuation and correlated children settled' : summary,
+          JSON.stringify(continuation || { status: status === 'cancelled' ? 'cancelled' : 'failure' }),
+          cancellationRequested ? 'cancellation_requested' : 'running'],
+      );
+      return rows[0] || null;
+    },
+
+    async readNativeScopeEvidence(taskId, owner) {
+      const { rows } = await pool.query(
+        `SELECT e.id, e.metadata, r.id AS run_id FROM frost_agent_tasks t
+         JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = t.runtime_id
+         JOIN frost_agent_events e ON e.task_id = t.id AND e.event_type = 'task.native_projection'
+         WHERE t.id = $1 AND t.owner = $2 AND t.parent_task_id IS NULL AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND (t.repository_context->'nativeAgent' ? 'capabilityScope'
+             OR e.metadata ? 'nativeScopeEvidence')
+           AND r.status = 'completed' AND r.completed_at IS NOT NULL
+           AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+         ORDER BY e.id LIMIT 2`,
+        [taskId, owner],
+      );
+      return rows.length === 1 ? rows[0] : null;
+    },
+
+    async isLatestNativeConversationTask(taskId, owner, sessionKey) {
+      const { rows } = await pool.query(
+        `SELECT id FROM frost_agent_tasks
+         WHERE owner = $1 AND runtime_id = 'openclaw'
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND repository_context->'nativeAgent'->>'sessionKey' = $2
+         ORDER BY created_at DESC, id DESC LIMIT 1`, [owner, sessionKey]);
+      return rows[0]?.id === taskId;
+    },
+
+    async settleNativeConversation(taskId, runId, turn) {
+      const continued = turn?.status === 'continuation_observed';
+      if (continued) {
+        const proof = nativeContinuation({ runId, continuation: turn.continuation }, {
+          runId, sessionKey: turn.sessionKey, sessionId: turn.sessionId,
+          sessionLifecycleRevision: turn.sessionLifecycleRevision,
+        });
+        if (proof.status !== 'visible' || proof.terminalReply.text !== turn.text) {
+          throw new TypeError('Native conversation continuation requires an exact finalized successor receipt');
+        }
+      }
+      if (turn?.runId !== runId || !['reply_observed', 'continuation_observed', 'failed', 'aborted'].includes(turn.status)
+          || typeof turn.sessionId !== 'string'
+          || turn.status === 'reply_observed' && (turn.receipt?.runId !== runId
+            || turn.receipt.sessionId !== turn.sessionId
+            || typeof turn.text !== 'string' || !turn.text.trim())) {
+        throw new TypeError('Native conversation recovery requires a bound runtime outcome');
+      }
+      const status = continued || turn.status === 'reply_observed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed';
+      const summary = status === 'completed' ? turn.text
+        : status === 'cancelled' ? 'Native conversation stopped; physical effects unverified'
+          : turn.error || 'Native conversation failed';
+      const { rows } = await pool.query(
+        `WITH candidate AS (
+           SELECT t.id, t.sensitivity, r.id AS run_id FROM frost_agent_tasks t
+           JOIN frost_agent_runs r ON r.task_id = t.id AND r.runtime_id = 'openclaw'
+           WHERE t.id = $1 AND t.status IN ('running', 'cancellation_requested')
+             AND t.runtime_id = 'openclaw' AND t.parent_task_id IS NULL
+             AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+             AND (t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'
+               OR (t.status = 'cancellation_requested'
+                 AND NOT (t.repository_context->'nativeAgent' ? 'transport')
+                 AND $7::jsonb->>'status' = 'aborted'
+                 AND $7::jsonb->>'evidenceSource' = 'native-session-terminal'))
+             AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND ($7::jsonb->>'status' <> 'continuation_observed'
+               OR t.repository_context->'nativeAgent'->>'sessionKey' = $7::jsonb->>'sessionKey')
+             AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')
+             AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = t.id) = 1
+           FOR UPDATE OF t, r
+         ), settled_run AS (
+           UPDATE frost_agent_runs r SET status = $3, result_summary = $4,
+             error_code = $5, completed_at = NOW()
+           FROM candidate c WHERE r.id = c.run_id RETURNING c.id
+         ), evidence AS (
+           INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata, sensitivity)
+           SELECT c.id, 'task.native_projection', 'Retained native conversational outcome',
+             jsonb_build_object('runId', c.run_id, 'protocol', 'openclaw-chat-v1',
+               'nativeSubmission', jsonb_build_object('runId', $2::text, 'state', 'terminal'),
+               'nativeOutcome', $7::jsonb, 'effectVerification', 'unavailable'),
+             c.sensitivity FROM candidate c JOIN settled_run s ON s.id = c.id RETURNING task_id
+         )
+         UPDATE frost_agent_tasks t SET status = $3, result_summary = $4, error_code = $5,
+           current_activity = $6, progress = CASE WHEN $3::varchar = 'completed' THEN 100 ELSE t.progress END,
+           cancellation_state = CASE WHEN $3::varchar = 'cancelled' THEN 'lifecycle_confirmed'
+             WHEN $3::varchar = 'completed' THEN NULL ELSE t.cancellation_state END,
+           completed_at = NOW(), updated_at = NOW()
+         FROM evidence e WHERE t.id = e.task_id RETURNING ${taskProjection('t')}`,
+        [taskId, runId, status, summary, status === 'completed' ? null : `native_chat_${status}`,
+          status === 'completed' ? 'Native reply received' : summary, JSON.stringify(turn)],
+      );
+      return rows[0] || null;
+    },
+
+    async settleNativeTask(taskId, runId, failed, nativeScopeEvidence) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET status = CASE WHEN error_code = 'native_root_failed_unreconciled' THEN 'failed' ELSE $3::varchar END,
+             progress = CASE WHEN $3::varchar = 'completed'
+               AND error_code <> 'native_root_failed_unreconciled' THEN 100 ELSE progress END,
+             error_code = CASE WHEN error_code = 'native_root_failed_unreconciled'
+               THEN 'native_root_failed' ELSE $4 END,
+             current_activity = CASE WHEN error_code = 'native_root_failed_unreconciled'
+               THEN 'Native root failed; correlated children settled' ELSE $5 END,
+             completed_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND status = 'running'
+           AND error_code IN ('native_delegation_unreconciled', 'native_root_failed_unreconciled')
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND repository_context->'nativeAgent'->>'runId' = $2
+           AND (NOT (repository_context->'nativeAgent' ? 'capabilityScope')
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_events scoped
+               WHERE scoped.task_id = frost_agent_tasks.id AND scoped.event_type = 'task.native_projection'
+                 AND scoped.metadata ? 'nativeScopeEvidence') OR
+             $6::jsonb IS NOT NULL AND EXISTS (
+               SELECT 1 FROM frost_agent_runs r JOIN frost_agent_events e
+                 ON e.task_id = r.task_id AND e.event_type = 'task.native_projection'
+               WHERE r.task_id = frost_agent_tasks.id AND r.status = 'completed'
+                 AND r.completed_at IS NOT NULL
+                 AND e.metadata->>'runId' = r.id::text
+                 AND e.metadata->'nativeScopeEvidence' = $6::jsonb
+                 AND $6::jsonb->'receipt'->>'runId' = $2
+                 AND $6::jsonb->'receipt'->>'sessionKey' =
+                   repository_context->'nativeAgent'->>'sessionKey'
+                 AND $6::jsonb->'receipt'->'appliedScope' =
+                   repository_context->'nativeAgent'->'capabilityScope'
+                 AND (SELECT count(*) FROM frost_agent_runs runs WHERE runs.task_id = frost_agent_tasks.id) = 1
+                 AND (SELECT count(*) FROM frost_agent_events ev WHERE ev.task_id = frost_agent_tasks.id
+                   AND ev.event_type = 'task.native_projection') = 1
+             ))
+         RETURNING ${taskProjection()}`,
+        [taskId, runId, failed ? 'failed' : 'completed', failed ? 'native_child_failed' : null,
+          failed ? 'Native child execution failed' : 'Native root and correlated children settled',
+          nativeScopeEvidence ? JSON.stringify(nativeScopeEvidence) : null],
       );
       return rows[0] || null;
     },
@@ -247,6 +560,243 @@ function createAgentFabricRepository(pool) {
         [taskId, runtimeId]
       );
       return rows[0];
+    },
+
+    async claimRun(taskId, runtimeId) {
+      const { rows } = await pool.query(
+        `WITH claimed AS (
+           UPDATE frost_agent_tasks t
+           SET status = 'running', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
+           WHERE t.id = $1 AND t.runtime_id = $2 AND t.status = 'queued'
+             AND t.updated_at > NOW() - INTERVAL '30 minutes'
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
+           RETURNING t.id
+         )
+         INSERT INTO frost_agent_runs (task_id, runtime_id)
+         SELECT id, $2 FROM claimed RETURNING *`,
+        [taskId, runtimeId]
+      );
+      return rows[0] || null;
+    },
+
+    async recoverNativeTasks(activeTaskIds = []) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks
+         SET current_activity = 'Native outcome unknown; reconciliation required',
+             cancellation_state = CASE WHEN status = 'cancellation_requested' THEN 'unconfirmed'
+               ELSE cancellation_state END
+         WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND status IN ('queued', 'running', 'delegated', 'cancellation_requested', 'waiting_for_approval')
+           AND updated_at <= NOW() - INTERVAL '30 minutes'
+           AND current_activity IS DISTINCT FROM 'Native outcome unknown; reconciliation required'
+           AND NOT (id = ANY($1::uuid[]))
+         RETURNING id`,
+        [activeTaskIds],
+      );
+      return rows;
+    },
+
+    async recoverStaleTasks(activeTaskIds = []) {
+      const { rows } = await pool.query(
+        `WITH stale AS (
+           SELECT t.id, t.status AS old_status,
+                  r.status AS run_status, r.result_summary, r.error_code, r.completed_at
+           FROM frost_agent_tasks t
+           LEFT JOIN LATERAL (
+             SELECT * FROM frost_agent_runs WHERE task_id = t.id
+             ORDER BY started_at DESC, id DESC LIMIT 1
+           ) r ON TRUE
+           WHERE t.status IN ('queued', 'running', 'cancellation_requested')
+             AND t.updated_at <= NOW() - INTERVAL '30 minutes'
+             AND NOT (t.repository_context ? 'handoffOutcome')
+             AND COALESCE(t.repository_context->'nativeAgent'->>'origin', '') <> 'openclaw-native-v1'
+             AND NOT (t.id = ANY($1::uuid[]))
+             AND NOT EXISTS (
+               SELECT 1 FROM frost_agent_approvals a
+               WHERE a.task_id = t.id AND a.status IN ('pending', 'resolving')
+             )
+           ORDER BY t.updated_at, t.id
+           LIMIT 100 FOR UPDATE OF t SKIP LOCKED
+         ), recovered AS (
+           UPDATE frost_agent_tasks t
+           SET status = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL THEN 'cancelled'
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL THEN 'completed'
+                 ELSE 'failed' END,
+               result_summary = CASE
+                 WHEN s.old_status = 'cancellation_requested' AND s.run_status <> 'cancelled'
+                   THEN NULL
+                 WHEN s.completed_at IS NOT NULL THEN s.result_summary ELSE NULL END,
+               error_code = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL THEN NULL
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL THEN NULL
+                 ELSE COALESCE(s.error_code, 'stale_execution') END,
+               current_activity = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL
+                   THEN 'Recovered persisted runtime cancellation'
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL
+                   THEN 'Recovered persisted runtime completion'
+                 WHEN s.run_status = 'failed' AND s.completed_at IS NOT NULL
+                   THEN 'Recovered persisted runtime failure'
+                 ELSE 'No runtime completion after 30 minutes without progress. Outcome unknown; verify external effects before retrying.' END,
+               cancellation_state = CASE
+                 WHEN s.run_status = 'cancelled' AND s.completed_at IS NOT NULL THEN 'confirmed'
+                 WHEN s.old_status = 'cancellation_requested' THEN 'unconfirmed'
+                 ELSE t.cancellation_state END,
+               progress = CASE
+                 WHEN s.old_status <> 'cancellation_requested'
+                   AND s.run_status = 'completed' AND s.completed_at IS NOT NULL
+                   AND NULLIF(s.result_summary, '') IS NOT NULL THEN 100 ELSE t.progress END,
+               completed_at = NOW(), updated_at = NOW()
+           FROM stale s WHERE t.id = s.id RETURNING t.*
+         ), stopped_runs AS (
+           UPDATE frost_agent_runs r
+           SET status = 'failed', error_code = 'stale_execution', completed_at = NOW()
+           FROM recovered t WHERE r.task_id = t.id AND r.status = 'running'
+           RETURNING r.id
+         ), audit AS (
+           INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata, sensitivity)
+           SELECT id, 'task.' || status, current_activity,
+                  '{"recovery":"stale_execution","idleMinutes":30}'::jsonb, sensitivity
+           FROM recovered RETURNING *
+         )
+         SELECT * FROM audit`,
+        [activeTaskIds]
+      );
+      return rows;
+    },
+
+    async isQueuedUnclaimed(taskId) {
+      const { rows } = await pool.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM frost_agent_tasks t WHERE t.id = $1 AND t.status = 'queued'
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = t.id)
+         ) AS dispatchable`,
+        [taskId]
+      );
+      return rows.length === 1 && rows[0].dispatchable === true;
+    },
+
+    async confirmCancellation(taskId, activity) {
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks SET status = 'cancelled', cancellation_state = 'confirmed',
+           current_activity = $2, completed_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND status = 'cancellation_requested'
+           AND NOT EXISTS (SELECT 1 FROM frost_agent_tasks c
+             WHERE c.parent_task_id = frost_agent_tasks.id AND c.cancellation_state = 'unconfirmed')
+           AND (NOT EXISTS (SELECT 1 FROM frost_agent_runs r WHERE r.task_id = frost_agent_tasks.id)
+             OR repository_context ? 'handoffOutcome'
+               AND NOT EXISTS (SELECT 1 FROM frost_agent_tasks c
+                 WHERE c.parent_task_id = frost_agent_tasks.id
+                   AND c.status NOT IN ('completed', 'failed', 'cancelled')))
+         RETURNING ${taskProjection()}`,
+        [taskId, activity]
+      );
+      return rows[0] || null;
+    },
+
+    async listChildren(taskId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('c')}
+         FROM frost_agent_tasks c JOIN frost_agent_tasks p ON p.id = c.parent_task_id
+         WHERE p.id = $1 AND c.owner = p.owner ORDER BY c.created_at ASC`,
+        [taskId]
+      );
+      return rows;
+    },
+
+    async listDelegations(afterId = null) {
+      const { rows } = await pool.query(
+        `SELECT id, owner, status FROM frost_agent_tasks
+         WHERE status IN ('delegated', 'cancellation_requested')
+           AND repository_context ? 'handoffOutcome'
+           AND ($1::uuid IS NULL OR id > $1::uuid)
+         ORDER BY id ASC LIMIT 200`,
+        [afterId]
+      );
+      return rows;
+    },
+
+    async delegateTask(task, runId, summary, receipt, children) {
+      const { rows } = await pool.query(
+        `WITH parent AS (
+           UPDATE frost_agent_tasks t
+           SET status = 'delegated', current_activity = 'Waiting for specialist results',
+               result_summary = $3, repository_context = repository_context ||
+                 jsonb_build_object('handoffOutcome', $4::jsonb,
+                   'handoffChildCount', jsonb_array_length($6::jsonb)), updated_at = NOW()
+           WHERE t.id = $1 AND t.owner = $5 AND t.status = 'running'
+             AND t.parent_task_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_tasks c WHERE c.parent_task_id = t.id)
+           RETURNING t.*
+         ), children AS (
+           INSERT INTO frost_agent_tasks
+             (owner, title, objective, runtime_id, agent_id, parent_task_id,
+              correlation_id, capability_profiles, repository_context, sensitivity)
+           SELECT p.owner, c.title, c.objective, p.runtime_id, c."agentId", p.id,
+                  c."correlationId", p.capability_profiles, c."repositoryContext", p.sensitivity
+           FROM parent p CROSS JOIN jsonb_to_recordset($6::jsonb) AS c(
+             title text, objective text, "agentId" text,
+             "correlationId" text, "repositoryContext" jsonb)
+           RETURNING *
+         ), handoffs AS (
+           INSERT INTO frost_agent_handoffs (task_id, from_runtime_id, to_runtime_id, safe_summary)
+           SELECT c.id, p.runtime_id, c.runtime_id,
+                  'Task delegated from ' || p.agent_id || ' to ' || c.agent_id
+           FROM children c CROSS JOIN parent p RETURNING id
+         ), finished AS (
+           UPDATE frost_agent_runs SET status = 'completed', result_summary = $3, completed_at = NOW()
+           WHERE id = $2 AND task_id IN (SELECT id FROM parent) RETURNING id
+         )
+         SELECT id FROM children`,
+        [task.id, runId, summary, JSON.stringify(receipt), task.owner, JSON.stringify(children)]
+      );
+      if (rows.length !== children.length) throw new Error('Handoff parent is no longer dispatchable');
+      return rows;
+    },
+
+    async settleDelegation(taskId) {
+      const { rows } = await pool.query(
+        `WITH outcome AS (
+           SELECT p.id, p.status AS previous_status,
+             bool_or(c.cancellation_state = 'unconfirmed') AS cancellation_unconfirmed,
+             CASE WHEN bool_or(c.cancellation_state = 'unconfirmed') THEN 'failed'
+                  WHEN p.status = 'cancellation_requested' THEN 'cancelled'
+                  WHEN bool_and(c.status = 'completed') THEN 'completed' ELSE 'failed' END AS status,
+             concat_ws(E'\\n', left(p.result_summary, 3000),
+               string_agg(c.agent_id || ' [' || c.status || ']: ' ||
+                 left(COALESCE(c.result_summary, c.current_activity, 'No specialist result'), 2000), E'\\n'
+                 ORDER BY c.created_at ASC)) AS summary,
+             jsonb_agg(jsonb_build_object('id', c.id, 'status', c.status,
+               'agent_id', c.agent_id) ORDER BY c.created_at ASC) AS children
+           FROM frost_agent_tasks p JOIN frost_agent_tasks c ON c.parent_task_id = p.id
+           WHERE p.id = $1 AND p.status IN ('delegated', 'cancellation_requested')
+             AND p.repository_context ? 'handoffOutcome' AND c.owner = p.owner
+           GROUP BY p.id
+           HAVING bool_and(c.status IN ('completed', 'failed', 'cancelled'))
+         )
+         UPDATE frost_agent_tasks p
+         SET status = o.status, result_summary = left(o.summary, 12000),
+             error_code = CASE WHEN o.cancellation_unconfirmed THEN 'cancellation_unconfirmed'
+               WHEN o.status = 'failed' THEN 'handoff_failed' ELSE NULL END,
+             current_activity = CASE WHEN o.status = 'completed' THEN 'Specialist results completed'
+               WHEN o.status = 'cancelled' THEN 'Specialist cancellation confirmed'
+               ELSE 'A specialist did not complete' END,
+             progress = CASE WHEN o.status = 'completed' THEN 100 ELSE p.progress END,
+             cancellation_state = CASE WHEN o.cancellation_unconfirmed THEN 'unconfirmed'
+               WHEN o.status = 'cancelled' THEN 'confirmed' ELSE p.cancellation_state END,
+             completed_at = NOW(), updated_at = NOW()
+         FROM outcome o WHERE p.id = o.id AND p.status = o.previous_status
+         RETURNING p.*, o.children`,
+        [taskId]
+      );
+      return rows[0] || null;
     },
 
     async finishRun(runId, status, resultSummary, errorCode) {
@@ -279,6 +829,34 @@ function createAgentFabricRepository(pool) {
         [taskId]
       );
       return rows;
+    },
+
+    async readNativeContinuity(taskId, owner) {
+      const { rows } = await pool.query(
+        `SELECT t.id AS task_id, t.objective AS goal, t.status, t.sensitivity, t.updated_at,
+           t.repository_context->'nativeAgent'->>'runId' AS native_run_id,
+           t.repository_context->'nativeAgent'->>'sessionKey' AS native_session_key,
+           COALESCE((
+             SELECT jsonb_agg(e ORDER BY e.id DESC) FROM (
+               SELECT id, task_id, event_type, safe_summary, created_at,
+                 metadata->>'runtimeRunId' AS runtime_run_id,
+                 metadata->'nativeSubmission'->>'runId' AS submitted_run_id
+               FROM frost_agent_events
+               WHERE task_id = t.id AND sensitivity = t.sensitivity
+                 AND event_type IN ('task.created', 'task.started', 'task.progress',
+                   'task.native_projection', 'task.reconciliation_required',
+                   'task.completed', 'task.failed', 'task.cancelled')
+               ORDER BY id DESC LIMIT 51
+             ) e
+           ), '[]'::jsonb) AS events
+         FROM frost_agent_tasks t
+         WHERE t.id = $1 AND t.owner = $2 AND t.runtime_id = 'openclaw'
+           AND t.parent_task_id IS NULL AND t.sensitivity = 'private'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'`,
+        [taskId, owner],
+      );
+      return rows[0] || null;
     },
 
     async listArtifacts(taskId) {

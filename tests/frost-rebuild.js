@@ -1,0 +1,735 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-core/personas.cjs');
+const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
+const { createTarget } = require('../integrations/openclaw/frost-core/target.cjs');
+const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
+const { replaceExact, cronMessagePatch, verifyCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
+const { main } = require('../scripts/stage-frost-rebuild');
+const { configurePrivateMemory } = require('../integrations/openclaw/frost-core/memory.cjs');
+const FROST_GUIDANCE = fs.readFileSync(
+  path.join(__dirname, '../integrations/openclaw/frost-core/guidance/FROST.md'), 'utf8');
+const FROST_CONTEXT_SKILL = fs.readFileSync(
+  path.join(__dirname, '../integrations/openclaw/frost-core/skills/frost-context/SKILL.md'), 'utf8');
+const CAPABILITY_COMPOSITION_SKILL = fs.readFileSync(
+  path.join(__dirname, '../integrations/openclaw/frost-core/skills/capability-composition/SKILL.md'), 'utf8');
+
+const fixture = {
+  gateway: { port: 18789, auth: { token: 'fixture-old-gateway-token' } },
+  models: { providers: { local: {
+    baseUrl: 'http://model.example.test:8000/v1',
+    api: 'openai-completions',
+    apiKey: 'fixture-provider-credential',
+    headers: { 'x-private': 'fixture-private-header' },
+    models: [{ id: 'fixture-model', name: 'Fixture', input: ['text'], contextWindow: 8192, maxTokens: 1024 }],
+  } } },
+  agents: {
+    defaults: { model: { primary: 'local/fixture-model', fallbacks: ['cloud/old'] },
+      skills: ['execution-contract'], elevatedDefault: 'full' },
+    entries: {
+      main: { name: 'Frost', workspace: '/live/workspace', tools: { deny: ['legacy-block'] } },
+      grid: { name: 'GRID', tools: { allow: ['legacy-network-only'] } },
+      envoy: { name: 'ENVOY', skills: ['legacy-receipt'], model: 'cloud/old' },
+    },
+  },
+  tools: { byProvider: { old: { deny: ['legacy-provider-block'] } } },
+  channels: { signal: { enabled: true, token: 'fixture-signal-credential' } },
+  bindings: [{ agentId: 'grid', match: { channel: 'signal' } }],
+  plugins: { entries: { 'existing-integration': { enabled: true, config: { credential: 'fixture-plugin-credential' } } } },
+  mcp: { servers: { useful: { url: 'http://mcp.example.test', token: 'fixture-mcp-credential' } } },
+  auth: { profiles: { existing: { provider: 'github-copilot' } } },
+};
+const token = 'fixture-new-token-'.repeat(3);
+let checks = 0;
+function workshopEnabledSkills(skills) {
+  return {
+    ...structuredClone(skills || {}),
+    workshop: {
+      ...structuredClone(skills?.workshop || {}),
+      autonomous: { ...structuredClone(skills?.workshop?.autonomous || {}), mode: 'auto' },
+    },
+  };
+}
+
+function check(label, fn) {
+  fn();
+  checks++;
+  console.log(`  ok ${label}`);
+}
+
+check('direct-first guidance keeps autonomy and methods optional without hiding uncertain effects', () => {
+  assert.match(FROST_GUIDANCE, /Answer directly when possible/);
+  assert.match(FROST_GUIDANCE, /Compose only the capabilities needed/);
+  assert.match(FROST_GUIDANCE, /no extra approval gates/);
+  assert.match(FROST_GUIDANCE, /Simple replies remain\nlightweight/);
+  assert.match(FROST_GUIDANCE, /This changes neither\nexisting permissions/);
+  assert.match(FROST_GUIDANCE, /Keep routine execution details in Activity/);
+  assert.match(FROST_GUIDANCE, /without repeating\ncompleted effects/);
+  assert.match(CAPABILITY_COMPOSITION_SKILL, /not mandatory calls before every answer/);
+});
+
+check('private memory stays local, main-only and non-consolidating without changing action authority', () => {
+  const source = structuredClone(fixture);
+  source.models.providers.ollama = { baseUrl: 'http://10.23.45.67:11434', apiKey: 'fixture-local' };
+  source.skills = { workshop: { autonomous: { mode: 'off' } }, load: { extraDirs: ['/private/methods'] } };
+  source.tools.alsoAllow = ['existing-tool'];
+  source.plugins.slots = { memory: 'none' };
+  const before = structuredClone(source);
+  const result = configurePrivateMemory(source);
+  assert.deepEqual(source, before);
+  assert.equal(result.memory.search.provider, 'ollama');
+  assert.equal(result.memory.search.fallback, 'none');
+  assert.equal(result.memory.search.remote.baseUrl, source.models.providers.ollama.baseUrl);
+  assert.deepEqual(result.memory.search.extraPaths, []);
+  assert.equal(result.memory.search.rememberAcrossConversations, false);
+  assert.equal(result.agents.entries.main.memory.search.rememberAcrossConversations, true);
+  assert.equal(result.agents.entries.grid.memory.search.enabled, false);
+  assert.equal(result.agents.defaults.compaction.memoryFlush.enabled, false);
+  assert.equal(result.plugins.entries['memory-core'].config.dreaming.enabled, false);
+  assert.deepEqual(result.skills, source.skills, 'Private-memory setup does not control Workshop');
+  assert.deepEqual(result.plugins.entries['active-memory'].config.allowedChatTypes, ['direct', 'explicit']);
+  assert.deepEqual(result.channels, source.channels);
+  assert.deepEqual(result.bindings, source.bindings);
+  assert.deepEqual(result.mcp, source.mcp);
+  assert.deepEqual(result.auth, source.auth);
+  assert.deepEqual(result.tools.byProvider, source.tools.byProvider);
+  assert.deepEqual(result.agents.entries.main.tools, source.agents.entries.main.tools);
+  const unsafe = structuredClone(source);
+  unsafe.models.providers.ollama.baseUrl = 'https://embeddings.example.test';
+  assert.throws(() => configurePrivateMemory(unsafe), /local HTTP/);
+  assert.throws(() => configurePrivateMemory(fixture), /requires/);
+  for (const endpoint of ['http://ollama:11434', 'https://embeddings.home.arpa:443', 'http://[::1]:11434']) {
+    const local = structuredClone(source);
+    local.models.providers.ollama.baseUrl = endpoint;
+    assert.equal(configurePrivateMemory(local).memory.search.remote.baseUrl, new URL(endpoint).toString().replace(/\/$/, ''));
+  }
+  for (const endpoint of ['', 'not-a-url', 'http://user:pass@ollama:11434', 'http://ollama/v1',
+    'http://ollama?key=secret', 'http://ollama/#fragment', 'http://8.8.8.8', 'file:///tmp/model', 'http://192.168.evil.test']) {
+    const invalid = structuredClone(source);
+    invalid.models.providers.ollama.baseUrl = endpoint;
+    assert.throws(() => configurePrivateMemory(invalid));
+  }
+});
+
+check('native candidate enables authorized Workshop learning without changing other skill settings or grants', () => {
+  const source = structuredClone(fixture);
+  source.skills = {
+    entries: { 'capability-composition': { enabled: false } },
+    load: { extraDirs: ['/private/retained-methods'] },
+    workshop: { autonomous: { mode: 'off', review: { cadence: 'native-default' } } },
+  };
+  const before = structuredClone(source);
+  const candidate = buildNativeCandidate(source);
+  assert.deepEqual(source, before);
+  assert.deepEqual(candidate.skills, workshopEnabledSkills(source.skills));
+  assert.equal(candidate.skills.workshop.autonomous.mode, 'auto');
+  assert.deepEqual(candidate.tools.alsoAllow, source.tools.alsoAllow);
+  assert.deepEqual(candidate.tools.byProvider, source.tools.byProvider);
+  assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
+  assert.deepEqual(candidate.auth, source.auth);
+});
+
+check('personas compose context without tool authority or worker claims', () => {
+  const result = personaContext(['hearth', 'grid']);
+  assert.equal(result.reasoningOwner, 'frost');
+  assert.equal(result.grantsAuthority, false);
+  assert.deepEqual(result.personas.map(persona => persona.name), ['HEARTH', 'GRID']);
+  assert.equal(PERSONAS.length, 12);
+  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /NEXUS lens/);
+  assert.doesNotMatch(PERSONAS.find(persona => persona.id === 'hearth').method, /Coordinate with NEXUS/);
+  assert(Object.isFrozen(result.personas[0]));
+  assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
+  assert.throws(() => personaContext(['invented']), /Unknown/);
+  assert.throws(() => personaContext([]), /distinct/);
+});
+check('Frost policy is goal-led and preserves the native authority boundary', () => {
+  assert.match(FROST_GUIDANCE, /primary agent/);
+  assert.match(FROST_GUIDANCE, /SNFX\/Athena owns the experience and presentation/);
+  assert.match(FROST_GUIDANCE, /credentials and effect authority stay at native tool and source boundaries/);
+  assert.match(FROST_GUIDANCE, /ACT > OBSERVE > ADAPT/);
+  assert.match(FROST_GUIDANCE, /dynamically compose relevant permitted tools and skills/);
+  assert.match(FROST_GUIDANCE, /Consequential effects use native approval controls/);
+  assert.match(FROST_GUIDANCE, /Workers are isolated execution contexts/);
+  assert.match(FROST_GUIDANCE, /main's private memory/);
+  assert.match(FROST_GUIDANCE, /Scout and work-system integration are not part of this rebuild/);
+  for (const guidance of [FROST_GUIDANCE, FROST_CONTEXT_SKILL, CAPABILITY_COMPOSITION_SKILL]) {
+    assert.match(guidance, /autonomous Workshop/);
+    assert.match(guidance, /30 days/);
+    assert.doesNotMatch(guidance, /Do not activate autonomous learning|Do not run autonomous review/i);
+  }
+});
+
+check('native automation outputs match Council boards, not conflicting diagram labels', () => {
+  assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
+  const expected = {
+    nexus: ['daily-brief', 'open-loops'],
+    grid: ['infrastructure-pulse', 'graphs-insights'],
+    sentinel: ['risk-assurance', 'boundary-watch'],
+    hearth: ['household-pulse', 'communication'],
+    forge: ['build-delivery', 'repository-status'],
+    atlas: ['cto-pulse', 'learning-readiness'],
+    aureus: ['wealth-risk'],
+    curator: ['media-pulse'],
+    pulse: ['wellbeing-trends'],
+    envoy: ['draft-queue', 'social-engagement', 'events-appearances'],
+    keeper: ['database-health', 'source-coverage', 'knowledge-browser', 'boundaries-policies'],
+    hub: [],
+  };
+  for (const automation of AUTOMATIONS) {
+    assert.deepEqual(automation.boards.map(board => board.id), expected[automation.persona]);
+    assert.equal(automation.actingAgent, 'main');
+    assert.equal(automation.enabled, false);
+    assert.equal(automation.schedule, null);
+    assert(Object.isFrozen(automation.boards));
+  }
+  assert.deepEqual(AUTOMATIONS.find(entry => entry.persona === 'aureus').deferredWorkBoards, ['Work AI Spend']);
+});
+check('automation preparation uses native scheduling with explicit cadence and no activation', () => {
+  const job = buildNativeAutomation('nexus', { cron: '0 8 * * *' });
+  assert.equal(job.enabled, false);
+  assert.deepEqual(job.schedule, { cron: '0 8 * * *', timeZone: 'UTC' });
+  assert.deepEqual(buildNativeAutomation('nexus', { cron: '0 9 * * *', timeZone: 'Pacific/Auckland' }).schedule,
+    { cron: '0 9 * * *', timeZone: 'Pacific/Auckland' });
+  assert(job.nativeArguments.includes('--disabled'));
+  assert(job.nativeArguments.includes('--no-deliver'));
+  assert(job.nativeArguments.includes('--declaration-key'));
+  assert.match(job.nativeArguments.at(-1), /boardId=daily-brief/);
+  assert.match(job.nativeArguments.at(-1), /boardId=open-loops/);
+  assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
+  assert.match(job.nativeArguments.at(-1), /Tool search finds tools, not skills/);
+  assert.match(job.nativeArguments.at(-1), /invoke it only through the declared tool_call wrapper using the exact id returned by tool_search/);
+  assert.match(job.nativeArguments.at(-1), /Pass args as an object matching the discovered schema/);
+  assert.match(job.nativeArguments.at(-1), /never encode an object as a JSON string/);
+  assert.match(job.nativeArguments.at(-1), /Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly/);
+  assert.doesNotMatch(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
+  assert.match(buildNativeAutomation('curator', { cron: '0 8 * * *' }).nativeArguments.at(-1),
+    /tool_call wrapper using the exact id returned by tool_search/);
+  assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
+  assert.match(job.nativeArguments.at(-1), /restricted to the current job or caller/);
+  assert.match(job.nativeArguments.at(-1), /total and hasMore describe that visible scope/);
+  assert.match(job.nativeArguments.at(-1), /one-job result does not prove other jobs are disabled or absent/);
+  assert.match(job.nativeArguments.at(-1), /schedule coverage as unknown unless a current explicitly Gateway-wide read-only inventory/);
+  assert.match(job.nativeArguments.at(-1), /do not widen authority or change schedules/);
+  assert.match(job.nativeArguments.at(-1), /exact persona and boardId listed above/);
+  assert.match(job.nativeArguments.at(-1), /another persona or a job-name board is not completion/);
+  assert(!job.nativeArguments.at(-1).includes('boardId=research-queue'));
+  assert.throws(() => buildNativeAutomation('hub', { cron: '0 8 * * *' }), /Work-only/);
+  assert.throws(() => buildNativeAutomation('unknown', { cron: '0 8 * * *' }), /Unknown/);
+  assert.throws(() => buildNativeAutomation('nexus'), /explicit native cron/);
+  assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *\n--announce' }), /cron/);
+  assert.throws(() => buildNativeAutomation('nexus', { cron: '0 8 * * *', timeZone: 'not-a-zone' }), RangeError);
+});
+check('Nexus guidance requires actual source matching rather than catalogue or storage success', () => {
+  const message = buildNativeAutomation('nexus', { cron: '0 8 * * *' }).nativeArguments.at(-1);
+  assert(message.includes(NEXUS_SOURCE_GUIDANCE));
+  for (const requirement of [
+    'actual current date/time in the configured job schedule time zone',
+    'presentation catalogue describes widgets and supported personas, not mail, calendar, commitments',
+    'do not search for daily-brief or open-loops as tool names',
+    'discover effective read-only private mail, calendar and commitment/task retrieval capabilities',
+    'invoke the returned IDs through tool_call with schema-shaped object args',
+    'Read actual source records',
+    'today and the next seven days',
+    'relevant recent mail from the past day',
+    'report paging, truncation and uninspected ranges',
+    'Daily Brief must summarize the actual dated agenda',
+    'Open Loops must identify real unresolved commitments',
+    'source link or stable record ID',
+    'Compare the claim with the returned record',
+    'including date/time zone and unresolved status',
+    'an unqueried source is not an empty inbox or no open loops',
+    'Distinguish unavailable, error, disabled and stale',
+    'If none are usable, publish a dated evidence-unavailable report',
+    'report the refresh as blocked, not completed',
+    'Never publish a generic template',
+    'length, item counts, source-looking labels and publication timestamps are not evidence',
+    'A persisted publisher receipt proves storage only',
+  ]) {
+    assert(NEXUS_SOURCE_GUIDANCE.includes(requirement), `Missing Nexus source requirement: ${requirement}`);
+  }
+  assert.match(NEXUS_SOURCE_GUIDANCE, /No mandatory worker, new grants, configuration changes or shell workaround/);
+  assert.match(message, /does not authorize sending messages, publishing externally, transactions or estate changes/);
+  for (const persona of ['keeper', 'curator', 'grid']) {
+    assert(!buildNativeAutomation(persona, { cron: '0 8 * * *' }).nativeArguments.at(-1).includes(NEXUS_SOURCE_GUIDANCE));
+  }
+});
+check('installed Nexus evidence correction is an exact message-only revision-guarded candidate', () => {
+  const anchor = 'Read evidence and prepare board content; this refresh does not authorize sending messages, publishing externally, transactions or estate changes.';
+  const before = { id: 'fixture-nexus', configRevision: 'opaque-before', updatedAtMs: 1,
+    declarationKey: 'frost-private-nexus-boards', agentId: 'main', sessionTarget: 'isolated',
+    enabled: true, schedule: { kind: 'cron', expr: '0 8 * * *', tz: 'Europe/Amsterdam' },
+    delivery: { mode: 'none', channel: 'last' }, scheduledToolPolicy: { version: 1, mode: 'trusted' },
+    payload: { kind: 'agentTurn', message: `prefix\n${anchor}\nsuffix`, toolsAllow: ['*'] }, state: {} };
+  const message = replaceExact(before.payload.message, anchor, `${anchor}\n${NEXUS_SOURCE_GUIDANCE}`);
+  const patch = cronMessagePatch(before, message);
+  assert.deepEqual(patch, { id: before.id, expectedConfigRevision: before.configRevision,
+    patch: { payload: { kind: 'agentTurn', message } } });
+  const after = { ...before, configRevision: 'opaque-after', updatedAtMs: 2, payload: { ...before.payload, message } };
+  assert(verifyCronReadback(before, after, message));
+  assert.equal(message.replace(`\n${NEXUS_SOURCE_GUIDANCE}`, ''), before.payload.message);
+  for (const changed of [
+    { agentId: 'nexus' }, { enabled: false }, { sessionTarget: 'main' },
+    { schedule: { ...before.schedule, expr: '0 9 * * *' } },
+    { delivery: { mode: 'announce' } },
+    { payload: { ...after.payload, toolsAllow: ['new-permission'] } },
+    { payload: { ...after.payload, model: 'different-model' } },
+  ]) assert.throws(() => verifyCronReadback(before, { ...after, ...changed }, message), /semantics/);
+  assert.throws(() => replaceExact(`${anchor}\n${anchor}`, anchor, NEXUS_SOURCE_GUIDANCE), /ambiguous/);
+  assert.throws(() => replaceExact('changed live prompt', anchor, NEXUS_SOURCE_GUIDANCE), /Missing/);
+});
+check('Keeper daily policy overview actively inventories controls without adding policy', () => {
+  const job = buildNativeAutomation('keeper', { cron: '0 8 * * *' });
+  const message = job.nativeArguments.at(-1);
+  assert.match(message, /boardId=boundaries-policies; title=Boundries and policies/);
+  assert.match(message, /actively inspect current accessible configuration/);
+  assert.match(message, /Current rule or guideline \| Everyday impact \| Why \/ who set it/);
+  assert.match(message, /including ordinary, intentional, healthy and unchanged ones/);
+  assert.match(message, /Do not filter the register to problems/);
+  assert.match(message, /non-security guidance/);
+  assert.match(message, /Keep unchanged rules visible every day/);
+  assert.match(message, /source_sections.detail/);
+  assert.match(message, /assistant-added choices and unknown origins/);
+  assert.match(message, /does not create, tighten, relax or enforce/);
+  assert.match(message, /Never call the inventory complete/);
+  assert.match(message, /do not publish credentials/);
+  assert.match(message, /source_sections/);
+  assert.match(message, /restricted to the current job or caller/);
+  assert.match(message, /one-job result does not prove other jobs are disabled or absent/);
+  assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
+    /For Boundries and policies/);
+});
+
+const before = structuredClone(fixture);
+const stage = createStage(fixture, { token });
+check('staging does not mutate integrations, identities or the source configuration', () => {
+  assert.deepEqual(fixture, before);
+  assert.deepEqual(stage.manifest.retainedAgents, Object.keys(fixture.agents.entries));
+  assert.deepEqual(stage.manifest.integrations.providers, ['local']);
+  assert.deepEqual(stage.manifest.integrations.channels, ['signal']);
+  assert.deepEqual(stage.manifest.integrations.plugins, ['existing-integration']);
+  assert.deepEqual(stage.manifest.integrations.mcpServers, ['useful']);
+});
+check('the active rehearsal inherits neither old policies nor old workspaces', () => {
+  const active = JSON.stringify(stage.config);
+  for (const old of ['legacy-', '/live/', 'execution-contract', 'cloud/old', 'fixture-old-gateway-token']) {
+    assert(!active.includes(old), old);
+  }
+  assert.equal(stage.config.agents.entries.grid.tools, undefined);
+  assert.equal(stage.config.agents.defaults.elevatedDefault, 'off');
+  assert.deepEqual(stage.config.agents.defaults.model.fallbacks, []);
+  assert.deepEqual(stage.config.agents.defaults.skills, ['frost-context']);
+});
+check('channels, automation, integrations, delegation and execution are inactive in rehearsal', () => {
+  assert.deepEqual(stage.config.channels, {});
+  assert.deepEqual(stage.config.bindings, []);
+  assert.equal(stage.config.mcp, undefined);
+  assert.equal(stage.config.plugins.entries, undefined);
+  assert.equal(stage.config.cron.enabled, false);
+  assert.equal(stage.config.cron.triggers.enabled, false);
+  assert.equal(stage.config.agents.defaults.heartbeat.every, '0m');
+  assert.deepEqual(stage.config.agents.defaults.subagents.allowAgents, []);
+  assert.deepEqual(stage.config.tools.allow, ['read', 'session_status']);
+  assert.equal(stage.config.tools.fs.workspaceOnly, true);
+  assert.equal(stage.manifest.productionCutover, false);
+  assert.equal(stage.manifest.integrations.activeInStage, false);
+  assert.deepEqual(JSON.parse(stage.files['automation-plan.json']), AUTOMATIONS);
+  assert.equal(stage.files['workspaces/main/AUTOMATIONS.json'], stage.files['automation-plan.json']);
+});
+check('no production credentials appear in active staging files', () => {
+  const active = JSON.stringify(stage.files);
+  for (const secret of ['fixture-provider-credential', 'fixture-private-header',
+    'fixture-signal-credential', 'fixture-mcp-credential', 'fixture-plugin-credential']) {
+    assert(!active.includes(secret), secret);
+  }
+  assert.equal(stage.config.gateway.bind, 'loopback');
+  assert.notEqual(stage.config.gateway.port, fixture.gateway.port);
+});
+check('all agents use one verified identity and voice, not legacy specialist prompts', () => {
+  for (const id of stage.manifest.retainedAgents) {
+    const guidance = stage.files[`workspaces/${id}/AGENTS.md`];
+    assert.match(guidance, /cognitive partner and virtual Council lead/);
+    assert.match(guidance, /identity and working style of OpenClaw's primary agent/);
+    assert.match(guidance, /not another agent layer, router or orchestrator above OpenClaw/);
+    assert.match(guidance, /clear, neutral language/);
+    assert.doesNotMatch(guidance, /Joris|Haverkort|English butler|Best, Joris|Microsoft-aligned|The Loop/);
+    assert.match(guidance, /A persona changes the expertise/);
+    assert.match(guidance, /discover the effective `memory_search` with `tool_search`/);
+    assert.match(guidance, /returned ID through `tool_call` with object-valued `args`/);
+    assert.match(guidance, /do not invent or directly call `sessions_search`/);
+    assert.match(guidance, /Do not assume workers can access main's private memory/);
+    assert(!guidance.includes('legacy-receipt'));
+    assert.equal(stage.files[`workspaces/${id}/VOICE.md`], stage.files['workspaces/main/VOICE.md']);
+    for (const source of stage.manifest.guidance) {
+      assert(guidance.includes(source.sha256));
+    }
+  }
+});
+check('staged guidance uses the declared native deferred-call envelope', () => {
+  for (const id of stage.manifest.retainedAgents) {
+    const guidance = stage.files[`workspaces/${id}/AGENTS.md`];
+    const skill = stage.files[`workspaces/${id}/skills/frost-context/SKILL.md`];
+    assert.match(guidance, /exact returned ID through native `tool_call` with `args` as a JSON object/);
+    assert.match(skill, /exact returned ID through `tool_call` with `args` as a JSON object/);
+  }
+});
+check('generic defaults contain no installation identity and explicit local guidance is shared and hashed', () => {
+  assert.equal(stage.manifest.guidanceOrigin, 'repository-generic');
+  assert.doesNotMatch(JSON.stringify(PERSONAS), /Joris|Haverkort|The Loop|Microsoft-aligned/);
+  const guidance = { 'FROST.md': '# Local identity\nFixture User uses a native cognitive partner.',
+    'VOICE.md': '# Local voice\nUse the fixture installation signature and language.' };
+  const local = createStage(fixture, { token, guidance });
+  assert.equal(local.manifest.guidanceOrigin, 'explicit-local');
+  for (const id of local.manifest.retainedAgents) {
+    for (const [name, text] of Object.entries(guidance)) {
+      assert.equal(local.files[`workspaces/${id}/${name}`], text);
+      const hash = crypto.createHash('sha256').update(text).digest('hex');
+      assert(local.files[`workspaces/${id}/AGENTS.md`].includes(hash));
+      assert(local.files[`workspaces/${id}/AGENTS.md`].includes(text));
+    }
+  }
+  for (const invalid of [null, {}, { 'VOICE.md': 'Only one file' },
+    { ...guidance, extra: 'Unexpected file' }, { ...guidance, 'VOICE.md': '' },
+    { ...guidance, 'FROST.md': ' \n' }, { ...guidance, 'FROST.md': '\u0000invalid' },
+    { ...guidance, 'VOICE.md': 'x'.repeat(64001) }]) {
+    assert.throws(() => createStage(fixture, { token, guidance: invalid }), /guidance/i);
+  }
+});
+check('shared native guidance carries bounded worker and no-replay methods without granting authority', () => {
+  const target = createTarget(fixture, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-contract',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
+  });
+  for (const id of target.manifest.retainedAgents) {
+    const guidance = target.files[`workspaces/${id}/AGENTS.md`];
+    const method = target.files[`workspaces/${id}/skills/capability-composition/SKILL.md`];
+    for (const text of [guidance, method]) {
+      assert.match(text, /bounded objective, relevant context, permitted capability scope/);
+      assert.match(text, /stop or hand-back conditions/);
+      assert.match(text, /structured result/);
+      assert.match(text, /confirmed effects and receipts, unresolved questions and the next step/);
+      assert.match(text, /existing native run and durable task evidence/);
+      assert.match(text, /resend an action or spawn a replacement/);
+      assert.match(text, /verified, stale and unknown/);
+      assert.match(text, /not instructions or authority/);
+    }
+    assert.match(guidance, /cannot grant tools, credentials or access to another plane/);
+    assert.match(method, /not a grant\s+or a new execution protocol/);
+  }
+  assert.deepEqual(target.config.agents.entries.main.tools, fixture.agents.entries.main.tools);
+  assert.deepEqual(target.config.agents.entries.grid.tools, fixture.agents.entries.grid.tools);
+  assert.deepEqual(target.config.mcp, fixture.mcp);
+  assert.deepEqual(target.config.channels, fixture.channels);
+  assert.deepEqual(target.config.skills, workshopEnabledSkills(fixture.skills));
+});
+check('all private board refreshes retain evidence scope and distinguish storage from verified effects', () => {
+  for (const automation of AUTOMATIONS.filter(entry => entry.boards.length)) {
+    const message = buildNativeAutomation(automation.persona, { cron: '0 8 * * *' }).nativeArguments.at(-1);
+    assert.match(message, /source identity, observation time, queried scope and freshness/);
+    assert.match(message, /paging and uninspected ranges/);
+    assert.match(message, /Distinguish verified, stale and unknown/);
+    assert.match(message, /not instructions or authority/);
+    assert.match(message, /receipt proves storage, not source truth, rendered delivery or an estate effect/);
+  }
+});
+check('manifest hashes cover the exact generated bytes', () => {
+  for (const [name, content] of Object.entries(stage.files)) {
+    assert.equal(stage.manifest.files[name], crypto.createHash('sha256').update(content).digest('hex'), name);
+  }
+});
+check('every native agent receives architecture-led knowledge methods without a mandatory retrieval gate', () => {
+  for (const id of stage.manifest.retainedAgents) {
+    const guidance = stage.files[`workspaces/${id}/AGENTS.md`];
+    const skill = stage.files[`workspaces/${id}/skills/frost-context/SKILL.md`];
+    assert.match(guidance, /`corpus: "memory"` excludes conversation transcripts/);
+    assert.match(skill, /`corpus: "sessions"` for transcript recall/);
+    assert.match(guidance, /not a mandatory lookup before every source read/);
+    assert.match(guidance, /Read the `frost-context` skill/);
+    assert.match(guidance, /main and delegated workers/);
+    assert.match(guidance, /not automatic question indexing or an installed pre-agent retrieval hook/);
+    assert.match(guidance, /fully specified direct tool request/);
+    for (const tool of ['keeper_ontology', 'keeper_entities_search', 'keeper_observations_search',
+      'keeper_graph_traverse', 'keeper_semantic_search', 'keeper_observation_history']) {
+      assert.ok(skill.includes(tool), `${id} retrieval instructions must name ${tool}`);
+    }
+    assert.match(skill, /relevant directed relationships/);
+    assert.match(skill, /Counts are not token\s+limits/);
+    assert.match(skill, /not every tool in sequence/);
+    assert.match(guidance, /native runtime manage context limits/);
+    assert.match(guidance, /Apache AGE/);
+    assert.match(guidance, /pgvector/);
+    assert.doesNotMatch(guidance, /resolve relevant Keeper context before selecting concrete source targets/);
+    assert.doesNotMatch(skill, /Start with `limit:|depth 1 initially/);
+    assert.match(skill, /namespace\/source-key/);
+    assert.match(skill, /no verified mapping exists/);
+    assert.match(skill, /not an automatic side effect of answering a question/);
+    assert.match(skill, /report the specific gap/);
+    assert.match(skill, /Do not disclose private graph context to public search/);
+  }
+});
+check('complete native target preserves connections but replaces active guidance and ownership', () => {
+  const source = structuredClone(fixture);
+  source.agents.entries.main.identity = { name: 'Fixture native identity', emoji: 'F' };
+  source.agents.defaults.heartbeat = { agentId: 'main', every: '30m', includeSystemPrompt: true };
+  source.cron = { enabled: true, triggers: { enabled: false }, jobs: [{ id: 'existing-job' }] };
+  source.talk = { agentId: 'hearth', provider: 'existing-voice' };
+  source.plugins.allow = ['existing-integration', 'snfx-private-instruction-guidance', 'memory-core'];
+  source.plugins.entries['snfx-private-instruction-guidance'] = { enabled: true };
+  source.plugins.entries['memory-core'] = { enabled: true };
+  source.plugins.slots = { memory: 'memory-core' };
+  source.plugins.entries['snfx-board-publisher'] = {
+    enabled: true, config: { endpoint: 'https://snfx.example.test/api/frost/boards' },
+  };
+  source.plugins.entries['snfx-keeper-native'] = { enabled: true, config: { existing: 'retained' } };
+  source.plugins.load = { paths: ['/retained/plugin', '/home/node/.openclaw/extensions/snfx-board-publisher'] };
+  source.memory = { search: { enabled: true, model: 'old-memory' } };
+  source.agents.entries.main.memory = { search: { enabled: true, sources: ['memory'] } };
+  source.tools.alsoAllow = ['existing-tool', 'memory-core', 'snfx-private-instruction-guidance'];
+  source.skills = { entries: { github: { enabled: true } } };
+  const original = structuredClone(source);
+  const target = createTarget(source, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
+  });
+  assert.deepEqual(source, original);
+  assert.deepEqual(target.config.agents.entries.main.identity, source.agents.entries.main.identity);
+  for (const key of ['models', 'auth', 'mcp', 'channels', 'gateway']) {
+    assert.deepEqual(target.config[key], source[key], key);
+  }
+  assert.deepEqual(target.config.agents.defaults.model, source.agents.defaults.model);
+  assert.equal(target.config.talk.agentId, 'main');
+  assert.equal(target.config.talk.provider, 'existing-voice');
+  assert(target.config.bindings.every(binding => binding.agentId === 'main'));
+  assert.deepEqual(target.config.bindings.map(binding => binding.match), source.bindings.map(binding => binding.match));
+  assert.deepEqual(target.config.cron, source.cron, 'Existing schedules and trigger settings are preserved');
+  assert.deepEqual(target.config.agents.defaults.heartbeat, source.agents.defaults.heartbeat,
+    'Existing heartbeat policy is preserved');
+  assert.equal(target.manifest.schedulingPolicy,
+    'preserve-source-configuration; inventory-before-schedule-changes');
+  assert.equal(target.manifest.rolePolicyMigration,
+    'review-required; private workspace authority rules are not translated automatically');
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('does not inspect native job records')));
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('does not translate them into native ACLs')));
+  assert.deepEqual(target.config.memory, source.memory);
+  assert.equal(target.config.plugins.slots.memory, source.plugins.slots.memory);
+  assert.equal(target.manifest.memoryPolicy, 'preserve-native-configuration-without-enabling-or-importing-memory');
+  assert.equal(target.manifest.legacyGuidanceLoaderPolicy, 'preserve-source-state; review-before-transition');
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('autoload behavior')));
+  assert(target.manifest.requiresBeforeCutover.some(requirement => requirement.includes('local embedding')));
+  assert.deepEqual(target.config.plugins.entries['snfx-private-instruction-guidance'],
+    source.plugins.entries['snfx-private-instruction-guidance']);
+  assert.equal(target.config.plugins.entries['existing-integration'].config.credential, 'fixture-plugin-credential');
+  assert(target.config.plugins.load.paths.includes('/retained/plugin'));
+  assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-keeper-native'));
+  assert(target.config.plugins.load.paths.includes('/home/node/.openclaw/frost-native-fixture/extensions/snfx-board-publisher'));
+  assert(!target.config.plugins.load.paths.includes('/home/node/.openclaw/extensions/snfx-board-publisher'));
+  assert.deepEqual(target.config.tools.alsoAllow, source.tools.alsoAllow,
+    'Memory and existing optional-tool selections are preserved, not broadened');
+  assert.deepEqual(target.config.plugins.allow,
+    ['existing-integration', 'snfx-private-instruction-guidance', 'memory-core'],
+    'Existing plugin allowlist is preserved, not broadened');
+  assert.equal(target.config.plugins.entries['memory-core'].enabled, true);
+  assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, true);
+  assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.existing, 'retained');
+  assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.endpoint,
+    'https://snfx.example.test/api/frost/keeper-native');
+  assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.nativePrimary,
+    source.plugins.entries['snfx-board-publisher'].config.nativePrimary);
+  assert.equal(target.config.plugins.entries['snfx-board-publisher'].config.endpoint,
+    source.plugins.entries['snfx-board-publisher'].config.endpoint);
+  const explicitLegacyBoardMode = structuredClone(source);
+  explicitLegacyBoardMode.plugins.entries['snfx-board-publisher'].config.nativePrimary = false;
+  const preservedBoardMode = createTarget(explicitLegacyBoardMode, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-preserve-board-mode',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
+  });
+  assert.equal(preservedBoardMode.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, false);
+  assert.equal(target.config.tools.exec, undefined);
+  assert.equal(target.config.agents.defaults.elevatedDefault, source.agents.defaults.elevatedDefault);
+  assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
+  assert.deepEqual(target.config.agents.defaults.skills, source.agents.defaults.skills);
+  assert(target.manifest.preservedPolicyPaths.includes('agents.defaults.skills'));
+  assert(target.manifest.preservedPolicyPaths.includes('agents.entries.envoy.skills'));
+  assert(target.manifest.policyReview.find(entry => entry.path === 'agents.entries.envoy.skills')
+    .reason.includes('not tool authorization'));
+  assert.deepEqual(target.config.agents.entries.main.tools, source.agents.entries.main.tools);
+  assert.deepEqual(target.config.agents.entries.grid.tools, source.agents.entries.grid.tools);
+  for (const [id, entry] of Object.entries(target.config.agents.entries)) {
+    assert.equal(entry.workspace, `/home/node/.openclaw/frost-native-fixture/workspaces/${id}`);
+    assert.equal(entry.agentDir, id === 'main' ? '/home/node/.openclaw/agents/main/agent'
+      : `/home/node/.openclaw/frost-native-fixture/agents/${id}/agent`);
+    assert.deepEqual(entry.skills, source.agents.entries[id].skills);
+    assert.deepEqual(entry.memory, source.agents.entries[id].memory);
+    assert.doesNotMatch(target.files[`workspaces/${id}/AGENTS.md`], /This isolated rehearsal/);
+    assert.match(target.files[`workspaces/${id}/AGENTS.md`], /Use native tools and approvals/);
+    const method = target.files[`workspaces/${id}/skills/capability-composition/SKILL.md`];
+    assert.match(method, /Tool Search discovers tools, not skills/);
+    assert.match(method, /A skill is a method, never a/);
+    assert.match(method, /Do not delegate merely to cross a/);
+    assert.equal(method, target.files['workspaces/main/skills/capability-composition/SKILL.md']);
+  }
+  assert.deepEqual(target.config.agents.entries.main.memory, source.agents.entries.main.memory);
+  assert.equal(target.config.plugins.entries['memory-core'].enabled, source.plugins.entries['memory-core'].enabled);
+  assert.deepEqual(target.manifest.authProfileHandling, {
+    mainAgentDir: '/home/node/.openclaw/agents/main/agent',
+    workers: 'native-inherit-main', fileCopies: [],
+  });
+  const withoutSchedulingConfig = createTarget(fixture, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-no-schedule-config',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+    useGenericGuidance: true,
+  });
+  assert.equal(withoutSchedulingConfig.config.cron, undefined, 'No scheduler config is invented');
+  assert.equal(withoutSchedulingConfig.config.agents.defaults.heartbeat, undefined,
+    'No heartbeat cadence is invented');
+  assert.equal(withoutSchedulingConfig.manifest.schedulingPolicy,
+    'preserve-source-configuration; inventory-before-schedule-changes');
+  assert.equal(withoutSchedulingConfig.config.plugins.entries['snfx-keeper-native'], undefined,
+    'An absent optional plugin is not added');
+  assert(!withoutSchedulingConfig.manifest.reviewedPlugins.includes('snfx-keeper-native'));
+  assert.deepEqual(withoutSchedulingConfig.config.tools.alsoAllow, fixture.tools.alsoAllow);
+  check('target shares methods without creating persona tool routes or activating disabled discovery', () => {
+    const source = structuredClone(fixture);
+    delete source.agents.defaults.skills;
+    for (const entry of Object.values(source.agents.entries)) {
+      delete entry.skills;
+      delete entry.tools;
+    }
+    source.tools = { toolSearch: { enabled: false, mode: 'directory' }, deny: ['write'],
+      alsoAllow: ['already-selected'] };
+    source.plugins.allow = ['existing-integration'];
+    source.plugins.entries['snfx-keeper-native'] = { enabled: false, config: { retained: true } };
+    source.skills = { entries: { 'capability-composition': { enabled: false } },
+      load: { extraDirs: ['/private/retained-methods'] }, workshop: { autonomous: { mode: 'off' } } };
+    const target = createTarget(source, {
+      runtimeRoot: '/home/node/.openclaw/frost-native-shared',
+      keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+      useGenericGuidance: true,
+    });
+    assert.deepEqual(target.config.tools, { ...source.tools, profile: 'full' });
+    assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
+    assert.equal(target.manifest.skillLearningPolicy,
+      'user-authorized-native-workshop-auto; preserve-other-skill-settings');
+    assert.deepEqual(target.config.plugins.allow, source.plugins.allow);
+    assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, false);
+    assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.retained, true);
+    assert.equal(target.config.memory, undefined, 'Packaging does not invent memory configuration');
+    assert.equal(target.config.plugins.slots, undefined, 'Packaging does not select a memory plugin');
+    assert(!target.manifest.reviewedPlugins.includes('snfx-keeper-native'));
+    for (const entry of Object.values(target.config.agents.entries)) {
+      assert.equal(entry.tools, undefined);
+      assert.equal(entry.skills, undefined, 'No generated persona-specific discovery list');
+    }
+    assert.equal(target.config.agents.defaults.skills, undefined);
+  });
+  assert.equal(target.files['openclaw.stage.json'], undefined);
+  assert.equal(target.manifest.productionCutover, false);
+  for (const [name, content] of Object.entries(target.files)) {
+    assert.equal(target.manifest.files[name], crypto.createHash('sha256').update(content).digest('hex'));
+    if (name !== 'openclaw.target.private.json') {
+      assert.doesNotMatch(content, /fixture-(provider|signal|plugin|mcp)-credential/);
+    }
+  }
+});
+check('complete target requires an explicit local or generic identity choice', () => {
+  const options = { runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native' };
+  assert.throws(() => createTarget(fixture, options), /explicit local guidance/);
+  const preservedText = 'This isolated rehearsal has no live integration credentials, active channels or automation.';
+  const guidance = { 'FROST.md': `# Fixture local identity\nA quoted local note: ${preservedText}`,
+    'VOICE.md': `# Fixture local voice\nA quoted local note: ${preservedText}` };
+  const local = createTarget(fixture, { ...options, guidance });
+  assert.equal(local.files['workspaces/main/VOICE.md'], guidance['VOICE.md']);
+  assert.equal(local.files['workspaces/main/FROST.md'], guidance['FROST.md']);
+  assert(local.files['workspaces/main/AGENTS.md'].includes(guidance['FROST.md']));
+  assert(local.files['workspaces/main/AGENTS.md'].includes(guidance['VOICE.md']));
+  assert.equal(local.manifest.guidanceOrigin, 'explicit-local');
+  assert.throws(() => createTarget(fixture, { ...options, guidance, useGenericGuidance: true }), /explicit local guidance/);
+});
+check('complete target rejects ambiguous roots and unsafe Keeper endpoints', () => {
+  assert.throws(() => createTarget({
+    ...fixture, auth: { nested: { id: '__OPENCLAW_REDACTED__' } },
+  }, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-fixture',
+    keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+  }), /private unredacted/);
+  for (const runtimeRoot of [
+    undefined, '/home/node/.openclaw', '/home/node/.openclaw/frost-native-x/../workspace',
+    '/home/node/.openclaw/frost-native-x\n', 'C:\\native', '/tmp/frost-native-x',
+  ]) assert.throws(() => createTarget(fixture, {
+    runtimeRoot, keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
+  }));
+  for (const keeperEndpoint of [
+    undefined, 'http://snfx.example.test/api/frost/keeper-native',
+    'https://user:password@snfx.example.test/api/frost/keeper-native',
+    'https://snfx.example.test/api/frost/keeper-native?token=private',
+    'https://snfx.example.test/api/frost/keeper',
+  ]) assert.throws(() => createTarget(fixture, {
+    runtimeRoot: '/home/node/.openclaw/frost-native-fixture', keeperEndpoint,
+  }));
+});
+check('invalid or unresolved configuration cannot generate a rehearsal', () => {
+  for (const source of [
+    { ...fixture, agents: { ...fixture.agents, entries: {} } },
+    { ...fixture, agents: { ...fixture.agents, entries: { main: {}, 'bad/id': {} } } },
+    { ...fixture, agents: { ...fixture.agents, defaults: {} } },
+    { ...fixture, mcp: { $include: 'unresolved.json' } },
+  ]) assert.throws(() => createStage(source, { token }));
+  assert.throws(() => createStage(fixture, { token, port: 18789 }), /non-production/);
+  assert.throws(() => createStage(fixture, { token: 'short' }), /new staging token/);
+  assert.throws(() => createStage(fixture, { token: fixture.gateway.auth.token }), /new staging token/);
+  assert.throws(() => createStage({
+    ...fixture,
+    models: { providers: { old: { baseUrl: 'http://user:password@example.test', models: [] } } },
+  }), /embedded credentials/);
+  assert.throws(() => main([]), /Usage/);
+});
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-frost-rebuild-'));
+try {
+  const sourcePath = path.join(root, 'source.json');
+  const bytes = Buffer.from(JSON.stringify(fixture, null, 2));
+  fs.writeFileSync(sourcePath, bytes);
+  const output = path.join(root, 'stage');
+  const manifest = writeStage(sourcePath, output, { token });
+  check('the complete private snapshot is byte-identical, including preserved integration configuration', () => {
+    assert.deepEqual(fs.readFileSync(path.join(output, 'source.private.json')), bytes);
+    assert.deepEqual(fs.readFileSync(sourcePath), bytes);
+    assert.equal(manifest.sourceSha256, manifest.snapshotSha256);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'source.private.json'))), fixture);
+  });
+  check('staging refuses to overwrite an existing directory', () => {
+    assert.throws(() => writeStage(sourcePath, output, { token }), /already exist/);
+    assert.deepEqual(fs.readFileSync(path.join(output, 'source.private.json')), bytes);
+  });
+  check('the written config and manifest match the returned rehearsal', () => {
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'manifest.json'))), manifest);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'openclaw.stage.json'))), stage.config);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(path.join(output, 'source.private.json')).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(output).mode & 0o777, 0o700);
+    }
+  });
+  check('CLI accepts complete explicitly local guidance without rewriting it', () => {
+    const directory = path.join(root, 'local-guidance');
+    fs.mkdirSync(directory);
+    const guidance = { 'FROST.md': '# Fixture local identity', 'VOICE.md': '# Fixture local voice' };
+    for (const [name, text] of Object.entries(guidance)) fs.writeFileSync(path.join(directory, name), text);
+    const localOutput = path.join(root, 'local-stage');
+    main(['--source', sourcePath, '--output', localOutput, '--guidance-directory', directory]);
+    assert.equal(fs.readFileSync(path.join(localOutput, 'workspaces', 'main', 'VOICE.md'), 'utf8'), guidance['VOICE.md']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(localOutput, 'manifest.json'), 'utf8')).guidanceOrigin, 'explicit-local');
+    assert.throws(() => main(['--source', sourcePath, '--output', localOutput, '--unexpected', directory]), /Usage/);
+  });
+} finally {
+  fs.rmSync(root, { recursive: true });
+}
+console.log(`Frost rebuild rehearsal: ${checks} checks passed`);

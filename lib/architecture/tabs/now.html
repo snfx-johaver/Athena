@@ -7,6 +7,11 @@
   under Status sources.
 </div>
 
+<div class="zone blue arch-stack-overview" aria-label="Whole stack inventory">
+  <h2>Whole stack</h2>
+  <div class="arch-stack-content"></div>
+</div>
+
 <div class="zone cyan">
   <h2>Human-facing surfaces</h2>
   <div class="grid g4">
@@ -17,7 +22,7 @@
     <div class="node c"><span class="dot" data-arch-node="admin-myspace"></span>
       <div class="t">Admin</div><div class="d">Provider, voice, widget, database, embedding and integration configuration.</div></div>
     <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
-      <div class="t">OpenClaw Talk</div><div class="d">Authenticated browser relay at <span class="mono">WS /api/ai/openclaw/realtime</span>.</div></div>
+      <div class="t">OpenClaw browser Talk</div><div class="d">Optional authenticated relay at <span class="mono">WS /api/ai/openclaw/realtime</span>; effective enablement is shown separately from process health and native Talk.</div></div>
   </div>
 </div>
 
@@ -25,11 +30,13 @@
   <h2>Chat and task behavior</h2>
   <div class="grid g3">
     <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
-      <div class="t">Direct</div><div class="d">Streaming provider turn with bounded search, RAG and capability-filtered MCP tools.</div></div>
+      <div class="t">Compatibility direct chat</div><div class="d">Optional provider streaming outside OpenClaw-exclusive deployments; not a second reasoning loop in One Frost.</div></div>
     <div class="node g"><span class="dot" data-arch-node="openclaw-agent-runtime"></span>
       <div class="t">Agent / OpenClaw</div><div class="d">Durable task execution. SSE interruption reconciles through authenticated task status and bounded polling.</div></div>
     <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
       <div class="t">Resumable history</div><div class="d">One owner-scoped active conversation continues across reloads and modes until explicit <b>New chat</b>.</div></div>
+    <div class="node a"><div class="t">Native orchestration</div><div class="d">MAIN can use policy-filtered native agents_list, sessions_spawn and sessions_yield. The scoped FORGE handoff is available; full constraint-preserving execution acceptance remains pending.</div></div>
+    <div class="node a"><div class="t">Site services</div><div class="d">Narrow greetings, identity, clock and configured-location weather bypass Agent tasks. Weather uses the server provider, labels cached readings and reports unavailability without inventing a grant or answer.</div></div>
   </div>
 </div>
 
@@ -38,8 +45,8 @@
   <div class="grid g4">
     <div class="node b"><span class="dot" data-arch-node="mcp-hub"></span>
       <div class="t">MCP hub</div><div class="d">Shared transport; catalogue is filtered by runtime capability profiles before model use.</div></div>
-    <div class="node b"><span class="dot" data-arch-node="mcp-proxy-searxng"></span>
-      <div class="t">OpenClaw web search</div><div class="d">The official SearXNG plugin replaces OpenClaw's redundant direct MCP entry; the shared proxy remains available to SNFX and other consumers as one of eight MCP proxies.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="routing-search"></span>
+      <div class="t">Web search</div><div class="d">SNFX uses its existing bounded SearXNG endpoint. OpenClaw uses the official plugin; no SearXNG MCP proxy was present in the October 11 container inventory.</div></div>
     <div class="node b"><span class="dot" data-arch-node="snfx-postgres"></span>
       <div class="t">Permission-aware RAG</div><div class="d">Blog-post-only vectors, authorization before ranking, bounded context and metadata-only citations.</div></div>
     <div class="node b"><span class="dot" data-arch-node="openclaw-board-publisher"></span>
@@ -51,4 +58,6 @@
   <div class="cap">Privacy boundary</div>
   Conversation history, task status and Grid data require an authenticated
   owner. SNFX does not expose OpenClaw's unfiltered native session list.
+  Native sessions and workspace memory remain separate from SNFX conversations;
+  canonical guidance is a read-only mirror with role-specific bootstrap projections.
 </div>

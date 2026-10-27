@@ -12,6 +12,10 @@ const suites = [
   'speech-chunker.js',
   'speech-emoji.js',
   'kometa-sort.js',
+  'frost-simple-commands.js',
+  'frost-native-entry.js',
+  'openclaw-conversation.js',
+  'keeper-inventory-sources.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

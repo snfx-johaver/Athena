@@ -198,10 +198,10 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   ok(/mcpDefaultEnabled:\s*true/.test(SERVER)
     && /mcpDefaultEnabled:\s*int\.mcpDefaultEnabled !== false/.test(SERVER),
   'the server defaults MCP sessions on and publishes the saved Admin choice');
-  ok(/id="int-mcp-default"/.test(ADMIN_HTML)
-    && /mcpDefaultEnabled:\s*document\.getElementById\('int-mcp-default'\)\.checked/.test(ADMIN_JS)
-    && /int-mcp-default'\)\.checked = data\.mcpDefaultEnabled !== false/.test(ADMIN_JS),
-  'the Admin MCP default is visible and round-trips');
+  ok(!/id="int-mcp-default"/.test(ADMIN_HTML)
+    && /'mcpDefaultEnabled'/.test(ADMIN_JS)
+    && /for \(const key of FROST_LEGACY_KEYS\) delete payload\[key\]/.test(ADMIN_JS),
+  'retired Admin MCP policy stays removed and is excluded from integration saves');
   ok(/mcp-preference\.js\?v=1/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8')),
     'the executable preference resolver is loaded before app.js');
 }
@@ -251,7 +251,7 @@ const HANDLER = HANDLER_MATCH ? HANDLER_MATCH[0] : '';
   ok(body !== null, 'found the chat request body');
   const BODY = body ? body[1] : '';
   ok(/mcp: requestMcpEnabled/.test(BODY)
-      && /var requestMcpEnabled = !!\(routedMcpTurn \|\| isHomeControlRequest\) \|\| isMcpEnabled/.test(APP_JS),
+      && /var requestMcpEnabled = routedMcpTurn && routedMcpTurn\.route === 'conversation'\s*\? false : !!\(routedMcpTurn \|\| isHomeControlRequest\) \|\| isMcpEnabled/.test(APP_JS),
     'the chat request sends the effective per-turn MCP state, not a constant',
     'ordinary turns must still follow the visible toggle; only a validated\n      '
     + 'live-catalogue MCP route or Home Assistant control route may arm MCP for that explicit command');

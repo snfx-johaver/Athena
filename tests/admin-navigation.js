@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const vm = require('node:vm');
 const fs = require('fs');
 const path = require('path');
 
@@ -29,6 +30,60 @@ function test(name, fn) {
 
 console.log('Admin navigation');
 
+test('database storage names wrap without colliding with fixed row counts', () => {
+  const rule = selector => css.match(new RegExp(selector + '\\s*\\{([^}]+)\\}'))?.[1] || '';
+  assert.match(rule('\\.dash-storage-details'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(rule('\\.dash-storage-chip'), /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+max-content/);
+  assert.match(rule('\\.dash-storage-chip-name'), /overflow-wrap:\s*anywhere/);
+  assert.match(rule('\\.dash-storage-chip-val'), /white-space:\s*nowrap/);
+  assert.match(rule('\\.dash-storage-chip-val'), /font-variant-numeric:\s*tabular-nums/);
+});
+
+test('old appearance links activate Theme on initial load and direct navigation', () => {
+  const nodes = new Map();
+  function node() {
+    return { dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, removeAttribute() {} };
+  }
+  for (const id of [...html.matchAll(/id="([^"]+)"/g)].map(match => match[1])) nodes.set(id, node());
+  const links = [...html.matchAll(/class="sidebar-link[^"]*" data-panel="([^"]+)"/g)]
+    .map(match => ({ ...node(), dataset: { panel: match[1] } }));
+  let hash = '#appearance';
+  const context = {
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    document: {
+      dispatchEvent() {},
+      getElementById: id => nodes.get(id),
+      querySelectorAll: selector => selector.startsWith('.sidebar-link') ? links
+        : selector === '.panel' ? [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value) : [],
+      querySelector: selector => {
+        const panel = selector.match(/data-panel="([^"]+)"/)?.[1];
+        return panel ? links.find(link => link.dataset.panel === panel) : null;
+      },
+    },
+    window: {
+      location: { get hash() { return hash; } },
+      history: { replaceState: (_state, _title, value) => { hash = value; } },
+      scrollTo() {}, setTimeout: callback => callback(),
+    },
+    closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
+    loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {},
+    refreshCopilotAccount() {}, loadWidgets() {}, loadUsers() {},
+  };
+  const activate = js.match(/^  function activateAdminPanel\([^]*?^  \}/m)?.[0];
+  const dashboard = js.match(/^  function showDashboard\([^]*?^  \}/m)?.[0];
+  assert(activate && dashboard);
+  vm.runInNewContext(activate + '\n' + dashboard, context);
+  for (const link of links) link.click = () => context.activateAdminPanel(link.dataset.panel);
+  context.showDashboard();
+  assert.strictEqual(hash, '#design');
+  assert.strictEqual(nodes.get('admin-current-panel').textContent, 'Theme');
+  hash = '#appearance';
+  context.activateAdminPanel('appearance');
+  assert.strictEqual(hash, '#design');
+  assert.strictEqual(nodes.has('panel-appearance'), false);
+});
+
 test('admin pages are excluded from search indexing without hiding the public site', () => {
   assert.match(html, /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet"\s*\/>/);
   assert.match(publicHtml, /<meta name="robots" content="index, follow"\s*\/>/);
@@ -54,13 +109,13 @@ test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
   assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
-  for (const group of ['Overview', 'Content', 'Frost', 'Connections', 'Operations', 'Administration']) {
+  for (const group of ['Overview', 'Content', 'Frost', 'Layout &amp; Theme', 'Connections', 'Operations', 'Administration']) {
     assert(topbar[1].includes(`>${group}</a>`), `missing ${group} primary link`);
   }
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
   assert(tabs, 'admin section tabs are missing');
   const linkedPanels = Array.from(tabs[0].matchAll(/data-panel="([^"]+)"/g), match => match[1]);
-  linkedPanels.push('dashboard');
+  linkedPanels.push(...Array.from(topbar[1].matchAll(/data-default-panel="([^"]+)"/g), match => match[1]));
   const panelIds = Array.from(html.matchAll(/id="panel-([^"]+)"/g), match => match[1]);
   assert.deepStrictEqual(
     [...new Set(linkedPanels)].sort(),
@@ -68,9 +123,24 @@ test('public-style primary navigation delegates child pages to tabs', () => {
     'top navigation and tabs must expose every admin panel'
   );
   assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
-  assert(js.includes("classList.toggle('has-section-tabs', activeGroup !== 'overview')"));
+  assert(js.includes("activeGroup !== 'overview' && activeGroup !== 'appearance'"));
+  assert(js.includes("classList.toggle('has-section-tabs', hasSectionTabs)"));
 });
 
+test('Pages and Order belongs to Content while Layout and Theme opens its page directly', () => {
+  const content = html.match(/data-admin-tabs="content"[\s\S]*?<\/div>/)?.[0];
+  assert.match(content, /data-panel="layout">Pages &amp; Order/);
+  assert.match(js, /layout: 'content'/);
+  assert.doesNotMatch(html, /data-admin-tabs="appearance"/);
+  assert.match(html, /data-admin-group="appearance" data-default-panel="design"/);
+  const contentMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Content'),
+    html.indexOf('<div class="sidebar-group-label">Frost'));
+  assert.match(contentMenu, /data-panel="layout"/);
+  const appearanceMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Layout'),
+    html.indexOf('<div class="sidebar-group-label">Connections'));
+  assert.doesNotMatch(appearanceMenu, /data-panel="layout"/);
+  assert.match(appearanceMenu, /data-panel="design"/);
+});
 test('integrations are divided into four complete categories', () => {
   for (const group of ['assistant', 'media', 'tools', 'identity']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
@@ -78,9 +148,27 @@ test('integrations are divided into four complete categories', () => {
   }
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
-  const blocks = Array.from(integrationPanel[1].matchAll(/<div class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 16, 'unexpected integration card count');
+  const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
+  assert.strictEqual(blocks.length, 16, 'writing, speech, native source setup and overlays have separate cards; Microsoft lives in Users');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
+});
+
+test('Architecture owns search and MCP probe controls without duplicating saved fields', () => {
+  const start = html.indexOf('<div class="content-block" id="int-architecture-discovery"');
+  assert(start >= 0, 'Architecture discovery card must exist');
+  const end = html.indexOf('<!-- Google Analytics -->', start);
+  assert(end > start);
+  const card = html.slice(start, end);
+  for (const id of ['int-searxng-url', 'test-searxng-btn', 'int-mcp-servers',
+    'int-mcp-add-btn', 'int-arch-loki', 'int-arch-refresh']) {
+    assert(card.includes(`id="${id}"`), `${id} must be inside Architecture discovery`);
+    assert.strictEqual(html.split(`id="${id}"`).length, 2, `${id} must occur exactly once`);
+  }
+  assert.strictEqual((card.match(/class="content-block"/g) || []).length, 5,
+    'discovery, native setup explanation, provider cards and overlays stay conceptually separate');
+  assert.match(card, /Frost web search and its provider are managed in OpenClaw/);
+  assert.match(card, /this probe establishes HTTP reachability only/);
+  assert.doesNotMatch(html, /<h3>[^<]*(?:SearXNG service endpoint|Grid MCP endpoint inventory)/);
 });
 
 test('navigation state is synchronized and reflected in the URL', () => {
@@ -118,11 +206,12 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 test('mobile drawer mirrors the desktop group hierarchy and child order', () => {
   const expected = {
     Overview: ['dashboard'],
-    Content: ['content', 'blog', 'shortlinks'],
-    Frost: ['command', 'widgets', 'models3d'],
+    Content: ['content', 'layout', 'blog', 'shortlinks'],
+    Frost: ['command', 'widgets'],
+    'Layout &amp; Theme': ['design'],
     Connections: ['integrations', 'database'],
     Operations: ['logs', 'audit'],
-    Administration: ['users', 'settings'],
+    Administration: ['users', 'identity', 'music', 'settings', 'updates'],
   };
   const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);
   assert(drawer, 'mobile sidebar navigation is missing');
@@ -143,12 +232,42 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
   assert.match(js, /menuReturnFocus/);
 });
 
+test('page controls live under Content and visual controls under Layout & Theme', () => {
+  const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
+    .map(match => [match[1], match[2]]));
+  for (const id of ['set-accent', 'set-theme', 'set-default-jellyfish', 'set-default-bubbles',
+    'set-default-snowflakes', 'set-default-coderain', 'set-default-theme']) {
+    assert(panels.design.includes(`id="${id}"`), `${id} belongs in Theme`);
+    assert(!panels.settings.includes(`id="${id}"`), `${id} must leave general settings`);
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1, `${id} must not be duplicated`);
+  }
+  assert(panels.layout.includes('id="page-manager"'));
+  assert(!panels.content.includes('id="page-manager"'));
+  assert.match(js, /layout: 'content'/);
+  assert.match(js, /design: 'appearance'/);
+  assert.doesNotMatch(html, /id="panel-appearance"|data-panel="appearance"|href="#appearance"/);
+  assert.match(panels.design, /<h3>Colors<\/h3>/);
+  assert.match(panels.design, /<h3>Visual Feature Defaults<\/h3>/);
+  assert.doesNotMatch(html, /data-panel="models3d"|id="panel-models3d"|id="set-main-model"/);
+  for (const id of ['instance-model-override', 'instance-spine-model-override',
+    'instance-texture-override', 'instance-glowing-eyes', 'instance-design-preview', 'model-preview-canvas']) {
+    assert(panels.design.includes(`id="${id}"`), `${id} belongs to the selected theme`);
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
+  }
+  for (const id of ['set-default-music', 'set-default-frost-mic']) {
+    assert(panels.settings.includes(`id="${id}"`), `${id} remains independent of visual settings`);
+  }
+  assert.match(js, /getElementById\('save-layout-btn'\)\.addEventListener\('click', saveContentAndLayout\)/);
+  assert.match(css, /\.admin-topnav\s*\{[^}]*overflow-x: auto/);
+  assert.match(css, /\.admin-topnav > a\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap/);
+});
+
 test('admin navigation assets are cache-busted together', () => {
-  assert(html.includes('/css/admin.css?v=38'));
-  assert(html.includes('/js/admin.js?v=90'));
-  assert(html.includes('/ui/styles/navigation.css?v=3'));
+  assert(Number(html.match(/\/css\/admin\.css\?v=(\d+)/)?.[1]) >= 40);
+  assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);
+  assert(html.includes('/ui/styles/navigation.css?v=5'));
   assert(html.includes('/ui/styles/status-indicators.css?v=1'));
-  assert(publicHtml.includes('/ui/styles/navigation.css?v=3'));
+  assert(publicHtml.includes('/ui/styles/navigation.css?v=5'));
   assert(publicHtml.includes('/ui/styles/components.css?v=3'));
   assert(publicHtml.includes('/ui/styles/status-indicators.css?v=1'));
 });
@@ -169,12 +288,34 @@ test('status indicators use icons rather than color-only dots across site surfac
   assert.match(componentsCss, /\.status-dot\.green::before \{ content: '\\2713'; \}/);
 });
 
-test('Frost is the visible board name while command remains the internal key', () => {
-  assert.match(html, /data-panel="command">Frost<\/a>/);
-  assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Frost<\/span>/);
-  assert.match(js, /command:\s*'Frost'/);
-  assert.match(js, /command:\s*\{[\s\S]*?title:\s*'<p>Frost<\/p>'/);
-  assert.match(js, /page\.template === 'command'[\s\S]*?page\.label = 'Frost'/);
+test('Boards and Architecture are section names without renaming Frost or stored template keys', () => {
+  assert.match(html, /data-panel="command">Boards<\/a>/);
+  assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Boards<\/span>/);
+  assert.match(html, /data-template="architecture"[\s\S]*?<span class="template-name">Architecture<\/span>/);
+  assert.match(js, /command:\s*'Boards'/);
+  assert.match(js, /command:\s*\{[\s\S]*?title:\s*'<p>Boards<\/p>'/);
+  assert.match(js, /architecture:\s*\{[\s\S]*?title:\s*'<p>Architecture<\/p>'/);
+  const publicJs = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const publicLabel = publicJs.match(/function sectionDisplayLabel\(section\) \{[\s\S]*?\n  \}/);
+  const adminLabel = js.match(/function pageDisplayLabel\(label, template\) \{[\s\S]*?\n  \}/);
+  assert(publicLabel && adminLabel, 'real display helpers must be found');
+  const context = {};
+  vm.runInNewContext(`${publicLabel[0]}\n${adminLabel[0]}`, context);
+  for (const [template, oldLabel, expected] of [
+    ['command', 'Frost', 'Boards'],
+    ['command', 'Command', 'Boards'],
+    ['architecture', 'Grid', 'Architecture'],
+    ['architecture', 'Architecture', 'Architecture'],
+    ['kometa', 'Kometa', 'Media'],
+    ['kometa', 'Curator', 'Media'],
+    ['builtin', 'Blog', 'Blog'],
+  ]) {
+    assert.strictEqual(context.sectionDisplayLabel({ template, label: oldLabel }), expected);
+    assert.strictEqual(context.pageDisplayLabel(oldLabel, template), expected);
+  }
+  assert.match(publicJs, /const displayLabel = sectionDisplayLabel\(section\)/);
+  assert.match(html, /data-template="kometa"[\s\S]*?<span class="template-name">Media<\/span>/);
+  assert.match(publicJs, /a\.textContent = sectionDisplayLabel\(section\)/);
 });
 
 test('Frost microphone default is exposed and persisted by Site Defaults', () => {
@@ -185,7 +326,7 @@ test('Frost microphone default is exposed and persisted by Site Defaults', () =>
 });
 
 test('Curator services use one compact row per service', () => {
-  const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- SearXNG -->/);
+  const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- Architecture discovery -->/);
   assert(block, 'Curator media services block is missing');
   assert.strictEqual((block[1].match(/class="curator-service-row"/g) || []).length, 3);
   for (const service of ['Seerr', 'Radarr', 'Sonarr']) {
@@ -228,4 +369,145 @@ test('public and Admin headers use one shared navigation contract', () => {
   assert.match(navigationCss, /@media \(max-width: 768px\)[^]*?\.snfx-nav-controls\s*\{[^}]*position:\s*fixed/);
 });
 
-console.log(`\n${passed} admin navigation checks passed.`);
+async function checkSplitDefaults() {
+  const nodes = {};
+  let current = { jellyfish: true, bubbles: false, snowflakes: true, coderain: false,
+    theme: 'auto', music: 'random', musicLoggedIn: true, frostMicEnabled: false };
+  let failRead = false;
+  let failWrite = false;
+  let writes = 0;
+  const settings = { accentColor: '#123456', theme: 'light', siteName: 'Local instance',
+    themeProfiles: { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } } };
+  const context = {
+    window: { dispatchEvent() {} },
+    CustomEvent: class {},
+    document: { getElementById: id => nodes[id] ||= {
+      value: '', style: {}, addEventListener(name, handler) { this[name] = handler; },
+    } },
+    headers: () => ({}),
+    fetch: async (url, options) => {
+      if (url === '/api/admin/settings' && !options.method) return { json: async () => ({ ...settings, defaults: current }) };
+      if (url === '/api/songs') return { json: async () => [] };
+      assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
+      if (options.method !== 'PUT') return {
+        ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ defaults: current }),
+      };
+      writes++;
+      if (!failWrite) {
+        const submitted = JSON.parse(options.body);
+        if (submitted.defaults) current = submitted.defaults;
+        else Object.assign(settings, submitted);
+      }
+      return { ok: !failWrite, status: failWrite ? 500 : 200 };
+    },
+  };
+  for (const name of ['saveVisualSettings', 'saveDefaultFields']) {
+    const body = js.match(new RegExp(`  async function ${name}\\([^]*?\\n  \\}`));
+    assert(body, `missing actual ${name} implementation`);
+    vm.runInNewContext(body[0], context);
+  }
+  await context.saveDefaultFields({ jellyfish: false }, 'visual-defaults-status');
+  assert.strictEqual(current.jellyfish, false);
+  assert.strictEqual(current.music, 'random');
+  assert.strictEqual(current.musicLoggedIn, true);
+  assert.strictEqual(current.frostMicEnabled, false);
+  await context.saveDefaultFields({ music: 'off', frostMicEnabled: true }, 'defaults-status');
+  assert.strictEqual(current.jellyfish, false);
+  assert.strictEqual(current.snowflakes, true);
+  assert.strictEqual(current.theme, 'auto');
+  assert.strictEqual(current.music, 'off');
+  const priorWrites = writes;
+  failRead = true;
+  await context.saveDefaultFields({ snowflakes: false }, 'visual-defaults-status');
+  assert.strictEqual(writes, priorWrites, 'failed reads must not overwrite other defaults');
+  assert.strictEqual(nodes['visual-defaults-status'].className, 'status-msg error');
+  failRead = false;
+  failWrite = true;
+  await context.saveDefaultFields({ snowflakes: false }, 'visual-defaults-status');
+  assert.strictEqual(current.snowflakes, true, 'failed writes must not claim persistence');
+  assert.strictEqual(nodes['visual-defaults-status'].className, 'status-msg error');
+  failWrite = false;
+  const load = js.match(/^  async function loadSettings\([^]*?^  \}/m);
+  assert(load);
+  vm.runInNewContext(load[0], context);
+  for (const id of ['save-appearance-btn', 'save-visual-defaults-btn']) {
+    const start = js.indexOf(`  document.getElementById('${id}').addEventListener`);
+    const end = js.indexOf('\n  });', start);
+    assert(start > 0 && end > start);
+    assert(html.includes(`id="${id}"`));
+    vm.runInNewContext(js.slice(start, end + '\n  });'.length), context);
+  }
+  await context.loadSettings();
+  assert.strictEqual(nodes['set-accent'].value, '#123456');
+  assert.strictEqual(nodes['set-theme'].value, 'light');
+  assert.strictEqual(nodes['set-default-snowflakes'].value, 'on');
+  nodes['set-accent'].value = '#abcdef';
+  nodes['set-theme'].value = 'dark';
+  nodes['save-appearance-btn'].click();
+  for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(settings.accentColor, '#abcdef');
+  assert.strictEqual(settings.theme, 'dark');
+  nodes['set-default-bubbles'].value = 'on';
+  nodes['set-default-coderain'].value = 'on';
+  nodes['save-visual-defaults-btn'].click();
+  for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(current.bubbles, true);
+  assert.strictEqual(current.coderain, true);
+  assert.strictEqual(current.music, 'off');
+  assert.strictEqual(current.frostMicEnabled, true);
+  assert.deepStrictEqual(settings.themeProfiles, { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } });
+  await context.loadSettings();
+  assert.strictEqual(nodes['set-accent'].value, '#abcdef');
+  assert.strictEqual(nodes['set-default-bubbles'].value, 'on');
+  assert.strictEqual(nodes['set-default-coderain'].value, 'on');
+  passed++;
+  console.log('  ✓ moved Theme controls load/save/reload values, retain profiles and runtime defaults, and surface failures');
+  console.log(`\n${passed} admin navigation checks passed.`);
+}
+async function checkDatabaseStorage() {
+  const route = server.match(/app\.get\('\/api\/admin\/db-stats', requireAuth, (async \(req, res\) => \{[\s\S]*?\n\})\);/);
+  assert(route, 'actual database storage handler must be exercised');
+  const tables = [
+    { schema: 'public', name: 'Entity', relation_id: '101', total_bytes: '48', table_bytes: '32', index_bytes: '16' },
+    { schema: 'knowledge_graph', name: 'Entity', relation_id: '102', total_bytes: '80', table_bytes: '64', index_bytes: '16' },
+    { schema: 'odd"schema', name: 'odd"table', relation_id: '103', total_bytes: '0', table_bytes: '0', index_bytes: '0' },
+  ];
+  const counts = new Map([
+    ['SELECT COUNT(*)::bigint AS row_count FROM "public"."Entity"', '0'],
+    ['SELECT COUNT(*)::bigint AS row_count FROM "knowledge_graph"."Entity"', '7'],
+    ['SELECT COUNT(*)::bigint AS row_count FROM "odd""schema"."odd""table"', '3'],
+  ]);
+  let fail = false;
+  let logged = false;
+  const handler = vm.runInNewContext(`(${route[1]})`, {
+    dal: { getPool: () => ({ query: async sql => {
+      if (sql.includes('pg_database_size')) return { rows: [{ size: '1024' }] };
+      if (sql.includes('pg_stat_user_tables')) {
+        assert.match(sql, /schemaname as schema/);
+        assert.match(sql, /relid::text as relation_id/);
+        return { rows: tables };
+      }
+      if (fail) throw new Error('fixture permission denied');
+      assert(counts.has(sql), `Unexpected or unqualified count query: ${sql}`);
+      return { rows: [{ row_count: counts.get(sql) }] };
+    } }) },
+    console: { error: () => { logged = true; } },
+  });
+  let response;
+  const res = { json: value => { response = value; } };
+  await handler({}, res);
+  assert.strictEqual(response.available, true);
+  assert.strictEqual(response.totalSize, 1024);
+  assert.strictEqual(response.totalTableBytes, 96);
+  assert.strictEqual(response.totalIndexBytes, 32);
+  assert.deepStrictEqual(Array.from(response.tables, table => [table.name, table.rows]), [
+    ['Entity', 0], ['knowledge_graph.Entity', 7], ['odd"schema.odd"table', 3],
+  ]);
+  fail = true;
+  await handler({}, res);
+  assert.strictEqual(response.available, false, 'failed measurements must not become empty successful tables');
+  assert.strictEqual(logged, true);
+  passed++;
+  console.log('  ✓ database storage counts schema-qualified relations, duplicate names and measured zeroes; failures remain explicit');
+}
+checkDatabaseStorage().then(checkSplitDefaults).catch(error => { console.error(error); process.exitCode = 1; });

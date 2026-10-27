@@ -1,5 +1,1171 @@
 # OpenClaw deployment integration
 
+## Staged Frost rebuild
+
+`frost-core/` supplies the fresh candidate identity, shared voice, contextual
+Council personas and isolated rehearsal generator. It does not transplant
+legacy policies, reset production or change unrelated site features.
+The private integration snapshot stays separate from active staging files.
+See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
+critical migration work and the approval-required production cutover.
+
+### Native response efficiency
+
+`configure-model-efficiency.cjs` builds a pure candidate from an explicitly
+resolved private configuration and selected provider/model. For a configured
+reasoning model with native `qwen-chat-template` support, it makes thinking
+off by default, removes authored template booleans that would defeat native
+per-session overrides, and bounds the default Tool Search result count to
+three. It preserves tools-mode discovery, its maximum, all grants, fallback
+models, output/context budgets and unrelated configuration. It does not apply
+configuration or restart services.
+
+The generated workspace guidance explains schema discovery and exact
+`tool_call` envelopes; ordinary questions need no discovery. Directory mode
+is not a substitute: local-model qualification found that direct-name calls
+could flatten required nested arguments. Keep the existing native tool
+wrappers. The Frost conversation Thinking control uses native session
+settings for both typed and voice turns; binary providers show Off/On rather
+than invented reasoning levels.
+
+An isolated real-native qualification with a local Nemotron model and copied
+Frost guidance passed all twelve repeated direct-answer, nested-tool and
+source-unavailable cases with thinking off. Three explicit-On cases also
+passed with the actual inference flag enabled. In the repeated off runs,
+the simple answer's median first visible content was 364 ms and median
+completion was 579 ms. These are model-request measurements, not browser,
+voice or production end-to-end guarantees, nor proof of arbitrary external
+tool reliability. No speech, GPU, serving-capacity or architecture changes
+are required by this candidate.
+
+### Private native task continuity
+
+The existing owner-authenticated task detail route now includes `continuity`
+for private native chat tasks. It reconstructs the original goal, constraint
+provenance, exact task/session/run scope, current progress, bounded persisted
+event references, structured result handoff and the next observation or
+reconciliation step from existing task/event storage. It adds no schema,
+transcript mirror, execution plan, permission store or task dispatcher.
+User constraints remain in the original intent for OpenClaw to interpret;
+SNFX does not classify or manufacture a separate constraint plan.
+References do not grant authority, and a retained answer does not verify effects.
+
+Recovery only observes the reserved native run. Unknown outcomes remain pending
+and cannot cause another send, spawn or effect replay. A yielded root's visible
+acknowledgment is not a finalized continuation answer. The qualified native
+producer extends `agent.wait` with an exact successor-lineage envelope; missing,
+foreign, stale or unfinalized proof leaves the task reconciliation-required. Native session
+send/spawn/yield/history, scheduling, memory and approval authority are unchanged.
+
+`tests/native-task-continuity.js` exercises the actual SDK callback adapter,
+Fabric, existing private HTTP task route and disk-backed PostgreSQL-compatible
+storage across separate Node processes. Synthetic controls cover unknown and
+yielded outcomes, finalized successor answers/history, concurrent settlement, foreign
+owners/task/run/session/privacy bindings and zero repeated sends/effects.
+Planted yield, ownership, privacy and replay regressions must each fail their
+specific assertion. These are offline contract controls, not model execution,
+live model-directed execution or a production cutover.
+
+### Native continuation ownership and journal
+
+The native producer captures original `chat.send` physical session and lifecycle
+facts at the existing guarded prepared-session callback, then attaches them to
+the actual admitted execution in the native reply runner. The ordinary `agent`
+admission owner supplies the equivalent facts for successors. Native caller
+normalization retains those host-owned facts; neither `execSession` nor a later
+session/history read is used as original admission proof.
+
+Before native yield releases its requester, the existing child registry records
+retain the original requester and exact bounded batch/rearm generation.
+Successor identity is committed through the existing native registry mutation
+before native acceptance and execution. Only the exact native finalized visible
+receipt and bounded reply can settle that lineage. The native mutation kernel
+archives those facts before retiring registry rows in the same SQLite
+transaction. SNFX validates the envelope and atomically settles its existing
+task/history once; it never dispatches recovery work.
+
+`native-continuity-journal.mjs` owns the native shared-state journal, not an
+application execution or permission store. Membership is immutable within a
+generation, retries invalidate prior nonfinal admissions, and cancellation,
+rearm and lifecycle tombstones prevent stale proof from reappearing. A
+cancellation tombstone is unavailable proof, not an invented cancellation
+terminal. Incognito origins, successors and children are not retained.
+The exact readonly worker command is
+`{type:'subagents.continuity',runId,requester:{sessionKey,sessionId,sessionLifecycleRevision,agentId}}`.
+Existing native session authorization remains mandatory.
+
+Ordinary native session deletion invalidates the journal at the existing shared
+database deletion transaction. Context reset spans separate native agent and
+shared databases: it conservatively commits exact-generation revocation under
+the native lifecycle lease **before** resetting the agent database, with native
+session-source checks at worker transaction and commit. A failed or rolled-back
+reset leaves continuity unavailable; this is deliberately not a claim of
+cross-database atomicity. Missing original lifecycle identity remains
+unqualified, and reset cannot proceed on a missing revocation receipt unless
+the native owner proves the shared database absent.
+
+`tests/native-continuation-producer.cjs`, `tests/native-continuation-reset.cjs`
+and `tests/native-continuity-journal.js` are enrolled in `test:native-entry`.
+The opt-in source qualifiers in `scripts/qualify-native-continuation.cjs`,
+`scripts/qualify-native-continuity.cjs` and
+`scripts/qualify-native-continuation-runtime.cjs` cover pinned actual owner
+functions and disposable installed SQLite/kernel/worker paths. Their synthetic
+inputs do not establish model execution, external effects or production
+readiness. The runtime recipe prepares every pinned owner before writing any
+output and composes caller changes with the existing native authority bridge.
+
+## Native Home Assistant setup
+
+Official Home Assistant 2026.10.4's `/api/mcp/assist` endpoint supports the
+installed OpenClaw 2026.10.6 Streamable HTTP/OAuth client, including the selected
+Assist API's control tools. OAuth requires a hosted client metadata document:
+HA supports client-ID metadata documents, not dynamic client registration.
+The installed native CLI exposes the required setting. The legacy SNFX Admin
+MCP probe/list settings are **not** native MCP configuration or an OAuth store.
+
+**For an already-linked installation, inspect the existing linkage first.**
+Admin-backed Frost widget MCP settings can identify an existing private proxy
+endpoint with no bearer token, rather than HA's official OAuth endpoint. That
+link does not need a new client metadata document merely to remain usable.
+Resolve database-backed settings through exported `runtimeSettings` plus
+`resolveHomeAssistantTelemetryConfig` and the existing crypto owner; standalone
+container env and a legacy `settings.json` file are not authoritative after
+boot. Treat private URL paths as credentials: do not print them, copy them into
+committed configuration, or put them in process arguments. App-linked telemetry
+is not proof of native tool discovery or effect authorization. The following
+OAuth instructions are for an explicitly selected **new official connection**,
+not a migration or prerequisite imposed on an existing linked instance.
+
+`configure-homeassistant-mcp.cjs` accepts a private local JSON settings file with
+`serverName`, `url` (HTTPS `/api/mcp/assist`), `clientMetadataUrl` (HTTPS document
+URL), and `redirectUrl` (HTTPS or HTTP loopback callback). No token or password
+belongs in this file. Instance-specific URLs are not repository defaults.
+
+```powershell
+node .\integrations\openclaw\configure-homeassistant-mcp.cjs --settings C:\private\ha-settings.json
+```
+
+This prints the exact native command and public client metadata JSON; it does
+not connect. Host that JSON at the specified metadata URL (direct HTTP 200,
+UTF-8 JSON, no redirect; HA limits it to 10,240 bytes). Use `--apply` only on
+the authorized native execution host, with its normal native account/config
+environment. It runs supported `openclaw mcp add ... --no-probe`, which owns
+the settings lifecycle and refuses an existing server name. It neither replaces
+credentials nor authenticates, probes tools, reloads or restarts the gateway.
+An existing connection must be reviewed by its native settings/auth owner,
+not overwritten by this helper. Authenticate separately using the printed
+native `mcp login <serverName>` command in the authorized host environment.
+
+The pure `configureHomeAssistantMcp(config, options)` API is also available for
+private candidate composition. It preserves unrelated settings, existing
+enablement/tool gates and account definitions, rejects conflicting bindings,
+and does not apply the candidate. No read-only tool filter is added.
+Supported tool schemas depend on HA's actually loaded Assist intents; do not
+invent a universal `entity_id` argument or confuse current state with recorder
+history. Actual OAuth success, tool discovery and an explicitly authorized
+reversible entity action still require that installation's URL, metadata host,
+account and target. Shell approval does not establish MCP effect authorization.
+
+## Offline WhatsApp candidate remediation
+
+The existing native WhatsApp channel is retained. The separate
+`remediate-whatsapp-candidate.cjs` tool remediates only the three exact,
+SHA-256-pinned source files from
+[`jlucaso1/whatsapp-mcp-ts`](https://github.com/jlucaso1/whatsapp-mcp-ts)
+revision `ce9b144a2327d44f4288ee400503e2dc06c7d2d5`; obtain and retain the
+upstream license and remaining package files from that revision separately.
+Source mismatches and existing output directories fail explicitly.
+
+```powershell
+node .\integrations\openclaw\remediate-whatsapp-candidate.cjs --source-directory C:\private\whatsapp-src --output-directory C:\private\remediated-src
+node .\scripts\qualify-whatsapp-candidate.cjs --source-directory C:\private\whatsapp-src
+```
+
+The input directory contains original `mcp.ts`, `database.ts`, and `whatsapp.ts`.
+The first command writes patched source only; the second verifies CLI generation
+and non-overwrite behavior, then composes the actual generated handlers with
+in-memory SQLite and fake MCP/Baileys dependencies.
+It makes no network connection. It is not a package build or installed native
+authorization test. Ordinary unit coverage rejects unreviewed source without
+requiring external downloads; this separate source qualification requires the
+reviewed inputs and exercises the positive and denial paths.
+
+Changes remove external QR upload/browser opening and QR/message text logging;
+fresh pairing requires an injected private local `onPairingCode` callback.
+Without it the socket closes and pairing refuses. Broadcast/newsletter traffic
+is ignored rather than all groups, including legacy hyphenated group JIDs.
+Text sends retain actual returned message-ID
+checks, and optional `reply_to_message_id` quotes a stored message from the
+exact recipient chat. Incoming group quotes require a stored sender; stored
+media summaries cannot reconstruct actual media quotes and refuse rather than
+fabricate one. This does not remove the existing channel's media capabilities.
+
+`list_messages` and `search_messages` require an exact chat and explicit ISO
+`after`/`before` bounds (at most seven days), 1..100 messages per page and bounded
+pagination. Both use the same database boundary; search cannot bypass the
+history window by omitting a chat or searching account-wide. Search text is a
+literal case-insensitive substring of at most 512 characters, not SQL wildcard
+syntax. Results, including empty results, label coverage
+as incomplete local synced history, not account-wide completeness. Output is
+capped at 64 KiB UTF-8, query failures become MCP errors rather than empty
+success, and other query/context counts are bounded. `get_message_context`
+requires both `chat_jid` and `message_id`; identical IDs in different chats
+cannot select a different chat's context. The qualifier records input,
+generated-source and qualifier hashes alongside the controls. No auth/session files are
+copied, no account is paired and no channel or native approval policy is
+replaced. Packaging, a real private pairing UI/callback, reconnect lifecycle,
+native invocation/effect qualification and an explicit fixture recipient remain
+installation work; do not install or link this source candidate as if those
+steps had passed.
+
+## Native WhatsApp send/reply source candidate
+
+The official OpenClaw `2026.10.6` core image does not bundle the WhatsApp
+channel. At upstream revision `fe06181dc5ecc01cf8904abbfc26925925efefbc`,
+`extensions/whatsapp` declares the external `@openclaw/whatsapp` plugin.
+Its existing-channel outbound adapter supports text sends and `replyToId`,
+including group quotes. Its action runtime does not expose message-history
+read/search. The bundled `wacli` skill uses its own authenticated local store;
+it is not a route to reuse native-channel credentials. Preserve any already
+installed channel and its account/auth directory. Neither a core `message`
+tool listing nor these source controls prove that the channel is installed,
+linked, authorized or connected.
+
+The upstream quote cache is account/chat/message scoped, with a ten-minute
+TTL and 500-entry ceiling. In that exact source, an explicit reply with no
+cached original text/media silently becomes an ordinary unquoted send.
+`remediate-native-whatsapp.cjs` produces a separate, pinned source candidate
+that refuses an explicit reply lacking original quote content **before** the
+socket send. Ordinary unquoted sends and complete quotes keep their native
+behavior. This is a quote-semantics correction, not another permission gate.
+
+```powershell
+node .\integrations\openclaw\remediate-native-whatsapp.cjs --source-file C:\private\openclaw\extensions\whatsapp\src\quoted-message.ts --output-file C:\private\quoted-message-candidate.ts
+node .\scripts\qualify-native-whatsapp.cjs --source-directory C:\private\openclaw\extensions\whatsapp\src
+```
+
+Both commands require the exact reviewed public source. The candidate output
+must not exist; input files remain unchanged. The qualifier pins seven actual
+native source files, reproduces the original unquoted socket dispatch, then
+composes native outbound/quote/send code and the actual provider-ID normalizer
+with a fake socket. It checks direct/group quotes, wrong chat/account,
+missing/expired original, and missing provider ID. SDK receipt aggregation,
+native caller authorization and delivery hooks are explicit test shims, not
+qualified by this test. Provider acceptance is not recipient delivery.
+The ordinary `test:unit` chain includes source-pin refusal controls through
+`tests/openclaw-native-candidate.js`; positive source composition requires
+the separately retained public inputs, not a network download during CI.
+
+This is one replacement **source file for a build of the pinned external
+plugin**, not a complete package, installation script or new linked device.
+Retain the upstream package/license and remaining source files. Apply the
+candidate only to an isolated copy, build with that revision's native
+packaging, and qualify registration/effect authority before any cutover.
+The public npm lookup for `@openclaw/whatsapp@2026.10.6` returned 404 during
+qualification; do not substitute an unpinned latest package or claim an
+installed artifact from this source result. No package installation, login,
+account reset, auth copying or actual message send is performed here.
+The separately authenticated bounded-history MCP candidate above remains
+independent; it does not retroactively qualify native history or account
+readiness and is not automatically registered.
+
+## Pinned WhatsApp distribution and load preparation
+
+The exact `@openclaw/whatsapp@2026.10.6` version still returns npm `E404`.
+It **is** available from the official ClawHub code-package distribution:
+
+```text
+https://clawhub.ai/api/v1/packages/%40openclaw%2Fwhatsapp/versions/2026.10.6/artifact/download
+SHA256 a93cec7090b93842572530b562291c3c85c86123ab0ec55ad500687942f3a44a
+```
+
+The downloaded archive is 4,662,191 bytes, 1,680 regular files and 23,125,393
+unpacked file bytes. ClawHub metadata links it to the same pinned upstream
+`fe06181dc5ecc01cf8904abbfc26925925efefbc`, built with native `2026.10.6`,
+plugin API `>=2026.10.6`. Its verification tier is **source-linked, without
+provenance**, not a signed source-to-build attestation or authorization proof.
+Do not substitute npm's current beta tag or a different stable release.
+
+`package-native-whatsapp.cjs` accepts this exact archive and the exact upstream
+root `LICENSE` (MIT; SHA256
+`9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4`).
+It produces a **new private directory**, never an install. All archived runtime
+bytes stay unchanged except the compiled equivalent of the already-reviewed
+explicit-quote refusal, in `dist/.setup/group-session-key-BbTPosdy.mjs`.
+The root source license is added because the official archive lacks it;
+dependency license files remain intact. Package metadata adds the derivative
+receipt to its pack inventory without changing runtime entries or API ranges.
+The receipt records the original archive, changed file, dependency lock and
+every candidate file hash. This is a modified package, not the official artifact
+with its original integrity/provenance.
+
+```powershell
+node .\integrations\openclaw\package-native-whatsapp.cjs --archive C:\private\official-whatsapp.tgz --license C:\private\OpenClaw-LICENSE --output-directory C:\private\whatsapp-candidate
+node .\scripts\qualify-native-whatsapp-package.cjs C:\private\official-whatsapp.tgz C:\private\OpenClaw-LICENSE
+```
+
+The candidate includes `whatsapp-runtime-lock.json` as `package-lock.json`:
+SHA256 `6c7b25e93a92cedf6c05cc781252a16a77f96590cc81fbdf5b16581497881617`.
+This generated public dependency lock pins native-default peer selection,
+including optional image dependencies, without a Git dependency or copied host
+SDK. Prepare only the separate candidate directory with
+`npm ci --ignore-scripts --omit=dev --no-audit --no-fund`. No lifecycle script,
+native npm admission setting, production directory or account store is changed.
+The native base lacked `audio-decode`; discovery alone would have missed this
+dependency prerequisite. Do not regenerate the lock implicitly or add
+`--legacy-peer-deps`: the earlier legacy-peer lock failed default `npm ci`.
+**`npm pack` excludes `package-lock.json` even when a directory has one.**
+An npm tarball is not this dependency-locked prepared directory. The bounded
+native npm check also refused a shrinkwrap-only input; no shrinkwrap support
+or reproducible tarball installation is claimed.
+
+Actual package imports and compiled quote refusal passed in a dedicated,
+network-none/read-only UID1000 disposable using parent `c4fd4b68` native image
+`sha256:618575760bd31974ff7ba4af82acdee9f51f5d9453a0cfd890bc76fe9fc6552a`.
+It had no native state/auth mount, channel configuration, Gateway, pairing or
+model. The dependency build used only its own directory and public package
+downloads; the subsequent import check had no network. The probe imports
+`index`, setup, channel plugin, runtime setter and action runtime against the
+actual host SDK, **without invoking registration, startup, login or send**:
+
+```text
+node qualify-native-whatsapp-load.mjs <candidate-package> <native-host-root>
+```
+
+The disposable check linked only its own candidate's `node_modules/openclaw`
+to `/app` to resolve the existing host SDK; it did not install or copy another
+host. The probe checks the exact host version, resolved SDK path, dependency
+lock and patched quote module. This is package/import compatibility, not native
+plugin-installer selection, active registration, existing-account custody,
+reconnection, message delivery or effect-approval acceptance. Those remain
+explicit installation/cutover prerequisites; do not install over an existing
+channel or replace its authentication merely because this check passes.
+
+### Separately authenticated bounded-history prerequisites
+
+The history candidate remains separate from that native channel. Its exact
+upstream `ce9b144a2327d44f4288ee400503e2dc06c7d2d5` has a v3
+`package-lock.json`, SHA256
+`163f4b5b464c95cf6a80f6158d12946c6f9758c7ce73f08d617d42403e98db99`.
+A full private source candidate was assembled with the original entry and
+lock, without running the entry. Native npm `12.2.1` has `allow-git=none`:
+`npm ci --ignore-scripts --no-audit --no-fund` refused **`EALLOWGIT`** on
+locked `libsignal` Git commit
+`d13b6622a208d3037a98b6f447bbde70261c39a9`. The lock also contains the Git
+eslint-config commit `326b55f2842668f4e11f471451c4e39819a0e1bf`.
+Transport-only rewriting to public HTTPS does not change their Git package
+type. No native package-source restriction was relaxed or unpinned replacement
+selected. This is an evidence-backed dependency-build blocker, not a failed
+WhatsApp login or an empty-history result.
+
+Upstream declares ISC in `package.json` and README but has no standalone
+`LICENSE` in that exact tree. Retain that declaration and resolve an appropriate
+license/notice bundle before redistributing a history package; do not invent an
+author notice. The upstream Dockerfile uses an unpinned `npm install` and global
+`ts-node`/TypeScript, so it is not a reproducible alternative to the refused lock.
+Its original `main.ts` starts a WhatsApp connection before MCP transport, and
+the remediated socket requires a private local pairing callback when no linked
+credentials exist. Do not run it as a read-only package probe, reuse native
+channel credentials or pair another linked device without explicit authorization.
+Packaging, private state paths, requester/effect authority, reconnect lifecycle
+and the independently authenticated history account remain unqualified.
+
+## Keeper native knowledge bridge
+
+The optional `snfx-keeper-native/` plugin calls the separately mounted,
+read-token-protected `/api/frost/keeper-native` router using native
+`main`/session/run identity. The server derives the data owner only from one
+active native invocation. The current plugin exposes ontology/entity/observation/
+state reads, AGE traversal and pgvector search, plus inventory reconciliation,
+entity resolution, observation corrections/retractions, expiring state writes
+and semantic indexing. Writes use the separate write credential and native
+invocation/permission checks; observation retraction requires native destructive
+approval. Ordinary knowledge writes do not add a blanket approval prompt.
+
+Parent mount, service-auth middleware, extension dependencies, and isolated
+qualification requirements are documented in
+[`docs/keeper-native-integration.md`](../../docs/keeper-native-integration.md).
+
+## Durable native terminal recovery
+
+The pinned runtime build installs `durable-terminal-receipts.cjs` and
+`durable-terminal-store.mjs` through the existing `upgrade-runtime` recipe.
+The upstream OpenClaw 2026.10.6 `agent.wait` cache retains outcomes for only
+10 minutes. The derivative stores the same native-normalized terminal snapshots
+in `run-receipts/terminals.sqlite` under the native `resolveStateDir()` directory
+and reads them through the existing `agent.wait` method after cache expiry or
+process restart. No new endpoint, grant, approval, policy switch, planner, or
+execution path is introduced. The build verifies the exact upstream owner and
+resolver bytes before patching; changing native versions requires requalification.
+
+SQLite commits are synchronous and atomic. The private directory/file use
+owner-only permissions. Receipts include normalized reply text and must be
+backed up and protected like native session data. Incognito and unbound
+observations stay volatile. Existing begin-run processing invalidates the
+previous snapshot for a reused run ID. Existing native identity deletion,
+reset, replacement and move publications remove the old session's journal
+rows with SQLite secure deletion enabled. Storage errors are errors, not
+successful empty receipts. Session ID, current sharing authorization, native
+outcome normalization and SNFX's exact run/session/receipt checks still apply.
+
+An exact visible native completion receipt can resolve a requested cancellation
+as **completed**, not cancelled; the saved reply is recovered once through the
+existing atomic task/history path. Late cancellation-status writes cannot
+reopen a settled native task or publish stale unconfirmed diagnostics.
+An actual native abort remains lifecycle
+confirmation only, never proof that external physical effects stopped.
+There is no reconstruction of outcomes that were already lost before this
+runtime build: missing receipts, idle sessions and bare wait timeouts remain
+unknown, and do not unlock unsettled tasks.
+
+## Admitted agent-run plugin authority
+
+The pinned `upgrade-runtime.Dockerfile` builds `agent-run-authority.cjs` and
+`plugin-effect-context.mjs` into the derivative while root, before syntax checks
+and the final node/browser qualifier. It reproduces the five reviewed dist
+outputs from patch SHA-256
+`f5194115598a530dd3cdf846e08aca3838c0963e2a85a0d98286521aef903e11`.
+Four input hashes, all five output hashes, and three native supporting-module
+hashes are mandatory. Missing/ambiguous anchors, drift and reapplication refuse
+before the existing staged writes. Only the named dist targets are prepared;
+the terminal patch is not applied twice. The new module's reviewed CRLF bytes
+are reproduced explicitly, independently of the repository's LF checkout.
+
+This bridge is **only for actual admitted embedded agent runs**. It forwards
+the host's run ID into the plugin factory and captures a permission reader in
+the actual coding-tool hook. The existing native current-run assertion remains
+the guard; no run ID, permission, policy or operator authority is invented.
+Execution retains the native host-selected read-only session database plan,
+checks session ID and lifecycle revision, and intersects initial/current native
+permission modes on every read. Missing session authority refuses rather than
+masquerading as a real row with default permissions. Policy narrowing, source or
+lifecycle replacement, run revocation and scope exit invalidate effects; scope
+exit releases the retained native claim. Plugin grants, exact arguments,
+approval, cancellation, finalization and one-use effect checks remain unchanged.
+
+Offline controls run in `test:unit` via `test:native-entry`; they use an explicit
+synthetic host adapter around in-memory SQLite and inert Keeper transport.
+`qualify-agent-authority.mjs` additionally checks exact installed hashes, module
+imports, real native admission/revocation and the real disposable native
+SQLite owner/retained reader. Run it only in an owned network-none, read-only,
+UID1000 derivative container with private writable `/tmp` tmpfs, mounting this
+qualifier read-only. It refuses without `SNFX_AGENT_AUTHORITY_DISPOSABLE=yes`.
+Its `--source-controls` mode instead uses the exact pinned official upstream
+image: it copies only named public build inputs into private `/tmp`, tests
+all input/output drift and reapplication, then exercises the actual complete
+`patchRelease` entry point, exact outputs, terminal preservation and file
+ownership. Neither mode modifies `/app` at runtime.
+It never starts a Gateway or invokes a model/provider/device/real tool effect.
+These are host-owner authority controls, not full Gateway/model/tool-write
+acceptance or production qualification.
+
+Operator `tools.invoke` is a separate boundary and is not widened by this
+bridge. A baseline direct-operator v2 invocation can succeed independently;
+full operator live-policy hook coverage is not established here. The shared
+board failure was a stored `agent_key` NULL (Council persona depending on
+absent legacy role rows, fixed in 87114b8); it was not an operator-context
+issue. No installation, production restart, shared fixture change or external write
+is part of this build qualification.
+
+Keeper tool permission contract (enforced by `tests/openclaw-keeper-native.js`):
+read and write credentials are separate and never fall back to each other;
+write inputs are a closed schema, so persona, skill, approval, authorization
+or credential fields are rejected and never grant authority; routine reads and
+ordinary writes need no added prompt and follow native policy; retraction
+approval binds the exact operation, target and full-input SHA-256; each write
+binding is single-use and revalidates native session, policy mode, plugin
+config and expiry before dispatch. The controls use a fake fetch (synthetic
+transport) with the real plugin source.
+
+## Native tool activity
+
+The conversation callback projects bound native tool starts and result failures
+into the existing persisted `task.progress` feed. Only a safe tool identifier,
+fixed status code, run binding and generated summary are included: never tool
+arguments, result bodies or raw error text. Receiving a result is not a claim
+of successful external effects or a complete native tool audit.
+
+The native `tool_call` wrapper forwards its concrete result with a different
+call ID. Its `parentToolCallId` links the inner result to that wrapper. Identical
+typed widget intents from that pair are presented once; separate concrete calls
+remain separate, even when their intents match. This follows the pinned
+OpenClaw source's `tool-search-runtime.ts`, `tool-search.ts` and
+`embedded-agent-subscribe.handlers.tools.completion.ts`, not ledger row shapes.
+
+## Primary Frost native candidate (no live cutover)
+
+Frost is the identity/guidance of OpenClaw native `main`, not another agent
+service, planner, router or orchestration layer. `build-native-candidate.cjs`
+is offline configuration tooling: it creates a separate private candidate,
+never installs, restarts, applies configuration, copies prompts or executes
+integration actions. Export a **resolved** configuration using the installed
+native runtime first; nested `$include` directives are rejected, not guessed.
+Use a private directory outside the checkout with owner-only permissions/ACLs:
+both input and output can contain credentials.
+
+```bash
+node integrations/openclaw/build-native-candidate.cjs \
+  --source /private/resolved-openclaw.json \
+  --output /private/candidate-openclaw.json
+```
+
+The output must not already exist. The pure API is
+`require('./build-native-candidate.cjs').buildNativeCandidate(resolvedConfig)`.
+It leaves input untouched, is idempotent, and preserves parent-provided fresh
+workspace/agentDir pointers. The measured schema is OpenClaw 2026.9.8
+build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
+`agents.list`. `main` must already exist.
+
+The candidate preserves all identities, model/provider definitions (including
+Ollama/vLLM and native GitHub Copilot runtime mappings), auth profiles, MCP
+connections, Signal/WhatsApp channels, plugin configuration/credentials and
+native transport settings. It preserves native tool profiles,
+allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
+a configured profile it defaults to native `tools.profile: "full"`; enabled
+plugins do not automatically acquire optional-tool grants. It makes
+`main` the native default agent id (legacy `default` markers are removed because
+installed OpenClaw rejects them under explicit ownership) and retains
+`agents.ownership: "explicit"`. It does not create wildcard worker grants.
+Workers are exceptional, not a prerequisite for crossing a domain boundary.
+Native shell host/sandbox, exec approval and elevated settings are preserved,
+not replaced with an assistant-imposed ask-always or read-only posture. Existing
+native exec-approval persistence is separate and must also be qualified.
+
+Microsoft Graph policies remain unchanged: catalogue enablement must not union
+one persona's grants into other identities. Candidate generation preserves
+each service's exact per-agent Graph policy; no cross-identity grant-union
+helper is provided. GitHub, M365, messaging and device integrations are not
+read-only products merely because an acceptance check exercises only reads.
+
+### Skills and capability composition
+
+The Athena image carries `frost-core/`, its candidate builder, guidance-sync
+helper, and the FORGE/GRID contracts under `/app/integrations/openclaw/` on both
+fresh installs and app upgrades. This is delivery of reusable configuration and
+policy sources, not a live Gateway configuration apply. Private native state,
+credentials and generated snapshots stay outside the image. Existing native
+configuration is changed only through a separately qualified guarded migration;
+an app restart never overwrites OpenClaw workspaces, grants, memory or schedules.
+
+Native Tool Search defaults to enabled `tools` mode only where no explicit
+setting exists. Existing disabled discovery, directory mode, limits, MCP
+include/exclude filters, plugin load/allow settings and native approvals survive.
+Discovery does not authenticate an integration or authorize an effect.
+No SNFX capability router, persona permission map or model receipt is added.
+
+The complete target packages one identical `capability-composition` method in
+every fresh workspace, separate from the unchanged credential-free rehearsal.
+It teaches source-backed skill loading, exact native catalogue IDs and
+object-shaped deferred calls across domains, with native refusals preserved.
+It does not grant tools, add persona-specific routing, change global skill
+entries/load directories, or activate Workshop learning. Keeper packaging also
+does not broaden existing plugin allowlists or optional-tool grants; a disabled
+Keeper entry stays disabled.
+
+Native memory settings and selectors are preserved as supplied in the source
+configuration, but packaging does not enable memory, import memory contents or
+add memory tools to an allowlist. Qualify local embedding, eligible recall
+sources and privacy boundaries before explicitly enabling a memory capability.
+The isolated rehearsal remains memory-free.
+
+Unknown-provenance native selectors are **not** assumed to be intentional user
+policy or known generated legacy restrictions. `preservedPolicyPaths(source)`
+reports their exact configuration paths; the complete target manifest adds
+`policyReview` with reasons. Review those before retiring generated boundaries.
+Agent/default `skills` lists affect method discovery, not executable rights;
+preserving an ambiguous old list may still hide a shared workspace method.
+Consequently a candidate with unresolved selectors is not evidence of complete
+cross-domain readiness for that installation.
+
+At pinned native revision `fe06181dc5ecc01cf8904abbfc26925925efefbc`,
+Workshop methods bypass agent skill selection but still honor
+`skills.entries.<key>.enabled: false`. Native `skills.allowBundled: []` means
+no bundled allowlist, **not** disabled bundled skills; the isolated rehearsal's
+explicit `frost-context` skill selection is its discovery limit. Learned
+methods do not bypass tool policy or acquire authoring permissions.
+
+`scripts/qualify-skill-capability-runtime.cjs` verifies thirteen exact public
+source hashes, then executes unchanged native policy/group expansion,
+MCP filter, catalogue lookup and skill-selection code with synthetic tools.
+Retain source files from that revision in a private directory flattened as
+`src--agents--tool-policy-match.ts` etc.; `PINS` exports the complete input list.
+
+```powershell
+node .\scripts\qualify-skill-capability-runtime.cjs C:\private\native-public-source
+```
+
+Controls cover core/MCP/plugin cross-domain exact discovery, every layered
+denial, MCP exclusions, runtime empty caps, unknown/guessed IDs, current-catalogue
+loss, disabled skills, bundled filters and reusable Workshop selection.
+Native ID dispatch stops at an **inert scheduling shim**: no tool effect,
+approval hook, schema validator, live plugin loader, credential, network,
+Workshop publication or installed runtime is qualified. String-normalization,
+metadata/eligibility and SDK/audit dependencies are explicit fixtures.
+Ordinary `test:unit` enrollment through `test:unifi` includes candidate positive/
+negative controls and source-pin refusals without downloading public code.
+
+UniFi connection settings and `enableWrites` are preserved. Plugin
+`config.authorityMode: "frost-primary"` lets `main` use UniFi directly.
+Without it, legacy `grid` ownership remains; unknown modes fail closed.
+Optional tool discovery does not resolve credentials. Current-invocation,
+session/run/call binding, bounded arguments, parameter-finalization,
+cancellation, config-scope revocation and one-use execution checks remain.
+Each mutation still requires native plugin `allow-once`/`deny` approval,
+never a model-authored receipt. Do not rerun the legacy GRID installer over
+a primary-Frost candidate.
+
+Tool registration is not effect-contract qualification. A source-only check
+of official OpenClaw 2026.10.6 found that its agent-run hook context does not
+supply the live `getPermissionMode` getter required by the current UniFi and
+Keeper write-tool preparation. Its plugin factory context also omits Keeper's
+run identity. These compatibility gaps must be resolved with supported native
+invocation/approval authority and exact argument binding, not a synthetic
+permission getter or removed checks. They are not intended read-only product
+limits, and this source observation does not establish the behavior of another
+installed version or a compatibility-adapted fixture.
+
+**A generated candidate is not a qualified production reset.** In an isolated
+runtime matching production, validate configuration and prove optional-plugin
+discovery, main reads, and denied/expired/changed/replayed effect controls with
+fake credentials/transports. Qualify each MCP/plugin effect contract
+separately: `tools.exec.ask` covers shell execution, **not** MCP calls, Graph
+sends or other plugin mutations. `approvals.exec` and `approvals.plugin`
+configure separate native approval forwarding, not a universal effect gate.
+A missing MCP/plugin gate is a native-runtime/integration blocker, not
+permission to simulate enforcement in SNFX. Enabled plugin IDs do not
+override plugin-local authorization or plugin load allow/deny controls.
+
+Bindings, Talk, heartbeat/cron, channel sender gates, MCP/plugin-local
+authorization, skills and persona guidance are not rewritten by this
+integration-only builder. Parent target assembly must explicitly route owned
+surfaces to main and disable schedules during qualification. Preserved
+specialist routing or local plugin restrictions can still block primary
+operation. Compose this API with the fresh-guidance rehearsal, qualify those
+surfaces separately, and obtain owner approval before any live cutover.
+
+### Reusable defaults and private local guidance
+
+Repository `frost-core/guidance/FROST.md`, `VOICE.md`, personas and ENVOY
+instructions contain reusable architecture/methods, not a particular user's
+name, signature, employer alignment, newsletter format or personal voice.
+Personal identity and communication preferences belong in the installation's
+existing Admin-backed user settings or explicit untracked native deployment
+inputs. These builders do not read Admin tables, introduce a prompt loader or
+deploy anything.
+
+`createStage(source, { guidance })` accepts a complete object with exactly
+`'FROST.md'` and `'VOICE.md'` string values. Both files must be nonempty, valid
+text of at most 64,000 UTF-8 bytes each. Their exact bytes are shared across
+the native agents and hashed into the existing projection/manifest. Omitted
+guidance produces a generic isolated rehearsal, with
+`manifest.guidanceOrigin: "repository-generic"`; explicit inputs produce
+`"explicit-local"`. Empty or partial input fails, rather than silently
+falling back. The CLI equivalent is:
+
+```bash
+node scripts/stage-frost-rebuild.js \
+  --source /private/resolved-openclaw.json --output /private/new-rehearsal \
+  --guidance-directory /private/native-profile
+```
+
+`createTarget(source, options)` now requires either that complete local
+`guidance` object or `useGenericGuidance: true` for a deliberately generic new
+installation, never both. It preserves an existing configured main identity.
+It does not infer a personal profile from the repository author or replace
+installed identity/voice files as a side effect of an update.
+
+**Existing-installation migration is explicit and not executed here.** Before
+any coordinated candidate rollout, privately back up the currently effective
+native identity/voice files and projections, export any intended Admin-backed
+values through the existing settings mechanism and materialize the complete
+local `FROST.md`/`VOICE.md` pair outside the checkout. Retain the personal text
+and existing native authority; verify source hashes and review intended
+architecture changes before a fresh candidate is built. Do not deploy generic
+repository defaults over those installed files or commit the local profile.
+Existing schedules, credentials, permissions, conversations and Boards are
+not migrated by this source change.
+
+New disabled board/inventory candidates use generic UTC unless a local time
+zone is supplied. Inventory builders also accept an explicit `cron` expression.
+Existing installed jobs retain their actual cadence/time zone; do not recreate
+them from generic defaults during an upgrade.
+
+`configurePrivateMemory` takes its endpoint only from the explicitly configured
+`models.providers.ollama.baseUrl`; no installation IP or port is supplied.
+`createIsolatedTalkProfile` now requires `modelBaseUrl` explicitly. Both use
+`local-endpoint.cjs`: HTTP(S), no embedded credentials/query/fragment, an Ollama
+origin or Talk `/v1` path respectively, and a local literal address or local
+service name. Loopback, RFC1918, IPv6 ULA, Docker single-label names and
+`.local`/`.internal`/`.home.arpa`/`.localhost` names are supported. This syntax
+validation does not prove DNS routing or service readiness; keep local routing
+and egress under the deployment's control. Empty, external or malformed
+endpoints fail. Main-only recall, excluded chat types, no external fallback,
+and isolated Talk's disabled tools/schedules/memory remain unchanged.
+Copy the shared endpoint helper alongside these source builders when using
+them in a disposable qualifier.
+
+ENVOY draft preparation now requires an explicit absolute local voice path
+in publisher plugin `config.envoyVoicePath` or local
+`SNFX_ENVOY_VOICE_PATH`. Preserve the already-installed personal voice file and
+set that pointer before a future publisher reload. Missing configuration
+blocks drafting before voice reads, public research or model completion; it
+does not disable unrelated presentation tools. The native adapter still
+freshly hashes/rechecks the file before acknowledgement and never rewrites
+it. No generic voice file or another user's vault is an implicit fallback.
+
+## Direct UniFi ownership
+
+`snfx-unifi/` implements native GRID-owned Network and Protect API reads.
+Unlike the former `readonly-health-facade.mjs`, it never discovers or executes
+an MCP tool. `configure-unifi-direct.mjs` verifies authenticated direct health
+reads before writing the exact agent/plugin cutover. The old facade installers
+are legacy rollback tooling, not a second execution route.
+
+See [UniFi direct migration](../../docs/unifi-direct-integration.md) for
+provisioning, trust, staged scope, acceptance and rollback. Do not remove live
+hub upstreams merely because an API probe succeeds: first verify the installed
+GRID tools and the authenticated SNFX result path.
+
+## Frost selectable Nemotron
+
+Set `NEMOTRON_BASE_URL` on the SNFX server to the deployed vLLM HTTP origin
+(an optional `/v1` suffix is accepted). Frost's local model catalogue adds
+`nemotron` only when that endpoint advertises it. Selecting it routes ordinary
+chat, streaming voice chat and MCP chat calls to vLLM without forwarding the
+Ollama API key. Other models keep their existing endpoint and default.
+Nemotron requests disable thinking and reserve at most 1024 output tokens;
+vLLM enforces its deployed 8192-token context ceiling. Oversized requests fail
+explicitly; this direct route does not install experimental OpenClaw compaction
+or exact-token adapters. An unavailable selected Nemotron never silently routes
+to an Ollama model.
+
+## Native OpenClaw model selection and Copilot account
+
+Frost's **Agent > OpenClaw** model picker uses the authenticated Gateway's
+`models.list` catalogue, not the separate Copilot work-agent harness. Only
+available text models using OpenClaw's native runtime are selectable. This
+includes `github-copilot/*` subscription models and configured local models.
+Leaving **OpenClaw default** selected preserves existing agent defaults.
+Explicit selections travel on each `agent` request and are saved on durable
+tasks; they do not replace global OpenClaw model settings. Copilot selections
+are labelled as cloud execution. Spoken turns carry the same selected model.
+Specialist handoffs retain their own configured models rather than rewriting
+every agent's model policy.
+Native work, including **OpenClaw default**, uses OpenClaw's own orchestration.
+The non-executing intent classifier can use the configured local routing model
+for providers without a routing interface; it never replaces the selected
+answer model. Explicit Home Assistant controls and required connector telemetry
+keep their existing checks.
+
+The deployed native OpenClaw default is `vllm/nemotron` for every configured
+agent, with no automatic model fallback. Qwen is removed from OpenClaw's
+configured provider catalogue; this does not delete Ollama model files or
+change the separate SNFX Direct/local and Scout/work-agent configurations.
+Explicit native Copilot selections remain available. The Nemotron deployment
+was measured on 2026-10-23 with a 32768-token context and an 8192-token output
+ceiling, with reasoning enabled; changing defaults does not make oversized
+canonical agent prompts fit or install experimental compaction repairs.
+Native terminal context-overflow failures are surfaced as `context_overflow`
+with a bounded explanation, not a generic Gateway error or a claim that a new
+conversation necessarily fixes oversized runtime guidance. Raw provider
+diagnostics are not copied into the user-visible result.
+
+#### Native dashboard tool-calling qualification (2026-10-23)
+
+The first two one-off daily jobs did not update their five intended private
+boards. Keeper's four existing rows retained their old timestamps/provenance;
+Curator's board remained absent. Nine other jobs were not run. Their ordinary
+08:00 Europe/Amsterdam schedules, default model and grants were not changed.
+
+The exact native SQLite traces and correlated private runtime log distinguish
+two failures:
+
+- Keeper's normal generation was clamped from requested output 8192 to 847
+  because the native character heuristic estimated input 31920. Actual provider
+  usage was input 24481/output 847, finishing with `length`; the full 8192
+  would fit the 32768 context at that measured input. Isolated finalization
+  then used input 13383/output 8192, all reasoning, again ending with `length`.
+  The final `NO_REPLY` was the runtime delivery mirror, not a successful model
+  publication. No publication call occurred.
+- Curator called the discovered `presentation_publish_board` name directly
+  three times instead of `tool_call` with its discovered ID. Every call returned
+  `Tool presentation_publish_board not found`, before publisher validation.
+  Its `executive` argument was a JSON string rather than an object.
+
+An offline synthetic qualifier feeds XML through the installed vLLM
+`qwen3_coder` parser, then feeds its JSON through the installed OpenClaw terminal
+argument decoder. An undeclared direct function has no parameter schema, so
+the parser retains `executive` as a string. A declared `tool_call` with
+`args: object` preserves nested objects; a known direct object schema is the
+positive control. No tool dispatch or model inference occurs. Run
+`python3 tests/nemotron-tool-parser-replay.py` in the installed vLLM environment,
+then pass its JSON output (or a fixture file) to
+`node tests/nemotron-tool-replay.cjs <installed-ai-dist> <fixture>`.
+An optional third argument, `<installed-native-dist>`, also exercises the
+installed Tool Search preparer with synthetic board parameters inside a correct
+`{id,args}` envelope. The native terminal decoder preserves that envelope, and
+the preparer leaves a top-level selector unchanged. Selectorless, doubly
+wrapped and planted envelope-stripping controls distinguish native preparation
+from model generation. This check executes no tool and cannot attribute a
+historical selectorless call or a no-tool timeout to the model or transport.
+The no-argument unit variant checks synthetic wire fixtures only, not the
+installed parser. These controls do not recover historical raw HTTP/SSE or
+prove the exact model-generated XML; they do not justify SNFX coercion or
+publisher authorization changes.
+
+Generated native board-job messages now require deferred publication calls to
+use the declared `tool_call` wrapper with the exact discovered ID and object-
+shaped arguments. This targets Curator's measured
+`Tool presentation_publish_board not found` failure without changing native
+tool discovery, publisher validation or board authorization. It changes only
+source-generated job prompts; existing installed cron prompts are not rewritten
+by this source change and need parent-coordinated rollout before they can
+benefit.
+
+The next bounded live acceptance, 2026-10-24, reproduced the same routing fault
+in Nexus job `ba980232-778f-49b3-99ae-de6b992c83d3`
+(`manual:ba980232-778f-49b3-99ae-de6b992c83d3:1792861383447:4`). Its stored
+1,671-byte prompt (SHA-256
+`e729dbb3ffa3d639f9f1cd2afa4b4ff72689a9b42c7e04ba2aff0fa82387fe28`) had no
+`tool_call` or deferred-tool instruction. `tool_search` returned publisher ID
+`openclaw:snfx-board-publisher:presentation_publish_board`, but the model called
+the bare `presentation_publish_board` name three times. Each request had
+object-shaped arguments with keys `boardId`, `body_md`, `persona`, `summary`,
+and `title`; each returned `Tool presentation_publish_board not found` before
+publisher dispatch. No board row or publication receipt was created for either
+authorized Nexus target, and the six `instance_settings` rows were unchanged.
+The source-generated prompt also contained an ambiguous final direction to
+publish "through the discovered ... tool"; it now explicitly requires
+`tool_call` with the exact ID and schema-shaped object arguments and forbids
+direct invocation by function name.
+
+The owner-authorized message-only CAS rollout preserved the existing job's
+schedule, identity, grants, model and delivery. Its one corrected run
+`manual:ba980232-778f-49b3-99ae-de6b992c83d3:1792862434614:1` settled `ok` and
+used the exact deferred publisher ID through `tool_call`. Independent database
+reads confirmed only the intended Nexus Daily Brief and Open Loops publication
+rows, with session provenance matching
+`a93a0263-a2fb-41a0-be23-18a09aea27c4`. This proved dispatch and storage, **not**
+substantive completion: both bodies merely said "This board provides ..." with
+no source-backed agenda or open loops. The trace read workspace guidance and
+the presentation catalogue, searched `daily-brief` as a tool and never read
+mail, calendar or commitment evidence. The catalogue lists widgets/personas,
+not existing durable board IDs or private source content.
+
+`frost-core/automations.cjs` now exports `NEXUS_SOURCE_GUIDANCE`, shared by
+generated Nexus jobs and a bounded installed-message correction. It requires
+actual dated source reads, claim-to-record identity/status/time matching,
+explicit freshness/scope and missing-source reporting, and distinguishes
+storage receipts from source-quality completion. It does not enforce a new
+SNFX planning or permission layer. Offline tests verify the guidance and
+message-only CAS contract; they do not prove model compliance or source quality.
+For an existing job, use a fresh revision-bearing `cron.get` record, a private
+full backup and `guidance-sync.cjs` `replaceExact` to insert this block after
+the single `Read evidence and prepare board content; ...` paragraph.
+Use `cronMessagePatch` and `verifyCronReadback`; stop on a missing/duplicate
+anchor, stale revision or any other semantic delta. This evidence correction
+has not yet been deployed or rerun.
+
+Future coordinated acceptance must match each persisted factual agenda or
+open-loop item to the actual native source result's stable identity/link,
+date/time zone, status and observation time, plus the exact publisher
+session/target receipts and independent database readback. A long body or a
+source-looking label is not a substitute. A real empty query qualifies only
+for its checked scope; missing tools, failures and uninspected pages must stay
+visible. A dated unavailable report can truthfully expose the blocker but
+cannot pass source-backed completion. No fabricated replacement or automatic
+retry is authorized by these source changes.
+
+For private operator observation, `scripts/openclaw-native-cli.cjs` replaces the
+stale disk-settings credential lookup. Run it on the Docker host with explicit
+local `SNFX_APP_CONTAINER` and `OPENCLAW_CONTAINER` environment values and the
+same native CLI arguments as the retained helper. No container discovery or
+installation-name default is used. It reads only the authoritative
+PostgreSQL `system/settings` and `secrets/integrations` rows in the app container,
+uses the app's `runtimeSettings` decryption and `gatewayRuntimeEnv` translation,
+and forwards only the resolved endpoint/password privately over stdin to the
+existing native CLI in `openclaw`. No schema initialization, settings import,
+secret output, pairing or scope edits occur. Existing native device metadata
+and scopes remain owned by that CLI. Failed/missing/decryption-invalid PG
+settings stop before invoking it, rather than falling back to legacy disk data.
+This helper grants no authority: only the specifically authorized read methods
+may be used while a production lane is held elsewhere.
+
+The existing exact-tokenizer fetch wrapper runs after native payload assembly;
+the supported `onPayload` callback also runs after the native heuristic clamp.
+The version-pinned 2026.10.6 image patch now skips only that context-estimate
+clamp when all four native conditions match: managed mode,
+`openai-completions`, provider `vllm`, model `nemotron`. The same build patch
+must install the managed client's exact-tokenizer wrapper; it refuses a missing
+wrapper anchor, changed model ceiling, changed estimator, unsupported version,
+ambiguous/repeated anchor or already-patched release. The preceding model
+`maxTokens` clamp remains intact. Exact tokenization still enforces
+`min(model.contextWindow, server max_model_len)` and rejects overflow before
+completion; it does not silently truncate or alter reasoning, tools or payload.
+Other managed requests that enter this native explicit-proxy heuristic retain
+it unless all four target conditions match. The compiled direct request builder
+does not run that heuristic; its output budget is unchanged, and the patched
+direct client still rejects exact-token overflow before completion. The image
+patch fails closed if either exact-token wrapper anchor is absent. The pinned
+package ships compiled `.mjs` transport files, not the
+upstream TypeScript source, so no TypeScript source file is patched.
+
+Offline controls cover the Keeper-measured 24481-input/8192-output case, the
+24577+8192 overflow, configured model output ceiling, heuristic retention for
+non-target managed requests on explicit-proxy endpoints, missing-wrapper and
+upstream-drift refusal, repeat application, and unchanged thinking/tool payloads. The offline
+`tests/nemotron-budget-builder-runtime.cjs <disposable-extracted-app-root>`
+qualifier applies the patch to a pristine extracted image copy and runs the
+actual compiled builder with both patched clients and mocked tokenizer/HTTP;
+it is not a production deployment or inference test. This corrects premature
+managed context estimation only; it does not solve Curator's wrong tool route
+or finalization exhausting its reasoning budget. The patch is source-controlled
+for image builds, not itself evidence of deployment.
+
+The corrected Nexus acceptance run on 2026-10-24 still failed before reading
+mail, calendar or task records. The exact guard rejected 24658 input plus 8192
+reserved output against the configured 32768-token window. Native recovery did
+attempt compaction, but its 6553-token summarization budget ended without
+visible summary text; the safeguard preserved history and stopped. Neither
+target Board changed. This is not substantive daily-publication acceptance.
+
+That trace also exposed a separate, losslessly removable duplication in native
+deferred `tool_call`: the presentation catalogue's complete JSON text was
+serialized alongside an identical structured `details` object. The pinned
+image patch now projects that model-facing result only once, and only when
+there is exactly one text block whose text equals the JSON serialization of
+plain, complete JSON details. Nonidentical content/details, extra blocks,
+images, non-JSON values, accessors and serialization hooks retain the original
+projection. Error flags, completion flags and all other result fields stay
+intact. Original native receipt/UI details are retained separately; no source
+record, provenance, range or truncation marker is removed. The patch refuses
+changed/ambiguous native wrapper anchors before changing any image file.
+
+Reconstructing the deferred envelope from the retained real catalogue reduces
+it from 19401 to 8345 UTF-8 bytes, preserving every catalogue field instead of
+crossing the native 16000-character text boundary. These are byte measurements,
+not tokenizer counts or proof that the whole job will fit. The already-enrolled
+`tests/nemotron-exact-fetch.js` includes positive, adversarial, native-wrapper
+error/receipt and patch-drift controls. This does not repair or qualify the
+native summarizer's reasoning-only exhaustion, change model/context/output
+budgets, authorize deployment or authorize another Nexus run.
+
+The pinned image also fixes native compaction's explicit-off template
+precedence. Native summary `low` and ordinary `low` requests use the same
+thinking-enabled template; on a binary-thinking provider, `low` is not a
+bounded reasoning-token budget. Native `compaction.thinkingLevel: "off"`
+previously lost to a configured `chat_template_kwargs.enable_thinking: true`.
+The patch passes native `extraParamsOverride` only from compaction stream
+preparation when both the resolved compaction and provider thinking levels are
+`off`, the normalized provider is vLLM, and the native model capabilities
+declare reasoning with OpenAI Completions `qwen-chat-template` compatibility
+and an actual thinking-disabled off mapping. No model-name/installation
+constants are used. Other providers and unsupported formats are untouched.
+
+The override preserves prepared kwargs and native aliases, including the later
+`extra_body` template projection, while forcing only that summary's
+`enable_thinking` flag to false. Ordinary on/off requests, summary on/default,
+authentication, prompts, source records and budgets are unchanged. It neither
+selects compaction off nor changes any configuration. Choosing per-compaction
+behavior and deploying/restarting the native runtime require separate owner
+authorization. The installed template honors `enable_thinking: false` by
+closing the thinking prefix; its `force_nonempty_content` flag has no effect.
+This is a request-precedence correction, not proof of a successful summary or
+substantive Nexus publication.
+
+The already-enrolled `tests/nemotron-exact-fetch.js` covers native call-site
+arguments, aliases, provider/capability exclusion and source-anchor refusal
+before any image write. The read-only offline qualifier
+`node tests/compaction-thinking-runtime.cjs <pristine-app-root>` additionally
+parses the full patched native module and exercises its actual compaction
+preparation function, native provider wrappers, reasoning builder and payload
+policy with mocked completion sinks. It compares ordinary on/off and summary
+on/default/unsupported-provider bytes, reproduces configured-true precedence,
+and verifies summary-only off without HTTP, tokenizer or model calls. It needs
+the pinned application tree and Node's TypeScript stripping, so it is separate
+from the dependency-free unit controls.
+
+Ordinary conversation in Agent mode uses the existing intent classifier's
+explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
+keep the selected assistant/model. The server rejects conflicting integration
+requests and dispatches native conversation with a verified empty tool policy
+in a separate session. A malformed classifier result fails visibly; an actual
+action, unsupported capability or delegated assignment is not conversation.
+Classification selects a route, never grants tool or mutation authority.
+Automatic aggregate reads admit only concrete tools from the registered
+catalogue: the existing known-read allowlist or registered read-only metadata.
+Destructive metadata overrides a read-only hint. The tool loop enforces that
+surface before the underlying call, not only when checking later evidence;
+request/model hints and a `*-read` namespace cannot authorize a mutation.
+Unknown tools and state-changing work stay outside this automatic read route.
+Read-profile enforcement comes from server-normalized grants, so removing the
+client's evidence marker does not restore write access to a read namespace.
+
+Actual durable Frost roots use the shared, tools-denied `turn.resolve`
+contract for text and voice. Its validated receipt chooses a contextual
+conversation answer, a server-granted specialist handoff, or an explicit
+blocked result. This is an orchestration decision, not an opening-verb
+allowlist or a prompt-specific exception. Conversation answers cannot carry
+tool evidence, changes or handoffs; delegated work still uses the existing
+same-domain grants, specialist policies, approvals and child-result aggregation.
+Explicit `task.route` operations still require a specialist handoff and cannot
+complete as conversation. Missing or contradictory decisions fail visibly;
+specialist failures are never converted into guessed conversational answers.
+The existing explicit "Frost, hand off/delegate ..." command submits that
+handoff-only operation from the shared text/voice task path. It cannot be
+satisfied by a model choosing a conversational answer. Ordinary conversation
+and requests addressed directly to a specialist retain their existing paths.
+Repeated handoff scope is serialized once in a `shared` object alongside the
+exact grant entries. Each entry inherits those identical fields; distinct
+objectives, constraints and references remain explicit. Stored grants and
+Agent Fabric's exact selection/authority checks are unchanged.
+
+Explicit owner requests accept natural question wording, including
+"Ask GRID what my network status is" and "Ask HEARTH how many lights are on".
+Negated commands and quoted mentions do not create explicit delegation.
+Household network reads also reach the dedicated GRID route without requiring
+the UniFi vendor name. Frost has a same-domain GRID read/preview handoff;
+this does not authorize configuration, restarts or shell commands.
+
+Home Assistant reads use the same exact native read-tool allowlist for direct
+HEARTH chat and `home.inspect` tasks. Admission intersects the installed tool
+inventory and any existing restriction; it does not grant absent capabilities.
+Fresh policy-scoped sessions are prepared through the supported native owner
+creation path, not by adopting legacy unsigned sessions. Deferred discovery
+still needs the device/run/session-bound native surface attestation below.
+A completed read requires a successful current-turn owning tool event and the
+appropriate structured result. A read route cannot return a control receipt,
+and a completed `home.inspect` task cannot claim mutations. Routing completion
+is never a substitute for child fulfillment; failed history remains intact.
+
+Automatic routine controls require independently qualified argument-level
+runtime enforcement. Generic `ha_call_service` and `ha_bulk_control` also reach
+security-sensitive domains and are not themselves routine-control grants.
+Until that bounded native guard is installed and integrated, direct controls
+fail explicitly with `homeassistant_control_policy_unavailable` before a model
+call. This read/conversation repair does not claim that control support is
+complete, change approval ownership, or validate by actuating real devices.
+Destructive, security-sensitive and external-send operations retain their
+confirmation boundaries; explicit no-write/user restrictions still apply.
+
+Bounded specialists accept native structured Tool Search controls only after a
+version-1 `tool_surface` event binds the actual catalog to the dispatched run,
+session incarnation and device-owned exact cap. Each active event replaces the
+whole catalog; retirement clears it. Native sequence ordering, exact opaque IDs
+or unique advertised native names, and concrete target membership are checked.
+Missing attestation leaves controls unavailable; malformed or stale surfaces fail
+closed. Search/describe/call wrappers never prove an effect: deferred audit
+receipts must match an observed concrete tool call, still within the original
+cap. This requires the corresponding native event repair; prospective
+`tools.effective` inventory alone is not an attestation.
+The SNFX Gateway client advertises `tool-events` to receive authoritative tool
+starts and results; presentation-only item frames cannot replace them. Audit
+matching accepts the observed call's exact ID or its native `sha256:` digest,
+while retaining the exact run and tool-name checks.
+
+`OPENCLAW_ROOT_JSON_SCHEMA_ENABLED=true` opts default/Nemotron `task.route` and
+`turn.resolve` roots into a per-request native `responseFormat` JSON schema.
+Enable only after the reviewed native schema overlay is installed and verified;
+older Gateways reject the unknown field. This is not global model JSON mode.
+The closed response contains the complete answer/routing summary and only
+server-granted handoff IDs. Whole-response JSON is parsed strictly, without
+marker/fence repair; grant semantics and durable child execution remain
+server-validated. Other operations, explicit non-Nemotron model selections and
+the default disabled state retain their existing receipt format. Malformed
+schema-mode output fails rather than retrying in a less constrained format.
+
+Use **Admin > Integrations > AI & Voice > GitHub Copilot subscription** to inspect
+the account, open GitHub device authorization, reconnect or disconnect selected
+profiles. The existing paired SNFX server identity needs `operator.admin` for
+account mutations and explicit model overrides; OpenClaw pairing approval is
+required, not bypassed. No separate SDK sidecar, GitHub Models API key or
+desktop credential transfer is needed. See
+[`docs/openclaw-gateway.md`](../../docs/openclaw-gateway.md) for the bounded
+native account wizard and deployment controls.
+
+## Isolated Talk evaluation
+
+`isolated-talk-profile.cjs` builds configuration only; it does not write or apply
+production configuration. Use a newly created `/tmp/snfx-talk-*` workspace and
+fresh `OPENCLAW_STATE_DIR` for each experiment, with a separate
+`OPENCLAW_CONFIG_PATH`. Copy reviewed, private Talk guidance into that workspace;
+never replace canonical production bootstrap with synthetic test guidance.
+
+The profile retains the provider's 8192-token window and explicitly disables
+thinking for the `nemotron` alias. Its loopback gateway is separate from the
+production port. Tools are denied unless the offline `synthetic_lookup` fixture
+is explicitly provided. Cron, trigger scheduling, heartbeat and memory indexing
+are disabled in this memory-less test environment so old maintenance and
+scheduled work cannot contaminate history/cancellation measurements. Production
+memory and embedding availability must be validated separately, not disabled as
+a rollout shortcut.
+
+Bounded safeguard compaction settings are experimental: configuration validation
+does not prove history fits. Inspect actual provider tokens, retained identifiers,
+terminal results, compaction records and clean shutdown. The 6000-byte transcript
+trigger is not a tokenizer or a request-size guarantee. Do not lower context,
+loosen the quality guard or count a one-token/error reply as success to pass a
+test. If the installed OpenClaw runtime still fails, preserve the failed receipt
+and hold production rollout pending a runtime fix.
+
+Reject empty or directive-only final events and internal runtime markers as
+visible answers. Measure per-request provider usage, not aggregate tool-loop
+tokens, and check every fixture execution against the requested action; a correct
+final answer can hide unrelated or repeated tool calls. Record whether an abort
+was actually sent: an error before streaming is not a passed cancellation test.
+
+Run `node tests/isolated-talk-profile.cjs` for pure configuration boundary checks.
+
+## Canonical guidance projections
+
+`guidance-sync.cjs` builds hash-labelled, section-scoped projections from a
+private canonical policy root. It rejects missing, ambiguous, invalid and
+changed sources. Repository-owned generic guidance and reusable methods are
+packaged into new versioned candidates; installation-specific identity and
+private governance remain local. For an existing installation, do not replace
+a complete `AGENTS.md` from a generic candidate. Review the exact local source
+and target, then use `patchRoutingGuidance` for the exact main/worker routing
+clauses only. It returns the complete candidate text and before/after hashes;
+all other content, including operation approvals, role-specific action limits,
+memory rules and private/work separation, remains byte-for-byte unchanged. CAS-
+apply only explicitly selected bootstrap files. A hash mismatch, unknown
+authority or private/work boundary conflict holds the affected update.
+Generated deployment snapshots stay in private storage, never in this
+repository. Scout-only startup, grants and writable memory procedures must not
+become OpenClaw prerequisites.
+
+Review actual loaded bootstrap files and all frozen scheduled snapshots before
+choosing the projection. Shared voice controls presentation, not authority:
+keep machine-only specialist receipts exact, source rights and existing approval
+gates intact. Unresolved authority conflicts hold the affected action; do not
+resolve them by copying more permissive guidance.
+
+Use guarded Gateway `agents.files.get` / `agents.files.set` with the exact
+`expectedHash` for existing bootstrap files. `applyFiles` requires independent
+source verification, complete owner-idle evidence, private backups and exact
+readbacks. Its failure includes `changedFiles` after partial application; never
+blindly roll back over concurrent edits. The Gateway re-reads bootstrap files on
+normal turns; existing transcripts are not rewritten and continuation-skip
+contexts are not proof of reinjection. No restart, session reset or model run is
+needed or implied.
+
+For an existing frozen voice snapshot, `refreshSnapshot` preserves the enclosing
+operation and machine-format instructions. Read the exact job with `cron.get`,
+then use `cronMessagePatch` with `cron.update`: its `expectedConfigRevision` and
+patch contain only `payload.kind` and `payload.message`. `verifyCronReadback`
+rejects changes to any other field except revision and update timestamp.
+Independently re-read all unchanged
+definition, delivery, tools, model, next-due and receipt-state fields. Never
+enable, replay or manually run a job as part of guidance synchronization.
+
+The idle gate requires a complete unfiltered, authorized `sessions.list`
+inventory, exact counts and pagination, explicit inactive-run flags, stable PID,
+all five `status.shutdownBudget.activeWork` counters zero, empty write custody
+and no degraded plugins. Missing fields are unknown, not idle. Measurements
+are not a lock; collect fresh evidence immediately before each CAS mutation.
+Run the fixture and planted-failure controls with
+`node tests/openclaw-guidance-sync.cjs`.
+
 ## Safe MCP inventory and status collection
 
 Repository automation must never print, save, attach, or forward the raw output
@@ -56,6 +1222,71 @@ It preserves unrelated GRID tools and fails closed when either namespace is
 missing, writable, overlapping, or misowned. Restart OpenClaw and rerun the
 safe collector after the patch; do not apply this correction from SNFX without
 coordinator authorization.
+
+## Additive Network and Protect health facades
+
+Dynamic Network/Protect MCP servers advertise mutation-capable `execute` and
+`batch` surfaces. Do not grant those surfaces just to obtain health data.
+`readonly-health-facade.mjs` exposes only `read_health` and
+`read_system_health`, with empty, closed input schemas. Before each fixed read,
+it checks the upstream operation's current index entry: exact unique name,
+`readOnlyHint: true`, non-destructive, and an empty object input schema.
+Missing/changed schemas and unrecognized health statuses fail explicitly.
+Results include only bounded subsystem status, uptime, counts and CPU/memory/
+storage aggregates; measured unavailable Network counts remain null, never
+fabricated zero. Site names, hostnames, addresses, device IDs and raw output
+are omitted. Reads are bounded and never retried.
+
+The independently inspected upstream operations are
+`unifi_get_network_health`, `unifi_get_system_info`, `protect_get_health`
+and `protect_get_system_info`. Discovery alone is not operational health
+evidence. Successful task completion still requires the actual owning tool's
+successful audit receipt.
+
+The migration is additive: original upstream servers and existing consumers
+are unchanged. It creates `network_read` and `protect_read` facade servers,
+preserves every existing deny/allow entry, and adds only the four exact facade
+tool names to GRID and SENTINEL. An unknown existing facade, unsupported auth/
+transport configuration, or missing explicit agent allowlist is refused.
+The original configured URLs remain private environment values and are never
+printed by the migration. No generic executor, batch, shell or mutation grant
+is added.
+
+Coordinator-only deployment from a trusted checkout, inside the OpenClaw
+runtime environment (use its existing SDK; no package installation is needed):
+
+```bash
+install -d -m 0755 /home/node/.openclaw/bin
+install -m 0755 integrations/openclaw/readonly-health-facade.mjs \
+  /home/node/.openclaw/bin/readonly-health-facade.mjs
+node integrations/openclaw/configure-readonly-health.js \
+  --config /home/node/.openclaw/openclaw.json \
+  --facade /home/node/.openclaw/bin/readonly-health-facade.mjs \
+  --sdk-root /app/package.json
+# Review the safe names-only summary, then repeat with --write.
+# --write creates a timestamped config backup before an atomic replacement.
+openclaw config validate
+openclaw mcp reload
+node integrations/openclaw/configure-readonly-health.js \
+  --config /home/node/.openclaw/openclaw.json \
+  --facade /home/node/.openclaw/bin/readonly-health-facade.mjs \
+  --sdk-root /app/package.json --verify-reads
+```
+
+`--verify-reads` independently connects to the installed executable over MCP
+stdio, verifies both closed read-only tool schemas, and executes all four
+fixed health reads. It prints only exact tool names and verified flags, not
+credentials or raw results. Finally check gateway `tools.effective` for the
+actual GRID and SENTINEL sessions and perform the task acceptance read: a
+direct executable readback does not override gateway deny/session policies.
+Restore the recorded config backup and reload MCP if validation/readback fails.
+
+The safe catalogue policy classifies the new facade namespaces as fixed proxy
+owners. The currently installed CLI `mcp probe --json` reports tool names only,
+discarding actual MCP annotations; the safe collector therefore remains
+honestly unverifiable for missing annotations. Do not manufacture
+`readOnly:true` from a name-only probe. The executable readback above verifies
+the actual wire schemas instead.
 
 ## Signal channel with Home Assistant coexistence
 
@@ -121,13 +1352,11 @@ one non-retried execution attempt, while an edit creates a new revision that
 requires a new approval. A worker interruption after dispatch is reported as an
 unknown delivery outcome and is never retried automatically.
 
-The same bounded config patch grants only `outlook_mail_read` and
-`outlook_mail_write` to HEARTH's explicit `tools.allow`. Production uses the
-loaded `microsoft-graph` plugin's default-deny policy: mail operations remain
-limited to the configured `me` account and write/send/delete operations retain
-their warning approval. The patch does not grant Graph tools to `main` or any
-other agent, does not add a wildcard, and refuses an existing unverified Graph
-tool in HEARTH's allowlist rather than silently broadening it.
+The Signal installer changes only the channel configuration and ingress
+binding; it does not modify agent tool allowlists or Microsoft Graph policy.
+OpenClaw's native Graph plugin and resource policy remain authoritative.
+Preserve existing credentials, resource grants, and approval settings
+independently of Signal installation.
 
 The installer takes its first config backup before plugin installation. Any
 later failed probe, validation, restart, or runtime inspection restores that
@@ -272,23 +1501,33 @@ fails after execution and the lease is reclaimed, the plugin replays the saved
 receipt instead of executing the action twice. The action token is distinct
 from the board-ingest token and from Scout's action token.
 
-Scout's tracked `integrations/scout/snfx-board-action-consumer.mjs` closes the
-previous LinkedIn Draft Queue gap: the repository had a Scout action token and
-queue routes but no Scout consumer. The adapter accepts only ATLAS
-`linkedin.scheduler.draft` prepare actions with the exact source-path,
-section-key, and optional bounded direct-brief schema. A successful receipt
-must include a final preview and preserve any declared request markers; SNFX
-then creates one unscheduled LinkedIn scheduler draft atomically. It never
-publishes or schedules the post.
+New LinkedIn drafts belong exclusively to ENVOY/OpenClaw. The separate
+`envoy-draft.mjs` adapter performs bounded native public search and fresh,
+isolated zero-tool inference using the configured local ENVOY model. It reads
+only the canonical voice file and packaged skill, never workspace/history,
+work memory or the protected Scout queue. Claim/source/ACK retain their strict
+runtime, owner, checksum, fingerprint, expiry and lease bindings.
 
-The authenticated browser Agent surface may route an explicit SENTINEL request
-for a local LinkedIn draft or final preview into that same ATLAS-owned queue.
-This is a deterministic server-side handoff, not a Sentinel tool grant and not
-an arbitrary OpenClaw prompt. The response reports success only after the
-Scout receipt and local draft exist. A combined publish or schedule request
-still produces only that safe local draft. The response reports the external
-action as `unavailable` with `no_authorized_linkedin_publish_or_schedule_action`;
-it does not claim that approval exists when no durable executable action exists.
+An authenticated direct request addressed to SENTINEL or ENVOY, or the
+**Create private scheduler draft** button on an explicit public-preview board
+item, authorizes only `linkedin.scheduler.draft` / `linkedin.draft` / `prepare`.
+Completed ACKs atomically save one LinkedIn `draft` with `scheduled_at=NULL`,
+reread the row's owner/action/content/platform/status and retain the durable
+scheduler ID. Preview-only output cannot become a completed receipt. Owner
+cancellation arbitrates under the same action lock; duplicates replay without
+another inference or row. Public-board request identities also survive browser
+reloads. Historical Scout IDs/receipts remain intact, but Scout cannot claim
+LinkedIn actions and no historical work is transferred or replayed.
+
+The existing private-preview cron is separate and unchanged. A combined publish
+or schedule request still creates only a safe local draft and reports the
+external action as `unavailable` with
+`no_authorized_linkedin_publish_or_schedule_action`. No publication, scheduling,
+send, notification or broader agent/tool permission is granted.
+
+Native plugin installation/admission is a separately controlled rollout; see
+`snfx-board-publisher/BOARD-CONTRACT.md`. Repository tests exercise the actual
+adapter, consumer and PostgreSQL transaction, not a live model or deployed UI.
 
 Install `skills/execution-contract/SKILL.md` as a shared skill and add
 `execution-contract` to every private agent without removing its existing
@@ -307,11 +1546,25 @@ only. They do not grant a new tool, connector or write permission.
 KEEPER must not receive unrestricted `postgres__execute_sql` as a substitute
 for a memory API. Until a schema-specific connector with proposal/approval
 controls exists, keep KEEPER on read-only PostgreSQL and workspace-memory
-surfaces. Microsoft Graph mail is verified only for HEARTH through the exact
-`outlook_mail_read` and `outlook_mail_write` tools under the plugin's
-default-deny policy and warning approvals. Other Graph surfaces, financial
-account connectors, wearables/Google Health and repository-driven Scout
-execution remain unverified integrations rather than advertised capabilities.
+surfaces. On OpenClaw 2026.10.6, the native `main` catalog exposes Graph,
+ToDo, OneDrive, mail and calendar tools; tool admission alone does not prove
+end-to-end access. A read-only `microsoft_todo_read` `list_lists` call
+completed with 14 items, `truncated: false`, and no mutation. A read-only
+`onedrive_list` call for the `documents` root returned `forbidden` with block
+reason `trusted_session_identity_required` (the plugin's OneDrive preflight
+needs a native session identity that direct `tools.invoke` does not supply). A
+real `main` run then recorded successful `onedrive_agents_instructions` and
+`onedrive_list` in its native terminal receipt; the model-reported item count
+(0) is unverified. Do not infer OneDrive access from another agent's prior
+success. Mail/calendar operations were not exercised.
+
+`cron.status` reports `triggersEnabled: false` when `cron.triggers.enabled` is
+`false`. That gates only stream/script/condition-watcher triggers; ordinary
+cron schedules and `agentTurn` jobs remain governed by `cron.enabled`. Do not
+treat it as a paused scheduler or change it to run plain daily jobs.
+Financial account connectors, wearables/Google Health and repository-driven
+Scout execution remain unverified integrations rather than advertised
+capabilities.
 
 ## AUREUS stock tracker
 
@@ -326,12 +1579,37 @@ the shared workspace skills directory, enable `snfx-market-data`, add
 skills list. The tool accepts only a bounded ticker symbol and caches provider
 responses for one minute.
 
+## Native browser interaction state
+
+The native Browser inspector can return `paused: false` without a resident
+`browserTab`; that is not a running browser. SNFX projects a separate `running`
+boolean without exposing native profile or target selectors. Inspection does
+not launch Chromium. Only explicit open/resume starts the view; frame, navigate
+and action requests fail explicitly until it is running. A successful open
+without a native tab is an invalid response, not a ready state.
+
+Selecting a different browser view retires the previous screenshot and address.
+Open/resume preserves the current page; Go opens an inactive view or navigates
+a running one to the entered address. An explicit server-side open with a URL
+honors that address on an existing view, without replaying navigation when a
+new widget is first created.
+
+Disposable qualification against the pinned native image used actual native
+dashboard handlers, Chromium, and the native screencast WebSocket/JPEG transport
+with synthetic loopback pages, read-only source binds and no external network.
+Session admission was fixture-injected; this does not qualify a deployed SDK
+connection, live browser permissions or model-directed browsing. Its disposable
+Chromium sandbox setting does not alter the deployed runtime configuration.
+
 ## Browser OpenClaw Talk
 
 SNFX exposes `/api/ai/openclaw/realtime` only when OpenClaw is enabled in saved
 integrations and `OPENCLAW_BROWSER_TALK_ENABLED=true`. The route uses the same
 exact-origin, signed-session, per-IP connection and message-rate controls as
-the existing Whisper stream.
+the existing Whisper stream. Conversation transcription auto-detects the spoken
+language by omitting Whisper's language override; `auto` is not forwarded as an
+upstream language code. Explicit lowercase language codes remain supported.
+The short wake-name pre-listener intentionally retains English recognition.
 
 The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
 
@@ -340,6 +1618,10 @@ The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
 3. commits the final transcript to the paired OpenClaw `main` agent;
 4. synthesizes the verified agent result with local XTTS; and
 5. returns 24 kHz PCM16 audio on the same socket.
+
+XTTS WAV output is decoded at its declared sample rate and resampled to 24 kHz
+when needed, including the local Frost voice's 22.05 kHz output. Invalid rates,
+non-mono/non-PCM16 formats and incomplete samples fail explicitly.
 
 During playback the browser continues measuring the shared echo-cancelled
 microphone. Three consecutive speech frames (about 512 ms at the relay's frame
@@ -401,23 +1683,18 @@ Authoritative sources:
 - <https://github.com/openclaw/openclaw/blob/main/docs/concepts/agent-runtimes.md>
 - <https://github.com/openclaw/openclaw/blob/main/docs/providers/github-copilot.md>
 
-## SNFX routing policy
+## Explicit alternate runtime
 
-The runtime is not a replacement for the SNFX Agent Fabric. Frost/OpenClaw
-should select it only when an already-authorized agent needs a repository-aware
-implementation loop:
-
-| Agent | Use Copilot harness for | Keep ordinary OpenClaw for |
-| --- | --- | --- |
-| FORGE | coding, tests, refactoring, PR-ready implementation | planning, conversation, routing, approvals |
-| GRID | bounded IaC/config implementation when repository context matters | live operations, diagnosis, routine configuration |
-| KEEPER | never delegated as execution capability | approval of write, destructive, privileged, deploy, commit/push/PR actions |
-| Other agents | no route | all work unless separately justified and approved |
-
-The patcher adds a model-scoped route to only the named agents. It never writes
-`agents.defaults.*.agentRuntime`, provider-wide runtime policy, or a global
-default model. Selecting `github-copilot/auto` is therefore an explicit
-delegation decision.
+The optional Copilot integration runs a separate reasoning loop; it is not part
+of Frost's native OpenClaw loop, a native worker, or a persona router. Frost/main
+is the default reasoning owner and composes available native skills and tools
+from the goal, not from an agent-to-runtime table. Do not select Copilot because
+FORGE or GRID was selected as a contextual lens. Use this integration only when
+the user explicitly chooses the alternate runtime for a bounded repository task.
+The installer, plugin and existing agent identities remain available for
+installations that depend on them; this source change does not alter deployed
+configuration or grant new tools. KEEPER supplies shared knowledge and
+provenance, not approval authority; native user/runtime controls remain binding.
 
 ## Files and live paths
 
@@ -491,3 +1768,17 @@ is not proof that the harness executed.
   Gateway, and verify `openclaw status` to roll back configuration.
 - Disable/remove the plugin only after no active session depends on its
   per-agent `copilotHome`.
+
+## Native GitHub skill CLI prerequisite
+
+The bundled native `github` skill calls the GitHub CLI (`gh`); the OpenClaw
+plugin named `github` is not that API. The upgrade runtime image installs the
+upstream `cli/cli` v2.67.0 Linux release for `amd64` and `arm64`, verifies the
+selected archive against that release's checksum manifest, and fails the image
+build for unsupported architectures or a mismatched binary version.
+
+The image includes no GitHub credential. Native `gh` authentication must be
+configured separately in the OpenClaw runtime; Frost's encrypted dashboard
+widget token is a different integration credential and must not be copied or
+used as native skill authentication. Confirm the built image with
+`gh --version` before attempting read-only GitHub retrieval.

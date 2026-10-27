@@ -48,7 +48,7 @@ function ok(cond, name, detail) {
 }
 
 const ROOT = path.join(__dirname, '..');
-const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yml');
+const COMPOSE_PATH = path.join(ROOT, 'docker-compose.legacy.yml');
 const DOCKERFILE_PATH = path.join(ROOT, 'Dockerfile');
 const DOCKERIGNORE_PATH = path.join(ROOT, '.dockerignore');
 const UPLOADS_DIR = path.join(ROOT, 'public', 'uploads');
@@ -59,7 +59,7 @@ console.log('\nuploads volume durability\n' + '\u2500'.repeat(52));
 // Anti-vacuous guards. A test that reads a missing file passes by reading
 // nothing, which is worse than no test.
 // ---------------------------------------------------------------------------
-ok(fs.existsSync(COMPOSE_PATH), 'docker-compose.yml is tracked at the repo root');
+ok(fs.existsSync(COMPOSE_PATH), 'docker-compose.legacy.yml is tracked at the repo root');
 ok(fs.existsSync(DOCKERFILE_PATH), 'Dockerfile is tracked at the repo root');
 ok(fs.existsSync(DOCKERIGNORE_PATH), '.dockerignore is tracked at the repo root');
 if (!fs.existsSync(COMPOSE_PATH) || !fs.existsSync(DOCKERFILE_PATH) || !fs.existsSync(DOCKERIGNORE_PATH)) {

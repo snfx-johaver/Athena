@@ -39,9 +39,9 @@ function check(name, fn) {
 
 function board(overrides = {}) {
   return {
-    slug: 'atlas-linkedin-draft-queue',
+    slug: 'envoy-linkedin-draft-queue',
     checksum: 'a'.repeat(64),
-    agent_key: 'atlas',
+    agent_key: 'envoy',
     metadata: {},
     ...overrides,
   };
@@ -90,6 +90,14 @@ async function runWorkflowRouter(enabled, state, request) {
       },
     },
     service: {
+      async cancelTask(taskId, actor) {
+        state.cancelCalls.push({ taskId, actor });
+        return { ok: true, task: { id: taskId, status: 'cancellation_requested' } };
+      },
+      async decideApproval(taskId, approvalId, decision, actor, binding) {
+        state.approvalCalls.push({ taskId, approvalId, decision, actor, binding });
+        return { ok: true, approval: { id: approvalId, status: decision } };
+      },
       async createTask(input) {
         state.createCalls += 1;
         const task = {
@@ -138,6 +146,37 @@ async function runWorkflowRouter(enabled, state, request) {
 }
 
 console.log('\nfrost board actions\n');
+
+check('approval cancellation is not swallowed by the earlier whole-task cancellation route', async () => {
+  const state = { cancelCalls: [], approvalCalls: [] };
+  const taskId = '40000000-0000-4000-8000-000000000001';
+  const approvalId = '50000000-0000-4000-8000-000000000001';
+  const route = `/tasks/${taskId}/cancel`;
+  const binding = { actionId: 'message-draft', revision: 2, fingerprint: 'a'.repeat(64) };
+  const cancelTask = await runWorkflowRouter(false, state, {
+    path: route, method: 'POST', body: {},
+  });
+  assert.strictEqual(cancelTask.status, 200);
+  assert.strictEqual(state.cancelCalls.length, 1);
+  assert.strictEqual(state.approvalCalls.length, 0);
+  const cancelApproval = await runWorkflowRouter(false, state, {
+    path: route, method: 'POST', body: { approvalId, ...binding },
+  });
+  assert.strictEqual(cancelApproval.status, 200);
+  assert.strictEqual(JSON.parse(cancelApproval.text).approval.status, 'cancelled');
+  assert.strictEqual(state.cancelCalls.length, 1);
+  assert.deepStrictEqual(state.approvalCalls, [{
+    taskId, approvalId, decision: 'cancelled', actor: 'owner@example.com', binding,
+  }]);
+  for (const invalidId of ['', null, 'not-an-approval']) {
+    const invalid = await runWorkflowRouter(false, state, {
+      path: route, method: 'POST', body: { approvalId: invalidId, ...binding },
+    });
+    assert.strictEqual(invalid.status, 400);
+  }
+  assert.strictEqual(state.cancelCalls.length, 1);
+  assert.strictEqual(state.approvalCalls.length, 1);
+});
 
 check('normalises bounded producer action items without dropping the scheduler contract', () => {
   const result = actions.normaliseActionItems([item()]);
@@ -605,7 +644,7 @@ check('immediate execution is refused when producer or capability did not allow 
     idempotencyKey: '12345678-1234-4234-9234-123456789abc',
     env: {},
   };
-  assert.match(actions.prepareActionRequest({ ...base, item: item() }).error, /not authorized/);
+  assert.match(actions.prepareActionRequest({ ...base, item: item() }).error, /private ENVOY OpenClaw prepare/);
   assert.match(actions.prepareActionRequest({
     ...base, item: item({ immediate: true, capability: 'system.delete' }),
   }).error, /not allowed/);
@@ -613,7 +652,7 @@ check('immediate execution is refused when producer or capability did not allow 
 
 check('agent contracts reject capabilities owned by another specialist', () => {
   const prepared = actions.prepareActionRequest({
-    board: board(),
+    board: board({ agent_key: 'atlas' }),
     item: item({ capability: 'message.send' }),
     actionType: 'send',
     owner: 'joris@example.com',
@@ -622,10 +661,13 @@ check('agent contracts reject capabilities owned by another specialist', () => {
   assert.match(prepared.error, /not owned by this agent/);
 });
 
-check('Send to Scout remains preparation, not execution authorization', () => {
+check('new LinkedIn drafts use only ENVOY OpenClaw preparation, not execution authorization', () => {
   const prepared = actions.prepareActionRequest({
-    board: board(),
-    item: item(),
+    board: board({ visibility: 'private', source_path: 'openclaw:envoy',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw', trust_domain: 'private' } }),
+    item: item({ target: { type: 'snfx-linkedin-scheduler', mode: 'draft', operation: 'linkedin.draft' },
+      payload: { source_path: 'public.md', section_key: 'public-brief',
+        brief: 'Prepare a public-data draft', request_id: 'a'.repeat(64), required_markers: [] } }),
     actionType: 'send',
     owner: 'joris@example.com',
     idempotencyKey: '12345678-1234-4234-9234-123456789abc',
@@ -723,9 +765,9 @@ check('acknowledgement blocks when the published board checksum changed', () => 
 
 check('lost acknowledgement responses replay the terminal receipt without a live lease', () => {
   const storeSource = fs.readFileSync(path.join(root, 'lib', 'frostActionStore.js'), 'utf8');
-  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked', 'needs_approval'\)/);
+  assert.match(storeSource, /OR a\.status IN \('completed', 'failed', 'blocked', 'needs_approval', 'cancelled'\)/);
   assert.match(storeSource,
-    /if \(\['completed', 'failed', 'blocked', 'needs_approval'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
+    /if \(\['completed', 'failed', 'blocked', 'needs_approval', 'cancelled'\]\.includes\(action\.status\)\) \{[\s\S]*?return action;/);
 });
 
 check('persistent listing keeps an old stable disposition beyond 200 newer audit rows', async () => {

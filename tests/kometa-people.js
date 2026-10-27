@@ -481,12 +481,12 @@ const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), '
 const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public/js/admin.js'), 'utf8');
 
 ok(/data-template="kometa"/.test(ADMIN_HTML),
-  'the picker offers the Curator card under the stable kometa template key',
+  'the picker offers the Media card under the stable kometa template key',
   'without a card the section cannot be created and the feature is unreachable');
-ok(/data-template="kometa"[\s\S]{0,500}<span class="template-name">Curator<\/span>/.test(ADMIN_HTML),
-  'the admin template is visibly named Curator');
-ok(/\bkometa:\s*\{[\s\S]{0,120}title:\s*'<p>Curator<\/p>'/.test(ADMIN_JS),
-  'new Curator sections receive the Curator default title');
+ok(/data-template="kometa"[\s\S]{0,500}<span class="template-name">Media<\/span>/.test(ADMIN_HTML),
+  'the admin template is visibly named Media');
+ok(/\bkometa:\s*\{[\s\S]{0,120}title:\s*'<p>Media<\/p>'/.test(ADMIN_JS),
+  'new Media sections receive the Media default title without rekeying kometa');
 
 const KOMETA_CARD = /<div class="template-card" data-template="kometa"([^>]*)>/.exec(ADMIN_HTML);
 ok(KOMETA_CARD, 'the Kometa card is a .template-card, which is what the click handler matches');

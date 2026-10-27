@@ -132,6 +132,13 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   // -------------------------------------------------------------------------
   eq(copies.length >= 6, true, 'COPY instructions are found in the Dockerfile');
   eq(copies.some((c) => c.fromStage), true, 'the multi-stage COPY --from is recognised');
+  for (const source of ['integrations/openclaw/frost-core/', 'integrations/openclaw/build-native-candidate.cjs',
+    'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/local-endpoint.cjs',
+    'integrations/openclaw/README.md',
+    'integrations/openclaw/contracts/FORGE.md', 'integrations/openclaw/contracts/GRID.md']) {
+    eq(contextCopies.some(copy => copy.sources.includes(source)), true,
+      `reusable OpenClaw deployment source is shipped: ${source}`);
+  }
   eq(contextCopies.every((c) => !c.sources.includes('/app/node_modules')), true,
     'a --from stage source is excluded from build-context checks');
   const nodeBases = [...dockerfile.matchAll(/^FROM\s+(node:[^\s]+)(?:\s+AS\s+\S+)?$/gmi)]
@@ -152,6 +159,10 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('bin/yt-dlp', rules), true, 'bin/ is excluded');
   eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
   eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');
+  for (const file of ['state/secrets/runtime.env', 'database/PG_VERSION',
+    'requests/pending.json', 'status/operation.json', 'recovery/checkpoint/database.dump']) {
+    eq(isExcluded(file, rules), true, `portable installation state is excluded: ${file}`);
+  }
   eq(isExcluded('public/uploads/user-upload.png', rules), true,
     'runtime uploads are excluded from the build context');
   eq(isExcluded('public/uploads', rules), false,
@@ -242,8 +253,8 @@ for (const rel of SECURITY_MODULES) {
 
 // The compose file must be beside the source it builds. If it drifts back into
 // a subdirectory, `build: .` silently means something else again.
-const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yml');
-eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.yml is tracked at the repo root and readable');
+const COMPOSE_PATH = path.join(ROOT, 'docker-compose.legacy.yml');
+eq(fs.existsSync(COMPOSE_PATH), true, 'docker-compose.legacy.yml is tracked at the repo root and readable');
 if (fs.existsSync(COMPOSE_PATH)) {
   const compose = fs.readFileSync(COMPOSE_PATH, 'utf8');
   eq(/^\s*build:\s*\.\s*$/m.test(compose), true, 'the app service builds from the compose file directory');
@@ -518,7 +529,7 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     return { shadowed: keep, misplaced: wrong };
   };
 
-  const shadowCompose = path.join(ROOT, 'docker-compose.yml');
+  const shadowCompose = path.join(ROOT, 'docker-compose.legacy.yml');
   const derived = fs.existsSync(shadowCompose)
     ? deriveShadowed(fs.readFileSync(shadowCompose, 'utf8'), workdir)
     : { shadowed: [], misplaced: [] };

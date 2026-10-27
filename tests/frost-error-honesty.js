@@ -28,7 +28,9 @@
 // must never be reported as an outage, in either surface.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { selectChatModel } = require('../lib/chatModelSelection');
 
 const ROOT = path.join(__dirname, '..');
@@ -37,9 +39,12 @@ const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
 // spoken surface renders the same sentences. This suite follows the logic to
 // where it lives: lifting it out of app.js now yields a one-line delegate,
 // which would test nothing while still looking like a passing classifier.
-const chatFailureSrc = fs.readFileSync(path.join(ROOT, 'public/js/chat-failure.js'), 'utf8');
+const chatFailurePath = process.env.CHAT_FAILURE_SRC
+  || path.join(ROOT, 'public/js/chat-failure.js');
+const chatFailureSrc = fs.readFileSync(chatFailurePath, 'utf8');
 const frostSrc = fs.readFileSync(path.join(ROOT, 'public/js/frost/Frost.js'), 'utf8');
 const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+const streamParser = require('../public/js/frost/chatStream').createChatStreamParser;
 
 let failures = 0;
 function check(name, ok, detail) {
@@ -101,7 +106,7 @@ const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
   : serverSrc.slice(modelsEndpointStart, modelsEndpointEnd);
 check('the models endpoint filters by the same server-side capability classifier',
   /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)/.test(modelsEndpointSrc)
-    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/.test(modelsEndpointSrc));
+    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\) && !isRetiredLocalChatModel\(model\.id\)\)/.test(modelsEndpointSrc));
 const nonChatSelection = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
@@ -289,6 +294,17 @@ check(
 // the session. That is what is asserted now, plus the two things the old message
 // got wrong -- no vendor name, and no instruction to go start something.
 const chat502 = chatFailureMessage(502);
+for (const reason of ['invalid_intent_classification', 'routing_timeout', 'intent_catalogue_unavailable', undefined]) {
+  const routing = chatFailureMessage(503, reason, 'openclaw', true, undefined, 'routing');
+  check('routing failure does not blame the selected answer model: ' + reason,
+    /request routing/i.test(routing) && /nothing was executed/i.test(routing)
+      && !/selected model|OpenClaw|model service/i.test(routing)
+      && (reason ? routing.includes(reason) : routing.includes('503')), routing);
+}
+check('routing-stage authentication still names the session remedy',
+  /sign in/i.test(chatFailureMessage(401, undefined, 'openclaw', true, undefined, 'routing')));
+check('control: dropping routing stage recreates model misattribution',
+  /OpenClaw/.test(chatFailureMessage(503, 'invalid_intent_classification', 'openclaw', true)));
 check(
   'a genuine gateway failure points at the model service, not the session',
   /model service/i.test(chat502) && !/sign in/i.test(chat502),
@@ -315,6 +331,54 @@ check(
   'a rejected fetch does not blame a service it never contacted',
   !/LocalAI/i.test(chatFailureMessage(undefined)),
   `no-status produced "${chatFailureMessage(undefined)}" -- with no response there is no evidence about which component failed`
+);
+
+// Exercise the actual SSE error contract used by direct OpenClaw Chat. The
+// runtime's typed context_overflow reason arrives after an HTTP 200 response,
+// so the browser stream parser forwards it without an HTTP status.
+const overflowStream = streamParser({ onDelta() {} });
+let overflowError = null;
+try {
+  overflowStream.push(new TextEncoder().encode(
+    'data: {"error":"The assembled OpenClaw prompt exceeds the selected model context window",'
+      + '"provider":"openclaw","reason":"context_overflow"}\n\n'
+  ));
+} catch (error) {
+  overflowError = error;
+}
+const overflowMessage = overflowError
+  && chatFailureMessage(overflowError.status, overflowError.reason, overflowError.provider, false);
+const overflowSpoken = overflowError
+  && chatFailureMessage(overflowError.status, overflowError.reason, overflowError.provider, true);
+check(
+  'OpenClaw context overflow has a dedicated failure message',
+  Boolean(overflowError)
+    && overflowError.reason === 'context_overflow'
+    && /OpenClaw/.test(overflowMessage)
+    && /context window/i.test(overflowMessage)
+    && /shorter request/i.test(overflowMessage)
+    && !/couldn.t reach the server|connection/i.test(overflowMessage),
+  `SSE reason ${overflowError && overflowError.reason} rendered as "${overflowMessage}"`
+);
+check(
+  'the spoken surface preserves the same context-overflow diagnosis',
+  Boolean(overflowSpoken)
+    && /OpenClaw/.test(overflowSpoken)
+    && /context window/i.test(overflowSpoken)
+    && !/couldn.t reach the server|connection/i.test(overflowSpoken),
+  `spoken message was "${overflowSpoken}"`
+);
+check(
+  'typed stream failure passes the parser reason into the shared renderer and request path',
+  /var reason = error && error\.reason;[\s\S]*?chatFailureMessage\(undefined, reason,[\s\S]*?updateRequestPath\('failed', \{ failureReason: reason \|\| 'stream_failed' \}\)/.test(appSrc),
+  'the stream catch must keep the context_overflow reason instead of falling into the no-response renderer'
+);
+check(
+  'context-overflow handling leaves timeout, authentication, and transport attribution intact',
+  /timed out/i.test(chatFailureMessage(undefined, 'model_timeout', 'openclaw', false))
+    && /session expired/i.test(chatFailureMessage(401, undefined, 'openclaw', false))
+    && /couldn't reach the server/i.test(chatFailureMessage(undefined, undefined, 'openclaw', false)),
+  'timeout, HTTP 401, and statusless transport failure retain separate messages'
 );
 
 // --- the property, not the sites --------------------------------------------
@@ -362,6 +426,38 @@ check(
   strayRestartAdvice.length === 0,
   `${strayRestartAdvice.length} occurrence(s) outside chatFailureMessage`
 );
+
+if (!process.env.FROST_ERROR_HONESTY_CHILD) {
+  const anchor = "    if (reason === 'context_overflow') {";
+  check('CONTROL: the context-overflow branch is uniquely present for mutation', chatFailureSrc.indexOf(anchor) >= 0
+    && chatFailureSrc.indexOf(anchor, chatFailureSrc.indexOf(anchor) + 1) === -1);
+  if (chatFailureSrc.includes(anchor)) {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-chat-overflow-'));
+    try {
+      const mutantPath = path.join(tempDir, 'chat-failure.js');
+      fs.writeFileSync(mutantPath, chatFailureSrc.replace(anchor, "    if (false) {"));
+      const mutant = spawnSync(process.execPath, [__filename], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          CHAT_FAILURE_SRC: mutantPath,
+          FROST_ERROR_HONESTY_CHILD: '1',
+        },
+      });
+      const output = `${mutant.stdout || ''}\n${mutant.stderr || ''}`;
+      check(
+        'MUST-FAIL control: removing context-overflow mapping restores the wrong network error and fails',
+        mutant.status !== 0
+          && /OpenClaw context overflow has a dedicated failure message/.test(output)
+          && /couldn't reach the server|reason: context_overflow/i.test(output),
+        `mutant exit ${mutant.status}; expected the context-overflow assertion to fail:\n${output}`
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+}
 
 console.log('');
 if (failures > 0) {

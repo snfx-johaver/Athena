@@ -43,6 +43,8 @@
 set -uo pipefail
 
 DEPLOY_DIR="/mnt/user/appdata/snfx-online"
+export COMPOSE_FILE="${DEPLOY_DIR}/docker-compose.legacy.yml"
+export COMPOSE_PROJECT_NAME="snfx-online"
 CONTAINER="snfx-online"
 ROLLBACK_IMAGE="${ROLLBACK_IMAGE:-snfx-rollback:pre-snfx-5.0-4.24.3}"
 BASELINE_TAG="${BASELINE_TAG:-pre-snfx-5.0-4.24.3}"
@@ -72,6 +74,7 @@ say "Preflight"
 
 [ -d "$DEPLOY_DIR" ] || die "deploy dir $DEPLOY_DIR is missing"
 cd "$DEPLOY_DIR" || die "cannot enter $DEPLOY_DIR"
+[ -f "$COMPOSE_FILE" ] || die "explicit legacy Compose file is missing; refusing generic stack fallback"
 ok "deploy dir present"
 
 command -v docker >/dev/null 2>&1 || die "docker is not on PATH"

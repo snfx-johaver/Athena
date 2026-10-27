@@ -1,0 +1,230 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const express = require('express');
+const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
+
+async function main() {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  function shipped(name) {
+    const match = app.match(new RegExp(`^      function ${name}\\([^]*?^      \\}`, 'm'));
+    assert.ok(match, `Execute shipped ${name}`);
+    return match[0];
+  }
+  const modelPicker = {
+    options: [], value: '', replaceChildren() { this.options = []; },
+    appendChild(option) { this.options.push(option); },
+    setAttribute(name, value) { this[name] = value; },
+  };
+  const pickerContext = {
+    modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw', currentModel: '',
+    selectedOpenclawModel: '', openclawModelError: '',
+    openclawModelEntries: [
+      { id: 'github-copilot/gpt-5-mini', name: 'GPT-5 mini', dataBoundary: 'cloud' },
+      { id: 'vllm/nemotron', name: 'Nemotron', dataBoundary: 'runtime' },
+      { id: 'vllm/other', name: 'Other', dataBoundary: 'runtime' },
+    ],
+    window: { SNFXNativeAgentModeEnabled: true }, document: { createElement: () => ({}) },
+  };
+  vm.runInNewContext(`${shipped('renderChatModelOptions')}; renderChatModelOptions();`, pickerContext);
+  assert.deepEqual(modelPicker.options.map(option => option.textContent), [
+    'Auto (default)', 'Local · Nemotron 3 Nano', 'Cloud · GPT-5 mini',
+  ]);
+  assert.equal(modelPicker.value, '');
+  assert.equal(modelPicker['aria-label'], 'Conversation model');
+  pickerContext.currentModel = pickerContext.selectedOpenclawModel = 'github-copilot/gpt-5-mini';
+  vm.runInNewContext('renderChatModelOptions()', pickerContext);
+  assert.equal(modelPicker.value, 'github-copilot/gpt-5-mini');
+  pickerContext.openclawModelEntries = [];
+  pickerContext.openclawModelError = 'Catalogue is offline';
+  vm.runInNewContext('renderChatModelOptions()', pickerContext);
+  assert.equal(modelPicker.options[0].textContent, 'Auto (default)');
+  assert.equal(modelPicker.options.find(option => option.value === 'vllm/nemotron').disabled, true);
+  assert.equal(modelPicker.options.find(option => option.value === 'github-copilot/gpt-5-mini').disabled, true);
+  assert.equal(modelPicker.value, 'github-copilot/gpt-5-mini', 'Catalogue loss cannot silently replace an override with Auto');
+  assert.equal(modelPicker.title, 'Catalogue is offline');
+
+  const runtimeContext = {
+    openclawExclusive: false,
+    window: { SNFXNativeAgentModeEnabled: true }, interactionMode: 'agent', currentProvider: 'openclaw',
+    providerSelect: { appendChild() {} }, modeSelect: {}, modelSelect: {}, agentRuntimesReady: true,
+    configuredAgentRuntimes: [{ id: 'copilot', configured: true, enabled: true, canStartTasks: true }],
+    document: { createElement: () => ({}) }, PROVIDER_LABELS: { copilot: 'Copilot' },
+    reconcileChatModelState() {}, renderChatModelOptions() {}, publishFrostChatRoute() {},
+  };
+  vm.runInNewContext(`${shipped('renderInteractionMode')}; renderInteractionMode()`, runtimeContext);
+  assert.equal(runtimeContext.currentProvider, 'openclaw', 'Native unavailability must not select a different runtime');
+  assert.equal(runtimeContext.modelSelect.disabled, true);
+  assert.equal(runtimeContext.providerSelect.hidden, true);
+  assert.equal(runtimeContext.modeSelect.hidden, true);
+  runtimeContext.interactionMode = 'direct';
+  runtimeContext.currentProvider = 'local';
+  vm.runInNewContext('renderInteractionMode()', runtimeContext);
+  assert.equal(runtimeContext.interactionMode, 'agent', 'Stored legacy modes cannot restore a second native route');
+  assert.equal(runtimeContext.currentProvider, 'openclaw');
+
+  const changeStart = app.indexOf("      modelSelect.addEventListener('change'");
+  const changeEnd = app.indexOf("      capabilitySelect.addEventListener", changeStart);
+  assert.ok(changeStart > 0 && changeEnd > changeStart);
+  let onChange;
+  let saved = 0;
+  let published = 0;
+  modelPicker.addEventListener = (_name, handler) => { onChange = handler; };
+  const changeContext = {
+    nativeConversationMode: true, selectedNativeThinking: 'low',
+    modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw',
+    updateConversationMetadata: () => { saved++; }, publishFrostChatRoute: () => { published++; },
+  };
+  vm.runInNewContext(app.slice(changeStart, changeEnd), changeContext);
+  for (const model of ['vllm/nemotron', 'github-copilot/gpt-5-mini', '']) {
+    modelPicker.value = model;
+    onChange();
+    assert.equal(changeContext.selectedOpenclawModel, model);
+    assert.equal(changeContext.currentModel, model);
+    assert.equal(changeContext.selectedNativeThinking, '', 'Changing model resets thinking to that model default');
+  }
+  assert.equal(saved, 3);
+  assert.equal(published, 3);
+
+  const writes = [];
+  const saveContext = {
+    nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
+    currentConversationId: 'conversation-a', currentConversationTitle: 'Fixture',
+    selectedOpenclawModel: 'vllm/nemotron', interactionMode: 'agent', currentProvider: 'openclaw',
+    historyWriteChain: Promise.resolve(), historyHeaders: () => ({}), historyStatus: {},
+    console: { error() {} }, window: { snfxCsrfFetch: async (url, init) => {
+      writes.push({ url, body: JSON.parse(init.body) });
+      return { ok: true };
+    } },
+  };
+  vm.runInNewContext(shipped('updateConversationMetadata'), saveContext);
+  const firstSave = saveContext.updateConversationMetadata();
+  saveContext.currentConversationId = 'conversation-b';
+  saveContext.selectedOpenclawModel = '';
+  await firstSave;
+  assert.equal(writes[0].url, '/api/frost/conversations/conversation-a');
+  assert.equal(writes[0].body.model, 'vllm/nemotron', 'A queued save captures its original conversation and model');
+  await saveContext.updateConversationMetadata();
+  assert.equal(writes[1].url, '/api/frost/conversations/conversation-b');
+  assert.equal(writes[1].body.model, '');
+  assert.ok(writes.every(write => !write.url.includes('/integrations')), 'No global model configuration writes');
+  saveContext.window.snfxCsrfFetch = async () => ({ ok: false });
+  await saveContext.updateConversationMetadata();
+  assert.equal(saveContext.historyStatus.hidden, false);
+  assert.match(saveContext.historyStatus.textContent, /could not be saved/);
+  assert.match(app, /selectedOpenclawModel = typeof conversation\.model === 'string' \? conversation\.model : ''/);
+  const freshStart = app.indexOf("      newConversationBtn.addEventListener('click'");
+  const freshEnd = app.indexOf('      function clearAllConversations()', freshStart);
+  assert.ok(freshStart > 0 && freshEnd > freshStart);
+  assert.match(app.slice(freshStart, freshEnd), /selectedOpenclawModel = ''/);
+
+  const restoredModels = [];
+  const resumeContext = {
+    nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
+    nativeBrowserView: null,
+    nativeComposer: { reset() {} },
+    historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
+    currentConversationId: '', currentConversationTitle: '', systemPrompt: 'Fixture',
+    historyStatus: {}, activeConversationStore: { write() {} },
+    frostWriteStoredMode() {}, frostWriteStoredProvider() {},
+    renderInteractionMode() { restoredModels.push(resumeContext.selectedOpenclawModel); },
+    messagesEl: {}, appendMessage() {}, renderEmptyConversation() {},
+    historyList: { querySelectorAll: () => [] }, scrollConversationToLatestAfterLayout() {},
+    window: { SNFXChatHistoryState: require('../public/js/chat-history-state') },
+    fetch: async url => ({ ok: true, json: async () => ({
+      conversation: {
+        id: url.split('/').at(-1), mode: 'agent', provider: 'openclaw', title: 'Fixture', messages: [],
+        model: url.endsWith('/local') ? 'vllm/nemotron' : url.endsWith('/cloud') ? 'github-copilot/gpt-5-mini' : '',
+      },
+    }) }),
+  };
+  vm.runInNewContext(shipped('openConversation'), resumeContext);
+  for (const id of ['local', 'cloud', 'auto']) await resumeContext.openConversation(id);
+  assert.deepEqual(restoredModels, ['vllm/nemotron', 'github-copilot/gpt-5-mini', '']);
+  assert.equal(resumeContext.currentConversationId, 'auto');
+  let startFresh;
+  Object.assign(resumeContext, {
+    newConversationBtn: { addEventListener: (_name, callback) => { startFresh = callback; } },
+    selectedOpenclawModel: 'vllm/nemotron', conversationCache: [],
+    renderConversationList() {}, setHistoryDrawer() {}, inputEl: { focus() {} },
+    interactionMode: 'direct', currentProvider: 'local',
+  });
+  resumeContext.window.SNFXNativeAgentModeEnabled = true;
+  resumeContext.activeConversationStore.clear = () => {};
+  vm.runInNewContext(app.slice(freshStart, freshEnd), resumeContext);
+  startFresh();
+  assert.equal(resumeContext.currentConversationId, '');
+  assert.equal(resumeContext.selectedOpenclawModel, '');
+  assert.equal(resumeContext.interactionMode, 'agent', 'A new native chat does not inherit a legacy Direct route');
+  assert.equal(resumeContext.currentProvider, 'openclaw');
+
+  const dispatchStart = app.indexOf('      function doAgentTask(');
+  const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured)", dispatchStart);
+  assert.ok(dispatchStart > 0 && dispatchEnd > dispatchStart);
+  const dispatch = app.slice(dispatchStart, dispatchEnd) + 'return taskModel;\n}';
+  const refused = [];
+  const dispatchContext = {
+    nativeConversationReadOnly: false,
+    historyClearGeneration: 0, browserConversationGeneration: 0, currentConversationId: 'conversation-a',
+    currentProvider: 'openclaw', interactionMode: 'agent', selectedOpenclawModel: '',
+    window: { SNFXNativeAgentModeEnabled: true }, openclawModelError: '',
+    openclawModelEntries: [
+      { id: 'vllm/nemotron', dataBoundary: 'runtime' },
+      { id: 'github-copilot/gpt-5-mini', dataBoundary: 'cloud' },
+    ],
+    appendMessage: (_role, message) => refused.push(message),
+  };
+  vm.runInNewContext(dispatch, dispatchContext);
+  for (const surface of ['text', 'voice']) {
+    for (const model of ['', 'vllm/nemotron', 'github-copilot/gpt-5-mini']) {
+      dispatchContext.selectedOpenclawModel = model;
+      assert.equal(await dispatchContext.doAgentTask('fixture', surface), model);
+    }
+    dispatchContext.selectedOpenclawModel = 'vllm/missing';
+    assert.equal(await dispatchContext.doAgentTask('fixture', surface), null);
+  }
+  assert.equal(refused.length, 2);
+  assert.ok(refused.every(message => /No task was started/.test(message)));
+  dispatchContext.selectedOpenclawModel = 'vllm/nemotron';
+  dispatchContext.openclawModelError = 'Catalogue offline';
+  assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), null);
+  dispatchContext.selectedOpenclawModel = '';
+  assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), '', 'Auto does not need the client catalogue');
+
+  const web = express();
+  web.use(express.json());
+  let creates = 0;
+  web.use(createChatHistoryRouter({ repository: { async create(_owner, input) {
+    creates++;
+    return input;
+  } } }));
+  const server = web.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/conversations`;
+    for (const model of [null, 12, '../bad', 'vllm/../nemotron']) {
+      const response = await fetch(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'agent', provider: 'openclaw', model }),
+      });
+      assert.equal(response.status, 400);
+    }
+    assert.equal(creates, 0, 'Malformed model overrides never reach storage');
+    for (const model of ['', 'vllm/nemotron', 'github-copilot/gpt-5-mini']) {
+      const response = await fetch(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'agent', provider: 'openclaw', model }),
+      });
+      assert.equal(response.status, 201);
+      assert.equal((await response.json()).conversation.model, model);
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+  console.log('Conversation models: native three-mode picker, scoped saves, unavailable controls and HTTP validation passed.');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

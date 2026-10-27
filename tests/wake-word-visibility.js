@@ -309,6 +309,13 @@ check('models still downloading -> loading', verdict.loading === 'loading');
 check('paused mid-conversation -> paused', verdict.pausedInTurn === 'paused');
 check('muted -> muted', verdict.muted === 'muted');
 check('never attempted -> null', verdict.neverAttempted === null);
+check('an unavailable pre-listener is not a deliberately paused trigger',
+  status({ muted: false, wakeWordSetupFailed: false, wakeWordDetector: null,
+    preListener: {}, preListenerState: 'unavailable' }) === 'unavailable');
+check('an unavailable recorder cannot paint an idle microphone',
+  micMeterValue({ preListenerState: 'unavailable' }) === 'unavailable');
+check('pre-listener speech capture paints capturing, not idle',
+  micMeterValue({ preListenerState: 'capturing' }) === 'capturing');
 check('"unsupported" is rendered as the actionable cause, not the symptom',
   rendered.insecure === 'needs https');
 

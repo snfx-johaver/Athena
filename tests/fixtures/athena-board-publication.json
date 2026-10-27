@@ -1,0 +1,31 @@
+{
+  "boardId": "infrastructure-health",
+  "roleId": "infrastructure",
+  "publisher": { "id": "infrastructure-health-skill", "name": "Infrastructure health skill" },
+  "title": "Infrastructure Health",
+  "summary": "Illustrative contract fixture, not a live infrastructure measurement.",
+  "content": "# Infrastructure Health\n\nIllustrative report. No live infrastructure was queried. Proposed checks are not executed actions.",
+  "source": "fixture:infrastructure-health",
+  "publishedAt": "2026-01-01T12:00:00.000Z",
+  "metadata": {
+    "producer": "openclaw",
+    "executive": {
+      "schema_version": 1,
+      "headline": "Source verification required",
+      "as_of": "2026-01-01T12:00:00.000Z",
+      "stale_after": "2026-01-02T12:00:00.000Z",
+      "items": [
+        {
+          "id": "verify-source",
+          "type": "task",
+          "title": "Verify the authorized infrastructure source",
+          "status": "open",
+          "detail": "Proposed check only; no operation has been executed.",
+          "priority": "medium"
+        }
+      ],
+      "kpis": [],
+      "source_links": []
+    }
+  }
+}

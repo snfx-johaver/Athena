@@ -8,10 +8,32 @@ node_modules/
 
 # Sensitive user data
 data/users.json
+# Instance-owned state, not installation templates. Keep installed files on disk.
+data/settings.json
+data/social-settings.json
+data/content.json
+# Portable installation state (normally created outside the checkout).
+/state/
+/database/
+/requests/
+/status/
+/recovery/
 
 # Build / dist artifacts
 dist/
 build/
+
+# Local browser automation captures can contain authenticated page data.
+.playwright-mcp/
+# Local validation reports and evidence belong outside the source checkout.
+.frost-validation/
+
+# Ad-hoc backups and failed patch/editor artifacts.
+*.bak
+*.bak-*
+*.orig
+*.rej
+*~
 
 # Binary downloads and temp files
 bin/

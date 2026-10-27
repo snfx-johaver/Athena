@@ -1,0 +1,113 @@
+.frost-hologram-mounted .frost-panel-icon,
+.frost-hologram-mounted .frost-panel-canvas,
+.frost-hologram-mounted .frost-avatar-icon,
+.frost-hologram-mounted .frost-avatar-canvas,
+.frost-hologram-mounted .frost-hologram-idle-label {
+  visibility: hidden;
+}
+
+.frost-hologram-mounted .frost-avatar::before {
+  visibility: hidden;
+}
+
+.frost-orb.frost-hologram-mounted {
+  width: 312px;
+  max-width: calc(100vw - 56px);
+  zoom: 1.25;
+}
+
+.frost-orb.frost-hologram-mounted .frost-orb-cloud {
+  width: 96px;
+  height: 176px;
+}
+
+.frost-hologram {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: block;
+  background: transparent;
+  max-height: 176px;
+  overflow: hidden;
+  overflow: clip;
+  contain: strict;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.frost-hologram-canvas,
+.frost-hologram-fallback {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+.frost-hologram-fallback {
+  fill: none;
+  stroke: #9beaff;
+  stroke-width: .012;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.frost-hologram-ready .frost-hologram-fallback {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frost-hologram-mounted .frost-panel-orb {
+    transition: none;
+  }
+  .frost-hologram-invitation::after {
+    animation: none;
+    opacity: .8;
+  }
+}
+.frost-panel.frost-hologram-mounted .frost-panel-top,
+.frost-cc-active .frost-cc-main > .frost-panel.frost-hologram-mounted .frost-panel-top,
+body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-hologram-mounted .frost-panel-top {
+  display: flex;
+  flex: 0 0 128px;
+  height: 128px;
+  z-index: 2;
+}
+
+.frost-panel.frost-hologram-mounted .frost-panel-orb,
+body[data-frost-standalone="true"] .frost-panel.frost-hologram-mounted .frost-panel-orb {
+  width: 128px;
+  height: 128px;
+}
+
+.frost-hologram-mounted .frost-header-status {
+  position: relative;
+  top: 48px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.frost-hologram-mounted .frost-header-status.frost-hologram-invitation {
+  visibility: visible;
+  font-size: 0;
+  line-height: 14px;
+}
+
+.frost-hologram-invitation::after {
+  content: 'Hey Frost...';
+  display: inline-block;
+  vertical-align: top;
+  color: #a3eaff;
+  font-size: 11px;
+  font-weight: 500;
+  font-style: italic;
+  text-transform: none;
+  animation: frostInvite 2.4s ease-in-out infinite;
+}
+
+@keyframes frostInvite {
+  0%, 100% { opacity: .2; }
+  50% { opacity: 1; }
+}

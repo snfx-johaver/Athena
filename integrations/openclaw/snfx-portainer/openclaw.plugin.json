@@ -1,0 +1,13 @@
+{
+  "id": "snfx-portainer",
+  "name": "SNFX Portainer inventory",
+  "version": "1.0.0",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "categories": ["tools"],
+  "contracts": {
+    "tools": ["portainer_inventory__read"],
+    "gatewayMethodDispatch": ["authenticated-request"]
+  },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

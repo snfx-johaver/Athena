@@ -1,12 +1,20 @@
 node_modules
 .git
 .gitignore
+.playwright-mcp/
+.frost-validation/
 # Live runtime state: users.json, settings, content and migration logs. This is
 # a mounted volume and nothing COPYs it, so it has no business in the build
 # context. It was previously written "Deployment/data", which is relative to the
 # repo root and therefore matched nothing once this file was deployed to the
 # flat application root -- so data/ was uploaded to the daemon on every build.
 data/
+# Portable installation state and private lifecycle artifacts must never enter a build.
+state/
+database/
+requests/
+status/
+recovery/
 # Legacy deployment bundle. Now that the Dockerfile and compose file sit at the
 # repo root, `build: .` makes the repo root the build context -- so a working
 # checkout that still carries the old ~612 MB copy of the app under Deployment/
@@ -103,6 +111,10 @@ Deployment/
 !CHANGELOG.md
 !docs/
 !docs/**/*.md
+!integrations/openclaw/README.md
+!integrations/openclaw/contracts/FORGE.md
+!integrations/openclaw/contracts/GRID.md
+!integrations/openclaw/frost-core/**/*.md
 wakeword/
 # scripts/ is NOT ignored: package.json's `prepare` runs during npm ci and
 # requires scripts/install-git-hooks.js to be present in the deps stage.

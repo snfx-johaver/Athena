@@ -215,10 +215,8 @@ CREATE INDEX IF NOT EXISTS idx_logs_level_cat ON logs(level, category);
 -- >>> FROST COMMAND CENTER BEGIN
 -- Private cockpit surfaced in the "Command" section of the site.
 --
--- Split of responsibility:
---   STRUCTURE (agents, tab order, colours, imagery) is owned by snfx.nl and
---   seeded below. External producers never define it.
---   CONTENT (boards) is pushed in by Microsoft Scout via POST /api/frost/boards.
+-- Roles, presentation and reports are instance-owned PostgreSQL data.
+-- Never seed personal roles or reports here: this block runs on EVERY boot.
 --
 -- This block is delimited by the BEGIN/END markers because server.js extracts
 -- and applies it on boot — schema.sql as a whole is only run by migrate/run.js,
@@ -353,49 +351,19 @@ CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
 ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_action_type_check;
 ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_action_type_check
   CHECK (action_type IN ('done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now'));
+ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_status_check;
+ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_status_check
+  CHECK (status IN ('queued', 'running', 'completed', 'failed', 'blocked', 'needs_approval', 'cancelled'));
 
--- One canonical identity may be available in Scout, OpenClaw, or both. Runtime
--- and tool availability are metadata; neither is encoded in the agent name.
-INSERT INTO frost_agents
-  (key, role_key, name, tagline, accent_color, image_url, sort_order, runtimes, tools)
-VALUES
-  ('nexus',    'nexus',    'NEXUS',    'Executive orchestration across work and private life', '#6c63ff', '/images/frost/nexus-tab.png', 1,
-    '["scout","openclaw"]', '["Microsoft 365","Private briefings"]'),
-  ('hub',      'hub',      'HUB',      'Team leadership and MSX business context', '#00d4aa', '/images/frost/hub-tab.png', 2,
-    '["scout"]', '["Microsoft 365","Teams"]'),
-  ('atlas',    'atlas',    'ATLAS',    'Strategic thinking and long-range direction', '#4a9eff', '/images/frost/atlas-tab.png', 3,
-    '["scout"]', '["Strategy","Planning"]'),
-  ('sentinel', 'sentinel', 'SENTINEL', 'Systems, secrets and boundaries', '#ff4757', '/images/frost/sentinel-tab.png', 4,
-    '["scout","openclaw"]', '["Work security","Home security"]'),
-  ('forge',    'forge',    'FORGE',    'Design, creation and innovation', '#ff9f43', '/images/frost/forge-tab.png', 5,
-    '["scout","openclaw"]', '["GitHub","Home lab"]'),
-  ('keeper',   'keeper',   'KEEPER',   'Memory and knowledge', '#a55eea', '/images/frost/keeper-tab.png', 6,
-    '["scout","openclaw"]', '["Work knowledge","Private memory"]'),
-  ('curator',  'curator',  'CURATOR',  'Home media and entertainment', '#ff6b9d', '/images/frost/curator-tab.png', 7,
-    '["openclaw"]', '["Plex","Radarr","Sonarr","Seerr","SABnzbd"]'),
-  ('grid',     'grid',     'GRID',     'Infrastructure and home lab', '#26de81', '/images/frost/grid-tab.png', 8,
-    '["openclaw"]', '["Infrastructure","Service monitoring"]'),
-  ('hearth',   'hearth',   'HEARTH',   'Family, household and private messaging', '#fd79a8', '/images/frost/hearth-tab.png', 9,
-    '["openclaw"]', '["Home Assistant","Family and household state"]'),
-  ('aureus',   'aureus',   'AUREUS',   'Protect the base, then compound asymmetric upside', '#d7a93b', '/images/frost/aureus-tab.png', 10,
-    '["openclaw"]', '["ABN-AMRO","Creditcards","Fidelity"]'),
-  ('pulse',    'pulse',    'PULSE',    'Sustainable health, performance and longevity', '#e14f9a', '/images/frost/pulse-tab.png', 11,
-    '["openclaw"]', '["Home Assistant health/environment sensors","Wearable data (TBD)","Google Health"]'),
-  ('envoy',    'envoy',    'ENVOY',    'Genuine relationships and long-term reciprocity', '#6d8de8', '/images/frost/envoy-tab.png', 12,
-    '["scout","openclaw"]', '["Microsoft 365 People","Outlook","Teams","LinkedIn/public research"]')
-ON CONFLICT (key) DO UPDATE SET
-  role_key = COALESCE(NULLIF(frost_agents.role_key, ''), EXCLUDED.role_key),
-  name = EXCLUDED.name,
-  tagline = EXCLUDED.tagline,
-  accent_color = EXCLUDED.accent_color,
-  image_url = EXCLUDED.image_url,
-  sort_order = EXCLUDED.sort_order,
-  visible = TRUE,
-  runtimes = EXCLUDED.runtimes,
-  tools = EXCLUDED.tools;
-
--- Migrate the former OpenClaw aliases without orphaning their boards or queued
--- actions. Source metadata preserves the private segment after the key merge.
+-- One-time legacy instance migration. Existing Council rows ARE the instance
+-- configuration: do not reinsert absent rows or overwrite presentation on boot.
+CREATE TABLE IF NOT EXISTS athena_board_migrations (
+  key TEXT PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+DO $$
+BEGIN
+IF NOT EXISTS (SELECT 1 FROM athena_board_migrations WHERE key = 'legacy-roles-v1') THEN
 UPDATE frost_boards SET
   agent_key = regexp_replace(agent_key, '-life$', ''),
   metadata = COALESCE(metadata, '{}'::jsonb)
@@ -408,60 +376,58 @@ WHERE agent_key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
 
 DELETE FROM frost_agents
 WHERE key IN ('nexus-life', 'sentinel-life', 'forge-life', 'keeper-life');
+INSERT INTO athena_board_migrations(key) VALUES ('legacy-roles-v1');
+END IF;
+END $$;
 
-INSERT INTO frost_boards
-  (slug, agent_key, title, summary, body_md, body_html, visibility,
-   source_path, category, pinned, sort_order, synopsis, metadata)
-VALUES
-  ('atlas-linkedin-prompt-drafts', 'atlas', 'ATLAS LinkedIn prompt drafts',
-   'Authorized reversible LinkedIn draft requests routed from direct SENTINEL prompts.',
-   E'# ATLAS LinkedIn prompt drafts\n\nDirect SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.',
-   '<h1>ATLAS LinkedIn prompt drafts</h1><p>Direct SENTINEL requests for a local LinkedIn draft or final preview are converted into strict ATLAS-owned Scout actions. Completion requires a bounded final preview receipt. Publishing and scheduling remain prohibited.</p>',
-   'private', 'system:sentinel-linkedin-route', 'LinkedIn drafts', FALSE, 20,
-   '{"status":"blue","headline":"Local draft preparation only.","items":["ATLAS-owned Scout lifecycle","No publish or schedule authority"]}',
-   '{"producer":"snfx","action_runtime":"scout","trust_domain":"work","prompt_route":"sentinel-linkedin-draft"}'),
-  ('aureus-mandate', 'aureus', 'Aureus mandate',
-   'Wealth and capital strategy focused on protecting the base before compounding upside.',
-   E'# Aureus\n\nAureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.\n\nDeclared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.',
-   '<h1>Aureus</h1><p>Aureus maintains the financial picture across assets, liabilities, cash flow and investments. It challenges unnecessary spending, surfaces concentration and downside risk, and models financial decisions against long-term wealth.</p><p>Declared connectors: ABN-AMRO, credit cards and Fidelity. Connector availability must be verified at runtime.</p>',
-   'private', 'system:council-roster', 'Mandate', TRUE, 0,
-   '{"status":"blue","headline":"Protect the base, then pursue asymmetric upside.","items":["Assets, liabilities and cash flow","Investment risk and opportunity"]}',
-   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
-  ('pulse-mandate', 'pulse', 'Pulse mandate',
-   'Health, performance and longevity guidance grounded in sustainable habits and professional medical boundaries.',
-   E'# Pulse\n\nPulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.\n\nHome Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.',
-   '<h1>Pulse</h1><p>Pulse connects health, sleep, recovery, nutrition, fitness and lifestyle signals into a coherent view of personal wellbeing. It looks for patterns and turns them into practical, sustainable actions.</p><p>Home Assistant health and environment sensors and Google Health are declared sources. Wearable data remains TBD.</p>',
-   'private', 'system:council-roster', 'Mandate', TRUE, 0,
-   '{"status":"blue","headline":"Optimize sustainable performance, not short-term extremes.","items":["Health, sleep and recovery","Nutrition, fitness and longevity"]}',
-   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}'),
-  ('envoy-work-mandate', 'envoy', 'Envoy work mandate',
-   'Relationship, network and influence strategy for professional connections.',
-   E'# Envoy — Work\n\nEnvoy maintains professional relationship context, prepares follow-ups and introductions, and surfaces opportunities to strengthen the network through genuine long-term reciprocity.\n\nDeclared work sources: Microsoft 365 People, Outlook, Teams and LinkedIn or other public research.',
-   '<h1>Envoy — Work</h1><p>Envoy maintains professional relationship context, prepares follow-ups and introductions, and surfaces opportunities to strengthen the network through genuine long-term reciprocity.</p><p>Declared work sources: Microsoft 365 People, Outlook, Teams and LinkedIn or other public research.</p>',
-   'private', 'system:council-roster', 'Mandate', TRUE, 0,
-   '{"status":"blue","headline":"Turn professional context into genuine long-term relationships.","items":["Reconnect and follow up","Prepare introductions and meetings"]}',
-   '{"producer":"scout","action_runtime":"scout","trust_domain":"work","profile_board":true}'),
-  ('envoy-private-mandate', 'envoy', 'Envoy private mandate',
-   'Private relationship context, commitments and meaningful personal follow-up.',
-   E'# Envoy — Private\n\nEnvoy also supports private relationship context without changing its name or identity. Private and work sources stay separated by runtime and trust-domain metadata.',
-   '<h1>Envoy — Private</h1><p>Envoy also supports private relationship context without changing its name or identity. Private and work sources stay separated by runtime and trust-domain metadata.</p>',
-   'private', 'system:council-roster', 'Mandate', TRUE, 1,
-   '{"status":"blue","headline":"Maintain private relationship context with clear trust boundaries.","items":["Track commitments","Surface meaningful reconnections"]}',
-   '{"producer":"openclaw","action_runtime":"openclaw","trust_domain":"private","profile_board":true}')
-ON CONFLICT (slug) DO UPDATE SET
-  agent_key = EXCLUDED.agent_key,
-  title = EXCLUDED.title,
-  summary = EXCLUDED.summary,
-  body_md = EXCLUDED.body_md,
-  body_html = EXCLUDED.body_html,
-  visibility = EXCLUDED.visibility,
-  source_path = EXCLUDED.source_path,
-  category = EXCLUDED.category,
-  pinned = EXCLUDED.pinned,
-  sort_order = EXCLUDED.sort_order,
-  synopsis = EXCLUDED.synopsis,
-  metadata = EXCLUDED.metadata,
-  updated_at = NOW();
+ALTER TABLE frost_agents ADD COLUMN IF NOT EXISTS presentation JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS presentation JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS history_limit INTEGER NOT NULL DEFAULT 20
+  CHECK (history_limit BETWEEN 1 AND 100);
+ALTER TABLE frost_boards ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+CREATE TABLE IF NOT EXISTS athena_board_settings (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL
+);
+INSERT INTO athena_board_settings(key, value)
+SELECT 'presentation', jsonb_build_object('role_label',
+  CASE WHEN EXISTS (SELECT 1 FROM frost_agents) THEN 'Council' ELSE 'Roles' END)
+ON CONFLICT (key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS athena_board_publications (
+  id BIGSERIAL PRIMARY KEY,
+  board_slug VARCHAR(120) NOT NULL REFERENCES frost_boards(slug) ON DELETE CASCADE,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  snapshot JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_athena_board_publications
+  ON athena_board_publications(board_slug, id DESC);
+
+-- Snapshot the actual row inside the publishing transaction, including the
+-- pre-upgrade publication on its first update. No bootstrap snapshot rewrites
+-- existing report content, IDs, checksums or timestamps.
+CREATE OR REPLACE FUNCTION athena_capture_board_publication() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NOT EXISTS (
+    SELECT 1 FROM athena_board_publications WHERE board_slug = OLD.slug
+  ) THEN
+    INSERT INTO athena_board_publications(board_slug, received_at, snapshot)
+    VALUES (OLD.slug, COALESCE(OLD.updated_at, NOW()), to_jsonb(OLD) - 'presentation');
+  END IF;
+  INSERT INTO athena_board_publications(board_slug, snapshot)
+    VALUES (NEW.slug, to_jsonb(NEW) - 'presentation');
+  DELETE FROM athena_board_publications WHERE board_slug = NEW.slug AND id NOT IN (
+    SELECT id FROM athena_board_publications WHERE board_slug = NEW.slug
+    ORDER BY id DESC LIMIT NEW.history_limit
+  );
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS athena_board_publication ON frost_boards;
+CREATE TRIGGER athena_board_publication AFTER INSERT OR UPDATE OF
+  body_md, metadata, published_at, checksum ON frost_boards
+  FOR EACH ROW EXECUTE FUNCTION athena_capture_board_publication();
 CREATE TABLE IF NOT EXISTS frost_widget_layouts (
   owner_id    VARCHAR(255) PRIMARY KEY,
   revision    INTEGER NOT NULL CHECK (revision > 0),
@@ -513,6 +479,14 @@ CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_status
   ON frost_agent_tasks(status, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_parent
   ON frost_agent_tasks(parent_task_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_turn_identity
+  ON frost_agent_tasks(owner, correlation_id)
+  WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_native_conversation_active
+  ON frost_agent_tasks(owner, (repository_context->'nativeAgent'->>'conversationId'))
+  WHERE repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+    AND status IN ('queued', 'running', 'delegated', 'waiting_for_approval', 'cancellation_requested');
 
 UPDATE frost_agent_tasks
 SET agent_id = regexp_replace(agent_id, '-life$', '')
@@ -632,7 +606,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_agent_approvals_source
 
 -- ============================================================================
 -- >>> FROST CHAT HISTORY BEGIN
--- Per-user durable conversations. No existing table is altered or backfilled:
+-- Per-user durable conversations with a conversation-local model override.
 -- historical Agent tasks remain authoritative in frost_agent_tasks and are not
 -- rewritten into fictional chat turns.
 -- ============================================================================
@@ -650,6 +624,14 @@ CREATE TABLE IF NOT EXISTS frost_chat_conversations (
 
 CREATE INDEX IF NOT EXISTS idx_frost_chat_conversations_owner
   ON frost_chat_conversations(owner, updated_at DESC);
+
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS model VARCHAR(200) NOT NULL DEFAULT '';
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_agent_id VARCHAR(80);
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_session_key TEXT;
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_session_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_chat_native_binding
+  ON frost_chat_conversations(owner, native_agent_id, native_session_key, native_session_id)
+  WHERE native_session_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS frost_chat_messages (
   id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

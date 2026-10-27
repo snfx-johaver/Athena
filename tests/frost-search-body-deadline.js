@@ -131,8 +131,9 @@ ok(SRC_DEADLINE !== null,
 if (!SRC_DEADLINE) SRC_DEADLINE = 'function noHelper() { throw new Error("not lifted"); }';
 
 const SRC_SEARCH = lift('doSearchThenChat', 'doSearchThenChat(query)');
-const SRC_DOCHAT = lift('doChat', 'doChat()');
-const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn()');
+const SRC_DOCHAT = lift('doChat', 'doChat(signal)');
+const SRC_ENDTURN = lift('endChatTurn', 'endChatTurn(turn, keepMonitor)');
+const SRC_BEGINTURN = lift('beginClientTurn', 'beginClientTurn(cancel, signal, voiceInput)');
 const SRC_TIMEOUT_ERR = lift('searchTimeoutError', 'searchTimeoutError(url, timeoutMs)');
 const SRC_FAIL_SURFACE = lift('searchFailureSurface', 'searchFailureSurface(err)');
 const SRC_COMPACT_REF = liftOptional('compactSearchReference(query, results)');
@@ -211,7 +212,12 @@ function run(opts) {
     AbortController: makeAbortController(),
     SEARCH_DEADLINE_MS,
     isStreaming: false,
+    historyClearGeneration: 0,
     chatInFlight: false,
+    activeClientTurn: null,
+    clientTurnGeneration: 0,
+    syncStopResponseControl() {},
+    window: {},
     sendBtn: { disabled: false },
     messagesEl: makeEl(),
     chatHistory: state.chatHistory,
@@ -266,7 +272,7 @@ function run(opts) {
   vm.createContext(sandbox);
   vm.runInContext(
     SRC_CTX_CONSTS + '\n'
-    + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
+    + SRC_BEGINTURN + '\n' + SRC_ENDTURN + '\n' + SRC_DOCHAT + '\n' + SRC_TIMEOUT_ERR + '\n'
     + SRC_DEADLINE + '\n' + SRC_FAIL_SURFACE + '\n'
     + SRC_COMPACT_REF + '\n' + SRC_REMEMBER + '\n' + SRC_SEARCH + '\n', sandbox);
 

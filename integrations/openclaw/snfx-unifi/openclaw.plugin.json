@@ -1,0 +1,33 @@
+{
+  "id": "snfx-unifi",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "contracts": {
+    "tools": ["unifi_network__read", "unifi_protect__read", "unifi_network__manage", "unifi_protect__configure"],
+    "gatewayMethodDispatch": ["authenticated-request"]
+  },
+  "name": "SNFX UniFi",
+  "description": "Bounded Dream Wall Network and Protect reads and native human-approved controls.",
+  "version": "1.2.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["origin"],
+    "properties": {
+      "authorityMode": { "type": "string", "enum": ["frost-primary"] },
+      "enableWrites": { "type": "boolean", "default": false },
+      "origin": { "type": "string", "pattern": "^https://" },
+      "certificateSha256": { "type": "string", "pattern": "^[a-fA-F0-9:]{64,95}$" },
+      "credentialFiles": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network": { "type": "string", "minLength": 1 },
+          "protect": { "type": "string", "minLength": 1 }
+        }
+      },
+      "site": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$" }
+    }
+  }
+}

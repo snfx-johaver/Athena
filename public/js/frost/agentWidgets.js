@@ -3,6 +3,8 @@ const SOURCES = {
   tasks: '/api/frost/tasks?limit=100',
   media: '/api/curator/overview',
   architecture: '/api/architecture/status',
+  topology: '/api/architecture/topology',
+  stack: '/api/frost/widgets/data',
   home: '/api/frost/widgets/home-assistant',
   market: '/api/frost/widgets/market?symbols=MSFT',
   gateway: '/api/frost/gateway/status',
@@ -12,6 +14,8 @@ const number = value => typeof value === 'number' && Number.isFinite(value) && v
 const count = (value, label) => number(value) === null ? 'Unavailable' : `${value} ${label}`;
 const records = (value, key) => Array.isArray(value)
   && value.every(item => item && typeof item[key] === 'string' && item[key].length > 0);
+const boardRecords = value => Array.isArray(value) && value.every(item => item && (
+  item.agent_key === null || (typeof item.agent_key === 'string' && item.agent_key.length > 0)));
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
   'sentinel-life': 'sentinel',
@@ -26,16 +30,20 @@ const OPENCLAW_AGENTS = new Set([
 
 export function systemMapSummary(snapshot, now = Date.now()) {
   if (!records(snapshot?.system?.nodes, 'id') || !snapshot.system.nodes.length) return null;
-  const counts = { healthy: 0, live: 0, degraded: 0, offline: 0, unknown: 0 };
+  const counts = { healthy: 0, live: 0, degraded: 0, offline: 0, unknown: 0, configured: 0, disabled: 0, pending: 0 };
   const problems = [];
   const fresh = typeof snapshot.checkedAt === 'number' && now - snapshot.checkedAt >= 0
     && now - snapshot.checkedAt < (number(snapshot.ttlMs) || 60000) && !snapshot.stale;
   const nodes = snapshot.system.nodes;
   for (const node of nodes) {
     const probe = node.probe && snapshot.probes?.[node.probe];
-    const evidence = probe || snapshot.nodes?.[node.binding];
+    const evidence = ['disabled', 'standby', 'unknown'].includes(node.routeState)
+      ? { state: node.routeState } : probe || snapshot.nodes?.[node.binding];
     let bucket = 'unknown';
-    if (fresh && evidence?.state === 'down') bucket = 'offline';
+    if (fresh && evidence?.state === 'disabled') bucket = 'disabled';
+    else if (fresh && evidence?.state === 'standby') bucket = 'pending';
+    else if (fresh && evidence?.state === 'implemented') bucket = 'configured';
+    else if (fresh && evidence?.state === 'down') bucket = 'offline';
     else if (fresh && evidence?.state === 'degraded') bucket = 'degraded';
     else if (fresh && evidence?.state === 'live') {
       bucket = probe && !probe.weak ? 'healthy' : 'live';
@@ -78,12 +86,48 @@ export function agentRows(key, data) {
         ['System map', count(map.total, 'components')],
         ['Healthy (probed)', map.counts.healthy], ['Live evidence only', map.counts.live],
         ['Degraded', map.counts.degraded], ['Offline', map.counts.offline],
+        ['Configured (not health)', map.counts.configured],
+        ['Disabled paths', map.counts.disabled], ['Pending / standby', map.counts.pending],
         [map.fresh ? 'Unknown / unmeasured' : 'Stale / unmeasured', map.counts.unknown],
       ] : [['System map', 'Unavailable']]));
+    const system = data.architecture?.system || data.topology?.system;
+    if (records(system?.layers, 'id') && records(system?.nodes, 'id')) {
+      for (const layer of system.layers) {
+        const members = system.nodes.filter(node => node.layer === layer.id);
+        rows.push([layer.label.replace(/^\d+ \/ /, ''),
+          members.map(node => node.label || node.id).join(', ') || 'Unavailable']);
+      }
+      rows.push(['Placement inventory', system.inventory?.checkedAt
+        ? `${system.inventory.checkedAt} (dated; not health)` : 'Unavailable']);
+    }
+    const live = map?.fresh ? data.architecture?.live : null;
+    rows.push(
+      ['MCP registry', number(live?.upstreamsReady) !== null && number(live?.upstreamsTotal) !== null
+        ? `${live.upstreamsReady}/${live.upstreamsTotal} ready / ${count(live.toolsExposed, 'tools')}` : 'Unavailable'],
+      ['Registered adapters', Array.isArray(live?.upstreams)
+        ? live.upstreams.map(upstream => `${upstream.name}: ${upstream.retired ? 'retired reference (not an active route)' : upstream.state}`).join(', ') || 'None reported' : 'Unavailable'],
+      ['Local models', Array.isArray(live?.models)
+        ? live.models.map(model => model.name).join(', ') || 'None reported' : 'Unavailable'],
+    );
+    const metrics = data.stack?.infrastructure;
+    const percent = value => number(value) === null ? 'Unavailable' : `${Number(value.toFixed(1))}%`;
+    rows.push(
+      ['Unraid resources', `CPU ${percent(metrics?.unraid?.cpuPercent)} / GPU ${percent(metrics?.unraid?.gpuPercent)} / storage ${percent(metrics?.unraid?.diskPercent)}`],
+      ['Synology resources', `CPU ${percent(metrics?.synology?.cpuPercent)} / memory ${percent(metrics?.synology?.memoryPercent)} / storage ${percent(metrics?.synology?.diskPercent)}`],
+      ['Host readings received', data.stack?.checkedAt || 'Unavailable'],
+      ['HA read-only adapter', data.stack?.homeAssistant?.status || 'Unavailable'],
+      ['Gateway connection', data.gateway?.openclaw?.reachable === true
+        ? `Protocol reachable${data.gateway.openclaw.version ? ' / ' + data.gateway.openclaw.version : ''}${data.gateway.openclaw.cached ? ' (cached)' : ''}`
+        : data.gateway?.openclaw?.reachable === false ? data.gateway.openclaw.reason || 'Unreachable' : 'Unavailable'],
+      ['Configured connections', Array.isArray(data.topology?.configuration?.links)
+        ? data.topology.configuration.links.map(link => link.name
+          + (link.state === 'retired-reference' ? ' (retired link)' : '')).join(', ') || 'None configured' : 'Unavailable'],
+    );
   }
-  const boards = records(data.boards?.boards, 'agent_key')
+  const boards = boardRecords(data.boards?.boards)
     ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
-  const latest = boards?.slice().sort((a, b) =>
+  const publishedReports = boards?.filter(board => board.metadata?.profile_board !== true);
+  const latest = publishedReports?.slice().sort((a, b) =>
     (Date.parse(b.published_at || b.updated_at) || 0) - (Date.parse(a.published_at || a.updated_at) || 0))[0];
   const tasks = records(data.tasks?.tasks, 'agent_id')
     ? data.tasks.tasks.filter(task => canonicalAgentKey(task.agent_id) === key) : null;
@@ -94,6 +138,49 @@ export function agentRows(key, data) {
     && Array.isArray(profile.execution.operations)
     && Array.isArray(profile.execution.handoffs)
     ? profile.execution : null;
+  const tab = Array.isArray(data.boards?.tabs)
+    ? data.boards.tabs.find(item => canonicalAgentKey(item?.key) === key) : null;
+  const runtimes = [...new Set([
+    ...(Array.isArray(tab?.runtimes) ? tab.runtimes : []),
+    ...(execution?.runtimes || []),
+  ])];
+  const publication = runtime => {
+    if (!boards) return 'Unavailable: board read failed or has not completed';
+    const reports = publishedReports.filter(board => {
+      const producer = board.metadata?.action_runtime || board.metadata?.producer;
+      return runtime === 'openclaw' ? producer === 'openclaw' : producer === 'scout';
+    });
+    if (!reports.length) return 'Under construction: no accepted report';
+    const now = Date.now();
+    const fresh = reports.filter(board => {
+      const updated = Date.parse(board.metadata?.executive?.as_of || board.published_at || board.updated_at);
+      const expiry = Date.parse(board.metadata?.executive?.stale_after)
+        || updated + 7 * 24 * 60 * 60 * 1000;
+      return Number.isFinite(updated) && updated <= now && expiry > now;
+    });
+    return `${reports.length} published / ${fresh.length} current`;
+  };
+  const coverage = runtime => {
+    if (!boards) return 'Unavailable: board read failed or has not completed';
+    const reports = publishedReports.filter(board =>
+      (board.metadata?.action_runtime || board.metadata?.producer) === runtime);
+    if (!reports.length) return 'Under construction: no accepted report';
+    const unverified = reports.filter(board => !Array.isArray(board.metadata?.executive?.source_sections)
+      || !board.metadata.executive.source_sections.length).length;
+    const sections = reports.flatMap(board => {
+      const expiry = Date.parse(board.metadata?.executive?.stale_after);
+      return Array.isArray(board.metadata?.executive?.source_sections)
+        ? board.metadata.executive.source_sections.filter(section => section && typeof section === 'object')
+          .map(section => expiry <= Date.now() && section.state === 'available' ? { ...section, state: 'stale' } : section)
+        : [];
+    });
+    if (!sections.length) return 'Unverified: publisher source coverage not supplied';
+    const counts = Object.fromEntries(['available', 'unavailable', 'error', 'disabled', 'stale'].map(state =>
+      [state, sections.filter(section => section.state === state).length]));
+    const missing = [...Object.entries(counts).filter(([state, total]) => state !== 'available' && total)
+      .map(([state, total]) => `${total} ${state}`), ...(unverified ? [`${unverified} unverified reports`] : [])].join(' / ');
+    return `${counts.available}/${sections.length} sources current${missing ? '; ' + missing : ''}`;
+  };
   if (key === 'aureus') {
     const quote = Array.isArray(data.market?.quotes)
       ? data.market.quotes.find(item => item?.symbol === 'MSFT' && !item.error) : null;
@@ -134,13 +221,16 @@ export function agentRows(key, data) {
       ['Handoffs', count(execution.handoffs.length, 'defined')],
     );
   }
-  rows.push(['Briefings', boards ? boards.length : 'Unavailable']);
+  rows.push(['Briefings', publishedReports ? publishedReports.length : 'Unavailable']);
+  if (boards && boards.length > publishedReports.length) {
+    rows.push(['Role guides', `${boards.length - publishedReports.length} reference only`]);
+  }
   rows.push(['Available actions', boards
     ? boards.reduce((total, board) => total + (Array.isArray(board.metadata?.action_items) ? board.metadata.action_items.length : 0), 0)
     : 'Unavailable']);
   rows.push(['Latest report', latest
     ? String(latest.synopsis?.headline || latest.title || 'Untitled').slice(0, 140)
-    : boards ? 'None published' : 'Unavailable']);
+    : boards ? 'Under construction: no accepted report' : 'Unavailable']);
   if (latest) rows.push(['Report dated', latest.published_at || latest.updated_at || 'Unknown']);
   rows.push(['Recent task', tasks ? tasks.length ? tasks[0].status || 'Unavailable' : 'None in latest 100 tasks' : 'Unavailable']);
   if (OPENCLAW_AGENTS.has(key)) {
@@ -149,6 +239,14 @@ export function agentRows(key, data) {
       ? gateway.agents.find(item => canonicalAgentKey(item?.id) === key) : null;
     rows.push(['Sessions', number(agent?.sessionCount) ?? 'Unavailable']);
   }
+  for (const runtime of runtimes.filter(runtime => ['scout', 'openclaw'].includes(runtime))) {
+    rows.push([runtime === 'scout' ? 'Work boards' : 'Private boards', publication(runtime)]);
+    rows.push([runtime === 'scout' ? 'Work sources' : 'Private sources', coverage(runtime)]);
+  }
+  if (!runtimes.length) rows.push(['Board publication', boards
+    ? publishedReports.length ? `${publishedReports.length} published; runtime coverage unverified`
+      : 'Under construction: no accepted report'
+    : 'Unavailable: board read failed or has not completed']);
   return rows;
 }
 
@@ -186,13 +284,16 @@ const METRICS = {
   'Quote time': ['clock', 'Quote time'],
   Runtime: ['activity', 'Runtime'], Operations: ['check', 'Bounded operations'],
   'Approval gate': ['shield', 'Approval gate'], Handoffs: ['branch', 'Handoffs'],
-  'Available actions': ['activity', 'Available actions'],
+  'Available actions': ['activity', 'Declared actions'],
 };
 
 export function metricPresentation(label, value) {
   const text = String(value);
-  const unavailable = /^(unavailable|not configured|unknown)$/i.test(text);
-  const partial = label !== 'Latest report' && (/ \(partial\)$/.test(text) || !unavailable && text.includes('Unavailable'));
+  const unavailable = /^(unavailable(?:\b.*)?|not configured|unknown|under construction:.*)$/i.test(text);
+  const sourceCoverage = ['Work sources', 'Private sources'].includes(label);
+  const partial = label !== 'Latest report' && (/ \(partial\)$/.test(text)
+    || !unavailable && text.includes('Unavailable')
+    || sourceCoverage && (/^Unverified:/.test(text) || /; \d+ (?:unavailable|error|disabled|stale|unverified)/.test(text)));
   const compact = label === 'Latest report' && !unavailable ? text : text.replace(/Unavailable/g, '\u2014').replace(/Not configured/g, '\u2014')
     .replace(/None in latest 100 tasks/, 'No recent task').replace(/ \(partial\)/g, ' *')
     .replace(/ components$/, '').replace(/ recent requests$/, ' recent');
@@ -214,7 +315,7 @@ export function metricPresentation(label, value) {
     icon: definition[0], label: definition[1], value: compact,
     tone,
     inline: label !== 'Latest report' && compact.length <= 12,
-    detail: `${label}: ${text}${label === 'Recent task' ? ' (latest 100 tasks)' : ''}`,
+    detail: `${label}: ${text}${label === 'Recent task' ? ' (latest 100 tasks)' : ''}${label === 'Available actions' ? '; declarations are not runtime readiness or permission' : ''}`,
     state: partial ? 'partial' : unavailable ? 'unavailable' : label === 'Recent task' && text === 'running' ? 'running' : 'measured',
   };
 }
@@ -265,11 +366,42 @@ export function sectionDestination(template, doc = document) {
 
 export async function openAgentDestination(template, component, {
   doc = document, win = window, leave = () => {}, boardSlug = null,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const destination = sectionDestination(template, doc);
-  if (!destination) return { ok: false, error: 'Section is not available.' };
+  if (!destination) {
+    if (doc.body?.dataset.frostStandalone !== 'true'
+      || !['command', 'architecture'].includes(template)) {
+      return { ok: false, error: 'Section is not available.' };
+    }
+    try {
+      const response = await fetchImpl('/api/content', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`Section lookup returned HTTP ${response.status}`);
+      const content = await response.json();
+      const matches = Array.isArray(content.sections) ? content.sections.filter(section =>
+        section?.template === template && section.visible !== false
+        && typeof section.id === 'string' && section.id) : [];
+      if (matches.length !== 1) {
+        return { ok: false, error: 'Section is unavailable or ambiguous.' };
+      }
+      const params = new URLSearchParams();
+      if (template === 'command' && component) {
+        params.set('frostTab', component);
+        if (boardSlug) {
+          params.set('frostBoard', boardSlug);
+          params.set('frostView', 'actions');
+        }
+      }
+      if (template === 'architecture' && component) params.set('architectureComponent', component);
+      const query = params.size ? `?${params}` : '';
+      win.location.assign(`/${query}#${encodeURIComponent(matches[0].id)}`);
+      return { ok: true, navigating: true };
+    } catch (error) {
+      return { ok: false, error: `Could not open section: ${error.message}` };
+    }
+  }
   if (template === 'command' && component && typeof win.openFrostAgentBoard === 'function') {
-    const result = await win.openFrostAgentBoard(component, boardSlug);
+    const result = await win.openFrostAgentBoard(component, boardSlug, boardSlug ? 'actions' : 'executive');
     if (!result.ok) return result;
     leave();
     return result;
@@ -373,6 +505,15 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       ? document.activeElement?.dataset.componentId : null;
     problems.replaceChildren();
     if (key === 'grid') {
+      const stackButton = document.createElement('button');
+      stackButton.type = 'button';
+      stackButton.className = 'frost-cc-widget-link';
+      stackButton.textContent = 'Inspect whole stack';
+      stackButton.addEventListener('click', async () => {
+        const result = await openAgentDestination('architecture', 'unraid', { leave });
+        status.textContent = result.ok ? '' : result.error;
+      });
+      problems.append(stackButton);
       for (const problem of systemMapSummary(current.architecture)?.problems.slice(0, 4) || []) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -387,7 +528,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         if (focusedComponent === problem.id) button.focus({ preventScroll: true });
       }
     }
-    const actionableBoards = records(current.boards?.boards, 'agent_key')
+    const actionableBoards = boardRecords(current.boards?.boards)
       ? current.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
         && Array.isArray(board.metadata?.action_items) && board.metadata.action_items.length)
         .sort((a, b) => (Date.parse(b.published_at || b.updated_at) || 0)
@@ -400,6 +541,11 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         button.className = 'frost-cc-widget-link';
         button.textContent = item.action_label || item.label;
         button.title = `${item.label}. Opens the frozen action on ${board.title || 'the agent board'}.`;
+        if (item.capability === 'linkedin.scheduler.draft' && board.draft_transport_ready !== true) {
+          button.disabled = true;
+          button.title = board.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.';
+          button.textContent += ' (unavailable)';
+        }
         button.addEventListener('click', async () => {
           const result = await openAgentDestination('command', key, { leave, boardSlug: board.slug });
           status.textContent = result.ok ? '' : result.error;
@@ -430,7 +576,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
 
   function sourcesFor(key) {
     if (key === 'curator') return ['media', 'home', 'boards', 'agents'];
-    if (key === 'grid') return ['architecture', 'boards', 'agents'];
+    if (key === 'grid') return ['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'];
     if (key === 'aureus') return ['market', 'boards', 'tasks', 'gateway', 'agents'];
     return ['boards', 'tasks', 'agents', ...(OPENCLAW_AGENTS.has(key) ? ['gateway'] : []),
       ...(['sentinel', 'hearth'].includes(key) ? ['home'] : [])];
@@ -488,7 +634,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     render(card);
   }
 
-  async function read(source) {
+  async function read(source, isCurrent = () => true) {
     if (pending.has(source)) return;
     const token = generation;
     const controller = new AbortController();
@@ -499,28 +645,30 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       const response = await fetchImpl(SOURCES[source], { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const value = await response.json();
-      const valid = source === 'boards' ? records(value?.boards, 'agent_key')
+      const valid = source === 'boards' ? boardRecords(value?.boards)
         : source === 'tasks' ? records(value?.tasks, 'agent_id')
           : source === 'agents' ? Array.isArray(value?.agents)
             && value.agents.every(agent => agent && typeof (agent.id || agent.key) === 'string')
           : source === 'architecture' ? systemMapSummary(value) !== null
+            : source === 'topology' ? records(value?.system?.nodes, 'id')
+              : source === 'stack' ? value && typeof value.infrastructure === 'object' && value.infrastructure !== null
             : source === 'gateway' ? value && typeof value.openclaw?.reachable === 'boolean'
               : source === 'home' ? typeof value?.connected === 'boolean' && (!value.connected || Array.isArray(value.badges))
                 : source === 'market' ? Array.isArray(value?.quotes)
               : value && typeof value.plex === 'object' && value.plex !== null;
       if (!valid) throw new Error('Invalid snapshot');
-      if (token !== generation) return;
+      if (token !== generation || !isCurrent()) return;
       data[source] = source === 'boards' ? { ...value, checkedAt: new Date().toISOString() } : value;
       received[source] = Date.now();
       delete errors[source];
     } catch (error) {
-      if (token !== generation) return;
+      if (token !== generation || !isCurrent()) return;
       delete data[source];
       errors[source] = error.message;
     } finally {
       clearTimeout(timeout);
       if (pending.get(source) === controller) pending.delete(source);
-      if (token === generation) for (const card of cards.values()) render(card);
+      if (token === generation && isCurrent()) for (const card of cards.values()) render(card);
     }
   }
 
@@ -541,7 +689,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     for (const card of cards.values()) {
       if (visible(card.element)) sourcesFor(card.key).forEach(source => sources.add(source));
     }
-    return Promise.all([...sources].map(read));
+    return Promise.all([...sources].map(source => read(source)));
   }
 
   function stop() {
@@ -558,6 +706,20 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
   }
   return {
     add, refresh, stop,
+    async refreshWidget(id, isCurrent = () => true) {
+      const card = cards.get(id);
+      if (!card || !active || !isCurrent() || document.hidden || !visible(card.element) || navigator.onLine === false) {
+        throw new Error('Widget source refresh is unavailable');
+      }
+      const sources = sourcesFor(card.key);
+      if (sources.some(source => pending.has(source))) throw new Error('Widget sources are already refreshing');
+      const token = generation;
+      await Promise.all(sources.map(source => read(source, isCurrent)));
+      if (!active || token !== generation || !isCurrent()) throw new Error('Widget source refresh was retired');
+      const failed = sources.filter(source => errors[source]);
+      if (failed.length) throw new Error(`${failed.join(', ')} unavailable`);
+      return { status: 'rendered', mode: 'source-refresh' };
+    },
     start() { if (active) return; active = true; refresh(); timer = setInterval(refresh, 45000); },
     setGithub(value) { if (active) { data.github = value; received.github = Date.now(); for (const card of cards.values()) render(card); } },
   };

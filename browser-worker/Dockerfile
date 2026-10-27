@@ -8,6 +8,7 @@ COPY browser-worker/package.json browser-worker/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY browser-worker/entrypoint.sh browser-worker/policy.js browser-worker/taskFlow.js browser-worker/worker.js ./
 COPY lib/browserTaskUrl.js /app/lib/browserTaskUrl.js
+COPY lib/aiChatOptions.js /app/lib/aiChatOptions.js
 RUN chmod 0755 /app/browser-worker/entrypoint.sh
 
 ENV NODE_ENV=production

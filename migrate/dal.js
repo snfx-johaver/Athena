@@ -20,11 +20,13 @@
  */
 
 const { Pool } = require('pg');
+const { createHash } = require('node:crypto');
 const bcrypt = require('bcrypt');
 const formatter = require('../lib/linkedinFormatter');
 const postOrder = require('../lib/postOrder');
 const postGallery = require('../lib/postGallery');
 const { createFrostActionStore } = require('../lib/frostActionStore');
+const boardFramework = require('../lib/boardFramework');
 
 let pool = null;
 let pgAvailable = false;
@@ -36,7 +38,7 @@ function getPool() {
     host: process.env.PG_HOST || '127.0.0.1',
     port: parseInt(process.env.PG_PORT || '5432', 10),
     database: process.env.PG_DATABASE || 'snfx',
-    user: process.env.PG_USER || 'homeadmin',
+    user: process.env.PG_USER || 'snfx',
     password: process.env.PG_PASSWORD || '',
     max: 10,
     idleTimeoutMillis: 30000,
@@ -70,10 +72,23 @@ async function init() {
 const users = {
   async getByUsername(username) {
     const { rows } = await getPool().query(
-      'SELECT id, username, password_hash, role, allowed_emails, created_at, updated_at FROM admin_users WHERE username = $1',
+      'SELECT id, username, password_hash, role, allowed_emails, created_at, updated_at, must_change_credentials, credential_version FROM admin_users WHERE username = $1',
       [username]
     );
     return rows[0] || null;
+  },
+
+  async rotateCredentials(user, newUsername, newPassword) {
+    const hash = newPassword ? await bcrypt.hash(newPassword, 12) : user.password_hash;
+    const { rows } = await getPool().query(
+      `UPDATE admin_users SET username = $1, password_hash = $2,
+         must_change_credentials = FALSE, credential_version = credential_version + 1, updated_at = NOW()
+       WHERE id = $3 AND credential_version = $4
+       RETURNING username, credential_version`,
+      [newUsername || user.username, hash, user.id, user.credential_version]
+    );
+    if (!rows[0]) throw new Error('Credentials changed concurrently; sign in again');
+    return rows[0];
   },
 
   async verifyPassword(username, password) {
@@ -83,14 +98,21 @@ const users = {
     return valid ? user : null;
   },
 
-  async createUser(username, password, role = 'admin') {
+  async list() {
+    const { rows } = await getPool().query(
+      'SELECT id, username, role, created_at, must_change_credentials FROM admin_users ORDER BY created_at, username'
+    );
+    return rows;
+  },
+
+  async createUser(username, password, role = 'admin', mustChangeCredentials = false) {
     const hash = await bcrypt.hash(password, 12);
     const { rows } = await getPool().query(
-      `INSERT INTO admin_users (username, password_hash, role)
-       VALUES ($1, $2, $3)
+      `INSERT INTO admin_users (username, password_hash, role, must_change_credentials)
+       VALUES ($1, $2, $3, $4)
        ON CONFLICT (username) DO NOTHING
        RETURNING id, username, role, created_at`,
-      [username, hash, role]
+      [username, hash, role, mustChangeCredentials]
     );
     return rows[0] || null;
   },
@@ -120,21 +142,23 @@ const users = {
   },
 
   async addAllowedEmail(username, email) {
-    await getPool().query(
+    const { rowCount } = await getPool().query(
       `UPDATE admin_users 
        SET allowed_emails = allowed_emails || $1::jsonb, updated_at = NOW()
-       WHERE username = $2`,
+       WHERE id = (SELECT id FROM admin_users WHERE role = 'admin'
+         ORDER BY (username = $2) DESC, created_at, id LIMIT 1)`,
       [JSON.stringify([{ email, addedAt: new Date().toISOString() }]), username]
     );
+    if (rowCount !== 1) throw new Error('No local administrator is available to own this linked account');
   },
 
   async removeAllowedEmail(username, email) {
-    // Remove the entry matching this email from the JSONB array
-    const current = await users.getAllowedEmails(username);
-    const updated = current.filter(u => u.email !== email);
     await getPool().query(
-      'UPDATE admin_users SET allowed_emails = $1, updated_at = NOW() WHERE username = $2',
-      [JSON.stringify(updated), username]
+      `UPDATE admin_users SET allowed_emails = COALESCE(
+        (SELECT jsonb_agg(entry) FROM jsonb_array_elements(allowed_emails) entry
+          WHERE lower(btrim(entry->>'email')) <> $1), '[]'::jsonb), updated_at = NOW()
+       WHERE allowed_emails @> $2::jsonb`,
+      [email, JSON.stringify([{ email }])]
     );
   },
 
@@ -155,8 +179,12 @@ const users = {
           'Set it in .env, start once, then change the password in the admin panel.'
         );
       }
-      const username = process.env.INITIAL_ADMIN_USERNAME || 'homeadmin';
-      await users.createUser(username, defaultPw, 'admin');
+      const username = process.env.INITIAL_ADMIN_USERNAME || 'admin';
+      if (!/^[A-Za-z0-9_.-]{1,50}$/.test(username) || defaultPw.length < 8
+        || Buffer.byteLength(defaultPw, 'utf8') > 72) {
+        throw new Error('Initial username must be 1-50 safe characters and INITIAL_ADMIN_PASSWORD must be 8-72 UTF-8 bytes');
+      }
+      await users.createUser(username, defaultPw, 'admin', true);
       console.log(`[DAL] Default admin user created: ${username}`);
     }
   },
@@ -173,6 +201,18 @@ const users = {
       }
     }
     return all;
+  },
+
+  async isAdminAllowedEmail(email) {
+    const { rows } = await getPool().query(
+      `SELECT EXISTS (
+        SELECT 1 FROM admin_users
+        CROSS JOIN LATERAL jsonb_array_elements(allowed_emails) AS entry
+        WHERE role = 'admin' AND lower(btrim(entry->>'email')) = $1
+      ) AS allowed`,
+      [email]
+    );
+    return rows[0].allowed;
   },
 };
 
@@ -429,45 +469,54 @@ const audit = {
 };
 
 // ---- FROST COMMAND CENTER ----
-// Structure (agents) is owned by this site and seeded via schema.sql.
+// Roles and presentation are instance configuration, never startup seeds.
 // Content (boards) is pushed in by an external producer and is private by default.
 const frost = {
   async agents({ includeHidden = false } = {}) {
-    const where = includeHidden ? '' : 'WHERE visible = TRUE';
+    const where = includeHidden ? '' : "WHERE COALESCE((presentation->>'visible')::boolean, visible) = TRUE";
     // COALESCE, not a bare select: a row that somehow missed the role_key
     // backfill degrades to being its own role, which renders as an ungrouped
     // agent. A NULL reaching the client would instead collapse every such row
     // into one bogus shared group -- a wrong answer dressed as a confident one.
     const { rows } = await getPool().query(
-      `SELECT key, name, tagline, accent_color, image_url, sort_order, visible,
+      `SELECT key, name, tagline, accent_color, image_url, sort_order, visible, presentation,
               COALESCE(role_key, key) AS role_key,
               COALESCE(runtimes, '[]'::jsonb) AS runtimes,
               COALESCE(tools, '[]'::jsonb) AS tools
-       FROM frost_agents ${where} ORDER BY sort_order ASC, key ASC`
+       FROM frost_agents ${where}
+       ORDER BY COALESCE((presentation->>'sort_order')::integer, sort_order) ASC, key ASC`
     );
-    return rows;
+    return rows.map(row => boardFramework.effective(row, 'role'));
   },
 
   async listBoards({ visibility, agentKey, limit = 200 } = {}) {
     const params = [];
     let query = `SELECT id, slug, agent_key, title, summary, body_md, body_html, visibility,
                         source_path, checksum, published_at, updated_at, metadata,
-                        category, pinned, sort_order, synopsis
+                        category, pinned, sort_order, synopsis, created_at, presentation, history_limit,
+                        (SELECT MAX(received_at) FROM athena_board_publications
+                         WHERE board_slug = frost_boards.slug) AS last_received_at
                  FROM frost_boards WHERE 1=1`;
     let idx = 1;
     if (visibility) { query += ` AND visibility = $${idx++}`; params.push(visibility); }
     if (agentKey) { query += ` AND agent_key = $${idx++}`; params.push(agentKey); }
     // Pinned first, then the producer's explicit order, then newest.
-    query += ` ORDER BY pinned DESC, sort_order ASC,
+    query += ` ORDER BY COALESCE((presentation->>'pinned')::boolean, pinned) DESC,
+                        COALESCE((presentation->>'sort_order')::integer, sort_order) ASC,
                         published_at DESC NULLS LAST, updated_at DESC LIMIT $${idx}`;
     params.push(Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500));
     const { rows } = await getPool().query(query, params);
-    return rows;
+    return rows.map(row => boardFramework.effective(row, 'board'));
+  },
+
+  async boardAgentKeys() {
+    const { rows } = await getPool().query('SELECT DISTINCT agent_key FROM frost_boards WHERE agent_key IS NOT NULL');
+    return rows.map(row => row.agent_key);
   },
 
   async getBoard(slug) {
     const { rows } = await getPool().query('SELECT * FROM frost_boards WHERE slug = $1', [slug]);
-    return rows[0] || null;
+    return rows[0] ? boardFramework.effective(rows[0], 'board') : null;
   },
 
   // Upsert by slug. The caller is responsible for having already resolved
@@ -485,7 +534,7 @@ const frost = {
          summary      = EXCLUDED.summary,
          body_md      = EXCLUDED.body_md,
          body_html    = EXCLUDED.body_html,
-         visibility   = EXCLUDED.visibility,
+         visibility   = COALESCE(frost_boards.presentation->>'visibility', EXCLUDED.visibility),
          source_path  = EXCLUDED.source_path,
          checksum     = EXCLUDED.checksum,
          published_at = EXCLUDED.published_at,
@@ -500,7 +549,8 @@ const frost = {
       [
         board.slug, board.agentKey || null, board.title || '', board.summary || '',
         board.bodyMd || '', board.bodyHtml || '', board.visibility || 'private',
-        board.sourcePath || '', board.checksum || '',
+        board.sourcePath || '', board.checksum
+          || createHash('sha256').update(board.bodyMd || '', 'utf8').digest('hex'),
         board.publishedAt || new Date(), JSON.stringify(board.metadata || {}),
         board.category || '', board.pinned === true, board.sortOrder || 0,
         JSON.stringify(board.synopsis || {}),
@@ -511,7 +561,8 @@ const frost = {
 
   async setVisibility(slug, visibility) {
     const { rows } = await getPool().query(
-      `UPDATE frost_boards SET visibility = $2, updated_at = NOW()
+      `UPDATE frost_boards SET visibility = $2,
+         presentation = presentation || jsonb_build_object('visibility', $2::text)
        WHERE slug = $1 RETURNING slug, visibility`,
       [slug, visibility]
     );
@@ -521,6 +572,71 @@ const frost = {
   async deleteBoard(slug) {
     const { rowCount } = await getPool().query('DELETE FROM frost_boards WHERE slug = $1', [slug]);
     return rowCount;
+  },
+
+  async registerRole(config) {
+    const { rows } = await getPool().query(
+      `INSERT INTO frost_agents(key, role_key, name, tagline, image_url, accent_color, sort_order, visible)
+       VALUES ($1,$1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, tagline = EXCLUDED.tagline,
+         image_url = EXCLUDED.image_url, accent_color = EXCLUDED.accent_color,
+         sort_order = EXCLUDED.sort_order, visible = EXCLUDED.visible
+       RETURNING *`,
+      [config.key, config.name, config.tagline, config.image_url, config.accent_color, config.sort_order, config.visible],
+    );
+    return boardFramework.effective(rows[0], 'role');
+  },
+
+  async setRolePresentation(key, overrides) {
+    const { rows } = await getPool().query(
+      'UPDATE frost_agents SET presentation = $2::jsonb WHERE key = $1 RETURNING *',
+      [key, JSON.stringify(overrides)],
+    );
+    return rows[0] ? boardFramework.effective(rows[0], 'role') : null;
+  },
+
+  async setBoardPresentation(slug, overrides, historyLimit) {
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        `UPDATE frost_boards SET presentation = $2::jsonb, history_limit = $3,
+         visibility = COALESCE($2::jsonb->>'visibility', visibility)
+         WHERE slug = $1 RETURNING *`,
+        [slug, JSON.stringify(overrides), historyLimit],
+      );
+      await client.query(
+        `DELETE FROM athena_board_publications WHERE board_slug = $1 AND id NOT IN (
+          SELECT id FROM athena_board_publications WHERE board_slug = $1 ORDER BY id DESC LIMIT $2
+        )`, [slug, historyLimit],
+      );
+      await client.query('COMMIT');
+      return rows[0] ? boardFramework.effective(rows[0], 'board') : null;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
+  async publications(slug) {
+    const { rows } = await getPool().query(
+      `SELECT id, received_at, snapshot FROM athena_board_publications
+       WHERE board_slug = $1 ORDER BY id DESC LIMIT 100`, [slug],
+    );
+    return rows;
+  },
+
+  async boardSettings() {
+    const { rows } = await getPool().query("SELECT value FROM athena_board_settings WHERE key = 'presentation'");
+    if (!rows.length) throw new Error('Board presentation configuration is missing');
+    return rows[0].value;
+  },
+
+  async setBoardSettings(settings) {
+    await getPool().query("UPDATE athena_board_settings SET value = $1::jsonb WHERE key = 'presentation'", [JSON.stringify(settings)]);
+    return this.boardSettings();
   },
 
   async stats() {

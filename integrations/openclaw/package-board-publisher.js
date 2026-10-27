@@ -9,7 +9,10 @@ const PLUGIN_FILES = [
   'openclaw.plugin.json',
   'index.mjs',
   'action-consumer.mjs',
+  'envoy-draft.mjs',
+  'envoy-draft-rpc.mjs',
   'payload.mjs',
+  'presentation.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
   'agent-execution-contracts.json',
@@ -43,6 +46,27 @@ function packageBoardPublisher(destination) {
     'require("../../../lib/hearthMessagingContract")',
     'require("./hearth-messaging-contract.cjs")',
   )));
+  for (const name of ['action-consumer.mjs', 'envoy-draft.mjs', 'envoy-draft-rpc.mjs', 'payload.mjs']) {
+    files.set(name, Buffer.from(replaceOnce(files.get(name).toString('utf8'),
+      'require("../../../lib/envoyDraftContract")', 'require("./envoy-draft-contract.cjs")')));
+  }
+  files.set('envoy-draft.mjs', Buffer.from(replaceOnce(files.get('envoy-draft.mjs').toString('utf8'),
+    'require("../../../lib/envoyPreviewResult")', 'require("./envoy-preview-result.cjs")')));
+  files.set('envoy-draft-contract.cjs', Buffer.from(replaceOnce(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'envoyDraftContract.js'), 'utf8'),
+    "require('./envoyPreviewResult')", "require('./envoy-preview-result.cjs')")));
+  files.set('envoy-preview-result.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'envoyPreviewResult.js')));
+  files.set('presentation.mjs', Buffer.from(replaceOnce(replaceOnce(
+    files.get('presentation.mjs').toString('utf8'),
+    'require("../../../public/js/frost/widgetCoordinator")', 'require("./widget-coordinator.cjs")'),
+    'require("../../../lib/frostExecutiveMetadata")', 'require("./frost-executive-metadata.cjs")')));
+  files.set('widget-coordinator.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'widgetCoordinator.js')));
+  files.set('frost-executive-metadata.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'frostExecutiveMetadata.js')));
+  files.set('envoy-linkedin-SKILL.md', fs.readFileSync(
+    path.join(__dirname, 'skills', 'envoy-linkedin', 'SKILL.md')));
   files.set('safe-mcp-catalogue.cjs', Buffer.from(replaceOnce(
     fs.readFileSync(path.join(__dirname, 'safe-mcp-catalogue.js'), 'utf8'),
     "path.join(__dirname, '..', '..', 'config', 'openclaw-mcp-catalogue.policy.json')",

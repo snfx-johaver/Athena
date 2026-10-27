@@ -8,7 +8,10 @@ import {
   resolveAgentId,
 } from "./payload.mjs";
 import { createActionConsumer } from "./action-consumer.mjs";
+import { createEnvoyDraftAdapter } from "./envoy-draft.mjs";
+import { createDraftRpc, createDraftBridgeAdapter, DRAFT_METHOD } from "./envoy-draft-rpc.mjs";
 import { createKnowledgeSyncService, registerKnowledgeTools } from "./knowledge-sync.mjs";
+import { registerPresentationTools } from "./presentation.mjs";
 
 const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
@@ -59,12 +62,23 @@ export default definePluginEntry({
     const timeoutMs = Number.isInteger(config.timeoutMs)
       ? config.timeoutMs
       : DEFAULT_TIMEOUT_MS;
+    registerPresentationTools(api, { endpoint, token, timeoutMs });
     const actionEndpoint = String(
       config.actionEndpoint
       || process.env.SNFX_FROST_ACTION_URL
       || endpoint.replace(/\/boards\/?$/, "/actions"),
     ).trim();
     const actionToken = String(process.env.SNFX_FROST_ACTION_TOKEN || "").trim();
+    const isolatedDraft = createEnvoyDraftAdapter({
+      runtime: api.runtime,
+      voicePath: config.envoyVoicePath || process.env.SNFX_ENVOY_VOICE_PATH,
+    });
+    const draftRpc = createDraftRpc({
+      runtime: api.runtime, prepare: isolatedDraft, endpoint: actionEndpoint,
+      token: actionToken, trustedDeviceId: config.trustedSNFXDeviceId,
+    });
+    api.registerGatewayMethod(DRAFT_METHOD, draftRpc.handler, { scope: "operator.write" });
+    api.registerService({ id: "snfx-envoy-draft-transport", start() {}, stop: () => draftRpc.stop() });
     const knowledgeEndpoint = String(
       config.knowledgeEndpoint
       || process.env.SNFX_KNOWLEDGE_URL
@@ -78,20 +92,22 @@ export default definePluginEntry({
       || fileURLToPath(new URL("./knowledge-manifest.json", import.meta.url)),
     ).trim();
 
-    registerKnowledgeTools(api, {
-      endpoint: knowledgeEndpoint,
-      token: knowledgeReadToken,
-      timeoutMs,
-    });
+    if (config.nativePrimary !== true) {
+      registerKnowledgeTools(api, {
+        endpoint: knowledgeEndpoint,
+        token: knowledgeReadToken,
+        timeoutMs,
+      });
 
-    api.registerService(createKnowledgeSyncService({
-      endpoint: `${knowledgeEndpoint}/documents`,
-      token: knowledgeWriteToken,
-      manifestPath: knowledgeManifestPath,
-      intervalMs: config.knowledgeSyncMs,
-      timeoutMs,
-      logger: api.logger,
-    }));
+      api.registerService(createKnowledgeSyncService({
+        endpoint: `${knowledgeEndpoint}/documents`,
+        token: knowledgeWriteToken,
+        manifestPath: knowledgeManifestPath,
+        intervalMs: config.knowledgeSyncMs,
+        timeoutMs,
+        logger: api.logger,
+      }));
+    }
 
     api.registerService(createActionConsumer({
       endpoint: actionEndpoint,
@@ -105,10 +121,14 @@ export default definePluginEntry({
       execute: async ({ agentId, message, timeoutMs: actionTimeoutMs }) =>
         api.runtime.subagent.complete({ agentId, message, timeoutMs: actionTimeoutMs }),
       inspectChannels: async (channels) => safeMessagingStatus(channels),
+      prepareLinkedinDraft: createDraftBridgeAdapter({
+        endpoint: actionEndpoint, token: actionToken,
+        verifyBeforeAck: isolatedDraft.verifyBeforeAck,
+      }),
       logger: api.logger,
     }));
 
-    api.on("agent_end", async (event, context) => {
+    if (config.nativePrimary !== true) api.on("agent_end", async (event, context) => {
       const agentId = resolveAgentId(context);
       if (!allowedAgents.has(agentId)) return;
       const board = boardPayload({ agentId, event, context });

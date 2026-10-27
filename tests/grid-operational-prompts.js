@@ -76,8 +76,8 @@ for (const prompt of prompts) {
   const execution = normalized.execution;
   assert.ok(execution, prompt);
   const prefix = execution.grounding.allowedToolPrefixes[0];
-  assert.ok(prefix === 'network__' || prefix === 'protect__', prompt);
-  const toolName = `${prefix}readiness`;
+  assert.ok(prefix === 'unifi_network__' || prefix === 'unifi_protect__', prompt);
+  const toolName = `${prefix}read`;
   const preview = execution.operation === 'change.prepare';
   const summary = preview
     ? `${execution.grounding.label} preview is read-only; mutation execution is unavailable.`

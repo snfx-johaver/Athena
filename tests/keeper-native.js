@@ -1,0 +1,306 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const express = require('express');
+const { PGlite } = require('@electric-sql/pglite');
+const { createKeeperNativeRouter, resolveNativeKeeperScope } = require('../lib/keeperNativeRouter');
+const { createKeeperRouter } = require('../lib/keeperRouter');
+const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
+const { createKeeperRepository } = require('../migrate/keeperRepository');
+const { KeeperError } = require('../lib/keeperKnowledge');
+
+async function main() {
+  const db = new PGlite();
+  const pool = { query: (...args) => db.query(...args), async connect() {
+    return { query: (...args) => db.query(...args), release() {} };
+  } };
+  let server;
+  try {
+    for (const file of ['003_keeper.sql', '004_keeper_ontology.sql']) {
+      await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
+    }
+    const repository = createKeeperRepository(pool);
+    const input = {
+      idempotency_key: 'native-shared-fixture', kind: 'service', name: 'Shared home service',
+      observed_at: new Date().toISOString(), identities: [{ namespace: 'fixture', key: 'shared' }],
+    };
+    const entity = await repository.resolveEntity(PRIVATE_KEEPER_OWNER, input);
+    await repository.resolveEntity('other-scope', { ...input, idempotency_key: 'other-scope' });
+    const identity = {
+      agentId: 'main', sessionKey: 'agent:main:cron:daily',
+      runId: '123e4567-e89b-42d3-a456-426614174000',
+    };
+    assert.equal(resolveNativeKeeperScope(identity), PRIVATE_KEEPER_OWNER);
+    for (const invalid of [
+      { ...identity, agentId: '' }, { ...identity, runId: 'bad' },
+      { ...identity, sessionKey: ' ' },
+    ]) assert.equal(resolveNativeKeeperScope(invalid), null);
+    assert.equal(resolveNativeKeeperScope({ ...identity, agentId: 'keeper' }), PRIVATE_KEEPER_OWNER,
+      'Native delegated workers use the same knowledge capability');
+    let runtime = 'openclaw';
+    let domains = ['private', 'shared'];
+    const indexed = [];
+    let indexingUnavailable = false;
+    const app = express();
+    app.use(express.json({ limit: '16kb' }));
+    app.use('/native', createKeeperNativeRouter({
+      pool, repository,
+      extensions: {
+        capabilities: async () => ({ ready: true }),
+        traverse: async (owner, params) => ({ owner, ...params }),
+        search: async (owner, params) => ({ owner, results: [], query: params.query }),
+        index: async (owner, params) => {
+          if (indexingUnavailable) throw new KeeperError('Keeper semantic retrieval has no server-owned embedding configuration', 503);
+          indexed.push({ owner, params });
+          return { engine: 'pgvector', indexed: params.observation_ids };
+        },
+      },
+      requireReadAuth(req, res, next) {
+        if (req.get('authorization') !== 'Bearer fixture-read') return res.sendStatus(401);
+        req.frostKnowledgeRuntime = runtime;
+        req.frostKnowledgeDomains = domains;
+        next();
+      },
+      requireWriteAuth(req, res, next) {
+        if (req.get('authorization') !== 'Bearer write-fixture') return res.sendStatus(401);
+        req.frostKnowledgeRuntime = runtime;
+        req.frostKnowledgeDomains = domains;
+        next();
+      },
+    }));
+    app.use('/read-only', createKeeperNativeRouter({
+      pool, repository,
+      extensions: { capabilities: async () => ({}), traverse: async () => ({}), search: async () => ({}) },
+      requireReadAuth(req, _res, next) {
+        req.frostKnowledgeRuntime = 'openclaw';
+        req.frostKnowledgeDomains = ['private'];
+        next();
+      },
+    }));
+    app.use('/browser', createKeeperRouter({
+      pool,
+      requireAuth(req, res, next) {
+        if (!req.get('x-fixture-login')) return res.sendStatus(401);
+        req.session = { authenticated: true, username: req.get('x-fixture-login') };
+        next();
+      },
+      verifyCsrfUnsafe: (_req, _res, next) => next(),
+    }));
+    server = http.createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const headers = {
+      authorization: 'Bearer fixture-read',
+      'x-openclaw-agent-id': identity.agentId,
+      'x-openclaw-session-key': identity.sessionKey,
+      'x-openclaw-run-id': identity.runId,
+    };
+    const get = (route, overrides = {}) => fetch(base + route, { headers: { ...headers, ...overrides } });
+    const operatorHeaders = { ...headers };
+    delete operatorHeaders['x-openclaw-run-id'];
+    Object.assign(operatorHeaders, {
+      'x-openclaw-invocation-kind': 'operator', 'x-openclaw-tool-call-id': 'rpc-operator-fixture',
+    });
+    {
+      let result = await fetch(base + '/native/entities', { headers: operatorHeaders });
+      assert.equal(result.status, 200);
+      assert.deepEqual((await result.json()).entities.map(row => row.id), [entity.id]);
+      for (const invalid of [
+        { authorization: '' }, { 'x-openclaw-invocation-kind': 'other' },
+        { 'x-openclaw-tool-call-id': '' }, { 'x-openclaw-run-id': identity.runId },
+      ]) {
+        result = await fetch(base + '/native/entities', { headers: { ...operatorHeaders, ...invalid } });
+        assert.equal(result.status, invalid.authorization === '' ? 401 : 403,
+          'Attribution headers are never a substitute for authenticated service authority');
+      }
+      result = await fetch(base + '/native/inventory', {
+        method: 'POST', headers: { ...operatorHeaders, authorization: 'Bearer write-fixture',
+          'content-type': 'application/json' },
+        body: JSON.stringify({ idempotency_key: 'operator-native-inventory', source: 'homeassistant',
+          observed_at: new Date().toISOString(),
+          records: [{ key: 'area:operator', kind: 'place', name: 'Operator fixture', facts: {} }] }),
+      });
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).entities.length, 1);
+    }
+    for (const format of ['json', 'turtle', 'shacl']) {
+      const nativeOntology = await get('/native/ontology?format=' + format);
+      assert.equal(nativeOntology.status, 200);
+      const nativeBody = (await nativeOntology.json()).ontology;
+      const browserOntology = await fetch(base + '/browser/ontology?format=' + format, {
+        headers: { 'x-fixture-login': 'fixture' },
+      });
+      assert.equal(browserOntology.status, 200);
+      assert.deepEqual(await browserOntology.json(), nativeBody, 'Native and browser vocabularies agree');
+      if (format !== 'json') {
+        assert.equal(nativeBody.media_type, 'text/turtle');
+        assert.equal(nativeBody.inference, false);
+        assert.ok(nativeBody.content.includes(format === 'turtle' ? 'owl:Ontology' : 'sh:NodeShape'));
+      }
+    }
+    assert.equal((await get('/native/ontology?format=xml')).status, 400);
+    assert.equal((await get('/native/ontology?format=turtle', { authorization: '' })).status, 401);
+    assert.equal((await fetch(base + '/browser/ontology?format=turtle')).status, 401);
+    let response = await get('/native/entities?query=Shared');
+    assert.equal(response.status, 200, 'Native cron reads need no SNFX task, run or conversation tables');
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual((await response.json()).entities.map(row => row.id), [entity.id]);
+    for (const username of ['admin-one', 'admin-two']) {
+      response = await fetch(base + '/browser/entities?query=Shared', { headers: { 'x-fixture-login': username } });
+      assert.equal(response.status, 200);
+      assert.deepEqual((await response.json()).entities.map(row => row.id), [entity.id],
+        'Authenticated cockpit accounts and native runs share the private/home store');
+    }
+    response = await fetch(base + '/browser/entities');
+    assert.equal(response.status, 401);
+    response = await get('/native/entities', { authorization: '' });
+    assert.equal(response.status, 401);
+    runtime = 'scout';
+    response = await get('/native/entities');
+    assert.equal(response.status, 403);
+    runtime = 'openclaw';
+    domains = ['shared'];
+    response = await get('/native/entities');
+    assert.equal(response.status, 403);
+    domains = ['private', 'shared'];
+    response = await get('/native/entities', { 'x-openclaw-run-id': 'bad' });
+    assert.equal(response.status, 403);
+    response = await get('/native/entities', {
+      'x-openclaw-run-id': '223e4567-e89b-42d3-a456-426614174000',
+    });
+    assert.equal(response.status, 200, 'A new native run is not dependent on SNFX admission');
+    response = await fetch(base + '/native/semantic/search', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'home', owner: 'other-scope' }),
+    });
+    assert.equal(response.status, 400, 'Tool arguments cannot switch the private store');
+    response = await fetch(base + '/native/semantic/search', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'home' }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).owner, PRIVATE_KEEPER_OWNER);
+    const mutate = (route, body, { method = 'POST', authorization = 'Bearer write-fixture', ...identityHeaders } = {}) =>
+      fetch(base + '/native' + route, {
+        method, headers: { ...headers, ...identityHeaders, authorization, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const now = new Date().toISOString();
+    const observationInput = {
+      idempotency_key: 'native-observation', entity_id: entity.id, kind: 'fact', predicate: 'native-note',
+      value: { text: 'remember this' }, source: { system: 'native-fixture', key: 'call-1' },
+      observed_at: now, valid_from: now, expected_revision: 0,
+    };
+    const stateInput = { idempotency_key: 'native-state', entity_id: entity.id, key: 'health',
+      value: 'ready', source: observationInput.source, observed_at: now,
+      expires_at: new Date(Date.now() + 60000).toISOString(), expected_revision: 0 };
+    const writes = [
+      ['/entities/resolve', { ...input, idempotency_key: 'native-write' }, 'POST'],
+      ['/observations', observationInput, 'POST'],
+      ['/state', stateInput, 'PUT'],
+      ['/semantic/index', { observation_ids: [entity.id] }, 'POST'],
+      ['/inventory', { idempotency_key: 'native-inventory', source: 'homeassistant', observed_at: now,
+        records: [{ key: 'floor:test', kind: 'place', name: 'Test floor', facts: {} }] }, 'POST'],
+    ];
+    for (const [route, body, method] of writes) {
+      response = await mutate(route, body, { method, authorization: headers.authorization });
+      assert.equal(response.status, 401, `Read token cannot mutate ${route}`);
+      response = await mutate(route, body, { method, authorization: '' });
+      assert.equal(response.status, 401, `Missing credentials cannot mutate ${route}`);
+      runtime = 'scout';
+      response = await mutate(route, body, { method });
+      assert.equal(response.status, 403);
+      runtime = 'openclaw';
+      domains = ['shared'];
+      response = await mutate(route, body, { method });
+      assert.equal(response.status, 403);
+      domains = ['private', 'shared'];
+      response = await mutate(route, body, { method, 'x-openclaw-run-id': 'invalid' });
+      assert.equal(response.status, 403);
+      for (const untrusted of [{ owner: 'other-scope' }, { runId: identity.runId },
+        { conversationReadOrigin: 'direct-operator' }, { senderIsOwner: true }, { unexpected: true }]) {
+        response = await mutate(route, { ...body, ...untrusted }, { method });
+        assert.equal(response.status, 400);
+      }
+    }
+    assert.equal(indexed.length, 0, 'Denied indexing must not call the configured extension');
+    response = await mutate('/inventory', { idempotency_key: 'native-inventory',
+      source: 'homeassistant', observed_at: now,
+      records: [{ key: 'floor:test', kind: 'place', name: 'Test floor', facts: {} }] });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).entities.length, 1);
+    const deniedReceipts = await pool.query(
+      "SELECT count(*)::integer AS count FROM keeper.operations WHERE idempotency_key IN ('native-write','native-observation','native-state')");
+    assert.equal(deniedReceipts.rows[0].count, 0, 'Rejected writes create no repository receipts');
+    response = await fetch(base + '/read-only/entities/resolve', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    assert.equal(response.status, 403, 'Missing write middleware never falls back to read credentials');
+    const other = await repository.listEntities('other-scope');
+    response = await mutate('/observations', { ...observationInput, entity_id: other[0].id });
+    assert.equal(response.status, 404, 'Even write credentials cannot reference another storage namespace');
+    response = await mutate('/entities/resolve', { ...input, idempotency_key: 'native-write' });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).entity.id, entity.id);
+    response = await mutate('/observations', observationInput);
+    assert.equal(response.status, 200);
+    const observation = (await response.json()).observation;
+    assert.equal(observation.revision, 1);
+    assert.equal(observation.source_system, 'native-fixture');
+    response = await mutate('/observations', observationInput);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).observation.id, observation.id, 'Idempotent replay returns same stored observation');
+    response = await mutate('/observations', { ...observationInput, value: 'different' });
+    assert.equal(response.status, 409);
+    const correction = { ...observationInput, idempotency_key: 'native-correction', id: observation.id,
+      expected_revision: 1, value: 'corrected', reason: 'fixture correction' };
+    response = await mutate('/observations', correction);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).observation.revision, 2);
+    response = await mutate('/observations', { ...correction, idempotency_key: 'native-conflict' });
+    assert.equal(response.status, 409);
+    response = await get(`/native/observations/${observation.id}/history`);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).revisions.length, 2);
+    response = await mutate('/state', stateInput, { method: 'PUT' });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).state.revision, 1);
+    response = await mutate('/state', stateInput, { method: 'PUT' });
+    assert.equal(response.status, 200);
+    response = await mutate('/state', { ...stateInput, idempotency_key: 'state-conflict' }, { method: 'PUT' });
+    assert.equal(response.status, 409);
+    response = await mutate('/semantic/index', { observation_ids: [observation.id] });
+    assert.equal(response.status, 200);
+    assert.deepEqual(indexed, [{ owner: PRIVATE_KEEPER_OWNER, params: { observation_ids: [observation.id] } }],
+      'Native indexing calls the existing server-configured extension, without alternate provider configuration');
+    indexingUnavailable = true;
+    response = await mutate('/semantic/index', { observation_ids: [observation.id] });
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /no server-owned embedding configuration/);
+    assert.equal(indexed.length, 1, 'Unavailable provider is not reported as successful indexing');
+    response = await fetch(base + '/browser/observations', { headers: { 'x-fixture-login': 'admin-two' } });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).observations.find(row => row.id === observation.id).value, 'corrected');
+    response = await mutate('/observations', { ...correction, idempotency_key: 'native-retract',
+      expected_revision: 2, status: 'retracted', reason: 'fixture retraction' });
+    assert.equal(response.status, 200);
+    const retracted = (await response.json()).observation;
+    assert.equal(retracted.revision, 3);
+    assert.equal(retracted.status, 'retracted');
+    assert.equal(retracted.live, false);
+    response = await mutate('/state', { ...stateInput, idempotency_key: 'native-state-update',
+      observed_at: new Date(Date.parse(now) + 1000).toISOString(), expected_revision: 1, value: 'updated' }, { method: 'PUT' });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).state.revision, 2);
+    console.log('Keeper native: shared-store reads/writes, idempotency, revision conflicts, provenance, browser parity, indexing dispatch and separate write auth passed');
+  } finally {
+    if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await db.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

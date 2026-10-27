@@ -73,11 +73,11 @@ const scenarios = [
   ['HIST-012', 'history', 'agent', 'mcp-control', 'No, I asked to turn them off, not on.'],
 ];
 
-function extractFunction(name) {
+function extractFunction(name, dependencies = {}) {
   const pattern = new RegExp(`function ${name}\\(text\\) \\{[\\s\\S]*?\\n      \\}`);
   const match = app.match(pattern);
   assert.ok(match, `${name} should remain extractable`);
-  const context = {};
+  const context = { window: { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') }, ...dependencies };
   vm.runInNewContext(`${match[0]}\nthis.extracted = ${name};`, context);
   return context.extracted;
 }
@@ -86,7 +86,21 @@ const isExplicitBrowserTask = extractFunction('isExplicitBrowserTask');
 const isBrowserFollowUp = extractFunction('isBrowserFollowUp');
 const shouldUseWebSearch = extractFunction('shouldUseWebSearch');
 const isExplicitHomeAssistantControlRequest = extractFunction('isExplicitHomeAssistantControlRequest');
-const isAgentInformationRequest = extractFunction('isAgentInformationRequest');
+const explicitAgentTaskIntent = extractFunction('explicitAgentTaskIntent');
+const explicitAgentTaskId = extractFunction('explicitAgentTaskId', { explicitAgentTaskIntent });
+const isExplicitAgentDelegation = extractFunction('isExplicitAgentDelegation', { explicitAgentTaskId });
+const isAgentInformationRequest = extractFunction('isAgentInformationRequest', { isExplicitAgentDelegation });
+
+for (const agent of ['NEXUS', 'HUB', 'ATLAS', 'SENTINEL', 'FORGE', 'KEEPER',
+  'CURATOR', 'GRID', 'HEARTH', 'AUREUS', 'PULSE', 'ENVOY']) {
+  assert.strictEqual(shouldUseWebSearch(`Open the ${agent} widget and summarize its current briefing.`), false);
+  assert.strictEqual(shouldUseWebSearch(`Find online documentation about the ${agent} widget.`), true);
+}
+
+for (const owner of ['GRID', 'HEARTH', 'ENVOY', 'KEEPER', 'FORGE']) {
+  assert.strictEqual(isAgentInformationRequest(`Ask ${owner} to report live tool evidence.`), false);
+  assert.strictEqual(isAgentInformationRequest(`Show me the ${owner} status.`), true);
+}
 
 const widgetContext = {};
 vm.runInNewContext(

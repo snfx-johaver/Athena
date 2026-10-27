@@ -18,12 +18,20 @@ direct-provider tool loop is built.
 
 ## Runtime contract
 
-- SNFX classifies Home Assistant turns with a non-executing synthetic route
-  tool. The classifier has no fixed device-domain list.
+- SNFX first checks for a home-domain request (explicit Home Assistant or
+  entity references, household device intent, or a contextual entity
+  follow-up), then classifies it with a non-executing synthetic route tool.
+  Generic calendar events, agent boards, translation, and public weather
+  forecasts do not require this classifier. Explicit Home Assistant requests
+  support every device domain, including ones outside the eligibility hints.
 - The classifier uses the selected provider when it supports synthetic tool
   calls (`local`, `openai`, or `hermes`). `anthropic` and `openclaw` use the
   local classifier only; this never changes the provider selected to answer
   the turn. An unavailable classifier fails routing explicitly.
+- Classification has a 12-second budget; the shared route request has a
+  25-second end-to-end budget, including catalogue and model selection.
+  Routing-only model requests cap output at 256 tokens and disable local
+  reasoning independently of the answer-generation setting.
 - The authoritative HEARTH route has no runtime cutover selector. Route
   classification and execution have one server-owned path, so a stale browser
   config or environment flag cannot silently restore the removed aggregate-hub
@@ -33,6 +41,29 @@ direct-provider tool loop is built.
   site RAG, or web-search context is loaded. Chat reclassification runs even
   when a stale or direct client omitted capability profiles.
 - Operational turns are pinned to the OpenClaw `hearth` agent.
+- HEARTH publishes OpenClaw attribution before opening its SSE response,
+  keeps idle proxies alive, and shares the chat request's cancellation and
+  deadline. Execution or receipt failures are terminal SSE error frames, not
+  successful answers. Text and voice consume the same frames and timings.
+- In either Direct or Agent mode, explicit specialist delegation uses the
+  OpenClaw durable task runtime without changing the Direct provider/model picker.
+  Explicit specialist delegation stays on the durable task
+  path instead of being downgraded to a Direct MCP turn. Mentioning tools or
+  excluding private metadata does not turn an operational task into a role
+  summary; actual requests to disclose protected agent details still receive
+  the fixed bounded projection.
+  The durable task boundary enforces that same protected-detail guard before
+  task creation, so naming a specialist cannot bypass it.
+- Empty MCP model responses cannot complete successfully. Before any tool has
+  run, one same-provider, text-only repair is permitted; repeated emptiness or
+  empty synthesis after tool execution fails explicitly without replaying effects.
+- Durable agent tasks reconcile authenticated task snapshots every five seconds
+  while SSE is connected. Lost terminal events cannot leave the composer locked;
+  terminal hints received during an in-flight snapshot trigger a new read after
+  cleanup. A terminal snapshot ends the turn exactly once and cancels its watchdog.
+  Completion rendering has no dangling approval-handler reference and always
+  releases the composer in `finally`; a rendering exception is logged rather
+  than swallowed after recovery has marked the task stopped.
 - HEARTH resolves current areas, devices, entities, aliases, state, and
   capabilities through its native Home Assistant MCP connection.
 - State-changing requests must return all four stages:

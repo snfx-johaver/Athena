@@ -371,6 +371,21 @@
 .arch-pill.is-live { border-color: var(--f-live); color: var(--f-live); }
 .arch-pill.is-down { border-color: var(--f-down); color: var(--f-down); }
 
+.arch-root .arch-stack-overview [data-arch-component] {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  margin: 3px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+.arch-root .arch-stack-overview [data-arch-component]:focus-visible {
+  outline: 2px solid var(--f-cyan);
+  outline-offset: 2px;
+}
+
 /* The universe uses the same raised-surface hierarchy as the surrounding page. */
 .arch-universe {
   --au-ink: #e4f3ff;

@@ -18,6 +18,15 @@ async function check(name, fn) {
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.events = {}; this.dataset = {}; }
   append(...nodes) { nodes.forEach(node => { node.parentElement = this; }); this.children.push(...nodes); }
+  insertBefore(node, before) {
+    if (node === before) return node;
+    assert.ok(before == null || this.children.includes(before), 'reference node must be a child');
+    node.remove();
+    const index = before ? this.children.indexOf(before) : this.children.length;
+    this.children.splice(index, 0, node);
+    node.parentElement = this;
+    return node;
+  }
   prepend(node) { this.children.unshift(node); }
   focus() { this.focused = true; }
   contains(node) { return this.children.includes(node); }
@@ -40,7 +49,7 @@ const intervals = new Map();
 let intervalId = 0;
 const context = vm.createContext({
   document, navigator: { onLine: true }, window: { matchMedia: () => ({ matches: false }) },
-  Date, Number, Set, Map, Promise, AbortController, setTimeout, clearTimeout,
+  Date, Number, Set, Map, Promise, AbortController, URLSearchParams, setTimeout, clearTimeout,
   setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
   clearInterval(id) { intervals.delete(id); },
 });
@@ -48,6 +57,257 @@ vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''
 const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
+function taskWidgetHarness(source, storage = new Map()) {
+  class TaskElement extends Element {
+    appendChild(node) { this.append(node); return node; }
+    get childElementCount() { return this.children.length; }
+  }
+  const requests = [];
+  const sandbox = {
+    document: { createElement: tag => new TaskElement(tag) },
+    agentTasksList: new TaskElement('ol'), agentTasksSummary: new TaskElement('p'),
+    actList: new TaskElement('ol'), nativeRequestView: null,
+    nativeActivityEnabled: false,
+    layoutStore: { accountScope: 'a'.repeat(64) },
+    localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
+    console: { warn() {} },
+    statusDot: () => new TaskElement('span'),
+    approvalEnvelopeFromTask: () => ({ summary: 'Approval', actions: [], preview: {} }),
+    appendApprovalPreview() {},
+    window: { _frostCreateAgentTaskCancelControl: () => new TaskElement('button') },
+    tasks: [], requests, storage,
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, json: async () => ({ tasks: sandbox.tasks }) };
+    },
+    agentWidgets: { stop() {} }, visualWidgets: { stop() {} },
+    setWidgetEditing() {}, applyWidgetPreferences() {},
+    setTimeout: () => 1, clearTimeout() {},
+  };
+  const start = source.indexOf('    const AGENT_TASK_ENTRY_LIMIT = 12;');
+  const end = source.indexOf('    function approvalEnvelopeFromTask(', start);
+  const refresh = source.match(/    async function refreshAgentTasks\(\) \{[\s\S]*?\n    \}/);
+  const render = source.match(/    function renderAgentTasks\(allTasks, scope\) \{[\s\S]*?\n    \}/);
+  const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
+  assert(start >= 0 && end > start && refresh && reset, 'actual task widget functions must be extracted');
+  vm.createContext(sandbox);
+  vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
+  vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^export /gm, ''), sandbox);
+  sandbox.agentTaskFlow = sandbox.createAgentTaskFlow({ document: sandbox.document });
+  vm.runInContext(source.slice(start, end) + (render ? render[0] : '') + refresh[0] + reset[0], sandbox);
+  return sandbox;
+}
+
+async function taskHistoryControls(source) {
+  const widget = taskWidgetHarness(source);
+  const task = (id, status) => ({ id, status, updated_at: '2026-10-11T21:00:00Z' });
+  widget.tasks = [task('failed', 'failed'), task('done', 'completed'), task('cancelled', 'cancelled'),
+    task('running', 'running'), { ...task('approval', 'waiting_for_approval'), pending_approval_count: 1 }];
+  await widget.refreshAgentTasks();
+  assert.match(widget.agentTasksSummary.textContent, /^2 need attention/,
+    'failed displayed outcomes must count as attention');
+  await widget.clearAgentTaskHistory();
+  assert.match(widget.agentTasksSummary.textContent, /^1 need attention · 1 active · 0 recent/,
+    'clear must preserve active tasks and pending approvals');
+  const reloaded = taskWidgetHarness(source, widget.storage);
+  reloaded.tasks = widget.tasks;
+  await reloaded.refreshAgentTasks();
+  assert.match(reloaded.agentTasksSummary.textContent, /^1 need attention · 1 active · 0 recent/,
+    'explicit terminal dismissals must survive refresh');
+  reloaded.tasks = [...widget.tasks, task('future-failure', 'failed')].map(entry =>
+    entry.id === 'failed' ? { ...entry, updated_at: '2026-10-11T21:10:00Z' } : entry);
+  await reloaded.refreshAgentTasks();
+  assert.match(reloaded.agentTasksSummary.textContent, /^3 need attention/,
+    'new tasks and changed terminal revisions must not inherit old dismissals');
+  reloaded.layoutStore.accountScope = 'b'.repeat(64);
+  await reloaded.refreshAgentTasks();
+  assert.match(reloaded.agentTasksSummary.textContent, /^3 need attention · 1 active · 2 recent/,
+    'another account must not inherit widget history dismissal');
+  assert(widget.requests.every(request => request.url === '/api/frost/tasks?limit=20'
+    && !request.options.method), 'clearing widget history must never mutate backend tasks or audit records');
+}
+
+function requestViewHarness(native) {
+      class RequestElement extends Element {
+        constructor(tag) { super(tag); this.style = { setProperty() {} }; this.value = ''; }
+        appendChild(node) { this.append(node); return node; }
+      }
+      const listeners = new Map();
+      const window = {
+        addEventListener(name, callback) { listeners.set(name, callback); },
+      };
+      const sandbox = vm.createContext({
+        document: { createElement: tag => new RequestElement(tag) }, window,
+      });
+      vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
+      vm.runInContext(read('public/js/frost/requestFlowWidget.js')
+        .replace(/^import .*;$/gm, '').replace(/^export /gm, ''), sandbox);
+      const host = new RequestElement('div');
+      const view = sandbox.mountFrostRequestFlowWidget(host, undefined, { native });
+      return { host, view, window, emit: (name, detail) => listeners.get(name)({ detail }) };
+    }
+
+    function nativeActivityControls(source) {
+      const sandbox = vm.createContext({});
+      vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
+      for (const id of ['activity', 'request-flow', 'agent-tasks']) {
+        assert.equal(sandbox.activityWidgetId(id, true), 'agent-tasks');
+        assert.equal(sandbox.activityWidgetId(id, false), id);
+      }
+      assert.equal(sandbox.activityWidgetId('browser-tasks', true), 'browser-tasks');
+      const configure = source.match(/    function configureActivityView\(\) \{[\s\S]*?\n    \}/);
+      assert.ok(configure, 'extract the actual native Activity composition');
+      class ActivityElement extends Element {
+        append(...nodes) { nodes.forEach(node => node.remove()); super.append(...nodes); }
+        insertBefore(node, before) {
+          node.remove();
+          this.children.splice(this.children.indexOf(before), 0, node);
+          node.parentElement = this;
+        }
+      }
+      const composition = {
+        nativeActivityEnabled: false, nativeRequestView: null,
+        document: { createElement: tag => new ActivityElement(tag) },
+        agentTasksPanel: new ActivityElement('section'), agentTasksTitle: new ActivityElement('h2'),
+        agentTasksSummary: new ActivityElement('p'), agentTaskFlow: { element: new ActivityElement('div') },
+        actPanel: new ActivityElement('section'), actList: new ActivityElement('ol'),
+        savedWidgetLayout: { 'agent-tasks': { minimized: true } }, mounts: 0,
+        setWidgetMinimized(panel, value) { panel.minimized = value; },
+        mountFrostRequestFlowWidget(_host, _signal, options) {
+          assert.equal(options.native, true);
+          composition.mounts++;
+          return {};
+        },
+      };
+      composition.actPanel.append(composition.actList);
+      composition.agentTasksPanel.append(composition.agentTasksTitle, composition.agentTasksSummary);
+      vm.createContext(composition);
+      vm.runInContext(configure[0], composition);
+      composition.configureActivityView();
+      assert.equal(composition.mounts, 0, 'legacy mode does not mount the merged native request view');
+      assert.equal(composition.actList.parentElement, composition.actPanel);
+      composition.nativeActivityEnabled = true;
+      composition.configureActivityView();
+      composition.configureActivityView();
+      assert.equal(composition.mounts, 1, 'native composition and event listeners are mounted once');
+      assert.equal(composition.agentTasksTitle.textContent, 'Activity');
+      assert.equal(composition.agentTasksPanel.minimized, true, 'late config preserves restored minimization');
+      assert.equal(composition.actList.parentElement, composition.agentTasksPanel,
+        'reuse the live event list instead of creating another feed');
+      const placement = { rail: 'left', column: 2, order: 7, minimized: true, removed: false };
+      const layout = { 'request-flow': { ...placement, span: 2 } };
+      const migrated = sandbox.activityWidgetLayout(layout, true);
+      assert.deepEqual({ ...migrated['agent-tasks'] }, placement);
+      assert.equal(migrated['request-flow'], layout['request-flow'], 'retain the old alias for flag rollback');
+      assert.equal(layout['agent-tasks'], undefined, 'do not mutate the saved layout');
+      assert.equal(sandbox.activityWidgetLayout(layout, false), layout, 'legacy layouts remain untouched');
+      const canonical = { ...layout, 'agent-tasks': { ...placement, removed: true } };
+      assert.equal(sandbox.activityWidgetLayout(canonical, true), canonical,
+        'explicit canonical removal and placement must not be reset');
+      const activity = { activity: placement, 'request-flow': { ...placement, removed: true } };
+      assert.deepEqual({ ...sandbox.activityWidgetLayout(activity, true)['agent-tasks'] }, placement);
+      assert.ok(sandbox.nativeApprovalPending({ pending_approval_metadata: { nativeApproval: {} } }));
+      assert.ok(sandbox.nativeApprovalPending({ native_pending_approvals: [{}] }));
+      assert.ok(!sandbox.nativeApprovalPending({ pending_approval_id: 'legacy' }));
+      assert.match(source, /activityWidgetId\(id, nativeActivityEnabled\) !== id\) return/,
+        'alias cards cannot be attached as duplicate native widgets');
+      assert.match(source, /if \(nativeActivityEnabled\) return;\s*if \(!widgetPreferencesReady/,
+        'native request events do not run legacy auto-open or route presentation');
+      const helper = read('public/js/frost/nativeActivity.js');
+      assert.doesNotMatch(helper, /fetch|EventSource|setTimeout|setInterval|\/api\//,
+        'aliasing is presentation only, not a second task recovery or execution path');
+      const native = requestViewHarness(true);
+      const path = { id: 'request-1', route: 'openclaw-native', status: 'responding',
+        request: 'Find a source', path: [{ id: 'user' }, { id: 'openclaw' }] };
+      native.emit('frost:request-path', path);
+      assert.match(native.host.text, /Waiting for a request/, 'unbound request cannot replace the empty native view');
+      native.window.SNFXLastRequestPath = path;
+      native.emit('frost:request-path', path);
+      const track = native.host.children[0].children.find(child => child.className === 'frost-request-flow-track');
+      assert.ok(track, 'the actual journey track must exist');
+      assert.match(native.host.text, /Conversation request.*Responding/);
+      assert.equal(track.children.length, 0, 'native mode must not show a manufactured hop route');
+      assert.match(native.host.text, /Waiting for native task admission; no execution path is claimed/);
+      native.emit('frost:request-path', { ...path, id: 'old-request', status: 'completed' });
+      assert.match(native.host.text, /Responding/, 'late unrelated events cannot finish this request');
+      native.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
+        projection: { requestFlow: true }, correlation: { requestId: path.id } });
+      assert.match(native.host.text, /Responding/, 'a worker/task lifecycle event is not whole-request settlement');
+      native.window.SNFXLastRequestPath = { ...path, status: 'failed' };
+      native.emit('frost:request-path', native.window.SNFXLastRequestPath);
+      assert.match(native.host.text, /Failed/, 'actual request failures remain visible');
+      native.view.reset();
+      assert.doesNotMatch(native.host.text, /Find a source/, 'account reset removes request text');
+      native.emit('frost:request-path', native.window.SNFXLastRequestPath);
+      assert.doesNotMatch(native.host.text, /Find a source/, 'late updates cannot restore the previous account request');
+      const legacy = requestViewHarness(false);
+      legacy.window.SNFXLastRequestPath = path;
+      legacy.emit('frost:request-path', path);
+      assert.equal(legacy.host.children[0].children[1].children.length, 3,
+        'legacy mode retains its actual route visualization');
+      legacy.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
+        projection: { requestFlow: true }, correlation: { requestId: 'other' } });
+      assert.match(legacy.host.text, /Responding/);
+      legacy.emit('frost:lifecycle', { type: 'frost.lifecycle', version: 1, state: 'completed',
+        projection: { requestFlow: true }, correlation: { requestId: path.id } });
+      assert.match(legacy.host.text, /Completed/, 'legacy correlated lifecycle projection remains supported');
+    }
+
+function flowControls(source) {
+  class FlowElement extends Element {
+    insertBefore(node, before) {
+      node.remove();
+      const index = before ? this.children.indexOf(before) : this.children.length;
+      this.children.splice(index, 0, node);
+      node.parentElement = this;
+    }
+  }
+  let stale;
+  const flowContext = vm.createContext({
+    document: { createElement: tag => new FlowElement(tag) },
+    setTimeout(fn) { stale = fn; return 1; }, clearTimeout() { stale = null; },
+  });
+  vm.runInContext(source.replace(/^export /gm, ''), flowContext);
+  const parent = { id: 'parent', agent_id: 'main', owner: 'owner', children: [] };
+  const child = { id: 'child', parent_task_id: 'parent', agent_id: 'keeper', owner: 'owner',
+    status: 'running', updated_at: '2026-10-11T21:00:00Z' };
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, handoffCount: 12, result_summary: 'Delegated to Keeper' }]).length, 0,
+    'receipt declarations cannot manufacture an active handoff');
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [{ ...child, parent_task_id: 'elsewhere' }] }]).length, 0,
+    'flow requires a matching durable parent identity');
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [{ ...child, owner: 'other' }] }]).length, 0);
+  const flow = flowContext.createAgentTaskFlow();
+  flow.update([{ ...parent, children: [child] }]);
+  const list = flow.element.children[1];
+  const row = list.children[0];
+  assert.match(row.text, /Frost.*Keeper.*In progress/);
+  assert.equal(row.dataset.state, 'active');
+  flow.update([{ ...parent, children: [child] }]);
+  assert.equal(list.children[0], row, 'unchanged refreshes must preserve the animated node');
+  for (const [status, state, label] of [
+    ['queued', 'requested', 'Requested'], ['dispatching', 'requested', 'Dispatching'],
+    ['waiting_for_approval', 'approval', 'Approval required'], ['failed', 'failed', 'Failed'],
+    ['completed', 'completed', 'Completed'], ['cancelled', 'cancelled', 'Cancelled'],
+    ['not-real', 'unknown', 'Status unavailable'], ['toString', 'unknown', 'Status unavailable'],
+  ]) {
+    flow.update([{ ...parent, children: [{ ...child, status }] }]);
+    assert.equal(row.dataset.state, state, 'only actual running children can animate');
+    assert.match(row.text, new RegExp(label));
+  }
+  flow.update([{ ...parent, children: [child] }]);
+  assert.equal(flow.element.dataset.stale, 'false');
+  assert.equal(typeof stale, 'function', 'freshness expiry must be armed for the flow');
+  stale();
+  assert.equal(flow.element.dataset.stale, 'true', 'expired snapshots must stop claiming current flow');
+  assert.match(flow.element.children[2].text, /paused/);
+  const hidden = new Set([JSON.stringify(['child', 'completed', child.updated_at])]);
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [{ ...child, status: 'completed' }] }], hidden).length, 0);
+  assert.equal(flowContext.agentTaskFlows([{ ...parent, children: [child] }], hidden).length, 1);
+  flow.reset('Sign in to load agent handoff state.');
+  assert.equal(list.children.length, 0);
+  assert.equal(flow.element.dataset.stale, 'true');
+}
+
 const snapshot = {
   checkedAt: now, ttlMs: 60000, stale: false,
   system: { nodes: [
@@ -66,6 +326,42 @@ const snapshot = {
 };
 
 (async () => {
+  await check('native Activity merges only presentation, preserves layouts and rejects unbound or late request updates', () => {
+    nativeActivityControls(read('public/js/frost/Frost.js'));
+  });
+  await check('native approvals remain visible without a second decision engine and malformed refreshes retain state', async () => {
+    const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+    widget.nativeActivityEnabled = true;
+    widget.tasks = [{
+      id: 'native-pending', status: 'running', title: 'Native task', updated_at: '2026-10-23T08:00:00Z',
+      pending_approval_id: 'approval-1', pending_approval_count: 1,
+      pending_approval_metadata: { nativeApproval: { sourceSessionKey: 'native' } },
+      pending_approval_summary: 'Allow this native tool?',
+    }, {
+      id: 'older-legacy', status: 'completed', title: 'Older task',
+      updated_at: '2026-10-20T08:00:00Z', result_summary: 'Recorded outcome',
+      agent_id: 'main', children: [{ id: 'legacy-child', parent_task_id: 'older-legacy',
+        agent_id: 'keeper', status: 'waiting_for_approval', updated_at: '2026-10-20T08:00:00Z' }],
+    }];
+    await widget.refreshAgentTasks();
+    assert.match(widget.agentTasksList.text, /Allow this native tool.*Review and respond in the conversation/);
+    assert.match(widget.agentTasksList.text, /Older task.*Recorded outcome/);
+    assert.equal(widget.agentTaskFlow.element.hidden, false, 'older recorded handoffs remain visible in native mode');
+    assert.match(widget.agentTaskFlow.element.text, /Keeper.*Approval required/);
+    const native = widget.agentTasksList.children.find(item => item.text.includes('Native task'));
+    assert.equal(native.children.some(item => item.className === 'frost-cc-task-actions'), false,
+      'native approvals must not be sent through legacy widget decision/retry controls');
+    widget.fetch = async () => ({ ok: true, json: async () => ({}) });
+    await widget.refreshAgentTasks();
+    assert.match(widget.agentTasksSummary.textContent, /Refresh failed.*Invalid agent task state response/);
+    assert.match(widget.agentTasksList.text, /Older task.*Recorded outcome/,
+      'invalid data cannot look like an empty successful refresh');
+    await widget.clearAgentTaskHistory();
+    assert.match(widget.agentTasksList.text, /Native task/);
+    assert.doesNotMatch(widget.agentTasksList.text, /Older task/);
+    assert.match(widget.agentTaskFlow.element.text, /Keeper.*Approval required/,
+      'hiding old terminal parent history must not hide a pending child approval');
+  });
   await check('GitHub operational status renders as healthy rather than unknown', () => {
     assert.equal(statusTone('All Systems Operational'), 'ok');
     assert.equal(statusTone('Operational'), 'ok');
@@ -74,8 +370,7 @@ const snapshot = {
   });
 
   await check('all 12 canonical agents have catalogue and persistent-layout identities', () => {
-    const schema = read('migrate/schema.sql').match(/INSERT INTO frost_agents[\s\S]*?ON CONFLICT \(key\)/)[0];
-    const keys = [...schema.matchAll(/\('([^']+)',/g)].map(match => match[1]);
+    const keys = require('./fixtures/board-roles.json').map(role => role.key);
     assert.equal(keys.length, 12);
     assert.deepEqual(keys.slice(-3), ['aureus', 'pulse', 'envoy']);
     assert.ok(!keys.some(key => key.endsWith('-life')));
@@ -112,13 +407,60 @@ const snapshot = {
   await check('Grid measures actual component count and separates evidence from healthy', () => {
     const result = systemMapSummary(snapshot, now);
     assert.equal(result.total, 8);
-    assert.deepEqual(JSON.parse(JSON.stringify(result.counts)), { healthy: 1, live: 2, degraded: 1, offline: 1, unknown: 3 });
+    assert.deepEqual(JSON.parse(JSON.stringify(result.counts)), { healthy: 1, live: 2, degraded: 1, offline: 1, unknown: 2,
+      configured: 1, disabled: 0, pending: 0 });
     assert.equal(result.problems.length, 2);
   });
   await check('must-fail control catches treating missing telemetry as healthy', () => {
     const result = systemMapSummary(snapshot, now);
     result.counts.healthy += result.counts.unknown;
     assert.throws(() => assert.equal(result.counts.healthy, 1));
+  });
+  await check('Grid distinguishes disabled and pending routes from optimistic health and missing configuration', () => {
+    const value = { ...snapshot, system: { nodes: [
+      { id: 'talk', binding: 'relay', routeState: 'disabled' },
+      { id: 'ha-control', binding: 'bridge', routeState: 'standby' },
+      { id: 'planner', binding: 'planner', routeState: 'unknown' },
+      { id: 'configured', binding: 'configured' },
+    ] }, nodes: {
+      relay: { state: 'live', source: 'self' }, bridge: { state: 'live', source: 'loki' },
+      planner: { state: 'live', source: 'self' }, configured: { state: 'implemented', source: 'configuration' },
+    } };
+    const result = systemMapSummary(value, now);
+    assert.equal(result.counts.healthy, 0);
+    assert.equal(result.counts.live, 0);
+    assert.equal(result.counts.disabled, 1);
+    assert.equal(result.counts.pending, 1);
+    assert.equal(result.counts.configured, 1);
+    assert.equal(result.counts.unknown, 1);
+    assert.equal(systemMapSummary({ ...value, stale: true }, now).counts.unknown, 4);
+    assert.throws(() => assert.equal(result.counts.live, 3), 'planted process-health proxy must fail');
+    assert.match(rows('grid', { architecture: { ...value, live: {
+      upstreams: [{ name: 'network', state: 'ready', retired: true }],
+    } } })['Registered adapters'], /retired reference/);
+  });
+  await check('Grid reflects every stack domain, live registry and separate HA/resource adapters', () => {
+    const system = require('../lib/architecture/system').buildSystem();
+    const result = rows('grid', {
+      architecture: { ...snapshot, system, live: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99,
+        upstreams: [{ name: 'network', state: 'ready' }], models: [{ name: 'qwen3.6:27b' }] } },
+      topology: { system, configuration: { links: [{ name: 'Plex' }] } },
+      stack: { infrastructure: { unraid: { cpuPercent: 0, gpuPercent: 0, diskPercent: null },
+        synology: { cpuPercent: 3, memoryPercent: 25, diskPercent: 51.5 } }, homeAssistant: { status: 'Connected' } },
+      gateway: { openclaw: { reachable: true, version: '2026.9.8' } },
+    });
+    for (const layer of system.layers) assert.ok(result[layer.label.replace(/^\d+ \/ /, '')]);
+    assert.match(result['NETWORK & INGRESS'], /WireGuard/);
+    assert.match(result['MEDIA SERVICES'], /Plex.*Sonarr.*Radarr/);
+    assert.match(result['Placement inventory'], /2026-10-11.*dated; not health/);
+    assert.equal(result['MCP registry'], '7/7 ready / 99 tools');
+    assert.equal(result['HA read-only adapter'], 'Connected');
+    assert.equal(result['Unraid resources'], 'CPU 0% / GPU 0% / storage Unavailable');
+    assert.equal(result['Synology resources'], 'CPU 3% / memory 25% / storage 51.5%');
+    assert.equal(rows('grid', {})['MCP registry'], 'Unavailable');
+    const stale = rows('grid', { architecture: { ...snapshot, stale: true, live: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99 } } });
+    assert.equal(stale['MCP registry'], 'Unavailable');
+    assert.throws(() => assert.equal(result['Unraid resources'], 'CPU 0% / GPU 0% / storage 0%'));
   });
   await check('expired, failed, future and absent snapshots never retain a health verdict', () => {
     for (const value of [
@@ -154,6 +496,45 @@ const snapshot = {
     assert.equal(rows('curator', { home: { connected: true,
       badges: [{ id: 'sensor.sabnzbd_speed', values: [null] }] } }).SABnzbd, 'Unavailable');
   });
+  await check('persisted ungrouped boards do not poison grouped briefings, actions or source refresh', async () => {
+    const grouped = { slug: 'fixture-nexus', agent_key: 'nexus', title: 'Measured fixture briefing',
+      metadata: { action_items: [{ id: 'fixture-detail', label: 'Inspect fixture detail' }] } };
+    const ungrouped = { slug: 'fixture-ungrouped', agent_key: null, title: 'Preserved ungrouped history',
+      metadata: { action_items: [{ id: 'unattributed', label: 'Unattributed fixture action' }] } };
+    let boards = [grouped, ungrouped];
+    assert.equal(rows('nexus', { boards: { boards } }).Briefings, 1);
+    assert.equal(rows('nexus', { boards: { boards } })['Latest report'], grouped.title);
+    assert.equal(rows('nexus', { boards: { boards } })['Available actions'], 1);
+    assert.equal(rows('nexus', { boards: { boards: [ungrouped] } }).Briefings, 0);
+    const registered = new Map();
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {},
+      async fetchImpl(url) {
+        return { ok: true, json: async () => url.includes('boards') ? { boards }
+          : url.includes('/tasks') ? { tasks: [] }
+            : url.includes('/agents') ? { agents: [] } : { openclaw: { reachable: false } } };
+      },
+    });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'nexus'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      const panel = registered.get('agent-nexus');
+      assert.match(panel.text, /Measured fixture briefing/);
+      assert.match(panel.text, /Inspect fixture detail/);
+      assert.doesNotMatch(panel.text, /Preserved ungrouped history/);
+      assert.doesNotMatch(panel.text, /Unattributed fixture action/);
+      assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
+      for (const invalid of [null, {}, { agent_key: '' }, { agent_key: 0 }, { agent_key: [] }]) {
+        boards = [grouped, invalid];
+        assert.equal(rows('nexus', { boards: { boards } }).Briefings, 'Unavailable');
+        await assert.rejects(widgets.refreshWidget('agent-nexus'), /boards unavailable/);
+        assert.doesNotMatch(panel.text, /Measured fixture briefing/);
+      }
+      assert.equal(ungrouped.agent_key, null, 'Rendering must not repair or reassign stored grouping');
+    } finally { widgets.stop(); }
+  });
   await check('canonical widgets aggregate work and private history under one identity', () => {
     const data = { boards: { boards: [
       { agent_key: 'keeper', title: 'Work', updated_at: '2026-09-29T10:00:00Z' },
@@ -164,6 +545,63 @@ const snapshot = {
     assert.equal(rows('keeper', data)['Recent task'], 'running');
     assert.equal(rows('keeper', {})['Briefings'], 'Unavailable');
     assert.equal(rows('keeper', { boards: { boards: [] } })['Briefings'], 0);
+    assert.match(rows('keeper', { boards: { boards: [] } })['Board publication'], /Under construction/);
+    assert.match(rows('keeper', {})['Board publication'], /Unavailable/);
+  });
+  await check('all council widgets distinguish per-domain publication from source coverage and permissions', () => {
+    for (const key of CATALOG.filter(item => item.agentKey).map(item => item.agentKey)) {
+      const empty = rows(key, { boards: { boards: [], tabs: [{ key, runtimes: ['scout', 'openclaw'] }] } });
+      assert.match(empty['Work boards'], /Under construction/);
+      assert.match(empty['Private boards'], /Under construction/);
+      const result = rows(key, { boards: { tabs: [{ key, runtimes: ['scout', 'openclaw'] }],
+        boards: [
+          { agent_key: key, metadata: { producer: 'scout', executive: {
+            as_of: new Date(now - 1000).toISOString(), stale_after: new Date(now + 60000).toISOString(),
+          } } },
+          { agent_key: key, metadata: { producer: 'openclaw', executive: {
+            as_of: new Date(now - 2000).toISOString(), stale_after: new Date(now - 1000).toISOString(),
+          } } },
+        ] } });
+      assert.equal(result['Work boards'], '1 published / 1 current');
+      assert.equal(result['Private boards'], '1 published / 0 current');
+      const profileBoard = { agent_key: key, title: 'Role description, not a report',
+        updated_at: new Date(now).toISOString(),
+        metadata: { profile_board: true, producer: 'scout' } };
+      const profileOnly = rows(key, { boards: {
+        tabs: [{ key, runtimes: ['scout'] }], boards: [profileBoard],
+      } });
+      assert.match(profileOnly['Work boards'], /Under construction/);
+      assert.match(profileOnly['Work sources'], /Under construction/);
+      assert.match(profileOnly['Latest report'], /Under construction/);
+      assert.equal(profileOnly.Briefings, 0);
+      assert.equal(profileOnly['Role guides'], '1 reference only');
+      const mixed = rows(key, { boards: { boards: [profileBoard,
+        { agent_key: key, title: 'Measured older report',
+          updated_at: new Date(now - 1000).toISOString(), metadata: { producer: 'scout' } },
+      ] } });
+      assert.equal(mixed.Briefings, 1);
+      assert.equal(mixed['Latest report'], 'Measured older report');
+      assert.equal(mixed['Board publication'], '1 published; runtime coverage unverified');
+    }
+    assert.equal(metricPresentation('Private boards', 'Under construction: no accepted report').state, 'unavailable');
+    assert.equal(metricPresentation('Work boards', 'Unavailable: board read failed or has not completed').state, 'unavailable');
+    assert.match(metricPresentation('Available actions', 0).detail, /not runtime readiness or permission/);
+    const coverage = rows('curator', { boards: {
+      tabs: [{ key: 'curator', runtimes: ['openclaw'] }],
+      boards: [{ agent_key: 'curator', metadata: { producer: 'openclaw', executive: {
+        stale_after: new Date(now + 60000).toISOString(),
+        source_sections: [{ state: 'available' }, { state: 'error' }, { state: 'disabled' }, { state: 'stale' }],
+      } } }, { agent_key: 'curator', metadata: { producer: 'openclaw' } }],
+    } });
+    assert.equal(coverage['Private sources'], '1/4 sources current; 1 error / 1 disabled / 1 stale / 1 unverified reports');
+    assert.equal(metricPresentation('Private sources', coverage['Private sources']).state, 'partial');
+    assert.equal(metricPresentation('Work sources', 'Unverified: publisher source coverage not supplied').state, 'partial');
+    const statusOnlyWork = rows('aureus', {
+      agents: { agents: [{ id: 'aureus', execution: { runtimes: ['openclaw'], operations: [], handoffs: [] } }] },
+      boards: { tabs: [{ key: 'aureus', runtimes: ['scout', 'openclaw'] }], boards: [] },
+    });
+    assert.match(statusOnlyWork['Work boards'], /Under construction/);
+    assert.equal(statusOnlyWork.Runtime, 'Private');
   });
   await check('widgets expose bounded operations, approval gates, handoffs and board actions', () => {
     const result = rows('keeper', {
@@ -229,7 +667,7 @@ const snapshot = {
     assert.equal(notice.focused, true);
     assert.equal((await openAgentDestination('architecture', null, { ...options, doc: { querySelector: () => null } })).ok, false);
   });
-  await check('Grid is the user-facing name while architecture IDs and APIs remain stable', async () => {
+  await check('Grid visualization and Architecture section labels retain stable IDs and APIs', async () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
     const renderer = read('public/apps/architecture/architecture.js');
     const universe = read('public/apps/architecture/universe.js');
@@ -240,20 +678,100 @@ const snapshot = {
     assert.match(renderer, /Grid content could not be loaded/);
     assert.match(universe, /<h3>Grid universe<\/h3>/);
     assert.match(universe, /aria-label="Grid star map\./);
-    assert.match(admin, /title: '<p>Grid<\/p>'/);
-    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Grid' \}/);
+    assert.match(admin, /title: '<p>Architecture<\/p>'/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media' \}/);
     assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
     assert.match(admin, /custom-block-header h3'\)\.textContent/);
     assert.match(admin, /pageTemplateName\(template\)/);
     assert.match(renderer, /const STATUS_URL = '\/api\/architecture\/status'/);
   });
-  await check('Hearth owns the Home Assistant snapshot while Grid remains infrastructure-only', () => {
+  await check('standalone widget links resolve stored section IDs and retain exact action/component destinations', async () => {
+    let assigned, left = 0;
+    const doc = { body: { dataset: { frostStandalone: 'true' } }, querySelector: () => null };
+    const sections = [
+      { id: 'page-board-123', template: 'command', visible: true },
+      { id: 'page-stack-456', template: 'architecture', visible: true },
+    ];
+    const options = { doc, win: { location: { assign(value) { assigned = value; } } },
+      leave() { left++; },
+      async fetchImpl(url, init) {
+        assert.equal(url, '/api/content');
+        assert.equal(init.credentials, 'same-origin');
+        assert.equal(init.cache, 'no-store');
+        return { ok: true, json: async () => ({ sections }) };
+      } };
+    assert.equal((await openAgentDestination('command', 'keeper', options)).ok, true);
+    assert.equal(assigned, '/?frostTab=keeper#page-board-123');
+    await openAgentDestination('command', 'keeper', { ...options, boardSlug: 'openclaw-keeper-memory' });
+    assert.equal(assigned, '/?frostTab=keeper&frostBoard=openclaw-keeper-memory&frostView=actions#page-board-123');
+    await openAgentDestination('architecture', 'unraid', options);
+    assert.equal(assigned, '/?architectureComponent=unraid#page-stack-456');
+    assert.equal(left, 0, 'cross-document navigation must not also trigger standalone close navigation');
+    for (const response of [
+      { ok: false, status: 401 },
+      { ok: true, json: async () => ({ sections: [] }) },
+      { ok: true, json: async () => ({ sections: [{ ...sections[0], visible: false }] }) },
+      { ok: true, json: async () => ({ sections: [sections[0], sections[0]] }) },
+      { ok: true, json: async () => ({ sections: null }) },
+    ]) {
+      assigned = null;
+      const result = await openAgentDestination('command', 'keeper', { ...options, fetchImpl: async () => response });
+      assert.equal(result.ok, false);
+      assert.ok(result.error);
+      assert.equal(assigned, null);
+    }
+  });
+  await check('cross-page Grid focus applies once and exposes a failed component instead of claiming success', async () => {
+    const source = read('public/apps/architecture/architecture.js');
+    const block = source.slice(source.indexOf('    if (!state.deepLinkApplied) {'),
+      source.indexOf('    // Operational endpoints refresh'));
+    const state = { deepLinkApplied: false };
+    let calls = 0, message = {};
+    const sandbox = { state, current: state, URLSearchParams,
+      list: [{ querySelector: () => message }],
+      window: { location: { search: '?architectureComponent=unraid' },
+        async openArchitectureComponent(id) { calls++; assert.equal(id, 'unraid'); return { ok: true }; } } };
+    const run = vm.runInNewContext('(async function() {' + block + '})', sandbox);
+    await run();
+    await run();
+    assert.equal(calls, 1);
+    state.deepLinkApplied = false;
+    sandbox.window.openArchitectureComponent = async () => ({ ok: false, error: 'Component unavailable' });
+    await run();
+    assert.equal(message.textContent, 'Component unavailable');
+  });
+  await check('cross-page agent navigation scrolls its real section after rendering, not an absent static anchor', async () => {
+    const source = read('public/js/app.js');
+    const loader = source.slice(source.indexOf('  async function loadFrostCommand('),
+      source.indexOf('  window.openFrostAgentBoard ='));
+    const events = [];
+    const section = { id: 'page-board-123', scrollIntoView() { events.push('scroll'); } };
+    const host = { closest: () => section };
+    const state = { loaded: false, employeeViews: {} };
+    const sandbox = { window: { location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
+      document: { querySelectorAll: () => [host] }, URLSearchParams, encodeURIComponent, console,
+      frostState: state, frostRenderCockpit() { events.push('render'); },
+      frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {},
+      fetch: async url => ({ ok: true, json: async () => url.endsWith('/boards')
+        ? { boards: [], tabs: [{ key: 'keeper' }] } : { actions: [] } }) };
+    vm.runInNewContext(loader, sandbox);
+    await sandbox.window.loadFrostCommand(false);
+    assert.deepEqual(events, ['render', 'scroll']);
+    assert.equal(state.activeTab, 'keeper');
+    events.length = 0;
+    state.loaded = false;
+    sandbox.window.location.hash = '#unrelated-section';
+    await sandbox.window.loadFrostCommand(false);
+    assert.deepEqual(events, ['render']);
+  });
+  await check('Grid reuses infrastructure adapters without taking ownership of home controls', () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
-    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'boards', 'agents'\]/);
+    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'\]/);
     assert.match(agentSource, /\['sentinel', 'hearth'\]\.includes\(key\)/);
   });
   await check('each icon opens the canonical agent board', async () => {
     const source = read('public/js/app.js');
+    const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostBoardsFor('));
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
     assert.match(bridge, /window.openFrostAgentBoard/);
     let loaded = 0, selected = null, focused = false;
@@ -264,7 +782,7 @@ const snapshot = {
     };
     const state = { data: null };
     const win = {};
-    vm.runInNewContext(bridge, {
+    vm.runInNewContext(boardIdentity + bridge, {
       window: win, frostState: state, Array,
       document: { querySelector: () => host },
       async loadFrostCommand() { loaded++; state.data = {
@@ -272,13 +790,14 @@ const snapshot = {
         boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }],
       }; },
       frostSetTab(key, slug) { selected = [key, slug]; },
-      frostCanonicalAgentKey(key) { return key; },
     });
     assert.equal((await win.openFrostAgentBoard('keeper')).ok, true);
     assert.deepEqual(selected, ['keeper', null]);
     assert.equal(focused, true);
     assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
     assert.deepEqual(selected, ['keeper', 'openclaw-keeper-memory']);
+    state.data.boards[0].agent_key = 'keeper-life';
+    assert.equal((await win.openFrostAgentBoard('keeper', 'openclaw-keeper-memory')).ok, true);
     assert.equal((await win.openFrostAgentBoard('keeper', 'foreign-board')).ok, false);
     selected = null;
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
@@ -358,7 +877,10 @@ const snapshot = {
         requests.push(url);
         if (url.includes('curator')) throw new Error('media down');
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
+          : url.includes('architecture/topology') ? { system: snapshot.system }
           : url.includes('architecture') ? snapshot
+          : url.includes('widgets/data') ? { infrastructure: {}, homeAssistant: { status: 'Connected' } }
+          : url.includes('gateway') ? { openclaw: { reachable: true } }
           : url.includes('boards') ? { boards: [], tabs: [] }
             : { connected: true, badges: [{ id: 'sensor.sabnzbd_speed', values: [{ text: '2 MB/s' }] }] } };
       },
@@ -369,7 +891,7 @@ const snapshot = {
     assert.match(registered.get('agent-curator').text, /Plex \u2014/);
     assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
     assert.match(registered.get('agent-grid').text, /Map nodes 8/);
-    assert.equal(requests.length, 5);
+    assert.equal(requests.length, 8);
     assert.equal(registered.get('agent-grid').children[3].children.length, 3);
     assert.doesNotMatch(registered.get('agent-grid').text, /Open Grid/);
     assert.doesNotMatch(registered.get('agent-curator').text, /Open Curator/);
@@ -389,6 +911,115 @@ const snapshot = {
     const widgets = createAgentWidgets({
       register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
       fetchImpl(url, options) { return new Promise(resolve => { requests.push({ url, signal: options.signal, resolve }); }); },
+    });
+    await check('actual Agent Tasks attention and clear preserve audit, active work, future outcomes and account scope', async () => {
+      await taskHistoryControls(read('public/js/frost/Frost.js'));
+    });
+    await check('clearing task history hides cached outcomes even when refresh fails, retaining active work and approvals', async () => {
+      const source = read('public/js/frost/Frost.js');
+      const widget = taskWidgetHarness(source);
+      widget.tasks = [
+        { id: 'done', title: 'Old finished task', status: 'completed', updated_at: '2026-10-11T21:00:00Z' },
+        { id: 'active', agent_id: 'main', title: 'Active task', status: 'running', children: [
+          { id: 'child', parent_task_id: 'active', agent_id: 'keeper', status: 'completed',
+            updated_at: '2026-10-11T21:00:00Z' },
+        ] },
+        { id: 'approval', title: 'Pending approval', status: 'completed', pending_approval_id: 'approval-id',
+          updated_at: '2026-10-11T21:00:00Z' },
+      ];
+      await widget.refreshAgentTasks();
+      assert.match(widget.agentTasksList.text, /Old finished task/);
+      assert.match(widget.agentTaskFlow.element.text, /Completed/);
+      const pending = [];
+      widget.fetch = () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+      const staleRefresh = widget.refreshAgentTasks();
+      const clearing = widget.clearAgentTaskHistory();
+      assert.doesNotMatch(widget.agentTasksList.text, /Old finished task/);
+      assert.doesNotMatch(widget.agentTaskFlow.element.text, /Completed/);
+      assert.match(widget.agentTasksList.text, /Active task/);
+      assert.match(widget.agentTasksList.text, /Pending approval/);
+      assert.equal(pending.length, 2);
+      pending[1].reject(new Error('synthetic offline refresh'));
+      await clearing;
+      pending[0].resolve({ ok: true, json: async () => ({ tasks: widget.tasks }) });
+      await staleRefresh;
+      assert.doesNotMatch(widget.agentTasksList.text, /Old finished task/);
+      assert.match(widget.agentTasksList.text, /Pending approval/);
+      assert.match(widget.agentTasksSummary.textContent, /Refresh failed.*synthetic offline refresh/);
+      const reloaded = taskWidgetHarness(source, widget.storage);
+      reloaded.tasks = widget.tasks;
+      await reloaded.refreshAgentTasks();
+      assert.doesNotMatch(reloaded.agentTasksList.text, /Old finished task/);
+      assert.match(reloaded.agentTasksList.text, /Pending approval/);
+    });
+    await check('task history storage failures and auth races cannot masquerade as successful clears', async () => {
+      const source = read('public/js/frost/Frost.js');
+      const widget = taskWidgetHarness(source);
+      widget.tasks = [{ id: 'failed', status: 'failed', updated_at: '2026-10-11T21:00:00Z' }];
+      await widget.refreshAgentTasks();
+      widget.localStorage.setItem = () => { throw new Error('synthetic storage denial'); };
+      await widget.clearAgentTaskHistory();
+      assert.match(widget.agentTasksSummary.textContent, /could not be hidden.*storage denial/);
+      assert.equal(widget.storage.size, 0);
+      let resolveFetch;
+      widget.fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+      const oldRefresh = widget.refreshAgentTasks();
+      widget.layoutStore.accountScope = null;
+      widget.clearAccountWidgets();
+      resolveFetch({ ok: true, json: async () => ({ tasks: widget.tasks }) });
+      await oldRefresh;
+      assert.equal(widget.agentTasksList.children.length, 0);
+      assert.equal(widget.agentTasksSummary.textContent, 'Sign in to load agent task state.');
+      assert.match(source, /setAttribute\('aria-label', 'Clear finished task history from this widget'\)/);
+      assert.match(source, /if \(button\.dataset\.widgetAction === 'clear-history'\) return;/);
+    });
+    await check('task widget failure controls reject zero-attention failures and cross-account dismissals', async () => {
+      const source = read('public/js/frost/Frost.js');
+      for (const [needle, replacement, failure] of [
+        [" || task.status === 'failed') return 'attention'", ") return 'attention'", 'failed displayed outcomes'],
+        ["'frost-task-history-v1:' + scope", "'frost-task-history-v1:shared'", 'another account must not inherit'],
+      ]) {
+        assert(source.includes(needle), 'task widget mutation must match actual source');
+        await assert.rejects(taskHistoryControls(source.replaceAll(needle, replacement)),
+          error => error.message.includes(failure));
+      }
+    });
+    await check('actual handoff renderer uses durable direction, state and freshness without fabricated motion', () => {
+      flowControls(read('public/js/frost/agentTaskFlow.js'));
+    });
+    await check('clearing terminal widget history hides finished child flow without suppressing active handoffs', async () => {
+      const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+      widget.tasks = [{ id: 'parent', agent_id: 'main', status: 'delegated',
+        updated_at: '2026-10-11T21:00:00Z', children: [
+          { id: 'active-child', parent_task_id: 'parent', agent_id: 'keeper', status: 'running',
+            updated_at: '2026-10-11T21:00:00Z' },
+          { id: 'done-child', parent_task_id: 'parent', agent_id: 'sentinel', status: 'completed',
+            updated_at: '2026-10-11T21:00:00Z' },
+        ] }];
+      await widget.refreshAgentTasks();
+      assert.match(widget.agentTaskFlow.element.text, /Completed/);
+      await widget.clearAgentTaskHistory();
+      assert.doesNotMatch(widget.agentTaskFlow.element.text, /Completed/);
+      assert.match(widget.agentTaskFlow.element.text, /Keeper.*In progress/);
+      assert.match(widget.agentTasksSummary.textContent, /1 active/);
+    });
+    await check('handoff flow rejects unrelated child identities and queued-as-running mutations', () => {
+      const source = read('public/js/frost/agentTaskFlow.js');
+      for (const [needle, replacement, failure] of [
+        [' || child.parent_task_id !== parent.id', '', 'flow requires a matching durable parent identity'],
+        ["queued: ['requested', 'Requested']", "queued: ['active', 'Requested']", 'only actual running children'],
+      ]) {
+        assert(source.includes(needle), 'flow mutation must match actual source');
+        assert.throws(() => flowControls(source.replace(needle, replacement)), error => error.message.includes(failure));
+      }
+    });
+    await check('task flow CSS gates motion on current running state and supports reduced motion', () => {
+      const css = read('public/ui/styles/frost-command-center.css');
+      assert.match(css, /\.frost-cc-task-flow\[data-stale="false"\] \.frost-cc-task-flow-row\[data-state="active"\] \.frost-cc-task-flow-packet \{[^}]*animation: frost-task-handoff/);
+      assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.frost-cc-task-flow \.frost-cc-task-flow-packet \{[^}]*animation: none !important;/);
+      assert.match(css, /@container \(max-width: 240px\)/);
+      assert.match(read('public/js/frost/Frost.js'), /agentTaskFlow\.update\(allTasks, hidden\)/);
+      assert.match(read('public/js/frost/Frost.js'), /agentTaskFlow\.unavailable\(\)/);
     });
     widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
     widgets.start();
@@ -410,12 +1041,13 @@ const snapshot = {
     widgets.stop();
   });
   await check('all portraits use the same role assets as the Command menu and reject unsafe URLs', () => {
-    const schema = read('migrate/schema.sql');
+    const menu = read('public/js/app.js');
+    assert.match(menu, /return portraits\.indexOf\(id\) !== -1 \? '\/images\/agents\/' \+ id \+ '\.png' : ''/);
     for (const item of CATALOG.filter(item => item.agentKey)) {
       assert.equal(agentImage(item.imageUrl), item.imageUrl);
       assert.ok(fs.existsSync(path.join(root, 'public', item.imageUrl)));
-      assert.ok(schema.includes(`/images/frost/${item.agentKey}-tab.png`),
-        'board card must come from the seeded Frost menu');
+      assert.equal(item.imageUrl, `/images/agents/${item.agentKey}.png`,
+        'board card must use the same role portrait path as the Frost menu');
     }
     for (const url of ['javascript:alert(1)', '//example.test/x.png', '/images/frost/../x.png', 'https://external.test/x.png']) {
       assert.equal(agentImage(url), null);
@@ -515,6 +1147,34 @@ const snapshot = {
     await widgets.refresh();
     assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
     widgets.stop();
+  });
+  await check('ENVOY draft widget is unavailable unless server readiness is explicitly true', async () => {
+    const registered = new Map();
+    const board = { slug: 'openclaw-envoy-activity', agent_key: 'envoy',
+      metadata: { action_items: [{ id: 'draft', label: 'Create private scheduler draft',
+        capability: 'linkedin.scheduler.draft' }] } };
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); },
+      visible: () => true, leave() {},
+      async fetchImpl(url) { return { ok: true, json: async () => url.includes('boards')
+        ? { boards: [board] } : { agents: [] } }; },
+    });
+    const descendants = element => [element, ...element.children.flatMap(descendants)];
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'envoy'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      for (const flag of [undefined, false, 'true', true]) {
+        board.draft_transport_ready = flag;
+        await widgets.refresh();
+        const button = descendants(registered.get('agent-envoy')).find(element =>
+          element.tagName === 'button' && element.textContent?.includes('Create private scheduler draft'));
+        assert.ok(button);
+        assert.equal(button.disabled === true, flag !== true);
+        assert.equal(button.textContent.includes('(unavailable)'), flag !== true);
+        if (flag !== true) assert.match(button.title, /transport is unavailable/);
+      }
+    } finally { widgets.stop(); }
   });
   await check('old hidden-card samples expire on refresh without falsely retaining live counts', async () => {
     let shown = true;

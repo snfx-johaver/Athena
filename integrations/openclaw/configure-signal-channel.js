@@ -4,8 +4,6 @@
 const fs = require('fs');
 const path = require('path');
 
-const HEARTH_OUTLOOK_TOOLS = ['outlook_mail_read', 'outlook_mail_write'];
-
 function fail(message) {
   throw new Error(message);
 }
@@ -35,14 +33,13 @@ function validateEndpoint(value) {
 }
 
 function parseArgs(argv) {
-  const options = { write: false, frostAgent: 'main', hearthAgent: 'hearth' };
+  const options = { write: false, frostAgent: 'main' };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--config') options.config = argv[++index];
     else if (arg === '--account') options.account = validateAccount(argv[++index]);
     else if (arg === '--url') options.url = validateEndpoint(argv[++index]);
     else if (arg === '--frost-agent') options.frostAgent = argv[++index];
-    else if (arg === '--hearth-agent') options.hearthAgent = argv[++index];
     else if (arg === '--write') options.write = true;
     else fail(`unknown argument: ${arg}`);
   }
@@ -65,27 +62,6 @@ function agentIndex(entries) {
   fail('agents.entries must be an object or array');
 }
 
-function grantHearthOutlookTools(agent) {
-  agent.tools = agent.tools && typeof agent.tools === 'object' && !Array.isArray(agent.tools)
-    ? agent.tools
-    : {};
-  if (agent.tools.allow !== undefined && !Array.isArray(agent.tools.allow)) {
-    fail('HEARTH tools.allow must be an array');
-  }
-  const allow = agent.tools.allow || [];
-  const unexpectedGraphTools = allow.filter((tool) =>
-    typeof tool === 'string'
-    && /(?:graph|outlook_)/i.test(tool)
-    && !HEARTH_OUTLOOK_TOOLS.includes(tool));
-  if (unexpectedGraphTools.length) {
-    fail(`HEARTH has unverified Graph tools: ${unexpectedGraphTools.join(', ')}`);
-  }
-  for (const tool of HEARTH_OUTLOOK_TOOLS) {
-    if (!allow.includes(tool)) allow.push(tool);
-  }
-  agent.tools.allow = allow;
-}
-
 function sameBinding(binding, frostAgent) {
   return binding && binding.agentId === frostAgent
     && binding.match && binding.match.channel === 'signal'
@@ -96,8 +72,6 @@ function patchConfig(config, options) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) fail('config root must be an object');
   const agents = agentIndex(config.agents && config.agents.entries);
   if (!agents.has(options.frostAgent)) fail(`configured Frost agent not found: ${options.frostAgent}`);
-  if (!agents.has(options.hearthAgent)) fail(`configured HEARTH agent not found: ${options.hearthAgent}`);
-  grantHearthOutlookTools(agents.get(options.hearthAgent));
 
   config.channels = config.channels && typeof config.channels === 'object' ? config.channels : {};
   const current = config.channels.signal;
@@ -156,7 +130,6 @@ function main() {
     channel: 'signal',
     transport: 'container',
     ingressAgent: options.frostAgent,
-    householdAgent: options.hearthAgent,
   }));
 }
 
@@ -170,7 +143,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  HEARTH_OUTLOOK_TOOLS,
   patchConfig,
   validateAccount,
   validateEndpoint,

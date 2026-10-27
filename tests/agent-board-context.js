@@ -39,6 +39,21 @@ check('explicit agent status requests select the canonical agent', () => {
   );
   assert.strictEqual(detectAgentBoardRequest('Open Google.com in a browser.'), null);
   assert.strictEqual(detectAgentBoardRequest('What does nexus mean?'), null);
+  for (const agent of ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper',
+    'curator', 'grid', 'hearth', 'aureus', 'pulse', 'envoy']) {
+    for (const surface of ['widget', 'board', 'briefing']) {
+      const intent = detectAgentBoardRequest(`Open the ${agent} ${surface} and summarize its current briefing.`);
+      assert.deepStrictEqual(intent, { agentKeys: [agent], allAgents: false });
+      const context = buildAgentBoardContext([{
+        id: `test-${agent}`,
+        agent_key: agent,
+        title: `${agent} briefing`,
+        body_md: 'The current priority is reviewing the plan.',
+      }], intent);
+      assert.strictEqual(context.sources.length, 1);
+      assert.match(context.message.content, /The current priority is reviewing the plan/);
+    }
+  }
 });
 
 const boards = [
@@ -111,10 +126,14 @@ check('structured executive context replaces operational Markdown narration', ()
         priority: 'high',
       }],
       kpis: [],
+      source_sections: [{ id: 'read', label: 'Read source', source: 'Existing configured source',
+        state: 'error', detail: 'The source read failed; do not infer an all-clear.', observed_at: '' }],
     },
   }, 1200);
   assert.match(text, /Approve the renewal/);
   assert.doesNotMatch(text, /Bottom line|Today summary|acting agent/i);
+  assert.match(text, /source_sections/);
+  assert.match(text, /do not infer an all-clear/);
 
   const context = buildAgentBoardContext([{
     id: 4,
@@ -241,8 +260,8 @@ check('server injects board and live task context before RAG for both OpenClaw m
   assert.match(server, /X-SNFX-Agent-Task-Source-Count/);
   assert.doesNotMatch(server, /X-SNFX-Board-Sources/);
   assert.doesNotMatch(server, /X-SNFX-Agent-Task-Sources/);
-  assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
-  assert.match(server, /runOpenclawTalkTurn\(\{[\s\S]*?messages: modelMessages,/);
+  assert.match(server, /const boardMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*clean\s*:\s*await withAgentBoardContext\(clean, req, res\);\s*if \(stopIfChatRequestEnded\(\)\) return undefined;\s*const modelMessages = directToolRequirement\.mode === 'required'\s*\|\| mcpBoundary\.reason === 'public-source-request'\s*\?\s*boardMessages\s*:\s*await withSiteRag\(boardMessages, req, res\);/);
+  assert.match(server, /\(model \|\| conversationOnly \? runOpenclawAgentTurn : runOpenclawTalkTurn\)\(\{[\s\S]*?messages: modelMessages,/);
   assert.match(server, /runOpenclawAgentTurn\(\{[\s\S]*?messages: modelMessages,/);
 });
 

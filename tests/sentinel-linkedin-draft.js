@@ -9,8 +9,12 @@ const {
   classifySentinelLinkedinRequest,
   failedRouteResponse,
   responseMetadata,
-  routeSentinelLinkedinDraft,
+  routeSentinelLinkedinDraft: routeDraft,
 } = require('../lib/sentinelLinkedinDraft');
+
+const routeSentinelLinkedinDraft = input => routeDraft({
+  ...input, env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: 'true', ...input.env },
+});
 
 const root = path.join(__dirname, '..');
 const schemaSource = fs.readFileSync(path.join(root, 'migrate', 'schema.sql'), 'utf8');
@@ -27,9 +31,11 @@ function board() {
   return {
     slug: BOARD_SLUG,
     checksum: 'd'.repeat(64),
-    agent_key: 'atlas',
+    agent_key: 'envoy',
     visibility: 'private',
-    metadata: { action_runtime: 'scout' },
+    source_path: 'system:sentinel-linkedin-route',
+    metadata: { producer: 'snfx', prompt_route: 'sentinel-linkedin-draft',
+      action_runtime: 'openclaw', trust_domain: 'private' },
   };
 }
 
@@ -38,10 +44,11 @@ function completedAction(saved, marker = 'A016-MARKER') {
     ...saved,
     status: 'completed',
     receipt: {
-      producer: 'scout:snfx-board-actions',
+      producer: 'snfx-board-publisher',
       at: '2026-10-09T18:00:00.000Z',
       final_preview: `A bounded local LinkedIn preview containing ${marker}.`,
       scheduler_post_id: 'post-local-1',
+      scheduler_draft: { status: 'draft', scheduled_at: null, readback_verified: true },
     },
   };
 }
@@ -245,7 +252,22 @@ async function main() {
     );
   });
 
-  await check('builds one strict ATLAS-owned Scout prepare action', () => {
+  await check('default-off readiness refuses missing, false and malformed flags before reads or queueing', async () => {
+    for (const flag of [undefined, 'false', 'TRUE', '1', true, 'invalid']) {
+      const store = createStore();
+      const result = await routeDraft({
+        text: 'ENVOY, create a private LinkedIn draft.',
+        owner: 'fixture-owner',
+        getBoard: async () => { throw new Error('unready transport must not reach the board'); },
+        store, env: { FROST_ENVOY_DRAFT_TRANSPORT_READY: flag },
+      });
+      assert.equal(result.status, 503);
+      assert.match(result.text, /unavailable.*No request was queued/);
+      assert.deepEqual(store.calls, []);
+    }
+  });
+
+  await check('builds one strict ENVOY-owned OpenClaw prepare action', () => {
     const prepared = buildAction({
       board: board(),
       owner: 'owner@example.com',
@@ -253,8 +275,8 @@ async function main() {
       markers: ['A016-MARKER'],
     });
     assert.ifError(prepared.error);
-    assert.strictEqual(prepared.action.agentKey, 'atlas');
-    assert.strictEqual(prepared.action.runtime, 'scout');
+    assert.strictEqual(prepared.action.agentKey, 'envoy');
+    assert.strictEqual(prepared.action.runtime, 'openclaw');
     assert.strictEqual(prepared.action.authorizationMode, 'prepare');
     assert.strictEqual(prepared.action.actionType, 'send');
     assert.strictEqual(prepared.action.capability, 'linkedin.scheduler.draft');
@@ -515,8 +537,10 @@ async function main() {
     assert.strictEqual(creates[0].action.idempotencyKey, creates[1].action.idempotencyKey);
   });
 
-  await check('canonical config exposes the route without granting SENTINEL capability', () => {
-    assert.match(schemaSource, /atlas-linkedin-prompt-drafts/);
+  await check('the draft contract retains its route without reseeding instance boards or granting SENTINEL capability', () => {
+    assert.strictEqual(BOARD_SLUG, 'envoy-linkedin-prompt-drafts');
+    assert.doesNotMatch(schemaSource, /INSERT INTO frost_boards/,
+      'startup must not manufacture or replace instance-owned draft boards');
     assert.match(serverSource, /routeSentinelLinkedinDraft/);
     assert.match(serverSource, /routingReason: 'sentinel-linkedin-draft'/);
     assert.strictEqual(
@@ -527,7 +551,31 @@ async function main() {
       false,
     );
     assert.ok(contractSource.agents.sentinel.handoffs.some(handoff =>
-      handoff.to === 'atlas' && /LinkedIn draft/.test(handoff.when)));
+      handoff.to === 'envoy' && /LinkedIn draft/.test(handoff.when)));
+    assert.strictEqual(contractSource.agents.atlas.operations['linkedin.draft'], undefined);
+    assert.strictEqual(
+      contractSource.agents.envoy.operations['linkedin.draft'].approval,
+      'prepare',
+    );
+  });
+
+  await check('new prompt routing rejects ATLAS and an unverified OpenClaw write route', async () => {
+    for (const invalidBoard of [
+      { ...board(), agent_key: 'atlas' },
+      { ...board(), metadata: { action_runtime: 'openclaw' } },
+      { ...board(), metadata: {} },
+      { ...board(), visibility: 'public' },
+    ]) {
+      const store = createStore();
+      const result = await routeSentinelLinkedinDraft({
+        text: 'SENTINEL, create a local LinkedIn draft preview.',
+        owner: 'owner@example.com',
+        getBoard: async () => invalidBoard,
+        store,
+      });
+      assert.strictEqual(result.status, 503);
+      assert.deepStrictEqual(store.calls, []);
+    }
   });
 
   await check('50 consecutive explicit prompt routes return clean bounded receipts', async () => {

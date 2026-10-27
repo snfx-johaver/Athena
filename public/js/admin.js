@@ -35,13 +35,186 @@
     return { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken };
   }
 
+  const copilotAccountBase = '/api/admin/openclaw/copilot';
+  let copilotAccountProfiles = [];
+  let copilotAccountFlow = null;
+  let copilotAccountTimer = null;
+  let copilotAccountBusy = false;
+  let copilotAccountCancelling = false;
+  const copilotElement = name => document.getElementById('int-openclaw-copilot-' + name);
+
+  async function copilotAccountRequest(path, body) {
+    if (body !== undefined && !csrfToken) await fetchCsrf();
+    const response = await fetch(copilotAccountBase + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      credentials: 'same-origin', cache: 'no-store',
+      headers: headers(),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'OpenClaw account request failed.');
+    return data;
+  }
+
+  async function refreshCopilotAccount() {
+    const status = copilotElement('status');
+    status.textContent = 'Checking OpenClaw GitHub account...';
+    copilotElement('connect').disabled = true;
+    copilotElement('disconnect').disabled = true;
+    try {
+      const data = await copilotAccountRequest('/status');
+      copilotAccountProfiles = data.profiles.filter(profile => profile.logoutSupported);
+      const profiles = copilotElement('profile');
+      profiles.replaceChildren();
+      copilotAccountProfiles.forEach(profile => {
+        const option = document.createElement('option');
+        option.value = profile.id;
+        option.textContent = profile.displayName + ' (' + profile.status + ')';
+        profiles.appendChild(option);
+      });
+      profiles.disabled = !copilotAccountProfiles.length || Boolean(copilotAccountFlow);
+      const names = data.profiles.map(profile => profile.displayName + ' (' + profile.status + ')').join(', ');
+      status.textContent = 'Copilot credential status: ' + data.status + (names ? '. ' + names : '') + '. ' + data.guidance;
+      const choices = copilotElement('login-choice');
+      choices.replaceChildren();
+      data.loginOptions.forEach(choice => {
+        const option = document.createElement('option');
+        option.value = choice.id;
+        option.textContent = choice.label;
+        choices.appendChild(option);
+      });
+      choices.disabled = !data.loginSupported || Boolean(copilotAccountFlow);
+      copilotElement('connect').disabled = !data.loginSupported || Boolean(copilotAccountFlow);
+      copilotElement('disconnect').disabled = !data.logoutSupported || Boolean(copilotAccountFlow);
+      const link = copilotElement('ui');
+      link.hidden = !data.controlUiUrl;
+      if (data.controlUiUrl) link.href = data.controlUiUrl;
+      else link.removeAttribute('href');
+    } catch (error) {
+      status.textContent = 'Account status unavailable: ' + error.message;
+      copilotElement('ui').hidden = true;
+    }
+  }
+
+  function renderCopilotAccountStep(data) {
+    const previous = copilotAccountFlow;
+    copilotAccountFlow = data;
+    copilotElement('wizard').hidden = false;
+    copilotElement('answers').replaceChildren();
+    copilotElement('code').textContent = '';
+    const link = copilotElement('verify');
+    link.hidden = true;
+    link.removeAttribute('href');
+    if (data.done) {
+      clearTimeout(copilotAccountTimer);
+      copilotAccountFlow = null;
+      copilotElement('cancel').hidden = true;
+      copilotElement('step').textContent = data.status === 'done'
+        ? 'OpenClaw finished sign-in. Refreshing credential status; model access still needs a successful chat.'
+        : data.error || 'Sign-in ended: ' + data.status + '.';
+      void refreshCopilotAccount();
+      return;
+    }
+    copilotElement('cancel').hidden = false;
+    const step = data.step;
+    copilotElement('step').textContent = step ? [step.title, step.message].filter(Boolean).join('\n') : 'Waiting for OpenClaw sign-in...';
+    if (step?.deviceCode) copilotElement('code').textContent = 'One-time GitHub code: ' + step.deviceCode;
+    if (step?.verificationUrl) {
+      const url = new URL(step.verificationUrl);
+      if (url.protocol === 'https:' && url.hostname === 'github.com'
+        && ['/login/device', '/login/device/'].includes(url.pathname) && !url.search && !url.hash) {
+        link.href = url.href;
+        link.hidden = false;
+      }
+    }
+    const answer = value => void advanceCopilotAccount({ stepId: step.id, ...(value === undefined ? {} : { value }) });
+    const button = (label, value) => {
+      const element = document.createElement('button');
+      element.type = 'button';
+      element.className = 'btn';
+      element.textContent = label;
+      element.disabled = Boolean(data.pending);
+      element.addEventListener('click', () => answer(value));
+      copilotElement('answers').appendChild(element);
+    };
+    if (step?.type === 'confirm') {
+      button('Yes', true);
+      button('No', false);
+    } else if (step?.type === 'select') {
+      (step.options || []).forEach(option => button(option.label, option.value));
+    } else if (step && ['note', 'action'].includes(step.type) && step.requiresAnswer && !data.pending) {
+      button('Continue', undefined);
+    } else {
+      clearTimeout(copilotAccountTimer);
+      copilotAccountTimer = setTimeout(() => void advanceCopilotAccount(), 2000);
+    }
+    // Do not re-enable a submitted prompt while its single Gateway next call waits.
+    if (data.pending && previous?.step?.id === step?.id) {
+      clearTimeout(copilotAccountTimer);
+      copilotAccountTimer = setTimeout(() => void advanceCopilotAccount(), 2000);
+    }
+  }
+
+  async function advanceCopilotAccount(answer) {
+    if (!copilotAccountFlow || copilotAccountBusy || copilotAccountCancelling) return;
+    const requestId = copilotAccountFlow.requestId;
+    copilotAccountBusy = true;
+    try {
+      const data = await copilotAccountRequest('/login/' + encodeURIComponent(requestId) + '/next',
+        answer === undefined ? {} : { answer });
+      if (!copilotAccountCancelling && copilotAccountFlow?.requestId === requestId) renderCopilotAccountStep(data);
+    } catch (error) {
+      if (!copilotAccountCancelling && copilotAccountFlow?.requestId === requestId) {
+        copilotElement('step').textContent = 'Sign-in could not continue: ' + error.message + ' Cancel and check OpenClaw Models settings.';
+      }
+      clearTimeout(copilotAccountTimer);
+    } finally { copilotAccountBusy = false; }
+  }
+
+  copilotElement('refresh').addEventListener('click', () => void refreshCopilotAccount());
+  copilotElement('connect').addEventListener('click', async () => {
+    if (copilotAccountFlow || copilotAccountBusy) return;
+    copilotAccountBusy = true;
+    copilotElement('connect').disabled = true;
+    copilotElement('disconnect').disabled = true;
+    try {
+      renderCopilotAccountStep(await copilotAccountRequest('/login', { choiceId: copilotElement('login-choice').value }));
+    } catch (error) {
+      copilotElement('status').textContent = 'Cannot start GitHub sign-in: ' + error.message;
+      copilotElement('connect').disabled = false;
+    } finally { copilotAccountBusy = false; }
+  });
+  async function cancelCopilotAccount() {
+    if (!copilotAccountFlow || copilotAccountCancelling) return;
+    copilotAccountCancelling = true;
+    copilotElement('cancel').disabled = true;
+    clearTimeout(copilotAccountTimer);
+    try {
+      renderCopilotAccountStep(await copilotAccountRequest('/login/' + encodeURIComponent(copilotAccountFlow.requestId) + '/cancel', {}));
+    } catch (error) { copilotElement('step').textContent = 'Cancellation could not be confirmed: ' + error.message; }
+    finally { copilotAccountCancelling = false; copilotElement('cancel').disabled = false; }
+  }
+  copilotElement('cancel').addEventListener('click', cancelCopilotAccount);
+  copilotElement('disconnect').addEventListener('click', async () => {
+    if (copilotAccountFlow || !copilotAccountProfiles.length || copilotAccountBusy) return;
+    if (!window.confirm('Disconnect the saved OpenClaw GitHub Copilot account? This removes the selected agent account credentials, not your GitHub subscription.')) return;
+    copilotAccountBusy = true;
+    try {
+      const data = await copilotAccountRequest('/logout', { profileIds: [copilotElement('profile').value] });
+      await refreshCopilotAccount();
+      if (data.warning) copilotElement('status').textContent += ' ' + data.warning;
+    } catch (error) { copilotElement('status').textContent = 'Disconnect failed: ' + error.message; }
+    finally { copilotAccountBusy = false; }
+  });
+
   // ---- AUTH CHECK ----
   async function checkAuth() {
     try {
       const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
       const data = await res.json();
       if (data.authenticated) {
-        showDashboard();
+        if (data.mustChangeCredentials) showCredentialSetup();
+        else showDashboard();
         return true;
       }
     } catch {}
@@ -49,6 +222,8 @@
   }
 
   function showDashboard() {
+    document.getElementById('credential-setup-screen').classList.add('hidden');
+    document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: true } }));
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('admin-dashboard').classList.remove('hidden');
     loadDashboard();
@@ -56,14 +231,48 @@
     loadPosts();
     loadSettings();
     loadIntegrations();
+    void refreshCopilotAccount();
     loadWidgets();
     loadUsers();
+    if (window.SNFXInstanceAdmin) void window.SNFXInstanceAdmin.load();
     window.setTimeout(() => {
-      const [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
+      let [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
+      if (requestedPanel === 'appearance') requestedPanel = 'design';
       const initialLink = document.querySelector(`.sidebar-link[data-panel="${requestedPanel || 'dashboard'}"]`);
       if (initialLink) initialLink.click();
     }, 0);
   }
+
+  function showCredentialSetup() {
+    document.getElementById('login-screen').classList.add('hidden');
+    document.getElementById('admin-dashboard').classList.add('hidden');
+    document.getElementById('credential-setup-screen').classList.remove('hidden');
+    document.getElementById('setup-current').focus();
+  }
+
+  document.getElementById('credential-setup-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const status = document.getElementById('setup-status');
+    try {
+      await fetchCsrf();
+      const res = await fetch('/api/admin/credentials', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({
+          currentPassword: document.getElementById('setup-current').value,
+          newUsername: document.getElementById('setup-username').value.trim(),
+          newPassword: document.getElementById('setup-password').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not change credentials');
+      event.target.reset();
+      await fetchCsrf();
+      showDashboard();
+    } catch (error) { status.textContent = error.message; }
+  });
+  document.getElementById('setup-logout').addEventListener('click', async () => {
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+    window.location.reload();
+  });
 
   let authBootStarted = false;
   function bootAuth() {
@@ -95,7 +304,9 @@
       const data = await res.json();
       if (res.ok) {
         await fetchCsrf(); // refresh token after session regeneration
-        showDashboard();
+        document.getElementById('password').value = '';
+        if (data.mustChangeCredentials) showCredentialSetup();
+        else showDashboard();
       } else {
         errorEl.textContent = data.error || 'Login failed';
       }
@@ -236,6 +447,10 @@
 
   // ---- LOGOUT ----
   document.getElementById('logout-btn').addEventListener('click', async () => {
+    clearTimeout(copilotAccountTimer);
+    if (copilotAccountFlow) {
+      await cancelCopilotAccount();
+    }
     await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
     window.location.reload();
   });
@@ -248,20 +463,24 @@
     shortlinks: 'content',
     command: 'frost',
     widgets: 'frost',
-    models3d: 'frost',
+    layout: 'content',
     integrations: 'connections',
     database: 'connections',
     logs: 'operations',
     audit: 'operations',
     users: 'administration',
+    identity: 'administration',
+    design: 'appearance',
+    music: 'administration',
     settings: 'administration',
+    updates: 'administration',
   };
 
   const panelLabels = {
     dashboard: 'Dashboard',
     content: 'Site Content',
     blog: 'Blog Posts',
-    command: 'Frost',
+    command: 'Boards',
     shortlinks: 'Short Links',
     integrations: 'Integrations',
     widgets: 'Widgets',
@@ -269,11 +488,16 @@
     logs: 'Logs',
     audit: 'Audit Trail',
     users: 'Users',
-    models3d: '3D Models',
+    identity: 'Identity',
+    design: 'Theme',
+    layout: 'Pages & Order',
+    music: 'Music',
     settings: 'Settings',
+    updates: 'Updates',
   };
 
   function activateAdminPanel(panel, updateLocation = true) {
+    if (panel === 'appearance') panel = 'design';
     const target = document.getElementById(`panel-${panel}`);
     if (!target) return;
 
@@ -297,8 +521,9 @@
       tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
     });
     const sectionTabs = document.querySelector('.admin-section-tabs');
-    sectionTabs?.classList.toggle('is-empty', activeGroup === 'overview');
-    document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', activeGroup !== 'overview');
+    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'appearance';
+    sectionTabs?.classList.toggle('is-empty', !hasSectionTabs);
+    document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', hasSectionTabs);
 
     const currentPanel = document.getElementById('admin-current-panel');
     if (currentPanel) currentPanel.textContent = panelLabels[panel] || panel;
@@ -352,8 +577,8 @@
   const integrationGroupCopy = {
     assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
-    tools: 'Search, MCP tool hubs, and server-side Grid health probes.',
-    identity: 'Authentication, analytics, and shared queue state.',
+    tools: 'Architecture discovery, service probes, and observability sources. Frost tools and web search are managed in OpenClaw.',
+    identity: 'Analytics and shared queue state. Microsoft sign-in is managed under Users.',
   };
 
   function activateIntegrationGroup(group, updateLocation = true) {
@@ -1058,11 +1283,90 @@
   // outright rather than silently skipping the check.
   let sectionVersions = {};
 
+  function setupSocialPreviewImage() {
+    const input = document.getElementById('ce-seo-image');
+    const preview = document.getElementById('ce-seo-image-preview');
+    const button = document.getElementById('ce-seo-image-upload');
+    const picker = document.getElementById('ce-seo-image-file');
+    const status = document.getElementById('ce-seo-image-status');
+    function message(text, error = false) {
+      status.textContent = text;
+      status.className = 'status-msg' + (error ? ' error' : '');
+    }
+    function refresh() {
+      preview.hidden = true;
+      preview.removeAttribute('src');
+      const value = input.value.trim();
+      if (!value) { message('No social preview image selected.'); return; }
+      try {
+        const url = new URL(value, window.location.origin);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password
+          || /[\\\s\u0000-\u001f\u007f]/.test(value) || value.startsWith('//')
+          || (!value.startsWith('/') && !/^https?:\/\//i.test(value))) {
+          throw new Error('Use a site-relative path or an HTTP(S) image URL.');
+        }
+        message('');
+        preview.src = url.href;
+      } catch (error) { message(error.message, true); }
+    }
+    preview.addEventListener('load', () => { preview.hidden = false; });
+    preview.addEventListener('error', () => {
+      preview.hidden = true;
+      message('The image could not be loaded. Check its URL or upload a replacement.', true);
+    });
+    input.addEventListener('input', refresh);
+    button.addEventListener('click', () => picker.click());
+    picker.addEventListener('change', async () => {
+      const file = picker.files[0];
+      if (!file) return;
+      button.disabled = true;
+      picker.disabled = true;
+      try {
+        if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
+          throw new Error('Choose a PNG, JPEG, GIF or WebP image.');
+        }
+        if (file.size > 5 * 1024 * 1024) throw new Error('Image must be no larger than 5 MB.');
+        message('Uploading image...');
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('The selected image could not be read.'));
+          reader.readAsDataURL(file);
+        });
+        if (!csrfToken) await fetchCsrf();
+        const response = await fetch('/api/admin/upload', {
+          method: 'POST', headers: headers(),
+          body: JSON.stringify({ data, filename: file.name }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `Upload failed (HTTP ${response.status}).`);
+        if (typeof result.url !== 'string' || !result.url.startsWith('/uploads/')) {
+          throw new Error('Upload returned no valid image URL.');
+        }
+        input.value = result.url;
+        refresh();
+        message('Image uploaded. Save All Content to publish the change.');
+      } catch (error) {
+        message(error.message || 'Image upload failed.', true);
+      } finally {
+        button.disabled = false;
+        picker.disabled = false;
+        picker.value = '';
+      }
+    });
+    return refresh;
+  }
+  const refreshSocialPreviewImage = setupSocialPreviewImage();
+
   async function loadContent() {
     const content = await (await fetch('/api/content')).json();
     sectionTitleFallbacks = content.titleFallbacks || {};
     sectionVersions = content.sectionVersions || {};
     const hero = content.hero || {};
+    for (const key of ['title', 'description', 'author', 'keywords', 'siteUrl', 'image']) {
+      document.getElementById(`ce-seo-${key}`).value = content.seo?.[key] || '';
+    }
+    refreshSocialPreviewImage();
     const sections = content.sections || [
       { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about', title: '', body: '' },
       { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin', title: '', body: '' },
@@ -1085,6 +1389,10 @@
 
     // Set inline visibility toggles for content blocks
     const aboutSection = sections.find(s => s.id === 'about') || {};
+    document.getElementById('ce-about-photo').value = aboutSection.photo || '';
+    document.getElementById('ce-about-photo-alt').value = aboutSection.photoAlt || '';
+    document.getElementById('ce-about-roles').value = (aboutSection.roles || []).join('\n');
+    document.getElementById('ce-about-company').value = aboutSection.company || '';
     const aboutVis = document.getElementById('ce-vis-about');
     if (aboutVis) {
       aboutVis.checked = aboutSection.visible !== false;
@@ -1179,15 +1487,18 @@
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
   const pageTemplateIcons = { architecture: '🏗️' };
-  const pageTemplateNames = { architecture: 'Grid' };
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media' };
 
   function pageTemplateName(template) {
     return pageTemplateNames[template] || template;
   }
 
   function pageDisplayLabel(label, template) {
+    if (template === 'command') return 'Boards';
+    if (template === 'architecture') return 'Architecture';
+    if (template === 'kometa') return 'Media';
     const value = String(label || '').trim();
-    return template === 'architecture' && /^architecture$/i.test(value) ? 'Grid' : value;
+    return value;
   }
 
   // Which editor fields the public site actually renders for a section.
@@ -1295,15 +1606,15 @@
       body: '',
     },
     command: {
-      title: '<p>Frost</p>',
+      title: '<p>Boards</p>',
       body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
     },
     kometa: {
-      title: '<p>Curator</p>',
-      body: '<p>This section renders the Curator workspace — this body is not displayed.</p>',
+      title: '<p>Media</p>',
+      body: '<p>This section renders the Media workspace — this body is not displayed.</p>',
     },
     architecture: {
-      title: '<p>Grid</p>',
+      title: '<p>Architecture</p>',
       body: '<p>This section renders the Grid from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
     },
   };
@@ -1320,7 +1631,7 @@
   function renderPageManager(pages) {
     pages.forEach(page => {
       if (page.template === 'command' && /^command$/i.test(String(page.label || '').trim())) {
-        page.label = 'Frost';
+        page.label = 'Boards';
       }
       page.label = pageDisplayLabel(page.label, page.template);
     });
@@ -1383,6 +1694,7 @@
         // Custom editor block (gallery, timeline, etc.)
         const customBlock = document.getElementById('custom-block-' + pageId);
         if (customBlock) {
+          activateAdminPanel('content');
           customBlock.scrollIntoView({ behavior: 'smooth', block: 'start' });
           customBlock.classList.add('highlight-flash');
           setTimeout(() => customBlock.classList.remove('highlight-flash'), 1500);
@@ -1391,6 +1703,7 @@
         // Built-in section within content panel
         const section = document.getElementById('ce-section-' + pageId);
         if (section) {
+          activateAdminPanel('content');
           section.scrollIntoView({ behavior: 'smooth', block: 'start' });
           section.classList.add('highlight-flash');
           setTimeout(() => section.classList.remove('highlight-flash'), 1500);
@@ -1399,11 +1712,7 @@
         // Separate panel (blog, tubeqr, etc.) — switch to that panel
         const panel = document.getElementById('panel-' + pageId);
         if (panel) {
-          document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-          panel.classList.add('active');
-          document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
-          const link = document.querySelector('.sidebar-link[data-panel="' + pageId + '"]');
-          if (link) link.classList.add('active');
+          activateAdminPanel(pageId);
         }
       });
     });
@@ -1613,7 +1922,10 @@
       document.getElementById('template-modal').classList.add('hidden');
       setTimeout(() => {
         const block = document.getElementById('custom-block-' + id);
-        if (block) block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (block) {
+          activateAdminPanel('content');
+          block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       }, 100);
     }
   });
@@ -2135,6 +2447,10 @@
 
     if (page.id === 'about') {
       section.body = aboutEditor.root.innerHTML;
+      section.photo = document.getElementById('ce-about-photo').value.trim();
+      section.photoAlt = document.getElementById('ce-about-photo-alt').value.trim();
+      section.roles = document.getElementById('ce-about-roles').value.split('\n').map(value => value.trim()).filter(Boolean);
+      section.company = document.getElementById('ce-about-company').value.trim();
     } else if (builtinPages.has(page.id)) {
       // blog, tubeqr — no editable content here
     } else {
@@ -2315,14 +2631,18 @@
     }
   };
 
-  document.getElementById('save-content-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('content-status');
+  async function saveContentAndLayout(event) {
+    const saveBtn = event.currentTarget;
+    const statusEl = document.getElementById(saveBtn.id === 'save-layout-btn' ? 'layout-status' : 'content-status');
 
     // Build sections array from page manager + editors
     const pages = getPageData();
     const sections = pages.map((page, i) => buildSectionPayload(page, i));
 
     const content = {
+      seo: Object.fromEntries(['title', 'description', 'author', 'keywords', 'siteUrl', 'image'].map(key => [
+        key, document.getElementById(`ce-seo-${key}`).value.trim(),
+      ])),
       hero: {
         mainTitle: heroMainTitleEditor.root.innerHTML,
         title: heroTitleEditor.root.innerHTML,
@@ -2331,7 +2651,6 @@
       sections,
     };
 
-    const saveBtn = document.getElementById('save-content-btn');
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
 
@@ -2357,7 +2676,8 @@
       saveBtn.textContent = '✓ Saved!';
       saveBtn.classList.add('btn-saved');
     } else {
-      statusEl.textContent = '✕ Failed to save';
+      const failure = await res.json().catch(() => ({}));
+      statusEl.textContent = `✕ ${failure.error || 'Failed to save'}`;
       statusEl.className = 'status-msg error';
       saveBtn.textContent = '✕ Error';
     }
@@ -2366,11 +2686,13 @@
       // transient feedback about an action that finished; the warning is a
       // standing statement about what the site now serves.
       if (!statusEl.dataset.scrubWarning) statusEl.textContent = '';
-      saveBtn.textContent = '💾 Save All Content';
+      saveBtn.textContent = saveBtn.id === 'save-layout-btn' ? 'Save Layout & Content' : '💾 Save All Content';
       saveBtn.disabled = false;
       saveBtn.classList.remove('btn-saved');
     }, 2500);
-  });
+  }
+  document.getElementById('save-content-btn').addEventListener('click', saveContentAndLayout);
+  document.getElementById('save-layout-btn').addEventListener('click', saveContentAndLayout);
 
   // ---- BLOG POSTS ----
   // The list is rendered in the order the server sends, which is the order the
@@ -2967,16 +3289,17 @@
       };
       setValue('widget-home-assistant-url',
         typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
+      setValue('widget-home-assistant-mapping', JSON.stringify(settings.homeAssistantMapping || {}, null, 2));
       setValue('widget-home-assistant-mcp-url', '');
       setValue('widget-home-assistant-mcp-token', '');
       setValue('widget-github-repository',
         typeof settings.githubRepository === 'string' ? settings.githubRepository : '');
       setValue('widget-github-token',
         typeof settings.githubToken === 'string' ? settings.githubToken : '');
-      setValue('widget-weather-location', settings.weatherLocation || 'Naarden, Netherlands');
-      setValue('widget-weather-latitude', settings.weatherLatitude || '52.29583');
-      setValue('widget-weather-longitude', settings.weatherLongitude || '5.1625');
-      setValue('widget-weather-timezone', settings.weatherTimezone || 'Europe/Amsterdam');
+      setValue('widget-weather-location', settings.weatherLocation || '');
+      setValue('widget-weather-latitude', settings.weatherLatitude ?? '');
+      setValue('widget-weather-longitude', settings.weatherLongitude ?? '');
+      setValue('widget-weather-timezone', settings.weatherTimezone || 'Etc/UTC');
       setValue('widget-weather-refresh', settings.weatherRefreshMinutes || '30');
       const githubToken = document.getElementById('widget-github-token');
       if (githubToken) {
@@ -3030,6 +3353,7 @@
     statusEl.textContent = 'Saving…';
     statusEl.className = 'status-msg';
     try {
+      const homeAssistantMapping = JSON.parse(document.getElementById('widget-home-assistant-mapping').value || '{}');
       const response = await fetch('/api/admin/frost/widgets', {
         method: 'PUT',
         credentials: 'same-origin',
@@ -3037,6 +3361,7 @@
         body: JSON.stringify({
           enabled,
           homeAssistantUrl,
+          homeAssistantMapping,
           homeAssistantMcpUrl,
           homeAssistantMcpToken,
           clearHomeAssistantMcpUrl,
@@ -3083,6 +3408,7 @@
     document.getElementById('set-default-jellyfish').value = defaults.jellyfish ? 'on' : 'off';
     document.getElementById('set-default-bubbles').value = defaults.bubbles ? 'on' : 'off';
     document.getElementById('set-default-snowflakes').value = defaults.snowflakes ? 'on' : 'off';
+    document.getElementById('set-default-coderain').value = defaults.coderain ? 'on' : 'off';
     document.getElementById('set-default-theme').value = defaults.theme || 'auto';
 
     // Music: backward compat — boolean true → 'random', false → 'off'
@@ -3117,155 +3443,6 @@
     document.getElementById('set-default-frost-mic').value =
       defaults.frostMicEnabled === true ? 'on' : 'off';
 
-    // Load available models for dropdowns
-    try {
-      const models = await (await fetch('/api/models', { headers: headers() })).json();
-      const mainSelect = document.getElementById('set-main-model');
-      const spineSelect = document.getElementById('set-spine-model');
-      const noneOption = '<option value="">(none — use procedural)</option>';
-      mainSelect.innerHTML = noneOption + models.map(m =>
-        `<option value="${escapeHtml(m)}" ${m === settings.mainModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
-      ).join('');
-      spineSelect.innerHTML = noneOption + models.map(m =>
-        `<option value="${escapeHtml(m)}" ${m === settings.spineModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
-      ).join('');
-
-      // Glowing eyes toggle
-      document.getElementById('set-glowing-eyes').checked = settings.glowingEyes !== false;
-
-    } catch (e) { /* models not available */ }
-
-    // Load textures
-    try {
-      const textures = await (await fetch('/api/textures', { headers: headers() })).json();
-      const texSelect = document.getElementById('set-model-texture');
-      const noneTexOpt = '<option value="">(none — use default fur shader)</option>';
-      texSelect.innerHTML = noneTexOpt + textures.map(t =>
-        `<option value="${escapeHtml(t)}" ${t === settings.modelTexture ? 'selected' : ''}>${escapeHtml(t)}</option>`
-      ).join('');
-
-      // Show preview when a texture is selected
-      const previewGroup = document.getElementById('texture-preview-group');
-      const previewImg = document.getElementById('texture-preview');
-      function updateTexturePreview() {
-        const val = texSelect.value;
-        if (val) {
-          previewImg.src = '/images/' + encodeURIComponent(val);
-          previewGroup.style.display = 'block';
-        } else {
-          previewGroup.style.display = 'none';
-        }
-      }
-      texSelect.addEventListener('change', updateTexturePreview);
-      updateTexturePreview();
-    } catch (e) { /* textures not available */ }
-
-    // 3D Model preview
-    setupModelPreview();
-  }
-
-  // ---- 3D MODEL PREVIEW (inline Three.js) ----
-  let modelPreviewRenderer, modelPreviewScene, modelPreviewCamera, modelPreviewAnimId;
-  let modelPreviewModel, previewThreeLoaded = false;
-
-  function setupModelPreview() {
-    const mainSelect = document.getElementById('set-main-model');
-    mainSelect.addEventListener('change', () => updateModelPreview(mainSelect.value));
-    updateModelPreview(mainSelect.value);
-  }
-
-  function loadPreviewDeps() {
-    if (previewThreeLoaded) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      // Use inline module with explicit CDN URLs (no importmap needed)
-      const s2 = document.createElement('script');
-      s2.type = 'module';
-      s2.textContent = `
-        import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
-        import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
-        window.__adminTHREE = THREE;
-        window.__adminGLTF = GLTFLoader;
-        window.dispatchEvent(new Event('admin-three-ready'));
-      `;
-      document.head.appendChild(s2);
-      window.addEventListener('admin-three-ready', () => { previewThreeLoaded = true; resolve(); }, { once: true });
-      setTimeout(() => reject(new Error('Three.js load timeout')), 10000);
-    });
-  }
-
-  async function updateModelPreview(filename) {
-    const group = document.getElementById('model-preview-group');
-    const canvas = document.getElementById('model-preview-canvas');
-    if (!filename) {
-      group.style.display = 'none';
-      if (modelPreviewAnimId) { cancelAnimationFrame(modelPreviewAnimId); modelPreviewAnimId = null; }
-      return;
-    }
-    group.style.display = 'block';
-
-    try {
-      await loadPreviewDeps();
-    } catch (e) {
-      console.warn('[admin] Failed to load Three.js for preview:', e);
-      return;
-    }
-
-    const THREE = window.__adminTHREE;
-    const GLTFLoader = window.__adminGLTF;
-
-    // Init renderer once
-    if (!modelPreviewRenderer) {
-      modelPreviewScene = new THREE.Scene();
-      modelPreviewCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-      modelPreviewCamera.position.set(0, 0.5, 3);
-      modelPreviewRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-      modelPreviewRenderer.setSize(200, 200);
-      modelPreviewRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      modelPreviewRenderer.setClearColor(0x1a1a2e);
-      modelPreviewRenderer.outputColorSpace = THREE.SRGBColorSpace;
-
-      const amb = new THREE.AmbientLight(0xffffff, 0.6);
-      modelPreviewScene.add(amb);
-      const dir = new THREE.DirectionalLight(0xffffff, 1.2);
-      dir.position.set(2, 3, 4);
-      modelPreviewScene.add(dir);
-      const rim = new THREE.DirectionalLight(0x6c63ff, 0.5);
-      rim.position.set(-2, 0, -2);
-      modelPreviewScene.add(rim);
-    }
-
-    // Remove old model
-    if (modelPreviewModel) {
-      modelPreviewScene.remove(modelPreviewModel);
-      modelPreviewModel = null;
-    }
-    if (modelPreviewAnimId) { cancelAnimationFrame(modelPreviewAnimId); modelPreviewAnimId = null; }
-
-    // Load new model
-    const loader = new GLTFLoader();
-    try {
-      const gltf = await new Promise((resolve, reject) => {
-        loader.load('/models/' + filename, resolve, undefined, reject);
-      });
-      const model = gltf.scene;
-      const box = new THREE.Box3().setFromObject(model);
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-      const maxDim = Math.max(size.x, size.y, size.z);
-      model.scale.setScalar(1.8 / maxDim);
-      model.position.sub(center.multiplyScalar(1.8 / maxDim));
-      modelPreviewScene.add(model);
-      modelPreviewModel = model;
-
-      function animate() {
-        modelPreviewAnimId = requestAnimationFrame(animate);
-        model.rotation.y += 0.01;
-        modelPreviewRenderer.render(modelPreviewScene, modelPreviewCamera);
-      }
-      animate();
-    } catch (e) {
-      console.warn('[admin] Failed to load model preview:', e);
-    }
   }
 
   // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----
@@ -3391,28 +3568,11 @@
     div.querySelector('[data-field="name"]').focus();
   };
 
-  // Save 3D model + texture selection
-  document.getElementById('save-models-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('models-status');
-    const data = {
-      mainModel: document.getElementById('set-main-model').value,
-      spineModel: document.getElementById('set-spine-model').value,
-      glowingEyes: document.getElementById('set-glowing-eyes').checked,
-      modelTexture: document.getElementById('set-model-texture').value,
-    };
-    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
-    statusEl.textContent = res.ok ? '✓ Models saved — reload site to see changes' : '✕ Failed';
-    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
-    setTimeout(() => { statusEl.textContent = ''; }, 5000);
-  });
-
   document.getElementById('save-settings-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('settings-status');
     const data = {
       siteName: document.getElementById('set-sitename').value,
       siteTagline: document.getElementById('set-tagline').value,
-      accentColor: document.getElementById('set-accent').value,
-      theme: document.getElementById('set-theme').value,
     };
     const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
     statusEl.textContent = res.ok ? '✓ Settings saved' : '✕ Failed';
@@ -3420,8 +3580,59 @@
     setTimeout(() => { statusEl.textContent = ''; }, 3000);
   });
 
+  async function saveVisualSettings(data, statusId) {
+    const statusEl = document.getElementById(statusId);
+    statusEl.textContent = 'Saving...';
+    try {
+      const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+      statusEl.textContent = 'Settings saved.';
+      statusEl.className = 'status-msg success';
+      window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
+    } catch (error) {
+      statusEl.textContent = error.message;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  document.getElementById('save-appearance-btn').addEventListener('click', () => {
+    void saveVisualSettings({
+      accentColor: document.getElementById('set-accent').value,
+      theme: document.getElementById('set-theme').value,
+    }, 'appearance-status');
+  });
+
+  async function saveDefaultFields(fields, statusId) {
+    const statusEl = document.getElementById(statusId);
+    try {
+      const response = await fetch('/api/settings/public', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`Could not load current defaults (${response.status})`);
+      const settings = await response.json();
+      await saveVisualSettings({ defaults: { ...settings.defaults, ...fields } }, statusId);
+    } catch (error) {
+      statusEl.textContent = error.message;
+      statusEl.className = 'status-msg error';
+    }
+  }
+  window.addEventListener('snfx:instance-settings-saved', () => {
+    void loadSettings().catch(error => {
+      const status = document.getElementById('appearance-status');
+      status.textContent = `Could not refresh visual settings: ${error.message}`;
+      status.className = 'status-msg error';
+    });
+  });
+
+  document.getElementById('save-visual-defaults-btn').addEventListener('click', () => {
+    void saveDefaultFields({
+      jellyfish: document.getElementById('set-default-jellyfish').value === 'on',
+      bubbles: document.getElementById('set-default-bubbles').value === 'on',
+      snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
+      coderain: document.getElementById('set-default-coderain').value === 'on',
+      theme: document.getElementById('set-default-theme').value,
+    }, 'visual-defaults-status');
+  });
+
   document.getElementById('save-defaults-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('defaults-status');
     const musicSel = document.getElementById('set-default-music').value;
     let musicValue;
     if (musicSel === 'specific') {
@@ -3429,21 +3640,11 @@
     } else {
       musicValue = musicSel; // 'off' or 'random'
     }
-    const data = {
-      defaults: {
-        jellyfish: document.getElementById('set-default-jellyfish').value === 'on',
-        bubbles: document.getElementById('set-default-bubbles').value === 'on',
-        snowflakes: document.getElementById('set-default-snowflakes').value === 'on',
-        theme: document.getElementById('set-default-theme').value,
-        music: musicValue,
-        musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
-        frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
-      },
-    };
-    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
-    statusEl.textContent = res.ok ? '✓ Defaults saved' : '✕ Failed';
-    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
-    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+    await saveDefaultFields({
+      music: musicValue,
+      musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
+      frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
+    }, 'defaults-status');
   });
 
   // The old `save-infra-btn` handler lived here and PUT settings.infraLinks.
@@ -3452,22 +3653,99 @@
 
   // ---- INTEGRATIONS ----
   let cachedModels = null; // Keep models loaded across interactions
+  let frostNativeMode = null;
+  let integrationsLoaded = false;
+  const FROST_LEGACY_KEYS = [
+    'cloudProvider', 'aiProviderName', 'voiceChatProvider', 'localaiPipelineModel', 'localaiChatModel',
+    'openaiModel', 'anthropicApiKey', 'anthropicModel',
+    'copilotEnabled', 'copilotUrl', 'copilotToken', 'hermesEnabled', 'hermesUrl', 'hermesApiKey', 'hermesTimeoutMs',
+    'mcpEnabledProviders', 'mcpDefaultEnabled', 'mcpTimeoutMs', 'webSearchDefaultEnabled', 'localaiVadModel',
+  ];
+  function filterFrostIntegrationPayload(data, nativeMode) {
+    if (typeof nativeMode !== 'boolean') throw new Error('Runtime selection is unavailable; reload before saving integrations.');
+    const payload = { ...data };
+    for (const key of FROST_LEGACY_KEYS) delete payload[key];
+    return payload;
+  }
+
+  function applyFrostIntegrationMode(nativeMode) {
+    frostNativeMode = typeof nativeMode === 'boolean' ? nativeMode : null;
+    document.getElementById('save-integrations-btn').disabled = frostNativeMode === null || !integrationsLoaded;
+    document.getElementById('int-frost-legacy-status').textContent = frostNativeMode === null
+      ? 'Runtime selection unavailable; integration saving is disabled. Retired editors remain removed and stored values are unchanged.'
+      : 'Retired chat, Hermes, work-agent, realtime-model and tool-policy editors are removed. Stored values remain unchanged. Configure native models, tools and skills in OpenClaw.';
+  }
+
+  async function refreshFrostRuntime() {
+    const status = document.getElementById('int-frost-runtime-status');
+    const button = document.getElementById('int-frost-runtime-refresh');
+    button.disabled = true;
+    status.textContent = 'Checking saved runtime selection and Gateway evidence...';
+    const read = async path => {
+      const response = await fetch(path, {
+        headers: headers(), credentials: 'same-origin', cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid runtime response');
+      return data;
+    };
+    try {
+      const [config, gateway, registry] = await Promise.allSettled([
+        read('/api/ai/config'), read('/api/frost/gateway/status'), read('/api/frost/runtimes'),
+      ]);
+      applyFrostIntegrationMode(config.status === 'fulfilled' ? config.value.nativeAgentModeEnabled : null);
+      const lines = [];
+      if (config.status === 'fulfilled' && typeof config.value.nativeAgentModeEnabled === 'boolean') {
+        lines.push(config.value.nativeAgentModeEnabled
+          ? 'Native admission selected for Agent + OpenClaw: primary main agent via Gateway; readiness is checked on admission.'
+          : 'Native admission is disabled: Agent + OpenClaw uses the existing task path, not the rebuilt primary-agent path.');
+        lines.push(`Saved interaction default: ${config.value.cloudProvider || 'unknown'}. Existing conversations keep their own selected mode/provider.`);
+      } else {
+        lines.push('Native path unavailable/unknown: ' + (config.reason?.message || 'server did not report nativeAgentModeEnabled') + '.');
+      }
+      const measured = gateway.status === 'fulfilled' ? gateway.value.openclaw : null;
+      if (measured?.reachable === true) {
+        lines.push('Gateway reachable; health: ' + (measured.healthy === true ? 'healthy' : measured.healthy === false ? 'degraded' : 'unknown')
+          + '. Reachability does not prove tool scope or model readiness.');
+      } else {
+        lines.push('Gateway unavailable/unknown: ' + (measured?.reason || gateway.reason?.message || 'no reachability evidence') + '.');
+      }
+      const work = registry.status === 'fulfilled' && Array.isArray(registry.value.runtimes)
+        ? registry.value.runtimes.find(runtime => runtime.id === 'copilot') : null;
+      lines.push(work
+        ? `Separate Copilot work-agent: ${work.availability || 'unknown'}; task admission ${work.canStartTasks === true ? 'advertised' : 'unavailable'}. Not the native GitHub Copilot model provider.`
+        : 'Separate Copilot work-agent status unavailable: ' + (registry.reason?.message || 'runtime was not reported') + '.');
+      status.textContent = lines.join(' ') + ' Checked ' + new Date().toISOString() + '.';
+    } catch (error) {
+      applyFrostIntegrationMode(null);
+      status.textContent = 'Runtime evidence unavailable: ' + error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  document.getElementById('int-frost-runtime-refresh').addEventListener('click', () => void refreshFrostRuntime());
+  applyFrostIntegrationMode(null);
 
   async function loadIntegrations() {
+    integrationsLoaded = false;
+    await refreshFrostRuntime();
+    const statusEl = document.getElementById('integrations-status');
+    statusEl.textContent = 'Loading saved integration settings...';
+    statusEl.className = 'status-msg';
     try {
-      const data = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
-
-      // Cloud provider selection
-      const provider = data.cloudProvider || 'local';
-      const radios = document.querySelectorAll('input[name="cloudProvider"]');
-      radios.forEach(r => { r.checked = r.value === provider; });
-      toggleProviderSections(provider);
+      const response = await fetch('/api/admin/integrations', { headers: headers(), cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.openclawEnabled !== 'boolean') {
+        throw new Error('Invalid integration settings response');
+      }
 
       // Configured local pipeline
-      document.getElementById('int-ai-provider-name').value = data.aiProviderName || '';
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
-      document.getElementById('int-voice-chat-provider').value = data.voiceChatProvider || '';
       // Empty when unset, so the field shows the placeholder (1500) rather
       // than a number the operator never chose. `|| ''` is safe here because
       // 0 is not a legal value -- the server floor is 500.
@@ -3485,6 +3763,10 @@
       document.getElementById('int-localai-url').value = data.localaiUrl || '';
       document.getElementById('int-localai-key').value = '';
       document.getElementById('int-localai-key').placeholder = data.localaiKey || '(not set)';
+      document.getElementById('int-writing-url').value = data.writingUrl || '';
+      document.getElementById('int-writing-model').value = data.writingModel || '';
+      document.getElementById('int-writing-key').value = '';
+      document.getElementById('int-writing-key').placeholder = data.writingApiKey || '(not set)';
       document.getElementById('int-localai-tts-voice').value = data.localaiTtsVoice || '';
       document.getElementById('int-localai-tts-url').value = data.localaiTtsUrl || '';
       document.getElementById('int-localai-speech-speed').value = data.localaiSpeechSpeed || '';
@@ -3495,21 +3777,12 @@
       // OpenAI
       document.getElementById('int-openai-key').value = '';
       document.getElementById('int-openai-key').placeholder = data.openaiApiKey || '(not set)';
-      if (data.openaiModel) document.getElementById('int-openai-model').value = data.openaiModel;
       if (data.openaiTtsVoice) document.getElementById('int-openai-tts-voice').value = data.openaiTtsVoice;
-
-      // Anthropic
-      document.getElementById('int-anthropic-key').value = '';
-      document.getElementById('int-anthropic-key').placeholder = data.anthropicApiKey || '(not set)';
-      if (data.anthropicModel) document.getElementById('int-anthropic-model').value = data.anthropicModel;
 
       // SearXNG
       document.getElementById('int-searxng-url').value = data.searxngUrl || '';
-      document.getElementById('int-web-search-default').checked = data.webSearchDefaultEnabled === true;
 
       // Microsoft Auth
-      document.getElementById('int-ms-client-id').value = data.msClientId || '';
-      document.getElementById('int-ms-allowed-email').value = data.msAllowedEmail || '';
 
       // Google Analytics
       document.getElementById('int-ga-id').value = data.gaId || '';
@@ -3518,16 +3791,6 @@
       document.getElementById('int-openclaw-password').value = '';
       document.getElementById('int-openclaw-password').placeholder = data.openclawPassword || '(not set)';
       document.getElementById('int-openclaw-timeout').value = data.openclawTimeoutMs || '4000';
-      document.getElementById('int-copilot-enabled').checked = data.copilotEnabled === true
-        || (data.copilotEnabled === undefined && data.scoutEnabled === true);
-      document.getElementById('int-copilot-url').value = data.copilotUrl || data.scoutUrl || '';
-      document.getElementById('int-copilot-token').value = '';
-      document.getElementById('int-copilot-token').placeholder = data.copilotToken || '(not set)';
-      document.getElementById('int-hermes-enabled').checked = data.hermesEnabled === true;
-      document.getElementById('int-hermes-url').value = data.hermesUrl || '';
-      document.getElementById('int-hermes-key').value = '';
-      document.getElementById('int-hermes-key').placeholder = data.hermesApiKey || '(not set)';
-      document.getElementById('int-hermes-timeout').value = data.hermesTimeoutMs || '4000';
       document.getElementById('int-seerr-url').value = data.seerrUrl || '';
       document.getElementById('int-seerr-key').value = '';
       document.getElementById('int-seerr-key').placeholder = data.seerrApiKey || '(not set)';
@@ -3539,7 +3802,6 @@
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
 
       applyMcpToForm(data);
-      document.getElementById('int-mcp-default').checked = data.mcpDefaultEnabled !== false;
 
       // Architecture probe endpoints. Blank means "use the .env default", which
       // is the normal state — these are only filled in when a host moves.
@@ -3547,20 +3809,27 @@
       document.getElementById('int-arch-grafana').value = data.grafanaUrl || '';
       document.getElementById('int-arch-alloy').value = data.alloyUrl || '';
       document.getElementById('int-arch-openclaw').value = data.openclawHttpUrl || '';
+      document.getElementById('int-arch-unifi').checked = data.architectureDiscovery?.unifi === true;
+      document.getElementById('int-arch-portainer').checked = data.architectureDiscovery?.portainer === true;
+      document.getElementById('int-arch-overlays').value = JSON.stringify(data.architectureOverlays || { manualNodes: [], manualEdges: [] }, null, 2);
 
       // Status badges
       updateSearchIntegrationStatus(data);
       updateArchIntegrationStatus(data);
-      const microsoftConfigured = data.msClientId && data.msAllowedEmail;
-      updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
       updateIntegrationStatus('int-ga-status', data.gaId ? 'configured' : 'standby', data.gaId ? 'Tracking ID configured' : 'Not configured');
       updateCuratorIntegrationStatus(data);
       updateRedisIntegrationStatus(data.redis);
 
       // Auto-connect to LocalAI and populate model dropdowns
       await connectLocalAI(data);
+      integrationsLoaded = true;
+      statusEl.textContent = '';
     } catch (e) {
       console.error('Failed to load integrations:', e);
+      statusEl.textContent = 'Integration settings could not be loaded: ' + e.message + '. Reload before saving; nothing was written.';
+      statusEl.className = 'status-msg error';
+    } finally {
+      applyFrostIntegrationMode(frostNativeMode);
     }
   }
 
@@ -3578,7 +3847,7 @@
       'int-arch-status',
       effective ? 'configured' : 'unknown',
       effective ? `${effective} effective endpoint groups; ${overrides} stored probe override${overrides === 1 ? '' : 's'}`
-        : 'No effective Grid endpoint origins'
+        : 'No effective Architecture endpoint origins'
     );
     const list = document.getElementById('int-arch-effective');
     if (!list) return;
@@ -3593,6 +3862,102 @@
         + `<dd class="arch-endpoint-source">${escapeHtml(item?.source || 'unknown source')}</dd></div>`;
     }).join('');
   }
+
+  document.getElementById('int-arch-refresh').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const result = document.getElementById('int-arch-discovery-result');
+    button.disabled = true;
+    result.textContent = 'Rebuilding all views from saved source configuration...';
+    try {
+      const response = await fetch('/api/architecture/status/refresh', {
+        method: 'POST', headers: headers(), signal: AbortSignal.timeout(20000),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+      result.textContent = 'Revision ' + data.revision + '; ' + data.discovery.completeness + ' coverage. '
+        + data.discovery.sources.map(source => source.id + ': ' + source.state
+          + (source.stale ? ' (stale)' : '') + '; ' + source.reason).join(' | ');
+    } catch (error) {
+      result.textContent = 'Architecture discovery failed: ' + error.message;
+    } finally { button.disabled = false; }
+  });
+
+  document.getElementById('int-arch-save-overlays').addEventListener('click', async () => {
+    const result = document.getElementById('int-arch-discovery-result');
+    try {
+      const overlays = JSON.parse(document.getElementById('int-arch-overlays').value);
+      const response = await fetch('/api/admin/architecture/config', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({ overlays }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+      result.textContent = 'Manual overlays saved. Rebuild Architecture to observe configured sources.';
+    } catch (error) {
+      result.textContent = 'Manual overlays were not saved: ' + error.message;
+    }
+  });
+
+  const nativeInventoryRevisions = new Map();
+  document.querySelectorAll('[data-native-inventory]').forEach(panel => {
+    panel.addEventListener('click', async event => {
+      const button = event.target.closest('[data-native-inventory-action]');
+      if (!button) return;
+      const provider = panel.dataset.nativeInventory;
+      const action = button.dataset.nativeInventoryAction;
+      const field = name => document.getElementById('int-native-' + provider + '-' + name);
+      const status = field('status');
+      const secret = field('secret');
+      const buttons = panel.querySelectorAll('button');
+      buttons.forEach(item => { item.disabled = true; });
+      try {
+        const base = '/api/admin/architecture/bindings/' + provider;
+        let body;
+        if (action === 'save' || action === 'reset') {
+          if (!nativeInventoryRevisions.has(provider)) throw new Error('Load current native status before saving.');
+          body = { expectedRevision: nativeInventoryRevisions.get(provider) };
+          if (action === 'reset') body.resetToDeployment = true;
+          else {
+            body.values = { origin: field('origin').value.trim(), certificateSha256: field('pin').value.trim() };
+            if (provider === 'unifi') {
+              body.values.site = field('site').value.trim();
+              body.values.username = field('username').value.trim();
+            }
+            body.values[provider === 'unifi' ? 'password' : 'apiKey'] = secret.value;
+            body.clearCredentials = field('clear').checked;
+          }
+        }
+        const pending = fetch(base + (action === 'test' ? '/test' : ''), {
+          method: action === 'load' ? 'GET' : action === 'test' ? 'POST' : 'PUT',
+          headers: headers(), ...(body ? { body: JSON.stringify(body) } : {}),
+          signal: AbortSignal.timeout(20000),
+        });
+        // Secret input is never cached, echoed or retained after submission.
+        secret.value = '';
+        body = null;
+        const response = await pending;
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Native setup unavailable');
+        if (action === 'test') {
+          status.textContent = 'Authenticated inventory read: ' + data.count + ' records; ' + data.scope
+            + '; observed ' + data.observedAt + '. Running state is not application health.';
+        } else {
+          nativeInventoryRevisions.set(provider, data.revision);
+          field('origin').value = data.origin || '';
+          field('pin').value = data.certificateSha256 || '';
+          field('clear').checked = false;
+          if (provider === 'unifi') {
+            field('site').value = data.site || 'default';
+            field('username').value = data.username || '';
+          }
+          status.textContent = data.owner + '; ' + data.mode + '; '
+            + (data.secretConfigured ? 'credential configured, not yet tested' : 'credential missing or unavailable');
+        }
+      } catch (error) {
+        secret.value = '';
+        status.textContent = 'Native inventory setup: ' + error.message;
+      } finally { buttons.forEach(item => { item.disabled = false; }); }
+    });
+  });
 
   function updateSearchIntegrationStatus(data) {
     const endpoint = data.architectureEndpoints?.searxngUrl;
@@ -3616,69 +3981,12 @@
     );
   }
 
-  function toggleProviderSections(provider) {    document.getElementById('int-section-local').style.display = provider === 'local' ? '' : 'none';
-    document.getElementById('int-section-openai').style.display = provider === 'openai' ? '' : 'none';
-    document.getElementById('int-section-anthropic').style.display = provider === 'anthropic' ? '' : 'none';
-  }
-
-  // Provider radio change handler
-  document.querySelectorAll('input[name="cloudProvider"]').forEach(radio => {
-    radio.addEventListener('change', (e) => toggleProviderSections(e.target.value));
-  });
-
   // ---------------------------------------------------------------------------
   // MCP
   // ---------------------------------------------------------------------------
-  // The provider checkboxes and the server list are two halves of one grant:
-  // a ticked provider with no enabled server does nothing, and an enabled
-  // server with no ticked provider does nothing. Both are read straight off the
-  // DOM at save time so what the operator sees is what gets sent.
-
-  // Which providers the SERVER says cannot carry tools, and why. Read from the
-  // response rather than hardcoded here, so the panel can never claim support
-  // the backend does not have -- the reason string has exactly one author.
-  let mcpUnsupported = {};
-
-  function renderMcpProviderRow(cb) {
-    const provider = cb.dataset.provider;
-    const reason = mcpUnsupported[provider];
-    const label = cb.closest('.provider-mcp');
-    if (!label) return;
-    if (reason) {
-      cb.checked = false;
-      cb.disabled = true;
-      label.classList.add('is-unsupported');
-      label.title = reason;
-    } else {
-      cb.disabled = false;
-      label.classList.remove('is-unsupported');
-      label.title = 'Let this provider call tools on your MCP servers';
-    }
-  }
-
+  // This retained probe inventory does not grant native OpenClaw tool access.
   function applyMcpToForm(data) {
-    mcpUnsupported = data.mcpUnsupportedProviders || {};
-    const granted = data.mcpEnabledProviders || {};
-    document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
-      // `=== true` so an absent key loads as unticked. Anything short of an
-      // explicit true must not switch on a surface that can message people.
-      cb.checked = granted[cb.dataset.provider] === true;
-      renderMcpProviderRow(cb);
-    });
-    document.getElementById('int-mcp-timeout').value = data.mcpTimeoutMs || '';
     renderMcpServers(Array.isArray(data.mcpServers) ? data.mcpServers : []);
-  }
-
-  function collectMcpProviders() {
-    const out = {};
-    document.querySelectorAll('.int-mcp-provider').forEach((cb) => {
-      // Disabled boxes are still sent, as false. Omitting them would leave the
-      // stored value untouched, and the panel would be showing "off" for
-      // something that is on -- see the per-provider independence rule: an
-      // absent key means "do not change", which is the wrong claim here.
-      out[cb.dataset.provider] = cb.disabled ? false : cb.checked;
-    });
-    return out;
   }
 
   function renderMcpServers(servers) {
@@ -3687,7 +3995,7 @@
     if (!servers.length) {
       const empty = document.createElement('div');
       empty.className = 'mcp-servers-empty';
-      empty.textContent = 'No MCP servers yet. Add one to let the chat reach your tools.';
+      empty.textContent = 'No MCP probe endpoints configured. Native agent tools are configured in OpenClaw.';
       list.appendChild(empty);
       return;
     }
@@ -3824,19 +4132,9 @@
   // The model dropdowns, defined once and used by both the "connected" and
   // "not connected" paths so the two cannot drift.
   //
-  // defaultModel is the value the SERVER falls back to when the field is left
-  // blank (server.js /api/ai/config). Empty used to render as "(none)", which
-  // told the user nothing: VAD is not off when unset, it is silero-vad-ggml.
-  // Naming the fallback in the empty option is the only thing that makes the
-  // blank state readable. tests/vad-default.js pins these two strings to the
-  // server's, because they are the same decision written in three files.
-  const VAD_DEFAULT_MODEL = 'silero-vad-ggml';
   const MODEL_FIELDS = [
-    { id: 'int-localai-pipeline-model', key: 'localaiPipelineModel' },
-    { id: 'int-localai-chat-model', key: 'localaiChatModel' },
-    { id: 'int-localai-whisper-model', key: 'localaiWhisperModel' },
-    { id: 'int-localai-tts-model', key: 'localaiTtsModel' },
-    { id: 'int-localai-vad-model', key: 'localaiVadModel', defaultModel: VAD_DEFAULT_MODEL },
+    { id: 'int-localai-whisper-model', key: 'localaiWhisperModel', defaultModel: 'Systran/faster-whisper-large-v3' },
+    { id: 'int-localai-tts-model', key: 'localaiTtsModel', defaultModel: 'tts-1' },
   ];
 
   function modelEmptyOption(field) {
@@ -3916,14 +4214,23 @@
   document.getElementById('save-integrations-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('integrations-status');
     const saveBtn = document.getElementById('save-integrations-btn');
+    if (!integrationsLoaded) {
+      statusEl.textContent = 'Reload integration settings before saving; nothing was written.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
+    const loadedMode = frostNativeMode;
+    await refreshFrostRuntime();
+    if (frostNativeMode === null || loadedMode !== frostNativeMode) {
+      statusEl.textContent = 'Runtime selection is unavailable or changed. Reload integration settings before saving; nothing was written.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
-      cloudProvider: document.querySelector('input[name="cloudProvider"]:checked')?.value || 'local',
-      aiProviderName: document.getElementById('int-ai-provider-name').value.trim(),
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
-      voiceChatProvider: document.getElementById('int-voice-chat-provider').value,
       // Sent as the raw trimmed string. Deliberately NOT parsed here: the
       // server is the only validator, so a browser that disagrees about what
       // counts as a number cannot smuggle a value past the range check or
@@ -3934,11 +4241,11 @@
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
       localaiKey: document.getElementById('int-localai-key').value.trim(),
-      localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
-      localaiChatModel: document.getElementById('int-localai-chat-model').value,
+      writingUrl: document.getElementById('int-writing-url').value.trim(),
+      writingModel: document.getElementById('int-writing-model').value.trim(),
+      writingApiKey: document.getElementById('int-writing-key').value.trim(),
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
-      localaiVadModel: document.getElementById('int-localai-vad-model').value,
       localaiTtsVoice: document.getElementById('int-localai-tts-voice').value.trim(),
       localaiTtsUrl: document.getElementById('int-localai-tts-url').value.trim(),
       localaiSpeechSpeed: document.getElementById('int-localai-speech-speed').value.trim(),
@@ -3946,55 +4253,41 @@
       sttUrl: document.getElementById('int-stt-url').value.trim(),
       coquiTtsUrl: document.getElementById('int-coqui-tts-url').value.trim(),
       openaiApiKey: document.getElementById('int-openai-key').value.trim(),
-      openaiModel: document.getElementById('int-openai-model').value,
       openaiTtsVoice: document.getElementById('int-openai-tts-voice').value,
-      anthropicApiKey: document.getElementById('int-anthropic-key').value.trim(),
-      anthropicModel: document.getElementById('int-anthropic-model').value,
       searxngUrl: document.getElementById('int-searxng-url').value.trim(),
-      webSearchDefaultEnabled: document.getElementById('int-web-search-default').checked,
-      msClientId: document.getElementById('int-ms-client-id').value.trim(),
-      msAllowedEmail: document.getElementById('int-ms-allowed-email').value.trim(),
       gaId: document.getElementById('int-ga-id').value.trim(),
       openclawEnabled: document.getElementById('int-openclaw-enabled').checked,
       openclawUrl: document.getElementById('int-openclaw-url').value.trim(),
       openclawPassword: document.getElementById('int-openclaw-password').value.trim(),
       openclawTimeoutMs: document.getElementById('int-openclaw-timeout').value,
-      copilotEnabled: document.getElementById('int-copilot-enabled').checked,
-      copilotUrl: document.getElementById('int-copilot-url').value.trim(),
-      copilotToken: document.getElementById('int-copilot-token').value.trim(),
-      hermesEnabled: document.getElementById('int-hermes-enabled').checked,
-      hermesUrl: document.getElementById('int-hermes-url').value.trim(),
-      hermesApiKey: document.getElementById('int-hermes-key').value.trim(),
-      hermesTimeoutMs: document.getElementById('int-hermes-timeout').value,
       seerrUrl: document.getElementById('int-seerr-url').value.trim(),
       seerrApiKey: document.getElementById('int-seerr-key').value.trim(),
       radarrUrl: document.getElementById('int-radarr-url').value.trim(),
       radarrApiKey: document.getElementById('int-radarr-key').value.trim(),
       sonarrUrl: document.getElementById('int-sonarr-url').value.trim(),
       sonarrApiKey: document.getElementById('int-sonarr-key').value.trim(),
-      mcpEnabledProviders: collectMcpProviders(),
-      mcpDefaultEnabled: document.getElementById('int-mcp-default').checked,
       mcpServers: collectMcpServers(),
-      mcpTimeoutMs: document.getElementById('int-mcp-timeout').value,
       lokiUrl: document.getElementById('int-arch-loki').value.trim(),
       grafanaUrl: document.getElementById('int-arch-grafana').value.trim(),
       alloyUrl: document.getElementById('int-arch-alloy').value.trim(),
       openclawHttpUrl: document.getElementById('int-arch-openclaw').value.trim(),
+      architectureDiscovery: { unifi: document.getElementById('int-arch-unifi').checked,
+        portainer: document.getElementById('int-arch-portainer').checked },
     };
 
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
+    if (!data.writingApiKey) delete data.writingApiKey;
     if (!data.openaiApiKey) delete data.openaiApiKey;
-    if (!data.anthropicApiKey) delete data.anthropicApiKey;
     if (!data.openclawPassword) delete data.openclawPassword;
-    if (!data.copilotToken) delete data.copilotToken;
-    if (!data.hermesApiKey) delete data.hermesApiKey;
     if (!data.seerrApiKey) delete data.seerrApiKey;
     if (!data.radarrApiKey) delete data.radarrApiKey;
     if (!data.sonarrApiKey) delete data.sonarrApiKey;
 
     try {
-      const res = await fetch('/api/admin/integrations', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+      const res = await fetch('/api/admin/integrations', {
+        method: 'PUT', headers: headers(), body: JSON.stringify(filterFrostIntegrationPayload(data, frostNativeMode)),
+      });
       if (res.ok) {
         statusEl.textContent = '✓ Integrations saved';
         statusEl.className = 'status-msg success';
@@ -4003,12 +4296,11 @@
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
         updateSearchIntegrationStatus(refreshed);
-        const microsoftConfigured = refreshed.msClientId && refreshed.msAllowedEmail;
-        updateIntegrationStatus('int-ms-status', microsoftConfigured ? 'configured' : 'not-configured', microsoftConfigured ? 'App registered' : 'Client ID and allowed email required');
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');
         updateCuratorIntegrationStatus(refreshed);
         updateRedisIntegrationStatus(refreshed.redis);
         updateArchIntegrationStatus(refreshed);
+        void refreshFrostRuntime();
         // Re-rendered from the SAVED state, not from the form. New rows get the
         // id the server assigned, and anything the server rejected or trimmed
         // disappears from the panel instead of sitting there looking accepted.
@@ -4027,7 +4319,7 @@
     setTimeout(() => {
       statusEl.textContent = '';
       saveBtn.textContent = '💾 Save All Integrations';
-      saveBtn.disabled = false;
+      saveBtn.disabled = frostNativeMode === null || !integrationsLoaded;
       saveBtn.classList.remove('btn-saved');
     }, 2500);
   });
@@ -4083,11 +4375,8 @@
 
   function getCurrentModelSelections() {
     return {
-      localaiPipelineModel: document.getElementById('int-localai-pipeline-model').value,
-      localaiChatModel: document.getElementById('int-localai-chat-model').value,
       localaiWhisperModel: document.getElementById('int-localai-whisper-model').value,
       localaiTtsModel: document.getElementById('int-localai-tts-model').value,
-      localaiVadModel: document.getElementById('int-localai-vad-model').value,
     };
   }
 
@@ -4144,6 +4433,8 @@
     const result = await res.json();
 
     if (res.ok) {
+      await fetchCsrf();
+      void loadUsers();
       statusEl.textContent = '✓ Credentials updated';
       statusEl.className = 'status-msg success';
       document.getElementById('cred-current').value = '';
@@ -4684,6 +4975,20 @@
   }
 
   // ---- ADMIN EFFECTS (canvas-based, same as main site) ----
+  if (window.SNFXCodeRain) {
+    fetch('/api/settings/public').then(response => {
+      if (!response.ok) throw new Error('Code Rain defaults HTTP '+response.status);
+      return response.json();
+    }).then(settings => {
+      window.SNFXCodeRain.init({
+        button: document.getElementById('codeRainToggle'),
+        defaultEnabled: settings.defaults?.coderain === true,
+      });
+    }).catch(error => {
+      console.warn('[Code Rain] Defaults unavailable; using local preference:', error);
+      window.SNFXCodeRain.init({ button: document.getElementById('codeRainToggle') });
+    });
+  }
   (function initAdminEffects() {
     const snowBtn = document.getElementById('snowToggle');
     const bubblesBtn = document.getElementById('bubbleToggle');
@@ -4860,26 +5165,56 @@
   })();
 
   // ---- USER MANAGEMENT ----
+  document.getElementById('ms-redirect-uri').textContent = window.location.origin + '/auth-redirect.html';
+  document.getElementById('ms-setup-help-toggle').addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    const expanded = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(expanded));
+    document.getElementById('ms-setup-help').hidden = !expanded;
+  });
+  document.getElementById('users-ms-save').addEventListener('click', async () => {
+    const status = document.getElementById('users-ms-save-status');
+    try {
+      const res = await fetch('/api/admin/users/microsoft', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({
+          msClientId: document.getElementById('users-ms-client-id').value.trim(),
+          msAllowedEmail: document.getElementById('users-ms-allowed-email').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Save failed');
+      status.textContent = 'Microsoft authentication saved';
+      await loadUsers();
+    } catch (error) { status.textContent = 'Save failed: ' + error.message; }
+  });
+
   async function loadUsers() {
     const listEl = document.getElementById('users-list');
     if (!listEl) return;
     try {
       const res = await fetch('/api/admin/users', { headers: headers() });
       const data = await res.json();
-      const emails = data.allowedEmails || [];
-      if (emails.length === 0) {
-        listEl.innerHTML = '<div class="users-empty">No additional users added yet.</div>';
-      } else {
-        listEl.innerHTML = emails.map(u => `
+      if (!res.ok) throw new Error(data.error || 'Failed to load accounts');
+      document.getElementById('users-ms-client-id').value = data.microsoft.clientId;
+      document.getElementById('users-ms-allowed-email').value = data.microsoft.allowedEmail;
+      const configured = data.microsoft.clientId && data.microsoft.allowedEmail;
+      updateIntegrationStatus('users-ms-status', configured ? 'configured' : 'not-configured',
+        configured ? 'Personal Microsoft sign-in configured' : 'Client ID and primary allowed email required');
+      const accounts = [
+        ...data.localUsers.map(user => ({ label: user.username, type: 'Local account (' + user.role + ')'
+          + (user.must_change_credentials ? ' - initial setup required' : '') })),
+        ...(data.microsoft.allowedEmail ? [{ label: data.microsoft.allowedEmail, type: 'Primary Microsoft account' }] : []),
+        ...data.allowedEmails.map(user => ({ label: user.email, type: 'Linked Microsoft account', removable: true })),
+      ];
+      listEl.innerHTML = accounts.length ? accounts.map(u => `
           <div class="user-item">
             <div>
-              <span class="user-item-email">${escapeHtml(u.email)}</span>
-              <span class="user-item-date">Added ${u.addedAt ? new Date(u.addedAt).toLocaleDateString() : '—'}</span>
+              <span class="user-item-email">${escapeHtml(u.label)}</span>
+              <span class="user-item-date">${escapeHtml(u.type)}</span>
             </div>
-            <button class="user-item-remove" data-email="${escapeHtml(u.email)}">Remove</button>
+            ${u.removable ? `<button class="user-item-remove" data-email="${escapeHtml(u.label)}">Remove</button>` : ''}
           </div>
-        `).join('');
-      }
+        `).join('') : '<div class="users-empty">No accounts configured.</div>';
     } catch {
       listEl.innerHTML = '<div class="users-empty">Failed to load users.</div>';
     }
@@ -4924,6 +5259,10 @@
         method: 'DELETE', headers: headers(),
       });
       if (res.ok) loadUsers();
+      else {
+        const data = await res.json();
+        document.getElementById('users-status').textContent = data.error || 'Failed to remove user';
+      }
     });
   }
 

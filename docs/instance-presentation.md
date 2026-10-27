@@ -1,0 +1,156 @@
+# Instance identity, design, and music
+
+Instance settings are stored in PostgreSQL by `lib/instanceSettingsRepository.js`
+using `instance_settings(scope, setting_key, value, updated_at, updated_by)`.
+The full existing Admin settings document is `system/settings`; presentation
+configuration is stored separately as `system/identity`, `system/design`, and
+`system/music`. Architecture configuration owns its separate
+`system/architecture` key.
+
+On an existing installation, `data/settings.json` is imported only if the
+PostgreSQL `system/settings` value does not exist. `ATHENA_INSTANCE_MODE=clean`
+suppresses that legacy import even if an installer placed a generic
+`settings.json` in the data directory. PostgreSQL remains authoritative after
+initialization; the source JSON file is not rewritten. Recognized integration
+credentials are moved to the encrypted `secrets/integrations` value and are
+reconstructed only in the server-side runtime settings view.
+
+The presentation defaults are generic: ATHENA OS identity, the Frost theme,
+dark mode, no model overrides, and music off. A legacy import maps the old
+site name/tagline, assistant/user display names, theme, model selections, and
+music defaults into the new rows. The values are seeded with insert-if-absent,
+so later restarts do not overwrite Admin changes.
+
+The Frost avatar keeps its core, shell and elliptical ring contours stationary;
+angular highlights and decorative particles animate inside that fixed geometry.
+While the microphone is available and no speech is being captured or processed,
+the idle "Hey Frost..." prompt repeats a 2.4-second opacity cycle. Ambient
+microphone level and a previous conversation do not suppress it. Actual speech,
+responses and claimed status messages take precedence; reduced-motion mode
+keeps the prompt steady.
+
+The authenticated Admin interface is served by `/api/instance/admin/config`
+and the related `/api/instance/admin/{identity,design,music}` write routes.
+Icon and music uploads use the `admin/icon` and `admin/music/uploads` routes,
+require the existing session and CSRF checks, verify persistent upload storage,
+and validate both MIME type and file signatures. Icons accept PNG, JPEG, and
+WebP up to 5 MiB; music accepts MP3, WAV, OGG, WebM, M4A, and AAC up to 25 MiB.
+Uploads are written under `public/uploads/identity` and `public/uploads/music`.
+
+Public branding and theme configuration are available through
+`GET /api/instance/presentation` and are also included in
+`GET /api/settings/public`. Theme variants share the same layouts and
+components; theme assets use the existing model loader. GAIA Nature defaults
+to the supplied `tree.glb` and the green `fox-nature.webp` matcap, with an
+existing model fallback when an optional asset is unavailable. Frost continues
+to use the current model and visual defaults.
+
+Only GAIA with `tree.glb` uses the root journey: branch bounds anchor a larger
+canopy at the hero centre; document scroll moves the camera down the model's
+roots. Both the original primary branches and replacement model's natural
+branches drive canopy positioning and particle paths. The Nature backdrop glow
+is green in light and dark mode. A very subtle green surface glow pulses over
+roughly nine seconds without moving or resizing the tree; reduced motion keeps
+it steady. Green particles follow sampled branch, trunk and primary-root surfaces,
+fading in at the branch tips and out at the root ends. Mobile uses fewer
+particles, reduced motion freezes their animation while allowing scroll
+navigation, and page teardown disposes the particle resources. Other themes
+and custom models retain their existing composition and spine.
+
+Space defaults to the supplied `space.glb` with a navy/indigo, violet, cyan
+and warm-gold palette in both colour modes. Its authored stellar colours and
+seven rotation layers are retained; the supplied file contains no animation
+clips, so those layers rotate procedurally at different rates. Future embedded
+clips use an AnimationMixer instead. Shared star geometry is instanced by
+rotation layer, with additive stellar halos, a textured nebula instead of
+Frost's spherical glow, and particles descending from the spiral arms through
+the sampled vortex. Scrolling follows the core down to the bottom of the
+galaxy. Portrait layouts fit the disk, mobile uses fewer flow particles,
+reduced motion freezes animation but retains scroll navigation, and the
+Admin preview uses the same renderer. Custom models keep their normal
+composition; texture overrides and **None** remain authoritative.
+
+`galaxy-nebula.png` is an original, deterministic 1024x1024 RGBA spiral-dust
+texture, generated locally by `node scripts/generate-galaxy-texture.js`.
+Use `--check` to verify the committed bytes. It supplies the nebula and
+stellar surface detail without replacing the GLB's diverse emissive materials.
+
+`fox-nature.webp` is a lossless green-balanced derivative of `fox.webp` at the
+same 1024x1536 resolution; the original remains unchanged. The RGB transform
+is `R*0.78`, `min(255,G*0.94+max(R,B)*0.14)`, `B*0.8`, preserving alpha.
+Only a GAIA selection of the exact built-in `fox.webp` is presented as the
+greener derivative, in both public settings and the Admin preview. No saved
+database values are rewritten; other custom textures and **None** survive
+unchanged. Both original and derived textures remain selectable.
+
+In Admin, **Content > Pages & Order** owns page ordering and visibility.
+**Layout & Theme** opens the theme page directly, without a redundant Theme tab.
+**Content > Site Content** shows the social preview image beside its URL and
+accepts PNG, JPEG, GIF or WebP uploads up to 5 MiB through the existing
+authenticated, CSRF-protected durable media endpoint. Uploading fills the URL
+and preview; **Save All Content** publishes the metadata change.
+
+**Layout & Theme** owns the selected theme's main model,
+spine model, image matcap and glowing-eyes setting, with one preview and
+**Save Design** action. Selecting another theme loads that theme's saved
+profile, not the currently active theme's values. Saving applies the selected
+theme atomically with its profile. Empty selections mean theme default
+(procedural spine for the spine selector); unavailable saved filenames remain
+visible and are not silently erased. Identity, music, microphone and integration
+settings are independent. **None (hide spine)** explicitly disables both the
+spine model and procedural spine, including its flow particles. This choice is
+saved per theme; **Procedural spine** retains the existing default.
+
+The same panel accepts custom self-contained GLB 2.0 models (50 MiB maximum)
+and PNG/JPEG/WebP textures (5 MiB maximum). Uploading only adds a choice; select
+it and **Save Design** to apply it. Model uploads reject external resource
+references, so no companion files or remote geometry/textures are required.
+Authenticated, CSRF-protected `admin/models/uploads` and
+`admin/textures/uploads` routes reuse the durable upload mount check and
+exclusive, synced writes. Generated filenames live in `public/uploads/models`
+and `public/uploads/textures`, not the replaceable image. `/api/models` and
+`/api/textures` include those files after restarts, with `/models/` and `/images/`
+aliases for the existing site and preview loaders.
+
+The supplied `digital_tree_3d.glb`, `tree_of_life_deep_roots.glb` and improved
+`tree_of_life_golden_roots_textured.glb` retain their original bytes. Both site
+loaders and the Admin preview rotate these known Z-up exports into the scene's
+Y-up coordinate system before computing their fit, with the canopy above and
+roots below. Other models keep their original orientation.
+
+The improved GLB has vertex colours and authored walnut-bark, emerald-foliage
+and emissive amber-root materials; it does not require a separate texture
+image. Select **None (use model materials)** for Texture to preserve those
+materials instead of replacing them with the theme's matcap. This choice is
+saved per theme. The supplied trees do not receive the facial eye-glow
+fallback. The supplied full-tree PNG is a visual reference, not a UV atlas;
+stretching that illustration over these meshes would not recreate the image.
+The original reference is preserved in
+[`assets/celestial-tree-of-life-reference.png`](assets/celestial-tree-of-life-reference.png).
+
+Space reuses the tracked `robot2.glb`; Technology reuses `scifi_drone2.glb`.
+GAIA's original procedural model is generated by
+`public/js/theme-model-assets.js`: a broad asymmetric triangulated emerald
+canopy, curved tapered branches, white vertex lights and flat concentric base
+rings. The site and Admin preview share this factory and texture application.
+This is an original implementation of the requested visual direction, not
+the reference stock image or its underlying mesh.
+
+The three `public/images/theme-*-matcap.png` files are original mathematical
+256x256 sphere-lighting textures (orbital blue, emerald, digital cyan), generated
+by `node scripts/generate-theme-textures.js`. They and the original GAIA
+geometry are contributed under the repository's ISC license, with no third-party
+images, meshes or downloads. `--check` verifies byte-for-byte reproducibility.
+GAIA applies its matcap only to translucent canopy facets, retaining its
+wireframe, luminous nodes, trunk and base rings. Other models use the same
+matcap application as the site, excluding eye meshes. Frost's existing image
+override and separate video presentation asset remain unchanged.
+Unlit GLBs without normals acquire computed normals before matcap shading
+(the bundled Space robot needs this). Preview uses the site's existing
+estimated eye-glow fallback when a model has no named eye meshes.
+
+`node tests/instance-presentation.js` covers selected-theme Admin saves and
+previews, unavailable saved choices, profile round trips, independent runtime
+defaults, asset decoding/reproducibility, missing normals and explicit preview
+load failures. GPU appearance still needs a browser preview; a successful
+filename lookup alone is not evidence of texture application.

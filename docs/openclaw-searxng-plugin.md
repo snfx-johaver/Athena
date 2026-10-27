@@ -44,6 +44,22 @@ The script:
 5. verifies the gateway RPC is reachable;
 6. removes `mcp.servers.searxng` only after the plugin runtime is confirmed.
 
+Before removing the legacy route, the script migrates only existing exact
+`searxng__search` agent allowlist entries to `web_search`, dry-runs the batch,
+and reads back the saved lists. The official plugin provides `web_search`,
+not a namespaced MCP tool. Agents without that legacy permission remain
+unchanged; agent deny rules and all other tool permissions are preserved. OpenClaw
+execution contracts use the same provider tool name. SNFX's separate direct
+MCP client still uses `searxng__search`.
+
+For primary/fallback models explicitly selected by those search-enabled agents,
+the script also replaces a provider-level `group:web` deny with `web_fetch`
+and `x_search` denies. The old group blocked the new native `web_search` tool
+even when the agent allowed it, unlike the legacy namespaced MCP search.
+Browser, explicit `web_search`, and unrelated deny rules remain intact; models
+used only by agents without search permission remain unchanged. Saved model
+policies are read back before activation can succeed.
+
 If the legacy MCP entry has another id, set
 `OPENCLAW_SEARXNG_MCP_SERVER_ID` to that exact key. The script never searches
 and deletes a server by a guessed URL.

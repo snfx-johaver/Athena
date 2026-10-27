@@ -1,0 +1,252 @@
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
+const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
+
+const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
+const text = maxLength => ({ type: "string", minLength: 1, maxLength });
+const result = details => ({ content: [{ type: "text", text: JSON.stringify(details) }], details });
+const identified = properties => ({
+  ...objectSchema({ id: { ...text(120), pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$" }, ...properties }),
+});
+const dateTime = { type: "string", format: "date-time" };
+const executiveSchema = {
+  ...objectSchema({
+    schema_version: { type: "integer", enum: [1] },
+    headline: text(300),
+    as_of: dateTime,
+    stale_after: dateTime,
+    items: {
+      type: "array", maxItems: 100,
+      items: {
+        ...identified({
+          type: { type: "string", enum: ["task", "issue", "risk", "blocker", "decision", "approval"] },
+          title: text(300), detail: text(1000), owner: text(120),
+          status: { type: "string", enum: ["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"] },
+          priority: { type: "string", enum: ["critical", "high", "medium", "low"] },
+          due_date: { type: "string", format: "date" }, url: text(1000),
+        }),
+        required: ["id", "type", "title"],
+      },
+    },
+    kpis: {
+      type: "array", maxItems: 24,
+      items: {
+        ...identified({
+          label: text(160), value: text(160), unit: text(40), url: text(1000),
+          status: { type: "string", enum: ["good", "watch", "bad", "neutral"] },
+          measured_at: dateTime,
+        }),
+        required: ["id", "label", "value"],
+      },
+    },
+    source_links: {
+      type: "array", maxItems: 30,
+      items: {
+        ...identified({
+          label: text(160), url: text(1000),
+          type: { type: "string", enum: ["source", "issue", "pull_request", "task", "document", "board"] },
+        }),
+        required: ["id", "label", "url"],
+      },
+    },
+    source_sections: {
+      type: "array", maxItems: 24,
+      items: {
+        ...identified({
+          label: text(160), source: text(300), detail: text(1000),
+          state: { type: "string", enum: ["available", "unavailable", "error", "disabled", "stale"] },
+          observed_at: dateTime,
+        }),
+        required: ["id", "label", "source", "state", "detail"],
+      },
+    },
+  }),
+  required: ["schema_version"],
+  description: "Executive overview v1. Use source_sections for current rules and guidelines, items only for actionable exceptions. available/stale sections require observed_at. Omit optional fields rather than sending empty values. Observations must not be later than as_of.",
+};
+
+function exactObject(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+      || Object.keys(value).some(key => !keys.includes(key))) {
+    throw new Error("Invalid presentation parameters");
+  }
+}
+
+function requiredText(value, limit, name) {
+  if (typeof value !== "string" || !value.trim() || value.length > limit) {
+    throw new Error(`${name} requires nonempty text of at most ${limit} characters`);
+  }
+  return value.trim();
+}
+
+export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
+  async function request(path, body, assertCurrent) {
+    if (!endpoint || token.length < 32) throw new Error("SNFX presentation access is not configured");
+    const url = new URL(endpoint);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+        || url.search || url.hash || !/\/api\/frost\/boards\/?$/.test(url.pathname)) {
+      throw new Error("SNFX presentation requires the canonical board ingest URL");
+    }
+    url.pathname = url.pathname.replace(/\/boards\/?$/, path);
+    assertCurrent?.();
+    const response = await fetchImpl(url, {
+      method: "POST", redirect: "error",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) throw new Error(`SNFX presentation request failed: HTTP ${response.status}`);
+    return response.json();
+  }
+
+  async function catalog() {
+    const data = await request("/presentation/catalog", {});
+    if (data?.version !== 1 || !Array.isArray(data.catalog)
+        || data.widgetPresentation?.type !== "widget.present" || data.widgetPresentation.version !== 1
+        || !Array.isArray(data.boards?.personas)
+        || data.catalog.some(widget => typeof widget?.id !== "string" || typeof widget.enabled !== "boolean")) {
+      throw new Error("SNFX did not return a supported presentation catalog");
+    }
+    return data;
+  }
+
+  api.registerTool({
+    name: "presentation_catalog",
+    description: "Read the existing SNFX widget IDs, enabled state and private board personas. Does not read widget data or change layouts.",
+    parameters: objectSchema({}),
+    async execute(_id, params) {
+      exactObject(params, []);
+      return result(await catalog());
+    },
+  });
+
+  api.registerTool({
+    name: "presentation_present_widget",
+    description: "Request opening, expanding, focusing or highlighting an existing enabled SNFX widget in the active native turn. Returns a typed UI request, not proof the browser rendered it. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    parameters: {
+      ...objectSchema({
+        widgetId: text(128),
+        behavior: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
+          items: { type: "string", enum: ["open", "expand", "focus", "highlight"] } },
+      }),
+      required: ["widgetId", "behavior"],
+    },
+    async execute(_id, params) {
+      exactObject(params, ["widgetId", "behavior"]);
+      const data = await catalog();
+      const known = new Set(data.catalog.map(widget => widget.id));
+      const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
+      const validated = validateWidgetPresentation({
+        type: "widget.present", version: 1, requestId: randomUUID(),
+        widgetId: params.widgetId, behavior: params.behavior,
+        reason: "runtime-request", source: "openclaw", ttlMs: 10000,
+      }, { knownWidgetIds: known, enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
+      if (!validated.ok) throw new Error(validated.error.message);
+      return result({ status: "requested", presentation: validated.action });
+    },
+  });
+
+  for (const [name, type, description] of [
+    ["presentation_update_widget", UPDATE_TYPE,
+      "Request a supported existing SNFX widget to refresh from its real source. No AI data, HTML or layout changes. Publish persona board changes with presentation_publish_board first. Returns requested, not proof the browser refreshed."],
+    ["presentation_clear_widget", CLEAR_TYPE,
+      "Request dismissal of an existing enabled SNFX widget using its existing close control. Does not delete source data, boards, task history or audit records. Returns requested, not proof the browser closed it."],
+  ]) {
+    api.registerTool({
+      contextVersion: 2,
+      create: context => ({
+        name, description,
+        parameters: { ...objectSchema({ widgetId: text(128) }), required: ["widgetId"] },
+        async execute(_id, params) {
+          const assertCurrent = () => {
+            if (typeof context?.agentId !== "string" || !context.agentId.trim()
+                || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
+                || typeof context.assertInvocationCurrent !== "function") {
+              throw new Error("Widget operation requires current native session invocation context");
+            }
+            context.assertInvocationCurrent();
+          };
+          assertCurrent();
+          exactObject(params, ["widgetId"]);
+          const data = await catalog();
+          assertCurrent();
+          const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
+          if (type === UPDATE_TYPE && (data.widgetPresentation.update?.mode !== "source-refresh"
+              || !data.widgetPresentation.update.widgetIds?.includes(params.widgetId))) {
+            throw new Error("Widget source refresh is unavailable");
+          }
+          if (type === CLEAR_TYPE && data.widgetPresentation.clear?.mode !== "dismiss") {
+            throw new Error("Widget dismissal is unavailable");
+          }
+          const validated = validateWidgetPresentation({
+            type, version: 1, requestId: randomUUID(), widgetId: params.widgetId,
+            reason: "runtime-request", source: "openclaw", ttlMs: 10000,
+          }, { knownWidgetIds: new Set(data.catalog.map(widget => widget.id)),
+            enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
+          if (!validated.ok) throw new Error(validated.error.message);
+          return result({ status: "requested", presentation: validated.action });
+        },
+      }),
+    }, { names: [name] });
+  }
+
+  api.registerTool({
+    contextVersion: 2,
+    create: context => ({
+      name: "presentation_publish_board",
+      description: "Persist a private SNFX board under a Council persona lens using the existing board publisher contract. Stable boardId updates the same board. Only measured executive facts; no HTML, external actions, work/Scout boards or new action buttons.",
+      parameters: {
+        ...objectSchema({
+          persona: text(40), boardId: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,59}$" },
+          title: text(200), summary: text(500), body_md: text(20000),
+          executive: executiveSchema,
+        }),
+        required: ["persona", "boardId", "title", "summary", "body_md"],
+      },
+      async execute(_id, params) {
+        const assertCurrent = () => {
+          if (typeof context?.agentId !== "string" || !context.agentId.trim()
+              || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
+              || typeof context.assertInvocationCurrent !== "function") {
+            throw new Error("Board publication requires current native acting-agent context");
+          }
+          context.assertInvocationCurrent();
+        };
+        assertCurrent();
+        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive"]);
+        if (typeof params.boardId !== "string" || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(params.boardId)) {
+          throw new Error("boardId requires a stable lowercase identifier");
+        }
+        const normalized = normaliseExecutiveMetadata(params.executive);
+        if (normalized.error) throw new Error(normalized.error);
+        if (normalized.executive?.items.some(item => item.action_id)) {
+          throw new Error("Presentation boards cannot create action bindings");
+        }
+        const title = requiredText(params.title, 200, "title");
+        const summary = requiredText(params.summary, 500, "summary");
+        const body = requiredText(params.body_md, 20000, "body_md");
+        const data = await catalog();
+        if (!data.boards.personas.includes(params.persona)) throw new Error("Unknown Council persona");
+        const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
+        const receipt = await request("/boards", { boards: [{
+          slug, agent_key: params.persona, title, summary, body_md: body,
+          visibility: "private", source_path: `openclaw:presentation:${params.persona}:${params.boardId}`,
+          category: "Runtime presentation",
+          metadata: { producer: "openclaw", action_runtime: "openclaw", trust_domain: "private",
+            persona: params.persona, agentId: context.agentId, acting_agent_id: context.agentId,
+            sessionKey: context.sessionKey, runId: context.runId || null,
+            ...(normalized.executive ? { executive: normalized.executive } : {}) },
+        }] }, assertCurrent);
+        if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
+            || receipt.results[0].slug !== slug || receipt.results[0].agent_key !== params.persona
+            || receipt.results[0].visibility !== "private") {
+          throw new Error("SNFX did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
+        }
+        return result({ status: "persisted", ...receipt.results[0] });
+      },
+    }),
+  }, { names: ["presentation_publish_board"] });
+}

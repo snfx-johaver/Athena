@@ -1,8 +1,8 @@
-import { VOICE_CONFIG } from './config.js?v=13';
+import { VOICE_CONFIG } from './config.js?v=15';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=9';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=14';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
-import { normalizeVoiceTranscript } from './voiceTranscript.js?v=2';
+import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=4';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
@@ -56,6 +56,10 @@ export function selectedVoiceChatProvider(root) {
 
 export function explicitVoiceChatProvider(root) {
   const selected = selectedVoiceChatProvider(root);
+  const route = root && root.SNFXFrostChatRouteSelection;
+  if (selected === 'openclaw' && route && typeof route.model === 'string' && route.model.includes('/')) {
+    return 'openclaw-talk';
+  }
   // The OpenClaw picker selects the assistant, not the transport. Let the
   // independently configured voice route choose OpenClaw Talk instead of
   // forcing the slower completed-turn OpenClaw path.
@@ -368,7 +372,7 @@ function voiceChatFailureMessage(err) {
   const shared = (typeof window !== 'undefined' && window.SNFXChatFailure) || null;
   if (!shared) return 'Sorry, the chat request failed.';
   return shared.chatFailureMessage(
-    err && err.status, err && err.reason, err && err.provider, true);
+    err && err.status, err && err.reason, err && err.provider, true, err && err.detail, err && err.stage);
 }
 
 /**
@@ -446,6 +450,7 @@ export class VoiceController {
     // treats it as onTranscript would dispatch several chats per utterance.
     this.onPartialTranscript = callbacks.onPartialTranscript || null;
     this.onResponse = callbacks.onResponse || (() => {});
+    this.onResponseStart = callbacks.onResponseStart || (() => {});
     this.onResponseComplete = callbacks.onResponseComplete || (() => {});
     this.onInterrupted = callbacks.onInterrupted || (() => {});
     this.onError = callbacks.onError || (() => {});
@@ -529,11 +534,13 @@ export class VoiceController {
     // _wakeWordStatus().
     this.wakeWordUnsupported = null;
     this.muted = false; // When true, resumeListening() is suppressed
+    this.outputMuted = false;
     this.mediaStream = null;
     this.mediaRecorder = null;
     this.audioContext = null;
     this.ttsAudioContext = null; // Persistent AudioContext for TTS playback
     this.currentAudio = null;
+    this._realtimeOutputGain = null;
     // The in-flight streaming-speech pipeline, when an answer is being spoken
     // sentence by sentence. Held so an interruption can abandon queued and
     // mid-synthesis chunks, not just the clip currently audible.
@@ -555,6 +562,15 @@ export class VoiceController {
   _setState(key, value) {
     this[key] = value;
     this._emitState();
+  }
+
+  setOutputMuted(muted) {
+    this.outputMuted = Boolean(muted);
+    if (this.currentAudio) this.currentAudio.muted = this.outputMuted;
+    if (this._realtimeOutputGain) {
+      this._realtimeOutputGain.gain.value = this.outputMuted ? 0 : 1;
+    }
+    return this.outputMuted;
   }
 
   /**
@@ -720,6 +736,7 @@ export class VoiceController {
     if (!this.wakeWordDetector && this.preListener) {
       const s = this.preListenerState;
       if (s === null) return null; // genuinely not measured yet
+      if (s === 'unavailable') return 'unavailable';
       if (s === PRE_LISTENER_STATES.IDLE
           || s === PRE_LISTENER_STATES.CAPTURING
           || s === PRE_LISTENER_STATES.TRANSCRIBING) return 'listening';
@@ -1086,6 +1103,11 @@ export class VoiceController {
           return;
         }
         const ok = this.preListener.resume();
+        if (!ok && !this.preListener.suspended && this.preListener.state === PRE_LISTENER_STATES.PAUSED) {
+          const started = await this.preListener.start();
+          this._setState('isListening', started === true && !this.muted && this.preListener.running === true);
+          return;
+        }
         // The listener's own account of itself, not the call we just made.
         // resume() refuses on a suspended listener, and asserting `true` here
         // would light a listening indicator over a released device.
@@ -1152,6 +1174,13 @@ export class VoiceController {
   // instruments, then the pipeline. Never the pipeline alone.
 
   async startRealtimeSession() {
+    if (this.muted) return;
+    if (typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw') {
+      if (this.realtimeWs) this._cleanupRealtime();
+      return this.startRecording();
+    }
     if (this.realtimeWs) return;
 
     try {
@@ -1421,6 +1450,11 @@ export class VoiceController {
       this._ownsRealtimeCtx = true;
     }
     const ctx = this.realtimeAudioCtx;
+    if (!this._realtimeOutputGain || this._realtimeOutputGain.context !== ctx) {
+      this._realtimeOutputGain = ctx.createGain();
+      this._realtimeOutputGain.gain.value = this.outputMuted ? 0 : 1;
+      this._realtimeOutputGain.connect(ctx.destination);
+    }
 
     // Retained so _stopAudioPlayback can actually stop what is already
     // scheduled. Without this list, a barge-in only cleared the queue of
@@ -1473,7 +1507,7 @@ export class VoiceController {
         buffer.getChannelData(0).set(float32);
         const source = ctx.createBufferSource();
         source.buffer = buffer;
-        source.connect(ctx.destination);
+        source.connect(this._realtimeOutputGain);
 
         if (scheduledTime < ctx.currentTime) {
           // This chunk missed its slot: the gap between where it should
@@ -1519,6 +1553,11 @@ export class VoiceController {
   }
 
   _stopAudioPlayback() {
+    if (this._resolveCurrentAudio) {
+      const resolve = this._resolveCurrentAudio;
+      this._resolveCurrentAudio = null;
+      resolve();
+    }
     this.audioQueue = [];
     this.isPlayingAudio = false;
     this._processAudioQueue = null;
@@ -1565,6 +1604,7 @@ export class VoiceController {
     this._ownsRealtimeCtx = false;
     this.realtimeStream = null;
     this.realtimeAudioCtx = null;
+    this._realtimeOutputGain = null;
     if (this.realtimeWs) {
       this.realtimeWs.close();
       this.realtimeWs = null;
@@ -1627,10 +1667,17 @@ export class VoiceController {
       return false;
     }
 
+    const responseStopGeneration = this._responseStopGeneration || 0;
     if (this.config && this.config.OPENCLAW_BROWSER_TALK) {
-      if (!this.realtimeWs) setTimeout(() => this.startRealtimeSession(), delayMs);
+      if (!this.realtimeWs) setTimeout(() => {
+        if (responseStopGeneration === (this._responseStopGeneration || 0) &&
+            this.conversationActive && !this.muted) this.startRealtimeSession();
+      }, delayMs);
     } else {
-      setTimeout(() => this.startRecording(), delayMs);
+      setTimeout(() => {
+        if (responseStopGeneration === (this._responseStopGeneration || 0) &&
+            this.conversationActive && !this.muted) this.startRecording();
+      }, delayMs);
     }
     return true;
   }
@@ -1818,8 +1865,10 @@ export class VoiceController {
   // ---- HTTP Fallback: Record + Transcribe ----
 
   async startRecording(options = {}) {
-    if (this.isRecording) return;
+    if (this.muted || this.isRecording) return;
+    const responseStopGeneration = this._responseStopGeneration || 0;
     const bargeInMode = options.bargeIn === true;
+    let acquiringMicrophone = false;
 
     try {
       this._pauseTriggerSources();
@@ -1830,7 +1879,16 @@ export class VoiceController {
       // hub reuses that exact stream instead of opening a second one, which is
       // what used to leave the browser's recording indicator lit afterwards.
       const hub = getAudioHub();
+      acquiringMicrophone = true;
       const claim = await hub.acquire(RECORDER_CONSUMER_ID);
+      acquiringMicrophone = false;
+      if (this.muted || responseStopGeneration !== (this._responseStopGeneration || 0) ||
+          (bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn)))) {
+        hub.release(RECORDER_CONSUMER_ID);
+        this._setState('isRecording', false);
+        if (!this.conversationActive) this.resumeListening();
+        return;
+      }
       // A successful acquisition is the only proof of permission that does not
       // require a second API. It must be recorded, or a user who denies once
       // and then grants stays labelled `denied` for the life of the tab -- a
@@ -1842,6 +1900,7 @@ export class VoiceController {
       this.audioContext = claim.context;
       const source = claim.source;
       const analyser = this.audioContext.createAnalyser();
+      this._visualRecordingAnalyser = analyser;
       analyser.fftSize = 2048;
       source.connect(analyser);
       // The context is shared and outlives this recording, so the analyser has
@@ -1853,6 +1912,7 @@ export class VoiceController {
       this.mediaRecorder = mediaRecorder;
       const chunks = [];
       const preRoll = [];
+      let speechStartOffsetMs = 0;
       let bargeInDetected = !bargeInMode;
       let bargeInOnsetFrames = 0;
       if (bargeInMode) {
@@ -1867,13 +1927,16 @@ export class VoiceController {
           return;
         }
         preRoll.push(e.data);
-        if (preRoll.length > BARGE_IN_ONSET_FRAMES + 1) preRoll.shift();
+        // Encoded timeslices are not standalone files. Keep the header and
+        // trim decoded audio instead; the monitor is bounded by its max timer.
       };
 
       mediaRecorder.onstop = async () => {
+        if (this.mediaRecorder !== mediaRecorder) return;
         this._cleanupRecording();
         if (bargeInMode) this._httpBargeInMonitor = false;
 
+        if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
         if (bargeInMode && !bargeInDetected) return;
 
         if (chunks.length === 0) {
@@ -1882,14 +1945,24 @@ export class VoiceController {
         }
 
         // Skip recordings shorter than 500ms — too short for real speech
-        if (Date.now() - recordingStartTime < 500) {
+        if (Date.now() - recordingStartTime - speechStartOffsetMs < 500) {
           console.log('[Frost] Recording too short, skipping');
           this.resumeListening();
           return;
         }
 
         const audioBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-        const wavBlob = await this._convertToWav(audioBlob);
+        let wavBlob;
+        try {
+          const speechDurationMs = Date.now() - recordingStartTime - speechStartOffsetMs;
+          wavBlob = await this._convertToWav(audioBlob, bargeInMode ? speechDurationMs : null);
+        } catch (err) {
+          console.error('[Frost] Recording decode failed:', err.message);
+          this.onError('Voice recording could not be decoded. Please try again.');
+          this.resumeListening();
+          return;
+        }
+        if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
 
         // Hand the measurement to the transcription step. Averages are computed
         // here rather than in the poll so the poll stays a comparison and a
@@ -1948,7 +2021,7 @@ export class VoiceController {
           // corpus comparable across the change, and it has to be reported by
           // the client because only the client knows which value it used.
           threshold: SPEECH_LEVEL_THRESHOLD,
-          durationMs: Date.now() - recordingStartTime,
+          durationMs: Date.now() - recordingStartTime - speechStartOffsetMs,
           // Why the turn ended, and how much trailing silence was actually
           // observed when it did. Spread from the verdict recorded in
           // _stopRecorder so the three fields cannot drift apart or be
@@ -1983,7 +2056,8 @@ export class VoiceController {
       // never be attributed to this one.
       this._turnEnd = null;
 
-      // Client-side acoustics, measured and reported, deliberately NOT gated.
+      // Client-side acoustics, measured and reported. The near-silent floor
+      // is rejected before transcription; these are not far-field speech gates.
       //
       // The reported far-field case -- a smart speaker three metres away, whose
       // announcement was transcribed as the owner's speech and answered -- is
@@ -2079,8 +2153,14 @@ export class VoiceController {
         }
         if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
+        if (!bargeInMode && this._pendingModelTurn) {
+          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) bargeInOnsetFrames += 1;
+          else bargeInOnsetFrames = 0;
+          if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) this._interruptHttpSpeech();
+        }
+
         if (bargeInMode && !bargeInDetected) {
-          if (!this.isSpeaking) {
+          if (this.muted || (!this.isSpeaking && !this._pendingModelTurn)) {
             this._stopRecorder('bargeMonitorEnded');
             return;
           }
@@ -2089,6 +2169,9 @@ export class VoiceController {
           if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) {
             bargeInDetected = true;
             this._httpBargeInDetected = true;
+            if (!this.conversationActive) this.beginConversation();
+            speechStartOffsetMs = Math.max(0, Date.now() - recordingStartTime
+              - (BARGE_IN_ONSET_FRAMES + 1) * SILENCE_POLL_MS);
             chunks.push(...preRoll);
             preRoll.length = 0;
             heardSound = true;
@@ -2128,30 +2211,53 @@ export class VoiceController {
       );
     } catch (err) {
       console.error('[Frost] Mic error:', err.name, err.message);
-      // Record WHY, not just that we stopped.
-      //
-      // `micPermission` exists because the header's Mic meter was reporting
-      // `idle` while permission was denied and two getUserMedia calls had just
-      // been rejected. `idle` was derived from `isRecording === false` -- an
-      // answer to "are we recording right now" presented as an answer to "can
-      // we record at all". A claim wider than its measurement, in the surface
-      // built specifically to report this one thing.
-      //
-      // Only NotAllowedError/SecurityError mean denied. A device that is busy,
-      // absent or broken is a different failure and must not be labelled a
-      // permission problem -- that would send the user to a settings page that
-      // is already correct.
-      // Classification lives in micPermissionFromError so that this path -- which
-      // reached the device and failed -- and noteMicFailure -- which may never
-      // have touched it -- cannot drift into disagreeing about the same error.
-      this._setState('micPermission', micPermissionFromError(err));      this.onError('Mic access denied — check browser permissions.');
+      // Recorder/setup failures after acquisition say nothing about permission.
+      if (acquiringMicrophone) {
+        this._setState('micPermission', micPermissionFromError(err));
+        this.onError(this.micPermission === 'denied'
+          ? 'Mic access denied — check browser permissions.'
+          : 'Microphone unavailable — check the recording device.');
+      } else {
+        this.onError('Voice recording could not start. Try again.');
+      }
       this._cleanupRecording();
       this.resumeListening();
     }
   }
 
+  beginPendingModelTurn(cancel, { voiceInput = false } = {}) {
+    // An enabled trigger is not consent to turn a typed request into voice input.
+    const trigger = this.activeTrigger();
+    const armed = voiceInput && !this.muted
+      && (this.conversationActive || this.isListening || this.isRecording
+        || (trigger && trigger.running === true));
+    const turn = {
+      interrupted: false,
+      cancel,
+      finish: ({ keepMonitor = false } = {}) => {
+        if (this._pendingModelTurn !== turn) return;
+        this._pendingModelTurn = null;
+        this._setState('isProcessing', false);
+        if (!this.isSpeaking && !keepMonitor) {
+          this._cancelHttpBargeInMonitor();
+          if (!this.conversationActive) this.resumeListening();
+        }
+      },
+    };
+    if (armed) {
+      this._pendingModelTurn = turn;
+      this._setState('isProcessing', true);
+      this._armHttpBargeIn();
+    }
+    return turn;
+  }
+
   _armHttpBargeIn() {
-    if (!this.conversationActive || this.config.OPENCLAW_BROWSER_TALK || this.isRecording) return;
+    const nativeAgentTurn = typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+      && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+      && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
+    if (this.muted || (!this.conversationActive && !this._pendingModelTurn)
+        || (this.config.OPENCLAW_BROWSER_TALK && !nativeAgentTurn) || this.isRecording) return;
     this.startRecording({ bargeIn: true }).catch((err) => {
       console.warn('[Frost] HTTP barge-in monitor unavailable:', err && err.message);
     });
@@ -2162,7 +2268,14 @@ export class VoiceController {
     this._stopRecorder('bargeMonitorEnded');
   }
 
-  _interruptHttpSpeech() {
+  _interruptHttpSpeech({ manual = false } = {}) {
+    this._speechGeneration = (this._speechGeneration || 0) + 1;
+    const pendingTurn = this._pendingModelTurn;
+    this._pendingModelTurn = null;
+    if (pendingTurn) {
+      pendingTurn.interrupted = true;
+      pendingTurn.cancel();
+    }
     const activeSpeech = this._activeSpeech;
     this._activeSpeech = null;
     if (activeSpeech) activeSpeech.stop();
@@ -2177,9 +2290,30 @@ export class VoiceController {
       this._interruptedChatAbort = this._activeChatAbort;
       this._activeChatAbort.abort();
     }
-    this.onInterrupted({ transport: 'http' });
+    this.onInterrupted({ transport: 'http', ...(manual ? { manual: true } : {}) });
     this._setStates({ isSpeaking: false, isProcessing: false, isStreaming: false });
     if (window._frostSetListening) window._frostSetListening(true);
+  }
+
+  stopCapture() {
+    this.conversationActive = false;
+    this._responseStopGeneration = (this._responseStopGeneration || 0) + 1;
+    this._activeTranscription = null;
+    this._stopRecorder('muted');
+    this._cleanupRecording();
+    if (this.realtimeWs) this.endRealtimeSession();
+    this._setState('isTranscribing', false);
+  }
+
+  stopResponse() {
+    this.conversationActive = false;
+    this._responseStopGeneration = (this._responseStopGeneration || 0) + 1;
+    this._activeTranscription = null;
+    this._interruptHttpSpeech({ manual: true });
+    this._setStates({ isSynthesizing: false, isTranscribing: false, isProcessing: false });
+    if (this.realtimeWs) this.endRealtimeSession();
+    this._stopRecorder('responseStopped');
+    this.resumeListening();
   }
 
   stopRecording() {
@@ -2288,7 +2422,7 @@ export class VoiceController {
 
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = proto + '//' + location.host + VOICE_CONFIG.STT_STREAM_ENDPOINT
-        + '?language=' + encodeURIComponent(VOICE_CONFIG.WHISPER_LANGUAGE || 'en');
+        + '?language=' + encodeURIComponent(VOICE_CONFIG.WHISPER_LANGUAGE || 'auto');
 
       const stream = api.createSttStream({
         openSocket: () => new WebSocket(url),
@@ -2335,6 +2469,8 @@ export class VoiceController {
   }
 
   _cleanupRecording() {
+    this._visualRecordingAnalyser = null;
+    this._httpBargeInMonitor = false;
     this._setState('isRecording', false);
     this._stopSttStream();
     if (this.silenceTimer) { clearInterval(this.silenceTimer); this.silenceTimer = null; }
@@ -2353,6 +2489,16 @@ export class VoiceController {
   }
 
   async _transcribeAudio(audioBlob) {
+    if (isMeasuredRoomFloor(this._turnAcoustics)) {
+      console.log('[Frost] No speech detected: measured-room-floor',
+        JSON.stringify({ client: this._turnAcoustics }));
+      recordVoiceActivity('transcribe', 'Transcribe', 'no speech detected', null, false);
+      this._turnAcoustics = null;
+      this.onTranscript('');
+      if (!this._continueConversation(300, false)) this.resumeListening();
+      return;
+    }
+
     if (audioBlob.size < 5000) {
       console.log('[Frost] Audio blob too small (' + audioBlob.size + ' bytes), skipping transcription');
       // Counts as an unusable turn. This is the branch a silent room takes, so
@@ -2361,6 +2507,9 @@ export class VoiceController {
       return;
     }
 
+    const transcription = {};
+    const responseStopGeneration = this._responseStopGeneration || 0;
+    this._activeTranscription = transcription;
     try {
       // Two flags, not one, because these are two different waits and the UI
       // has a distinct animation for each that has never been reachable.
@@ -2376,6 +2525,7 @@ export class VoiceController {
       this._setStates({ isTranscribing: true, isProcessing: true });
 
       const base64 = await this._blobToBase64(audioBlob);
+      if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const transcribeStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
       const res = await this._fetchWithRetry(this.config.WHISPER_ENDPOINT, {
@@ -2384,7 +2534,7 @@ export class VoiceController {
         body: JSON.stringify({
           audio: base64,
           model: this.config.WHISPER_MODEL,
-          language: this.config.WHISPER_LANGUAGE || 'en',
+          language: this.config.WHISPER_LANGUAGE || 'auto',
           // Names the caller, because this route has two of them.
           //
           // app.js's chat microphone posts to the same endpoint and the server's
@@ -2409,7 +2559,9 @@ export class VoiceController {
         }),
       }, { timeoutMs: 15000, maxRetries: 2 });
 
+      if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);
       const data = await res.json();
+      if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const rawText = (data.text || '').trim();
       const text = normalizeVoiceTranscript(rawText);
       const transcribeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transcribeStarted;
@@ -2526,6 +2678,7 @@ export class VoiceController {
         await this._doChat(text);
       }
     } catch (err) {
+      if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       recordVoiceActivity('transcribe', 'Transcribe', 'failed', null, false);
       this.onError('Transcription failed.');
       this._setState('isProcessing', false);
@@ -2537,13 +2690,17 @@ export class VoiceController {
       // stuck `transcribing` animation over an idle system -- which is the
       // same defect as the mic button that stayed `active`, wearing a
       // different state name.
-      this._setState('isTranscribing', false);
+      if (this._activeTranscription === transcription) {
+        this._activeTranscription = null;
+        this._setState('isTranscribing', false);
+      }
     }
   }
 
   // ---- LLM Chat (Dolphin via server proxy) ----
 
   async _doChat(userText) {
+    if (this._pendingModelTurn) this._interruptHttpSpeech();
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
     let routeDetail = '';
@@ -2551,10 +2708,17 @@ export class VoiceController {
     let speech = null;
     const chatAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
     this._activeChatAbort = chatAbort;
+    const pendingTurn = this.beginPendingModelTurn(() => { if (chatAbort) chatAbort.abort(); }, { voiceInput: true });
+    const interrupted = () => pendingTurn.interrupted || (chatAbort && chatAbort.signal.aborted);
     try {
-      const widgetTask = this.tryWidgetTask(userText);
+      const nativeAgentTurn = typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+        && window.SNFXFrostChatRouteSelection?.mode === 'agent'
+        && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
+      const sourcePolicy = window.FrostSourcePolicy.sourceRequestPolicy(userText);
+      const widgetTask = nativeAgentTurn || sourcePolicy.publicOnly ? null : this.tryWidgetTask(userText);
       if (widgetTask) {
         await widgetTask;
+        if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         recordVoiceActivity(
           'widget',
           'Widget command',
@@ -2562,13 +2726,14 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           true,
         );
-        this.resumeListening();
+        if (!this._continueConversation(400, true)) this.resumeListening();
         return;
       }
-      const browserTask = this.tryBrowserTask(userText);
+      const browserTask = nativeAgentTurn || sourcePolicy.publicOnly ? null : this.tryBrowserTask(userText);
       if (browserTask) {
         this._setState('isProcessing', true);
         const browserResult = await browserTask;
+        if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         this._setState('isProcessing', false);
         recordVoiceActivity(
           'browser',
@@ -2577,41 +2742,61 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           browserResult !== null,
         );
-        this.resumeListening();
+        if (!this._continueConversation(400, browserResult !== null)) this.resumeListening();
         return;
       }
-      const agentTask = this.tryAgentTask(userText);
+      const agentTask = sourcePolicy.publicOnly && !nativeAgentTurn ? null
+        : this.tryAgentTask(userText, { signal: chatAbort && chatAbort.signal });
+      if (nativeAgentTurn && !agentTask) {
+        throw new Error('Native Agent transport is unavailable. No legacy turn was started.');
+      }
       if (agentTask) {
         this._setState('isProcessing', true);
-        await agentTask;
+        const agentResult = await agentTask;
+        if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) return;
         this._setState('isProcessing', false);
         recordVoiceActivity(
           'agent',
           'Agent task',
           userText,
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
-          true,
+          agentResult?.status === 'completed',
         );
-        this.resumeListening();
+        if (nativeAgentTurn && agentResult?.status === 'completed' && agentResult.result_summary) {
+          speech = this._createStreamingSpeech({ syncText: false });
+          speech.feed(agentResult.result_summary);
+          await speech.finish();
+          return;
+        }
+        if (!this._continueConversation(400, agentResult?.status === 'completed')) this.resumeListening();
         return;
       }
       const route = typeof window !== 'undefined' ? window.SNFXFrostChatRouteSelection : null;
-      const routedTurn = typeof this.resolveTurnRoute === 'function'
+      const routedTurn = !sourcePolicy.publicOnly && typeof this.resolveTurnRoute === 'function'
         ? await this.resolveTurnRoute(userText)
         : null;
+      if (interrupted()) return;
       if (routedTurn && routedTurn.route === 'routing-error') {
         const error = new Error(
           routedTurn.error || 'Home Assistant routing is unavailable. Nothing was executed.'
         );
         error.status = routedTurn.status;
         error.reason = routedTurn.reason;
+        error.stage = 'routing';
         throw error;
       }
-      const shouldSearch = route && route.mode !== 'agent'
+      const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
+        ? routedTurn.capabilityProfiles
+        : null;
+      const conversationOnly = !!(routedTurn && routedTurn.route === 'conversation');
+      const privateRoutedTurn = !!(routedTurn && (routedTurn.route === 'homeassistant' || routedTurn.route === 'unifi'
+        || (routedTurn.route === 'mcp' && routedProfiles && routedProfiles.some(profile =>
+          profile !== 'web-research' && profile !== 'conversation-basic'))));
+      const shouldSearch = !conversationOnly && !sourcePolicy.researchDenied && !privateRoutedTurn && route && route.mode !== 'agent'
         && typeof window !== 'undefined'
         && typeof window.SNFXShouldUseWebSearch === 'function'
         && window.SNFXShouldUseWebSearch(userText);
-      this.onRequestPath(shouldSearch ? 'search'
+      this.onRequestPath(privateRoutedTurn ? 'direct-chat' : shouldSearch ? 'search'
         : route && route.mode === 'agent' ? 'agent-status' : 'direct-chat', userText);
       this._setStates({ isProcessing: true, isStreaming: true });
 
@@ -2626,13 +2811,12 @@ export class VoiceController {
       const explicitProvider = typeof window !== 'undefined'
         ? explicitVoiceChatProvider(window)
         : '';
-      const routedProfiles = routedTurn && Array.isArray(routedTurn.capabilityProfiles)
-        ? routedTurn.capabilityProfiles
-        : null;
-      const requestProvider = routedTurn && routedTurn.provider
+      const routedOverride = routedTurn && routedTurn.provider
+        && routedTurn.route !== 'agent' && !conversationOnly;
+      const requestProvider = routedOverride
         ? routedTurn.provider
         : explicitProvider;
-      const webSearchRequested = typeof window !== 'undefined'
+      const webSearchRequested = !conversationOnly && !sourcePolicy.researchDenied && !privateRoutedTurn && typeof window !== 'undefined'
         && (window.SNFXFrostSearchEnabled === true
           || (typeof window.SNFXShouldUseWebSearch === 'function'
             && window.SNFXShouldUseWebSearch(userText)));
@@ -2642,20 +2826,30 @@ export class VoiceController {
         headers: { 'Content-Type': 'application/json' },
         ...(chatAbort ? { signal: chatAbort.signal } : {}),
         body: JSON.stringify({
-          model: this.config.CHAT_MODEL,
+          model: route && typeof route.model === 'string' && !routedOverride
+            ? route.model : this.config.CHAT_MODEL,
           messages,
           // Keep the voice surface as the fallback when no live picker route
           // is available, while an explicit picker provider wins immediately.
           surface: 'voice',
           ...(requestProvider ? { provider: requestProvider } : {}),
-          mcp: !!routedTurn || this.isMcpEnabled() === true,
+          mcp: !conversationOnly && (!!routedTurn || this.isMcpEnabled() === true),
+          conversationOnly,
           ...(routedProfiles ? { capabilityProfiles: routedProfiles } : {}),
+          requireCapabilityEvidence: !!(privateRoutedTurn && routedTurn.route === 'mcp'
+            && routedProfiles.indexOf('home-control') === -1),
           webSearch: webSearchRequested,
           grounding: webSearchRequested ? 'web-search' : undefined,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
+      if (interrupted()) return;
       activityLabel = res.headers?.get?.('X-SNFX-AI-Label') || activityLabel;
+      if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
+        window.SNFXUpdateRequestPath(res.ok ? 'responding' : 'failed', {
+          runtimeId: res.headers?.get?.('X-SNFX-Runtime-Id') || requestProvider || '',
+        });
+      }
       if (
         res.headers?.get?.('X-SNFX-Agent-Task-Context') === 'ready'
         || res.headers?.get?.('X-SNFX-Board-Context') === 'ready'
@@ -2686,6 +2880,7 @@ export class VoiceController {
       if (!streamApi || typeof streamApi.createChatStreamParser !== 'function') {
         throw new Error('Chat stream parser is unavailable');
       }
+      this.onResponseStart(res);
       const reader = res.body.getReader();
       let assistantText = '';
 
@@ -2716,6 +2911,7 @@ export class VoiceController {
 
       while (true) {
         const { done, value } = await reader.read();
+        if (interrupted()) return;
         if (done) break;
         parser.push(value);
       }
@@ -2738,9 +2934,8 @@ export class VoiceController {
       // returning to listening.
       await speech.finish();
     } catch (err) {
-      if (chatAbort && this._interruptedChatAbort === chatAbort) {
+      if (interrupted() || (this._pendingModelTurn && this._pendingModelTurn !== pendingTurn)) {
         this._interruptedChatAbort = null;
-        this._setStates({ isProcessing: false, isStreaming: false, isSpeaking: false });
         return;
       }
       if (typeof window !== 'undefined' && window.SNFXUpdateRequestPath) {
@@ -2770,9 +2965,10 @@ export class VoiceController {
         isSpeaking: false,
       });
       this._activeSpeech = null;
-      this.resumeListening();
+      if (!this._continueConversation(400, false)) this.resumeListening();
     } finally {
       if (this._activeChatAbort === chatAbort) this._activeChatAbort = null;
+      pendingTurn.finish();
     }
   }
 
@@ -2872,10 +3068,12 @@ export class VoiceController {
       finish: async () => {
         for (const chunk of chunker.flush()) enqueue(chunk);
         pipeline.end();
-        await pipeline.done;
+        const result = await pipeline.done;
+        if (this._activeSpeech !== pipeline) return;
         this._activeSpeech = null;
         this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
+        if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');
         this._afterSpeaking();
       },
       stop: () => {
@@ -3072,6 +3270,7 @@ export class VoiceController {
   async _playSynthesized(handle, syncText) {
     const audio = new Audio(handle.url);
     audio.volume = 1.0;
+    audio.muted = this.outputMuted;
     this.currentAudio = audio;
 
     let revealTimer = null;
@@ -3148,6 +3347,7 @@ export class VoiceController {
 
     try {
       await new Promise((resolve, reject) => {
+        this._resolveCurrentAudio = resolve;
         audio.onended = resolve;
         audio.onerror = () => reject(new Error('Audio playback error'));
         audio.play().catch(reject);
@@ -3176,12 +3376,16 @@ export class VoiceController {
         wordIndex = words.length;
       }
       URL.revokeObjectURL(handle.url);
-      if (this.currentAudio === audio) this.currentAudio = null;
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+        this._resolveCurrentAudio = null;
+      }
     }
   }
 
-  async speak(text, { syncText } = {}) {
+  async speak(text, { syncText, voiceInput = true, allowBargeIn = true } = {}) {
     if (!text) return;
+    const generation = this._speechGeneration || 0;
 
     // Emoji are removed for SPEECH ONLY. `syncText` -- the transcript copy --
     // is deliberately left alone below, so the owner still SEES the 🎉 he
@@ -3203,7 +3407,7 @@ export class VoiceController {
       // conversation.
       console.log('[Frost] TTS skipped: nothing speakable after emoji removal');
       if (syncText) this.onResponse(syncText);
-      this._afterSpeaking();
+      if (voiceInput) this._afterSpeaking();
       return;
     }
 
@@ -3213,7 +3417,7 @@ export class VoiceController {
       // Pause BOTH trigger sources. Paired with the site in
       // _speakChunked(); see _pauseTriggerSources() for why they must not
       // drift apart.
-      this._pauseTriggerSources();
+      if (voiceInput) this._pauseTriggerSources();
       this._setState('isSpeaking', true);
       console.log('[Frost] TTS speaking:', spoken.slice(0, 80) + (spoken.length > 80 ? '...' : ''));
       console.log('[Frost] TTS fetch starting →', this.config.TTS_ENDPOINT);
@@ -3244,11 +3448,15 @@ export class VoiceController {
       }
 
       const audioBlob = await res.blob();
+      if (generation !== (this._speechGeneration || 0)) return;
       console.log('[Frost] TTS audio received:', audioBlob.size, 'bytes, type:', audioBlob.type);
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
       audio.volume = 1.0;
+      audio.muted = this.outputMuted;
       this.currentAudio = audio;
+      this._httpBargeInDetected = false;
+      if (voiceInput && allowBargeIn) this._armHttpBargeIn();
 
       // Start word-by-word text reveal synced to audio duration
       let revealTimer = null;
@@ -3276,6 +3484,7 @@ export class VoiceController {
       }
 
       await new Promise((resolve, reject) => {
+        this._resolveCurrentAudio = resolve;
         audio.onended = () => {
           if (revealTimer) clearInterval(revealTimer);
           resolve();
@@ -3294,25 +3503,46 @@ export class VoiceController {
         });
       });
 
+      if (revealTimer) clearInterval(revealTimer);
       URL.revokeObjectURL(audioUrl);
+      if (generation !== (this._speechGeneration || 0)) return;
       this.currentAudio = null;
+      this._resolveCurrentAudio = null;
+      if (this._httpBargeInDetected) return;
+      if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
 
       // After speaking, resume listening for next turn
-      if (!this._continueConversation(400, true)) {
+      if (voiceInput && !this._continueConversation(400, true)) {
         this.resumeListening();
       }
     } catch (err) {
+      if (generation !== (this._speechGeneration || 0)) return;
       console.error('[Frost] TTS error:', err.message);
       this.currentAudio = null;
+      this._resolveCurrentAudio = null;
+      if (voiceInput) this._cancelHttpBargeInMonitor();
       this._setState('isSpeaking', false);
+      this.onError('Voice response failed. Please try again.');
       // A failed TTS turn is not a usable turn. If synthesis keeps failing, the
       // loop must not spin on the microphone forever waiting for a reply the
       // owner never heard a prompt for.
-      if (!this._continueConversation(400, false)) {
+      if (voiceInput && !this._continueConversation(400, false)) {
         this.resumeListening();
       }
     }
+  }
+
+  getVisualAudioSources() {
+    return {
+      muted: this.muted,
+      input: this.isRecording ? this._visualRecordingAnalyser
+        : this.preListener?.running ? this.preListener._analyser
+          : this.wakeWordDetector?.analyser,
+      audio: this.currentAudio,
+      realtimeContext: this.realtimeAudioCtx,
+      sources: (this._scheduledSources || []).map(entry => entry.source),
+    };
   }
 
   // ---- Utility ----
@@ -3335,21 +3565,27 @@ export class VoiceController {
     return bytes.buffer;
   }
 
-  async _convertToWav(blob) {
+  async _convertToWav(blob, tailMs = null) {
     const arrayBuffer = await blob.arrayBuffer();
     let audioBuffer;
     try {
       const audioCtx = new OfflineAudioContext(1, 1, 16000);
       audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-    } catch {
+    } catch (err) {
+      if (tailMs !== null) throw new Error('Could not decode interruption audio', { cause: err });
       return blob;
     }
 
-    const offlineCtx = new OfflineAudioContext(1, Math.ceil(audioBuffer.duration * 16000), 16000);
+    // Recorder startup is not sample time. Anchor the retained speech to the
+    // decoded end so encoder startup delay cannot cut off the user's onset.
+    const startSeconds = tailMs === null ? 0 : Math.max(0, audioBuffer.duration - tailMs / 1000);
+    const duration = audioBuffer.duration - startSeconds;
+    if (duration <= 0) throw new Error('Interruption recording contains no audio after onset');
+    const offlineCtx = new OfflineAudioContext(1, Math.ceil(duration * 16000), 16000);
     const bufferSource = offlineCtx.createBufferSource();
     bufferSource.buffer = audioBuffer;
     bufferSource.connect(offlineCtx.destination);
-    bufferSource.start(0);
+    bufferSource.start(0, startSeconds);
 
     const rendered = await offlineCtx.startRendering();
     const pcmData = rendered.getChannelData(0);

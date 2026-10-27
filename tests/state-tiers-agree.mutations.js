@@ -31,7 +31,7 @@ const MUTATIONS = [
     id: 'M1',
     why: 'the transcribing branch is deleted -- the exact state this release wired up',
     file: STATE,
-    from: '  if (f.isTranscribing) return STATES.TRANSCRIBING;\n',
+    from: "  if (f.isTranscribing || f.preListenerState === 'transcribing') return STATES.TRANSCRIBING;\n",
     to: '',
   },
   {
@@ -46,7 +46,7 @@ const MUTATIONS = [
     // but a BROKEN mutant grades nothing, so the anchor is repaired rather
     // than left honest-and-useless. If the ladder changes again this goes
     // BROKEN again, which is the intended failure: loud, and never a pass.
-    from: '  if (f.isTranscribing) return STATES.TRANSCRIBING;\n'
+    from: "  if (f.isTranscribing || f.preListenerState === 'transcribing') return STATES.TRANSCRIBING;\n"
         + '  if (f.isConfirming) return STATES.CONFIRMING;\n'
         + '  if (f.isSynthesizing) return STATES.SYNTHESIZING;\n'
         + '  if (f.isStreaming) return STATES.STREAMING;\n'
@@ -57,7 +57,7 @@ const MUTATIONS = [
         + '  if (f.isStreaming) return STATES.STREAMING;\n'
         + '  if (f.isSpeaking) return STATES.SPEAKING;\n'
         + '  if (f.isProcessing) return STATES.THINKING;\n'
-        + '  if (f.isTranscribing) return STATES.TRANSCRIBING;',
+        + "  if (f.isTranscribing || f.preListenerState === 'transcribing') return STATES.TRANSCRIBING;",
   },
   {
     id: 'M3',
@@ -126,15 +126,15 @@ const MUTATIONS = [
     id: 'M12',
     why: 'the ratchet is loosened, which is how an allowlist becomes a suppression file',
     file: SUITE,
-    from: 'const EXPECTED_UNREACHABLE = 4;',
+    from: 'const EXPECTED_UNREACHABLE = 3;',
     to: 'const EXPECTED_UNREACHABLE = 50;',
   },
   {
     id: 'M13',
     why: 'the ratchet is tightened without wiring anything up -- the number must track reality both ways',
     file: SUITE,
-    from: 'const EXPECTED_UNREACHABLE = 4;',
-    to: 'const EXPECTED_UNREACHABLE = 5;',
+    from: 'const EXPECTED_UNREACHABLE = 3;',
+    to: 'const EXPECTED_UNREACHABLE = 2;',
   },
 ];
 

@@ -1,0 +1,234 @@
+@prefix keeper: <https://www.snfx.nl/ontology/keeper#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+
+<https://www.snfx.nl/ontology/keeper> a owl:Ontology;
+    owl:versionIRI <https://www.snfx.nl/ontology/keeper/1.0.0>;
+    owl:versionInfo "1.0.0";
+    rdfs:label "Keeper knowledge ontology"@en;
+    rdfs:comment "Vocabulary, not personal data. Source observations are claims, not verified live truth. No reasoner, identity inference or device authority is activated by this document."@en.
+keeper:Entity a owl:Class;
+    rdfs:label "Entity"@en;
+    rdfs:comment "An explicitly identified entity. Names do not establish identity."@en.
+keeper:SourceIdentity a owl:Class;
+    rdfs:label "SourceIdentity"@en;
+    rdfs:comment "An explicit namespace/source-key mapping to an entity; not owl:sameAs."@en.
+keeper:Observation a owl:Class;
+    rdfs:label "Observation"@en;
+    rdfs:comment "Stable identity of a source-backed claim; its revisions carry evidence and status."@en.
+keeper:Revision a owl:Class;
+    rdfs:label "Revision"@en;
+    rdfs:comment "An immutable assertion or retraction of an observation, with source and validity."@en.
+keeper:OperationalState a owl:Class;
+    rdfs:label "OperationalState"@en;
+    rdfs:comment "A separately expiring state observation; expiry is not a live probe."@en.
+keeper:concept a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "concept"@en;
+    rdfs:comment "An explicitly named shared idea, not a claim that an inference is true."@en.
+keeper:device a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "device"@en;
+    rdfs:comment "A physical or virtual managed device."@en.
+keeper:document a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "document"@en;
+    rdfs:comment "A source-addressable document or publication."@en.
+keeper:organization a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "organization"@en;
+    rdfs:comment "An explicitly identified organization or group."@en.
+keeper:person a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "person"@en;
+    rdfs:comment "An explicitly identified person; never inferred from similarity."@en.
+keeper:place a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "place"@en;
+    rdfs:comment "An explicitly identified physical or logical location."@en.
+keeper:project a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "project"@en;
+    rdfs:comment "A named body of work with an explicit identity."@en.
+keeper:service a owl:Class;
+    rdfs:subClassOf keeper:Entity;
+    rdfs:label "service"@en;
+    rdfs:comment "A software or operational service, distinct from its observed health."@en.
+keeper:depends_on a owl:ObjectProperty;
+    rdfs:label "depends_on"@en;
+    rdfs:comment "The subject operationally depends on the target; dependency is directed, not ownership."@en.
+_:keeper1 a owl:Class.
+_:keeper2 rdf:first keeper:service;
+    rdf:rest _:keeper3.
+_:keeper3 rdf:first keeper:device;
+    rdf:rest _:keeper4.
+_:keeper4 rdf:first keeper:project;
+    rdf:rest rdf:nil.
+_:keeper1 owl:unionOf _:keeper2.
+keeper:depends_on rdfs:domain _:keeper1.
+_:keeper5 a owl:Class.
+_:keeper6 rdf:first keeper:service;
+    rdf:rest _:keeper7.
+_:keeper7 rdf:first keeper:device;
+    rdf:rest _:keeper8.
+_:keeper8 rdf:first keeper:project;
+    rdf:rest rdf:nil.
+_:keeper5 owl:unionOf _:keeper6.
+keeper:depends_on rdfs:range _:keeper5.
+keeper:documents a owl:ObjectProperty;
+    rdfs:label "documents"@en;
+    rdfs:comment "The source document describes the target; description is not proof of correctness."@en;
+    rdfs:domain keeper:document.
+_:keeper9 a owl:Class.
+_:keeper10 rdf:first keeper:service;
+    rdf:rest _:keeper11.
+_:keeper11 rdf:first keeper:device;
+    rdf:rest _:keeper12.
+_:keeper12 rdf:first keeper:person;
+    rdf:rest _:keeper13.
+_:keeper13 rdf:first keeper:organization;
+    rdf:rest _:keeper14.
+_:keeper14 rdf:first keeper:project;
+    rdf:rest _:keeper15.
+_:keeper15 rdf:first keeper:place;
+    rdf:rest _:keeper16.
+_:keeper16 rdf:first keeper:concept;
+    rdf:rest rdf:nil.
+_:keeper9 owl:unionOf _:keeper10.
+keeper:documents rdfs:range _:keeper9.
+keeper:located_in a owl:ObjectProperty;
+    rdfs:label "located_in"@en;
+    rdfs:comment "The subject has an explicitly observed physical or logical location."@en.
+_:keeper17 a owl:Class.
+_:keeper18 rdf:first keeper:person;
+    rdf:rest _:keeper19.
+_:keeper19 rdf:first keeper:organization;
+    rdf:rest _:keeper20.
+_:keeper20 rdf:first keeper:device;
+    rdf:rest _:keeper21.
+_:keeper21 rdf:first keeper:service;
+    rdf:rest _:keeper22.
+_:keeper22 rdf:first keeper:place;
+    rdf:rest rdf:nil.
+_:keeper17 owl:unionOf _:keeper18.
+keeper:located_in rdfs:domain _:keeper17;
+    rdfs:range keeper:place.
+keeper:member_of a owl:ObjectProperty;
+    rdfs:label "member_of"@en;
+    rdfs:comment "The subject explicitly belongs to the target organization."@en.
+_:keeper23 a owl:Class.
+_:keeper24 rdf:first keeper:person;
+    rdf:rest _:keeper25.
+_:keeper25 rdf:first keeper:organization;
+    rdf:rest rdf:nil.
+_:keeper23 owl:unionOf _:keeper24.
+keeper:member_of rdfs:domain _:keeper23;
+    rdfs:range keeper:organization.
+keeper:related_to a owl:ObjectProperty;
+    rdfs:label "related_to"@en;
+    rdfs:comment "An explicit directed association with no transitive or equivalence inference."@en.
+_:keeper26 a owl:Class.
+_:keeper27 rdf:first keeper:service;
+    rdf:rest _:keeper28.
+_:keeper28 rdf:first keeper:device;
+    rdf:rest _:keeper29.
+_:keeper29 rdf:first keeper:person;
+    rdf:rest _:keeper30.
+_:keeper30 rdf:first keeper:organization;
+    rdf:rest _:keeper31.
+_:keeper31 rdf:first keeper:project;
+    rdf:rest _:keeper32.
+_:keeper32 rdf:first keeper:place;
+    rdf:rest _:keeper33.
+_:keeper33 rdf:first keeper:document;
+    rdf:rest _:keeper34.
+_:keeper34 rdf:first keeper:concept;
+    rdf:rest rdf:nil.
+_:keeper26 owl:unionOf _:keeper27.
+keeper:related_to rdfs:domain _:keeper26.
+_:keeper35 a owl:Class.
+_:keeper36 rdf:first keeper:service;
+    rdf:rest _:keeper37.
+_:keeper37 rdf:first keeper:device;
+    rdf:rest _:keeper38.
+_:keeper38 rdf:first keeper:person;
+    rdf:rest _:keeper39.
+_:keeper39 rdf:first keeper:organization;
+    rdf:rest _:keeper40.
+_:keeper40 rdf:first keeper:project;
+    rdf:rest _:keeper41.
+_:keeper41 rdf:first keeper:place;
+    rdf:rest _:keeper42.
+_:keeper42 rdf:first keeper:document;
+    rdf:rest _:keeper43.
+_:keeper43 rdf:first keeper:concept;
+    rdf:rest rdf:nil.
+_:keeper35 owl:unionOf _:keeper36.
+keeper:related_to rdfs:range _:keeper35.
+keeper:identityEntity a owl:ObjectProperty;
+    rdfs:domain keeper:SourceIdentity;
+    rdfs:range keeper:Entity;
+    rdfs:comment "The entity explicitly linked by this source identity."@en.
+keeper:subjectEntity a owl:ObjectProperty;
+    rdfs:domain keeper:Observation;
+    rdfs:range keeper:Entity;
+    rdfs:comment "The subject of a remembered claim."@en.
+keeper:targetEntity a owl:ObjectProperty;
+    rdfs:domain keeper:Observation;
+    rdfs:range keeper:Entity;
+    rdfs:comment "The target of a relationship claim, absent for a fact."@en.
+keeper:observation a owl:ObjectProperty;
+    rdfs:domain keeper:Revision;
+    rdfs:range keeper:Observation;
+    rdfs:comment "The stable observation revised by this immutable revision."@en.
+keeper:stateEntity a owl:ObjectProperty;
+    rdfs:domain keeper:OperationalState;
+    rdfs:range keeper:Entity;
+    rdfs:comment "The entity whose expiring state was observed."@en.
+keeper:name a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Display name, not an identity key."@en.
+keeper:namespace a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Case-sensitive source identity namespace."@en.
+keeper:sourceKey a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Case-sensitive key supplied by the source."@en.
+keeper:sourceSystem a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Evidence source, not an authentication or verification claim."@en.
+keeper:predicate a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Source-described predicate key of an observation."@en.
+keeper:value a owl:DatatypeProperty;
+    rdfs:comment "JSON value represented using the rdf:JSON datatype; relationship values may be JSON null."@en.
+keeper:status a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Revision status: asserted or retracted. Retraction is not a negative OWL assertion."@en.
+keeper:reason a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Explicit explanation of a correction or retraction."@en.
+keeper:revision a owl:DatatypeProperty;
+    rdfs:range xsd:positiveInteger;
+    rdfs:comment "Positive optimistic revision number."@en.
+keeper:observedAt a owl:DatatypeProperty;
+    rdfs:range xsd:dateTime;
+    rdfs:comment "When the source evidence was observed."@en.
+keeper:recordedAt a owl:DatatypeProperty;
+    rdfs:range xsd:dateTime;
+    rdfs:comment "When Keeper recorded the evidence."@en.
+keeper:validFrom a owl:DatatypeProperty;
+    rdfs:range xsd:dateTime;
+    rdfs:comment "Inclusive start of claim validity; not proof of live truth."@en.
+keeper:validUntil a owl:DatatypeProperty;
+    rdfs:range xsd:dateTime;
+    rdfs:comment "Optional exclusive end of claim validity."@en.
+keeper:expiresAt a owl:DatatypeProperty;
+    rdfs:range xsd:dateTime;
+    rdfs:comment "Exclusive expiry of operational-state evidence."@en.
+keeper:stateKey a owl:DatatypeProperty;
+    rdfs:range xsd:string;
+    rdfs:comment "Key of a separately expiring state value."@en.

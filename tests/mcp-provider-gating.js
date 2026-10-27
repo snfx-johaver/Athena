@@ -68,10 +68,11 @@ const routeSource = source.slice(routeStart, chatRouteStart);
 ok(/listMcpToolsCached\(resolveMcpServers\(int\)/.test(routeSource)
     && /classifyMcpTurn\(\s*provider,\s*model,\s*text,\s*int,\s*catalogue,/.test(routeSource),
   'Agent-mode routing is based on the live MCP catalogue');
-ok(/choose the mutation tool rather than a prerequisite search tool/.test(source),
-  'state-changing requests are classified by their final MCP effect');
-ok(/choose the bulk service mutation tool rather than[^]*?single-entity action tool/.test(source),
-  'area requests are classified for one bulk MCP mutation');
+ok(/For any state-changing request, answer exactly NO_MCP_TOOL; never substitute a prerequisite read/.test(source),
+  'aggregate state-changing work stays outside the automatic read route');
+ok(/const routingTools = filtered\.tools\.filter\(isConcreteReadTool\)/.test(source)
+    && /routingNames\.has\(call\.name\)/.test(source),
+  'classifier admission requires an actually offered concrete read, not just its namespace');
 ok(/classifyHomeAssistantTurn\([^]*?tools:\s*\[HOME_ASSISTANT_ROUTE_TOOL\]/.test(source)
     && /const homeAssistantClassification = await classifyHomeAssistantTurn\(/.test(routeSource),
   'Home Assistant classification uses a non-executing synthetic route tool');
@@ -87,9 +88,9 @@ ok(/async function classifyHomeAssistantTurn[^]*?createHomeAssistantClassifierCa
 const chatRouteEnd = source.indexOf("\n// Audio transcription", chatRouteStart);
 const chatRoute = source.slice(chatRouteStart, chatRouteEnd > chatRouteStart ? chatRouteEnd : chatRouteStart + 30000);
 
-ok(/const homeAssistantClassification = latestUserText\.trim\(\)[^]*?await classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
+ok(/const homeAssistantClassification = !conversationOnly && latestUserText\.trim\(\)[^]*?await classifyHomeAssistantTurn\([^]*?const homeAssistantDecision = homeAssistantClassification[^]*?if \(homeAssistantDecision\)/.test(chatRoute)
     && /agentId:\s*HOME_ASSISTANT_AGENT_ID/.test(chatRoute),
-  'every chat turn is server-classified and only HA decisions execute through OpenClaw HEARTH');
+  'tool-enabled chat turns are server-classified and only HA decisions execute through OpenClaw HEARTH');
 ok(!/allowHomeAssistant/.test(chatRoute)
     && /if \(capability === 'homeassistant'\) continue;/.test(capabilityProfiles),
   'the aggregate MCP catalogue can never restore a second Home Assistant owner');

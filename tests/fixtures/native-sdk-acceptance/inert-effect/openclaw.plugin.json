@@ -1,0 +1,11 @@
+{
+  "id": "snfx-inert-effect",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["inert_effect"] },
+  "name": "SNFX Inert Effect (acceptance fixture)",
+  "description": "Test-only tool whose only effect is appending a line to /tmp/inert-effects.log, gated by plugin approval.",
+  "version": "1.0.0",
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

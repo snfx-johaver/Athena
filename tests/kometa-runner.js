@@ -170,7 +170,7 @@ async function main() {
 
   await check('Compose supplies the shared authoritative parser with targeted image copies', async () => {
     const yaml = require('yaml');
-    const compose = yaml.parse(fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8'));
+    const compose = yaml.parse(fs.readFileSync(path.join(root, 'docker-compose.legacy.yml'), 'utf8'));
     const build = compose.services['kometa-runner'].build;
     assert.strictEqual(build.context, '.');
     assert.strictEqual(build.dockerfile, 'apps/kometa-runner/Dockerfile');

@@ -30,11 +30,24 @@ function ok(condition, name) {
 console.log('\nFrost weather\n');
 
 const defaults = resolveWeatherConfig({});
-ok(defaults.enabled === true, 'weather defaults on for the requested command-center widget');
-ok(defaults.location === 'Naarden, Netherlands', 'Naarden is the default display location');
+ok(defaults.enabled === false, 'weather stays off until the instance configures it');
+ok(defaults.location === '', 'a fresh instance does not inherit a personal location');
 ok(defaults.latitude === DEFAULT_WEATHER.latitude && defaults.longitude === DEFAULT_WEATHER.longitude,
-  'Naarden coordinates are the measured Open-Meteo geocoding result');
-ok(defaults.timezone === 'Europe/Amsterdam', 'forecast days use the Naarden timezone');
+  'unconfigured coordinates remain explicitly unavailable');
+ok(defaults.timezone === 'Etc/UTC', 'a fresh instance uses a neutral timezone');
+assert.throws(() => buildForecastUrl(defaults), /Configure a weather location/);
+pass++;
+const configured = resolveWeatherConfig({
+  weatherEnabled: true, weatherLocation: 'Naarden, Netherlands',
+  weatherLatitude: 52.29583, weatherLongitude: 5.1625, weatherTimezone: 'Europe/Amsterdam',
+});
+assert.throws(() => applyWeatherUpdate({}, { weatherEnabled: true }), /Configure a weather location/);
+assert.deepStrictEqual(applyWeatherUpdate({}, {
+  weatherEnabled: false, weatherLocation: '', weatherLatitude: '', weatherLongitude: '',
+}), {
+  weatherEnabled: false, weatherLocation: '', weatherLatitude: '', weatherLongitude: '',
+});
+pass += 2;
 
 const updated = applyWeatherUpdate({}, {
   weatherEnabled: false,
@@ -53,7 +66,7 @@ assert.throws(() => applyWeatherUpdate({}, { weatherRefreshMinutes: '2' }), /bet
 pass++;
 console.log('  ✓ unsafe refresh cadence is rejected');
 
-const url = new URL(buildForecastUrl(defaults));
+const url = new URL(buildForecastUrl(configured));
 ok(url.hostname === 'api.open-meteo.com', 'the server calls the fixed Open-Meteo host');
 ok(url.searchParams.get('forecast_days') === '5', 'the upstream request asks for five days');
 ok(url.searchParams.get('current').includes('relative_humidity_2m'),
@@ -84,7 +97,7 @@ const forecastPayload = {
     is_day: [0, 0, 0, 0, 0, 0],
   },
 };
-const forecast = normalizeForecastPayload(forecastPayload, defaults, Date.UTC(2026, 8, 25, 12));
+const forecast = normalizeForecastPayload(forecastPayload, configured, Date.UTC(2026, 8, 25, 12));
 ok(forecast.current.temperatureC === 14 && forecast.current.humidityPercent === 83,
   'current temperature and humidity are normalized as numbers');
 ok(currentWeatherAnswer('Tell me about the weather today', forecast)

@@ -448,12 +448,13 @@ check('no fixture credential escaped into a committed file', () => {
   // Positive control first: the scanner must be capable of firing.
   const scan = (text, needle) => text.includes(needle);
   assert.strictEqual(scan(FIXTURE_PASSWORD, FIXTURE_PASSWORD), true, 'the scanner did not fire on its own control');
+  // Instance settings are private; scan their committed schema instead.
   for (const file of [
     'server.js',
     'lib/gatewayIntegrationSettings.js',
     'lib/openclawGateway.js',
     'lib/hermesAgent.js',
-    'data/settings.json',
+    'migrate/006_instance_settings.sql',
     'docs/openclaw-gateway.md',
   ]) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');

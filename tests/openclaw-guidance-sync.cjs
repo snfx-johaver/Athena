@@ -1,0 +1,108 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const sync = require('../integrations/openclaw/guidance-sync.cjs');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guidance-sync-'));
+let checks = 0;
+function check(fn) { fn(); checks++; }
+const selections = [{ name: 'identity.md', sections: ['Values'] }, { name: 'voice.md' }];
+const instructions = 'Runtime-specific restrictions and machine-only output remain binding.';
+const page = { count: 1, totalCount: 1, hasMore: false, nextOffset: null, sessions: [{ key: 'agent:fixture:main', hasActiveRun: false, activeRunIds: [] }] };
+const status = { pid: 7, degradedPlugins: [], shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] } };
+async function main() {
+  fs.writeFileSync(path.join(root, 'identity.md'), '# Fixture\n## Values\nSource-backed values.\n## Unselected\nWork-only module.');
+  fs.writeFileSync(path.join(root, 'voice.md'), '# Fixture voice\nClear language.');
+  const sources = sync.readSources(root, selections);
+  const projection = sync.project(sources, instructions);
+  check(() => { assert(!projection.includes('Work-only module')); assert(sync.verifyProjection(root, selections, instructions, projection)); });
+  check(() => assert.throws(() => sync.readSources(root, [{ name: 'missing.md' }]), /ENOENT/));
+  check(() => assert.throws(() => sync.readSources(root, [{ name: 'identity.md', sections: ['Absent'] }]), /Missing/));
+  check(() => assert.throws(() => sync.readSources(root, [{ name: 'identity.md', sections: [] }]), /Invalid/));
+  check(() => assert.throws(() => sync.readSources(root, [{ name: 'identity.md', sections: ['Values', 'Values'] }]), /Invalid/));
+  check(() => assert.throws(() => sync.project([...sources, sources[0]], instructions), /ambiguous/));
+  fs.appendFileSync(path.join(root, 'voice.md'), '\nChanged.');
+  check(() => assert.throws(() => sync.verifyProjection(root, selections, instructions, projection), /Stale/));
+  check(() => assert.equal(sync.replaceExact('prefix old suffix', 'old', '$&new'), 'prefix $&new suffix'));
+  check(() => assert.throws(() => sync.replaceExact('old old', 'old', 'new'), /ambiguous/));
+  check(() => assert.throws(() => sync.replaceExact('absent', 'old', 'new'), /Missing/));
+  const mainPolicy = 'ROLE Frost: Lead and route, do not absorb specialist mandates: NEXUS mail; GRID infrastructure.\nAct only within the owned operation and applicable authorization.';
+  const mainPatch = sync.patchRoutingGuidance(mainPolicy, 'main');
+  check(() => {
+    assert(mainPatch.content.includes("PERSONA CONTEXT: Compose relevant expertise in Frost's single reasoning loop"));
+    assert(mainPatch.content.endsWith('Act only within the owned operation and applicable authorization.'));
+    assert.equal(mainPatch.beforeHash, sync.digest(mainPolicy));
+    assert.equal(mainPatch.afterHash, sync.digest(mainPatch.content));
+  });
+  const workerPolicy = 'Stay in this mandate; route another owner explicitly, never do their job or redelegate an SNFX-invoked specialist task. This workspace memory is not shared.\nExact action approval and private/work boundaries remain binding.';
+  const workerPatch = sync.patchRoutingGuidance(workerPolicy, 'worker');
+  check(() => {
+    assert(workerPatch.content.startsWith('As a bounded worker, execute only the assigned objective'));
+    assert(workerPatch.content.includes('This workspace memory is not shared.'));
+    assert(workerPatch.content.endsWith('Exact action approval and private/work boundaries remain binding.'));
+    assert.equal(workerPatch.beforeHash, sync.digest(workerPolicy));
+    assert.equal(workerPatch.afterHash, sync.digest(workerPatch.content));
+  });
+  check(() => assert.throws(() => sync.patchRoutingGuidance('no route', 'main'), /Missing/));
+  check(() => assert.throws(() => sync.patchRoutingGuidance(`${mainPolicy}\n${mainPolicy.split('\n')[0]}`, 'main'), /ambiguous/));
+  check(() => assert.throws(() => sync.patchRoutingGuidance(mainPolicy, 'unknown'), /main or worker/));
+  const message = `Instructions\nGovernance snapshot from canonical voice file, SHA256:${'a'.repeat(64)}.\nBEGIN CANONICAL VOICE SNAPSHOT\nOld voice\nEND CANONICAL VOICE SNAPSHOT\nJSON-only unchanged format.`;
+  const updated = sync.refreshSnapshot(message, sources[1]);
+  check(() => { assert(updated.endsWith('END CANONICAL VOICE SNAPSHOT\nJSON-only unchanged format.')); assert(updated.includes(sources[1].sha256)); assert(!updated.includes('Old voice')); });
+  check(() => assert.throws(() => sync.refreshSnapshot(message.replace('END CANONICAL', 'MISSING'), sources[1]), /Missing/));
+  const job = { id: 'fixture', configRevision: 'opaque-before', updatedAtMs: 1, enabled: true, payload: { kind: 'agentTurn', message, model: 'existing', tools: ['web_search'] }, delivery: { mode: 'none' }, nextRunAtMs: 42, state: { receipt: 'untouched' } };
+  check(() => assert.deepEqual(sync.cronMessagePatch(job, updated), { id: 'fixture', expectedConfigRevision: 'opaque-before', patch: { payload: { kind: 'agentTurn', message: updated } } }));
+  const afterJob = { ...job, configRevision: 'opaque-after', updatedAtMs: 2, payload: { ...job.payload, message: updated } };
+  check(() => assert(sync.verifyCronReadback(job, afterJob, updated)));
+  for (const mutation of [
+    { ...afterJob, enabled: false }, { ...afterJob, nextRunAtMs: 43 },
+    { ...afterJob, state: { receipt: 'changed' } },
+    { ...afterJob, payload: { ...afterJob.payload, tools: ['write'] } },
+    { ...afterJob, payload: { ...afterJob.payload, model: 'new' } },
+    { ...afterJob, delivery: { mode: 'announce' } },
+    { ...afterJob, configRevision: job.configRevision },
+  ]) check(() => assert.throws(() => sync.verifyCronReadback(job, mutation, updated), /semantics/));
+  check(() => assert.throws(() => sync.cronMessagePatch({ ...job, configRevision: undefined }, updated), /Missing revision/));
+  check(() => assert(sync.assertOwnerIdle([page], status, 7)));
+  for (const field of Object.keys(status.shutdownBudget.activeWork)) {
+    check(() => assert.throws(() => sync.assertOwnerIdle([page], { ...status, shutdownBudget: { ...status.shutdownBudget, activeWork: { ...status.shutdownBudget.activeWork, [field]: 1 } } }, 7), /Active/));
+  }
+  for (const mutation of [
+    { ...page, hasMore: true }, { ...page, totalCount: 2 },
+    { ...page, sessions: [{ key: 'agent:fixture:main' }] },
+    { ...page, sessions: [{ ...page.sessions[0], hasActiveRun: true }] },
+  ]) check(() => assert.throws(() => sync.assertOwnerIdle([mutation], status, 7), /Incomplete/));
+  check(() => assert.throws(() => sync.assertOwnerIdle([page], { ...status, pid: 8 }, 7), /identity/));
+  check(() => assert.throws(() => sync.assertOwnerIdle([page], { ...status, degradedPlugins: ['fixture'] }, 7), /degraded/));
+  check(() => assert.throws(() => sync.assertOwnerIdle([page], { ...status, shutdownBudget: { ...status.shutdownBudget, writeCustody: ['fixture'] } }, 7), /Active/));
+  const pages = [
+    { ...page, totalCount: 2, hasMore: true, nextOffset: 1 },
+    { ...page, totalCount: 2, sessions: [{ key: 'agent:other:main', hasActiveRun: false }] },
+  ];
+  check(() => assert(sync.assertOwnerIdle(pages, status, 7)));
+  check(() => assert.throws(() => sync.assertOwnerIdle([pages[0], { ...pages[1], sessions: page.sessions }], status, 7), /Incomplete/));
+  let actual = { content: 'Old file', hash: sync.digest('Old file'), missing: false };
+  let backedUp = false, idleCalls = 0;
+  const options = {
+    files: [{ agentId: 'fixture', name: 'SOUL.md', expectedHash: actual.hash, content: projection }],
+    read: async () => actual,
+    write: async target => { assert(backedUp); assert.equal(target.expectedHash, actual.hash); actual = { content: target.content, hash: sync.digest(target.content), missing: false }; },
+    idle: async () => { idleCalls++; sync.assertOwnerIdle([page], status, 7); },
+    backup: async rows => { assert.equal(rows[0].previous.content, 'Old file'); backedUp = true; },
+    verifySources: async () => {},
+  };
+  assert.deepEqual(await sync.applyFiles(options), ['fixture:SOUL.md']); checks++;
+  check(() => assert.equal(idleCalls, 2));
+  await assert.rejects(sync.applyFiles(options), /Changed/); checks++;
+  actual = { content: 'Old file', hash: sync.digest('Old file'), missing: false };
+  await assert.rejects(sync.applyFiles({ ...options, write: async () => { throw Error('CAS conflict'); } }), /CAS conflict/); checks++;
+  await assert.rejects(sync.applyFiles({ ...options, verifySources: async () => { throw Error('Stale source'); } }), /Stale/); checks++;
+  await assert.rejects(sync.applyFiles({ ...options, write: async () => {} }), /readback/); checks++;
+  console.log(`OpenClaw guidance sync: ${checks} checks passed`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
+  fs.rmSync(path.join(root, 'identity.md'));
+  fs.rmSync(path.join(root, 'voice.md'));
+  fs.rmdirSync(root);
+});

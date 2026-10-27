@@ -30,11 +30,18 @@ async function assertSafeUrl(rawUrl, lookup = dns.lookup) {
   let records;
   try {
     records = await lookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true, verbatim: true });
-  } catch {
-    throw new BrowserTaskUrlError('Destination resolves to a private or unavailable address');
+  } catch (error) {
+    const failure = new BrowserTaskUrlError('Browser destination DNS lookup failed');
+    failure.status = 503;
+    failure.code = 'browser_dns_unavailable';
+    failure.cause = error;
+    throw failure;
   }
-  if (!records.length || records.some((record) => isPrivateIp(record.address))) {
-    throw new BrowserTaskUrlError('Destination resolves to a private or unavailable address');
+  if (!records.length) {
+    throw new BrowserTaskUrlError('Browser destination has no DNS addresses');
+  }
+  if (records.some((record) => isPrivateIp(record.address))) {
+    throw new BrowserTaskUrlError('Destination resolves to a private address');
   }
   return url;
 }

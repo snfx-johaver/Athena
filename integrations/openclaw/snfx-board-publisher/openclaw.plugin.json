@@ -6,7 +6,7 @@
     "onStartup": true
   },
   "contracts": {
-    "tools": ["knowledge_search", "knowledge_get_document"]
+    "tools": ["knowledge_search", "knowledge_get_document", "presentation_catalog", "presentation_present_widget", "presentation_publish_board", "presentation_update_widget", "presentation_clear_widget"]
   },
   "name": "SNFX Board Publisher",
   "description": "Publishes completed private OpenClaw runs to canonical SNFX Command Centre agent boards.",
@@ -14,6 +14,20 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "nativePrimary": {
+        "type": "boolean",
+        "description": "Use explicit native presentation and Keeper; retire legacy contract-knowledge sync and automatic specialist board publishing."
+      },
+      "envoyVoicePath": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^/",
+        "description": "Explicit local read-only canonical voice file for ENVOY drafting. No installation-specific default."
+      },
+      "trustedSNFXDeviceId": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
       "endpoint": {
         "type": "string",
         "minLength": 1
@@ -72,6 +86,10 @@
     }
   },
   "uiHints": {
+    "envoyVoicePath": {
+      "label": "Local ENVOY voice file",
+      "help": "Absolute native path to preserved local public-writing guidance; alternatively set SNFX_ENVOY_VOICE_PATH."
+    },
     "endpoint": {
       "label": "SNFX board endpoint",
       "help": "HTTPS URL for the existing SNFX /api/frost/boards ingest route."

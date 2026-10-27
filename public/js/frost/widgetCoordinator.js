@@ -6,6 +6,13 @@
   'use strict';
 
   const TYPE = 'widget.present';
+  const UPDATE_TYPE = 'widget.update';
+  const CLEAR_TYPE = 'widget.clear';
+  const SOURCE_REFRESH_WIDGET_IDS = Object.freeze([
+    'clock', 'infrastructure', 'github', 'section-metrics',
+    ...['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator', 'grid',
+      'hearth', 'aureus', 'pulse', 'envoy'].map(id => `agent-${id}`),
+  ]);
   const VERSION = 1;
   const FLAG_ENV = 'FROST_WIDGET_PRESENTATION_SHADOW_ENABLED';
   const CLOCK_FLAG_ENV = 'FROST_CLOCK_COORDINATOR_ENABLED';
@@ -376,7 +383,10 @@
       return failure('unexpected_field', `Widget presentation field is not allowed: ${unexpected}`);
     }
     const read = key => descriptors[key] && descriptors[key].value;
-    if (read('type') !== TYPE) return failure('invalid_type', `Widget presentation type must be ${TYPE}`);
+    const type = read('type');
+    if (![TYPE, UPDATE_TYPE, CLEAR_TYPE].includes(type)) {
+      return failure('invalid_type', 'Widget presentation type is not supported');
+    }
     if (read('version') !== VERSION) return failure('invalid_version', `Widget presentation version must be ${VERSION}`);
 
     const requestId = read('requestId');
@@ -402,13 +412,19 @@
     if (!authorized || !authorized.has(widgetId)) {
       return failure('unauthorized_widget', `Widget is not authorized: ${widgetId}`);
     }
+    if (type === UPDATE_TYPE && !SOURCE_REFRESH_WIDGET_IDS.includes(widgetId)) {
+      return failure('update_unavailable', `Source refresh is unavailable for widget: ${widgetId}`);
+    }
 
     const behavior = read('behavior');
-    if (!Array.isArray(behavior) || behavior.length < 1 || behavior.length > ALLOWED_BEHAVIORS.size) {
+    if (type !== TYPE && behavior !== undefined) {
+      return failure('invalid_behavior', 'Widget update/clear does not accept presentation behaviors');
+    }
+    if (type === TYPE && (!Array.isArray(behavior) || behavior.length < 1 || behavior.length > ALLOWED_BEHAVIORS.size)) {
       return failure('invalid_behavior', 'Widget presentation behavior must be a non-empty bounded array');
     }
     const normalizedBehavior = [];
-    for (const item of behavior) {
+    for (const item of behavior || []) {
       if (typeof item !== 'string' || !ALLOWED_BEHAVIORS.has(item)) {
         return failure('invalid_behavior', `Widget presentation behavior is not allowed: ${String(item)}`);
       }
@@ -432,11 +448,11 @@
     }
 
     const action = {
-      type: TYPE,
+      type,
       version: VERSION,
       requestId,
       widgetId,
-      behavior: Object.freeze(normalizedBehavior),
+      ...(type === TYPE ? { behavior: Object.freeze(normalizedBehavior) } : {}),
       reason,
       source,
       ttlMs,
@@ -502,11 +518,23 @@
         if (onShadowAction) onShadowAction(validated.action);
         return { ok: true, mode: 'shadow', action: validated.action };
       },
+      async apply(action) {
+        const response = this.present(action);
+        if (!response.ok || response.mode !== 'active') return response;
+        try {
+          return { ...response, result: await response.result };
+        } catch (error) {
+          return failure('presentation_failed', error?.message || 'Widget operation failed');
+        }
+      },
     });
   }
 
   return Object.freeze({
     TYPE,
+    UPDATE_TYPE,
+    CLEAR_TYPE,
+    SOURCE_REFRESH_WIDGET_IDS,
     VERSION,
     FLAG_ENV,
     CLOCK_FLAG_ENV,

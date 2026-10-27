@@ -65,10 +65,11 @@ const MUTANTS = [
        + 'handler into the failure handler, which dispatches a second time',
     from: [
       '        }, function(err) {',
+      '          if (clearGeneration !== historyClearGeneration) return;',
       "          recordActivity('search', 'Search', query, performance.now() - searchStarted, false);",
       '          searchDiv.textContent = searchFailureSurface(err);',
       '        })',
-      '        .then(function() { doChat(); });',
+      '        .then(function() { if (clearGeneration === historyClearGeneration) doChat(); });',
     ].join('\n'),
     to: [
       '          doChat();',
@@ -105,11 +106,11 @@ const MUTANTS = [
     why: 'closing the double dispatch must not trade it for a stuck guard',
     from: [
       '        try {',
-      '          doChatInner();',
+      '          return doChatInner(turn, controller);',
       '        } catch (err) {',
     ].join('\n'),
     to: [
-      '        doChatInner();',
+      '        doChatInner(turn, controller);',
       '        if (false) {',
     ].join('\n'),
   },
@@ -126,6 +127,20 @@ const MUTANTS = [
        + 'passes a naive both-arms test while losing the surface entirely',
     from: '          searchDiv.textContent = searchFailureSurface(err);\n',
     to: '',
+  },
+  {
+    name: 'promote third-party search snippets to system role',
+    why: 'untrusted search content must not outrank system source policy',
+    from: "var msg = { role: 'user', content: fullContent, searchContext: true };",
+    to: "var msg = { role: 'system', content: fullContent, searchContext: true };",
+  },
+  {
+    name: 'place search snippets after the current user question',
+    why: 'the actual user request must remain the latest user message',
+    from: 'chatHistory.splice(latestUserIndex < 0 ? chatHistory.length : latestUserIndex,\n'
+        + '                0, contextMessage);',
+    to: 'chatHistory.splice(latestUserIndex < 0 ? chatHistory.length : latestUserIndex + 1,\n'
+        + '                0, contextMessage);',
   },
 ];
 

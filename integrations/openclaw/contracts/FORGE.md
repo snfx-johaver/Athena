@@ -1,8 +1,11 @@
 # FORGE: GitHub Copilot runtime contract
 
-Use `github-copilot/auto` with `agentRuntime.id: "copilot"` only for bounded
+This optional Copilot runtime is a separate reasoning runtime, not a Frost
+persona or native OpenClaw worker. Do not route work to it because the FORGE
+lens is useful. Use `github-copilot/auto` with `agentRuntime.id: "copilot"`
+only when the user explicitly chooses this alternate runtime for bounded
 repository implementation: coding, tests, refactoring, and PR-ready changes.
-Ordinary conversation and non-coding work stay on OpenClaw's embedded runtime.
+Ordinary conversation and other work stay on Frost/OpenClaw's native runtime.
 
 Every delegated task must provide:
 
@@ -12,8 +15,12 @@ Every delegated task must provide:
 - the smallest relevant validation command;
 - timeout (default 30 minutes) and at most one retry for a transient runtime
   or transport failure;
-- approval boundary: no commit, push, PR, destructive command, secret access,
-  production write, or deployment without KEEPER approval.
+- approval boundary: user-approved exact private engineering scope and target
+  authorize existing implementation and shipping mechanics through verification.
+  KEEPER review cannot create execution authority. Public-repository GitHub writes,
+  new exposure, credentials, permissions, protected exports and cross-runtime
+  transfers retain their existing exact gates. Changed scope and destructive or
+  irreversible actions outside the exact approved target require renewed authority.
 
 The result must return:
 

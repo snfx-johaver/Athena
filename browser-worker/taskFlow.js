@@ -48,12 +48,18 @@ async function runBrowserTaskSteps(job, options) {
   while (job.step < options.maxSteps && options.now() < options.deadline) {
     if (job.cancelled) throw new Error('Task stopped');
     await options.waitIfPaused(job);
-    const current = await options.snapshot(job);
+    if (job.cancelled) throw new Error('Task stopped');
+    if (options.now() >= options.deadline) break;
     const controlVersion = job.controlVersion;
+    const current = await options.snapshot(job);
+    if (job.cancelled) throw new Error('Task stopped');
+    if (job.controlVersion !== controlVersion) continue;
+    if (options.now() >= options.deadline) break;
     const action = await options.plan(job, current);
     await options.waitIfPaused(job);
     if (job.cancelled) throw new Error('Task stopped');
     if (job.controlVersion !== controlVersion) continue;
+    if (options.now() >= options.deadline) break;
     if (action.type === 'finish') {
       job.result = String(action.summary || '').slice(0, 2000);
       job.status = 'awaiting_followup';
@@ -66,7 +72,14 @@ async function runBrowserTaskSteps(job, options) {
       ref: action.ref || null,
       url: action.url || null,
     });
-    await options.execute(job, action);
+    const outcome = await options.execute(job, action);
+    if (job.cancelled) throw new Error('Task stopped');
+    if (outcome && outcome.denied) {
+      job.result = 'The action was not approved. The proposed action was not sent; this browser turn has ended.';
+      job.status = 'awaiting_followup';
+      options.addEvent(job, 'awaiting-followup', job.result);
+      if (!await options.waitForFollowup(job, options.deadline)) return;
+    }
   }
   throw new Error(job.step >= options.maxSteps
     ? 'Browser task reached its step limit'

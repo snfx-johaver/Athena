@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 12);
+    assert.strictEqual(staged.files.length, 20);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -49,6 +49,25 @@ async function main() {
         const consumer = await import(${JSON.stringify(consumerUrl)});
         assert.equal(entry.default.id, 'snfx-board-publisher');
         assert.equal(typeof consumer.createActionConsumer, 'function');
+        for (const nativePrimary of [false, true]) {
+          const tools = [], services = [], hooks = [], methods = [];
+          entry.default.register({
+            pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/boards', nativePrimary },
+            runtime: {},
+            logger: { error() {}, info() {} },
+            registerTool(definition, options) { tools.push(...(options?.names || [definition.name])); },
+            registerService(service) { services.push(service.id); },
+            registerGatewayMethod(name) { methods.push(name); },
+            on(name) { hooks.push(name); },
+          });
+          assert.ok(tools.includes('presentation_publish_board'));
+          assert.ok(tools.includes('presentation_present_widget'));
+          assert.equal(tools.includes('knowledge_search'), !nativePrimary);
+          assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
+          assert.equal(hooks.includes('agent_end'), !nativePrimary);
+          assert.equal(services.length, nativePrimary ? 2 : 3);
+          assert.equal(methods.length, 1, 'explicit site drafting adapter is retained');
+        }
         require(${JSON.stringify(path.join(extension, 'safe-mcp-catalogue.cjs'))}).loadPolicy();
         console.log('STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok');
       })().catch(error => { console.error(error); process.exitCode = 1; });
@@ -65,6 +84,10 @@ async function main() {
       'safe-mcp-catalogue.cjs',
       'hearth-messaging-contract.cjs',
       'openclaw-mcp-catalogue.policy.json',
+      'envoy-draft-contract.cjs',
+      'envoy-preview-result.cjs',
+      'widget-coordinator.cjs',
+      'frost-executive-metadata.cjs',
     ]) {
       const missing = path.join(extension, dependency);
       const saved = fs.readFileSync(missing);
@@ -82,7 +105,7 @@ async function main() {
     const restored = probe();
     assert.strictEqual(restored.status, 0, restored.stderr);
     assert.match(restored.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
-    console.log('OpenClaw standalone package: entry/consumer import, exact policy, three missing-dependency controls, restoration passed (host SDK fixture only).');
+    console.log('OpenClaw standalone package: entry/consumer import, exact policy, missing-dependency controls, restoration passed (host SDK fixture only).');
   } finally {
     fs.rmSync(packageRoot, { recursive: true, force: true });
   }
@@ -137,8 +160,55 @@ async function main() {
   assert.strictEqual(board.metadata.executive.schema_version, 1);
   assert.strictEqual(board.metadata.executive.as_of.length > 0, true);
   assert.strictEqual(board.synopsis.status, 'blue');
+  const numericZero = boardPayload({
+    agentId: 'grid', context: {},
+    event: { success: true, messages: [{ role: 'assistant', content: 'Measured no errors.' }],
+      board: { executive: { kpis: [{ id: 'errors', label: 'Errors', value: 0 }] } } },
+  });
+  assert.strictEqual(numericZero.metadata.executive.kpis[0].value, '0');
   assert.match(board.body_md, /Plan my day/);
   assert.match(board.body_md, /Done\./);
+
+  const preview = JSON.stringify({
+    agent: 'envoy', status: 'preview', title: 'Public source preview', body: 'x'.repeat(950),
+    sources: ['https://example.org/report'], approval_required: true, scheduled_at: null, published: false,
+  });
+  assert.ok(preview.length <= 1200);
+  const resultText = `\`\`\`json\n${preview}\n\`\`\``;
+  const longRequest = 'r'.repeat(19000);
+  const preserved = boardPayload({
+    agentId: 'envoy',
+    event: {
+      success: true, runId: 'hook-run-fixture', prompt: longRequest,
+      messages: [{ role: 'assistant', content: resultText }],
+    },
+    context: { sessionKey: 'agent:envoy:cron:job-fixture:run:session-fixture' },
+  });
+  assert.ok(preserved.body_md.length <= 20000, 'The existing body ceiling must not increase');
+  assert.strictEqual(preserved.body_md.slice(preserved.body_md.lastIndexOf('\n## Result\n') + 11), resultText);
+  assert.deepStrictEqual(preserved.metadata.content_truncation, { request: true, result: false });
+  assert.match(preserved.body_md, /Request truncated to reserve the result/);
+  const oldBody = `# Latest OpenClaw activity\n${longRequest}\n## Result\n${resultText}`.slice(0, 20000);
+  assert.notStrictEqual(oldBody.slice(oldBody.lastIndexOf('\n## Result\n') + 11), resultText,
+    'Planted original prefix-slice control must lose the final result');
+  const oversized = boardPayload({
+    agentId: 'envoy',
+    event: {
+      success: true, prompt: 'p'.repeat(100000),
+      messages: [{ role: 'assistant', content: 'a'.repeat(100000) }],
+    },
+    context: {},
+  });
+  assert.ok(oversized.body_md.length <= 20000);
+  assert.deepStrictEqual(oversized.metadata.content_truncation, { request: true, result: true });
+  assert.match(oversized.body_md, /Result truncated to the board body limit/);
+  assert.match(oversized.body_md, /Request truncated to reserve the result/);
+  const requestOnly = boardPayload({
+    agentId: 'envoy', event: { success: false, prompt: 'p'.repeat(100000) }, context: {},
+  });
+  assert.ok(requestOnly.body_md.length <= 20000);
+  assert.deepStrictEqual(requestOnly.metadata.content_truncation, { request: true, result: false });
+  assert.strictEqual(board.metadata.content_truncation, undefined);
 
   const failed = boardPayload({
     agentId: 'sentinel',
@@ -181,6 +251,321 @@ async function main() {
   });
   assert.strictEqual(structured.metadata.executive.items[0].id, 'service-check');
   assert.strictEqual(structured.metadata.action_items[0].id, 'service-check');
+  const encoded = boardPayload({
+    agentId: 'curator', event: { success: true, messages: [{
+      role: 'assistant', content: JSON.stringify({ status: 'fulfilled', summary: 'Two imports are blocked.' }),
+    }] }, context: {},
+  });
+  assert.equal(encoded.summary, 'Two imports are blocked.');
+  assert.equal(encoded.metadata.executive.items[0].detail, 'Two imports are blocked.');
+  assert.equal(encoded.metadata.executive.items[0].status, 'done');
+  assert.deepEqual(encoded.synopsis.items, [], 'A completed observation is not an open obligation');
+  assert.ok(Date.parse(encoded.metadata.executive.stale_after) > Date.parse(encoded.metadata.executive.as_of));
+  const explanation = boardPayload({
+    agentId: 'nexus', event: { success: true, messages: [{
+      role: 'assistant', content: 'Current responsibilities: calendar and mail.',
+    }] }, context: {},
+  });
+  assert.deepEqual(explanation.metadata.executive.items, []);
+  const jsonExecutive = boardPayload({
+    agentId: 'grid', event: { success: true, messages: [{
+      role: 'assistant', content: JSON.stringify({
+        executive: { headline: 'Two services need attention', items: [
+          { id: 'service-down', type: 'issue', title: 'Restore the media server', status: 'open', priority: 'high' },
+        ] },
+      }),
+    }] }, context: {},
+  });
+  assert.equal(jsonExecutive.metadata.executive.items[0].id, 'service-down');
+  assert.equal(jsonExecutive.summary, 'Two services need attention');
+
+  const { buildRuntimeBoards, messagingStatus, publishBoards, settleSources, collectRuntimeSources } = require('../integrations/openclaw/publish-runtime-boards');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'),
+    /^COPY integrations\/openclaw\/publish-runtime-boards\.js \.\/integrations\/openclaw\/publish-runtime-boards\.js$/m,
+    'The actual production image must contain the scheduled board producer');
+  assert.deepEqual(messagingStatus('- Connected: Yes\n- Pending Approvals: 0'), { connected: true, approvals: 0 });
+  assert.deepEqual(messagingStatus('Connected: No\nPending Approvals: 3'), { connected: false, approvals: 3 });
+  assert.deepEqual(messagingStatus('Status unavailable'), { connected: null, approvals: null });
+  const at = '2026-10-11T19:30:00.000Z';
+  const observed = {
+    library: { sections: [{ items: 785 }, { items: 36 }] },
+    downloads: {
+      radarr: [{ title: 'A movie', trackedDownloadState: 'importBlocked' }],
+      sonarr: [{ title: 'An episode', trackedDownloadState: 'importPending' }],
+    },
+    movieSubtitles: { totalMissing: 41 }, episodeSubtitles: { totalMissing: 0 },
+    sessions: { activeSessions: 0 },
+    hub: { state: 'live', detail: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99, upstreams: [] } },
+    gateway: { reachable: true, pluginErrors: 0 },
+    messaging: { connected: true, approvals: 0 }, home: { connected: true, badges: [] },
+    memoryStorePresent: false,
+  };
+  const snapshots = buildRuntimeBoards(observed, at);
+  assert.equal(snapshots.length, 4);
+  assert.ok(snapshots.every(snapshot => snapshot.visibility === 'private'));
+  const curator = snapshots.find(snapshot => snapshot.agent_key === 'curator');
+  assert.match(curator.summary, /1 blocked import/);
+  assert.ok(curator.metadata.executive.items.some(entry => /A movie/.test(entry.title)));
+  assert.ok(curator.metadata.executive.kpis.some(entry => entry.id === 'active-playback' && entry.value === '0'));
+  assert.doesNotMatch(snapshots.map(snapshot => snapshot.body_md).join('\n'), /Guardrails|## Role|reverse.proxy|how.*works/i);
+  const second = buildRuntimeBoards(observed, '2026-10-11T20:30:00.000Z');
+  assert.deepEqual(curator.metadata.executive.items.map(entry => entry.id),
+    second[0].metadata.executive.items.map(entry => entry.id));
+  const unavailable = buildRuntimeBoards({}, at);
+  assert.ok(unavailable.every(snapshot => snapshot.metadata.executive.items.length > 0));
+  assert.ok(unavailable.every(snapshot => snapshot.metadata.executive.kpis.length === 0));
+  assert.doesNotMatch(unavailable.map(snapshot => snapshot.summary).join('\n'), /healthy|no alerts|store is present/i);
+  assert.ok(unavailable.every(snapshot => snapshot.synopsis.status === 'grey'));
+  assert.ok(unavailable.every(snapshot => snapshot.summary.startsWith('Under construction:')));
+  assert.match(unavailable[1].body_md, /availability is unknown/);
+  assert.doesNotMatch(unavailable[1].body_md, /OpenClaw is not responding/);
+  const quiet = buildRuntimeBoards({
+    ...observed, library: { sections: [] }, downloads: { radarr: [], sonarr: [] },
+    movieSubtitles: { totalMissing: 0 }, episodeSubtitles: { totalMissing: 0 },
+    home: { connected: true, badges: [], alertSignals: [
+      'binary_sensor.all_smoke_sensors', 'binary_sensor.all_water_sensors',
+      'binary_sensor.all_doors', 'binary_sensor.all_windows',
+    ].map(id => ({ id, label: id, state: 'off' })) }, agentFailures: [],
+  }, at);
+  assert.ok(quiet[0].metadata.executive.source_sections.every(section => section.state === 'available'));
+  assert.ok(quiet[0].metadata.executive.kpis.every(kpi => kpi.value === '0'));
+  assert.ok(quiet[2].metadata.executive.source_sections.every(section => section.state === 'available'));
+  assert.doesNotMatch(quiet[2].summary, /Under construction/);
+  assert.equal(snapshots[2].metadata.executive.source_sections.filter(section => section.state === 'unavailable').length, 4,
+    'A connected home snapshot with no alert readings is not proof of clear sensors');
+  const activeAlert = buildRuntimeBoards({ ...observed, home: { connected: true, alertSignals: [
+    { id: 'binary_sensor.all_smoke_sensors', label: 'Smoke', state: 'on', href: '/household' },
+  ] } }, at)[2];
+  assert.ok(activeAlert.metadata.executive.items.some(entry => entry.priority === 'critical' && /Smoke/.test(entry.title)));
+  const downloadsOf = downloads => {
+    const board = buildRuntimeBoards({ ...observed, downloads }, at)[0].metadata.executive;
+    return { board, section: board.source_sections.find(entry => entry.id === 'downloads') };
+  };
+  const mixed = downloadsOf({
+    radarr: [{ title: 'Known', trackedDownloadState: 'importBlocked' }],
+    sonarr: [{ title: 'No state' }, { title: 'Pending', trackedDownloadState: 'importPending' },
+      { title: 'Errored, no state', errorMessage: 'x' }],
+  });
+  assert.equal(mixed.section.state, 'available', 'One omitted optional state must not reject the whole queue');
+  assert.match(mixed.section.detail, /lower bounds/);
+  assert.equal(mixed.board.kpis.find(kpi => kpi.id === 'blocked-imports-sample').value, '2');
+  assert.equal(mixed.board.kpis.find(kpi => kpi.id === 'pending-imports-sample').value, '1');
+  assert.match(mixed.board.kpis.find(kpi => kpi.id === 'pending-imports-sample').label, /^At least/);
+  assert.equal(mixed.board.kpis.find(kpi => kpi.id === 'unknown-state-imports-sample').value, '2');
+  assert.ok(mixed.board.items.some(entry => entry.id === 'downloads-unknown-state'));
+  const allKnown = downloadsOf({ radarr: [{ title: 'A', trackedDownloadState: 'downloading' }], sonarr: [] });
+  assert.equal(allKnown.section.state, 'available');
+  assert.ok(!allKnown.board.kpis.some(kpi => kpi.id === 'unknown-state-imports-sample'));
+  assert.doesNotMatch(allKnown.board.kpis.find(kpi => kpi.id === 'pending-imports-sample').label, /^At least/);
+  const untitled = downloadsOf({ radarr: [{}, {}], sonarr: [] });
+  assert.equal(untitled.board.kpis.find(kpi => kpi.id === 'unknown-state-imports-sample').value, '2');
+  for (const bad of [
+    { radarr: [{ trackedDownloadState: 7 }], sonarr: [] },
+    { radarr: ['text'], sonarr: [] },
+    { radarr: [null], sonarr: [] },
+    { radarr: { error: 'backend failed' }, sonarr: [] },
+    { radarr: [] },
+  ]) {
+    const result = downloadsOf(bad);
+    assert.equal(result.section.state, 'unavailable', JSON.stringify(bad));
+    assert.ok(!result.board.kpis.some(kpi => /imports-sample/.test(kpi.id)));
+  }
+  const old = '2026-10-11T10:00:00.000Z';
+  const staleSource = buildRuntimeBoards({ ...observed, sourceTimes: { gateway: old } }, at)[1];
+  assert.equal(staleSource.metadata.executive.source_sections.find(section => section.id === 'gateway').state, 'stale');
+  assert.equal(staleSource.metadata.executive.kpis.find(kpi => kpi.id === 'plugin-errors').measured_at, old);
+  const sourceErrors = [];
+  const settled = await settleSources({
+    library: async () => { throw new Error('SOURCE_FAILURE_CONTROL'); },
+    gateway: async () => ({ reachable: true, pluginErrors: 0 }),
+    home: async () => ({ connected: true, checkedAt: 'invalid-date' }),
+  }, message => sourceErrors.push(message));
+  assert.equal(settled.values.library, null);
+  assert.equal(settled.sourceStates.library.state, 'error');
+  assert.equal(settled.values.gateway.pluginErrors, 0);
+  assert.equal(settled.sourceStates.home.state, 'error');
+  assert.equal(sourceErrors.length, 2);
+  assert.ok(!JSON.stringify(settled).includes('SOURCE_FAILURE_CONTROL'));
+  const splitSources = buildRuntimeBoards({ ...settled.values, ...settled, sourceTimes: {} }, at);
+  assert.equal(splitSources[0].metadata.executive.source_sections.find(section => section.id === 'library').state, 'error');
+  assert.equal(splitSources[1].metadata.executive.source_sections.find(section => section.id === 'gateway').state, 'available');
+
+  const mcp = require('../lib/mcpClient');
+  const declaration = { name: 'media__get_library', inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true } };
+  let discoveryResult = { tools: [declaration] };
+  const discoveryOptions = {
+    requireComplete: true,
+    fetchImpl: async (_url, request) => {
+      assert.equal(JSON.parse(request.body).method, 'tools/list', 'Discovery must not execute an operation');
+      return { ok: true, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: discoveryResult }) };
+    },
+  };
+  const discoveryServers = [{ enabled: true, name: 'fixture', url: 'http://fixture.invalid/mcp' }];
+  const completeDiscovery = await mcp.listTools(discoveryServers, discoveryOptions);
+  assert.equal(completeDiscovery.ok, true);
+  assert.deepEqual(completeDiscovery.errors, []);
+  for (const invalid of [
+    { tools: [declaration], nextCursor: 'UNREAD_SECOND_PAGE_CONTROL' },
+    { tools: [declaration], nextCursor: null },
+    { tools: {} },
+    { tools: [{ ...declaration, inputSchema: { type: 'array' } }] },
+    { tools: [{ ...declaration, inputSchema: { type: 'object', properties: [] } }] },
+    { tools: [{ ...declaration, annotations: { readOnlyHint: 'true' } }] },
+    { tools: [{ ...declaration, annotations: { readOnlyHint: true, destructiveHint: true } }] },
+    { tools: [declaration, { inputSchema: { type: 'object' } }] },
+  ]) {
+    discoveryResult = invalid;
+    const strict = await mcp.listTools(discoveryServers, discoveryOptions);
+    assert.equal(strict.ok, false);
+    assert.equal(strict.tools.length, 0);
+    assert.equal(strict.errors[0].reason, 'bad_body');
+  }
+  discoveryResult = { tools: [declaration], nextCursor: 'UNREAD_SECOND_PAGE_CONTROL' };
+  const legacyDiscovery = await mcp.listTools(discoveryServers, { ...discoveryOptions, requireComplete: false });
+  assert.equal(legacyDiscovery.ok, true, 'Opt-in strict publisher admission must not change interactive clients');
+  assert.equal(legacyDiscovery.tools.length, 1, 'The pagination failing control must contain an otherwise usable first page');
+  const architecture = require('../lib/architectureStatus');
+  const gatewayApi = require('../lib/openclawGateway');
+  const gatewaySettings = require('../lib/gatewayIntegrationSettings');
+  const homeApi = require('../lib/homeAssistantWidget');
+  const dal = require('../migrate/dal');
+  const mocks = [
+    [mcp, 'listTools'], [mcp, 'callTool'], [architecture, 'probeMcpHub'],
+    [gatewayApi, 'getGatewayStatus'], [gatewaySettings, 'applyGatewayRuntimeEnv'],
+    [homeApi, 'loadHomeAssistantSnapshot'], [dal, 'getPool'],
+  ].map(([target, key]) => ({ target, key, original: target[key] }));
+  const consoleError = console.error;
+  try {
+    const calls = [];
+    const names = ['media__get_library', 'media__get_download_status', 'media__get_subtitle_status',
+      'media__get_active_sessions', 'whatsapp__get_connection_status'];
+    let readOnly = true, warnings = [], errors = [], catalogueOk = true;
+    mcp.listTools = async (_servers, options) => {
+      assert.equal(options.requireComplete, true, 'Automatic collection must require complete discovery');
+      return { ok: catalogueOk, tools: names.map(name => ({ name, annotations: { readOnlyHint: readOnly } })),
+        routes: Object.fromEntries(names.map(name => [name, {}])), warnings, errors };
+    };
+    mcp.callTool = async (_route, name, args) => {
+      calls.push({ name, args });
+      const values = { media__get_library: observed.library, media__get_download_status: observed.downloads,
+        media__get_subtitle_status: { totalMissing: 0 }, media__get_active_sessions: { activeSessions: 0 } };
+      return { ok: true, text: name === 'whatsapp__get_connection_status'
+        ? 'Connected: Yes\nPending Approvals: 0' : JSON.stringify(values[name]) };
+    };
+    architecture.probeMcpHub = async () => observed.hub;
+    gatewayApi.getGatewayStatus = async () => observed.gateway;
+    gatewaySettings.applyGatewayRuntimeEnv = () => {};
+    homeApi.loadHomeAssistantSnapshot = async () => ({ connected: true, badges: [], alertSignals: [] });
+    dal.getPool = () => ({ query: async sql => ({ rows: sql.includes('to_regclass') ? [{ present: false }] : [] }) });
+    console.error = () => {};
+    const collected = await collectRuntimeSources({ integrations: {} }, {});
+    assert.equal(calls.length, 6);
+    assert.equal(collected.sessions.activeSessions, 0);
+    assert.equal(collected.memoryStorePresent, false);
+    assert.deepEqual(collected.sourceStates, {});
+    assert.ok(Date.parse(collected.sourceTimes.sessions) > 0);
+    for (const declaration of [false, undefined]) {
+      readOnly = declaration;
+      calls.length = 0;
+      const disabled = await collectRuntimeSources({ integrations: {} }, {});
+      assert.equal(calls.length, 0, 'Absent or negative read-only metadata cannot authorize source collection');
+      assert.equal(disabled.sourceStates.library.state, 'disabled');
+      assert.equal(disabled.gateway.reachable, true);
+    }
+    readOnly = true;
+    warnings = ['Duplicate tool "media__get_library" from other source was dropped'];
+    calls.length = 0;
+    const conflicted = await collectRuntimeSources({ integrations: {} }, {});
+    assert.equal(calls.length, 0);
+    assert.equal(conflicted.sourceStates.library.state, 'error');
+    warnings = [];
+    for (const discovery of [
+      { ok: false, errors: [] },
+      { ok: true, errors: [{ reason: 'http_error' }] },
+      { ok: true, errors: [{ reason: 'bad_body' }] },
+      { ok: true, errors: undefined },
+    ]) {
+      catalogueOk = discovery.ok;
+      errors = discovery.errors;
+      calls.length = 0;
+      const incomplete = await collectRuntimeSources({ integrations: {} }, {});
+      assert.equal(calls.length, 0, 'Failed/partial discovery cannot authorize calls to otherwise advertised tools');
+      assert.equal(incomplete.sourceStates.library.state, 'error');
+      assert.equal(incomplete.gateway.reachable, true, 'Independent non-catalogue evidence remains usable');
+    }
+    catalogueOk = true;
+    errors = [];
+    dal.getPool = () => ({ query: async () => { throw new Error('DATABASE_FAILURE_CONTROL'); } });
+    const independent = await collectRuntimeSources({ integrations: {} }, {});
+    assert.equal(independent.gateway.reachable, true);
+    assert.equal(independent.sourceStates.memory.state, 'error');
+    assert.equal(independent.sourceStates.agentFailures.state, 'error');
+    assert.equal(independent.sessions.activeSessions, 0);
+  } finally {
+    for (const { target, key, original } of mocks) target[key] = original;
+    console.error = consoleError;
+  }
+  const fetchReceipt = value => async () => ({ ok: true, json: async () => value });
+  const receipt = {
+    accepted: 4, rejected: 0,
+    results: snapshots.map(snapshot => ({ slug: snapshot.slug, agent_key: snapshot.agent_key, visibility: 'private' })),
+  };
+  await publishBoards(snapshots, 'https://example.test/boards', 'test-only', fetchReceipt(receipt));
+  for (const mutation of [
+    { ...receipt, results: [] }, { ...receipt, accepted: 0 },
+    { ...receipt, results: receipt.results.map(row => ({ ...row, agent_key: null })) },
+    { ...receipt, results: receipt.results.map(row => ({ ...row, visibility: 'public' })) },
+  ]) await assert.rejects(publishBoards(snapshots, 'https://example.test/boards', 'test-only', fetchReceipt(mutation)),
+    /acknowledge|identity mismatch/);
+
+  const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const refreshStart = client.indexOf('  function frostScheduleBoardRefresh() {');
+  const refreshEnd = client.indexOf('  async function loadFrostCommand(', refreshStart);
+  assert.ok(refreshStart > 0 && refreshEnd > refreshStart);
+  const refreshSource = client.slice(refreshStart, refreshEnd);
+  const timers = new Map();
+  const projections = [];
+  let nextTimer = 0;
+  let responseFactory = async () => ({ ok: true, json: async () => ({ boards: [curator], tabs: [] }) });
+  const documentFixture = { visibilityState: 'visible' };
+  const refreshHarness = new Function('window', 'document', 'fetch', 'frostSetTab', 'console', `
+    let frostState = { loaded: true, data: null, activeTab: 'curator', activeBoard: 'openclaw-curator-library', activeView: 'executive' };
+    let frostBoardPollTimer = null;
+    function resetFrostCommand() { frostState = { loaded: false }; }
+    ${refreshSource}
+    return {
+      schedule: frostScheduleBoardRefresh,
+      state: () => frostState,
+      replace: value => { frostState = value; }
+    };
+  `)(
+    { setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; } },
+    documentFixture, () => responseFactory(),
+    (...args) => projections.push(args), { warn: () => {} },
+  );
+  refreshHarness.schedule();
+  refreshHarness.schedule();
+  assert.equal(timers.size, 1, 'Only one board-refresh timer is allowed');
+  await timers.get(1)();
+  assert.equal(refreshHarness.state().data.boards[0].slug, curator.slug);
+  assert.equal(projections[0][0], 'curator');
+  assert.equal(projections[0][3].preservePanelState, true);
+  documentFixture.visibilityState = 'hidden';
+  responseFactory = () => { throw new Error('A hidden page must not request boards'); };
+  await timers.get(2)();
+  assert.equal(projections.length, 1);
+  documentFixture.visibilityState = 'visible';
+  let resolveResponse;
+  responseFactory = () => new Promise(resolve => { resolveResponse = resolve; });
+  const pendingRefresh = timers.get(3)();
+  const replacement = { loaded: false, data: null };
+  refreshHarness.replace(replacement);
+  resolveResponse({ ok: true, json: async () => ({ boards: [], tabs: [] }) });
+  await pendingRefresh;
+  assert.equal(refreshHarness.state(), replacement);
+  assert.equal(projections.length, 1, 'Late board data cannot cross an account reset');
+  assert.equal(timers.size, 3, 'Old-account refresh cannot schedule another timer');
 
   for (const content of ['NO_REPLY', '  HEARTBEAT_OK\n', '', [{ type: 'text', text: 'NO_REPLY' }]]) {
     assert.strictEqual(boardPayload({
@@ -210,6 +595,11 @@ async function main() {
   assert.deepStrictEqual(pluginManifest.contracts.tools, [
     'knowledge_search',
     'knowledge_get_document',
+    'presentation_catalog',
+    'presentation_present_widget',
+    'presentation_publish_board',
+    'presentation_update_widget',
+    'presentation_clear_widget',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -224,7 +614,16 @@ async function main() {
     .replace(catalogueDependency, 'const collectCatalogue = () => ({ servers: [] });')
     .replace('"./payload.mjs"', JSON.stringify(moduleUrl.href))
     .replace('"./action-consumer.mjs"', JSON.stringify(actionModuleUrl.href))
-    .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))));
+    .replace('"./envoy-draft.mjs"', JSON.stringify(pathToFileURL(path.join(
+      __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft.mjs'
+    )).href))
+    .replace('"./envoy-draft-rpc.mjs"', JSON.stringify(pathToFileURL(path.join(
+      __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft-rpc.mjs'
+    )).href))
+    .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))
+    .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'presentation.mjs'
+    )).href))));
   let handler;
   const services = [];
   const tools = [];
@@ -237,7 +636,12 @@ async function main() {
     },
     on: (event, callback) => { assert.strictEqual(event, 'agent_end'); handler = callback; },
     registerService: (value) => { services.push(value); },
-    registerTool: (value) => { tools.push(value); },
+    registerGatewayMethod: (name, callback, options) => {
+      assert.strictEqual(name, 'snfx.envoyDraft.prepare');
+      assert.strictEqual(typeof callback, 'function');
+      assert.strictEqual(options.scope, 'operator.write');
+    },
+    registerTool: (value) => { tools.push(value.create ? value.create({}) : value); },
     runtime: { subagent: { complete: async () => ({ text: '{}' }) } },
     logger: { info: (text) => logs.push(text), error: (text) => logs.push(text) },
   });
@@ -246,6 +650,11 @@ async function main() {
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
     'knowledge_get_document',
     'knowledge_search',
+    'presentation_catalog',
+    'presentation_clear_widget',
+    'presentation_present_widget',
+    'presentation_publish_board',
+    'presentation_update_widget',
   ]);
   assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
     servers: [
@@ -527,7 +936,7 @@ async function main() {
       assert.match(message, /Approved message target: Joris/);
       assert.match(
         message,
-        /Contract tools: \["searxng__search","ollama__\*","knowledge_search","knowledge_get_document"\]/
+        /Contract tools: \["web_search","ollama__\*","knowledge_search","knowledge_get_document"\]/
       );
       return {
         text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',

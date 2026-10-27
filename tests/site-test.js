@@ -119,7 +119,7 @@ async function testAuthFlow() {
   log(badLogin.status === 401, `Bad login → ${badLogin.status}`);
 
   // Login with correct creds (uses env var credentials)
-  const user = process.env.ADMIN_USER || 'homeadmin';
+  const user = process.env.ADMIN_USER || 'admin';
   const pass = process.env.ADMIN_PASS;
   if (!pass) {
     console.log('    ⚠ Set ADMIN_PASS env var to run authenticated tests');

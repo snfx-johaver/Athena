@@ -1,0 +1,92 @@
+<div class="bus">
+  <b>Status sources.</b> The page distinguishes live measurements, implemented
+  code paths, configuration facts and deliberately unmeasured dependencies.
+  Version and Node runtime values come directly from the serving process.
+</div>
+
+<div class="zone green">
+  <h2>Live measurements</h2>
+  <table>
+    <tr><th>Source</th><th>What it supports</th><th>Failure meaning</th></tr>
+    <tr><td>SNFX process</td><td>Public site, Command Centre, Agent API and Admin nodes.</td><td>If this authenticated page was served, the process is live.</td></tr>
+    <tr><td>HTTP probes</td><td>Configured local inference and hub endpoints.</td><td>Non-success or timeout is down; no configured probe is unknown.</td></tr>
+    <tr><td>MCP hub health</td><td>Current upstream readiness, tool count and registry generation.</td><td>Hub unavailable or unidentified is unknown unless a verified hub fails.</td></tr>
+    <tr><td>Log plane</td><td>Recent container activity.</td><td>Recent logs prove logging, not service health; silence means unknown, never down.</td></tr>
+    <tr><td>Gateway / Hermes status</td><td>Paired Gateway protocol handshake and authenticated Hermes model response, with available version and latency.</td><td>A responding HTTP front door is not a Gateway handshake. An unavailable status endpoint is unmeasured.</td></tr>
+    <tr><td>Stack Pulse</td><td>Linux host load and the process-wide XTTS queue depth / peak.</td><td>Unsupported host readings are absent. Queue depth is a snapshot, not throughput.</td></tr>
+    <tr><td>Infrastructure widget providers</td><td>Linux CPU / uptime, configured external Unraid metrics, and Synology external metrics or Home Assistant sensors.</td><td>Missing metrics remain unmeasured. Resource utilization does not prove overall host health.</td></tr>
+    <tr><td>Process telemetry</td><td>Uptime, heap and the DAL's database connection flag.</td><td>The connection flag is process state, not a new database query.</td></tr>
+    <tr><td>Curator media probes</td><td>Plex library counts, Seerr's bounded request sample, Sonarr / Radarr inventory and queues, and Kometa run summaries.</td><td>Loaded when a media component is inspected, then refreshed while its popup is open. Available, degraded and unavailable remain distinct; a Kometa log file is not proof its process is healthy.</td></tr>
+  </table>
+</div>
+
+<div class="zone cyan">
+  <h2>Implemented paths</h2>
+  <div class="grid g3">
+    <div class="node c"><div class="t">Executable tests</div><div class="d">Chat history, task recovery, abandonment, realtime cancellation, barge-in, RAG permissions and capability filtering run against shipped modules.</div></div>
+    <div class="node c"><div class="t">Static contracts</div><div class="d">Routes, cache versions, public-address boundaries and Grid wording are checked in the repository suite.</div></div>
+    <div class="node c"><div class="t">Runtime status</div><div class="d">Refresh timestamps and stale markers come from the status cache, not from prose in these tabs.</div></div>
+  </div>
+</div>
+
+<div class="zone blue">
+  <h2>Configuration and freshness</h2>
+  <p>The routing inspector reads effective SNFX provider defaults, MCP enablement,
+    voice routes and endpoint origins through the authenticated topology endpoint.
+    Credentials, URL paths, query parameters and fragments are not projected.
+    Per-request model choices and Gateway-owned native configuration are not inferred.</p>
+  <p>The optional browser Talk relay uses the same effective settings/environment gate as its
+    WebSocket upgrade handler. A healthy SNFX process or Gateway log is not relay enablement.
+    Disabled and pending graph connections carry their boundary and have no availability animation.
+    Native MAIN/FORGE availability is distinct from full constraint-preserving acceptance.
+    Native sessions, role workspace memory and read-only canonical guidance are logical ownership
+    boundaries, not new probes, shared write authority or a claim about private source contents.</p>
+  <p>Operational readings refresh each minute while the page is loaded. The Grid
+    probe sweep has a one-minute, demand-driven server cache; changing effective endpoints invalidates it.
+    Refresh now requests a rate-limited sweep. Each inspector distinguishes its check or
+    receipt timestamp from configuration reads; upstream providers may cache their own data.
+    Animated lines illustrate routes, not sampled network activity. The system catalogue is
+    supplemented by recent Loki container labels and host-labelled series. The hub's actual registry,
+    not a fixed number of adapters, supplies current membership; an absent adapter stays unknown.
+    Unclassified services are visible without invented dependencies. The dated October 11 inventory
+    records host placement and Unraid capacity, never a continuously refreshed Docker health verdict.
+    This is not a Docker running-state API, and probe coverage does not imply discovery
+    of every physical device, VM or quiet service.</p>
+  <p>The Frost Grid card uses these same system and registry snapshots, plus existing
+    infrastructure, Home Assistant and Gateway read-only adapters. Configured application links
+    come from the existing infrastructure directory and are not health checks. WireGuard is the
+    owner's existing VPN; peers, connectivity, storage redundancy and backup recovery remain
+    unmeasured. No new network, identity or proxy component is introduced.</p>
+</div>
+
+<div class="zone blue">
+  <h2>Retired services</h2>
+  <p>Removal history, not a live reading: Open WebUI was removed before
+    2026-10-09; its exact removal date is not recorded here. It was a separate
+    model frontend using Ollama and MCPO's MCP-to-OpenAPI bridge, not Frost's
+    tool policy or the MCP hub.</p>
+  <p>MCPO was decommissioned on 2026-10-09. It connected directly to per-service
+    MCP proxies, not through the hub. Its last external consumer, the standalone
+    curl-based frost-linkwatch container, now probes the WhatsApp, Signal,
+    Home Assistant, PostgreSQL, Ollama and media proxies directly. Only MCPO's
+    own healthcheck remained, so its container, compose directory, image and
+    network were removed.</p>
+  <p>Neither service belongs in the current component or routing catalogue.
+    Their retained status bindings deliberately have no probe and carry the
+    reason <span class="mono">decommissioned</span>; absent logs are not a
+    new fault, and lingering log labels do not reinstate them as discovered
+    services. These dated removal facts do not refresh or certify unrelated
+    service measurements.</p>
+  <p>Legacy UniFi Network/Protect MCP routes and wrappers are retired in favor of
+    GRID's direct read-only API tools. Their old proxy containers may still exist or
+    leave log labels; that does not restore an active route. Residual hub listings
+    are shown as disabled retired references, separate from direct API readiness.
+    Completed isolated validation containers likewise do not belong to the active service catalogue.</p>
+</div>
+
+<div class="call">
+  <div class="cap">Interpretation rule</div>
+  Missing evidence never becomes a favorable state. A static implemented path
+  is shown separately from runtime liveness, and no static number is substituted
+  when a current probe is unavailable.
+</div>

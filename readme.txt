@@ -1,19 +1,44 @@
 ================================================================================
-SNFX ONLINE — Project Documentation
+ATHENA OS — Project Documentation
 ================================================================================
 
 OVERVIEW
 --------
-SNFX is a self-hosted personal website and portfolio platform for Joris
-Haverkort (CTO at Microsoft Netherlands). It serves as a feature-rich single-
-page application with an advanced admin interface, AI voice assistant, blog,
-social media scheduling, and a YouTube downloader sub-app.
+ATHENA OS (AI Tool-enabled Human-centric Network Architecture OS) is a
+self-hosted platform with an administrator interface, AI voice assistant,
+persistent Boards, infrastructure views, blog, social media scheduling and
+media tools. A deployed instance owns its name, appearance, content and
+integrations; the original SNFX/FROST installation is one configured instance.
 
-Domain: snfx.nl
-Environment: Node.js on Alpine Linux (Docker), reverse proxied via Synology NAS
+Environment: Node.js on Alpine Linux (Docker), behind an operator-owned proxy.
+Installation, signed updates and recovery: docs/athena-lifecycle.md.
+Platform/instance classification: docs/athena-instance-boundaries.md.
+Stable snfx/Frost storage and API identifiers remain for compatibility.
+
+Frost shows an in-chat warning when a message cannot be saved. Keep a copy
+before leaving that chat; failed saves are not automatically replayed.
+
+Admin's Layout & Theme section groups page order/visibility, theme selection,
+colors, visual feature defaults, and 3D models/textures. Playback and microphone defaults stay in
+Administration > Settings; editing them does not overwrite visual defaults.
+Each visual theme restores its own saved models, accent and visual defaults.
+An unused theme starts with its catalogue preset. Switching does not change
+identity, integrations, music or microphone preferences. Reload the site after
+changing a theme or model so the 3D scene uses the newly saved selection.
+Frost renders its original avatar shader into an explicit framebuffer, verifies
+that output, then copies it to the canvas without changing its colors or glow.
+If GPU output fails, the animated SVG retains the same proportions, luminous
+crystal, orbital rings, soft particles and measured audio. Only the centre icon
+and palette vary by theme; rendering failures include diagnostics.
 
 DEVELOPER VALIDATION
 --------------------
+ATHENA OS distribution lifecycle: docs/athena-lifecycle.md. The opt-in installer
+uses a separate generic Compose stack; existing deployments and .env stay intact.
+Product version comes from package.json (current release numbering continues).
+Host updates require a configured signed release source and separate host worker;
+the web app never receives Docker access. No release source means unavailable.
+
 Before a PR: npm run ci:fast (Node >=24.20.0).
 PR CI = obviously safe to merge: existing build/browser syntax and Docker
 context guards, server/tool syntax compilation, scoped JavaScript correctness
@@ -115,7 +140,8 @@ SERVER STARTUP SEQUENCE (server.js)
 MIDDLEWARE STACK
 ----------------
 - helmet()            CSP headers, HSTS, clickjacking protection
-- compression()       gzip responses
+- compression()       gzip/Brotli responses, excluding text/event-stream so SSE
+                      frames reach clients without compressor buffering
 - express.json()      JSON body parsing (5MB limit)
 - express.urlencoded  Form data parsing (1MB limit)
 - cookieParser()      Cookie parsing
@@ -236,11 +262,16 @@ CONTENT.JSON SCHEMA
 
 SETTINGS.JSON SCHEMA
 --------------------
+The site sections are named Boards (stored template key: command) and
+Architecture (stored template key: architecture), and Media (stored template key:
+kometa). Existing section IDs and links
+are preserved; Frost remains the assistant's name.
+
   {
     siteName, siteTagline, theme, accentColor,
     mainModel (3D model filename),
     glowingEyes (boolean),
-    defaults: { jellyfish, bubbles, snowflakes, music },
+    defaults: { jellyfish, bubbles, snowflakes, coderain, music },
     gaId (Google Analytics),
     infraLinks: [{ name, url, icon }],
     integrations: {
@@ -252,6 +283,16 @@ SETTINGS.JSON SCHEMA
       msClientId, msAllowedEmail
     }
   }
+
+Code Rain is a fourth, independent ambient toggle on the homepage and Admin.
+It defaults off; each visitor's saved preference overrides the Admin default.
+The shared WebGL renderer uses gently descending letters, numbers and symbols
+with occasional code snippets in curved, layered cyan/blue/violet streams. It lowers
+density on slow devices, pauses in hidden tabs, and renders
+a still composition with reduced motion. Rendering uses one draw call, one static
+115 KB seed buffer and one cached 1 MiB glyph atlas, with a 2560x1440 pixel budget.
+There are no per-character DOM elements or per-frame texture/buffer uploads.
+GPU resources are created lazily and freed when the effect is turned off.
 
 REDIS (BullMQ job queue)
 ------------------------
@@ -366,6 +407,17 @@ Curator and Grid use that same arrow without duplicate text buttons. Short metri
 labels and values share one row; longer readings and briefings retain wrapping.
 The browser-task launcher is a labelled 44px icon button with a brief soft animation,
 not a full-width text action. Reduced motion disables its animation.
+Browser snapshots include at most 80 visible interactive controls, prioritizing
+visible dialogs. Consequential clicks still require approval; references retain
+the observed DOM node so page reordering cannot redirect an approved action.
+The isolated worker's BROWSER_LLM_BASE_URL and BROWSER_LLM_MODEL select its own
+OpenAI-compatible planner, independently of global LocalAI and native agent routing.
+The endpoint is an origin without /v1; unset endpoint/key inherit LocalAI, while
+an explicitly empty BROWSER_LLM_API_KEY omits authentication. The nemotron model
+uses the existing non-thinking request profile with a 1024-token output budget.
+Planner calls retain their 45-second bound, stop aborts in-flight planning, and
+responses must contain exactly one supported browser tool call, never prose-only
+success. Changing planners does not change website action approvals.
 Cards reuse the Command menu's role portraits, cropped to the character; uploaded
 agent portraits from the authenticated board catalogue take precedence. Compact
 headers keep portraits, names and reorder/minimize controls on one row. Cards use
@@ -627,9 +679,9 @@ page renders a calm "not configured on this host" state, so a fresh clone, local
 
 Under Docker Compose the host-side Kometa mounts come from .env and are required
 — see the
-docker-compose.yml header for why no default is safe for a bind mount. Note that
+docker-compose.legacy.yml header for why no default is safe for a bind mount. Note that
 KOMETA_LOGS_DIR carries both meanings: the host directory in .env, and the
-container path server.js reads. docker-compose.yml pins the container-side value
+container path server.js reads. docker-compose.legacy.yml pins the container-side value
 to the mount target so the host path cannot leak in through env_file.
 KOMETA_WORKIT_DIR is mounted read-write because Linux cannot atomically rename
 over an individual file bind mount. The checked-in nine-file manifest is the
@@ -758,7 +810,22 @@ INFRASTRUCTURE
 DEPLOYMENT
 ================================================================================
 
-DOCKER COMPOSE (docker-compose.yml)
+PORTABLE DOCKER COMPOSE (docker-compose.yml)
+----------------------------------------------
+The default is only ATHENA + PostgreSQL + Redis. Both dependencies are private,
+healthchecked services; PostgreSQL persists independently of the app image.
+Use the existing installer from a trusted checkout with a separate empty root:
+
+  sudo node scripts/athena-install.js --local /srv/athena 9900 --start
+
+This generates private secrets and generic content, builds the checkout,
+initializes schema, fixes new bind-path ownership and verifies health.
+Whisper, XTTS, OpenClaw and model services are deployed separately and configured
+in Administration. No external AI stack or NAS mounts are required to install.
+See docs/athena-lifecycle.md for source/signed-release bootstrap, persistent
+paths and named rollback. Never run the generic stack against live legacy state.
+
+LEGACY NAS DOCKER COMPOSE (docker-compose.legacy.yml)
 ----------------------------------------------
 Services:
   snfx-online (Node.js app)
@@ -789,10 +856,10 @@ Services:
     - Memory: 128MB max, noeviction (never evict: these are queued jobs)
     - Depends: snfx-online waits for redis healthy
 
-  docker-compose.yml and Dockerfile live at the REPO ROOT, beside the source
+  docker-compose.legacy.yml and Dockerfile live at the REPO ROOT, beside the source
   they build:
 
-    docker-compose.yml   declares which ports reach the LAN, a security
+    docker-compose.legacy.yml declares which ports reach the LAN, a security
                          boundary worth reviewing. tests/redis-defaults.js
                          parses it and fails if the redis service ever
                          regains a ports: block.
@@ -847,7 +914,8 @@ DEPLOYMENT FOLDER STRUCTURE
 
   application root            (NAS, and mirrored by the repo root)
     Dockerfile              Multi-stage production build
-    docker-compose.yml      Container orchestration
+    docker-compose.legacy.yml Explicit legacy NAS container orchestration
+    docker-compose.yml      Portable ATHENA, PostgreSQL and Redis topology
     .dockerignore           Build context filter
     package.json            Dependencies
     package-lock.json       Pinned versions
@@ -907,7 +975,7 @@ SHIPPING A RELEASE TO THE NAS
   ':(exclude)public/uploads'. Only .gitkeep is tracked here, so the uploaded
   FILES are never at risk -- but the archive still carries a public/uploads/
   DIRECTORY entry, and tar restores directory metadata. Extracting it resets the
-  ownership the bind mount depends on (see docker-compose.yml). If the directory
+  ownership the bind mount depends on (see docker-compose.legacy.yml). If the directory
   ever does get extracted, re-apply `chown <container-uid>:<gid> public/uploads`
   or every upload fails with EACCES while existing images keep serving normally.
 
@@ -968,6 +1036,17 @@ VERIFYING A DEPLOY
 
     docker exec snfx-online sh -c 'test -w /app/data && test -w /app/public/uploads && echo OK'
 
+  Normal payload deployments default to DEPLOY_SCOPE=app: existing Redis and
+  private workers must pass readiness checks, then only snfx-online is rebuilt
+  with --no-deps. Independent worker images/configuration are not reconciled.
+  A missing dependency stops the app cutover; it is not silently bootstrapped.
+  For a first installation or an intentional coordinated stack update, use:
+
+    DEPLOY_SCOPE=stack bash scripts/deploy-snfx-5.0.sh /tmp/snfx-payload.tar
+
+  That explicit scope builds/starts the app and workers, including Compose
+  dependencies. Worker-only updates remain the worker deployment owner's job.
+
   Back up before extracting -- and do NOT hand-roll a `tar -czf` to do it.
   There is one command, it runs on the NAS, and it takes no payload:
 
@@ -1012,7 +1091,8 @@ Variable                  Default              Purpose
 NODE_ENV                  development          Production mode toggle
 PORT                      3000                 HTTP listen port
 SESSION_SECRET            (random on start)    Session encryption key
-INITIAL_ADMIN_PASSWORD    ChangeMe!2024        First-boot admin password
+INITIAL_ADMIN_USERNAME    admin                First-boot username; must change
+INITIAL_ADMIN_PASSWORD    (required)           Private first-boot password; must change
 ALLOWED_ORIGINS           http://localhost:3000 WebSocket origin whitelist.
                                                REQUIRED in production: the
                                                localhost default matches no
@@ -1084,7 +1164,8 @@ snfx-online/
   eslint-suppressions.json    One pre-existing HUB duplicate-key lint baseline
   .secretlintrc.json          Recommended offline secret rules and exact fake fixtures
   Dockerfile                  Multi-stage production build
-  docker-compose.yml          Container orchestration
+  docker-compose.yml          Portable ATHENA, PostgreSQL and Redis topology
+  docker-compose.legacy.yml   Explicit legacy NAS container orchestration
   .dockerignore               Build context filter
   .env                        Environment variables (git-ignored)
   .env.example                Template for .env
@@ -1114,9 +1195,18 @@ snfx-online/
     openclaw/
       README.md               Persistent OpenClaw Talk deployment configuration
       configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
+      configure-microsoft-root-hints.js  Read-grant-only OneDrive routing hints
       configure-copilot-runtime.js  Atomic, agent-scoped openclaw.json patcher
       install-copilot-runtime.sh    Host installer, validation, restart and receipts
       safe-mcp-catalogue.js Strict allowlisted OpenClaw MCP inventory/status projection
+      readonly-health-facade.mjs Fixed Network/Protect aggregate reads with runtime schema checks
+      configure-readonly-health.js Additive exact health grants and executable MCP readback
+      configure-unifi-direct.mjs  Verified direct UniFi cutover and exact GRID-only grants
+      snfx-unifi/
+        index.mjs             Native GRID Network and Protect API tools
+        client.mjs            Pinned HTTPS, scoped credentials, bounded reads and typed effects
+        controls.mjs          Native approval requests and final GRID effect guards
+        openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       contracts/
@@ -1164,10 +1254,36 @@ snfx-online/
     temp/                     Temp files & server logs
 
   data/
-    content.json              Site page sections
-    settings.json             Global configuration
+    content.json              (git-ignored) Instance-owned site page sections
+    settings.json             (git-ignored) Instance-owned configuration
+    social-settings.json      (git-ignored) Instance-owned social configuration
 
   lib/                        Shared modules (COPYed into the image)
+    boardFramework.js         Board framework
+    boardFrameworkRouter.js   Board framework HTTP routes
+    envoyDraftContract.js     ENVOY draft contract
+    execPolicyRebuild.js      Native execution policy rebuild
+    frostPresentation.js      Native presentation projection
+    instanceMedia.js          Instance media
+    instancePresentation.js   Instance presentation
+    instancePresentationRouter.js Instance presentation routes
+    instanceSettingsPersistence.js Instance settings persistence
+    instanceSettingsRepository.js Instance settings repository
+    instanceThemes.js         Instance theme profiles
+    keeperExtensions.js       Keeper graph and vector extensions
+    keeperInventory.js        Keeper inventory
+    keeperInventorySources.js Keeper inventory sources
+    keeperKnowledge.js        Keeper knowledge
+    keeperNativeRouter.js     Native Keeper routes
+    keeperOntology.js         Keeper ontology
+    keeperRouter.js           Keeper routes
+    keeperScope.js            Keeper ownership scope
+    nativeAgentPresentation.js Native agent presentation
+    openclawConversation.js   Native OpenClaw conversations
+    openclawCopilotAuth.js     Paired Gateway provider authentication
+    openclawDraftBridge.js     Native draft bridge
+    openclawModels.js         Native model discovery
+    transcriptionLanguage.js Transcription language
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
     architectureService.js    Architecture page minute-scale demand-driven cache, endpoint-sensitive snapshots and cross-sweep MCP hub pin (stored -> env -> measured default)
@@ -1177,6 +1293,7 @@ snfx-online/
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     sessionGuard.js           Shared auth gate & 24h absolute session cap
+    adminAccounts.js          First-login credential validation and database-backed restricted-session gate
     clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
@@ -1194,16 +1311,20 @@ snfx-online/
     keeperKnowledgeWorkflow.js Fixed default-off KEEPER proposal schema, provenance and task handoff
     frostActions.js           Action-item validation, routing and exact authorization envelopes
     frostActionStore.js       Owner-scoped queue claims, leases, receipts and scheduler draft transaction
+    frostActionSource.js      Lease-bound current source for exact native ENVOY draft requests
+    envoyPreviewResult.js     Strict public-source preview validation with explicit fence normalization
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
     siteKnowledgeSources.js   Permission-aware blog, site, board, shared-document, Grid and approved Markdown source adapters
+    siteMetadata.js           Configured site metadata and safe server-rendered public identity
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     chatModelSelection.js     Provider-owned model selection and stale local-model reconciliation
     aiProvider.js             Resolves the configured AI provider display name
+    aiResponsePolicy.js       Output constraints and vetted publisher authority
     globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
@@ -1221,6 +1342,9 @@ snfx-online/
     kometaLog.js              Kometa log classification & one-pass statistics
     kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
+    platformRelease.js        Authoritative product version and bounded signed release validation
+    platformSchema.js         Keep legacy instance seeds out of clean schema replay
+    platformUpdates.js        Admin release/status/preflight API and maintenance write guard
     marketData.js             Bounded cached market quotes with timestamps and explicit failures
     frostClock.js             Authoritative per-request time context and exact clock answers
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
@@ -1234,15 +1358,23 @@ snfx-online/
                               that the gateway client reads
     copilotIntegrationSettings.js Copilot settings, secret masking and Scout aliases
     openclawAgent.js          Paired OpenClaw agent turns and device-token storage
+    openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
+    unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
     openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
     capabilityProfiles.js     Bounded Direct-mode MCP capability policy
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
+    nativeAgentMode.js        Disabled native Agent identity and admission boundary
+    nativeBrowser.js          Owner-bound native Browser dashboard UI transport
+    nativeBrowserFrame.js     Single-frame native screencast transport and decoder
+    nativeAgentProjection.js Native current-session graph and pending approval projection
+    nativeExecutionTrace.js   Bounded exact-run tool records for on-demand UI inspection
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
+    nativeConversations.js    Native agent-grouped chat directory, retained history and archive
     embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
     jobs/
       agentDispatch.js        Separate BullMQ agent dispatch queue and worker
@@ -1269,6 +1401,8 @@ snfx-online/
                               and private MCP discovery or execution. Unknown grounding
                               markers are untrusted; ordinary private turns keep the
                               existing provider, profile and approval behaviour
+    whatsappConversationRead.js Conversation-only WhatsApp reads with bounded paging;
+                              excludes Channels/Updates before model evidence
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
@@ -1276,6 +1410,7 @@ snfx-online/
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
+    homeAssistantWidgetConfig.js Explicit instance-owned Home Assistant entity mapping validation
     hermesAgent.js            Authenticated Hermes health and model probe
     aiStreamRelay.js         Shared semantic completion contract for direct AI SSE relays
     postOrder.js              Blog post read order & move-one-step arithmetic
@@ -1286,6 +1421,7 @@ snfx-online/
                               and per-result content, and a timeout that is reported as a
                               timeout rather than as an unreachable backend
     featureDefaults.js        Public feature defaults: one source for read & write
+    instanceThemeSettings.js  Theme-scoped visual profiles and legacy settings alignment
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
@@ -1295,6 +1431,7 @@ snfx-online/
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
     preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
     uploadsMount.js           Is public/uploads the host mount? Sentinel, not a device guess
+    updateSpool.js            Durable single-request publication and read-only host readiness
     uploadFilename.js         Strict upload filename and extension validation
     socialIcons.js            Re-export of public/utils/socialIcons.js for the server
     linkUrl.js                Re-export of public/utils/linkUrl.js for the server
@@ -1303,6 +1440,7 @@ snfx-online/
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
     run.js                    Migration CLI (dry-run, verify, phased)
+    platform.js               Transactional schema-only lifecycle migration; no legacy content import
     dal.js                    PostgreSQL runtime repositories
     agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
     chatHistoryRepository.js  Owner-scoped Frost conversations and messages
@@ -1327,12 +1465,16 @@ snfx-online/
       admin.css               Admin panel styles
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
+      code-rain.css           Transparent data-stream background and themed Code Rain toggle
       navigation.css          Shared public/Admin navigation layout and controls
+    ui/
+      codeRain.js             Shared GPU data streams, adaptive density and visibility lifecycle
     images/                   Static images
     js/
       app.js                  Public site logic
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
+      native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
       scene.js                Three.js 3D scene
@@ -1347,8 +1489,10 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
         chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
+        sourcePolicy.js       Shared current-turn public-source restriction and research intent
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
@@ -1372,12 +1516,17 @@ snfx-online/
       modalFocus.js           Dialog focus trap, background inerting and restoration
 
   scripts/
+    athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
+    athena-host.js            Host-only named checkpoints, updates and full-state recovery
+    athena-install.js         Generic opt-in installation artifacts and verified bootstrap
+    validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance
     check-server-js.js         Compile server/tool syntax without executing services
     fast-unit-tests.js         Bounded pure-function allowlist for PR iteration
     offline-unit-guard.js      Fail fast suites on network/server/process attempts
     validate-schema.js         Apply SQL twice in disposable offline PostgreSQL
     scan-secrets.js            Scan Git-tracked/unignored text with masked output
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
+    openclaw-native-cli.cjs   Private PG-backed connection settings for the native operator CLI
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -1398,6 +1547,7 @@ snfx-online/
     rollback-snfx-5.0.sh      Restores a preserved image; which one is parameterised
 
   docs/
+    athena-instance-boundaries.md  Platform/instance classification, implicit-setting migration and rollback limits
     agent-fabric.md           Direct/Agent modes, APIs, persistence and operations
     openclaw-gateway.md       Measured gateway protocol and agent integration
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
@@ -1418,7 +1568,50 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
+    board-framework.js       Board persistence and HTTP controls
+    conversation-model-modes.js Native model selection and persistence
+    envoy-scheduler-draft.js ENVOY scheduler drafts
+    exec-policy-rebuild.js   Native execution policy rebuild
+    frost-admin-runtime.js   Admin runtime load/save controls
+    frost-hologram.js        Shared hologram rendering
+    frost-native-entry.js   Native chat and voice admission
+    frost-rebuild.js        Native guidance and staging
+    frost-request-journey.js Native request journey projection
+    frost-runtime-presentation.js Native widget presentation
+    frost-visual-audio.js   Visual audio projection
+    installation-defaults.js Generic installation defaults and missing configuration
+    instance-config-portability.js Generic defaults and saved instance identity/entity round trips
+    instance-presentation.js Instance appearance and theme controls
+    instance-settings-persistence.js Instance settings migration and persistence
+    keeper-composed-acceptance.js Disposable composed Keeper integration
+    keeper-extensions.js    Keeper graph/vector contracts
+    keeper-image-compatibility.js Disposable database image compatibility
+    keeper-inventory-sources.js Keeper inventory source controls
+    keeper-inventory.js     Keeper inventory contracts
+    keeper-native-unifi-refresh-postgres.js Disposable native UniFi refresh
+    keeper-native.js        Native Keeper integration
+    keeper-ontology.js      Keeper ontology controls
+    keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
+    keeper-structured-knowledge.js Structured Keeper knowledge
+    native-composer.js      Native file and text composer
+    native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
+    native-conversations.js   Native session mapping, history, archive and selected-agent controls
+    nemotron-budget.js      Native model context budgeting
+    nemotron-exact-fetch.js Exact model artifact fetch
+    nemotron-template.js    Model template contracts
+    openclaw-conversation-recovery.js Native conversation recovery
+    openclaw-conversation.js Native conversation transport
+    openclaw-copilot-auth.js Paired provider authentication
+    openclaw-keeper-native.js Native Keeper tool contracts
+    openclaw-models.js      Native model catalogue
+    openclaw-native-candidate.js Native runtime candidate controls
+    openclaw-native-cli.cjs   Authoritative settings and fail-closed native operator transport
+    pre-listener-lifecycle.js Voice pre-listener lifecycle
+    stale-actions.js        Stale action controls
+    static-html-cache.js   HTML cache policy
+    transcription-language.js Transcription language controls
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
+    admin-accounts.js        Disposable PostgreSQL bootstrap, account rotation, scoped Microsoft settings and inventory UI contracts
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
     agent-responsibility-projection.js Closed privacy projection, prompt denial and 50-run clean streak
     agent-responsibility-projection.mutations.js Must-fail controls for detection, schema and denial guards
@@ -1437,12 +1630,14 @@ snfx-online/
     browser-task-followup.js  Existing-task correlation, ordered actions and truthful results
     browser-task-polling.js   Visibility cadence, single-flight requests and idle shutdown
     chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
+    chat-history-intent.js    Async latest-intent navigation and create/write races
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
+    native-browser.js        Native Browser ownership, HTTP, frames and UI controls
     writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
     security-check.js         Asserts the Security Measures list above
@@ -1469,18 +1664,24 @@ snfx-online/
     tts-retry-safety.js       Neither TTS call site may inherit retryOnTimeout: true, which
                              turns a queued wait into a second synthesis of the same text
     provider-stream-honesty.js Shared content, terminal, error, cancellation and backpressure contracts
+    sse-compression.js       Real loopback HTTP delivers tiny SSE frames before stream end;
+                             JSON/text compression and no-transform opt-out remain unchanged
     openclaw-agent-chat.js    Paired OpenClaw agent RPC and honest activity labels
+    openclaw-capability-scope.js Inert applied-scope receipt, binding and deny-all controls
     home-assistant-openclaw.js HEARTH-only HA routing, receipts, ambiguity and verification contracts
     openclaw-copilot-runtime.js
                               Copilot harness routing, installer and contract checks
     openclaw-local-voice.js   Local XTTS adapter output and failure contract
-    openclaw-barge-in.js      Sustained-speech interruption and microphone frame forwarding
+    openclaw-barge-in.js      Sustained-speech interruption, microphone frame forwarding,
+                             acquisition-versus-recorder error attribution and failed-start cleanup
     openclaw-realtime.js      Browser relay framing, resampling and explicit failures
     openclaw-board-publisher.js Stable *-life board payloads without Scout key changes
     openclaw-signal-channel.js Safe shared Signal REST/WebSocket setup, exact send approval and rollback
     openclaw-mcp-catalogue.js Secret-planted safe projection, schema and routing drift checks
     openclaw-mcp-catalogue.mutations.js launch/config/endpoint leak must-fail controls
     openclaw-grid-tools.js   Exact read-only Network/Protect grants from the safe catalogue
+    openclaw-readonly-health.js Fixed health reads, schema drift, mutation denial and additive migration
+    unifi-direct.js          Direct API projections, pinned TLS, GRID grants and read/write evidence boundaries
     grid-operational-prompts.js Fifty-prompt Network/Protect routing and receipt-grounding streak
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
@@ -1508,6 +1709,7 @@ snfx-online/
                               no font stack is left without a requested family
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
+    platform-updates.js       Release trust, role/CSRF/UI, durable updates, failures and clean schema
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
@@ -1641,11 +1843,13 @@ snfx-online/
     frost-visual-states.js    Every state is producible, styled and scoped
     frost-classic-script-scope.js  Classic scripts share one scope and must not collide
     frost-markdown-escaping.js  Chat markdown escapes HTML and allow-lists link schemes
-    frost-error-honesty.js    A refusal is never reported as an outage
+    frost-error-honesty.js    A refusal is never reported as an outage; streamed OpenClaw
+                              context overflow stays distinct from network, auth and timeout
     frost-activity-honesty.js  Rail durations are measured; the orb is never driven by random
     frost-telemetry-honesty.js  Site telemetry and voice activity rows show only measured values, never a fabricated fallback
     frost-weather.js          Weather settings, forecast route, and command-centre widget
     frost-clock.js            Timezone-aware live clock context and deterministic current-time answers
+    frost-simple-commands.js  Local greeting, identity and clock replies preserve routing gates
     frost-lifecycle-projections.js  Default-off lifecycle normalization, dedupe, privacy and projection wiring
     frost-chat-mode-bar.js    Chat / Agent routing bridge, keyboard behavior and responsive styling
     mobile-compatibility.js   Mobile viewport, safe-area, overflow and touch-target contracts
@@ -1842,7 +2046,11 @@ snfx-online/
                              reached visibly in-stream rather than silently, a hub that
                              dies mid-turn leaves the answer readable, a tool error is
                              rendered back to the model instead of thrown, and a tool the
-                             model invented is refused by name
+                             model invented is refused by name. Post-tool and budget
+                             synthesis preserve message.content, reject truncated streams
+                             and propagate explicit errors without replaying tools.
+                             Metadata-only round logs distinguish reasoning-only output
+                             from empty, incomplete or failed output; not proof of health
     mcp-provider-gating.js    Tools attach only where BOTH gates agree -- the admin flag
                              for the ACTIVE provider and an explicit mcp:true for this
                              turn -- asserted out of server.js, because a missing
@@ -1850,14 +2058,45 @@ snfx-online/
                              configured machine. Plus: one dead hub never takes a working
                              one with it, and a duplicate tool name is dropped and
                              reported rather than silently routed to whichever came first
+    direct-chat-tool-payload.js
+                             Direct Chat sends every granted MCP tool by exact name, with
+                             argument definitions disclosed on first use, shrinking the prompt;
+                             the grant is never narrowed by
+                             wording, language or history, and a deferred call is
+                             disclosed unexecuted. Includes must-fail controls
+    route-classifier-payload.js
+                             The route classifier offers each selectable tool by exact name only
+                             and maps the chosen name onto its capability profiles; unknown or
+                             ungranted names route to the agent. Includes must-fail controls
+    public-source-routing.js
+                             Positive public research takes precedence over private routing;
+                             current-user restrictions independently deny private MCP, HEARTH,
+                             boards and RAG. Public-only without research grants no Search.
+                             Includes quoted/supplied/negated controls, typed/spoken dispatch
+                             and a fresh request path for each public search turn.
+    routed-capability-evidence.js
+                             Routed private reads restrict streamed answers until concrete
+                             authorized read evidence arrives. Disclosure and documentation
+                             do not count. Round diagnostics exclude prose, arguments and
+                             ungranted model names; they distinguish discovery from execution.
+                             Web grounding fails closed. The marker adds no grant
+                             or hidden session state. A stale client dropping both route and
+                             marker retains ordinary direct Chat behavior
+                             UniFi index categories absent from returned metadata get one
+                             bounded search retry, without an unfiltered catalogue dump
+    mcp-request-lifecycle.js  Actual Chat MCP source carries the existing request deadline and
+                             abandonment into MCP RPC; cancelled batches and rounds cannot replay.
+                             Local fetch headers/body and downstream close/finish are correlated
+                             with bounded metadata; privacy, failure, and abort controls.
+                             Normal completion and Network/Protect namespace isolation controls
     mcp-web-grounding-isolation.js
-                             Web-search context is tagged at the message boundary and
-                             denied private MCP catalogue discovery, HEARTH dispatch and
-                             tool-loop execution before untrusted snippets reach a model
+                             Web-search context is tagged at the message boundary, kept
+                             below system-policy priority and denied private MCP catalogue
+                             discovery, HEARTH dispatch and tool-loop execution
     mcp-web-grounding-isolation.mutations.js
-                             Must-fail control: disables the server-owned web-search deny
-                             branch in a temporary module and proves the regression suite
-                             kills that mutant
+                             Must-fail controls: disable the server-owned web-search deny
+                             branch and promote snippets to system role in temporary copies;
+                             both regressions are detected
     shortlink-slug-safety.js  The short-link slug and destination-URL validators: the
                              reserved list is DERIVED from public/ plus the real root
                              route table (asserted non-vacuous before any membership
@@ -1914,7 +2153,8 @@ snfx-online/
                              the option surfaces in the admin Integrations panel, that
                              X-SNFX-AI-Label stays distinct per arm, and that one
                              shared renderer (public/js/chat-failure.js) serves both
-                             surfaces so a 401 stops being spoken as "Chat failed"
+                             surfaces so a 401 stops being spoken as "Chat failed" and
+                             OpenClaw context overflow is not mislabeled as no connection
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-endpointing-window.js  The end-of-utterance wait is an admin setting with a
                              derived range, and is proven HONOURED by executing
@@ -2021,6 +2261,8 @@ snfx-online/
                              no twin shows no second section at all, that a '-life'
                              key resolves to its role instead of a blank pane, and
                              that no agent row is merged and no board repointed
+    code-rain.js              GPU background lifecycle, adaptive density, motion and graphics failure controls
+    athena-instance-defaults.js  Fresh-instance authentication, weather and GitHub isolation controls
     frost-orb-state.js        The orb shows Frost's state, not the microphone level;
                              level and state are different signals
     frost-staleness-and-boundaries.js  A board whose producer died must not look

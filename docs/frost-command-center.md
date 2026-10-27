@@ -57,7 +57,62 @@ level reported from two different places (which `AudioHub.js` turned up). A
 and its symptom is the interface stuck full-screen after a turn ends — painful
 to reproduce, trivial to prevent.
 
+## Local chat model selection
+
+Frost Chat defaults to `nemotron`. Saved Qwen chat defaults and stale Qwen chat
+requests migrate to the configured supported local model; Qwen choices are
+retired from the local Chat picker only. Explicit supported non-Qwen selections,
+cloud/native catalogues and the separate Qwen writing assistant are unchanged.
+Nemotron requires `NEMOTRON_BASE_URL` and a live catalogue advertising `nemotron`.
+An unavailable default is labelled unavailable, and requests fail explicitly;
+neither an installed Qwen model nor another provider silently replaces it.
+The Ollama keep-warm loop skips Nemotron, which runs on the separate vLLM service.
+
 ## How a voice turn moves through it
+
+The GPU spectrum clamps fractional-power inputs against reciprocal rounding at
+the last band, which otherwise can make the entire shader transparent on some
+drivers. GPU readiness still requires visible render-target pixels; genuinely
+blank output or a lost context retains the animated SVG fallback.
+
+The corner and chat holograms stay anchored during the idle invitation: rings
+and audio-reactive details animate, but the invitation does not translate,
+tilt or scale the whole avatar. The idle center icon also stays fixed in
+orientation and proportions; only measured audio scales it. Orbital glints and
+ring scans continue without rocking their orbital planes. The corner transcription pill sits to its
+right with a 16px gap and a viewport-bounded width.
+
+Typing or sending text is not a voice interaction. Direct Chat, Agent tasks,
+search and follow-ups do not start microphone capture or re-arm listening,
+even when the microphone preference is enabled. Playback of a typed answer
+also leaves microphone ownership alone, including on playback failure.
+Existing user-enabled listening is not silently muted, and stored preferences
+and browser permissions are unchanged. Explicit microphone and spoken turns
+retain transcription, spoken interruption and their normal listening lifecycle.
+
+The local batch transcription proxy explicitly enables the STT service's speech
+VAD (`vad_filter=true`); that HTTP service otherwise defaults it off. Browser
+amplitude checks still determine when a recording ends, not whether it contains
+speech. This leaves automatic language detection, microphone ownership and
+spoken interruption unchanged, and adds no client amplitude or word filter.
+OpenAI requests do not receive the local-only option. VAD is not speaker
+identification or proof of echo suppression: quiet speech, humming rejection
+and interruption during playback still require qualification on the actual
+microphone and STT service.
+
+An unsuccessful transcription HTTP response is a visible transcription failure,
+not an empty utterance. It follows the existing listening recovery path without
+counting a backend failure as one of the conversation's silent turns.
+
+Batch transcription responses carry the middleware-generated UUID as
+`requestId` and `X-SNFX-STT-Request-ID`. The same ID is forwarded to the STT
+service and retained in the existing voice-turn log, so each HTTP attempt can
+be correlated without recording additional audio or transcript content.
+The separately qualified local STT handler logs actual input, retained and
+removed durations with that ID and the requested VAD flag only after batch
+response construction completes; exceptions produce an error outcome instead.
+These durations do not identify the sound source or prove human speech, and
+decoded transcript segments must not be interpreted as VAD regions.
 
 ```mermaid
 sequenceDiagram
@@ -115,6 +170,76 @@ sentence and deserves *more* patience (2500ms), while after real speech a pause
 is a strong end signal (900ms). See `SILENCE_AFTER_SPEECH_MS` in
 `VoiceController.js` — it is the number here most likely to want tuning against
 a real voice.
+
+### HTTP voice interruption
+
+Continuous HTTP listening rejects a measured room-floor clip before transcription:
+at least ten 50ms analyser polls, zero above-threshold frames, and a peak of
+0 or 1 on the byte-waveform scale. Four false turns on 2026-10-18 had this
+shape; the intended sentence had peak 128 and 42 above-threshold frames.
+Missing or contradictory measurements do not count as silence. Peaks above 1
+retain transcription, including quiet speech below the endpointing threshold.
+Rejection clears the provisional transcript and rearms through the existing
+conversation idle bounds; continuous listening and barge-in remain available.
+This narrow guard is not speaker identification or a general background/echo
+filter. Real-device quiet Dutch/English speech and playback still need acceptance.
+
+The default HTTP voice path supports barge-in during both streaming answers and
+standalone speech. It uses the shared microphone and the existing bounded
+three-poll onset detector; it does not change the chat, STT or TTS provider.
+An interruption stops current playback, abandons queued speech and cancels the
+active chat request without letting that old response rearm the next turn.
+
+MediaRecorder timeslices are container fragments, not independently decodable
+audio files. The monitor retains the complete encoded recording within its
+120-second maximum, then retains the speech and the 200ms preceding detection
+before producing the existing 16kHz WAV upload. The trim is
+anchored to the decoded end, not recorder startup wall time. A failed trim
+is reported rather than uploading the preceding assistant speech. Playback and
+synthesis failures are also shown in the conversation, not only the console.
+
+`node tests/openclaw-barge-in.js` executes the controller's recording, playback
+and interruption lifecycle with failing mutation controls. These checks do not
+establish audible playback or acoustic echo cancellation on a user's device;
+that acceptance still requires a real microphone and speaker session.
+
+The same bounded recorder remains available while a model is waiting for its
+first token, including typed requests when voice is already armed. Muted or
+unarmed voice does not acquire a microphone for a typed request. Three
+consecutive onset polls interrupt the pending run and retain the next utterance.
+Ephemeral chat requests are aborted; a durable Agent task instead receives one
+request through its existing cancellation endpoint. If its creation receipt
+arrives after interruption, that task ID is reconciled and cancelled without
+retrying the creation POST. The UI distinguishes cancellation requested,
+measured terminal task status, and cancellation/status failures; executed
+effects are not claimed to have been reversed. Explicit task-button
+confirmation and action approvals remain unchanged. Old model responses,
+errors and cleanup cannot take ownership back from the replacement turn.
+
+Each delegated chat turn shows its requested agent while task creation is
+pending, then replaces that attribution with the durable task's returned owner.
+Requested delegation is not proof of specialist execution. Direct typed and
+voice replies show their measured runtime/data boundary while streaming; they
+do not borrow a specialist name or portrait from Agent mode or the previous
+turn.
+
+Failed Agent task outcomes count as needing attention until explicitly hidden
+from the widget. Its Clear history icon hides only the currently loaded terminal
+task revisions for the authenticated account in this browser. Active tasks and
+pending approvals remain visible; new tasks and changed outcomes are not hidden.
+The preference persists across refresh without deleting backend tasks, events,
+approvals, or conversation history. Storage failures are shown rather than
+reported as a successful clear.
+
+The task widget's compact handoff flow uses only authenticated durable parent
+and child task identities, owners and statuses. Up to three directed handoffs
+are shown, with running children first. Only a measured running child animates;
+requested, approval, failed and completed states remain static. Declarations in
+result text and handoff counts are not evidence of activity. Refresh failures
+or a snapshot older than 45 seconds pause motion, and reduced-motion users see
+the same agent names, direction and status without animation. Clearing finished
+widget history also hides its terminal child-flow revisions, not active work
+or the underlying audit records.
 
 ## Staying off
 
