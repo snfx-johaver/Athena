@@ -107,6 +107,19 @@ instead invented a missing image attachment and emitted no presentation action.
 That failure is not a successful widget operation or proof the presentation
 contract was removed. Model-directed effects remain unqualified.
 
+After restoring the precheck's prior absent state, an owned supermarket
+question without a location repeated discovery until native loop detection
+blocked it after 20 identical outcomes; another critical loop stopped the run.
+A weather question took 78.2 seconds and repeatedly called bare deferred names
+before eventually using a valid `tool_call`. Its final answer is not proof of
+fresh source grounding or acceptable lookup latency. A second clock request
+still emitted no presentation event. A browser request repeated an invalid
+dashboard identifier, then created a widget without opening a browser and hit
+Control UI presentation unavailability. No running native frame existed.
+These traces confirm that bounded defaults and guidance have not solved
+production tool planning or effect completion; retain the open qualification
+goal rather than adding question-specific handlers or claiming success.
+
 ### Private native task continuity
 
 The existing owner-authenticated task detail route now includes `continuity`
