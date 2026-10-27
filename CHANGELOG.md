@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.36.1](https://github.com/snfx-johaver/Athena/compare/v5.36.0...v5.36.1) (2026-10-27)
+
+
+### Performance
+
+* **openclaw:** trim guidance and measure native turns ([#296](https://github.com/snfx-johaver/Athena/issues/296)) ([58db138](https://github.com/snfx-johaver/Athena/commit/58db1388af822524877465c61ccb8ec1c0745563))
+
 ## [5.36.0](https://github.com/snfx-johaver/Athena/compare/v5.35.2...v5.36.0) (2026-10-27)
 
 
