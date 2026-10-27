@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 const { patchManagedNemotronContextClamp, patchRelease: patchQualifiedRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
+const { IMPORT_ANCHOR, PRESSURE_ANCHOR, OWNER_ANCHOR } = require('../integrations/openclaw/midturn-schema-budget.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
   exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
   patchUnknownDirectToolRecovery, ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION } =
@@ -461,6 +462,15 @@ if (clampedMaxTokens > remainingBudget) {
     fs.writeFileSync(deferred, deferredSource);
     fs.writeFileSync(compaction, compactionSource);
     fs.writeFileSync(admission, admissionSource);
+    fs.writeFileSync(path.join(root, 'dist', 'attempt-system-prompt-prepare-CPDfxUUf.mjs'),
+      `${IMPORT_ANCHOR}
+function installEmbeddedAttemptContextGuards(input) {
+const { activeContextEngine, activeSession, attempt, settingsManager } = input;
+const midTurnPrecheckOptions = attempt.config?.agents?.defaults?.compaction?.midTurnPrecheck?.enabled === true;
+${OWNER_ANCHOR}
+${OWNER_ANCHOR}
+${PRESSURE_ANCHOR}
+}`);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
     fs.writeFileSync(simple, simpleSource);
     fs.writeFileSync(managed, managedSource.replace('fetch: doneDetectingFetch,', 'fetch: missingAnchor,'));

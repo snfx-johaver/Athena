@@ -16,6 +16,19 @@ async function main() {
   fs.writeFileSync(path.join(root, 'voice.md'), '# Fixture voice\nClear language.');
   const sources = sync.readSources(root, selections);
   const projection = sync.project(sources, instructions);
+  const canonicalRoot = path.join(__dirname, '../integrations/openclaw/frost-core/guidance');
+  const working = sync.readSources(canonicalRoot, sync.workingGuidanceSelections());
+  const complete = sync.readSources(canonicalRoot, [{ name: 'FROST.md' }, { name: 'VOICE.md' }]);
+  check(() => {
+    assert.equal(working[0].sha256, complete[0].sha256);
+    assert.equal(working[1].text, complete[1].text, 'Never summarize the voice source');
+    assert(working[0].text.length < complete[0].text.length * 0.75, 'Measure real selective loading');
+    assert(!working[0].text.includes('## Grounding questions in shared knowledge'));
+    assert(working[0].text.includes('Consequential effects use native approval controls'));
+    assert(working[0].text.includes('do not resend an action'));
+    assert(sync.project(working, sync.WORKING_GUIDANCE_INSTRUCTIONS).includes('Selected sections:'));
+    assert(sync.WORKING_GUIDANCE_INSTRUCTIONS.includes('Private recall is main-only'));
+  });
   check(() => { assert(!projection.includes('Work-only module')); assert(sync.verifyProjection(root, selections, instructions, projection)); });
   const canonicalFrost = '# Frost\n## Who I am\nIdentity.\n## How I work\n### Long method\nPrivate method details.\n## Knowledge\nKeep this section.';
   const frostSource = { name: 'FROST.md', sha256: sync.digest(canonicalFrost), text: canonicalFrost };

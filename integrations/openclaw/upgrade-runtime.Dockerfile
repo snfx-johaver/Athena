@@ -30,7 +30,7 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs midturn-schema-budget.cjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
     && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs \
@@ -38,6 +38,8 @@ RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
 RUN node --check /app/dist/tool-search-D_s5U4af.mjs
 RUN node --check /app/dist/compact-CtMGhqaR.mjs
 RUN node --check /app/dist/agent-core-CTKWI3oI.mjs
+RUN node --check /app/dist/attempt-system-prompt-prepare-CPDfxUUf.mjs
+LABEL org.snfx.midturn-budget="live-schema-pressure-v1"
 RUN node --check /app/dist/agent-job-DnnZJ7iX.mjs \
     && node --check /app/dist/session-lifecycle-events-CfTrpgyR.mjs \
     && node --check /app/dist/snfx-durable-terminal-store.mjs

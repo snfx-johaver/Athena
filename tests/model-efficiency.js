@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { configureModelEfficiency } = require('../integrations/openclaw/configure-model-efficiency.cjs');
+const { configureModelEfficiency, configureExecutionEfficiency } = require('../integrations/openclaw/configure-model-efficiency.cjs');
 const source = {
   models: { providers: { fixture: { baseUrl: 'http://fixture.invalid/v1', models: [
     { id: 'reasoner', reasoning: true, contextWindow: 32768, maxTokens: 8192,
@@ -67,4 +67,44 @@ for (const mutate of [
   assert.throws(() => configureModelEfficiency(invalid, options));
 }
 assert.throws(() => assert.deepEqual(result, source), 'The control must detect an unapplied candidate');
+const execution = configureExecutionEfficiency(source);
+const executionExpected = structuredClone(source);
+executionExpected.tools.loopDetection = { enabled: true };
+executionExpected.tools.web = { search: { maxResults: 3 }, fetch: { maxChars: 6000 } };
+assert.deepEqual(execution, executionExpected);
+assert.deepEqual(source, before);
+assert.deepEqual(configureExecutionEfficiency(execution), execution);
+const custom = structuredClone(source);
+custom.tools.web = { search: { enabled: false, maxResults: 2, provider: 'fixture' },
+  fetch: { maxChars: 4000, maxCharsCap: 5000, timeoutSeconds: 9 } };
+custom.tools.loopDetection = { enabled: false };
+custom.agents.entries.main.tools.loopDetection = { enabled: false };
+const bounded = configureExecutionEfficiency(custom);
+assert.deepEqual(bounded.tools.web, custom.tools.web, 'Preserve tighter bounds, providers, caps and disabled sources');
+assert.equal(bounded.agents.entries.main.tools.loopDetection.enabled, false, 'Preserve explicit agent overrides');
+const authoredPrecheck = structuredClone(source);
+authoredPrecheck.agents.defaults.compaction.midTurnPrecheck = { enabled: true };
+assert.deepEqual(configureExecutionEfficiency(authoredPrecheck).agents.defaults.compaction,
+  authoredPrecheck.agents.defaults.compaction, 'Do not change an explicitly authored precheck');
+for (const options of [{ searchMaxResults: 0 }, { searchMaxResults: 11 },
+  { fetchMaxChars: 0 }, { fetchMaxChars: 6000.5 }]) {
+  assert.throws(() => configureExecutionEfficiency(source, options));
+}
+for (const mutate of [
+  c => { c.tools.web = []; },
+  c => { c.tools.web = { fetch: false }; },
+  c => { c.tools.loopDetection = false; },
+  c => { c.agents.defaults.compaction = { midTurnPrecheck: 'invalid' }; },
+  c => { c.agents.defaults.$include = '/private'; },
+  c => { c.tools.web = { search: { maxResults: -1 } }; },
+  c => { c.tools.web = { search: { maxResults: 4.5 } }; },
+  c => { c.tools.web = { search: { maxResults: '5' } }; },
+  c => { c.tools.web = { fetch: { maxChars: 6000.5 } }; },
+  c => { c.tools.web = { fetch: { maxCharsCap: 9000.5 } }; },
+  c => { c.tools.web = { fetch: { maxCharsCap: null } }; },
+]) {
+  const invalid = structuredClone(source);
+  mutate(invalid);
+  assert.throws(() => configureExecutionEfficiency(invalid));
+}
 console.log('Model efficiency: exact narrow delta, native thinking ownership, alias handling, preservation and rejection controls passed');

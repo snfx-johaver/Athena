@@ -7,7 +7,53 @@ const NATIVE_TOOL_GUIDANCE = [
   'Search in English for the capability or exact tool name. Read the returned input signature; use tool_describe when nested arguments are unclear.',
   'Call a deferred tool through tool_call with {id: the exact discovered ID, args: an object matching its schema}. Do not call the bare deferred name, flatten args, or stringify nested objects.',
   'A tool-not-found or argument-validation error is not evidence that the source is unavailable. Correct the call using its schema before reporting source availability; do not repeat the same invalid call.',
+  'Use the least work sufficient for the request: answer from adequate context, obtain a focused fresh observation when needed, or investigate unresolved evidence. These are choices inside this reasoning loop, not separate agents or mandatory stages.',
+  'Resolve the intended target and relevant time before lookup or action. Use authorized context or a focused read; ask when essential context is missing. A place or object in a search result is not the user-selected target.',
+  'Start with small result counts and focused excerpts; expand only to resolve a specific gap. Stop when sufficient evidence answers the request. Do not fetch more sources merely to lengthen an adequate answer.',
+  'Keep ordinary answers brief. Investigation may use more context and steps, but must make evidence-driven progress. Correct a failed call once using its schema; report a persistent blocker instead of repeating an unchanged attempt.',
+  'Complete requested presentation and effects through the existing native tools and lifecycle on both short and long turns. Preserve widgets, real browser interaction, voice, attachments, approvals, cancellation and durable continuation. Widget creation is not browser navigation, a UI request is not rendering proof, and a reply is not action evidence.',
 ].join('\n');
+
+function configureExecutionEfficiency(source, {
+  searchMaxResults = 3, fetchMaxChars = 6000,
+} = {}) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)
+      || !source.agents?.defaults || !source.tools
+      || !Number.isSafeInteger(searchMaxResults) || searchMaxResults < 1 || searchMaxResults > 10
+      || !Number.isSafeInteger(fetchMaxChars) || fetchMaxChars < 1000 || fetchMaxChars > 20000) {
+    throw new Error('Require native defaults/tools and bounded search/fetch defaults');
+  }
+  const resolved = value => !value || typeof value !== 'object'
+    || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (!resolved(source) || !record(source.agents.defaults) || !record(source.tools)
+      || ['compaction'].some(key => source.agents.defaults[key] !== undefined && !record(source.agents.defaults[key]))
+      || ['web', 'loopDetection'].some(key => source.tools[key] !== undefined && !record(source.tools[key]))
+      || ['search', 'fetch'].some(key => source.tools.web?.[key] !== undefined && !record(source.tools.web[key]))
+      || source.agents.defaults.compaction?.midTurnPrecheck !== undefined
+        && !record(source.agents.defaults.compaction.midTurnPrecheck)) {
+    throw new Error('Require resolved object-valued native execution settings');
+  }
+  for (const [label, value] of [
+    ['search maxResults', source.tools.web?.search?.maxResults],
+    ['fetch maxChars', source.tools.web?.fetch?.maxChars],
+    ['fetch maxCharsCap', source.tools.web?.fetch?.maxCharsCap],
+  ]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) {
+      throw new Error(`Invalid native ${label}`);
+    }
+  }
+  const config = structuredClone(source);
+  config.tools.loopDetection = { ...config.tools.loopDetection, enabled: true };
+  const web = config.tools.web ||= {};
+  web.search = { ...web.search, maxResults: Math.min(web.search?.maxResults ?? searchMaxResults, searchMaxResults) };
+  web.fetch = { ...web.fetch, maxChars: Math.min(web.fetch?.maxChars ?? fetchMaxChars,
+    web.fetch?.maxCharsCap ?? fetchMaxChars, fetchMaxChars) };
+  for (const [label, value] of [['search maxResults', web.search.maxResults], ['fetch maxChars', web.fetch.maxChars]]) {
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Invalid native ${label}`);
+  }
+  return config;
+}
 
 function configureModelEfficiency(source, { model, thinking = 'off', searchDefaultLimit = 3 } = {}) {
   const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -75,4 +121,4 @@ function configureModelEfficiency(source, { model, thinking = 'off', searchDefau
   return config;
 }
 
-module.exports = { configureModelEfficiency, NATIVE_TOOL_GUIDANCE };
+module.exports = { configureModelEfficiency, configureExecutionEfficiency, NATIVE_TOOL_GUIDANCE };

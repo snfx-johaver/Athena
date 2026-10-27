@@ -56,6 +56,57 @@ be treated as proof of production tool planning, browser execution or honest
 effect reporting. Enabling Thinking was also inconclusive: the owned run timed
 out while the single-request inference server had queued work.
 
+### Bounded native execution
+
+`configureExecutionEfficiency()` builds a separate resolved-config candidate using
+controls present in OpenClaw 2026.10.6: native loop detection,
+a three-result web search default and a 6,000-character web-fetch
+default. Existing tighter limits, disabled providers, fetch hard caps, model
+preferences, agent overrides, grants and lifecycle settings are preserved.
+These are expandable retrieval defaults, not a three-call task ceiling or a
+question classifier. Investigations and actions retain the same native tools.
+
+`workingGuidanceSelections()` selects complete core sections of canonical
+`FROST.md` for the working projection, with the full `VOICE.md` unchanged.
+Detailed knowledge/recall/grounding methods remain in the canonical file and
+the discoverable `frost-context` skill. The source hash still identifies the
+complete canonical file; the projection records its selected sections. Apply
+only after checking the installation's section structure and local instructions;
+do not truncate unknown private guidance to a character limit. This selection is
+opt-in: the existing complete target/rehearsal generators remain unchanged.
+
+The pinned native image recipe also supplies missing **live** model-facing tool
+schema accounting when the optional mid-turn precheck is used. This does not
+make its heuristic pressure estimate equivalent to the rendered request.
+The candidate deliberately leaves that precheck unchanged: a production pilot
+rejected a first weather lookup with a 28,942-token estimate after a measured
+13,196-token initial request, before the next request reached the exact guard.
+Enabling it is not qualified for this model/runtime combination.
+The existing final rendered Nemotron
+tokenizer guard remains authoritative before completion dispatch; its diagnostic
+records input/output/context token counts and tokenizer duration, never prompt,
+tool arguments or retrieved content. These measurements do not measure queue,
+generation or end-to-end UI latency. Native compaction still preserves stored
+history; no transcript reset, action replay or permission bypass is introduced.
+
+The installed runtime does not expose a generic task-sized execution-envelope
+setting. No such setting, per-question router, automatic model switch or
+text-only fast path is fabricated here. Minimum-sufficient-work guidance,
+bounded retrieval and native no-progress/context controls are not proof that
+the model will always choose the correct target or finish a browser action.
+Keep real model-driven qualification separate from offline contract results,
+and do not enable `experimental.localModelLean`: in this native build it removes
+browser, automation and other capabilities.
+
+An owned production pilot after selective loading answered a capital question,
+Everest's height and the current time without tools in 3.02, 3.05 and 2.49 seconds.
+The capital baseline was 2.93 seconds, so this is not evidence of a latency gain.
+Main's working guidance shrank from 15,738 to 13,317 UTF-8 bytes; the actual
+initial requests still used about 13,200 input tokens. A clock-highlight request
+instead invented a missing image attachment and emitted no presentation action.
+That failure is not a successful widget operation or proof the presentation
+contract was removed. Model-directed effects remain unqualified.
+
 ### Private native task continuity
 
 The existing owner-authenticated task detail route now includes `continuity`
