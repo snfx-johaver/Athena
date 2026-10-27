@@ -38,6 +38,24 @@ voice or production end-to-end guarantees, nor proof of arbitrary external
 tool reliability. No speech, GPU, serving-capacity or architecture changes
 are required by this candidate.
 
+Production tool reliability remains unqualified. A later owned weather trace
+showed successful discovery followed by a bare `web_search` call in tools mode,
+which failed with `Tool web_search not found`; the model repeated discovery
+instead of correcting the envelope. A user-approved native directory-mode trial
+completed two real web lookups, but did not satisfy browser qualification.
+The first browser turn substituted `web_fetch` after an invalid browser call.
+Explicit dashboard requests created widgets but never opened the browser, then
+claimed that the page was visible. Additional schema and completion-evidence
+guidance did not correct that behavior. Qualification required an actual running
+native browser frame, not the model's answer or a stored widget.
+
+The trial was rolled back to tools mode and all eleven original guidance files,
+with exact configuration and file readbacks. No grants, model-serving settings
+or Gateway process were changed. The earlier isolated successes above must not
+be treated as proof of production tool planning, browser execution or honest
+effect reporting. Enabling Thinking was also inconclusive: the owned run timed
+out while the single-request inference server had queued work.
+
 ### Private native task continuity
 
 The existing owner-authenticated task detail route now includes `continuity`
