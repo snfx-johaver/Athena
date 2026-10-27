@@ -25,6 +25,15 @@ build/
 
 # Local browser automation captures can contain authenticated page data.
 .playwright-mcp/
+# Local validation reports and evidence belong outside the source checkout.
+.frost-validation/
+
+# Ad-hoc backups and failed patch/editor artifacts.
+*.bak
+*.bak-*
+*.orig
+*.rej
+*~
 
 # Binary downloads and temp files
 bin/
