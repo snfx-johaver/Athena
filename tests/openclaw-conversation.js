@@ -14,7 +14,7 @@ const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic'
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt, failureError, progress = false } = {}) {
+  abortReceipt, failureError, progress = false, acceptance } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -59,7 +59,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
           const finalPayload = progress ? { ...payload, seq: 2 } : payload;
           this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(finalPayload) : finalPayload });
         }
-        return { status: 'started', runId: native.runId };
+        return acceptance || { status: 'started', runId: native.runId };
       }
       if (method === 'agent.wait') return { runId: native.runId, status: 'timeout' };
       throw new Error(`Unexpected native RPC ${method}`);
@@ -70,7 +70,8 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
   clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 }, deviceStore: { loadOrCreateDeviceIdentity: () => ({}) } };
   options.nativeAgentAdmission = createNativeAgentAdmission(options);
   const adapter = createOpenClawRuntimeAdapter(options);
-  return { calls, task, options, adapter, run: () => adapter.startNativeTurn(task, { signal: signal?.signal }) };
+  return { calls, task, options, adapter, run: onLifecycleEvent =>
+    adapter.startNativeTurn(task, { signal: signal?.signal, onLifecycleEvent }) };
 }
 
 const approval = { id: 'approval-owned', status: 'pending', expiresAtMs: Date.now() + 60000,
@@ -170,12 +171,21 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.nativeTimings.requestMessageBytes, Buffer.byteLength(requestText, 'utf8'));
     const milestones = events.filter(event => event.code === 'native_milestone').map(event => event.milestone);
     assert.deepEqual(milestones, ['connected', 'admitted', 'session_prepared', 'subscribed',
-      'first_status', 'first_tool', 'terminal', 'dispatched']);
+      'first_status', 'first_tool', 'terminal', 'accepted']);
     assert(events.filter(event => event.code === 'native_milestone')
       .every(event => Number.isFinite(event.milestoneElapsedMs) && event.milestoneElapsedMs >= 0));
     assert.doesNotMatch(JSON.stringify(events), /Original public-only user intent/,
       'Timing events must never include prompt contents');
     assert.doesNotMatch(JSON.stringify(result.nativeTimings), /Original public-only user intent/);
+  });
+  await check('unverified native acceptance never emits an acceptance milestone', async () => {
+    const f = fixture({ acceptance: { status: 'started', runId: 'foreign-run' } });
+    const events = [];
+    const result = await f.run(event => events.push(event));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'native_acceptance_unverified');
+    assert.equal(events.some(event => event.milestone === 'accepted'), false);
   });
   await check('native conversation hides routine diagnostics while preserving exceptions and Activity events', () => {
     const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
