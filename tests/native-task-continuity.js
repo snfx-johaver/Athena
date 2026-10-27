@@ -184,6 +184,15 @@ return adapter.reconcileNativeTurn(task);`);
     const wrongSnapshot = await repository.readNativeContinuity(yielded.id, 'bob');
     assert.equal(wrongSnapshot, null, 'Foreign owner must not read durable goal/context');
     const snapshot = await repository.readNativeContinuity(yielded.id, 'alice');
+    await repository.addEvent({ taskId: yielded.id, eventType: 'task.progress', sensitivity: 'private',
+      safeSummary: 'First native tool activity observed', metadata: { runtimeRunId: snapshot.native_run_id,
+        milestone: 'first_tool', milestoneElapsedMs: 24,
+        nativeTimings: { connectMs: 8, timeToFirstToolMs: 17, prompt: 'MUST_NOT_PROJECT' } } });
+    const timed = await service.readTask(yielded.id, 'alice');
+    const timingEvidence = timed.continuity.evidence.items.find(event => event.milestone === 'first_tool');
+    assert.equal(timingEvidence.milestoneElapsedMs, 24);
+    assert.deepEqual(timingEvidence.nativeTimings, { connectMs: 8, timeToFirstToolMs: 17 });
+    assert.doesNotMatch(JSON.stringify(timed.continuity), /MUST_NOT_PROJECT/);
     for (const changed of [{ ...snapshot, task_id: interrupted.id },
       { ...snapshot, native_run_id: crypto.randomUUID() }, { ...snapshot, native_session_key: 'foreign' },
       { ...snapshot, sensitivity: 'public' }, { ...snapshot, status: 'completed' },

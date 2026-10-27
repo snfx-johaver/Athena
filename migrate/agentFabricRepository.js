@@ -840,7 +840,10 @@ function createAgentFabricRepository(pool) {
              SELECT jsonb_agg(e ORDER BY e.id DESC) FROM (
                SELECT id, task_id, event_type, safe_summary, created_at,
                  metadata->>'runtimeRunId' AS runtime_run_id,
-                 metadata->'nativeSubmission'->>'runId' AS submitted_run_id
+                 metadata->'nativeSubmission'->>'runId' AS submitted_run_id,
+                 metadata->>'milestone' AS milestone,
+                 metadata->>'milestoneElapsedMs' AS milestone_elapsed_ms,
+                 metadata->'nativeTimings' AS native_timings
                FROM frost_agent_events
                WHERE task_id = t.id AND sensitivity = t.sensitivity
                  AND event_type IN ('task.created', 'task.started', 'task.progress',

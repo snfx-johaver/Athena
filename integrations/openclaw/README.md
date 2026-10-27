@@ -485,6 +485,13 @@ fixed status code, run binding and generated summary are included: never tool
 arguments, result bodies or raw error text. Receiving a result is not a claim
 of successful external effects or a complete native tool audit.
 
+Native turn setup also persists coarse milestones and allowlisted timings in
+`task.progress` and the final task projection: Gateway connect, admission,
+session preparation, subscription, dispatch, first observed status, first tool,
+accepted-request wait, UTF-8 request-message byte count and total elapsed time.
+No prompt text is included. A first native status is only a runtime observation;
+it does not prove that provider generation has started.
+
 The native `tool_call` wrapper forwards its concrete result with a different
 call ID. Its `parentToolCallId` links the inner result to that wrapper. Identical
 typed widget intents from that pair are presented once; separate concrete calls
@@ -1130,6 +1137,14 @@ all other content, including operation approvals, role-specific action limits,
 memory rules and private/work separation, remains byte-for-byte unchanged. CAS-
 apply only explicitly selected bootstrap files. A hash mismatch, unknown
 authority or private/work boundary conflict holds the affected update.
+
+When generating an optional `AGENTS.md` working-guidance projection, the long
+canonical `FROST.md` “How I work” section is replaced with a compact operating
+contract. The complete canonical `FROST.md` is still staged beside the
+projection for on-demand detail; this does not change model selection,
+permissions, approvals or access boundaries. Native deferred-tool invocation
+remains defined by the shared `NATIVE_TOOL_GUIDANCE`, not duplicated in the
+compact contract.
 Generated deployment snapshots stay in private storage, never in this
 repository. Scout-only startup, grants and writable memory procedures must not
 become OpenClaw prerequisites.

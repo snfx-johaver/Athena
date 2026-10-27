@@ -14,7 +14,7 @@ const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic'
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt, failureError } = {}) {
+  abortReceipt, failureError, progress = false } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -47,9 +47,17 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         if (close) this.options.onClose();
         else if (signal) signal.abort();
         else {
+          if (progress) {
+            this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
+              sessionKey: native.sessionKey, seq: 1, state: 'status' } });
+            this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
+              sessionKey: native.sessionKey, agentId: 'main', stream: 'tool', seq: 1,
+              data: { phase: 'start', name: 'fixture_tool', toolCallId: 'fixture-call' } } });
+          }
           const payload = { runId: native.runId, sessionKey: native.sessionKey, seq: 1,
             state: 'final', message: { content: [{ type: 'text', text: 'Runtime-owned reply' }] } };
-          this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(payload) : payload });
+          const finalPayload = progress ? { ...payload, seq: 2 } : payload;
+          this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(finalPayload) : finalPayload });
         }
         return { status: 'started', runId: native.runId };
       }
@@ -146,6 +154,28 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(f.calls.some(call => call.method === 'sessions.list'), false);
     const empty = fixture({ mutateChat: value => ({ ...value, message: { content: [] } }) });
     assert.equal((await empty.run()).ok, false, 'A final without reply text is not success');
+  });
+  await check('native setup and dispatch expose coarse prompt-free timing milestones', async () => {
+    const f = fixture({ progress: true });
+    const events = [];
+    const requestText = `${f.task.objective} 🙂`;
+    const result = await f.adapter.startNativeTurn({ ...f.task, objective: requestText },
+      { onLifecycleEvent: event => events.push(event) });
+    assert.equal(result.ok, true);
+    for (const field of ['connectMs', 'admissionMs', 'sessionPreparationMs', 'subscriptionMs',
+      'dispatchMs', 'dispatchToFirstStatusMs', 'timeToFirstToolMs', 'agentWaitMs',
+      'requestMessageBytes', 'totalMs']) {
+      assert(Number.isFinite(result.nativeTimings[field]) && result.nativeTimings[field] >= 0, field);
+    }
+    assert.equal(result.nativeTimings.requestMessageBytes, Buffer.byteLength(requestText, 'utf8'));
+    const milestones = events.filter(event => event.code === 'native_milestone').map(event => event.milestone);
+    assert.deepEqual(milestones, ['connected', 'admitted', 'session_prepared', 'subscribed',
+      'first_status', 'first_tool', 'terminal', 'dispatched']);
+    assert(events.filter(event => event.code === 'native_milestone')
+      .every(event => Number.isFinite(event.milestoneElapsedMs) && event.milestoneElapsedMs >= 0));
+    assert.doesNotMatch(JSON.stringify(events), /Original public-only user intent/,
+      'Timing events must never include prompt contents');
+    assert.doesNotMatch(JSON.stringify(result.nativeTimings), /Original public-only user intent/);
   });
   await check('native conversation hides routine diagnostics while preserving exceptions and Activity events', () => {
     const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');

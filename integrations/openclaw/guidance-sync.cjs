@@ -6,6 +6,22 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { NATIVE_TOOL_GUIDANCE } = require('./configure-model-efficiency.cjs');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const NATIVE_OPERATING_CONTRACT = [
+  '## Operating contract',
+  "Maintain the user's goal, context and constraints. Answer directly when possible; compose relevant permitted capabilities and delegate only when isolation, parallelism or long-running work helps.",
+  'Reuse current context, verify proportionately, and distinguish delivery from a verified effect. Keep routine execution details in Activity; surface failures and uncertainty.',
+  'Preserve evidence for recoverable work and never repeat an uncertain effect without owner-bound proof. This contract does not change permissions, authority, approvals or access boundaries.',
+  'For deeper rationale and detailed methods, read the complete canonical `FROST.md` in this workspace.',
+].join('\n');
+
+function compactWorkingGuidance(text) {
+  const headings = [...text.matchAll(/^## How I work\r?$/gm)];
+  if (!headings.length) return text;
+  if (headings.length !== 1) throw new Error('Missing or ambiguous canonical working-guidance section');
+  const start = headings[0].index;
+  const next = text.indexOf('\n## ', start + headings[0][0].length);
+  return `${text.slice(0, start)}${NATIVE_OPERATING_CONTRACT}${next < 0 ? '' : `\n\n${text.slice(next + 1)}`}`;
+}
 
 function readSources(root, selections) {
   const realRoot = fs.realpathSync(root);
@@ -46,7 +62,8 @@ function project(sources, runtimeInstructions) {
     'Generated, read-only source projection. Not a permission grant or a writable personality.',
     runtimeInstructions.trim(),
     NATIVE_TOOL_GUIDANCE,
-    ...sources.map(s => `\nSource: ${s.name}\nSHA256: ${s.sha256}\n\n${s.text.trimEnd()}`),
+    ...sources.map(s => `\nSource: ${s.name}\nSHA256: ${s.sha256}\n\n${(s.name === 'FROST.md'
+      ? compactWorkingGuidance(s.text) : s.text).trimEnd()}`),
     '',
   ].join('\n\n');
 }
@@ -190,4 +207,5 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
 module.exports = {
   digest, readSources, project, verifyProjection, replaceExact, patchRoutingGuidance,
   refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles,
+  compactWorkingGuidance,
 };
