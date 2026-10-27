@@ -74,11 +74,25 @@ complete canonical file; the projection records its selected sections. Apply
 only after checking the installation's section structure and local instructions;
 do not truncate unknown private guidance to a character limit. This selection is
 opt-in: the existing complete target/rehearsal generators remain unchanged.
+The working selection uses the same compact `How I work` operating contract as
+the complete projection. Canonical source remains unchanged; there is no second
+copy of the compact contract in the selection instructions. Guidance tests
+compare UTF-8 byte lengths against the complete projection and assert the
+retained safety and architecture rules.
 
-The pinned native image recipe also supplies missing **live** model-facing tool
-schema accounting when the optional mid-turn precheck is used. This does not
-make its heuristic pressure estimate equivalent to the rendered request.
-The candidate deliberately leaves that precheck unchanged: a production pilot
+Native conversation tasks also record gateway connection, admission, session
+preparation, subscription, dispatch and post-dispatch wait durations, alongside
+the first native status and first tool timings. Coarse milestones appear in the
+task event timeline; aggregate timings are attached to the native projection.
+`requestMessageBytes` counts only the submitted user message, not workspace
+guidance, tool schemas, history or the provider's rendered token input. Native
+status and dispatch acceptance do not expose provider queue/generation timing;
+these measurements distinguish app-side setup from later native work without
+claiming a model-start timestamp.
+
+The experimental mid-turn schema-pressure patch is not part of the supported
+native image recipe. Its heuristic estimate is not the rendered request.
+Keep that optional precheck disabled: a production pilot
 rejected a first weather lookup with a 28,942-token estimate after a measured
 13,196-token initial request, before the next request reached the exact guard.
 Enabling it is not qualified for this model/runtime combination.
@@ -119,6 +133,61 @@ Control UI presentation unavailability. No running native frame existed.
 These traces confirm that bounded defaults and guidance have not solved
 production tool planning or effect completion; retain the open qualification
 goal rather than adding question-specific handlers or claiming success.
+
+An authenticated Command Centre qualification on 2026-10-27 separated native
+presentation delivery from ordinary-request tool selection. Two earlier
+clock-highlight replies had available, untruncated execution records with zero
+tool operations, despite claiming success. In a disposable fresh conversation,
+an explicit diagnostic naming the discovery/catalog/presentation workflow
+successfully used `tool_search`, `tool_describe` and `tool_call`, including the
+actual catalog and `presentation_present_widget` calls. The browser received one
+`widget.present` event bound to that task/run. A DOM mutation observer recorded
+the Clock's `is-context-widget` class being added 13,965 ms after observation
+started, then removed 10,084 ms later by its normal expiry. This is live delivery
+evidence, not a direct operator receipt or a synthetic browser event. The
+diagnostic's catalog output exceeded the activity viewer's per-output limit;
+the presentation call/result and correlated browser observation were retained.
+
+A second disposable fresh conversation using only the ordinary highlight
+request again claimed completion, with an available, untruncated zero-operation
+trace, an empty successful-tool receipt and no browser presentation event or
+highlight mutation. Thus stale conversation history is not required to reproduce
+the failure. The runtime/plugin/correlation/browser path can work with the
+effective local model, but unprompted capability selection and truthful effect
+reporting remain unqualified. Do not repair this with text-triggered widget
+actions, inferred success or a second application reasoning layer. Both
+disposable conversations were confirmed completed/inactive before archival;
+observers were removed. No native configuration, model, grant or deployed code
+was changed for this comparison.
+
+An isolated native model-boundary comparison on 2026-10-27 used the installed
+runtime, copied private guidance and four synthetic capabilities, with no
+production tools or sessions. The active tokenizer produced identical token
+hashes for string and text-block system content. Actual completions declared
+only `tool_search`, `tool_describe` and `tool_call`, with `tool_choice: auto`,
+8,192 output tokens reserved and the requested thinking flag preserved.
+Measured inputs plus output reservations fit the 32,768-token context. This
+does not reproduce competition across the full production capability catalog.
+
+In the single thinking-off sample, direct answering and read-only inspection
+worked, but weather first called an undeclared bare function before recovering
+through discovery. Presentation skipped the catalog, guessed `Clock` instead of
+`clock`, received an explicit synthetic `status: invalid`, then claimed a
+highlight. A native settled-tool finalization pass produced that claim after
+the preceding answer contained only a reply marker; it was not a browser event.
+The fixture encoded invalid status in its result, not a native tool exception,
+so this is not proof of a production exception-handling defect.
+
+Thinking-low selected the valid widget ID from the catalog and obtained a
+`requested` receipt, but still claimed the widget had been highlighted without
+rendering evidence. Its weather, presentation and inspection runs took 36.6,
+56.7 and 33.5 seconds end to end, versus 12.4, 11.1 and 12.1 seconds with thinking
+off; these isolated CLI timings include startup and are not production latency
+benchmarks. Successful fixture invocation is not truthful effect completion,
+nor is one sample a reliability estimate. Neither setting qualifies ordinary
+production behavior. No production model/configuration change follows from
+this comparison; a model or execution-design change requires an explicit
+decision rather than another blind prompt or routing patch.
 
 ### Private native task continuity
 
@@ -815,7 +884,12 @@ provisioning, trust, staged scope, acceptance and rollback. Do not remove live
 hub upstreams merely because an API probe succeeds: first verify the installed
 GRID tools and the authenticated SNFX result path.
 
-## Frost selectable Nemotron
+## Legacy direct vLLM compatibility
+
+This adapter is optional compatibility tooling, not the current local default.
+Leave `NEMOTRON_BASE_URL` unset when no Nemotron deployment is selected. Local
+chat and writing use their explicit Admin settings; browser planning uses its
+deployment environment. Native model selection uses the Gateway catalogue.
 
 Set `NEMOTRON_BASE_URL` on the SNFX server to the deployed vLLM HTTP origin
 (an optional `/v1` suffix is accepted). Frost's local model catalogue adds
@@ -846,7 +920,39 @@ for providers without a routing interface; it never replaces the selected
 answer model. Explicit Home Assistant controls and required connector telemetry
 keep their existing checks.
 
-The deployed native OpenClaw default is `vllm/nemotron` for every configured
+Defaults, fallback chains and the ENVOY publisher's singleton completion-model
+allowlist are deployment configuration, not repository-wide model constants.
+The picker neither hides Qwen nor injects Nemotron when it is absent from the
+native catalogue. An unavailable explicit choice remains unavailable rather
+than silently switching models.
+
+The 2026-10-27 deployment selected `ollama/qwen3.5:27b-q4_K_M` for all eleven
+native agents, the utility route and ENVOY draft inference. Direct chat,
+writing and the legacy browser worker also select that installed Ollama tag.
+Existing Sonnet fallback policies were preserved, including specialists'
+explicit empty fallback lists. Whisper returned to CUDA/float16. The old
+Nemotron service remains stopped with autostart disabled; retained transcripts,
+historical receipts and the dated qualification results below are not active
+model routes. These are installation observations, not reusable defaults or a
+claim that every native action has been qualified with Qwen.
+
+The same day's latency review found that chat and memory embeddings shared an
+Ollama instance limited to one loaded model. Repeated model loads discarded
+cached prompts, and the bounded request queue eventually rejected new requests
+with HTTP 503. The private deployment now permits two resident models, keeping
+the same image, 32K chat context, quantization, single-request parallelism,
+memory service and native ownership. Interleaved synthetic chat/embedding
+requests retained both models, returned 768-dimensional embeddings and restored
+both native and OpenAI-compatible inference without a model reload per switch.
+This is a serving-capacity fix, not a bypass around Frost or its tools. The
+observed 56-second clock turn separately included about 41 seconds of native
+history compaction after a model switch; ordinary later weather/light turns
+took about 5-7 seconds. Co-residency does not eliminate legitimate compaction
+or establish an end-to-end speedup for every question.
+
+#### Historical native deployment (2026-10-23)
+
+The deployed native OpenClaw default was `vllm/nemotron` for every configured
 agent, with no automatic model fallback. Qwen is removed from OpenClaw's
 configured provider catalogue; this does not delete Ollama model files or
 change the separate SNFX Direct/local and Scout/work-agent configurations.

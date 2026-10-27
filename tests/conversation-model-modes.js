@@ -26,12 +26,15 @@ async function main() {
       { id: 'github-copilot/gpt-5-mini', name: 'GPT-5 mini', dataBoundary: 'cloud' },
       { id: 'vllm/nemotron', name: 'Nemotron', dataBoundary: 'runtime' },
       { id: 'vllm/other', name: 'Other', dataBoundary: 'runtime' },
+      { id: 'ollama/qwen3.5:27b-q4_K_M', name: 'Qwen3.5 27B', dataBoundary: 'runtime' },
+      { id: 'custom/model', name: 'Custom', dataBoundary: 'runtime' },
     ],
     window: { SNFXNativeAgentModeEnabled: true }, document: { createElement: () => ({}) },
   };
   vm.runInNewContext(`${shipped('renderChatModelOptions')}; renderChatModelOptions();`, pickerContext);
   assert.deepEqual(modelPicker.options.map(option => option.textContent), [
-    'Auto (default)', 'Local · Nemotron 3 Nano', 'Cloud · GPT-5 mini',
+    'Auto (default)', 'Cloud · GPT-5 mini', 'Local · Nemotron', 'Local · Other',
+    'Local · Qwen3.5 27B', 'Runtime · Custom',
   ]);
   assert.equal(modelPicker.value, '');
   assert.equal(modelPicker['aria-label'], 'Conversation model');
@@ -42,7 +45,8 @@ async function main() {
   pickerContext.openclawModelError = 'Catalogue is offline';
   vm.runInNewContext('renderChatModelOptions()', pickerContext);
   assert.equal(modelPicker.options[0].textContent, 'Auto (default)');
-  assert.equal(modelPicker.options.find(option => option.value === 'vllm/nemotron').disabled, true);
+  assert.equal(modelPicker.options.some(option => option.value === 'vllm/nemotron'), false,
+    'a missing model is not injected into the native catalogue');
   assert.equal(modelPicker.options.find(option => option.value === 'github-copilot/gpt-5-mini').disabled, true);
   assert.equal(modelPicker.value, 'github-copilot/gpt-5-mini', 'Catalogue loss cannot silently replace an override with Auto');
   assert.equal(modelPicker.title, 'Catalogue is offline');
@@ -174,12 +178,14 @@ async function main() {
     openclawModelEntries: [
       { id: 'vllm/nemotron', dataBoundary: 'runtime' },
       { id: 'github-copilot/gpt-5-mini', dataBoundary: 'cloud' },
+      { id: 'ollama/qwen3.5:27b-q4_K_M', dataBoundary: 'runtime' },
+      { id: 'custom/model', dataBoundary: 'runtime' },
     ],
     appendMessage: (_role, message) => refused.push(message),
   };
   vm.runInNewContext(dispatch, dispatchContext);
   for (const surface of ['text', 'voice']) {
-    for (const model of ['', 'vllm/nemotron', 'github-copilot/gpt-5-mini']) {
+    for (const model of ['', 'vllm/nemotron', 'ollama/qwen3.5:27b-q4_K_M', 'custom/model', 'github-copilot/gpt-5-mini']) {
       dispatchContext.selectedOpenclawModel = model;
       assert.equal(await dispatchContext.doAgentTask('fixture', surface), model);
     }

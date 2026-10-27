@@ -222,9 +222,5 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
 module.exports = {
   digest, readSources, project, verifyProjection, replaceExact, patchRoutingGuidance,
   refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles,
-<<<<<<< HEAD
-  compactWorkingGuidance,
-=======
-  workingGuidanceSelections, WORKING_GUIDANCE_INSTRUCTIONS,
->>>>>>> 277b3d70 (feat(openclaw): add bounded execution defaults and selective guidance)
+  compactWorkingGuidance, workingGuidanceSelections, WORKING_GUIDANCE_INSTRUCTIONS,
 };

@@ -40,7 +40,7 @@
  * ---------------------------------------------------------------------------
  */
 
-import { VOICE_CONFIG } from './config.js?v=15';
+import { VOICE_CONFIG } from './config.js?v=16';
 import { fetchWithDeadline } from './errors.js?v=3';
 
 /**

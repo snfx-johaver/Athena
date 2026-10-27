@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { posix } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { PROVIDER, MODEL, validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
+const { isLocalDraftModel, validateSource, parseDraftResult } = require("../../../lib/envoyDraftContract");
 const { publicUrl } = require("../../../lib/envoyPreviewResult");
 const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -16,11 +16,14 @@ function admission(config) {
   if (named && legacy) throw new Error("Ambiguous ENVOY agent configuration");
   const agent = named || legacy;
   const model = typeof agent?.model === "string" ? agent.model : agent?.model?.primary;
+  const separator = typeof model === "string" ? model.indexOf("/") : -1;
+  const provider = separator > 0 ? model.slice(0, separator) : "";
+  const modelId = separator > 0 ? model.slice(separator + 1) : "";
   const policy = config?.plugins?.entries?.["snfx-board-publisher"]?.llm;
-  if (model !== `${PROVIDER}/${MODEL}` || policy?.allowAgentIdOverride !== true
+  if (!isLocalDraftModel(provider, modelId) || policy?.allowAgentIdOverride !== true
       || !Array.isArray(policy.allowedCompletionModels)
       || policy.allowedCompletionModels.length !== 1
-      || policy.allowedCompletionModels[0] !== `${PROVIDER}/${MODEL}`) {
+      || policy.allowedCompletionModels[0] !== model) {
     throw new Error("ENVOY local isolated-completion admission is unavailable");
   }
   return JSON.stringify({ model, policy });
@@ -118,8 +121,8 @@ export function createEnvoyDraftAdapter({
         }],
       }));
       await current();
-      if (completion?.agentId !== "envoy" || completion.provider !== PROVIDER
-          || completion.model !== MODEL || completion.execution?.mode !== "isolated-agent-runtime"
+      if (completion?.agentId !== "envoy" || `${completion.provider}/${completion.model}` !== JSON.parse(admitted).model
+          || completion.execution?.mode !== "isolated-agent-runtime"
           || completion.execution.owner?.kind !== "harness" || completion.execution.owner?.id !== "openclaw"
           || completion.toolCalls?.length || completion.tool_calls?.length
           || completion.content?.some?.(part => /tool/i.test(part.type || ""))) {

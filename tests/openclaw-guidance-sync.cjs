@@ -19,14 +19,20 @@ async function main() {
   const canonicalRoot = path.join(__dirname, '../integrations/openclaw/frost-core/guidance');
   const working = sync.readSources(canonicalRoot, sync.workingGuidanceSelections());
   const complete = sync.readSources(canonicalRoot, [{ name: 'FROST.md' }, { name: 'VOICE.md' }]);
+  const workingProjection = sync.project(working, sync.WORKING_GUIDANCE_INSTRUCTIONS);
+  const completeProjection = sync.project(complete, sync.WORKING_GUIDANCE_INSTRUCTIONS);
   check(() => {
     assert.equal(working[0].sha256, complete[0].sha256);
     assert.equal(working[1].text, complete[1].text, 'Never summarize the voice source');
-    assert(working[0].text.length < complete[0].text.length * 0.75, 'Measure real selective loading');
+    assert(Buffer.byteLength(working[0].text, 'utf8') < Buffer.byteLength(complete[0].text, 'utf8') * 0.75,
+      'Measure real selective loading in UTF-8 bytes');
+    assert(Buffer.byteLength(workingProjection, 'utf8') < Buffer.byteLength(completeProjection, 'utf8') * 0.8,
+      'Selective loading should materially reduce the complete projection');
+    assert(!workingProjection.includes('## How I work'));
+    assert(workingProjection.includes('## Operating contract'));
     assert(!working[0].text.includes('## Grounding questions in shared knowledge'));
-    assert(working[0].text.includes('Consequential effects use native approval controls'));
     assert(working[0].text.includes('do not resend an action'));
-    assert(sync.project(working, sync.WORKING_GUIDANCE_INSTRUCTIONS).includes('Selected sections:'));
+    assert(workingProjection.includes('Selected sections:'));
     assert(sync.WORKING_GUIDANCE_INSTRUCTIONS.includes('Private recall is main-only'));
   });
   check(() => { assert(!projection.includes('Work-only module')); assert(sync.verifyProjection(root, selections, instructions, projection)); });

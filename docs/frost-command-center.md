@@ -59,14 +59,18 @@ to reproduce, trivial to prevent.
 
 ## Local chat model selection
 
-Frost Chat defaults to `nemotron`. Saved Qwen chat defaults and stale Qwen chat
-requests migrate to the configured supported local model; Qwen choices are
-retired from the local Chat picker only. Explicit supported non-Qwen selections,
-cloud/native catalogues and the separate Qwen writing assistant are unchanged.
-Nemotron requires `NEMOTRON_BASE_URL` and a live catalogue advertising `nemotron`.
-An unavailable default is labelled unavailable, and requests fail explicitly;
-neither an installed Qwen model nor another provider silently replaces it.
-The Ollama keep-warm loop skips Nemotron, which runs on the separate vLLM service.
+Direct local chat uses the model configured in Admin > Integrations. There is no
+repository-wide local model default or model-family blacklist: installed
+chat-capable Qwen models are admitted like other local models. Missing
+configuration and unavailable models fail explicitly rather than selecting
+another installed model or another provider.
+
+Native conversations use OpenClaw's model catalogue. Auto follows native agent
+configuration; explicit catalogue choices remain scoped to the conversation.
+Ollama and vLLM entries are labelled Local, cloud entries Cloud, and other native
+entries Runtime. Catalogue failures disable explicit choices without silently
+replacing a saved override. Model tags and service addresses belong in instance
+configuration, not reusable source defaults.
 
 ## How a voice turn moves through it
 

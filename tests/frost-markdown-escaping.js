@@ -45,10 +45,16 @@ function extract(fnName) {
   return null;
 }
 
-const NAMES = ['escapeChatHtml', 'safeChatUrl', 'formatMarkdown', 'renderSearchResults'];
+const NAMES = [
+  'escapeChatHtml',
+  'safeChatUrl',
+  'stripAssistantStatusBlocks',
+  'formatMarkdown',
+  'renderSearchResults',
+];
 const parts = NAMES.map(extract);
 check(
-  'all four rendering functions were found in app.js',
+  'all five rendering functions were found in app.js',
   parts.every(Boolean),
   'the slice failed, so nothing below is actually testing the shipped code'
 );
@@ -57,14 +63,16 @@ if (!parts.every(Boolean)) { process.exit(1); }
 let escapeChatHtml;
 let formatMarkdown;
 let renderSearchResults;
+let stripAssistantStatusBlocks;
 try {
   // eslint-disable-next-line no-new-func
   const api = new Function(
-    `${parts.join('\n')}\nreturn { escapeChatHtml, formatMarkdown, renderSearchResults };`
+    `${parts.join('\n')}\nreturn { escapeChatHtml, formatMarkdown, renderSearchResults, stripAssistantStatusBlocks };`
   )();
   escapeChatHtml = api.escapeChatHtml;
   formatMarkdown = api.formatMarkdown;
   renderSearchResults = api.renderSearchResults;
+  stripAssistantStatusBlocks = api.stripAssistantStatusBlocks;
 } catch (err) {
   check('the extracted functions evaluate', false, String(err));
   process.exit(1);
@@ -73,6 +81,7 @@ check(
   'the extracted functions evaluate',
   typeof escapeChatHtml === 'function'
   && typeof formatMarkdown === 'function'
+  && typeof stripAssistantStatusBlocks === 'function'
   && typeof renderSearchResults === 'function'
 );
 if (typeof renderSearchResults !== 'function') { process.exit(1); }
@@ -89,6 +98,33 @@ check(
   && md.includes('<code>code</code>')
   && md.includes('href="https://a.example/"'),
   `a renderer that escaped everything would pass the safety checks below.\n      got: ${md}`
+);
+const emptyStatus = formatMarkdown('<status> \n </status>', 'assistant');
+check(
+  'empty assistant status blocks are not rendered',
+  emptyStatus === '',
+  `got: ${emptyStatus}`
+);
+const mixedStatus = formatMarkdown('Visible answer\n<status>internal progress</status>\nMore answer', 'assistant');
+check(
+  'assistant status blocks are hidden while surrounding answer text remains',
+  !/status|internal progress/i.test(mixedStatus)
+  && mixedStatus.includes('Visible answer')
+  && mixedStatus.includes('More answer'),
+  `got: ${mixedStatus}`
+);
+const partialStatus = formatMarkdown('Visible answer\n<status>internal progress', 'assistant');
+check(
+  'an open streaming status block is withheld',
+  !/status|internal progress/i.test(partialStatus)
+  && partialStatus.includes('Visible answer'),
+  `got: ${partialStatus}`
+);
+const userStatus = formatMarkdown('<status>literal user text</status>', 'user');
+check(
+  'user-authored status markup remains visible as inert text',
+  userStatus.includes('&lt;status&gt;literal user text&lt;/status&gt;'),
+  `got: ${userStatus}`
 );
 
 const injectionPayload = '<img src=x onerror=alert(1)>';
@@ -110,7 +146,13 @@ function hasLiveInjection(node) {
 function fakeDocument(nodes) {
   return {
     createElement() {
-      const node = { className: '', _html: '', _text: '', _liveHtml: liveHtmlFlags('') };
+      const node = {
+        className: '',
+        childElementCount: 0,
+        _html: '',
+        _text: '',
+        _liveHtml: liveHtmlFlags(''),
+      };
       Object.defineProperty(node, 'innerHTML', {
         get() { return this._html; },
         set(value) {
@@ -165,9 +207,10 @@ if (appendMessageSource) {
   const appendMessage = new Function(
     'document',
     'formatMarkdown',
+    'stripAssistantStatusBlocks',
     'messagesEl',
     `${appendMessageSource}\nreturn appendMessage;`
-  )(documentStub, formatMarkdown, messagesEl);
+  )(documentStub, formatMarkdown, stripAssistantStatusBlocks, messagesEl);
 
   const unsafeNodes = [];
   const unsafeMessages = { appendChild(node) { this.lastChild = node; }, scrollHeight: 1, scrollTop: 0 };
@@ -194,6 +237,8 @@ if (appendMessageSource) {
 
   const legacyUser = appendMessage('user', injectionPayload);
   const legacyAssistant = appendMessage('assistant', injectionPayload);
+  const legacyStatusUser = appendMessage('user', '<status>literal user text</status>');
+  const legacyStatusAssistant = appendMessage('assistant', '<status>internal progress</status>');
   check(
     'legacy user bubble renders the injected payload as inert text',
     !hasLiveInjection(legacyUser)
@@ -207,6 +252,19 @@ if (appendMessageSource) {
     && legacyAssistant.innerHTML.includes('&lt;img')
     && !/<img\b/i.test(legacyAssistant.innerHTML),
     `got: ${legacyAssistant && legacyAssistant.innerHTML}`
+  );
+  check(
+    'legacy user bubble preserves literal status markup as inert text',
+    legacyStatusUser.innerHTML.includes('&lt;status&gt;literal user text&lt;/status&gt;'),
+    `got: ${legacyStatusUser && legacyStatusUser.innerHTML}`
+  );
+  check(
+    'legacy assistant bubble suppresses status blocks',
+    legacyStatusAssistant.innerHTML === '' && legacyStatusAssistant.hidden === true,
+    `got: ${legacyStatusAssistant && JSON.stringify({
+      html: legacyStatusAssistant.innerHTML,
+      hidden: legacyStatusAssistant.hidden,
+    })}`
   );
 }
 

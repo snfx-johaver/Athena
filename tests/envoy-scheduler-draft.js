@@ -194,10 +194,10 @@ async function main() {
     await assert.rejects(createEnvoyDraftAdapter({ runtime: bad, read })(input), /provenance/);
   }
   for (const [model, allowedCompletionModels] of [
-    ['ollama/qwen3.6:27b', ['ollama/qwen3.6:27b']],
+    ['github-copilot/claude-sonnet-5.5', ['github-copilot/claude-sonnet-5.5']],
     ['vllm/nemotron', ['ollama/qwen3.6:27b']],
     ['vllm/nemotron', ['vllm/nemotron', 'ollama/qwen3.6:27b']],
-    ['vllm/other', ['vllm/other']],
+    ['ollama/../invalid', ['ollama/../invalid']],
   ]) {
     const denied = structuredClone(config);
     denied.agents.entries.envoy.model = model;
@@ -207,8 +207,21 @@ async function main() {
       runtime: { ...runtime, config: { current: () => denied } }, read,
     })(input), /admission/);
     assert.deepEqual([reads, searches, models], before,
-      'old, different and widened model policies fail before guidance, search or completion');
+      'cloud, malformed, mismatched and widened model policies fail before guidance, search or completion');
   }
+  const qwenConfig = structuredClone(config);
+  qwenConfig.agents.entries.envoy.model = 'ollama/qwen3.5:27b-q4_K_M';
+  qwenConfig.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = ['ollama/qwen3.5:27b-q4_K_M'];
+  const qwenAdapter = createEnvoyDraftAdapter({
+    runtime: { ...runtime, config: { current: () => qwenConfig },
+      llm: { complete: async () => ({ ...completion, provider: 'ollama', model: 'qwen3.5:27b-q4_K_M' }) } }, read,
+  });
+  const qwenResult = await qwenAdapter(input);
+  assert.equal(qwenResult.draft_binding.provider, 'ollama');
+  assert.equal(qwenResult.draft_binding.model, 'qwen3.5:27b-q4_K_M');
+  await qwenAdapter.verifyBeforeAck({ result: qwenResult });
+  assert.doesNotThrow(() => require('../lib/envoyDraftContract').validateDraftReceipt(
+    action, { ...qwenResult, producer: action.claimed_by }, qwenResult.final_preview));
   for (const patch of [
     { sources: ['https://example.org/unreturned'] }, { sources: ['https://127.0.0.1/private'] },
     { final_preview: 'draft-marker-123 https://example.org/unreturned' },
@@ -452,12 +465,12 @@ async function main() {
           final_preview: result.final_preview, title: result.title },
         schedulerDraft: { content: result.final_preview, title: result.title } };
     }
-    const oldModelAck = ackFor(running);
-    oldModelAck.receipt.draft_binding = { ...oldModelAck.receipt.draft_binding,
-      provider: 'ollama', model: 'qwen3.6:27b' };
-    await assert.rejects(store.acknowledge(oldModelAck), /source-bound/);
+    const cloudModelAck = ackFor(running);
+    cloudModelAck.receipt.draft_binding = { ...cloudModelAck.receipt.draft_binding,
+      provider: 'github-copilot', model: 'claude-sonnet-5.5' };
+    await assert.rejects(store.acknowledge(cloudModelAck), /source-bound/);
     assert.equal((await db.query('SELECT * FROM social_posts')).rows.length, 0,
-      'retired model provenance cannot create a new scheduler draft');
+      'cloud model provenance cannot create a new local-only scheduler draft');
     assert.equal((await store.getForOwner(running.id, 'fixture-owner')).status, 'running');
     const [saved, duplicate] = await Promise.all([
       store.acknowledge(ackFor(running)), store.acknowledge(ackFor(running)),

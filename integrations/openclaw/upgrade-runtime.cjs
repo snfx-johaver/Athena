@@ -11,7 +11,6 @@ const { prepareNativeContinuationProducerPatch } = require('./native-continuatio
 const { prepareNativeContinuityJournalPatch } = require('./native-continuity-journal-patch.cjs');
 const { prepareNativeContinuityResetPatch } = require('./native-continuation-reset.cjs');
 const { prepareMaintenanceConfigPatch } = require('./maintenance-config.cjs');
-const { patchMidturnSchemaBudget } = require('./midturn-schema-budget.cjs');
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Release transport anchor missing or ambiguous');
@@ -80,8 +79,6 @@ function patchRelease(root) {
   const compactionPatched = patchCompactionThinkingOverride(fs.readFileSync(compactionFile, 'utf8'));
   const admissionFile = path.join(root, 'dist', 'agent-core-CTKWI3oI.mjs');
   const admissionPatched = patchUnknownDirectToolRecovery(fs.readFileSync(admissionFile, 'utf8'));
-  const promptFile = path.join(root, 'dist', 'attempt-system-prompt-prepare-CPDfxUUf.mjs');
-  const promptPatched = patchMidturnSchemaBudget(fs.readFileSync(promptFile, 'utf8'));
   const terminalOutputs = prepareDurableTerminalPatch(root);
   const authorityOutputs = prepareAgentRunAuthorityPatch(root);
   const nativeOutputs = new Map([...terminalOutputs, ...authorityOutputs,
@@ -92,7 +89,6 @@ function patchRelease(root) {
     [`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],
     [`${admissionFile}.${process.pid}.tmp`, admissionFile, admissionPatched],
-    [`${promptFile}.${process.pid}.tmp`, promptFile, promptPatched],
     ...[...nativeOutputs].map(([file, content]) => {
       const owner = fs.existsSync(file) ? fs.statSync(file)
         : { ...fs.statSync(path.dirname(file)), mode: 0o644 };
