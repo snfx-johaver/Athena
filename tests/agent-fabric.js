@@ -2239,6 +2239,46 @@ function memoryRepository() {
     assert.equal(fixture.repository.tasks.size, 1);
   });
 
+  await check('frozen unavailable FORGE and GRID routes preserve the limitation without creating authority', async () => {
+    for (const agent of ['forge', 'grid']) {
+      for (const operation of ['task.route', 'turn.resolve']) {
+        const fixture = handoffFixture();
+        const summary = `${agent.toUpperCase()} is unavailable: no permitted handoff grant. Nothing was executed.`;
+        fixture.adapter.startTask = async () => ({
+          ok: true, receipt: {
+            valid: true, status: 'blocked', operation,
+            ...(operation === 'turn.resolve' ? { resolution: 'blocked' } : {}),
+            summary, evidence: [], changes: [], validation: [], handoffs: [], errors: [],
+          },
+        });
+        const created = await fixture.create({
+          objective: `Ask ${agent.toUpperCase()} to prepare a read-only fixture review.`,
+          execution: operation === 'turn.resolve' ? null
+            : { operation, approvalMode: 'prepare' },
+        });
+        assert.equal(created.ok, true);
+        created.task.repository_context.execution.handoffGrants =
+          created.task.repository_context.execution.handoffGrants.filter(grant => grant.agentId !== agent);
+        const grants = created.task.repository_context.execution.handoffGrants;
+        assert.ok(grants.some(grant => grant.id === 'sentinel:boundary.audit'),
+          'positive control: the catalogue must contain an existing permitted specialist');
+        assert.ok(!grants.some(grant => grant.agentId === agent),
+          'the fixture must exercise a genuinely unavailable direct grant');
+        const originalGrants = JSON.parse(JSON.stringify(grants));
+        const queued = fixture.queue.slice();
+        await fixture.service.executeTask(created.task.id);
+        const task = await fixture.repository.getTask(created.task.id);
+        assert.equal(task.status, 'failed');
+        assert.equal(task.error_code, 'execution_blocked');
+        assert.equal(task.result_summary, summary);
+        assert.equal([...fixture.repository.runs.values()][0].result_summary, summary);
+        assert.equal(fixture.repository.tasks.size, 1);
+        assert.deepEqual(fixture.queue, queued);
+        assert.deepEqual(task.repository_context.execution.handoffGrants, originalGrants);
+      }
+    }
+  });
+
   await check('a receipt dispatches a real child and aggregates only the durable specialist result', async () => {
     const fixture = handoffFixture();
     const root = (await fixture.create()).task;
