@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.37.0](https://github.com/snfx-johaver/Athena/compare/v5.36.3...v5.37.0) (2026-10-28)
+
+
+### Added
+
+* **frost:** collapse agent conversation groups ([#298](https://github.com/snfx-johaver/Athena/issues/298)) ([ff44ce9](https://github.com/snfx-johaver/Athena/commit/ff44ce9d59491a0c6735f39e46643373a38f5f27))
+
+
+### Fixed
+
+* **release:** honor only actual release trailers ([#299](https://github.com/snfx-johaver/Athena/issues/299)) ([1c978d1](https://github.com/snfx-johaver/Athena/commit/1c978d1d4429ddae736a863e379e189787f5035c))
+
 ## [5.36.3](https://github.com/snfx-johaver/Athena/compare/v5.36.1...v5.36.3) (2026-10-27)
 
 
