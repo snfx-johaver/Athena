@@ -111,6 +111,11 @@ function createDockerDriver(config, run = command) {
     if (!SEMVER.test(version)) throw new Error('Cannot identify installed version');
     return { image: id, version };
   }
+  function imageId(image) {
+    const id = run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
+    if (!IMAGE_ID.test(id)) throw new Error('Cannot identify candidate image');
+    return id;
+  }
   function select(image) {
     atomicJson(path.join(root, 'active-image.json'), { services: { app: { image } } });
   }
@@ -119,7 +124,7 @@ function createDockerDriver(config, run = command) {
       '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1'));
   }
   return {
-    preflight, validateConfig, select, health,
+    preflight, validateConfig, select, health, imageId,
     stop(recovering = false) {
       if (!recovering) return compose('stop', 'app');
       const output = run('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=${config.project}`,
@@ -271,10 +276,16 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       let stopped = false, completeCheckpoint = false;
       try {
         const release = await getRelease(config);
+        const versionOrder = compareVersions(release.version, installed.version);
         if (!/^[a-f0-9-]{36}$/.test(request.id) || request.version !== release.version || request.image !== release.image
-            || compareVersions(release.version, installed.version) <= 0
+            || versionOrder < 0
             || compareVersions(installed.version, release.minimumVersion) < 0) throw new Error('Queued release is no longer valid or compatible');
         if (driver.pull(release.image) !== release.version) throw new Error('Image package version does not match signed release');
+        let sameVersionImageId = null;
+        if (versionOrder === 0) {
+          sameVersionImageId = driver.imageId(release.image);
+          if (sameVersionImageId === installed.image) throw new Error('Same-version release must use a different image');
+        }
         record({ phase: 'backup', checkpoint: name, targetVersion: release.version });
         driver.stop(); stopped = true;
         checkpoint(name, installed); completeCheckpoint = true;
@@ -285,6 +296,12 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         driver.start();
         record({ phase: 'health' });
         await driver.health(release.version);
+        if (sameVersionImageId) {
+          const running = driver.preflight();
+          if (running.version !== release.version || running.image !== sameVersionImageId) {
+            throw new Error('Same-version deployment image verification failed');
+          }
+        }
         record({ state: 'succeeded', phase: 'verified', installedVersion: release.version });
       } catch (e) {
         record({ state: 'failed', error: e.message });

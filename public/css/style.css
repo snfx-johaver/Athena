@@ -2726,8 +2726,8 @@ body.cursor-hover .cursor-ring {
 /* Breathing orb trigger — bottom-left, fixed */
 .frost-orb {
   position: fixed;
-  bottom: 28px;
-  left: 28px;
+  bottom: max(8px, calc(28px - 0.5cm));
+  left: max(8px, calc(28px - 1cm));
   width: 96px;
   z-index: 9000;
   display: none;
@@ -2744,7 +2744,7 @@ body.cursor-hover .cursor-ring {
   transition: filter 0.3s ease;
 }
 .frost-orb .frost-avatar {
-  --frost-avatar-size: 96px;
+  --frost-avatar-size: 76.8px;
 }
 .frost-avatar-canvas {
   position: absolute;
@@ -2821,6 +2821,12 @@ body.cursor-hover .cursor-ring {
 }
 .frost-mute-btn.frost-mic-mute {
   left: calc(100% + 88px);
+}
+.frost-orb .frost-mute-btn {
+  left: calc(100% + 52%);
+}
+.frost-orb .frost-mute-btn.frost-mic-mute {
+  left: calc(100% + 92%);
 }
 .frost-mute-btn.frost-speaker-mute svg {
   display: block;

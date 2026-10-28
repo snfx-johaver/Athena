@@ -31,16 +31,24 @@ const envelope = r => ({ release: r, signature: crypto.sign(null, Buffer.from(JS
 let checks = 0;
 function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
 async function test(name, fn) { await fn(); checks++; console.log(`ok ${checks} - ${name}`); }
-function instance(name, failure) {
+function instance(name, failure, options = {}) {
   const root = path.join(temp, name);
   fs.mkdirSync(root);
   for (const dir of ['state', 'requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
   const events = [];
+  const activeRelease = options.release || release;
+  const installedImage = options.installedImage || `sha256:${'b'.repeat(64)}`;
+  const candidateImage = options.candidateImage || `sha256:${'c'.repeat(64)}`;
   let selected = product.version, healthCalls = 0;
   const driver = {
     validateConfig() {},
-    preflight() { events.push('preflight'); return { version: product.version, image: `sha256:${'b'.repeat(64)}` }; },
-    pull() { events.push('pull'); return failure === 'wrong-version' ? '1.0.0' : release.version; },
+    preflight() {
+      events.push('preflight');
+      return { version: product.version, image: selected === activeRelease.image
+        ? options.runningImage || candidateImage : installedImage };
+    },
+    pull() { events.push('pull'); return failure === 'wrong-version' ? '1.0.0' : activeRelease.version; },
+    imageId(image) { events.push('imageId'); assert.equal(image, activeRelease.image); return candidateImage; },
     stop() { events.push('stop'); },
     start() { events.push('start'); },
     backup(dir) {
@@ -57,7 +65,7 @@ function instance(name, failure) {
     },
     restore() { events.push('restore'); selected = product.version; },
   };
-  return { root, events, driver, selected: () => selected, updater: createHostUpdater({ root }, driver, async () => release) };
+  return { root, events, driver, selected: () => selected, updater: createHostUpdater({ root }, driver, async () => activeRelease) };
 }
 
 function existingFixture(name) {
@@ -136,7 +144,9 @@ function existingFixture(name) {
     execute('docker', ['exec', nativeId, 'native-read'], { input: JSON.stringify({ args }) });
     return 0;
   } };
-  const driver = () => createExistingDriver(config, run, digest, { pull: () => release.version },
+  const driver = () => createExistingDriver(config, run, digest, {
+    pull: () => release.version, imageId: () => `sha256:${'c'.repeat(64)}`,
+  },
     async (_c, _v, verify) => verify(), () => bridge);
   return { root, config, app, status, page, calls, driver, identity, observedStartedAt };
 }
@@ -218,6 +228,7 @@ async function main() {
   check('existing preflight rejects configuration, mounts, networks, database and active native drift before writes', () => {
     const f = existingFixture('existing-drift'), driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
+    assert.equal(driver.imageId('candidate'), `sha256:${'c'.repeat(64)}`);
     for (const [apply, revert] of [
       [() => { f.app.Config.Env.push('INJECTED=changed'); }, () => { f.app.Config.Env.pop(); }],
       [() => { f.app.Mounts[0].RW = false; }, () => { f.app.Mounts[0].RW = true; }],
@@ -415,6 +426,41 @@ async function main() {
     await assert.rejects(i.updater.restore(op.checkpoint), /checksum/);
     assert.equal(i.events.filter(x => x === 'stop').length, previousStops);
     assert.throws(() => i.updater.validateCheckpoint('../old'));
+  });
+  const sameVersionRelease = {
+    ...release, version: product.version, minimumVersion: product.version,
+    image: `${trust.repository}@sha256:${'d'.repeat(64)}`, migrationRequired: false,
+  };
+  await test('host accepts a signed same-version release only when its image identity differs', async () => {
+    const i = instance('same-version-new-image', null, { release: sameVersionRelease });
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, sameVersionRelease);
+    await i.updater.tick();
+    const op = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(op.state, 'succeeded');
+    assert.equal(op.originalVersion, product.version);
+    assert.equal(op.installedVersion, product.version);
+    assert.ok(i.events.indexOf('imageId') < i.events.indexOf('stop'));
+    assert.ok(i.events.lastIndexOf('preflight') > i.events.indexOf(`health:${product.version}`));
+  });
+  await test('host rejects an identical same-version image before stopping the app', async () => {
+    const image = `sha256:${'c'.repeat(64)}`;
+    const i = instance('same-version-identical-image', null, {
+      release: sameVersionRelease, installedImage: image, candidateImage: image,
+    });
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, sameVersionRelease);
+    await assert.rejects(i.updater.tick(), /different image/);
+    assert.equal(i.events.includes('stop'), false);
+    assert.equal(i.events.includes('backup'), false);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'failed');
+  });
+  await test('host rolls back when the same-version image identity is not active after restart', async () => {
+    const i = instance('same-version-image-mismatch', null, {
+      release: sameVersionRelease, runningImage: `sha256:${'e'.repeat(64)}`,
+    });
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, sameVersionRelease);
+    await assert.rejects(i.updater.tick(), /image verification failed/);
+    assert.equal(i.events.includes('restore'), true);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
   });
   for (const failure of ['migration', 'health', 'rollback', 'backup', 'wrong-version']) {
     await test(`host negative control: ${failure}`, async () => {
@@ -770,6 +816,10 @@ async function main() {
     };
     const driver = createDockerDriver(config, run);
     assert.equal(driver.preflight().version, product.version);
+    assert.equal(driver.imageId('registry.example.test/athena/app@sha256:' + 'c'.repeat(64)),
+      `sha256:${'b'.repeat(64)}`);
+    assert.ok(calls.some(([bin, args]) => bin === 'docker' && args.includes('--format')
+      && args.includes('{{.Id}}') && args.includes('registry.example.test/athena/app@sha256:' + 'c'.repeat(64))));
     assert.ok(calls.every(([bin]) => bin === 'docker'));
     fs.writeFileSync(path.join(root, 'compose.yaml'), 'tampered');
     assert.throws(() => driver.preflight(), /Compose changed/);

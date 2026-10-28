@@ -268,7 +268,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     independentServices();
   }
   return {
-    pull: base.pull, select, validateConfig, stop, start,
+    pull: base.pull, imageId: base.imageId, select, validateConfig, stop, start,
     preflight() {
       validateConfig();
       nativeIdle();

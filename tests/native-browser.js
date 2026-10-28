@@ -31,6 +31,15 @@ test('simple URL controls are narrow, explicit and never consume compound, quote
     'Search for weather in a browser', 'Open javascript:alert(1)', 'Open file:///private',
     'Open https://user:password@example.com', 'Open a browser', 'What is example.com?',
     'Open https://example.com then fill the form']) assert.equal(ui.navigationUrl(text), null, text);
+  for (const text of ['Open a browser', 'Please open the browser.', 'Can you open browser please']) {
+    assert.equal(ui.isOpenCommand(text), true, text);
+  }
+  for (const text of ['Do not open the browser', 'Open a browser and search for cats', 'Open a browser to example.com']) {
+    assert.equal(ui.isOpenCommand(text), false, text);
+  }
+  assert.equal(ui.isCloseCommand('Close the browser window'), true);
+  assert.equal(ui.isCloseCommand('Do not close the browser'), false);
+  assert.equal(ui.isCloseCommand('Close the browser and delete the history'), false);
 });
 
 function fixture(create = createNativeBrowser) {
@@ -471,25 +480,31 @@ test('actual browser controller uses native-only routes, correct coordinate scal
 
 test('mounted native Browser controls display fixture frame data and erase screenshots and private input on account retirement', async () => {
     class Element extends EventEmitter {
-      constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.value = ''; this.isConnected = true; }
+      constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.style = {}; this.value = ''; this.isConnected = true; }
       setAttribute(key, value) { this.attributes[key] = value; }
+      getAttribute(key) { return this.attributes[key]; }
       removeAttribute(key) { delete this.attributes[key]; delete this[key]; }
       appendChild(child) { this.children.push(child); return child; }
       append(...children) { this.children.push(...children); }
       prepend(child) { this.children.unshift(child); }
       replaceChildren(...children) { this.children = children; }
       addEventListener(name, fn) { this.on(name, fn); }
+      removeEventListener(name, fn) { this.off(name, fn); }
+      remove() { this.isConnected = false; }
       focus() { doc.activeElement = this; }
       requestSubmit() { this.emit('submit', { preventDefault() {} }); }
+      setPointerCapture(id) { this.pointerCapture = id; }
     }
     const doc = new Element('document');
     doc.body = new Element('body');
+    doc.defaultView = new Element('window');
+    doc.defaultView.innerWidth = 1200;
+    doc.defaultView.innerHeight = 800;
     doc.activeElement = new Element('launcher');
     doc.createElement = tag => new Element(tag);
     const requests = [];
     const running = new Set();
-    const widget = new Element('browser-widget');
-    const mounted = ui.mount({ document: doc, host: widget, accountScope: 'scope-one',
+    const mounted = ui.mount({ document: doc, accountScope: 'scope-one',
       fetch: async (url, options) => {
         const operation = url.split('/').at(-1);
         const body = JSON.parse(options.body);
@@ -506,10 +521,10 @@ test('mounted native Browser controls display fixture frame data and erase scree
           ...operation !== 'state' && operation !== 'pause' ? { frame: { ...image, url: viewUrl } } : {},
         }) };
       } });
-    assert.equal(doc.body.children.length, 0, 'The native view must be embedded in the designed widget, not a body overlay');
-    const host = widget.children[0];
-    assert.equal(host.attributes.role, 'region');
-    assert.match(host.className, /\bis-embedded\b/);
+    assert.equal(doc.body.children.length, 1, 'The native view must be a floating window');
+    const host = doc.body.children[0];
+    assert.equal(host.attributes.role, 'dialog');
+    assert.doesNotMatch(host.className, /\bis-embedded\b/);
     const flatten = element => [element, ...element.children.flatMap(flatten)];
     const controls = flatten(host);
     const screenshot = controls.find(element => element.tag === 'img');
@@ -517,6 +532,25 @@ test('mounted native Browser controls display fixture frame data and erase scree
     const address = controls.find(element => element.tag === 'input' && element.type === 'url');
     await mounted.open({ conversationId: id, isCurrent: () => true });
     assert.equal(host.hidden, false);
+    const header = controls.find(element => element.className === 'frost-native-browser-header');
+    host.getBoundingClientRect = () => ({ left: parseFloat(host.style.left || '100'),
+      top: parseFloat(host.style.top || '60'), width: parseFloat(host.style.width || '600'),
+      height: parseFloat(host.style.height || '500') });
+    header.emit('pointerdown', { button: 0, target: header, pointerId: 7, clientX: 120, clientY: 80, preventDefault() {} });
+    header.emit('pointermove', { pointerId: 7, clientX: 2000, clientY: 2000 });
+    assert.equal(header.pointerCapture, 7);
+    assert.equal(host.style.left, '600px');
+    assert.equal(host.style.top, '300px');
+    header.emit('pointerup', { pointerId: 7 });
+    header.emit('pointermove', { pointerId: 7, clientX: 0, clientY: 0 });
+    assert.equal(host.style.left, '600px');
+    header.emit('keydown', { target: header, key: 'ArrowLeft', shiftKey: false, preventDefault() {} });
+    assert.equal(host.style.left, '580px');
+    header.emit('keydown', { target: header, key: 'ArrowLeft', shiftKey: true, preventDefault() {} });
+    assert.equal(host.style.width, '580px');
+    doc.defaultView.innerWidth = 700;
+    doc.defaultView.emit('resize');
+    assert.equal(host.style.left, '120px', 'Viewport resize keeps the window visible');
     assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, true);
     assert.equal(controls.find(element => element.textContent === 'Refresh view').disabled, true);
     assert.equal(controls.find(element => element.attributes.role === 'status').textContent,
@@ -526,6 +560,8 @@ test('mounted native Browser controls display fixture frame data and erase scree
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(screenshot.src, 'data:image/jpeg;base64,' + image.image);
     assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, false);
+    await mounted.refresh();
+    assert.equal(requests.at(-1).operation, 'frame');
     text.value = 'Synthetic browser field';
     controls.find(element => element.textContent === 'Insert text').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
@@ -552,6 +588,18 @@ test('mounted native Browser controls display fixture frame data and erase scree
     assert.equal(address.value, '');
     assert.equal(text.value, '');
     assert.equal(controls.find(element => element.tag === 'select').children.length, 0);
+    await mounted.open({ conversationId: id, isCurrent: () => true });
+    assert.equal(mounted.isOpen(), true);
+    controls.find(element => element.textContent === 'Close').emit('click', {});
+    assert.equal(mounted.isOpen(), false);
+    assert.equal(screenshot.src, undefined);
+    const closedRequestCount = requests.length;
+    await mounted.refresh();
+    assert.equal(requests.length, closedRequestCount, 'Closing the window prevents later refreshes');
+    mounted.destroy();
+    assert.equal(host.isConnected, false);
+    assert.equal(doc.listenerCount('snfx-auth'), 0);
+    assert.equal(doc.defaultView.listenerCount('resize'), 0);
 });
 
 function nativeBrowserHostFixture(options = {}, mutate = source => source) {
@@ -561,7 +609,6 @@ function nativeBrowserHostFixture(options = {}, mutate = source => source) {
   const hostStart = source.indexOf('    function presentBrowserTasks(');
   const hostEnd = source.indexOf('    function presentRequestFlow(', hostStart);
   assert.ok(presenterStart > 0 && presenterEnd > presenterStart && hostStart > 0 && hostEnd > hostStart);
-  const host = {};
   const calls = [];
   const panel = {
     dataset: { widgetReady: options.ready === false ? 'false' : 'true', defaultRail: 'right' },
@@ -580,8 +627,6 @@ function nativeBrowserHostFixture(options = {}, mutate = source => source) {
       },
       matchMedia: () => ({ matches: true }),
     },
-    document: { createElement: () => host },
-    browserTasksPanel: { appendChild: node => assert.equal(node, host) },
     modes: { mode: options.mode || 'command-center' },
     widgetPreferencesReady: options.preferences !== false,
     catalogLoaded: options.catalogLoaded !== false,
@@ -616,14 +661,14 @@ function nativeBrowserHostFixture(options = {}, mutate = source => source) {
   `, context);
   const detail = {};
   listener({ detail });
-  return { detail, host, calls, context };
+  return { detail, calls, context };
 }
 
 test('shipped native host opens the enabled widget with contextual presentation off or shadow-only', () => {
   for (const shadow of [false, true]) {
     const f = nativeBrowserHostFixture({ shadow });
     assert.equal(f.detail.error, undefined);
-    assert.equal(f.detail.host, f.host);
+    assert.equal(f.detail.available, true);
     assert.equal(f.context.savedWidgetLayout['browser-tasks'].removed, false);
     assert.deepEqual(f.calls, [
       ['place', 'right'], ['minimized', false], ['persist'], ['highlight', 'is-context-widget'], ['focus'], ['scroll'],
@@ -645,12 +690,12 @@ test('native host preserves admin policy, account readiness and actual widget av
     [{ mode: 'ambient' }, /Open Frost/],
   ]) {
     const f = nativeBrowserHostFixture(options);
-    assert.equal(f.detail.host, undefined);
+    assert.equal(f.detail.available, undefined);
     assert.match(f.detail.error, message);
     assert.equal(f.calls.length, 0, 'Rejected launch must not alter or persist widget layout');
   }
   const legacy = nativeBrowserHostFixture({ native: false });
-  assert.equal(legacy.detail.host, undefined);
+  assert.equal(legacy.detail.available, undefined);
   assert.equal(legacy.calls.length, 0);
 });
 
@@ -663,7 +708,7 @@ test('native host regression detects reuse of the disabled or shadow-only contex
   };
   for (const shadow of [false, true]) {
     const f = nativeBrowserHostFixture({ shadow }, mutation);
-    assert.equal(f.detail.host, undefined);
+    assert.equal(f.detail.available, undefined);
     assert.equal(f.calls.length, 0);
     assert.match(f.detail.error, shadow ? /could not be displayed/ : /presentation is disabled/);
   }
@@ -676,7 +721,6 @@ test('native launcher executes the shipped handler without changing chat draft o
   assert.ok(start > 0 && end > start);
   let listener;
   let opened;
-  const widget = {};
   const events = [];
   const draft = { value: 'Keep my unsent draft' };
   const context = {
@@ -685,7 +729,7 @@ test('native launcher executes the shipped handler without changing chat draft o
     }) }, addEventListener: (_event, fn) => { listener = fn; },
       dispatchEvent(event) {
         events.push(event);
-        if (event.type === 'frost:native-browser-host') { event.detail.host = widget; delete event.detail.error; }
+        if (event.type === 'frost:native-browser-host') { event.detail.available = true; delete event.detail.error; }
       } },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     historyClearing: false, nativeBrowserView: null, nativeBrowserOpening: false, browserConversationGeneration: 4,
@@ -703,6 +747,30 @@ test('native launcher executes the shipped handler without changing chat draft o
   assert.equal(opened.isCurrent(), true);
   context.browserConversationGeneration++;
   assert.equal(opened.isCurrent(), false);
+});
+
+test('explicit voice and text browser commands open and close the window without consuming compound requests', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const start = source.indexOf('      function tryNativeBrowserNavigation(');
+  const end = source.indexOf("\n      window.addEventListener('frost:browser-task-launch'", start);
+  assert.ok(start > 0 && end > start);
+  const opened = [];
+  let visible = false;
+  const context = {
+    window: { SNFXNativeBrowser: ui },
+    nativeBrowserView: { isOpen: () => visible, close: () => { visible = false; } },
+    chatInFlight: false, nativeConversationReadOnly: false,
+    openNativeBrowser: async url => { opened.push(url); visible = true; return {}; },
+  };
+  vm.runInNewContext(source.slice(start, end), context);
+  await context.tryNativeBrowserNavigation('Open the browser');
+  assert.equal(visible, true);
+  await context.tryNativeBrowserNavigation('Open https://example.com');
+  assert.deepEqual(opened, [null, 'https://example.com/']);
+  await context.tryNativeBrowserNavigation('Close the browser');
+  assert.equal(visible, false);
+  await assert.rejects(context.tryNativeBrowserNavigation('Close the browser'), /not open/);
+  assert.equal(context.tryNativeBrowserNavigation('Open the browser and search for cats'), null);
 });
 
 test('shipped native text and voice route simple URLs once; compound requests and attachments stay native model turns', async () => {

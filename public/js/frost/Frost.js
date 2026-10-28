@@ -2544,8 +2544,6 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
-    const nativeBrowserHost = document.createElement('div');
-    browserTasksPanel.appendChild(nativeBrowserHost);
     window.addEventListener('frost:native-browser-host', event => {
       if (!event.detail || window.SNFXNativeAgentModeEnabled !== true) return;
       if (modes.mode !== 'command-center') {
@@ -2570,7 +2568,7 @@ async function setupVoice() {
         event.detail.error = result.error?.message || 'The Browser widget could not be displayed.';
         return;
       }
-      event.detail.host = nativeBrowserHost;
+      event.detail.available = true;
       delete event.detail.error;
     });
     function presentRequestFlow(reason, source = 'local-intent') {

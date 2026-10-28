@@ -355,6 +355,14 @@ Changing that file requires explicit operator review and updating the hash
 in `host.json`. Never automatically repin arbitrary edited configuration.
 Do not make `status/` writable in the app's container.
 
+The Admin UI advertises only strictly newer releases. The host worker also
+permits an operator-queued, signed same-version image replacement for a hotfix,
+but only when the pulled image ID differs from the installed image ID; it
+verifies that exact image is running after restart. Downgrades and identical
+image redeploys remain rejected. This does not expose same-version updates in
+the app UI or bypass signature, compatibility, checkpoint, migration, or
+rollback checks.
+
 ```sh
 sudo node /opt/athena-tools/scripts/athena-host.js tick /srv/athena/host.json
 ```
