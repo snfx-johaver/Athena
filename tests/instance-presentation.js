@@ -846,7 +846,7 @@ async function testFrostAccentOverride() {
   );
   assert.doesNotMatch(themeCss, /data-instance-theme="frost"/);
 
-  const fallback = resolveTheme('space', '/public', file => file.endsWith('\\models\\fox.glb'));
+  const fallback = resolveTheme('space', '/public', file => /[\\/]models[\\/]fox\.glb$/.test(file));
   assert.equal(fallback.resolvedAssets.modelPath, '/models/fox.glb');
   assert.equal(fallback.resolvedAssets.modelAvailable, false);
   const nature = resolveTheme('gaia', '/public', () => false);
