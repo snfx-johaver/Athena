@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.36.3](https://github.com/snfx-johaver/Athena/compare/v5.36.1...v5.36.3) (2026-10-27)
+
+
+### Fixed
+
+* **platform:** align deployed login and configured-model support ([0f39618](https://github.com/snfx-johaver/Athena/commit/0f39618f51a276d64926812b1f656e9874e687ba))
+
 ## [5.36.1](https://github.com/snfx-johaver/Athena/compare/v5.36.0...v5.36.1) (2026-10-27)
 
 
