@@ -5,7 +5,7 @@
  * prebump hook for commit-and-tag-version.
  *
  * Prints an explicit release version when a commit since the last tag carries
- * a `Release-As: <version>` footer, and prints nothing otherwise.
+ * a `Release-As: <version>` Git trailer, and prints nothing otherwise.
  *
  * Why this exists
  * ---------------
@@ -52,7 +52,7 @@ function main() {
   try {
     const tag = lastTag();
     const range = tag ? `${tag}..HEAD` : 'HEAD';
-    log = git(['log', range, '--format=%B%x00']);
+    log = git(['log', range, '--format=%(trailers:key=Release-As)%x00']);
   } catch {
     return; // not a git checkout, or no commits -- say nothing
   }
