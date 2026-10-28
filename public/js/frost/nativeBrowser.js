@@ -21,6 +21,16 @@
     }
   }
 
+  function isOpenCommand(text) {
+    return typeof text === 'string'
+      && /^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?open\s+(?:(?:a|the)\s+)?browser(?:\s+please)?[.!]?$/i.test(text.trim());
+  }
+
+  function isCloseCommand(text) {
+    return typeof text === 'string'
+      && /^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?close\s+(?:(?:the|this)\s+)?browser(?:\s+window)?(?:\s+please)?[.!]?$/i.test(text.trim());
+  }
+
   function framePoint(frame, bounds, clientX, clientY) {
     if (!frame || !bounds || bounds.width <= 0 || bounds.height <= 0
         || ![frame.width, frame.height].every(function(value) { return Number.isFinite(value) && value > 0; })) {
@@ -116,7 +126,8 @@
       binding = next;
       var token = generation;
       var state = await request('state');
-      if (!state || !current(token) || !next.url) return state;
+      if (!state || !current(token)) return state;
+      if (!next.url) return state.dashboard && state.dashboard.running ? request('frame') : state;
       var opened = await request('open', { url: next.url });
       if (opened && (!opened.dashboard || !opened.dashboard.running || !opened.frame)) {
         throw new Error('OpenClaw did not return a running browser with a screenshot. Refresh its view before retrying.');
@@ -133,13 +144,20 @@
   function mount(options) {
     options = options || {};
     var doc = options.document || document;
+    var win = options.window || doc.defaultView || window;
     var host = doc.createElement('section');
-    host.className = 'frost-native-browser' + (options.host ? ' is-embedded' : '');
+    host.className = 'frost-native-browser';
     host.hidden = true;
-    host.setAttribute('role', options.host ? 'region' : 'dialog');
+    host.setAttribute('role', 'dialog');
     host.setAttribute('aria-label', 'Native OpenClaw Browser');
+    host.setAttribute('aria-modal', 'false');
+    var header = doc.createElement('div');
+    header.className = 'frost-native-browser-header';
+    header.tabIndex = 0;
+    header.setAttribute('aria-label', 'Move browser with arrow keys; resize with Shift and arrow keys');
     var heading = doc.createElement('h2');
     heading.textContent = 'OpenClaw Browser';
+    header.appendChild(heading);
     var toolbar = doc.createElement('div');
     toolbar.className = 'frost-native-browser-toolbar';
     var status = doc.createElement('p');
@@ -252,35 +270,85 @@
         }
       },
     });
-    button('Close', function() {
+    var closeButton = button('Close', function() {
       closeView();
       if (returnFocus && returnFocus.isConnected) returnFocus.focus();
-    });
+    }, header);
+    closeButton.setAttribute('aria-label', 'Close browser window');
     host.addEventListener('keydown', function(event) {
       if (event.key === 'Escape') {
         closeView();
         if (returnFocus && returnFocus.isConnected) returnFocus.focus();
       }
     });
-    host.append(heading, status, navigation, select, toolbar, screen, textForm);
-    (options.host || doc.body).appendChild(host);
+    host.append(header, status, navigation, select, toolbar, screen, textForm);
+    doc.body.appendChild(host);
     var returnFocus;
     var accountScope = options.accountScope;
+    var pointer = null;
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(value, Math.max(min, max)));
+    }
+    function position(left, top) {
+      var rect = host.getBoundingClientRect();
+      host.style.left = clamp(left, 0, win.innerWidth - rect.width) + 'px';
+      host.style.top = clamp(top, 0, win.innerHeight - rect.height) + 'px';
+      host.style.right = 'auto';
+      host.style.bottom = 'auto';
+    }
+    function keepVisible() {
+      if (host.hidden) return;
+      var rect = host.getBoundingClientRect();
+      if (rect.width && rect.height) position(rect.left, rect.top);
+    }
+    header.addEventListener('pointerdown', function(event) {
+      if (event.button !== 0 || event.target !== header && event.target !== heading) return;
+      var rect = host.getBoundingClientRect();
+      pointer = { id: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top };
+      header.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    header.addEventListener('pointermove', function(event) {
+      if (pointer && pointer.id === event.pointerId) position(event.clientX - pointer.x, event.clientY - pointer.y);
+    });
+    function endMove(event) {
+      if (pointer && pointer.id === event.pointerId) pointer = null;
+    }
+    header.addEventListener('pointerup', endMove);
+    header.addEventListener('pointercancel', endMove);
+    header.addEventListener('keydown', function(event) {
+      if (event.target !== header || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      var rect = host.getBoundingClientRect();
+      var dx = event.key === 'ArrowLeft' ? -20 : event.key === 'ArrowRight' ? 20 : 0;
+      var dy = event.key === 'ArrowUp' ? -20 : event.key === 'ArrowDown' ? 20 : 0;
+      if (event.shiftKey) {
+        host.style.width = clamp(rect.width + dx, Math.min(320, win.innerWidth), win.innerWidth - rect.left) + 'px';
+        host.style.height = clamp(rect.height + dy, Math.min(240, win.innerHeight), win.innerHeight - rect.top) + 'px';
+      } else {
+        position(rect.left + dx, rect.top + dy);
+      }
+      event.preventDefault();
+    });
+    win.addEventListener('resize', keepVisible);
+    var observer = typeof ResizeObserver === 'function' ? new ResizeObserver(keepVisible) : null;
+    if (observer) observer.observe(host);
     function closeView() {
+      pointer = null;
       controller.close();
       host.hidden = true;
       text.value = '';
       address.value = '';
       status.textContent = '';
     }
-    doc.addEventListener('snfx-auth', function(event) {
+    function onAuth(event) {
       var detail = event.detail || {};
       var next = detail.authenticated ? detail.accountScope : '';
       if (next !== accountScope || !detail.authenticated) {
         closeView();
       }
       accountScope = next;
-    });
+    }
+    doc.addEventListener('snfx-auth', onAuth);
     return {
       open: function(binding) {
         returnFocus = doc.activeElement;
@@ -292,6 +360,19 @@
         });
       },
       close: closeView,
+      isOpen: function() { return !host.hidden; },
+      refresh: function() {
+        if (host.hidden || host.getAttribute('aria-busy') === 'true'
+            || !lastView || !lastView.dashboard || !lastView.dashboard.running) return Promise.resolve(null);
+        return controller.request('frame').catch(function(error) { status.textContent = error.message; });
+      },
+      destroy: function() {
+        closeView();
+        doc.removeEventListener('snfx-auth', onAuth);
+        win.removeEventListener('resize', keepVisible);
+        if (observer) observer.disconnect();
+        host.remove();
+      },
       unavailable: function(message) {
         controller.close();
         host.hidden = false;
@@ -299,5 +380,6 @@
       },
     };
   }
-  return { mount: mount, createController: createController, framePoint: framePoint, navigationUrl: navigationUrl };
+  return { mount: mount, createController: createController, framePoint: framePoint,
+    navigationUrl: navigationUrl, isOpenCommand: isOpenCommand, isCloseCommand: isCloseCommand };
 });

@@ -47,14 +47,18 @@ so first-page startup cannot freeze it in legacy mode before the native flag arr
 Native typed and voice turns also signal contextual widget presentation: time,
 weather and other supported requests reveal, expand and highlight their enabled
 widgets without intercepting the native answer or adding anything to its prompt.
-Simple explicit URL commands (for example, "Open a browser to example.com") are
-native Browser UI controls rather than model turns. They reveal the existing
-Browser Tasks widget and embed its OpenClaw view there, bound to the selected
-conversation. The native state/open operation must return a running browser and
+Simple explicit browser-open and URL commands (for example, "Open a browser"
+or "Open a browser to example.com") are native Browser UI controls rather
+than model turns. They and the Browser Tasks widget open the same movable,
+resizable OpenClaw window, bound to the selected conversation. "Close the
+browser" closes the local window without stopping the native browser. The native
+state/open operation must return a running browser and
 a real screenshot before navigation is reported ready. Failures remain visible
 and the command is never retried through a model or legacy browser worker.
 Compound instructions, searches and commands with attachments still go to
-OpenClaw unchanged. These direct UI controls do not fabricate native chat
+OpenClaw unchanged. When the current native turn reports a browser-tool result,
+an open window refreshes its current dashboard; this is not proof that the
+tool acted on that dashboard. These direct UI controls do not fabricate native chat
 messages; the native browser dashboard retains its page state.
 
 Maintain goal, context, intent and constraints. Answer directly, compose only

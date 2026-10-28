@@ -8332,9 +8332,14 @@
     var authChecked = false;
     var frostBuildGeneration = 0;
     var frostNodes = [];
+    var disposeNativeBrowser = null;
 
     function teardownFrostWidget() {
       frostBuildGeneration++;
+      if (disposeNativeBrowser) {
+        disposeNativeBrowser();
+        disposeNativeBrowser = null;
+      }
       if (window.Frost && window.Frost.voiceController
         && typeof window.Frost.voiceController.dismiss === 'function') {
         window.Frost.voiceController.dismiss();
@@ -11405,12 +11410,16 @@
         if (nativeBrowserOpening) return Promise.reject(new Error('A native browser operation is already pending.'));
         var hostDetail = { error: 'The Frost Browser widget is unavailable.' };
         window.dispatchEvent(new CustomEvent('frost:native-browser-host', { detail: hostDetail }));
-        if (!hostDetail.host || hostDetail.error) {
+        if (!hostDetail.available || hostDetail.error) {
           return Promise.reject(new Error(hostDetail.error || 'The Frost Browser widget is unavailable.'));
         }
-        if (!nativeBrowserView) nativeBrowserView = window.SNFXNativeBrowser.mount({
-          accountScope: mcpAccountScope, host: hostDetail.host,
-        });
+        if (!nativeBrowserView) {
+          nativeBrowserView = window.SNFXNativeBrowser.mount({ accountScope: mcpAccountScope });
+          disposeNativeBrowser = function() {
+            nativeBrowserView.destroy();
+            nativeBrowserView = null;
+          };
+        }
         var view = nativeBrowserView;
         var generation = browserConversationGeneration;
         var browserAccountScope = mcpAccountScope;
@@ -11450,8 +11459,15 @@
 
       function tryNativeBrowserNavigation(text, signal) {
         if (!window.SNFXNativeBrowser) return null;
+        if (window.SNFXNativeBrowser.isCloseCommand(text)) {
+          if (!nativeBrowserView || !nativeBrowserView.isOpen()) {
+            return Promise.reject(new Error('The browser window is not open.'));
+          }
+          nativeBrowserView.close();
+          return Promise.resolve({ status: 'completed', surface: 'native-browser' });
+        }
         var url = window.SNFXNativeBrowser.navigationUrl(text);
-        if (!url) return null;
+        if (!url && !window.SNFXNativeBrowser.isOpenCommand(text)) return null;
         if (chatInFlight || nativeConversationReadOnly) {
           return Promise.reject(new Error('Wait for the current native conversation to finish before opening its browser.'));
         }
@@ -12296,6 +12312,15 @@
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
               if (nativeActivity) nativeActivity.updateLive(eventData);
+              var nativeBrowserProgress = eventData && eventData.metadata;
+              if (nativeTurn && eventType === 'task.progress' && ownsConversation()
+                  && nativeBrowserProgress && nativeBrowserProgress.code === 'tool_result_received'
+                  && nativeBrowserProgress.tool === 'browser'
+                  && nativeBrowserProgress.runtimeRunId === task.repository_context?.nativeAgent?.runId
+                  && turn.generation === clientTurnGeneration
+                  && nativeBrowserView) {
+                void nativeBrowserView.refresh();
+              }
               if (nativeTurn && eventType === 'task.presentation_requested' && ownsConversation()) {
                 var presentation = eventData && eventData.metadata && eventData.metadata.presentation;
                 if (presentation && presentation.taskId === task.id

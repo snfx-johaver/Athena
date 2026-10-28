@@ -425,9 +425,11 @@ async function voiceTransportControl(source, native) {
     const dispatched = [];
     const messages = [];
     const activity = [];
+    let browserRefreshes = 0;
     const context = vm.createContext({
       nativeTurn: true, turn: { interrupted: false, generation: 1 }, clientTurnGeneration: 1, task: f.task,
       nativeActivity: { updateLive: data => activity.push(data) },
+      nativeBrowserView: { refresh: () => { browserRefreshes++; } },
       ownsConversation: () => true, lifecycleProjector: null,
       window: { dispatchEvent: event => dispatched.push(event) },
       syncStopResponseControl() {},
@@ -448,6 +450,20 @@ async function voiceTransportControl(source, native) {
       runtimeRunId: f.task.repository_context.nativeAgent.runId } };
     callback('task.progress', progress);
     assert.strictEqual(activity.at(-1), progress, 'Actual task SSE events feed the live activity disclosure');
+    const browserResult = { metadata: { code: 'tool_result_received', tool: 'browser',
+      runtimeRunId: f.task.repository_context.nativeAgent.runId } };
+    callback('task.progress', browserResult);
+    assert.equal(browserRefreshes, 1);
+    callback('task.progress', { metadata: { ...browserResult.metadata, runtimeRunId: 'foreign-run' } });
+    callback('task.progress', { metadata: { ...browserResult.metadata, code: 'tool_started' } });
+    callback('task.progress', { metadata: { ...browserResult.metadata, tool: 'other' } });
+    context.ownsConversation = () => false;
+    callback('task.progress', browserResult);
+    context.ownsConversation = () => true;
+    context.clientTurnGeneration++;
+    callback('task.progress', browserResult);
+    context.clientTurnGeneration--;
+    assert.equal(browserRefreshes, 1, 'Only the current owned browser-tool result refreshes the window');
     for (const type of ['widget.update', 'widget.clear']) {
       callback('task.presentation_requested', { metadata: { presentation: { ...action, type } } });
       const detail = dispatched.at(-1).detail;

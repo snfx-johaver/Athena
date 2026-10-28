@@ -50,6 +50,11 @@ assert.match(app, /frost-speaker-mute/);
 assert.match(app, /frost:audio-muted/);
 assert.match(siteCss, /\.frost-mute-btn\s*\{[^}]*left:\s*calc\(100%\s*\+\s*50px\);/s);
 assert.match(siteCss, /\.frost-mute-btn\.frost-mic-mute\s*\{[^}]*left:\s*calc\(100%\s*\+\s*88px\);/s);
+assert.match(siteCss, /\.frost-orb\s*\{[^}]*left:\s*max\(8px,\s*calc\(28px - 1cm\)\)/s);
+assert.match(siteCss, /\.frost-orb\s*\{[^}]*bottom:\s*max\(8px,\s*calc\(28px - 0\.5cm\)\)/s);
+assert.match(siteCss, /\.frost-orb \.frost-avatar\s*\{[^}]*--frost-avatar-size:\s*76\.8px;/);
+assert.match(siteCss, /\.frost-orb \.frost-mute-btn\s*\{[^}]*left:\s*calc\(100% \+ 52%\);/s);
+assert.match(siteCss, /\.frost-orb \.frost-mute-btn\.frost-mic-mute\s*\{[^}]*left:\s*calc\(100% \+ 92%\);/s);
 assert.doesNotMatch(siteCss.match(/\.frost-orb:hover \.frost-avatar\s*\{([^}]*)\}/)[1], /transform\s*:/);
 for (const animation of ['frostOrbPulse', 'frostLabelPulse']) {
   const frames = siteCss.match(new RegExp(`@keyframes ${animation}\\s*\\{([^}]*)\\}`))[1];

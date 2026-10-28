@@ -1,6 +1,15 @@
 .frost-native-browser {
   position: fixed;
-  inset: 6vh max(1rem, 8vw);
+  top: 5vh;
+  right: 1rem;
+  width: min(760px, calc(100vw - 2rem));
+  height: min(720px, 85vh);
+  min-width: min(320px, 100vw);
+  min-height: min(240px, 100vh);
+  max-width: 100vw;
+  max-height: 100vh;
+  resize: both;
+  zoom: 1.25;
   z-index: 12000;
   overflow: auto;
   padding: 1rem;
@@ -12,16 +21,15 @@
   overscroll-behavior: contain;
 }
 .frost-native-browser[hidden] { display: none; }
-.frost-native-browser.is-embedded {
-  position: static;
-  padding: .5rem 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  overflow: visible;
-  max-width: 100%;
+.frost-native-browser-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  cursor: move;
+  touch-action: none;
 }
-.frost-native-browser h2 { margin: 0 0 .5rem; }
+.frost-native-browser h2 { margin: 0; }
 .frost-native-browser form,
 .frost-native-browser-toolbar {
   display: flex;
@@ -59,5 +67,11 @@
 .frost-native-browser-screen img { display: block; width: 100%; height: auto; }
 .frost-native-browser-screen img[hidden] { display: none; }
 @media (max-width: 640px) {
-  .frost-native-browser { inset: .5rem; border-radius: .5rem; }
+  .frost-native-browser {
+    top: .5rem;
+    right: .5rem;
+    width: calc(100vw - 1rem);
+    height: calc(100dvh - 1rem);
+    border-radius: .5rem;
+  }
 }

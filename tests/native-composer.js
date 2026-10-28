@@ -78,7 +78,28 @@ async function main() {
   const labelRule = style.match(/\.frost-orb-label\s*\{([^}]+)\}/)[1];
   assert.match(style.match(/\.frost-mute-btn\s*\{([^}]+)\}/)[1], /top:\s*calc\(50% - 16px\)/, 'Homepage mute must stay vertically centred on the avatar');
   assert.match(orbRule, /width:\s*96px/, 'Orb geometry must not depend on the wake label width');
-  assert.match(style.match(/\.frost-orb \.frost-avatar\s*\{([^}]+)\}/)[1], /--frost-avatar-size:\s*96px/, 'Homepage avatar must keep its original 96px size');
+  assert.match(orbRule, /left:\s*max\(8px,\s*calc\(28px - 1cm\)\)/,
+    'The leftward move must stop at a safe viewport margin');
+  assert.match(orbRule, /bottom:\s*max\(8px,\s*calc\(28px - 0\.5cm\)\)/,
+    'The downward move must stop at a safe viewport margin');
+  const orbAvatarRule = style.match(/\.frost-orb \.frost-avatar\s*\{([^}]+)\}/)[1];
+  assert.match(orbAvatarRule,
+    /--frost-avatar-size:\s*76\.8px/, 'The homepage avatar must be reduced by exactly 20%');
+  const speakerRule = style.match(/\.frost-orb \.frost-mute-btn\s*\{([^}]+)\}/)[1];
+  assert.match(speakerRule,
+    /left:\s*calc\(100% \+ 52%\)/, 'The speaker control must track the resized avatar');
+  const microphoneRule = style.match(/\.frost-orb \.frost-mute-btn\.frost-mic-mute\s*\{([^}]+)\}/)[1];
+  assert.match(microphoneRule,
+    /left:\s*calc\(100% \+ 92%\)/, 'The microphone control must track the resized avatar');
+  const avatarSize = Number(orbAvatarRule.match(/--frost-avatar-size:\s*([\d.]+)px/)[1]);
+  const microphoneOffset = Number(microphoneRule.match(/left:\s*calc\(100% \+\s*([\d.]+)%\)/)[1]);
+  const buttonSize = Number(style.match(/\.frost-mute-btn\s*\{[^}]*width:\s*(\d+)px/)[1]);
+  const safeInset = Number(orbRule.match(/left:\s*max\((\d+)px/)[1]);
+  const rightEdge = safeInset + avatarSize * (1 + microphoneOffset / 100) + buttonSize;
+  for (const viewportWidth of [200, 320, 375, 1920]) {
+    assert(rightEdge <= viewportWidth,
+      `The microphone control must remain in a ${viewportWidth}px-wide viewport`);
+  }
   assert.match(labelRule, /position:\s*absolute/, 'Wake label must not participate in avatar layout');
   function controlAttributes(html, className) {
     const matches = html.match(new RegExp('<(?:button|textarea)\\b[^>]*class="' + className + '"[^>]*>', 'g')) || [];
