@@ -520,11 +520,11 @@
           <div class="content-block">
             <h3>Public site metadata</h3>
             <p class="block-desc">Search and social previews belong to this installation. Blank title and description use the identity configured under Layout &amp; Theme. Public site URL is also used by the sitemap; host redirects are deployment configuration.</p>
-            <div class="form-group"><label for="ce-seo-title">Page title</label><input id="ce-seo-title" class="input" maxlength="200" /></div>
-            <div class="form-group"><label for="ce-seo-description">Description</label><textarea id="ce-seo-description" class="input" maxlength="500"></textarea></div>
-            <div class="form-group"><label for="ce-seo-author">Author</label><input id="ce-seo-author" class="input" maxlength="200" /></div>
-            <div class="form-group"><label for="ce-seo-keywords">Keywords</label><input id="ce-seo-keywords" class="input" maxlength="500" /></div>
-            <div class="form-group"><label for="ce-seo-siteUrl">Public site URL</label><input id="ce-seo-siteUrl" type="url" class="input" placeholder="https://site.example" /></div>
+            <div class="form-group"><label for="ce-seo-title">Page title</label><input id="ce-seo-title" class="input" maxlength="200" /><p class="form-hint">Shown in the browser tab, search results and as the headline of shared-link cards. Not displayed on the page itself.</p></div>
+            <div class="form-group"><label for="ce-seo-description">Description</label><textarea id="ce-seo-description" class="input" maxlength="500"></textarea><p class="form-hint">Shown under your title in Google results and on link cards in WhatsApp, LinkedIn, Slack and X. Not displayed on the page itself.</p></div>
+            <div class="form-group"><label for="ce-seo-author">Author</label><input id="ce-seo-author" class="input" maxlength="200" /><p class="form-hint">Hidden page metadata only; visitors never see it.</p></div>
+            <div class="form-group"><label for="ce-seo-keywords">Keywords</label><input id="ce-seo-keywords" class="input" maxlength="500" /><p class="form-hint">Hidden page metadata only; most search engines ignore it.</p></div>
+            <div class="form-group"><label for="ce-seo-siteUrl">Public site URL</label><input id="ce-seo-siteUrl" type="url" class="input" placeholder="https://site.example" /><p class="form-hint">Used for the sitemap and for absolute links in shared-link cards.</p></div>
             <div class="form-group">
               <label for="ce-seo-image">Social preview image</label>
               <div class="social-preview-editor">
@@ -532,7 +532,7 @@
                   <input id="ce-seo-image" class="input" placeholder="/uploads/preview.png" aria-describedby="ce-seo-image-status" />
                   <button type="button" id="ce-seo-image-upload" class="btn btn-secondary">Upload image</button>
                   <input type="file" id="ce-seo-image-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
-                  <p class="form-hint">PNG, JPEG, GIF or WebP, up to 5 MB. Save All Content to publish the change.</p>
+                  <p class="form-hint">The thumbnail on link cards when the site is shared in WhatsApp, LinkedIn, Slack, iMessage or X, and in search previews. It is not displayed on the site itself. Platforms cache previews, so a change can take a while to appear. PNG, JPEG, GIF or WebP, up to 5 MB. Save All Content to publish the change.</p>
                   <p id="ce-seo-image-status" class="status-msg" role="status"></p>
                 </div>
                 <img id="ce-seo-image-preview" class="social-preview-image" alt="Social sharing image preview" referrerpolicy="no-referrer" hidden />
