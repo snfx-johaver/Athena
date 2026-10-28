@@ -211,7 +211,7 @@ ok(/require\(['"]\.\.\/lib\/postOrder['"]\)/.test(DAL_JS),
 
 // The posts.list() body, lifted so the assertions below cannot accidentally
 // match some other query in the file.
-const LIST_SRC = (/async list\(\)[^]*?^  \},$/m.exec(DAL_JS) || [null])[0];
+const LIST_SRC = (/async list\(\)(?:(?!^  \},$)[^])*?FROM blog_posts[^]*?^  \},$/m.exec(DAL_JS) || [null])[0];
 ok(typeof LIST_SRC === 'string' && /FROM blog_posts/.test(LIST_SRC),
   'posts.list() was lifted out of dal.js',
   'the method was renamed or reindented -- the assertions below would be vacuous');

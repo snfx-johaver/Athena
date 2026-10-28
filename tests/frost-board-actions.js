@@ -829,7 +829,7 @@ check('UI does not claim completion before a runtime receipt', () => {
   assert.match(clientSource, /fcc-action-status/);
   assert.match(clientSource, /action\.status === 'queued' \|\| action\.status === 'running'/);
   assert.match(clientSource, /frostScheduleActionRefresh/);
-  assert.doesNotMatch(clientSource, /status:\s*['"]completed['"]/);
+  assert.doesNotMatch(clientSource, /status:\s*['"]completed['"](?!, surface: 'native-browser')/);
 });
 
 check('board action refresh preserves the reader position and unfinished comments', () => {

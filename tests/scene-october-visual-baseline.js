@@ -46,10 +46,10 @@ check('abstract background uses the displaced October mesh and vertex noise', ()
 
 check('dark scene values match the October lighting composition', () => {
   assert.match(scene, /renderer\.setClearColor\(0x050508\)/);
-  assert.match(scene, /scene\.fog = new THREE\.FogExp2\(0x050508, 0\.003\)/);
+  assert.match(scene, /scene\.fog = new THREE\.FogExp2\(instanceThemeId === 'space' \? 0x050713 : 0x050508, 0\.003\)/);
   assert.match(scene, /renderer\.toneMappingExposure = 1\.4/);
   assert.match(scene, /bloom\.strength = isMobile \? 0\.2 : 0\.35/);
-  assert.match(scene, /setRGB\(0\.35, 0\.32, 0\.9\)/);
+  assert.match(scene, /\[0\.12, 0\.9, 0\.24\] : \[0\.35, 0\.32, 0\.9\]/);
   assert.match(scene, /m === modelGlow\.children\[0\] \? 0\.08 : 0\.04/);
   assert.match(scene, /new THREE\.AmbientLight\(0x223344, 0\.6\)/);
   assert.match(scene, /new THREE\.DirectionalLight\(0xddeeff, 2\.0\)/);

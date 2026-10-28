@@ -212,7 +212,7 @@ const mutants = [
   // --- the module graph --------------------------------------------------
   ['let two importers disagree about the config version',
     'vc',
-    "import { VOICE_CONFIG } from './config.js?v=15';",
+    "import { VOICE_CONFIG } from './config.js?v=16';",
     "import { VOICE_CONFIG } from './config.js?v=11';"],
 
   // --- the budget invariant ----------------------------------------------

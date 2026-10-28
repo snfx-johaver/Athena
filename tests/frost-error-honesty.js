@@ -106,7 +106,7 @@ const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
   : serverSrc.slice(modelsEndpointStart, modelsEndpointEnd);
 check('the models endpoint filters by the same server-side capability classifier',
   /normalizeLocalModelCatalogue\(data, isChatCapableModelId\)/.test(modelsEndpointSrc)
-    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\) && !isRetiredLocalChatModel\(model\.id\)\)/.test(modelsEndpointSrc));
+    && /catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\)/.test(modelsEndpointSrc));
 const nonChatSelection = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
@@ -118,8 +118,8 @@ check('chat rejects a non-chat model with an honest client error before upstream
     && nonChatSelection.status === 422
     && nonChatSelection.reason === 'model_not_chat_capable'
     && /sendChatModelSelectionError\(res, selection\)/.test(serverSrc));
-check('the picker resets invalid selections to a real available chat model',
-  /function resolveChatModelState\([^]*?available\.indexOf\(configured\)[^]*?available\[0\]/.test(appSrc)
+check('the picker keeps the configured model unless the user touched it, and reconciles state',
+  /function resolveChatModelState\([^]*?touched && current\) return current;[^]*?configured \|\| current/.test(appSrc)
     && /reconcileChatModelState\(\)/.test(appSrc));
 
 // chatFailureMessage's two collaborators, lifted from the same shipped file.

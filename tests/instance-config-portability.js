@@ -132,7 +132,7 @@ async function adminContentContract() {
     renderCustomPageEditors() {}, showPublicScrubWarning() {}, headers: () => ({ 'X-CSRF-Token': 'fixture' }),
     sectionFields: () => ({ title: false, body: true }), pageDisplayLabel: value => value,
     createSectionEditors: (_selector, values) => values.map(value => ({ root: { innerHTML: value.content || '' } })),
-    setTimeout() {},
+    setTimeout() {}, refreshSocialPreviewImage() {},
     fetch: async (url, options) => {
       if (url === '/api/content') return { json: async () => structuredClone(stored) };
       assert.equal(url, '/api/admin/content');

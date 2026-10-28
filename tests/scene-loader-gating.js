@@ -139,7 +139,7 @@ test('the loader reveal keeps the fox opaque over the animated background', () =
   );
   assert.match(
     src,
-    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = true;\s*composer\.render\(\);\s*hideLoader\(\);/,
+    /whenCriticalAssetsReady\(criticalAssets\)\.then\(\(\)\s*=>\s*\{\s*if \(volumetric\) volumetric\.group\.visible = !galaxyJourney;\s*composer\.render\(\);\s*hideLoader\(\);/,
     'the gated reveal must render the opaque scene before dismissing the loader',
   );
 });
@@ -156,7 +156,7 @@ test('the October 1 atmosphere and background composition remain intact', () => 
   assert.match(src, /pos \+= displacement \+ uMouse \* 0\.012 \* centerFalloff;/);
   assert.match(src, /renderer\.toneMappingExposure = 1\.4;/);
   assert.match(src, /bloom\.strength = isMobile \? 0\.2 : 0\.35;/);
-  assert.match(src, /setRGB\(0\.35, 0\.32, 0\.9\)/);
+  assert.match(src, /\[0\.12, 0\.9, 0\.24\] : \[0\.35, 0\.32, 0\.9\]/);
   assert.match(src, /m === modelGlow\.children\[0\] \? 0\.08 : 0\.04/);
   assert.match(src, /fox\.group\.position\.x = width <= 480 \? 7 : width <= 768 \? 5 : 0;/);
   assert.match(src, /fox\.group\.position\.y = width <= 480 \? -4 : width <= 768 \? 0 : 10;/);

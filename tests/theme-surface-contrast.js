@@ -113,7 +113,7 @@ ok(!/#scroll-container\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.tes
   'public hero is not covered by the canvas contrast wash');
 ok(!/\.section:not\(\.section-hero\)\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(siteCss),
   'public content sections expose the scene without a global white wash');
-ok(/#login-screen\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss)
+ok(/#login-screen,?\s*(?:#credential-setup-screen)?\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss)
     && /#admin-dashboard\s*\{[^}]*background:\s*var\(--canvas-content-wash\)/s.test(adminCss),
   'Admin login and dashboard use the shared canvas contrast wash');
 ok(/\.login-container\s*\{[^}]*background:\s*var\(--surface-glass-strong\)/s.test(adminCss),
