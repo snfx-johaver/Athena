@@ -3123,6 +3123,39 @@ body.cursor-hover .cursor-ring {
 .frost-history-filter {
   margin-bottom: 10px;
 }
+.frost-history-agent-heading .frost-history-agent-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.frost-history-agent-toggle::before {
+  content: '';
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+.frost-history-agent-toggle[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+.frost-history-agent-heading .frost-history-agent-toggle:hover {
+  background: var(--surface-control);
+}
+.frost-history-agent-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 select.frost-history-filter {
   width: 100%;
 }
