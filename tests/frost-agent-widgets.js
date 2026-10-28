@@ -64,7 +64,8 @@ function taskWidgetHarness(source, storage = new Map()) {
   }
   const requests = [];
   const sandbox = {
-    document: { createElement: tag => new TaskElement(tag) },
+    document: { createElement: tag => new TaskElement(tag),
+      createElementNS: (_ns, tag) => new TaskElement(tag) },
     agentTasksList: new TaskElement('ol'), agentTasksSummary: new TaskElement('p'),
     actList: new TaskElement('ol'), nativeRequestView: null,
     nativeActivityEnabled: false,
@@ -123,7 +124,7 @@ async function taskHistoryControls(source) {
   await reloaded.refreshAgentTasks();
   assert.match(reloaded.agentTasksSummary.textContent, /^3 need attention · 1 active · 2 recent/,
     'another account must not inherit widget history dismissal');
-  assert(widget.requests.every(request => request.url === '/api/frost/tasks?limit=20'
+  assert(widget.requests.every(request => request.url === '/api/frost/tasks?limit=20&activity=true'
     && !request.options.method), 'clearing widget history must never mutate backend tasks or audit records');
 }
 
@@ -326,6 +327,141 @@ const snapshot = {
 };
 
 (async () => {
+  await check('inline section trash icons clear only their history and persist on another device', async () => {
+    const source = read('public/js/frost/Frost.js');
+    const widget = taskWidgetHarness(source);
+    const task = (id, status, extra = {}) => ({ id, title: id, status,
+      updated_at: '2026-10-28T08:00:00Z', ...extra });
+    widget.tasks = [
+      task('Failed outcome', 'failed'), task('Finished outcome', 'completed'),
+      task('Stopped outcome', 'cancelled'), task('Active work', 'running'),
+      task('Pending approval', 'waiting_for_approval', { pending_approval_count: 1 }),
+      task('Native approval', 'completed', { native_pending_approvals: [{ id: 'approval' }],
+        activity_hidden_at: '2026-10-28T07:00:00Z' }),
+    ];
+    await widget.refreshAgentTasks();
+    const group = title => widget.agentTasksList.children.find(item =>
+      item.className === 'frost-cc-task-group' && item.children[0].textContent === title);
+    for (const title of ['Needs attention', 'Recent outcomes']) {
+      const heading = group(title);
+      assert.equal(heading.children[0].tagName, 'span');
+      const button = heading.children[1];
+      assert.equal(button.type, 'button');
+      assert.equal(button.className, 'frost-cc-task-group-clear');
+      assert.equal(button.attributes['aria-label'], `Clear ${title} history`);
+      assert.equal(button.children[0].tagName, 'svg');
+      assert.equal(button.children[0].attributes['aria-hidden'], 'true');
+    }
+    assert.equal(group('In progress').children.length, 1, 'active work has no history clear icon');
+    const posts = [];
+    widget.window.snfxCsrfToken = () => 'fixture-csrf';
+    widget.window.snfxCsrfFetch = async (url, options) => {
+      posts.push({ url, options });
+      const body = JSON.parse(options.body);
+      assert.equal(body.expectedAccountScope, widget.layoutStore.accountScope);
+      assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
+      assert.equal(options.method, 'POST');
+      widget.tasks = widget.tasks.map(entry => widget.taskAttentionGroup(entry) === body.group
+        && widget.terminalTaskSignature(entry)
+        ? { ...entry, activity_hidden_at: '2026-10-28T08:01:00Z' } : entry);
+      return { ok: true, json: async () => ({
+        accountScope: body.expectedAccountScope, tasks: widget.tasks,
+      }) };
+    };
+    await group('Needs attention').children[1].events.click();
+    assert.doesNotMatch(widget.agentTasksList.text, /Failed outcome/);
+    assert.match(widget.agentTasksList.text, /Finished outcome/);
+    await group('Recent outcomes').children[1].events.click();
+    assert.doesNotMatch(widget.agentTasksList.text, /Finished outcome|Stopped outcome/);
+    assert.match(widget.agentTasksList.text, /Active work|Pending approval|Native approval/);
+    assert.equal(group('Recent outcomes').children[1].disabled, true,
+      'a section containing only a protected approval cannot be cleared');
+    assert.equal(widget.storage.size, 0, 'permanent clears must not depend on browser storage');
+    assert(posts.every(request => request.url === '/api/frost/tasks/history/clear'));
+    assert.deepEqual(posts.map(request => JSON.parse(request.options.body).group), ['attention', 'recent']);
+    const otherDevice = taskWidgetHarness(source);
+    otherDevice.tasks = widget.tasks.map(entry => ({ ...entry, updated_at: '2026-10-28T08:02:00Z' }));
+    otherDevice.tasks.push(task('Future outcome', 'completed'));
+    await otherDevice.refreshAgentTasks();
+    assert.doesNotMatch(otherDevice.agentTasksList.text, /Failed outcome|Finished outcome|Stopped outcome/);
+    assert.match(otherDevice.agentTasksList.text, /Future outcome/);
+    assert.match(otherDevice.agentTasksList.text, /Active work/);
+    assert.match(otherDevice.agentTasksList.text, /Pending approval/);
+    assert.match(otherDevice.agentTasksList.text, /Native approval/);
+    const css = read('public/ui/styles/frost-command-center.css');
+    assert.match(css, /\.frost-cc-task-group \{[^}]*display: flex;[^}]*flex-wrap: nowrap;[^}]*align-items: center;/);
+    assert.match(css, /\.frost-cc-task-group > span \{[^}]*white-space: nowrap;/);
+    assert.match(css, /\.frost-cc-task-group-clear:focus-visible \{[^}]*outline:/);
+    assert.match(css, /@media \(pointer: coarse\) \{\s*\.frost-cc-task-group-clear \{[^}]*width: 44px;[^}]*height: 44px;/);
+  });
+  await check('permanent clears reject failed saves, malformed responses, stale reads and account races', async () => {
+    const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+    const task = { id: 'done', title: 'Retained history', status: 'completed',
+      updated_at: '2026-10-28T08:00:00Z' };
+    widget.tasks = [task];
+    await widget.refreshAgentTasks();
+    widget.window.snfxCsrfFetch = async () => ({ ok: false, status: 503,
+      json: async () => ({ error: 'synthetic database unavailable' }) });
+    await widget.clearAgentTaskGroupHistory('recent');
+    assert.match(widget.agentTasksSummary.textContent, /could not be confirmed.*database unavailable/);
+    assert.match(widget.agentTasksList.text, /Retained history/);
+    widget.window.snfxCsrfFetch = async () => ({ ok: true, json: async () => ({ tasks: [] }) });
+    await widget.clearAgentTaskGroupHistory('recent');
+    assert.match(widget.agentTasksSummary.textContent, /Invalid cleared task history response/);
+    assert.match(widget.agentTasksList.text, /Retained history/);
+    let resolveRead;
+    widget.fetch = () => new Promise(resolve => { resolveRead = resolve; });
+    const staleRead = widget.refreshAgentTasks();
+    widget.window.snfxCsrfFetch = async () => ({ ok: true, json: async () => ({
+      accountScope: widget.layoutStore.accountScope, tasks: [],
+    }) });
+    await widget.clearAgentTaskGroupHistory('recent');
+    resolveRead({ ok: true, json: async () => ({ tasks: [task] }) });
+    await staleRead;
+    assert.doesNotMatch(widget.agentTasksList.text, /Retained history/,
+      'a pre-clear response must not restore cleared history');
+    widget.tasks = [task];
+    widget.fetch = async () => ({ ok: true, json: async () => ({ tasks: widget.tasks }) });
+    await widget.refreshAgentTasks();
+    const oldScope = widget.layoutStore.accountScope;
+    let resolveClear;
+    widget.window.snfxCsrfFetch = () => new Promise(resolve => { resolveClear = resolve; });
+    const clearing = widget.clearAgentTaskGroupHistory('recent');
+    const second = widget.clearAgentTaskGroupHistory('attention');
+    await second;
+    widget.layoutStore.accountScope = 'b'.repeat(64);
+    widget.tasks = [{ ...task, title: 'Other account history' }];
+    await widget.refreshAgentTasks();
+    resolveClear({ ok: true, json: async () => ({ accountScope: oldScope, tasks: [] }) });
+    await clearing;
+    assert.match(widget.agentTasksList.text, /Other account history/);
+    assert.equal(widget.agentTasksList.attributes['aria-busy'], 'false');
+    const before = widget.agentTasksList.text;
+    widget.window.snfxCsrfFetch = () => { throw new Error('must not dispatch without a loaded account'); };
+    widget.layoutStore.accountScope = null;
+    await widget.clearAgentTaskGroupHistory('recent');
+    assert.match(widget.agentTasksSummary.textContent, /Load the current account task state/);
+    assert.equal(widget.agentTasksList.text, before);
+  });
+  await check('account-cleared child handoffs stay hidden without suppressing active children', async () => {
+    const widget = taskWidgetHarness(read('public/js/frost/Frost.js'));
+    widget.tasks = [{ id: 'parent', title: 'Cleared parent', agent_id: 'main', status: 'completed',
+      updated_at: '2026-10-28T08:00:00Z', activity_hidden_at: '2026-10-28T08:01:00Z',
+      children: [
+        { id: 'done', parent_task_id: 'parent', agent_id: 'keeper', status: 'completed',
+          updated_at: '2026-10-28T08:00:00Z', activity_hidden_at: '2026-10-28T08:01:00Z' },
+        { id: 'active', parent_task_id: 'parent', agent_id: 'grid', status: 'running',
+          updated_at: '2026-10-28T08:00:00Z' },
+      ] }];
+    await widget.refreshAgentTasks();
+    assert.doesNotMatch(widget.agentTasksList.text, /Cleared parent/);
+    assert.doesNotMatch(widget.agentTaskFlow.element.text, /Completed/);
+    assert.match(widget.agentTaskFlow.element.text, /Grid.*In progress/);
+    widget.tasks[0].children[0].pending_approval_count = 1;
+    await widget.refreshAgentTasks();
+    assert.match(widget.agentTaskFlow.element.text, /Completed/,
+      'a newly pending child approval must remain visible even after an earlier clear');
+  });
   await check('native Activity merges only presentation, preserves layouts and rejects unbound or late request updates', () => {
     nativeActivityControls(read('public/js/frost/Frost.js'));
   });

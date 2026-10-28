@@ -1160,6 +1160,7 @@ async function setupVoice() {
     agentTasksTitle.textContent = 'Agent tasks';
     const agentTasksSummary = document.createElement('p');
     agentTasksSummary.className = 'frost-cc-widget-note';
+    agentTasksSummary.tabIndex = -1;
     agentTasksSummary.textContent = 'Task state has not been loaded.';
     const agentTasksList = document.createElement('ol');
     agentTasksList.className = 'frost-cc-activity';
@@ -1187,6 +1188,7 @@ async function setupVoice() {
     let agentTasksSnapshot = [];
     let agentTasksAccountScope = null;
     let clearAgentTasksButton = null;
+    let agentTaskHistoryClearing = false;
 
     function taskAttentionGroup(task) {
       if (Number(task.pending_approval_count) > 0
@@ -1217,17 +1219,63 @@ async function setupVoice() {
     function terminalTaskSignature(task) {
       if (!['completed', 'failed', 'cancelled'].includes(task.status)
           || task.pending_approval_id || Number(task.pending_approval_count) > 0
+          || nativeApprovalPending(task)
           || !task.id || !(task.updated_at || task.completed_at)) return null;
       return JSON.stringify([task.id, task.status, task.updated_at || task.completed_at]);
     }
 
-    function hiddenAgentTaskSignatures(scope) {
+    function hiddenAgentTaskSignatures(scope, tasks = []) {
       if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)) return new Set();
       const stored = JSON.parse(localStorage.getItem('frost-task-history-v1:' + scope) || '[]');
       if (!Array.isArray(stored) || stored.some(value => typeof value !== 'string')) {
         throw new Error('Saved task-widget history is invalid');
       }
-      return new Set(stored);
+      const hidden = new Set(stored);
+      for (const task of tasks) {
+        for (const entry of [task, ...(Array.isArray(task.children)
+          ? task.children.filter(child => child.parent_task_id === task.id) : [])]) {
+          const signature = terminalTaskSignature(entry);
+          if (entry.activity_hidden_at && signature) hidden.add(signature);
+        }
+      }
+      return hidden;
+    }
+
+    async function clearAgentTaskGroupHistory(group) {
+      if (agentTaskHistoryClearing) return;
+      const scope = layoutStore.accountScope;
+      agentTaskHistoryClearing = true;
+      agentTasksList.setAttribute('aria-busy', 'true');
+      try {
+        if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)
+            || scope !== agentTasksAccountScope) {
+          throw new Error('Load the current account task state before clearing history');
+        }
+        const csrfFetch = window.snfxCsrfFetch || fetch;
+        const response = await csrfFetch('/api/frost/tasks/history/clear', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '',
+          },
+          body: JSON.stringify({ group, expectedAccountScope: scope }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `task history HTTP ${response.status}`);
+        if (scope !== layoutStore.accountScope || scope !== agentTasksAccountScope) return;
+        if (payload.accountScope !== scope || !Array.isArray(payload.tasks)) {
+          throw new Error('Invalid cleared task history response');
+        }
+        agentTasksGeneration++;
+        renderAgentTasks(payload.tasks, scope);
+      } catch (error) {
+        if (scope !== layoutStore.accountScope) return;
+        console.warn('[Frost] Activity history clear could not be confirmed:', error);
+        agentTasksSummary.textContent = 'History clear could not be confirmed: ' + error.message;
+      } finally {
+        agentTaskHistoryClearing = false;
+        agentTasksList.setAttribute('aria-busy', 'false');
+      }
     }
 
     async function clearAgentTaskHistory() {
@@ -1345,7 +1393,9 @@ async function setupVoice() {
 
     function renderAgentTasks(allTasks, scope) {
       if (scope === layoutStore.accountScope) {
-        const hidden = hiddenAgentTaskSignatures(scope);
+        const focusedGroup = document.activeElement?.dataset?.taskHistoryGroup;
+        let focusedControl = null;
+        const hidden = hiddenAgentTaskSignatures(scope, allTasks);
         nativeRequestView?.updateTasks(allTasks, hidden);
         agentTaskFlow.element.hidden = nativeActivityEnabled && !agentTaskFlows(allTasks, hidden).length;
         agentTaskFlow.update(allTasks, hidden);
@@ -1371,7 +1421,7 @@ async function setupVoice() {
           ? `${attention} need attention · ${active} active · ${groups.recent.length} recent`
             + (tasks.length > visibleCount ? ` · ${visibleCount} shown` : '')
           : allTasks.length ? 'Finished tasks hidden from this widget. Audit records retained.'
-            : 'No agent tasks have been created.';
+            : 'No agent tasks to show.';
         const ordered = [
           ['attention', 'Needs attention'],
           ['active', 'In progress'],
@@ -1381,7 +1431,29 @@ async function setupVoice() {
           if (!visibleGroups[group].length) return;
           const groupLabel = document.createElement('li');
           groupLabel.className = 'frost-cc-task-group';
-          groupLabel.textContent = heading;
+          const groupTitle = document.createElement('span');
+          groupTitle.textContent = heading;
+          groupLabel.appendChild(groupTitle);
+          if (group !== 'active') {
+            const clear = document.createElement('button');
+            clear.type = 'button';
+            clear.className = 'frost-cc-task-group-clear';
+            clear.dataset.taskHistoryGroup = group;
+            clear.setAttribute('aria-label', `Clear ${heading} history`);
+            clear.title = `Permanently clear ${heading} history from your account's activity views. Keep active tasks and approvals.`;
+            clear.disabled = !scope || !groups[group].some(task => terminalTaskSignature(task));
+            if (group === focusedGroup && !clear.disabled) focusedControl = clear;
+            const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            icon.setAttribute('viewBox', '0 0 24 24');
+            icon.setAttribute('aria-hidden', 'true');
+            icon.setAttribute('focusable', 'false');
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7');
+            icon.appendChild(path);
+            clear.appendChild(icon);
+            clear.addEventListener('click', () => clearAgentTaskGroupHistory(group));
+            groupLabel.appendChild(clear);
+          }
           agentTasksList.appendChild(groupLabel);
           visibleGroups[group].forEach((task) => {
           const item = document.createElement('li');
@@ -1471,6 +1543,7 @@ async function setupVoice() {
           agentTasksList.appendChild(item);
           });
         });
+        if (focusedGroup) (focusedControl || agentTasksSummary).focus({ preventScroll: true });
       }
     }
 
@@ -1478,7 +1551,7 @@ async function setupVoice() {
       const generation = ++agentTasksGeneration;
       const scope = layoutStore.accountScope;
       try {
-        const response = await fetch('/api/frost/tasks?limit=20', { cache: 'no-store' });
+        const response = await fetch('/api/frost/tasks?limit=20&activity=true', { cache: 'no-store' });
         if (!response.ok) throw new Error(`agent tasks HTTP ${response.status}`);
         const payload = await response.json();
         if (!Array.isArray(payload.tasks)) throw new Error('Invalid agent task state response');
@@ -2459,8 +2532,8 @@ async function setupVoice() {
         ttlMs: 4000,
       });
     }
-    function presentBrowserTasks(reason) {
-      return presentationCoordinator.present({
+    function presentBrowserTasks(reason, coordinator = presentationCoordinator) {
+      return coordinator.present({
         type: 'widget.present',
         version: 1,
         requestId: presentationRequestId(),
@@ -2479,9 +2552,22 @@ async function setupVoice() {
         event.detail.error = 'Open Frost before opening its Browser widget.';
         return;
       }
-      const result = presentBrowserTasks('native_browser_requested');
+      if (!widgetPreferencesReady || !catalogLoaded || catalogError) {
+        event.detail.error = 'Load the current account widget settings before opening its Browser widget.';
+        return;
+      }
+      const coordinator = globalThis.FrostWidgetPresentation.createWidgetCoordinator({
+        activeWidgetIds: new Set(['browser-tasks']),
+        presenter: presentWidgetAction,
+        policy: {
+          knownWidgetIds: new Set(catalog.map(item => item.id)),
+          enabledWidgetIds,
+          authorizedWidgetIds: enabledWidgetIds,
+        },
+      });
+      const result = presentBrowserTasks('native_browser_requested', coordinator);
       if (!result.ok || result.mode !== 'active') {
-        event.detail.error = result.message || 'The Browser widget is unavailable. Enable it in widget settings.';
+        event.detail.error = result.error?.message || 'The Browser widget could not be displayed.';
         return;
       }
       event.detail.host = nativeBrowserHost;
@@ -3519,6 +3605,15 @@ async function setupVoice() {
     catalogClose.textContent = '×';
     const catalogList = document.createElement('div');
     catalogList.className = 'frost-cc-catalog-list';
+    catalogList.id = 'frost-widget-catalog-list';
+    const catalogSearchLabel = document.createElement('label');
+    catalogSearchLabel.className = 'frost-cc-catalog-search';
+    catalogSearchLabel.textContent = 'Search widgets';
+    const catalogSearch = document.createElement('input');
+    catalogSearch.type = 'search';
+    catalogSearch.placeholder = 'Name, description or category';
+    catalogSearch.setAttribute('aria-controls', catalogList.id);
+    catalogSearchLabel.appendChild(catalogSearch);
     const catalogStatus = document.createElement('p');
     catalogStatus.className = 'frost-cc-empty-state';
     catalogStatus.setAttribute('role', 'status');
@@ -3605,7 +3700,7 @@ async function setupVoice() {
     let catalogLoaded = false;
     let catalogError = '';
     let catalogInertElements = [];
-    catalogHead.append(catalogTitle, catalogClose);
+    catalogHead.append(catalogTitle, catalogClose, catalogSearchLabel);
     catalogDialog.append(catalogHead, catalogHelp, columnSettings, columnStatus, catalogStatus, catalogList);
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);
@@ -3649,17 +3744,28 @@ async function setupVoice() {
       catalogList.replaceChildren();
       catalogStatus.textContent = catalogError || (!catalogLoaded ? 'Loading widget catalogue…' : '');
       const available = catalog.filter(item => enabledWidgetIds && enabledWidgetIds.has(item.id)
-        && activityWidgetId(item.id, nativeActivityEnabled) === item.id);
-      if (!available.length) {
+        && activityWidgetId(item.id, nativeActivityEnabled) === item.id)
+        .filter(item => widgetRegistry.has(item.id));
+      const terms = catalogSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = available.filter(item => {
+        const text = [item.title, item.id, item.description, item.category].filter(Boolean).join(' ').toLowerCase();
+        return terms.every(term => text.includes(term));
+      });
+      if (catalogLoaded && !catalogError && terms.length) {
+        catalogStatus.textContent = `${matches.length} of ${available.length} widgets match.`;
+      }
+      if (!matches.length) {
         const empty = document.createElement('p');
         empty.className = 'frost-cc-empty-state';
-        empty.textContent = catalogLoaded ? 'No widgets are enabled by the administrator.' : '';
+        empty.textContent = !available.length
+          ? catalogLoaded && !catalogError ? 'No widgets are available in this view.' : ''
+          : 'No widgets match your search. Clear the search to show all widgets.';
         catalogList.appendChild(empty);
         if (focusedId) catalogClose.focus();
         return;
       }
       const categories = new Map();
-      for (const item of available) {
+      for (const item of matches) {
         const category = item.category || 'Other';
         if (!categories.has(category)) categories.set(category, []);
         categories.get(category).push(item);
@@ -3718,10 +3824,15 @@ async function setupVoice() {
         .filter(element => element !== surface && element !== catalogBackdrop && !element.inert);
       for (const element of catalogInertElements) element.inert = true;
       catalogButton.setAttribute('aria-expanded', 'true');
-      catalogClose.focus();
+      catalogSearch.focus();
+      catalogSearch.select();
       refreshWidgetCatalog();
     }
 
+    catalogSearch.addEventListener('input', () => {
+      renderCatalog();
+      catalogDialog.scrollTop = 0;
+    });
     catalogButton.addEventListener('click', openCatalog);
     catalogClose.addEventListener('click', closeCatalog);
     catalogBackdrop.addEventListener('click', (event) => {

@@ -187,18 +187,22 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.reason, 'native_acceptance_unverified');
     assert.equal(events.some(event => event.milestone === 'accepted'), false);
   });
-  await check('native conversation hides routine diagnostics while preserving exceptions and Activity events', () => {
+  await check('native conversation preserves live details through thinking and intermediate progress', () => {
     const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
     const start = source.indexOf('          function renderNativeProgress(');
     const end = source.indexOf('          function renderVisibleApproval(', start);
     assert.ok(start >= 0 && end > start);
-    const message = { innerHTML: '', appendChild() {} };
-    const context = vm.createContext({ taskMessage: message, cancelControl: {},
+    const children = [];
+    const activity = { open: true };
+    const message = { innerHTML: '', appendChild(node) { children.push(node); } };
+    const context = vm.createContext({ taskMessage: message, cancelControl: {}, nativeActivity: activity,
       formatMarkdown: value => value });
     vm.runInContext(source.slice(start, end), context);
     context.renderNativeProgress({ current_activity: 'Native conversation is working',
       native_projection: { turn: { status: 'unknown' }, delegation: { status: 'unavailable' } } });
     assert.equal(message.innerHTML, 'Thinking...');
+    assert(children.includes(activity), 'The same open activity disclosure survives intermediate rendering');
+    assert.equal(activity.open, true);
     context.renderNativeProgress(null, { safe_summary: 'Native tool started: session_status',
       metadata: { code: 'tool_started', tool: 'session_status' } });
     assert.equal(message.innerHTML, 'Thinking...');

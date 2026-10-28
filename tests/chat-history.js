@@ -11,6 +11,7 @@ const {
   buildAgentTaskObjective,
   chooseActive,
   createActiveThreadStore,
+  createAgentGroupStore,
   modeLabel,
   resume,
   scrollLatestAfterLayout,
@@ -490,7 +491,7 @@ async function testAgentWidgetCancellation() {
     .map(name => frost.match(new RegExp(`^    function ${name}\\([^]*?^    \\}`, 'm'))[0]).join('\n');
   const taskIds = [];
   function node() { return { append() {}, appendChild() {}, replaceChildren() {},
-    setAttribute() {}, dataset: {} }; }
+    setAttribute() {}, addEventListener() {}, dataset: {} }; }
   const context = {
     AGENT_TASK_ENTRY_LIMIT: 12, agentTasksList: node(), agentTasksSummary: node(),
     agentTasksGeneration: 0, agentTasksSnapshot: [], agentTasksAccountScope: 'alice',
@@ -499,7 +500,7 @@ async function testAgentWidgetCancellation() {
     nativeRequestView: null, nativeActivityEnabled: false,
     nativeApprovalPending, nativeTaskPresentation,
     agentTaskFlow: { element: node(), update() {}, unavailable() {} },
-    document: { createElement: node }, statusDot: node,
+    document: { createElement: node, createElementNS: node }, statusDot: node,
     fetch: async () => ({ ok: true, json: async () => ({ tasks:
       ['queued', 'running', 'waiting_for_approval', 'cancellation_requested', 'completed', 'failed', 'cancelled']
         .map(status => ({ id: status, status, title: status })) }) }),
@@ -1052,6 +1053,31 @@ async function main() {
   assert.strictEqual(rebuiltAfterNewChat.resolve([direct, agent]), '',
     'an explicit New chat must survive panel reconstruction instead of reopening the latest old chat');
 
+  const account = 'a'.repeat(64);
+  const groups = createAgentGroupStore(storage, account);
+  assert.deepStrictEqual([...groups.read()], []);
+  groups.write(new Set(['sentinel', 'forge']));
+  assert.deepStrictEqual([...createAgentGroupStore(storage, account).read()], ['forge', 'sentinel'],
+    'Collapsed agents survive a new widget/site visit');
+  groups.write(new Set(['sentinel']));
+  assert.deepStrictEqual([...createAgentGroupStore(storage, account).read()], ['sentinel'],
+    'Expanded agents are removed from the saved collapsed set');
+  assert.deepStrictEqual([...createAgentGroupStore(storage, 'b'.repeat(64)).read()], [],
+    'Accounts sharing a browser do not share disclosure preferences');
+  assert.throws(() => createAgentGroupStore(storage, '').read(), /account scope/);
+  assert.throws(() => groups.write(['invalid/agent']), /Invalid saved/);
+  const preferenceKey = 'frost:collapsed-agents:v1:' + account;
+  for (const invalid of ['{broken', '{}', '["forge",2]', '["bad/agent"]']) {
+    storageValues.set(preferenceKey, invalid);
+    assert.throws(() => groups.read(), 'Corrupt storage must not masquerade as restored preferences');
+  }
+  const blocked = createAgentGroupStore({
+    getItem() { throw new Error('Storage blocked'); },
+    setItem() { throw new Error('Quota exceeded'); },
+  }, account);
+  assert.throws(() => blocked.read(), /Storage blocked/);
+  assert.throws(() => blocked.write(new Set(['forge'])), /Quota exceeded/);
+
   const viewportListeners = new Map();
   const viewport = {
     _scrollTop: 0,
@@ -1194,12 +1220,12 @@ async function main() {
     'open-time scrolling must wait for persisted history before measuring layout');
   assert(/shouldContinue:\s*function\(\)\s*\{\s*return panel\.classList\.contains\('open'\)/.test(app),
     'closing Frost must stop any remaining open-time layout settling');
-  assert(app.includes('/js/chat-history-state.js?v=6') === false,
+  assert(app.includes('/js/chat-history-state.js?') === false,
     'the app bundle must not hard-code the history helper asset URL');
   const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const frostHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'frost', 'index.html'), 'utf8');
-  assert(homeHtml.includes('/js/chat-history-state.js?v=6'));
-  assert(frostHtml.includes('/js/chat-history-state.js?v=6'));
+  assert(homeHtml.includes('/js/chat-history-state.js?v=7'));
+  assert(frostHtml.includes('/js/chat-history-state.js?v=7'));
   assert(/buildAgentTaskObjective\(chatHistory, objective\)/.test(app),
     'Agent tasks must carry the active conversation into pronoun-heavy follow-ups');
   assert(/correlationId:\s*conversationId/.test(app),

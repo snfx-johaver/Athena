@@ -27,7 +27,8 @@ class Element {
   addEventListener(name, fn) { this.listeners.set(name, fn); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
 }
-const document = { createElement: tag => new Element(tag) };
+const document = { createElement: tag => new Element(tag),
+  createElementNS: (_ns, tag) => new Element(tag) };
 const listeners = new Map();
 const window = { addEventListener: (name, fn) => listeners.set(name, fn) };
 const replies = new Map(), requests = [];

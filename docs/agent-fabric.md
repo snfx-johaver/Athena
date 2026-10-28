@@ -1092,6 +1092,16 @@ delete durable tasks or audit records, cancel active tasks, or hide pending
 approvals. A changed terminal revision or a new outcome remains visible.
 A failed refresh is reported without undoing an already-saved dismissal.
 
+The inline trash icons on **Needs attention** and **Recent outcomes** instead
+save permanent, account-wide activity-history dismissals in PostgreSQL. They
+clear all matching finished tasks, not just the visible page, without changing
+task status, timestamps, conversations or audit evidence. Active tasks and
+pending or resolving approvals are protected. Other accounts and future tasks
+are unaffected; metadata updates do not restore cleared history. The Activity
+list excludes cleared history before pagination, retaining parent context when
+needed to display visible child work. Task history and evidence APIs continue
+to retain the original records.
+
 Active Agent chat receipts and the Agent Tasks widget have a separate
 **Cancel task** control, so tasks remain cancellable after clearing chats. After
 confirmation it requests whole-task cancellation, displays the returned
