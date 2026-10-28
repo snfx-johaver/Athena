@@ -617,6 +617,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
       getAnthropicKey: getters.getAnthropicKey || (() => ''),
       getHermesChatConfig: getters.getHermesChatConfig || (() => ({ configured: false, apiKey: '' })),
       getGatewayEnv: getters.getGatewayEnv || (() => ({})),
+      isChatProviderAllowed: require('../lib/chatProviderPolicy').isChatProviderAllowed,
       __providerId: providerId,
       __int: int,
     });

@@ -231,7 +231,7 @@ check('the DAL and boards endpoint consume the migrated role_key without masking
     /app\.get\('\/api\/frost\/boards', requireAuth, async \(req, res\) => \{[\s\S]*?\n\}\);/,
   );
   assert.ok(route, 'could not isolate the boards route');
-  assert.match(route[0], /dal\.frost\.agents\(\)/);
+  assert.match(route[0], /dal\.frost\.agents\(\{ includeHidden: true \}\)/);
   assert.match(route[0], /dal\.frost\.listBoards/);
   assert.match(route[0], /res\.status\(500\)\.json\(\{ error: 'Failed to load boards' \}\)/,
     'database failures must remain explicit rather than becoming an empty success');

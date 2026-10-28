@@ -33,7 +33,7 @@ check('modern recovery renders reply state without inventing current-turn descen
     const message = { innerHTML: '', children: [], appendChild(child) { this.children.push(child); } };
     const context = { turn: { interrupted: false }, nativeDecisionInFlight: false,
       nativeDecisionNeedsRefresh: false, visibleNativeApproval: null,
-      task: { title: 'Recovered conversation' }, taskExecution: {}, cancelControl: {},
+      task: { title: 'Recovered conversation' }, taskExecution: {}, cancelControl: { updateTask() {} }, nativeTurn: false,
       taskMessage: message, formatMarkdown: value => value,
       appendExecutionVisibility() {}, renderVisibleApproval() {} };
     vm.runInNewContext('this.snapshot = ' + match[1] + '\n}', context);
@@ -307,7 +307,8 @@ function nativeDispatchControls(app) {
   const vm = require('node:vm');
   const send = app.match(/      function sendMessage\(\) \{[\s\S]*?\n      \}/);
   const voice = app.match(/      window\._frostTryAgentTask = function\(text, options\) \{[\s\S]*?\n      \};/);
-  assert.ok(send && voice, 'actual shared dispatch functions are extractable');
+  const navigation = app.match(/      function tryNativeBrowserNavigation\(text, signal\) \{[\s\S]*?\n      \}/);
+  assert.ok(send && voice && navigation, 'actual shared dispatch functions are extractable');
   for (const surface of ['text', 'voice']) {
     for (const text of ['Hello Frost', 'What time is it?', 'Show the weather widget',
       'Open https://example.com in the browser', 'How are my agents doing?',
@@ -318,7 +319,8 @@ function nativeDispatchControls(app) {
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
         interactionMode: 'agent', currentProvider: 'openclaw', activeBrowserTask: null,
-        chatHistory: [], inputEl: { value: text, style: {} }, window: {
+        chatHistory: [], inputEl: { value: text, style: {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }, window: {
+          dispatchEvent() {},
           SNFXNativeAgentModeEnabled: true,
           FrostPersona: { simpleCommandKind() { throw new Error('Legacy persona classifier called'); } },
           FrostSourcePolicy: { sourceRequestPolicy() { throw new Error('Legacy source classifier called'); } },
@@ -334,7 +336,7 @@ function nativeDispatchControls(app) {
         doChat() { throw new Error('Direct model called'); },
       };
       vm.createContext(context);
-      vm.runInContext(send[0] + '\n' + voice[0], context);
+      vm.runInContext(send[0] + '\n' + voice[0] + '\n' + navigation[0], context);
       if (surface === 'text') context.sendMessage();
       else context.window._frostTryAgentTask(text, {});
       assert.equal(calls.length, 1, surface + ': native turn dispatched once');

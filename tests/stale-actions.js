@@ -85,6 +85,7 @@ async function main() {
       assert.ok(statement, `actual schema must contain ${table}`);
       await db.exec(statement[0].replaceAll('uuid_generate_v4()', 'gen_random_uuid()'));
     }
+    await db.exec('ALTER TABLE frost_agent_tasks ADD COLUMN IF NOT EXISTS activity_hidden_at TIMESTAMPTZ');
     await db.exec("INSERT INTO frost_boards (slug, checksum) VALUES ('test', 'checksum'); BEGIN;");
     const boardIds = new Map();
     async function board(name, status, idle, extra = {}) {

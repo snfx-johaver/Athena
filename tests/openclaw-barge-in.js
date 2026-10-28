@@ -1057,7 +1057,7 @@ function appHarness(source, cancellationFails = false) {
     return sandbox.fetch(url, options);
   };
   vm.createContext(sandbox);
-  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel', 'syncStopResponseControl'].map(name => {
+  const visibility = ['agentTaskVisibility', 'delegatedAgentLabel', 'syncStopResponseControl', 'stripAssistantStatusBlocks'].map(name => {
     const fn = source.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`));
     assert(fn, `${name} must be extracted from the actual app`);
     return fn[0];

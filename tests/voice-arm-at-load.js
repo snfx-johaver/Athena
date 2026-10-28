@@ -165,7 +165,7 @@ check('the panel mute disables capture without changing the microphone preferenc
   sync();
   assert.equal(capture.disabled, false, 'Unmute must make manual input reachable again');
   assert.equal(control.textContent, '🎙️');
-  assert.match(appSource, /class="frost-mute-btn frost-voice-mute muted"/);
+  assert.match(appSource, /class="frost-mute-btn frost-mic-mute frost-voice-mute muted"/);
 });
 
 check('CONTROL: all six source anchors resolve in Frost.js', () => {

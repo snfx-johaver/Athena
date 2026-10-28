@@ -25,7 +25,10 @@ const personaPrelude = 'globalThis.window = globalThis.window || {}; '
   + fs.readFileSync(path.join(root, 'public/js/frost/persona.js'), 'utf8')
   + '\nwindow.FrostPersona = globalThis.FrostPersona;\n'
   + fs.readFileSync(path.join(root, 'public/js/frost/sourcePolicy.js'), 'utf8')
-  + '\nwindow.FrostSourcePolicy = globalThis.FrostSourcePolicy;\n';
+  + '\nwindow.FrostSourcePolicy = globalThis.FrostSourcePolicy;\n'
+  + 'window.dispatchEvent = window.dispatchEvent || function() {};\n'
+  + 'function tryNativeBrowserNavigation() { return null; }\n'
+  + 'var CustomEvent = globalThis.CustomEvent || function(type, init) { this.type = type; this.detail = init && init.detail; };\n';
 const browserTaskClient = fs.readFileSync(path.join(root, 'lib/browserTaskClient.js'), 'utf8');
 const {
   BROWSER_WORKER_CUTOVER_ENV,
@@ -597,6 +600,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
       },
     }),
     isMcpRoutingFailure: () => false,
+    tryNativeBrowserNavigation: () => null,
     doAgentTask: text => {
       agentCalls.push(text);
       return Promise.resolve();
@@ -675,7 +679,7 @@ check('agent tasks retain canonical specialist ownership and named completion re
   assert.throws(() => assert.strictEqual(context.mutated('The fixture mentions Hearth.', 'openclaw').id, 'main'),
     assert.AssertionError, 'must-fail control: incidental mentions must not choose a specialist');
   assert.match(app, /agentId:\s*requestedAgent\.id/);
-  assert.match(app, /var body = '\*\*' \+ agentLabel \+ ' ' \+ latest\.status \+ '\*\*'/);
+  assert.match(app, /: '\*\*' \+ agentLabel \+ ' ' \+ latest\.status \+ '\*\*'/);
 });
 
 check('every routed request publishes an animated path to its dedicated request widget', () => {

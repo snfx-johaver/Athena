@@ -78,6 +78,7 @@ async function dispatch(secureCrypto, surface, native = true, source = app, reje
       crypto: wrappedCrypto,
       SNFXNativeAgentModeEnabled: native,
       SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },
+      SNFXNativeExecutionDetails: { append: () => null },
       Frost: { voiceController: { beginPendingModelTurn() {
         return { finish() { voiceFinished++; } };
       } } },

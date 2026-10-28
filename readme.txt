@@ -1260,6 +1260,10 @@ snfx-online/
 
   lib/                        Shared modules (COPYed into the image)
     boardFramework.js         Board framework
+    chatProviderPolicy.js     Chat provider policy
+    nativeCancellationDiagnostic.js Native cancellation diagnostics
+    nativeInventoryBridge.js  Native inventory bridge
+    nativeTaskContinuity.js   Native task continuity
     boardFrameworkRouter.js   Board framework HTTP routes
     envoyDraftContract.js     ENVOY draft contract
     execPolicyRebuild.js      Native execution policy rebuild
@@ -1569,6 +1573,19 @@ snfx-online/
 
   tests/
     board-framework.js       Board persistence and HTTP controls
+    agent-cancellation-contract.js Agent cancellation contract
+    chat-provider-policy.js  Chat provider policy
+    frost-presentation-boards.js Native presentation boards
+    keeper-acceptance-safety.js Keeper acceptance safety
+    login-csrf.js            Login CSRF protection
+    model-efficiency.js      Model efficiency controls
+    native-continuity-journal.js Native continuity journal
+    native-inventory-bindings.js Native inventory bindings
+    native-task-continuity.js Native task continuity
+    native-turn-id.js        Native turn identifiers
+    openclaw-github-cli-prerequisite.js GitHub CLI prerequisite
+    openclaw-github-contract.js GitHub tool contract
+    openclaw-native-tool-progress.js Native tool progress
     conversation-model-modes.js Native model selection and persistence
     envoy-scheduler-draft.js ENVOY scheduler drafts
     exec-policy-rebuild.js   Native execution policy rebuild
