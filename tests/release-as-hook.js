@@ -142,6 +142,13 @@ check('ignores the phrase inside prose',
   ], { tag: 'v1.0.0' })) === '',
   'only a line that is exactly the footer counts');
 
+check('ignores a Release-As line embedded in a squashed commit narrative',
+  hookOutput(withRepo([
+    'feat: merged pull request\n\n* fix: earlier commit\n\nRelease-As: 5.36.3\n\n' +
+      '* feat: current change\n\nCo-authored-by: Copilot App <copilot@example.invalid>\n',
+  ], { tag: 'v5.36.3' })) === '',
+  'only Git trailers at the end of a commit message can target the current release');
+
 check('ignores a malformed version',
   hookOutput(withRepo(['feat: x\n\nRelease-As: soon\n'], { tag: 'v1.0.0' })) === '');
 
