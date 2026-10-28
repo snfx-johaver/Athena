@@ -270,7 +270,7 @@ async function browserState() {
     console, Promise, Set, Error, String, encodeURIComponent, document: doc,
     window: { SNFXChatHistoryState: require('../public/js/chat-history-state') },
     nativeConversationMode: true, nativeIncludeBackground: false, nativeHistoryLoadError: false,
-    nativeAgents: [], nativeNextOffset: null, nativeFrostAgentId: 'main', nativeLatestFrostId: '',
+    nativeAgents: [], collapsedHistoryAgents: new Set(), nativeNextOffset: null, nativeFrostAgentId: 'main', nativeLatestFrostId: '',
     currentNativeAgentId: 'forge', nativeConversationReadOnly: false, nativeLoadedMessages: [],
     nativeAgentSelect: new Element('select'), historyStatus: {}, historyList: new Element('div'),
     nativeConversationLabel: new Element('p'),
@@ -308,6 +308,31 @@ async function browserState() {
     'Newest persona', 'Native rows remain grouped under actual agents');
   assert.equal(c.historyList.querySelectorAll('.frost-history-item')[0].children[0].textContent,
     '<img src=x onerror=bad()>', 'Session titles are inert text, not HTML');
+  const toggles = c.historyList.querySelectorAll('.frost-history-agent-toggle');
+  const groups = c.historyList.querySelectorAll('.frost-history-agent');
+  assert.equal(toggles.length, 2, 'Every agent has an independent disclosure button');
+  assert.equal(toggles[1].tagName, 'button', 'Native buttons support Enter and Space');
+  assert.equal(toggles[1].attributes['aria-controls'], groups[1].children[1].id);
+  assert.equal(toggles[1].attributes['aria-expanded'], 'true');
+  assert.equal(groups[1].children[1].hidden, false, 'Conversations are expanded by default');
+  const beforeToggleRequests = requests.length;
+  toggles[1].listeners.click();
+  assert.equal(toggles[1].attributes['aria-expanded'], 'false');
+  assert.equal(groups[1].children[1].hidden, true, 'Collapsing hides the entire conversation list');
+  assert.equal(groups[0].children[1].hidden, false, 'Other agents remain expanded');
+  assert.equal(groups[1].children[0].children[1].textContent, 'New chat', 'New chat stays outside the collapsed list');
+  c.nativeAgents.reverse();
+  c.renderConversationList(c.conversationCache);
+  let forgeToggle = c.historyList.querySelectorAll('.frost-history-agent-toggle')[0];
+  assert.equal(forgeToggle.textContent, 'Forge');
+  assert.equal(forgeToggle.attributes['aria-expanded'], 'false', 'Collapsed state survives rerenders and agent reordering');
+  forgeToggle.listeners.click();
+  assert.equal(forgeToggle.attributes['aria-expanded'], 'true');
+  assert.equal(c.historyList.querySelectorAll('.frost-history-agent')[0].children[1].hidden, false);
+  assert.equal(c.currentConversationId, ids[0], 'Toggling does not change the active conversation');
+  assert.equal(requests.length, beforeToggleRequests, 'Toggling is local and never mutates native sessions');
+  c.nativeAgents.reverse();
+  c.renderConversationList(c.conversationCache);
   vm.runInNewContext(shipped('persistDurableMessage'), c);
   const priorRequests = requests.length;
   await c.persistDurableMessage('user', 'Native request');

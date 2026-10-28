@@ -72,6 +72,12 @@ entries Runtime. Catalogue failures disable explicit choices without silently
 replacing a saved override. Model tags and service addresses belong in instance
 configuration, not reusable source defaults.
 
+The Chats drawer groups native conversations by agent. Click an agent's name
+or use Enter/Space on its disclosure button to collapse or expand its chats.
+Groups start expanded and retain their state while the interface is mounted,
+including directory refreshes and pagination. New chat remains available when
+a group is collapsed; collapsing does not close or archive the active chat.
+
 ## How a voice turn moves through it
 
 The GPU spectrum clamps fractional-power inputs against reciprocal rounding at

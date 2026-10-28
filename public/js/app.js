@@ -9138,6 +9138,7 @@
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
       var nativeConversationMode = window.SNFXNativeAgentModeEnabled === true;
       var nativeAgents = [];
+      var collapsedHistoryAgents = new Set();
       var nativeFrostAgentId = 'main';
       var nativeLatestFrostId = '';
       var currentNativeAgentId = 'main';
@@ -9268,14 +9269,27 @@
             : 'No saved chats yet. Start a message to create one.';
         var groups = Object.create(null);
         if (nativeConversationMode) {
-          nativeAgents.forEach(function(agent) {
+          nativeAgents.forEach(function(agent, index) {
             var group = document.createElement('section');
             group.className = 'frost-history-agent';
             group.setAttribute('role', 'listitem');
             var heading = document.createElement('div');
             heading.className = 'frost-history-agent-heading';
-            var name = document.createElement('strong');
+            var name = document.createElement('button');
+            name.type = 'button';
+            name.className = 'frost-history-agent-toggle';
             name.textContent = agent.name;
+            var conversationsEl = document.createElement('div');
+            conversationsEl.id = 'frost-history-agent-conversations-' + index;
+            conversationsEl.hidden = collapsedHistoryAgents.has(agent.id);
+            name.setAttribute('aria-controls', conversationsEl.id);
+            name.setAttribute('aria-expanded', conversationsEl.hidden ? 'false' : 'true');
+            name.addEventListener('click', function() {
+              conversationsEl.hidden = !conversationsEl.hidden;
+              if (conversationsEl.hidden) collapsedHistoryAgents.add(agent.id);
+              else collapsedHistoryAgents.delete(agent.id);
+              name.setAttribute('aria-expanded', conversationsEl.hidden ? 'false' : 'true');
+            });
             heading.appendChild(name);
             if (!agent.retired) {
               var create = document.createElement('button');
@@ -9286,8 +9300,9 @@
               heading.appendChild(create);
             }
             group.appendChild(heading);
+            group.appendChild(conversationsEl);
             historyList.appendChild(group);
-            groups[agent.id] = group;
+            groups[agent.id] = conversationsEl;
           });
         }
         conversations.forEach(function(conversation) {
