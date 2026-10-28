@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.38.0](https://github.com/snfx-johaver/Athena/compare/v5.37.0...v5.38.0) (2026-10-28)
+
+
+### Added
+
+* **frost:** add widget search, activity controls, and native browser fixes ([#300](https://github.com/snfx-johaver/Athena/issues/300)) ([6be596f](https://github.com/snfx-johaver/Athena/commit/6be596f04b13a9652f3949601bcd4fd64358b6db))
+
 ## [5.37.0](https://github.com/snfx-johaver/Athena/compare/v5.36.3...v5.37.0) (2026-10-28)
 
 
