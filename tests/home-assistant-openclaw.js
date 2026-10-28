@@ -988,7 +988,7 @@ async function executionControls() {
   const branchEnd = server.indexOf("\n  if (directToolRequirement.mode", branchStart);
   assert.ok(branchStart > 0 && branchEnd > branchStart);
   const branch = server.slice(branchStart, branchEnd);
-  const { createChatStreamParser } = require('../public/js/frost/ChatStream');
+  const { createChatStreamParser } = require('../public/js/frost/chatStream');
   for (const scenario of ['verified', 'missing-evidence', 'write-receipt', 'invalid-receipt', 'upstream-failure', 'throw', 'control-unavailable']) {
     const headers = new Map();
     const frames = [];

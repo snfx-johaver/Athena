@@ -1253,7 +1253,7 @@ snfx-online/
     downloads/                Completed downloads (auto-cleaned)
     temp/                     Temp files & server logs
 
-  data/
+  data/                       (git-ignored) Instance-owned runtime state
     content.json              (git-ignored) Instance-owned site page sections
     settings.json             (git-ignored) Instance-owned configuration
     social-settings.json      (git-ignored) Instance-owned social configuration
@@ -1523,6 +1523,7 @@ snfx-online/
     athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
     athena-host.js            Host-only named checkpoints, updates and full-state recovery
     athena-install.js         Generic opt-in installation artifacts and verified bootstrap
+    audit-exceptions.js       Time-boxed npm audit exceptions for unpublished fixes
     validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance
     check-server-js.js         Compile server/tool syntax without executing services
     fast-unit-tests.js         Bounded pure-function allowlist for PR iteration

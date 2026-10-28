@@ -2516,8 +2516,8 @@ if (baseBash.status === 0) {
     // if the bytes were wide.
     const lines = emit(`base_row wide "$(printf '\\342\\202\\254%.0s' $(seq 1 200))"`);
     const b = parseBaseRow(lines[0]);
-    assert.ok(b.value.length < 100,
-      `fixture is not multi-byte: got ${b.value.length} characters, which is what ASCII would give`);
+    assert.ok(Buffer.byteLength(b.value) > b.value.length,
+      `fixture is not multi-byte: ${b.value.length} characters occupy ${Buffer.byteLength(b.value)} bytes`);
     assert.ok(/[^\x00-\x7F]/.test(b.value),
       'fixture contains no non-ASCII character at all');
   });
