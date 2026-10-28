@@ -1253,7 +1253,7 @@ snfx-online/
     downloads/                Completed downloads (auto-cleaned)
     temp/                     Temp files & server logs
 
-  data/
+  data/                       (git-ignored) Instance-owned runtime state
     content.json              (git-ignored) Instance-owned site page sections
     settings.json             (git-ignored) Instance-owned configuration
     social-settings.json      (git-ignored) Instance-owned social configuration
