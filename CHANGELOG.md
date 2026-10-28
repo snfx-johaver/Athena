@@ -3,6 +3,8 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.38.3](https://github.com/snfx-johaver/Athena/compare/v5.38.2...v5.38.3) (2026-10-28)
+
 ## [5.38.2](https://github.com/snfx-johaver/Athena/compare/v5.38.1...v5.38.2) (2026-10-28)
 
 ## [5.38.1](https://github.com/snfx-johaver/Athena/compare/v5.38.0...v5.38.1) (2026-10-28)
