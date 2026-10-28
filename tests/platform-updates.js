@@ -12,6 +12,11 @@ const { createUpdateService, createUpdatesRouter, updateMaintenance } = require(
 const { atomicJson, executorStatus, enqueue, readJson } = require('../lib/updateSpool');
 const { createHostUpdater, command, createDockerDriver, healthOrigin, waitForHealth, loadConfig } = require('../scripts/athena-host');
 const { generateInstall } = require('../scripts/athena-install');
+const nativeChownSync = fs.chownSync;
+// The host driver hands displaced state to root; an unprivileged CI runner cannot.
+if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+  fs.chownSync = (target, uid, gid) => (uid === 0 ? undefined : nativeChownSync(target, uid, gid));
+}
 const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
