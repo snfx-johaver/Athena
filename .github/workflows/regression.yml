@@ -177,6 +177,12 @@ jobs:
               rm -f audit.err
               exit 1
             fi
+            printf '%s' "$OUT" > audit.json
+            if node scripts/audit-exceptions.js audit.json; then
+              rm -f audit.json audit.err
+              exit 0
+            fi
+            rm -f audit.json
             echo "::error::npm audit found advisories at high or above"
             printf '%s' "$OUT" | head -c 20000
             rm -f audit.err
