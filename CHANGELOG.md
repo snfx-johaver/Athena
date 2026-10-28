@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.38.1](https://github.com/snfx-johaver/Athena/compare/v5.38.0...v5.38.1) (2026-10-28)
+
+
+### Fixed
+
+* **frost:** restore floating native browser ([#301](https://github.com/snfx-johaver/Athena/issues/301)) ([5984f86](https://github.com/snfx-johaver/Athena/commit/5984f861a5683296b0a3cf2235baa7114187abf5))
+
 ## [5.38.0](https://github.com/snfx-johaver/Athena/compare/v5.37.0...v5.38.0) (2026-10-28)
 
 
