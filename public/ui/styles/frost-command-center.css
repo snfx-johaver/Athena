@@ -734,6 +734,7 @@
   font-size: 0.76rem;
 }
 
+.frost-cc-catalog-search input,
 .frost-cc-widget-placement select,
 .frost-cc-column-settings select {
   min-width: 0;
@@ -746,6 +747,7 @@
   font: inherit;
 }
 
+.frost-cc-catalog-search input:focus-visible,
 .frost-cc-widget-placement select:focus-visible,
 .frost-cc-column-settings select:focus-visible {
   outline: 2px solid var(--accent);
@@ -851,6 +853,10 @@
 }
 
 .frost-cc-task-group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
   margin: 0.75rem 0 0.2rem;
   color: var(--muted);
   font-size: 0.62rem;
@@ -858,6 +864,60 @@
   letter-spacing: 0.1em;
   list-style: none;
   text-transform: uppercase;
+}
+
+.frost-cc-task-group > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frost-cc-task-group-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.frost-cc-task-group-clear svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.frost-cc-task-group-clear:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.frost-cc-task-group-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.frost-cc-task-group-clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .frost-cc-task-group-clear {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .frost-cc-task-group:first-child {
@@ -1854,7 +1914,7 @@
   max-height: min(760px, calc(100dvh - 48px));
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-top: 90px;
+  scroll-padding-top: 180px;
   padding: 20px;
   border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
   border-radius: 18px;
@@ -1878,6 +1938,7 @@
   z-index: 1;
   top: -20px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -1885,6 +1946,19 @@
   padding: 18px 20px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
+}
+
+.frost-cc-catalog-search {
+  display: grid;
+  flex: 1 1 100%;
+  min-width: 0;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+
+.frost-cc-catalog-search input {
+  width: 100%;
+  font-size: 1rem;
 }
 
 .frost-cc-catalog-head h2,

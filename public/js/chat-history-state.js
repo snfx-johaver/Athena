@@ -117,6 +117,30 @@
     return { clear, read, resolve, write };
   }
 
+  function createAgentGroupStore(storage, accountScope) {
+    function key() {
+      if (typeof accountScope !== 'string' || !/^[a-f0-9]{64}$/.test(accountScope)) {
+        throw new Error('Chat group preferences require an authenticated account scope.');
+      }
+      return 'frost:collapsed-agents:v1:' + accountScope;
+    }
+    function validate(ids) {
+      if (!Array.isArray(ids) || ids.some(function(id) {
+        return typeof id !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(id);
+      })) throw new Error('Invalid saved chat group preferences.');
+      return ids;
+    }
+    return {
+      read: function() {
+        const saved = storage.getItem(key());
+        return new Set(validate(saved === null ? [] : JSON.parse(saved)));
+      },
+      write: function(ids) {
+        storage.setItem(key(), JSON.stringify(validate(Array.from(ids)).sort()));
+      },
+    };
+  }
+
   const activeScrollSettles = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   function scrollLatestAfterLayout(viewport, scheduling) {
@@ -223,6 +247,7 @@
   return {
     buildAgentTaskObjective,
     chooseActive,
+    createAgentGroupStore,
     createActiveThreadStore,
     modeLabel,
     resume,

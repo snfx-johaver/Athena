@@ -473,6 +473,8 @@ CREATE TABLE IF NOT EXISTS frost_agent_tasks (
   )
 );
 
+ALTER TABLE frost_agent_tasks ADD COLUMN IF NOT EXISTS activity_hidden_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_owner
   ON frost_agent_tasks(owner, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_frost_agent_tasks_status

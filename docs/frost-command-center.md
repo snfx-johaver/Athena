@@ -57,6 +57,20 @@ level reported from two different places (which `AudioHub.js` turned up). A
 and its symptom is the interface stuck full-screen after a turn ends — painful
 to reproduce, trivial to prevent.
 
+## Widget catalogue
+
+The catalogue's Search widgets field stays at the top while scrolling. It filters
+enabled, available widgets immediately by name, identifier, description or category,
+ignoring case and extra spaces. Clear the field to restore the full list. Filtering
+does not add, remove or change any widget or its saved layout.
+
+In native Agent mode, the Browser button and explicit URL controls open the
+enabled Browser widget independently of contextual widget-presentation rollout
+flags. They still require the current account's loaded widget settings and an
+available widget. OpenClaw owns browser execution, sessions and approvals;
+compound spoken or typed requests remain complete native agent turns, not
+navigation-only shortcuts or legacy worker tasks.
+
 ## Local chat model selection
 
 Direct local chat uses the model configured in Admin > Integrations. There is no
@@ -74,9 +88,22 @@ configuration, not reusable source defaults.
 
 The Chats drawer groups native conversations by agent. Click an agent's name
 or use Enter/Space on its disclosure button to collapse or expand its chats.
-Groups start expanded and retain their state while the interface is mounted,
-including directory refreshes and pagination. New chat remains available when
-a group is collapsed; collapsing does not close or archive the active chat.
+Groups start expanded. Their state is remembered in this browser for the signed-in
+account, including after closing and reopening the site, directory refreshes and
+pagination. Storage failures are reported without preventing local toggles.
+New chat remains available when a group is collapsed; collapsing does not close
+or archive the active chat. OpenClaw's protected main sessions are labelled
+Main conversation and have no Archive action. Ordinary chats can be archived
+without deleting their native transcripts.
+
+In-progress native replies include the same expandable OpenClaw activity view as
+completed replies. Prompt-free connection milestones and tool status updates
+arrive live, including while waiting for approval or reconnecting. Opening the
+view refreshes bounded, redacted tool inputs and outputs while the task is
+running; closing it or leaving the conversation stops those reads. The disclosure
+stays open across intermediate updates and the final reply. It shows execution
+activity, not private reasoning, and tool results are not independent proof of
+physical effects or delegated work completing.
 
 ## How a voice turn moves through it
 
@@ -240,6 +267,15 @@ pending approvals remain visible; new tasks and changed outcomes are not hidden.
 The preference persists across refresh without deleting backend tasks, events,
 approvals, or conversation history. Storage failures are shown rather than
 reported as a successful clear.
+
+The trash icons beside **Needs attention** and **Recent outcomes** permanently
+clear that section's finished history from the account's activity views on all
+devices. The preference is stored in PostgreSQL, including matching history
+beyond the displayed rows, and remains effective if an old task's metadata
+changes. New outcomes, active work and pending approvals remain visible.
+Conversations, task execution and audit records are not deleted or cancelled.
+Both icons stay inline with their section titles; unavailable saves are
+reported rather than silently clearing the screen.
 
 The task widget's compact handoff flow uses only authenticated durable parent
 and child task identities, owners and statuses. Up to three directed handoffs

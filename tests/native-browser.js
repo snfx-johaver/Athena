@@ -554,6 +554,121 @@ test('mounted native Browser controls display fixture frame data and erase scree
     assert.equal(controls.find(element => element.tag === 'select').children.length, 0);
 });
 
+function nativeBrowserHostFixture(options = {}, mutate = source => source) {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+  const presenterStart = source.indexOf('    function presentWidgetAction(action) {');
+  const presenterEnd = source.indexOf('    async function applyNativeWidgetAction(', presenterStart);
+  const hostStart = source.indexOf('    function presentBrowserTasks(');
+  const hostEnd = source.indexOf('    function presentRequestFlow(', hostStart);
+  assert.ok(presenterStart > 0 && presenterEnd > presenterStart && hostStart > 0 && hostEnd > hostStart);
+  const host = {};
+  const calls = [];
+  const panel = {
+    dataset: { widgetReady: options.ready === false ? 'false' : 'true', defaultRail: 'right' },
+    classList: { add: name => calls.push(['highlight', name]) },
+    getAttribute: () => 'Browser',
+    querySelector: () => ({ focus: () => calls.push(['focus']) }),
+    scrollIntoView: () => calls.push(['scroll']),
+  };
+  let listener;
+  const context = vm.createContext({
+    window: {
+      SNFXNativeAgentModeEnabled: options.native !== false,
+      addEventListener(name, callback) {
+        assert.equal(name, 'frost:native-browser-host');
+        listener = callback;
+      },
+      matchMedia: () => ({ matches: true }),
+    },
+    document: { createElement: () => host },
+    browserTasksPanel: { appendChild: node => assert.equal(node, host) },
+    modes: { mode: options.mode || 'command-center' },
+    widgetPreferencesReady: options.preferences !== false,
+    catalogLoaded: options.catalogLoaded !== false,
+    catalogError: options.catalogError || '',
+    catalog: options.known === false ? [] : [{ id: 'browser-tasks' }],
+    enabled: options.enabled !== false,
+    shadow: options.shadow === true,
+    widgetRegistry: new Map(options.mounted === false ? [] : [['browser-tasks', panel]]),
+    savedWidgetLayout: { 'browser-tasks': { removed: true, rail: 'right' } },
+    nativeActivityEnabled: false,
+    activityWidgetId: value => value,
+    placeWidget: (_panel, rail) => calls.push(['place', rail]),
+    setWidgetMinimized: (_panel, minimized) => calls.push(['minimized', minimized]),
+    persistWidgetLayout: () => calls.push(['persist']),
+    usesChatFirstMobileLayout: () => false,
+    contextNotice: {},
+    presentationRequestId: () => 'explicit-browser-fixture',
+    setTimeout: () => 1,
+    clearTimeout() {},
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'widgetCoordinator.js'), 'utf8'), context);
+  vm.runInContext(`
+    const enabledWidgetIds = new Set(enabled ? ['browser-tasks'] : []);
+    const activePresentations = new Map();
+    const presentationCoordinator = FrostWidgetPresentation.createWidgetCoordinator({
+      shadowEnabled: shadow, activeWidgetIds: new Set(), presenter: presentWidgetAction,
+      policy: { knownWidgetIds: new Set(catalog.map(item => item.id)),
+        enabledWidgetIds, authorizedWidgetIds: enabledWidgetIds },
+    });
+    ${source.slice(presenterStart, presenterEnd)}
+    ${mutate(source.slice(hostStart, hostEnd))}
+  `, context);
+  const detail = {};
+  listener({ detail });
+  return { detail, host, calls, context };
+}
+
+test('shipped native host opens the enabled widget with contextual presentation off or shadow-only', () => {
+  for (const shadow of [false, true]) {
+    const f = nativeBrowserHostFixture({ shadow });
+    assert.equal(f.detail.error, undefined);
+    assert.equal(f.detail.host, f.host);
+    assert.equal(f.context.savedWidgetLayout['browser-tasks'].removed, false);
+    assert.deepEqual(f.calls, [
+      ['place', 'right'], ['minimized', false], ['persist'], ['highlight', 'is-context-widget'], ['focus'], ['scroll'],
+    ]);
+    assert.equal(vm.runInContext("presentationCoordinator.present({}).error.code", f.context),
+      shadow ? 'invalid_type' : 'presentation_disabled', 'Explicit launch must not activate contextual presentation');
+  }
+});
+
+test('native host preserves admin policy, account readiness and actual widget availability', () => {
+  for (const [options, message] of [
+    [{ enabled: false }, /Widget is disabled/],
+    [{ known: false }, /Unknown widget/],
+    [{ ready: false }, /Widget is unavailable/],
+    [{ mounted: false }, /Widget is unavailable/],
+    [{ preferences: false }, /current account widget settings/],
+    [{ catalogLoaded: false }, /current account widget settings/],
+    [{ catalogError: 'Policy refresh failed' }, /current account widget settings/],
+    [{ mode: 'ambient' }, /Open Frost/],
+  ]) {
+    const f = nativeBrowserHostFixture(options);
+    assert.equal(f.detail.host, undefined);
+    assert.match(f.detail.error, message);
+    assert.equal(f.calls.length, 0, 'Rejected launch must not alter or persist widget layout');
+  }
+  const legacy = nativeBrowserHostFixture({ native: false });
+  assert.equal(legacy.detail.host, undefined);
+  assert.equal(legacy.calls.length, 0);
+});
+
+test('native host regression detects reuse of the disabled or shadow-only contextual coordinator', () => {
+  const mutation = source => {
+    const changed = source.replace("presentBrowserTasks('native_browser_requested', coordinator)",
+      "presentBrowserTasks('native_browser_requested')");
+    assert.notEqual(changed, source, 'Mutation must actually restore the defective gate');
+    return changed;
+  };
+  for (const shadow of [false, true]) {
+    const f = nativeBrowserHostFixture({ shadow }, mutation);
+    assert.equal(f.detail.host, undefined);
+    assert.equal(f.calls.length, 0);
+    assert.match(f.detail.error, shadow ? /could not be displayed/ : /presentation is disabled/);
+  }
+});
+
 test('native launcher executes the shipped handler without changing chat draft or invoking the legacy worker', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   const start = source.indexOf('      function openNativeBrowser(');

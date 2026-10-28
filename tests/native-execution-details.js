@@ -42,6 +42,7 @@ class Node {
   constructor(tag) { this.tagName = tag; this.children = []; this.listeners = {}; this.textContent = ''; }
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.append(node); return node; }
+  removeChild(node) { this.children = this.children.filter(child => child !== node); }
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(key, value) { this[key] = value; }
   addEventListener(name, listener) { this.listeners[name] = listener; }
@@ -145,6 +146,84 @@ async function main() {
   fail = false;
   await details.children[1].children[2].listeners.click();
   assert.match(details.children[1].children[0].textContent, /4 recorded operations/);
+
+  const timers = new Map();
+  let timerId = 0;
+  let liveRequests = 0;
+  let liveTrace = { ...trace, steps: trace.steps.slice(0, 1) };
+  const liveNode = new Node('div');
+  const live = append(liveNode, { ...metadata, nativeRunId: runId }, {
+    document: doc, live: true,
+    setTimeout(callback) { const id = ++timerId; timers.set(id, callback); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    fetch: async () => { liveRequests++; return { ok: true, json: async () => ({ trace: liveTrace }) }; },
+  });
+  const progress = (id, code, runtimeRunId = runId) => ({ id, safe_summary: 'PRIVATE_REASONING',
+    metadata: { code, tool: 'network_read', runtimeRunId } });
+  live.updateLive(progress(1, 'tool_started', 'foreign-run'));
+  live.updateLive({ id: 'invalid', metadata: { code: 'native_milestone', milestone: 'constructor' } });
+  assert.equal(live.children[1].children[4].children.length, 0, 'Foreign-run updates are ignored');
+  live.updateLive(progress(1, 'tool_started'));
+  live.updateLive(progress(1, 'tool_started'));
+  assert.equal(live.children[1].children[4].children.length, 1, 'Replayed SSE events are deduplicated');
+  assert.match(live.children[0].textContent, /network_read - Started/);
+  assert(!JSON.stringify(live).includes('PRIVATE_REASONING'), 'Only whitelisted execution labels reach live details');
+  assert.equal(liveRequests, 0);
+  assert.equal(timers.size, 0, 'Collapsed live details never poll native history');
+  live.open = true;
+  live.listeners.toggle();
+  await flush();
+  assert.equal(liveRequests, 1);
+  assert.equal(timers.size, 1);
+  live.children[1].children[1].children[0].open = true;
+  liveTrace = trace;
+  live.updateLive(progress(2, 'tool_result_received'));
+  const tick = async () => {
+    assert.equal(timers.size, 1);
+    const [id, callback] = timers.entries().next().value;
+    timers.delete(id);
+    callback();
+    await flush();
+  };
+  await tick();
+  assert.equal(liveRequests, 2);
+  assert.equal(live.children[1].children[1].children.length, 4, 'Recorded tools update before a final reply');
+  assert.equal(live.children[1].children[1].children[0].open, true,
+    'Reading a tool input/output is not interrupted by periodic refreshes');
+  live.open = false; live.listeners.toggle();
+  assert.equal(timers.size, 0, 'Closing details stops polling');
+  for (let id = 3; id < 103; id++) live.updateLive(progress(id, 'tool_started'));
+  assert.equal(live.children[1].children[4].children.length, 80, 'Live updates are bounded');
+  live.open = true; live.listeners.toggle();
+  await flush();
+  liveNode.isConnected = false;
+  const beforeDetach = liveRequests;
+  await tick();
+  assert.equal(liveRequests, beforeDetach, 'Leaving the conversation stops history reads');
+  assert.equal(timers.size, 0);
+  liveNode.isConnected = true;
+  live.updateLive({ id: 'terminal', metadata: { code: 'native_milestone',
+    milestone: 'terminal', runtimeRunId: runId } });
+  assert.match(live.children[0].textContent, /Native turn ended/,
+    'A terminal milestone must not claim that a failed or aborted turn succeeded');
+  live.finishLive();
+  await flush();
+  assert.equal(live.open, true, 'The same open disclosure is retained for the final reply');
+  assert.equal(live.children[0].textContent, 'OpenClaw activity');
+  assert.equal(timers.size, 0, 'Terminal replies never keep a live refresh timer');
+
+  const pending = [];
+  const raced = append(new Node('div'), metadata, {
+    document: doc, live: true, setTimeout: () => { throw new Error('Terminal trace must not poll'); },
+    clearTimeout() {}, fetch: () => new Promise(resolve => pending.push(resolve)),
+  });
+  raced.open = true; raced.listeners.toggle();
+  raced.finishLive();
+  pending.shift()({ ok: true, json: async () => ({ trace: liveTrace }) });
+  await flush();
+  assert.equal(pending.length, 1, 'Completion during an in-flight read triggers exactly one final history read');
+  pending.shift()({ ok: true, json: async () => ({ trace }) });
+  await flush();
   const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   assert(!app.includes('Native root response. Task and descendant status'));
   assert(app.includes('window.SNFXNativeExecutionDetails.append(div, metadata)'));

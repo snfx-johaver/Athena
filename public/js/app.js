@@ -9138,7 +9138,15 @@
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
       var nativeConversationMode = window.SNFXNativeAgentModeEnabled === true;
       var nativeAgents = [];
+      var historyGroupStore = window.SNFXChatHistoryState.createAgentGroupStore(localStorage, window.SNFXAccountScope);
       var collapsedHistoryAgents = new Set();
+      var historyGroupStorageError = '';
+      try {
+        if (nativeConversationMode) collapsedHistoryAgents = historyGroupStore.read();
+      } catch (error) {
+        historyGroupStorageError = 'Chat group preferences could not be loaded on this browser.';
+        console.warn(historyGroupStorageError, error);
+      }
       var nativeFrostAgentId = 'main';
       var nativeLatestFrostId = '';
       var currentNativeAgentId = 'main';
@@ -9262,11 +9270,11 @@
 
       function renderConversationList(conversations) {
         historyList.innerHTML = '';
-        historyStatus.hidden = !!conversations.length;
-        historyStatus.textContent = conversations.length
+        historyStatus.hidden = !!conversations.length && !historyGroupStorageError;
+        historyStatus.textContent = historyGroupStorageError || (conversations.length
           ? ''
           : nativeConversationMode ? 'No conversations in this view. Choose an agent to start one.'
-            : 'No saved chats yet. Start a message to create one.';
+            : 'No saved chats yet. Start a message to create one.');
         var groups = Object.create(null);
         if (nativeConversationMode) {
           nativeAgents.forEach(function(agent, index) {
@@ -9289,6 +9297,19 @@
               if (conversationsEl.hidden) collapsedHistoryAgents.add(agent.id);
               else collapsedHistoryAgents.delete(agent.id);
               name.setAttribute('aria-expanded', conversationsEl.hidden ? 'false' : 'true');
+              try {
+                historyGroupStore.write(collapsedHistoryAgents);
+                if (historyStatus.textContent === historyGroupStorageError) {
+                  historyStatus.hidden = true;
+                  historyStatus.textContent = '';
+                }
+                historyGroupStorageError = '';
+              } catch (error) {
+                historyGroupStorageError = 'Could not remember chat group state on this browser.';
+                console.warn(historyGroupStorageError, error);
+                historyStatus.hidden = false;
+                historyStatus.textContent = historyGroupStorageError;
+              }
             });
             heading.appendChild(name);
             if (!agent.retired) {
@@ -9317,7 +9338,8 @@
           title.textContent = conversation.title;
           var meta = document.createElement('span');
           meta.textContent = nativeConversationMode
-            ? [conversation.channel, conversation.classification, conversation.active ? 'Active' : ''].filter(Boolean).join(' · ')
+            ? [conversation.isMain ? 'Main conversation' : conversation.channel,
+              conversation.classification, conversation.active ? 'Active' : ''].filter(Boolean).join(' · ')
             : window.SNFXChatHistoryState.modeLabel(conversation);
           button.appendChild(title);
           button.appendChild(meta);
@@ -9331,6 +9353,11 @@
             var row = document.createElement('div');
             row.className = 'frost-history-native-row';
             row.appendChild(button);
+            if (conversation.isMain) {
+              button.title = 'OpenClaw protects this main conversation from archiving. Use New chat for an archivable conversation.';
+              (groups[conversation.agentId] || historyList).appendChild(row);
+              return;
+            }
             var archive = document.createElement('button');
             archive.type = 'button';
             archive.className = 'frost-history-archive';
@@ -11866,6 +11893,7 @@
         var cancellationRequested = false;
         var cancellationMessage = null;
         var taskRecovery;
+        var nativeActivity = null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
           settleVoiceTask = resolve;
@@ -11886,6 +11914,10 @@
         }, signal, surface === 'voice');
         function updateInterruptedTaskMessage(text) {
           cancellationMessage.textContent = text;
+          if (nativeActivity) {
+            cancellationMessage.appendChild(nativeActivity);
+            nativeActivity.finishLive();
+          }
           appendExecutionVisibility(cancellationMessage, taskExecution);
         }
         function requestInterruptedTaskCancellation(task) {
@@ -12024,6 +12056,10 @@
             if (taskRecovery) taskRecovery.reconcile();
           });
           taskMessage.appendChild(cancelControl);
+          if (nativeTurn) nativeActivity = window.SNFXNativeExecutionDetails.append(taskMessage, {
+            taskId: task.id, runtimeId: 'openclaw', nativeRootResponse: true,
+            nativeRunId: task.repository_context?.nativeAgent?.runId,
+          }, { live: true });
           function decideVisibleApproval(envelope, decision) {
             return window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/' + decision, {
               method: 'POST',
@@ -12060,6 +12096,7 @@
               text = 'A tool could not complete its request. Frost is checking the next step.';
             }
             taskMessage.innerHTML = formatMarkdown(text, 'assistant');
+            if (nativeActivity) taskMessage.appendChild(nativeActivity);
             taskMessage.appendChild(cancelControl);
           }
           function renderVisibleApproval(envelope) {
@@ -12200,6 +12237,7 @@
                 ' This native approval type cannot be resolved through this projection.'));
             }
             appendExecutionVisibility(taskMessage, taskExecution);
+            if (nativeActivity) taskMessage.appendChild(nativeActivity);
             taskMessage.appendChild(cancelControl);
           }
           taskRecovery = window.SNFXAgentTaskRecovery.create({
@@ -12257,6 +12295,7 @@
             },
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
+              if (nativeActivity) nativeActivity.updateLive(eventData);
               if (nativeTurn && eventType === 'task.presentation_requested' && ownsConversation()) {
                 var presentation = eventData && eventData.metadata && eventData.metadata.presentation;
                 if (presentation && presentation.taskId === task.id
@@ -12311,6 +12350,7 @@
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
                 taskMessage.innerHTML = formatMarkdown('Connection interrupted; checking the existing reply without resending.', 'assistant');
+                if (nativeActivity) taskMessage.appendChild(nativeActivity);
                 taskMessage.appendChild(cancelControl);
                 return;
               }
@@ -12353,7 +12393,10 @@
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
                 taskMessage.innerHTML = formatMarkdown(body, 'assistant');
-                if (nativeTurn) window.SNFXNativeExecutionDetails.append(taskMessage, {
+                if (nativeActivity) {
+                  taskMessage.appendChild(nativeActivity);
+                  nativeActivity.finishLive();
+                } else if (nativeTurn) window.SNFXNativeExecutionDetails.append(taskMessage, {
                   taskId: latest.id || task.id, runtimeId: 'openclaw', nativeRootResponse: true,
                 });
                 if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
@@ -12413,6 +12456,10 @@
           if (ownsConversation()) {
             taskExecution.failed = true;
             taskMessage.textContent = (error.message || 'Agent task could not start') + suffix;
+            if (nativeActivity) {
+              taskMessage.appendChild(nativeActivity);
+              nativeActivity.finishLive();
+            }
             appendExecutionVisibility(taskMessage, taskExecution);
           }
           if (clearGeneration === historyClearGeneration) endChatTurn(turn);

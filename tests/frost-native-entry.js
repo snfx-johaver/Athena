@@ -424,8 +424,10 @@ async function voiceTransportControl(source, native) {
     }, ['clock']).action;
     const dispatched = [];
     const messages = [];
+    const activity = [];
     const context = vm.createContext({
       nativeTurn: true, turn: { interrupted: false, generation: 1 }, clientTurnGeneration: 1, task: f.task,
+      nativeActivity: { updateLive: data => activity.push(data) },
       ownsConversation: () => true, lifecycleProjector: null,
       window: { dispatchEvent: event => dispatched.push(event) },
       syncStopResponseControl() {},
@@ -442,6 +444,10 @@ async function voiceTransportControl(source, native) {
     callback('task.presentation_requested', { metadata: { presentation: action } });
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0].type, 'frost:native-presentation');
+    const progress = { metadata: { code: 'tool_started', tool: 'fixture_read',
+      runtimeRunId: f.task.repository_context.nativeAgent.runId } };
+    callback('task.progress', progress);
+    assert.strictEqual(activity.at(-1), progress, 'Actual task SSE events feed the live activity disclosure');
     for (const type of ['widget.update', 'widget.clear']) {
       callback('task.presentation_requested', { metadata: { presentation: { ...action, type } } });
       const detail = dispatched.at(-1).detail;
@@ -463,8 +469,10 @@ async function voiceTransportControl(source, native) {
     }
     assert.equal(dispatched.length, 1);
     context.turn.interrupted = true;
+    const activityBeforeInterrupt = activity.length;
     callback('task.presentation_requested', { metadata: { presentation: action } });
     assert.equal(dispatched.length, 1);
+    assert.equal(activity.length, activityBeforeInterrupt, 'Interrupted turns cannot keep updating live details');
     context.turn.interrupted = false;
     callback('task.presentation_unavailable', { metadata: { reason: 'disabled_widget' } });
     assert.match(messages[0], /could not be presented.*disabled_widget/);

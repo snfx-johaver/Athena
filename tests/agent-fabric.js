@@ -2688,6 +2688,131 @@ function memoryRepository() {
     assert.strictEqual(fixture.repository.events.some(event => event.event_type === 'task.completed'), false);
   });
 
+  await check('account-wide activity clears are durable, scoped, idempotent and preserve approvals and audit in PostgreSQL', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const crypto = require('node:crypto');
+    const { PGlite } = require('@electric-sql/pglite');
+    const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const { widgetAccountScope } = require('../lib/widgetLayout');
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    try {
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
+      await db.exec(schema);
+      await db.exec('ALTER TABLE frost_agent_tasks DROP COLUMN activity_hidden_at');
+      const bootSchema = schema.slice(schema.indexOf('-- >>> AGENT FABRIC BEGIN'),
+        schema.indexOf('-- <<< AGENT FABRIC END'));
+      await db.exec(bootSchema);
+      await db.exec(bootSchema);
+      const repository = createAgentFabricRepository(db);
+      const create = async (title, status, owner = 'alice', parentTaskId = null) => {
+        const row = await repository.createTask({ owner, title, objective: title, runtimeId: 'copilot',
+          agentId: 'main', parentTaskId, correlationId: crypto.randomUUID(),
+          capabilityProfiles: ['conversation-basic'], repositoryContext: {}, sensitivity: 'private' });
+        return repository.updateTask(row.id, { status });
+      };
+      const parent = await create('Active parent', 'running');
+      const child = await create('Completed child', 'completed', 'alice', parent.id);
+      const completedParent = await create('Finished parent', 'running');
+      const activeChild = await create('Ongoing child', 'running', 'alice', completedParent.id);
+      await repository.updateTask(completedParent.id, { status: 'completed' });
+      const active = await create('Old active task', 'running');
+      await db.query("UPDATE frost_agent_tasks SET created_at='2000-01-01' WHERE id=$1", [active.id]);
+      const failedTask = await create('Failed outcome', 'failed');
+      const cancelled = await create('Stopped outcome', 'cancelled');
+      const pending = await create('Pending approval', 'failed');
+      const resolving = await create('Resolving approval', 'completed');
+      for (const [task, status] of [[pending, 'pending'], [resolving, 'resolving']]) {
+        await db.query(`INSERT INTO frost_agent_approvals
+          (task_id, action_type, safe_summary, status, action_fingerprint, metadata)
+          VALUES ($1, 'send', 'Approval required', $2, $3, '{"preview":{"subject":"fixture"}}')`,
+        [task.id, status, 'a'.repeat(64)]);
+      }
+      const foreign = await create('Other account outcome', 'completed', 'bob');
+      const done = [];
+      for (let index = 0; index < 22; index++) done.push(await create('Completed ' + index, 'completed'));
+      const evidence = await repository.addEvent({ taskId: done[0].id, eventType: 'task.completed',
+        safeSummary: 'Retained audit evidence', metadata: {}, sensitivity: 'private' });
+      const audit = [];
+      let limited = 0;
+      const router = createAgentRouter({ service: {}, repository,
+        audit: (...args) => audit.push(args),
+        writeLimiter: (_req, _res, next) => { limited++; next(); } });
+      const scope = widgetAccountScope('account-alice');
+      const call = (group, expectedAccountScope = scope) => new Promise((resolve, reject) => {
+        const headers = {};
+        const res = {
+          statusCode: 200, set(key, value) { headers[key] = value; return this; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, payload, headers }); },
+        };
+        router.handle({ method: 'POST', url: '/tasks/history/clear',
+          session: { username: 'alice', userId: 'account-alice' },
+          body: { group, expectedAccountScope, owner: 'bob' } },
+        res, error => reject(error || new Error('history route did not respond')));
+      });
+      assert.equal((await call('recent', widgetAccountScope('account-bob'))).status, 409);
+      assert.equal((await call('active')).status, 400);
+      assert.equal(audit.length, 0);
+      assert.equal((await repository.listTasks('alice', { activity: true, limit: 20 })).length, 20);
+      const cleared = await call('recent');
+      assert.equal(cleared.status, 200);
+      assert.equal(cleared.payload.accountScope, scope);
+      assert.equal(cleared.payload.cleared, done.length + 3, 'clear includes completed children and rows beyond the page');
+      assert.match(cleared.headers['Cache-Control'], /no-store/);
+      assert.equal(cleared.headers.Vary, 'Cookie');
+      const visible = new Set(cleared.payload.tasks.map(task => task.id));
+      for (const task of [parent, active, failedTask, pending, resolving]) assert(visible.has(task.id), task.title);
+      const childContext = cleared.payload.tasks.find(task => task.id === completedParent.id);
+      assert(childContext?.activity_hidden_at && childContext.children.some(task => task.id === activeChild.id),
+        'cleared parent history must retain the context needed to show an ongoing handoff');
+      assert(!visible.has(cancelled.id));
+      for (const task of done) assert(!visible.has(task.id));
+      assert.equal((await call('recent')).payload.cleared, 0, 'repeated clears are idempotent');
+      assert.equal((await call('attention')).payload.cleared, 1);
+      assert.equal((await repository.getTask(foreign.id, 'bob')).activity_hidden_at, null,
+        'a forged body owner cannot clear another account');
+      const retained = await repository.getTask(done[0].id, 'alice');
+      assert.equal(retained.status, 'completed');
+      assert.equal(+new Date(retained.updated_at), +new Date(done[0].updated_at));
+      assert.equal((await repository.listEvents(done[0].id))[0].id, evidence.id);
+      assert((await repository.getTask(parent.id, 'alice')).children
+        .some(task => task.id === child.id && task.activity_hidden_at), 'child dismissal reaches handoff projections');
+      await repository.updateTask(done[0].id, { resultSummary: 'Late metadata update' });
+      const anotherDevice = createAgentFabricRepository(db);
+      const later = await create('Future outcome', 'completed');
+      const secondView = await anotherDevice.listTasks('alice', { activity: true, limit: 20 });
+      assert(!secondView.some(task => task.id === done[0].id), 'metadata revisions cannot resurrect cleared history');
+      assert(secondView.some(task => task.id === later.id), 'new outcomes remain visible');
+      await repository.updateTask(activeChild.id, { status: 'completed' });
+      assert((await anotherDevice.listTasks('alice', { activity: true })).some(task => task.id === completedParent.id),
+        'a new child outcome must remain discoverable even when its parent history was cleared');
+      assert((await anotherDevice.listTasks('alice')).some(task => task.id === done[0].id),
+        'the normal task history API retains cleared evidence');
+      for (const task of [done[0], child]) {
+        await db.query(`INSERT INTO frost_agent_approvals
+          (task_id, action_type, safe_summary, status, action_fingerprint, metadata)
+          VALUES ($1, 'send', 'Resolving approval', 'resolving', $2, '{"preview":{"subject":"fixture"}}')`,
+        [task.id, 'b'.repeat(64)]);
+      }
+      const approvalView = await anotherDevice.listTasks('alice', { activity: true });
+      assert.equal(approvalView.find(task => task.id === done[0].id)?.pending_approval_count, 1,
+        'new approvals on previously cleared tasks override presentation dismissal');
+      assert.equal(approvalView.find(task => task.id === parent.id)?.children
+        .find(task => task.id === child.id)?.pending_approval_count, 1,
+      'child projection must carry the same approval protection');
+      await repository.updateTask(done[0].id, { status: 'running' });
+      assert((await anotherDevice.listTasks('alice', { activity: true })).some(task => task.id === done[0].id),
+        'an active task must never be suppressed even if its old history was cleared');
+      assert.equal(audit.length, 3);
+      assert.equal(limited, 5);
+      await assert.rejects(repository.clearTaskActivityHistory('alice', 'active'), /Invalid activity history group/);
+    } finally {
+      await db.close();
+    }
+  });
+
   await check('real PostgreSQL rejects claimed-run cancellation and preserves unconfirmed child stop failures', async () => {
     const fs = require('node:fs');
     const path = require('node:path');

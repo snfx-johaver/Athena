@@ -43,7 +43,7 @@ async function backend() {
       thinkingLevels: [{ id: 'off', label: 'off' }, { id: 'low', label: 'on' }], thinkingDefault: 'off', ...extra });
     const rows = [
       row('main', oldKey, { displayName: 'Latest Frost conversation', lastInteractionAt: 20 }),
-      row('forge', 'agent:forge:main', { lastInteractionAt: 50 }),
+      row('forge', 'agent:forge:main', { lastInteractionAt: 50, isMain: true }),
       row('main', 'agent:main:signal:dm:fixture', { channel: 'signal', lastInteractionAt: 5 }),
       row('forge', 'agent:forge:subagent:worker', { classification: 'subagent' }),
       row('main', 'agent:main:cron:job', { classification: 'cron' }),
@@ -112,6 +112,12 @@ async function backend() {
     assert.equal(list.latestFrost.id, old.id, 'Adopt the exact existing local/native mapping, never clone a session');
     assert.equal(list.conversations.length, 3);
     assert.equal(list.conversations[0].agentId, 'forge', 'A newer persona must not replace the latest Frost default');
+    assert.equal(list.conversations[0].isMain, true, 'Native main-session protection reaches the drawer');
+    const patchesBeforeMain = calls.filter(call => call.method === 'sessions.patch').length;
+    await assert.rejects(service.patch('alice', list.conversations[0].id, { archived: true }),
+      error => error.status === 409 && /main conversation/.test(error.message));
+    assert.equal(calls.filter(call => call.method === 'sessions.patch').length, patchesBeforeMain,
+      'Protected main conversations must never be sent to native archive');
     assert(!JSON.stringify(list).includes('PRIVATE_BLOB'), 'Directory must not relay agent config/avatar blobs');
     assert(list.conversations.some(c => c.channel === 'signal'), 'Human channel conversations are included');
     assert.equal((await service.list('alice', { includeBackground: true })).conversations.length, 5);
@@ -171,6 +177,8 @@ async function backend() {
     target.hasActiveRun = false;
     await service.patch('alice', forge.id, { archived: true });
     assert(target.archivedAt);
+    assert(!(await service.list('alice')).conversations.some(c => c.id === forge.id),
+      'An ordinary archived conversation disappears from a fresh directory read');
     assert.equal(history.length, 3, 'Native archive does not delete transcripts');
     assert(!calls.some(call => ['sessions.delete', 'chat.send', 'agent'].includes(call.method)));
     await assert.rejects(service.get('alice', forge.id), e => e.status === 409);
@@ -264,11 +272,14 @@ class Element {
 
 async function browserState() {
   const requests = [];
+  const preferences = new Map();
+  const storage = { getItem: key => preferences.get(key) || null,
+    setItem: (key, value) => preferences.set(key, value) };
   const ids = [crypto.randomUUID(), crypto.randomUUID()];
   const doc = { createElement: tag => new Element(tag) };
   const c = {
-    console, Promise, Set, Error, String, encodeURIComponent, document: doc,
-    window: { SNFXChatHistoryState: require('../public/js/chat-history-state') },
+    console, Promise, Set, Error, String, encodeURIComponent, document: doc, localStorage: storage,
+    window: { SNFXChatHistoryState: require('../public/js/chat-history-state'), SNFXAccountScope: 'a'.repeat(64) },
     nativeConversationMode: true, nativeIncludeBackground: false, nativeHistoryLoadError: false,
     nativeAgents: [], collapsedHistoryAgents: new Set(), nativeNextOffset: null, nativeFrostAgentId: 'main', nativeLatestFrostId: '',
     currentNativeAgentId: 'forge', nativeConversationReadOnly: false, nativeLoadedMessages: [],
@@ -288,6 +299,11 @@ async function browserState() {
       reply(body) { resolve({ ok: true, json: async () => body }); } })); },
   };
   c.window.snfxCsrfFetch = c.fetch;
+  const groupInitStart = app.indexOf('      var historyGroupStore =');
+  const groupInitEnd = app.indexOf('      var nativeFrostAgentId =', groupInitStart);
+  assert(groupInitStart > 0 && groupInitEnd > groupInitStart);
+  const groupInit = app.slice(groupInitStart, groupInitEnd);
+  vm.runInNewContext(groupInit, c);
   const names = ['conversationApi', 'renderConversationList', 'refreshConversationList', 'openConversation',
     'renderOlderNativeHistory', 'reportNativeHistoryError', 'renderNativeThinking'];
   const startup = app.match(/^      var historyRestoreGeneration[^]*?^      \}\);/m);
@@ -295,7 +311,7 @@ async function browserState() {
   assert(requests[0].url.includes('/native-conversations?'));
   requests[0].reply({ conversations: [{ id: ids[1], title: 'Newest persona', agentId: 'forge' }],
     agents: [{ id: 'main', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'main',
-    latestFrost: { id: ids[0], title: '<img src=x onerror=bad()>', agentId: 'main' }, hasMore: false });
+    latestFrost: { id: ids[0], title: '<img src=x onerror=bad()>', agentId: 'main', isMain: true }, hasMore: false });
   await flush();
   assert.equal(requests[1].url, '/api/frost/native-conversations/' + ids[0], 'Always open latest Frost, not newest persona');
   requests[1].reply({ conversation: { id: ids[0], native: true, mode: 'agent', provider: 'openclaw',
@@ -319,6 +335,8 @@ async function browserState() {
   toggles[1].listeners.click();
   assert.equal(toggles[1].attributes['aria-expanded'], 'false');
   assert.equal(groups[1].children[1].hidden, true, 'Collapsing hides the entire conversation list');
+  vm.runInNewContext(groupInit, c);
+  assert(c.collapsedHistoryAgents.has('forge'), 'Actual widget initialization restores collapse after reopening the site');
   assert.equal(groups[0].children[1].hidden, false, 'Other agents remain expanded');
   assert.equal(groups[1].children[0].children[1].textContent, 'New chat', 'New chat stays outside the collapsed list');
   c.nativeAgents.reverse();
@@ -329,6 +347,8 @@ async function browserState() {
   forgeToggle.listeners.click();
   assert.equal(forgeToggle.attributes['aria-expanded'], 'true');
   assert.equal(c.historyList.querySelectorAll('.frost-history-agent')[0].children[1].hidden, false);
+  vm.runInNewContext(groupInit, c);
+  assert(!c.collapsedHistoryAgents.has('forge'), 'An expanded group also survives reopening the site');
   assert.equal(c.currentConversationId, ids[0], 'Toggling does not change the active conversation');
   assert.equal(requests.length, beforeToggleRequests, 'Toggling is local and never mutates native sessions');
   c.nativeAgents.reverse();
@@ -338,7 +358,10 @@ async function browserState() {
   await c.persistDurableMessage('user', 'Native request');
   await c.persistDurableMessage('assistant', 'Native reply');
   assert.equal(requests.length, priorRequests, 'Native turns neither duplicate messages nor wait for directory reads');
-  const archive = c.historyList.querySelectorAll('.frost-history-archive')[1];
+  assert.equal(c.historyList.querySelectorAll('.frost-history-archive').length, 1,
+    'The protected main chat has no misleading Archive button');
+  assert.match(c.historyList.querySelectorAll('.frost-history-item')[0].children[1].textContent, /Main conversation/);
+  const archive = c.historyList.querySelectorAll('.frost-history-archive')[0];
   c.historyHeaders = () => ({});
   archive.listeners.click();
   const mutation = requests.at(-1);
@@ -350,6 +373,15 @@ async function browserState() {
     frostAgentId: 'main', latestFrost: null, hasMore: false });
   await flush();
   assert.equal(c.currentConversationId, ids[0], 'Archiving another conversation cannot change current selection');
+  assert(!c.historyList.querySelectorAll('.frost-history-item').some(item => item.dataset.conversationId === ids[1]),
+    'A confirmed archive removes the ordinary chat from the rendered directory');
+  const warnings = [];
+  c.console = { ...console, warn: (...args) => warnings.push(args) };
+  storage.setItem = () => { throw new Error('Storage blocked'); };
+  c.historyList.querySelectorAll('.frost-history-agent-toggle')[0].listeners.click();
+  assert.equal(c.historyStatus.hidden, false);
+  assert.match(c.historyStatus.textContent, /Could not remember/);
+  assert.equal(warnings.length, 1, 'Storage failure is visible and logged, not reported as persisted');
   console.log('ok shipped browser functions: native endpoints, latest Frost startup, agent grouping, inert titles and archive-only mutation');
 }
 

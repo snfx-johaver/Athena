@@ -95,7 +95,7 @@ check('native approval snapshots preserve disabled in-flight controls and dedupl
   const message = element();
   message.replaceChildren = () => { renders++; message.children = []; };
   const context = { document: { createElement: element, createTextNode: text => ({ text }) },
-    taskMessage: message, taskExecution: {}, cancelControl: {}, appendExecutionVisibility() {},
+    taskMessage: message, taskExecution: {}, cancelControl: {}, nativeActivity: null, appendExecutionVisibility() {},
     decideVisibleApproval() { requests++; return { then() { return this; }, catch() { return this; },
       finally(callback) { complete = callback; return this; } }; } };
   vm.createContext(context);
@@ -139,7 +139,7 @@ check('native failed decisions require an explicit authoritative same-pending ch
     const message = element();
     message.replaceChildren = () => { renders++; message.children = []; };
     const context = { document: { createElement: element, createTextNode: text => ({ text }) },
-      taskMessage: message, task: { id: 'task-one' }, taskExecution: {}, cancelControl: {},
+      taskMessage: message, task: { id: 'task-one' }, taskExecution: {}, cancelControl: {}, nativeActivity: null,
       appendExecutionVisibility() {},
       decideVisibleApproval() {
         posts++;
@@ -554,7 +554,7 @@ check('Command Centre exposes durable agent task state', () => {
   const frost = read('public/js/frost/Frost.js');
   const catalog = read('lib/widgetCatalog.js');
   assert.ok(catalog.includes("id: 'agent-tasks'"));
-  assert.ok(frost.includes("fetch('/api/frost/tasks?limit=20'"));
+  assert.ok(frost.includes("fetch('/api/frost/tasks?limit=20&activity=true'"));
   assert.ok(frost.includes('pending_approval_count'));
   assert.ok(frost.includes('pending_approval_id'));
   assert.ok(frost.includes("task.current_activity || task.runtime_id"));

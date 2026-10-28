@@ -55,6 +55,108 @@ check('catalogue add and remove persist removed state and refresh columns', () =
   assert.match(frost, /persistWidgetLayout\(\);\s*refreshWidgetColumns\(\);\s*renderCatalog\(\)/);
 });
 
+check('catalogue search filters real cards locally and keeps permissions, actions and focus intact', () => {
+  const document = {
+    activeElement: null, body: { children: [] },
+    createElement(tag) {
+      return {
+        tagName: tag, children: [], dataset: {}, attributes: {}, listeners: {}, value: '', textContent: '',
+        setAttribute(name, value) { this.attributes[name] = value; },
+        append(...nodes) { this.children.push(...nodes); },
+        appendChild(node) { this.append(node); return node; },
+        replaceChildren(...nodes) { this.children = nodes; },
+        addEventListener(name, callback) { this.listeners[name] = callback; },
+        focus() { document.activeElement = this; },
+        select() { this.selected = true; },
+      };
+    },
+  };
+  const catalog = [
+    { id: 'clock', title: 'Clock', description: 'Digital local time.', category: 'Essentials' },
+    { id: 'weather', title: 'Weather', description: 'Five-day forecast.', category: 'Essentials' },
+    { id: 'site-status', title: 'Site status', description: 'Network health and connected services.', category: 'Operations' },
+    { id: 'disabled', title: 'Hidden weather', description: 'Forecast.', category: 'Disabled category' },
+    { id: 'missing-clock', title: 'Missing clock', description: 'Not mounted.', category: 'Missing category' },
+  ];
+  const registry = new Map(catalog.filter(item => item.id !== 'missing-clock').map(item =>
+    [item.id, { dataset: { widgetReady: 'true' }, attached: item.id === 'clock' }]));
+  const enabled = new Set(catalog.filter(item => item.id !== 'disabled').map(item => item.id));
+  const controlsStart = frost.indexOf("    const catalogList = document.createElement('div');");
+  const controlsEnd = frost.indexOf('    const catalogStatus =', controlsStart);
+  const renderStart = frost.indexOf('    function renderCatalog()');
+  const renderEnd = frost.indexOf('    function closeCatalog(', renderStart);
+  const openStart = frost.indexOf('    function openCatalog()');
+  const inputStart = frost.indexOf("    catalogSearch.addEventListener('input'");
+  const inputEnd = frost.indexOf("    catalogButton.addEventListener('click'", inputStart);
+  assert(controlsStart > 0 && controlsEnd > controlsStart && renderEnd > renderStart
+    && openStart > renderEnd && inputStart > openStart && inputEnd > inputStart);
+  const api = new Function('document', 'catalog', 'enabledWidgetIds', 'widgetRegistry', `
+    const catalogStatus = document.createElement('p');
+    const catalogClose = document.createElement('button');
+    const catalogButton = document.createElement('button');
+    const catalogBackdrop = document.createElement('div');
+    const catalogDialog = { scrollTop: 200 };
+    const surface = { children: [] };
+    let catalogInertElements = [], catalogLoaded = true, catalogError = '', refreshes = 0;
+    const nativeActivityEnabled = false, widgetPreferencesReady = true;
+    const activityWidgetId = id => id;
+    const widgetConnected = panel => panel.attached;
+    const widgetPreview = () => document.createElement('div');
+    const refreshWidgetCatalog = () => { refreshes++; };
+    ${frost.slice(controlsStart, controlsEnd)}
+    ${frost.slice(renderStart, renderEnd)}
+    ${frost.slice(openStart, inputStart)}
+    ${frost.slice(inputStart, inputEnd)}
+    return { catalogList, catalogSearch, catalogSearchLabel, catalogStatus, catalogDialog, openCatalog,
+      refreshes: () => refreshes, setError: value => { catalogError = value; } };
+  `)(document, catalog, enabled, registry);
+  const cards = () => api.catalogList.children.flatMap(group =>
+    group.children?.filter(child => child.className === 'frost-cc-catalog-item') || []);
+  const titles = () => cards().map(card => card.children[1].children[0].textContent);
+  const search = value => {
+    api.catalogSearch.value = value;
+    api.catalogSearch.listeners.input();
+    assert.equal(api.catalogDialog.scrollTop, 0, 'New results start at the top, even after scrolling');
+  };
+  assert.equal(api.catalogSearch.type, 'search');
+  assert.equal(api.catalogSearchLabel.textContent, 'Search widgets');
+  assert.equal(api.catalogSearch.attributes['aria-controls'], api.catalogList.id);
+  search('');
+  assert.deepEqual(titles(), ['Clock', 'Weather', 'Site status']);
+  assert.equal(cards()[0].children[2].textContent, 'Added', 'Filtering does not remove an added widget');
+  assert.equal(cards()[1].children[2].textContent, 'Add');
+  search('  WEATHER    forecast  ');
+  assert.deepEqual(titles(), ['Weather'], 'All query terms match case-insensitively across name and description');
+  assert.match(api.catalogStatus.textContent, /^1 of 3 widgets match/);
+  assert.equal(api.catalogList.children.length, 1, 'Nonmatching category headings disappear too');
+  search('essentials');
+  assert.deepEqual(titles(), ['Clock', 'Weather']);
+  search('network health');
+  assert.deepEqual(titles(), ['Site status']);
+  search('site-status');
+  assert.deepEqual(titles(), ['Site status'], 'Identifiers are searchable too');
+  search('[');
+  assert.equal(cards().length, 0, 'Search treats punctuation literally, not as a regular expression');
+  assert.match(api.catalogList.children[0].textContent, /No widgets match.*Clear the search/);
+  search('   ');
+  assert.equal(cards().length, 3, 'Clearing the query restores every available card');
+  assert.equal(api.refreshes(), 0, 'Typing filters locally without catalogue requests or layout writes');
+  search('weather');
+  api.openCatalog();
+  assert.strictEqual(document.activeElement, api.catalogSearch, 'Opening the catalogue focuses search');
+  assert.equal(api.catalogSearch.selected, true);
+  assert.deepEqual(titles(), ['Weather'], 'The query survives closing/reopening and ordinary rerenders');
+  search('clock');
+  assert.strictEqual(document.activeElement, api.catalogSearch, 'Filtering never steals input focus');
+  assert.equal(registry.get('clock').attached, true);
+  api.setError('Catalogue unavailable');
+  search('no match');
+  assert.equal(api.catalogStatus.textContent, 'Catalogue unavailable', 'A match count cannot hide a catalogue error');
+  assert.match(frost, /catalogHead\.append\(catalogTitle, catalogClose, catalogSearchLabel\)/);
+  assert.match(css, /\.frost-cc-catalog-head\s*\{[^}]*position: sticky/);
+  assert.match(css, /\.frost-cc-catalog-search input\s*\{[^}]*width: 100%/);
+});
+
 check('server catalogue availability is authoritative', () => {
   assert.match(frost, /fetch\('\/api\/frost\/widgets', \{ cache: 'no-store' \}\)/);
   assert.match(frost, /let enabledWidgetIds = new Set\(\)/);

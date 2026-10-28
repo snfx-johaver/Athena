@@ -324,6 +324,8 @@ async function main() {
       .flatMap(status => [false, true].map(nativeTurn => ({ status, nativeTurn })))) {
       let unlocked = 0;
       let voiceSettled = 0;
+      let activityFinished = 0;
+      const activity = { open: true, finishLive() { activityFinished++; } };
       const history = [];
       const persisted = [];
       const context = {
@@ -333,7 +335,9 @@ async function main() {
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
         nativeTurn,
-        taskMessage: {},
+        surface: 'voice',
+        nativeActivity: nativeTurn ? activity : null,
+        taskMessage: { appendChild(node) { assert.strictEqual(node, activity); } },
         formatMarkdown: value => value,
         appendExecutionVisibility() {},
         taskExecution: { agentId: 'grid', agentName: 'GRID' },
@@ -363,6 +367,8 @@ async function main() {
       await flush();
       assert.strictEqual(unlocked, 1, `${status} must execute actual composer cleanup`);
       assert.strictEqual(voiceSettled, 1, `${status} must settle the voice delegation lifetime`);
+      assert.strictEqual(activityFinished, nativeTurn ? 1 : 0,
+        `${status} must stop live activity without replacing its open disclosure`);
       assert.strictEqual(history[0].content, 'Actual GRID result');
       assert.strictEqual(context.taskMessage.innerHTML, nativeTurn
         ? 'Actual GRID result' : '**GRID ' + status + '**\n\nActual GRID result');
@@ -415,7 +421,9 @@ async function main() {
         beginClientTurn: () => ({ interrupted: false }),
         endChatTurn() { ended++; },
         lifecycleProjector: null,
-        document: { createElement: () => ({ appendChild() {} }) },
+        CustomEvent: function(type, init) { return { type, detail: init.detail }; },
+        document: { createElement: () => ({ appendChild() {} }),
+          dispatchEvent(event) { assert.strictEqual(event.detail.text, 'GRID result'); } },
         fetch() {}, EventSource: FakeEventSource,
         window: {
           SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },
@@ -500,6 +508,8 @@ async function main() {
       const requests = [];
       const activeWrites = [];
       const context = {
+        nativeConversationMode: false,
+        conversationApi: () => '/api/frost/conversations',
         historyClearGeneration: 0,
         historyClearing: false,
         pendingConversationCreates: new Set(),

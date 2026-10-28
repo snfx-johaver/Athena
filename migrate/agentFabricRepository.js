@@ -57,7 +57,7 @@ function createAgentFabricRepository(pool) {
         : `(${p}repository_context - 'handoffOutcome' - 'handoffChildCount') #- '{execution,handoffGrants}' AS repository_context`},
       ${p}sensitivity, ${p}current_activity, ${p}progress,
       ${p}result_summary, ${p}error_code, ${p}cancellation_state,
-      ${p}created_at, ${p}started_at, ${p}completed_at, ${p}updated_at`;
+      ${p}created_at, ${p}started_at, ${p}completed_at, ${p}updated_at, ${p}activity_hidden_at`;
   }
 
   function childProjection() {
@@ -65,7 +65,9 @@ function createAgentFabricRepository(pool) {
       child.status, child.runtime_id, child.agent_id, child.sensitivity,
       child.current_activity, child.progress, child.result_summary, child.error_code,
       child.cancellation_state, child.created_at, child.started_at,
-      child.completed_at, child.updated_at`;
+      child.completed_at, child.updated_at, child.activity_hidden_at,
+      (SELECT COUNT(*)::int FROM frost_agent_approvals a
+       WHERE a.task_id = child.id AND a.status IN ('pending', 'resolving')) AS pending_approval_count`;
   }
 
   return {
@@ -188,6 +190,18 @@ function createAgentFabricRepository(pool) {
       await expireApprovals(owner);
       const params = [owner];
       let where = 't.owner = $1';
+      if (filters.activity === true) {
+        where += ` AND (t.activity_hidden_at IS NULL
+          OR t.status NOT IN ('completed', 'failed', 'cancelled')
+          OR EXISTS (SELECT 1 FROM frost_agent_approvals a
+            WHERE a.task_id = t.id AND a.status IN ('pending', 'resolving'))
+          OR EXISTS (SELECT 1 FROM frost_agent_tasks child
+            WHERE child.parent_task_id = t.id AND child.owner = t.owner
+              AND (child.activity_hidden_at IS NULL
+                OR child.status NOT IN ('completed', 'failed', 'cancelled')
+                OR EXISTS (SELECT 1 FROM frost_agent_approvals a
+                  WHERE a.task_id = child.id AND a.status IN ('pending', 'resolving')))))`;
+      }
       if (filters.status) {
         params.push(String(filters.status));
         where += ` AND t.status = $${params.length}`;
@@ -198,8 +212,7 @@ function createAgentFabricRepository(pool) {
                 COALESCE((
                   SELECT COUNT(*)::int
                   FROM frost_agent_approvals a
-                  WHERE a.task_id = t.id AND a.status = 'pending'
-                    AND (a.expires_at IS NULL OR a.expires_at > NOW())
+                  WHERE a.task_id = t.id AND a.status IN ('pending', 'resolving')
                 ), 0) AS pending_approval_count,
                 (
                   SELECT a.id
@@ -265,6 +278,24 @@ function createAgentFabricRepository(pool) {
         params
       );
       return rows;
+    },
+
+    async clearTaskActivityHistory(owner, group) {
+      const statuses = group === 'attention' ? ['failed']
+        : group === 'recent' ? ['completed', 'cancelled'] : null;
+      if (!statuses) throw new Error('Invalid activity history group');
+      const { rows } = await pool.query(
+        `WITH cleared AS (
+           UPDATE frost_agent_tasks t SET activity_hidden_at = NOW()
+           WHERE t.owner = $1 AND t.status = ANY($2::varchar[])
+             AND t.activity_hidden_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM frost_agent_approvals a
+               WHERE a.task_id = t.id AND a.status IN ('pending', 'resolving'))
+           RETURNING id
+         ) SELECT COUNT(*)::int AS cleared FROM cleared`,
+        [owner, statuses],
+      );
+      return rows[0].cleared;
     },
 
     async updateTask(taskId, patch) {
