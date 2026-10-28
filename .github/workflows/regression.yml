@@ -275,8 +275,29 @@ jobs:
             const state = await request('/api/auth/check');
             assert.equal(state.authenticated, true);
             assert.equal(state.mustChangeCredentials, false);
-            // A fresh instance ships no site content or public URL by design;
-            // the site/security suites assert on a populated document.
+          })().catch(() => { console.error('Disposable first-login credential rotation failed'); process.exitCode = 1; });
+          NODE
+          # A fresh instance ships no site content or public URL by design;
+          # the site/security suites assert on a populated document.
+          node <<'SEED' || { kill $SERVER_PID 2>/dev/null || true; exit 1; }
+          const base = process.env.BASE_URL;
+          let cookie = '';
+          async function request(route, method = 'GET', body, token) {
+            const response = await fetch(base + route, {
+              method, headers: { Cookie: cookie, 'Content-Type': 'application/json',
+                ...(token ? { 'X-CSRF-Token': token } : {}) },
+              ...(body ? { body: JSON.stringify(body) } : {}),
+            });
+            const saved = response.headers.get('set-cookie');
+            if (saved) cookie = saved.split(';')[0];
+            if (response.status !== 200) throw new Error(route + ' -> ' + response.status);
+            return response.json();
+          }
+          (async () => {
+            const { token } = await request('/api/csrf');
+            await request('/api/login', 'POST', {
+              username: process.env.ADMIN_USER, password: process.env.ADMIN_PASS,
+            }, token);
             const seeded = await request('/api/csrf');
             await request('/api/admin/content', 'PUT', {
               hero: { mainTitle: 'CI', title: 'CI Site', subtitle: 'Disposable regression fixture' },
@@ -286,8 +307,8 @@ jobs:
                 { id: 'private-fixture', label: 'Private', visible: true, authOnly: true, sortOrder: 2, template: 'text', title: 'Private', body: 'Private fixture' },
               ],
             }, seeded.token);
-          })().catch(() => { console.error('Disposable first-login credential rotation failed'); process.exitCode = 1; });
-          NODE
+          })().catch((error) => { console.error('Disposable content seed failed: ' + error.message); process.exitCode = 1; });
+          SEED
           set +e
           npm run test:site;     SITE=$?
           npm run test:security; SEC=$?
