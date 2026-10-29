@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.39.0](https://github.com/snfx-johaver/Athena/compare/v5.38.3...v5.39.0) (2026-10-29)
+
+
+### Added
+
+* **admin:** explain where each site metadata field appears ([#304](https://github.com/snfx-johaver/Athena/issues/304)) ([0a0f531](https://github.com/snfx-johaver/Athena/commit/0a0f531dcf161324ab56967196a564bf49e2a50f))
+
 ## [5.38.3](https://github.com/snfx-johaver/Athena/compare/v5.38.2...v5.38.3) (2026-10-28)
 
 ## [5.38.2](https://github.com/snfx-johaver/Athena/compare/v5.38.1...v5.38.2) (2026-10-28)
