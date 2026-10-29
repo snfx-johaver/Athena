@@ -20,9 +20,9 @@ const row = {
   const models = normalizeModels({ models: [
     row, { ...row, available: false }, { ...row, available: undefined },
     { ...row, agentRuntime: { id: 'copilot' } }, { ...row, input: ['image'] },
-    { id: 'vllm/nemotron', provider: 'vllm', name: 'Nemotron', available: true },
+    { id: 'vllm/local-fixture', provider: 'vllm', name: 'Local fixture', available: true },
   ] });
-  assert.deepEqual(models.map(model => model.id), ['github-copilot/gpt-5-mini', 'vllm/nemotron']);
+  assert.deepEqual(models.map(model => model.id), ['github-copilot/gpt-5-mini', 'vllm/local-fixture']);
   assert.equal(models[0].dataBoundary, 'cloud');
   assert.equal(models[1].dataBoundary, 'runtime');
   assert.throws(() => normalizeModels({ data: [] }), /Invalid/);
@@ -87,7 +87,7 @@ const row = {
   const routeSource = app.slice(routeStart, routeEnd);
   for (const fixture of [
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', calls: 1 },
-    { mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron', calls: 1 },
+    { mode: 'agent', provider: 'openclaw', model: 'vllm/local-fixture', calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: '', calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: '', publicOnly: true, calls: 0, route: 'agent' },
     { mode: 'direct', provider: 'local', model: '', publicOnly: true, calls: 0 },

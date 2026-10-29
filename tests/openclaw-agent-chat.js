@@ -732,11 +732,11 @@ async function httpTurnFixture(options = {}) {
         handoffs: [{ grantId: 'sentinel:permission.review' }], errors: [],
       };
       for (const [enabled, model, malformed] of [
-        [true, undefined, false], [true, 'vllm/nemotron', false],
+        [true, undefined, false], [true, 'vllm/local-fixture', false],
         [false, undefined, false], [true, 'github-copilot/gpt-5-mini', false],
         [true, undefined, true],
       ]) {
-        const jsonMode = enabled && (!model || model === 'vllm/nemotron');
+        const jsonMode = enabled && !model;
         const scenario = {
           snapshotOwner: owner, patchOwner: owner,
           effectiveTools: { agentId: 'main', groups: [] },
@@ -2088,7 +2088,7 @@ async function httpTurnFixture(options = {}) {
       const runId = crypto.randomUUID();
       const task = {
         agent_id: 'main', runtime_id: 'openclaw', objective: 'Inspect current network devices.',
-        repository_context: { chatModel: 'vllm/nemotron',
+        repository_context: { chatModel: 'vllm/local-fixture',
           nativeAgent: { sessionSeed: seed, runId } },
       };
       try {
@@ -2109,7 +2109,7 @@ async function httpTurnFixture(options = {}) {
         assert.equal(approvalResolvers, 0, 'unqualified legacy resolution cannot approve a native effect');
         assert.equal(scenario.agentParams.idempotencyKey, runId);
         assert.equal(scenario.agentParams.sessionKey, sessionKeyFor(seed, 'main'));
-        assert.equal(scenario.agentParams.model, 'vllm/nemotron');
+        assert.equal(scenario.agentParams.model, 'vllm/local-fixture');
         assert.equal(Object.hasOwn(scenario.agentParams, 'thinking'), false,
           'Native text turns inherit model/session thinking rather than forcing it off');
         assert.equal(scenario.agentParams.message, task.objective);
@@ -3457,7 +3457,7 @@ async function httpTurnFixture(options = {}) {
           status: 'ok', terminalReply: { disposition: 'visible', text: 'MODEL_OK' },
         } };
         scenario.afterMessages = () => [{
-          role: 'assistant', content: 'MODEL_OK', provider: 'vllm', model: 'nemotron',
+          role: 'assistant', content: 'MODEL_OK', provider: 'vllm', model: 'local-fixture',
           __openclaw: { seq: 2, ...(correlation === 'absent' ? {} : {
             runId: correlation === 'current' ? scenario.agentParams.idempotencyKey : 'previous-run',
           }) },
@@ -3471,7 +3471,7 @@ async function httpTurnFixture(options = {}) {
           deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-model-'))),
         });
         assert.equal(result.ok, true);
-        assert.equal(result.model, correlation === 'current' ? 'vllm/nemotron' : undefined);
+        assert.equal(result.model, correlation === 'current' ? 'vllm/local-fixture' : undefined);
       }
     });
     await check('a run receipt wins over delayed unrelated assistant history', async () => {

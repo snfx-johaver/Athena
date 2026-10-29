@@ -17,25 +17,7 @@ const {
   resolveReasoningEffort,
   buildLocalChatBody,
   stripReasoningEffort,
-  localChatEndpoint,
 } = require('../lib/aiChatOptions');
-
-const nemotron = buildLocalChatBody({ model: 'nemotron', messages: [{ role: 'user', content: 'hello' }] });
-assert.strictEqual(nemotron.max_tokens, 1024);
-assert.deepStrictEqual(nemotron.chat_template_kwargs, { enable_thinking: false });
-assert.strictEqual(nemotron.temperature, 0.2);
-assert.strictEqual(nemotron.top_k, 1);
-assert.ok(!('reasoning_effort' in nemotron));
-assert.deepStrictEqual(localChatEndpoint('nemotron', {
-  baseUrl: 'http://ollama:11434', apiKey: 'local-only', nemotronUrl: 'http://vllm:8000/v1',
-}), { baseUrl: 'http://vllm:8000', apiKey: '' });
-assert.deepStrictEqual(localChatEndpoint('qwen3:8b', {
-  baseUrl: 'http://ollama:11434', apiKey: 'local-only', nemotronUrl: 'http://vllm:8000',
-}), { baseUrl: 'http://ollama:11434', apiKey: 'local-only' });
-assert.throws(() => localChatEndpoint('nemotron', {}), /not configured/);
-for (const nemotronUrl of ['file:///tmp/model', 'http://user:pass@vllm:8000', 'http://vllm:8000/other']) {
-  assert.throws(() => localChatEndpoint('nemotron', { nemotronUrl }), /Invalid/);
-}
 
 // --- resolveReasoningEffort ---
 

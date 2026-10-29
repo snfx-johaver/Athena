@@ -171,7 +171,7 @@ async function testClearAndCancelControls() {
       renderConversationList: items => effects.push(['list', items]),
       renderEmptyConversation: text => effects.push(['empty', text]),
       setHistoryDrawer() {}, hideTyping() {}, endChatTurn() {},
-      selectedOpenclawModel: 'vllm/nemotron', renderInteractionMode() {},
+      selectedOpenclawModel: 'vllm/local-fixture', renderInteractionMode() {},
       window: {
         confirm(text) { assert.match(text, /will not be cancelled/); return choice !== 'decline'; },
         async snfxCsrfFetch(url, init) {
@@ -671,9 +671,9 @@ async function testRealOwnerClear() {
     const alice = await repository.create('alice', { title: 'Erase me' });
     const bob = await repository.create('bob', { title: 'Keep me' });
     const localConversation = await repository.create('alice', {
-      title: 'Local only', mode: 'agent', provider: 'openclaw', model: 'vllm/nemotron',
+      title: 'Local only', mode: 'agent', provider: 'openclaw', model: 'vllm/local-fixture',
     });
-    assert.strictEqual((await repository.get('alice', localConversation.id)).model, 'vllm/nemotron');
+    assert.strictEqual((await repository.get('alice', localConversation.id)).model, 'vllm/local-fixture');
     assert.strictEqual(await repository.get('bob', localConversation.id), null);
     const cloudConversation = await repository.create('alice', {
       title: 'Cloud only', mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini',
@@ -689,7 +689,7 @@ async function testRealOwnerClear() {
     });
     assert.strictEqual((await repository.get('alice', localConversation.id)).model, '');
     assert.strictEqual((await repository.get('alice', cloudConversation.id)).model, 'github-copilot/gpt-5-mini');
-    for (const model of [null, 12, '../bad', 'vllm/../nemotron']) {
+    for (const model of [null, 12, '../bad', 'vllm/../local-fixture']) {
       await assert.rejects(repository.create('alice', { mode: 'agent', provider: 'openclaw', model }));
     }
     await repository.append('alice', alice.id, { role: 'user', content: 'Old history' });

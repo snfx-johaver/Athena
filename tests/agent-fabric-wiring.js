@@ -641,7 +641,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.deepStrictEqual(payload.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);
   assert.strictEqual(payload.execution, undefined);
   const native = buildPayload('openclaw', { id: 'main', name: 'Frost' }, 'Ask GRID to read devices',
-    'Ask GRID to read devices', 'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-native',
+    'Ask GRID to read devices', 'conversation-native', 'vllm/local-fixture', explicitExecution, true, 'turn-native',
     { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') });
   assert.equal(native.mode, 'native-agent');
   assert.equal(native.turnId, 'turn-native');
@@ -649,7 +649,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.equal(native.execution, undefined, 'native owner does not receive Fabric task.route grants');
   const publicOnly = buildPayload('openclaw', { id: 'main', name: 'Frost' },
     'Research official public documentation.', 'Research official public documentation.',
-    'conversation-native', 'vllm/nemotron', explicitExecution, true, 'turn-public',
+    'conversation-native', 'vllm/local-fixture', explicitExecution, true, 'turn-public',
     { FrostSourcePolicy: require('../public/js/frost/sourcePolicy') });
   assert.equal(publicOnly.constraints, undefined,
     'native public-only scope is server-derived, not a rejected client constraints field');
@@ -662,10 +662,10 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.strictEqual(root.execution.approvalMode, 'prepare');
   const scopedObjective = 'Using only this message, have FORGE produce a short plan. No files or shell commands.';
   const scopedRoot = buildPayload('openclaw', { id: explicitOwner(scopedObjective), name: 'Frost' },
-    scopedObjective, scopedObjective, 'conversation-2', 'nemotron', explicitExecution);
+    scopedObjective, scopedObjective, 'conversation-2', 'local-fixture', explicitExecution);
   assert.strictEqual(scopedRoot.agentId, 'main');
   assert.strictEqual(scopedRoot.objective, scopedObjective, 'scope text is not stripped from the task');
-  assert.strictEqual(scopedRoot.model, 'nemotron');
+  assert.strictEqual(scopedRoot.model, 'local-fixture');
   assert.strictEqual(scopedRoot.execution.operation, 'task.route');
   assert.strictEqual(scopedRoot.execution.approvalMode, 'prepare');
   assert.deepStrictEqual(scopedRoot.allowedCapabilityProfiles, ['conversation-basic', 'web-research']);

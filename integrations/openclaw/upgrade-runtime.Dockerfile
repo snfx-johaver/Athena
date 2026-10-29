@@ -30,11 +30,10 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs nemotron-exact-fetch.mjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
-    && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs \
-    && node --check /app/node_modules/@openclaw/ai/dist/snfx-nemotron-exact-fetch.mjs
+    && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs
 RUN node --check /app/dist/tool-search-D_s5U4af.mjs
 RUN node --check /app/dist/compact-CtMGhqaR.mjs
 RUN node --check /app/dist/agent-core-CTKWI3oI.mjs
@@ -65,7 +64,6 @@ RUN node --check /app/dist/agent-turn-service-BYPyyepV.mjs \
     && node --check /app/dist/github-personal-publication-lifecycle-BSt1tezv.mjs \
     && node --check /app/dist/session-accessor.sqlite-deletion-Db73CZM2.mjs \
     && node --check /app/dist/openclaw-state-worker-runtime-C2bD2ltd.mjs
-LABEL org.snfx.reasoning-budget="model-configured-exact-context-v3"
 LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
 LABEL org.snfx.terminal-receipts="native-durable-snapshots-v1"

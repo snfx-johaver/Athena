@@ -14,7 +14,7 @@ assert.equal(profile.cron.triggers.enabled, false);
 assert.equal(profile.plugins.slots.memory, 'none');
 assert.deepEqual(profile.tools, { deny: ['*'] });
 assert.equal(profile.models.providers.vllm.models[0].contextWindow, 8192);
-assert.equal(profile.agents.defaults.models['vllm/nemotron'].params.chat_template_kwargs.enable_thinking, false);
+assert.equal(profile.agents.defaults.models['vllm/local-fixture'].params.chat_template_kwargs.enable_thinking, false);
 assert.equal(profile.agents.defaults.compaction.qualityGuard.enabled, true);
 assert.equal(profile.agents.defaults.compaction.identifierPolicy, 'strict');
 assert.equal(profile.agents.defaults.compaction.midTurnPrecheck.enabled, true);

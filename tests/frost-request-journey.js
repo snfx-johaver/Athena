@@ -58,7 +58,7 @@ const events = [
   event('task.progress', { tool: 'unifi_read', stage: 'tool' }),
   event('task.progress', { tool: 'unifi_read', stage: 'synthesis' }),
   event('task.native_projection', { toolAudit: { nativeIds: { runId: binding.runId,
-    sessionKey: binding.sessionKey, agentId: 'main' }, status: 'available' }, model: 'vllm/nemotron' }),
+    sessionKey: binding.sessionKey, agentId: 'main' }, status: 'available' }, model: 'vllm/local-fixture' }),
   event('task.completed', { nativeTurn: { status: 'settled', children: [child,
     { ...child, key: 'unrelated', spawnParentRunId: 'previous-run', agentId: 'unrelated' }] } }),
 ];
@@ -68,7 +68,7 @@ assert.deepEqual(Array.from(value.path, step => step.label),
 assert.equal(value.path[0].at, 0, 'Measured zero is retained');
 assert.equal(value.children.length, 1);
 assert.equal(value.children[0].to, 'grid');
-assert.match(value.notes.join(' '), /Observed model: vllm\/nemotron/);
+assert.match(value.notes.join(' '), /Observed model: vllm\/local-fixture/);
 assert.match(value.notes.join(' '), /not effect verification/);
 assert.equal(nativeRequestJourney(task, []).path.length, 0, 'Bindings alone do not invent a traversed route');
 assert.match(nativeRequestJourney(task, []).notes.join(' '), /coverage is unavailable/);

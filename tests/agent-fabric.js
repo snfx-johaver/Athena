@@ -304,7 +304,7 @@ function memoryRepository() {
     const observed = [];
     const conversationId = crypto.randomUUID();
     const input = { mode: 'native-agent', runtimeId: 'openclaw', conversationId,
-      turnId: crypto.randomUUID(), model: 'vllm/nemotron', agentId: 'forge',
+      turnId: crypto.randomUUID(), model: 'vllm/local-fixture', agentId: 'forge',
       origin: 'client-origin', nativeIds: { runId: crypto.randomUUID() },
       repository_context: { nativeAgent: { origin: 'client-origin', runId: crypto.randomUUID() } },
       allowedCapabilityProfiles: ['coding'],
@@ -314,7 +314,7 @@ function memoryRepository() {
       readConversation: async (owner, id) => owner === 'alice' && id === conversationId ? { mode: 'agent' } : null,
       validateModel: async (model, agent) => {
         assert.equal(agent, 'main');
-        assert.ok(['vllm/nemotron', 'vllm/selected-second-model'].includes(model));
+        assert.ok(['vllm/local-fixture', 'vllm/selected-second-model'].includes(model));
         return { ok: true };
       },
       adapters: new Map([['openclaw', {

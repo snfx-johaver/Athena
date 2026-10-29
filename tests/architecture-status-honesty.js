@@ -1353,20 +1353,20 @@ async function main() {
     for (const [enabled, env, expected] of [
       [true, 'true', true], [false, 'true', false], [true, 'false', false], [true, '1', false],
     ]) {
-      context.readJSON = () => ({ integrations: { openclawEnabled: enabled, localaiChatModel: 'nemotron' } });
-      context.process.env = { OPENCLAW_BROWSER_TALK_ENABLED: env, NEMOTRON_BASE_URL: secretUrl };
+      context.readJSON = () => ({ integrations: { openclawEnabled: enabled, localaiChatModel: 'local-fixture' } });
+      context.process.env = { OPENCLAW_BROWSER_TALK_ENABLED: env };
       vm.runInNewContext(source.slice(start, end), context);
       await pending;
       assert.strictEqual(payload.configuration.voice.browserTalkEnabled, expected);
-      assert.strictEqual(payload.configuration.localBackend, 'vllm');
-      assert.strictEqual(payload.configuration.origins.vllm, 'http://example.test');
+      assert.strictEqual(payload.configuration.localBackend, 'ollama');
+      assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
       assert.doesNotMatch(JSON.stringify(payload), /SECRET/);
     }
   });
 
   check('both graphs project disabled relay, distinct model owners and pending HA without inventing health', () => {
-    const configuration = { checkedAt: Date.now(), localBackend: 'vllm',
-      origins: { vllm: 'http://model.invalid' }, voice: { browserTalkEnabled: false } };
+    const configuration = { checkedAt: Date.now(), localBackend: 'ollama',
+      origins: { ollama: 'http://model.invalid' }, voice: { browserTalkEnabled: false } };
     const top = topology.getTopology({ configuration });
     const snapshot = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
       loki: { ok: true, containers: ['openclaw', 'snfx-online'], windowMs: 600000 } }, configuration);
@@ -1380,8 +1380,8 @@ async function main() {
       assert.ok(graph.nodes.some(node => node.id === 'native-state' && /native|runtime/i.test(node.detail)));
       assert.ok(graph.nodes.some(node => node.id === 'vault' && /read-only/i.test(node.detail)));
       const local = graph === top.routing ? 'local' : 'direct';
-      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'vllm').state, 'implemented');
-      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'ollama').state, 'standby');
+      assert.strictEqual(graph.edges.find(edge => edge.from === local && edge.to === 'ollama').state, 'implemented');
+      assert.ok(!graph.nodes.some(node => node.id === 'vllm'), 'Removed backend is not projected as a current service');
       assert.ok(!graph.edges.some(edge => edge.from === 'hub' && ['network-tool', 'protect-tool'].includes(edge.to)));
       assert.ok(!graph.edges.some(edge => edge.from === 'gateway' && edge.to === 'hub'));
       assert.ok(graph.edges.some(edge => edge.from === 'gateway' && edge.to === 'native-ha'));
@@ -1394,9 +1394,7 @@ async function main() {
     assert.strictEqual(top.routing.nodes.find(node => node.id === 'talk').routeState, 'disabled',
       'projection must not mutate shared catalogue or previous response');
     assert.strictEqual(topology.getTopology({ configuration: { ...configuration, origins: {} } })
-      .routing.edges.find(edge => edge.from === 'local' && edge.to === 'vllm').state, 'disabled');
-    assert.strictEqual(topology.getTopology({ configuration: { ...configuration, origins: {} } })
-      .routing.edges.find(edge => edge.from === 'gateway' && edge.to === 'vllm').state, 'implemented',
+      .routing.edges.find(edge => edge.from === 'gateway' && edge.to === 'ollama').state, 'implemented',
     'SNFX endpoint configuration cannot disable the independently owned native provider');
     assert.strictEqual(top.routing.edges.find(edge => edge.from === 'agent' && edge.to === 'scout').state, 'standby');
     assert.strictEqual(top.routing.edges.find(edge => edge.from === 'scout' && edge.to === 'boards').state, 'implemented');
@@ -1410,7 +1408,7 @@ async function main() {
       ] } } },
       loki: { ok: true, containers: ['mcp-proxy-network', 'mcp-proxy-protect',
         'openclaw-capacity-guard-validation-20261018', 'openclaw-quality-validation-016c4d50',
-        'vllm-nemotron-test-original8k-20261018', 'new-service'], windowMs: 600000 },
+        'new-service'], windowMs: 600000 },
     });
     assert.ok(!described.system.nodes.some(node => ['mcp-proxy-network', 'mcp-proxy-protect'].includes(node.container)));
     assert.ok(described.system.nodes.some(node => node.container === 'new-service'));

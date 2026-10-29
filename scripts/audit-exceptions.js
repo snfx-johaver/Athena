@@ -2,14 +2,7 @@
 
 // Time-boxed exceptions for advisories with no published fix. An entry stops
 // applying on its expiry date, so the gate turns red again by itself.
-const EXCEPTIONS = [
-  {
-    id: 'GHSA-27r3-jxmh-p828',
-    package: 'body-parser',
-    reason: 'Fixed in body-parser 2.4.0, which is not yet published; express 5 cannot take another version.',
-    expires: '2026-12-01',
-  },
-];
+const EXCEPTIONS = [];
 
 function unexcepted(report, now = new Date()) {
   const active = new Set(EXCEPTIONS

@@ -114,16 +114,16 @@ async function main() {
   const source = currentActionSource(action, { runtime: 'openclaw', workerId: action.claimed_by });
   assert.ok(source, 'actual source contract must admit the new direct action');
   const config = {
-    agents: { entries: { envoy: { model: 'vllm/nemotron' } } },
+    agents: { entries: { envoy: { model: 'vllm/local-fixture' } } },
     plugins: { entries: { 'snfx-board-publisher': { llm: {
-      allowAgentIdOverride: true, allowedCompletionModels: ['vllm/nemotron'],
+      allowAgentIdOverride: true, allowedCompletionModels: ['vllm/local-fixture'],
     } } } },
   };
   const completion = {
     text: JSON.stringify({ action_id: action.id, board_checksum: action.board_checksum,
       fingerprint: action.action_payload.fingerprint, title: 'Public data',
       final_preview: 'Public data foundations. draft-marker-123', sources: ['https://example.org/report'] }),
-    agentId: 'envoy', provider: 'vllm', model: 'nemotron',
+    agentId: 'envoy', provider: 'vllm', model: 'local-fixture',
     execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'openclaw' } },
   };
   await require('./helpers/envoy-draft-bridge')({ source, row: action, config, completion, createEnvoyDraftAdapter });
@@ -170,7 +170,7 @@ async function main() {
     assert.deepEqual([reads, searches, models], before);
   }
   const result = await execute(input);
-  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'vllm/nemotron' } }] } };
+  const legacyConfig = { ...config, agents: { list: [{ id: 'envoy', model: { primary: 'vllm/local-fixture' } }] } };
   assert.equal((await createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => legacyConfig } }, read,
   })(input)).status, 'completed');
@@ -195,8 +195,8 @@ async function main() {
   }
   for (const [model, allowedCompletionModels] of [
     ['github-copilot/claude-sonnet-5.5', ['github-copilot/claude-sonnet-5.5']],
-    ['vllm/nemotron', ['ollama/qwen3.6:27b']],
-    ['vllm/nemotron', ['vllm/nemotron', 'ollama/qwen3.6:27b']],
+    ['vllm/local-fixture', ['ollama/qwen3.6:27b']],
+    ['vllm/local-fixture', ['vllm/local-fixture', 'ollama/qwen3.6:27b']],
     ['ollama/../invalid', ['ollama/../invalid']],
   ]) {
     const denied = structuredClone(config);

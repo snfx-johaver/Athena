@@ -465,11 +465,11 @@ async function check(label, fn) {
     assert.strictEqual((await api.plan({ prompt: 'Clear the field' }, {})).text, '');
   });
 
-  await check('Nemotron planner selects its explicit endpoint, non-thinking budget and independent authentication', async () => {
+  await check('planner selects its explicit endpoint, non-thinking budget and independent authentication', async () => {
     for (const [key, expected] of [[undefined, 'Bearer inherited'], ['', undefined], ['worker-key', 'Bearer worker-key']]) {
       const env = {
-        BROWSER_LLM_BASE_URL: 'http://nemotron.invalid:18000/',
-        BROWSER_LLM_MODEL: 'nemotron', LOCALAI_API_KEY: 'inherited',
+        BROWSER_LLM_BASE_URL: 'http://planner.invalid:18000/',
+        BROWSER_LLM_MODEL: 'local-fixture', LOCALAI_API_KEY: 'inherited',
         ...(key === undefined ? {} : { BROWSER_LLM_API_KEY: key }),
       };
       const { api, context, job } = loadWorker(env);
@@ -477,15 +477,15 @@ async function check(label, fn) {
       const action = await api.plan(job, { elements: [{ ref: 'e1', text: 'Accept fixture terms' }] });
       assert.strictEqual(action.type, 'click');
       assert.strictEqual(action.ref, 'e1');
-      assert.strictEqual(context.requestUrl, 'http://nemotron.invalid:18000/v1/chat/completions');
+      assert.strictEqual(context.requestUrl, 'http://planner.invalid:18000/v1/chat/completions');
       assert.strictEqual(context.requestHeaders.Authorization, expected);
-      assert.strictEqual(context.request.model, 'nemotron');
+      assert.strictEqual(context.request.model, 'local-fixture');
       assert.strictEqual(context.request.max_tokens, 1024);
       assert.strictEqual(context.request.stream, false);
-      assert.strictEqual(context.request.chat_template_kwargs.enable_thinking, false);
-      assert.strictEqual(context.request.top_k, 1);
+      assert.strictEqual(context.request.chat_template_kwargs, undefined);
+      assert.strictEqual(context.request.top_k, undefined);
       assert.strictEqual(context.request.tool_choice, 'required');
-      assert.strictEqual(context.request.reasoning_effort, undefined);
+      assert.strictEqual(context.request.reasoning_effort, 'none');
       assert.strictEqual(job.plannerController, null);
     }
   });
@@ -496,7 +496,7 @@ async function check(label, fn) {
       { ok: false, status: 503 },
       { ok: true, json: async () => { throw new SyntaxError('invalid planner JSON'); } },
     ]) {
-      const { api, context, job } = loadWorker({ BROWSER_LLM_MODEL: 'nemotron' });
+      const { api, context, job } = loadWorker({ BROWSER_LLM_MODEL: 'local-fixture' });
       let calls = 0;
       context.fetch = async () => { calls += 1; return response; };
       await assert.rejects(api.plan(job, {}), /Browser planner failed with HTTP|invalid planner JSON/);
@@ -507,7 +507,7 @@ async function check(label, fn) {
   });
 
   await check('stopping an owned job aborts the actual in-flight planner without claiming timeout or success', async () => {
-    const { api, context, job, timers } = loadWorker({ BROWSER_LLM_MODEL: 'nemotron' });
+    const { api, context, job, timers } = loadWorker({ BROWSER_LLM_MODEL: 'local-fixture' });
     let signal;
     context.fetch = async (_url, request) => new Promise((_resolve, reject) => {
       signal = request.signal;

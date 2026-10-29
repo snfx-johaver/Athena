@@ -161,7 +161,7 @@ call executes nothing; it suggests search, schema inspection and
 resolution, missing-control surfaces, aborted calls, declared tools and argument
 validation remain unchanged. This improves recovery diagnostics, not proof that
 the model will recover. Offline installed-source controls can be run with
-`node tests/nemotron-exact-fetch.js --native-admission <installed-agent-core-module>`.
+`node tests/openclaw-runtime-patches.js --native-admission <installed-agent-core-module>`.
 The installer validates the unique admission/resolver anchors before writing any
 patched module and refuses unsupported or already patched sources.
 
