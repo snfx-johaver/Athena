@@ -12,6 +12,31 @@ nowhere else.
 
 ---
 
+## Removing a saved Hermes credential
+
+The existing session-authenticated, CSRF-protected
+`PUT /api/admin/integrations` accepts an explicit removal request:
+
+```json
+{"hermesEnabled": false, "hermesUrl": "", "clearHermesApiKey": true}
+```
+
+An omitted, empty or masked `hermesApiKey` still preserves the saved secret.
+Only boolean `clearHermesApiKey: true` requests deletion; it wins over a key
+supplied in the same request. The save removes Hermes from the encrypted
+PostgreSQL secret map atomically with the settings update, preserves all other
+credentials and records `hermesApiKeyCleared: true`. This marker prevents an
+environment fallback (including a previous in-process value) from restoring the
+key, including after a restart. Saving a new non-masked key explicitly
+reconfigures the credential and clears that marker.
+
+Check the save response and authenticated integrations readback: Hermes must
+be disabled, the URL empty and the masked key absent. This API does not erase
+historical backups, external environment files or the legacy JSON import.
+Once PostgreSQL settings exist, that import is not merged back on restart.
+Preserve backups and unrelated legacy data; do not treat a legacy file as the
+canonical settings store or print credentials during verification.
+
 ## Native GitHub Copilot account controls (OpenClaw 2026.9.8)
 
 SNFX Admin's GitHub Copilot subscription account controls use the built-in

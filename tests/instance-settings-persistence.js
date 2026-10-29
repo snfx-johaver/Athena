@@ -6,6 +6,9 @@ const {
   SECRET_INTEGRATION_KEYS,
 } = require('../lib/instanceSettingsPersistence');
 const { createInstanceSettingsRepository } = require('../lib/instanceSettingsRepository');
+const {
+  applyGatewaySettings, applyGatewayRuntimeEnv, gatewayRuntimeEnv,
+} = require('../lib/gatewayIntegrationSettings');
 
 class MemoryPool {
   constructor() {
@@ -239,6 +242,77 @@ async function main() {
   });
   await freshPersistence.initialize({ legacyPresent: false, legacySettings: { siteName: 'ignored' } });
   assert.deepStrictEqual(freshPersistence.read(), {});
+
+  const hermesRepository = createInstanceSettingsRepository(new MemoryPool());
+  let rejectHermesWrite = false;
+  const hermesPersistence = createInstanceSettingsPersistence({
+    repository: {
+      ...hermesRepository,
+      setMany: (...args) => {
+        if (rejectHermesWrite) return Promise.reject(new Error('credential save unavailable'));
+        return hermesRepository.setMany(...args);
+      },
+    },
+    crypto,
+  });
+  const legacyHermesSettings = {
+    integrations: {
+      hermesEnabled: true, hermesUrl: 'http://hermes.invalid',
+      hermesApiKey: 'fixture-hermes-secret', openclawPassword: 'fixture-openclaw-secret',
+    },
+  };
+  await hermesPersistence.initialize({ legacyPresent: true, legacySettings: legacyHermesSettings });
+  const originalSecrets = await hermesRepository.get('secrets', 'integrations');
+  for (const body of [{}, { hermesApiKey: '' }, { hermesApiKey: '••••••••cret' },
+    { clearHermesApiKey: 'true' }]) {
+    const settings = hermesPersistence.read();
+    settings.integrations = applyGatewaySettings(settings.integrations, body);
+    await hermesPersistence.write(settings);
+    assert.strictEqual(hermesPersistence.read().integrations.hermesApiKey, 'fixture-hermes-secret');
+  }
+  const cleared = hermesPersistence.read();
+  cleared.integrations = applyGatewaySettings(cleared.integrations, {
+    hermesEnabled: false, hermesUrl: '', hermesApiKey: 'ignored-replacement',
+    clearHermesApiKey: true,
+  });
+  const runtimeEnv = { HERMES_API_KEY: 'old-process-value', OPENCLAW_GATEWAY_PASSWORD: 'unchanged' };
+  applyGatewayRuntimeEnv(cleared.integrations, runtimeEnv);
+  assert.strictEqual(runtimeEnv.HERMES_API_KEY, '');
+  assert.strictEqual(runtimeEnv.OPENCLAW_GATEWAY_PASSWORD, 'fixture-openclaw-secret');
+  rejectHermesWrite = true;
+  await assert.rejects(hermesPersistence.write(cleared), /credential save unavailable/);
+  assert.strictEqual(hermesPersistence.read().integrations.hermesApiKey, 'fixture-hermes-secret');
+  assert.deepStrictEqual(await hermesRepository.get('secrets', 'integrations'), originalSecrets);
+  rejectHermesWrite = false;
+  await hermesPersistence.write(cleared);
+  assert.strictEqual(hermesPersistence.read().integrations.hermesApiKey, undefined);
+  assert.strictEqual((await hermesRepository.get('secrets', 'integrations')).hermesApiKey, undefined);
+  assert.strictEqual((await hermesRepository.get('secrets', 'integrations')).openclawPassword,
+    originalSecrets.openclawPassword);
+  const restarted = createInstanceSettingsPersistence({ repository: hermesRepository, crypto });
+  await restarted.initialize({ legacyPresent: true, legacySettings: legacyHermesSettings });
+  await restarted.write(restarted.read());
+  assert.strictEqual(restarted.read().integrations.hermesApiKey, undefined);
+  assert.strictEqual(gatewayRuntimeEnv(restarted.read().integrations,
+    { HERMES_API_KEY: 'environment-fallback' }).HERMES_API_KEY, '');
+  assert.strictEqual((await hermesRepository.get('secrets', 'integrations')).hermesApiKey, undefined);
+  const reconfigured = restarted.read();
+  reconfigured.integrations = applyGatewaySettings(reconfigured.integrations, {
+    hermesApiKey: 'fixture-new-secret',
+  });
+  await restarted.write(reconfigured);
+  assert.strictEqual(restarted.read().integrations.hermesApiKey, 'fixture-new-secret');
+  assert.strictEqual(restarted.read().integrations.hermesApiKeyCleared, false);
+  const clearedLegacy = createInstanceSettingsPersistence({
+    repository: createInstanceSettingsRepository(new MemoryPool()), crypto,
+  });
+  await clearedLegacy.initialize({
+    legacyPresent: true,
+    legacySettings: {
+      integrations: { hermesApiKey: 'stale-import-secret', hermesApiKeyCleared: true },
+    },
+  });
+  assert.strictEqual(clearedLegacy.read().integrations.hermesApiKey, undefined);
 
   console.log('instance settings persistence: PASS');
 }
