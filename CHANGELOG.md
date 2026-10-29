@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.39.2](https://github.com/snfx-johaver/Athena/compare/v5.39.1...v5.39.2) (2026-10-29)
+
+
+### Fixed
+
+* patch body-parser and retire Nemotron support ([#306](https://github.com/snfx-johaver/Athena/issues/306)) ([d4982db](https://github.com/snfx-johaver/Athena/commit/d4982db073d5feb64205dab43a4e5f9a4414d749))
+
 ## [5.39.1](https://github.com/snfx-johaver/Athena/compare/v5.39.0...v5.39.1) (2026-10-29)
 
 
