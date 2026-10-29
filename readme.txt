@@ -1558,6 +1558,9 @@ snfx-online/
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
     frost-command-center-plan.md  The 5.0 plan, audit findings and every decision made
+    audits/
+      2026-09-30-codebase-audit.md Historical repository audit; findings apply to its recorded commit
+      2026-10-11-repository-sharing-review.md Historical repository-sharing review
     releases/
       snfx-5.0.md             5.0.0 release notes, including what could not be verified
       snfx-5.0-rollback.md    Two rollback levels, and which one answers which fault
