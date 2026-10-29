@@ -96,6 +96,7 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.throws(() => topology.getTopology({ instance: { ...before, tabs: outdated } }), /Ambiguous/);
   });
   await check('exact former shipped tabs upgrade while locally edited content remains instance-owned', async () => {
+    // These historical bytes are matched by shipped revision hashes, not current model support.
     const imported = migrateLegacyInstance(topology.getTopology());
     for (const tab of imported.tabs.filter(item => ['flow', 'evidence', 'now', 'agent-fabric'].includes(item.id))) {
       tab.html = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'architecture-legacy-tabs', tab.id + '.html'), 'utf8');

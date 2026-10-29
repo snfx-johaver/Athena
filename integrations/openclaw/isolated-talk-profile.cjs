@@ -32,7 +32,7 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, por
           api: 'openai-completions',
           timeoutSeconds: 90,
           models: [{
-            id: 'nemotron',
+            id: 'local-fixture',
             name: 'Isolated Frost Talk evaluation',
             reasoning: true,
             input: ['text'],
@@ -49,9 +49,9 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, por
         skipBootstrap: true,
         skills: [],
         heartbeat: { every: '0m' },
-        model: { primary: 'vllm/nemotron' },
+        model: { primary: 'vllm/local-fixture' },
         models: {
-          'vllm/nemotron': { params: { chat_template_kwargs: { enable_thinking: false } } },
+          'vllm/local-fixture': { params: { chat_template_kwargs: { enable_thinking: false } } },
         },
         thinkingDefault: 'off',
         timeoutSeconds: 90,
@@ -73,7 +73,7 @@ function createIsolatedTalkProfile({ workspace, fixturePlugin, modelBaseUrl, por
     },
     tools: fixturePlugin ? { allow: ['synthetic_lookup'] } : { deny: ['*'] },
     plugins: {
-      allow: fixturePlugin ? ['vllm', 'snfx-nemotron-fixture'] : ['vllm'],
+      allow: fixturePlugin ? ['vllm', 'snfx-talk-fixture'] : ['vllm'],
       slots: { memory: 'none' },
       ...(fixturePlugin ? { load: { paths: [fixturePlugin] } } : {}),
     },

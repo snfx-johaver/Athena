@@ -1,12 +1,11 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
-const { patchManagedNemotronContextClamp, patchRelease: patchQualifiedRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
+const { patchRelease: patchQualifiedRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
   exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
   patchUnknownDirectToolRecovery, ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION } =
@@ -394,222 +393,106 @@ async function checkDeferredProjection() {
 function checkReleasePatcher() {
   const patcherFile = require.resolve('../integrations/openclaw/upgrade-runtime.cjs');
   const patcherRequire = createRequire(patcherFile);
-  let terminalPreparationUnavailable = true;
-  let authorityPreparationUnavailable = true;
-  let continuityPreparationUnavailable = 'producer';
-  let maintenancePreparationUnavailable = true;
-  const terminalSource = 'export const syntheticTerminalFixture = true;';
-  const authoritySource = 'export const syntheticAuthorityFixture = true;';
-  const continuityPreparations = {
+  const owners = {
+    './durable-terminal-receipts.cjs': ['prepareDurableTerminalPatch', 'terminal'],
+    './agent-run-authority.cjs': ['prepareAgentRunAuthorityPatch', 'authority'],
     './native-continuation-producer.cjs': ['prepareNativeContinuationProducerPatch', 'producer'],
     './native-continuity-journal-patch.cjs': ['prepareNativeContinuityJournalPatch', 'journal'],
     './native-continuation-reset.cjs': ['prepareNativeContinuityResetPatch', 'reset'],
+    './maintenance-config.cjs': ['prepareMaintenanceConfigPatch', 'maintenance'],
   };
-  // Synthetic transport fixtures cannot impersonate the hash-pinned native terminal owners.
+  let unavailable;
   const patchRelease = vm.compileFunction(fs.readFileSync(patcherFile, 'utf8')
-    + '\nreturn module.exports.patchRelease;', ['require', 'module', '__dirname'])(
-    name => Object.hasOwn(continuityPreparations, name) ? {
-      [continuityPreparations[name][0]]: (root, staged) => {
-        const phase = continuityPreparations[name][1];
-        if (continuityPreparationUnavailable === phase) throw new Error(`Synthetic ${phase} preparation unavailable`);
-        const outputs = [[path.join(root, 'dist', `synthetic-${phase}.mjs`), `export const ${phase} = true;`]];
+    + '\nreturn module.exports.patchRelease;', ['require', 'module'])(
+    name => Object.hasOwn(owners, name) ? {
+      [owners[name][0]]: (root, staged) => {
+        const phase = owners[name][1];
+        if (unavailable === phase) throw new Error(`Synthetic ${phase} preparation unavailable`);
+        const content = `export const ${phase} = true;`;
+        const outputs = [[path.join(root, 'dist', `synthetic-${phase}.mjs`), content]];
+        const caller = path.join(root, 'dist', 'synthetic-caller.mjs');
+        if (phase === 'authority') outputs.push([caller, content]);
         if (phase === 'producer') {
-          const caller = path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs');
-          assert.equal(staged.find(([file]) => file === caller)?.[1], authoritySource);
-          outputs.push([caller, authoritySource + '\nexport const syntheticContinuityFixture = true;']);
+          assert.equal(staged.find(([file]) => file === caller)?.[1], 'export const authority = true;');
+          outputs.push([caller, 'export const authority = true;\n' + content]);
         }
         return outputs;
       },
-    } : name === './durable-terminal-receipts.cjs'
-      ? { prepareDurableTerminalPatch: root => {
-        if (terminalPreparationUnavailable) throw new Error('Synthetic terminal preparation unavailable');
-        return [[path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), terminalSource]];
-      } } : name === './agent-run-authority.cjs'
-        ? { prepareAgentRunAuthorityPatch: root => {
-          if (authorityPreparationUnavailable) throw new Error('Synthetic authority preparation unavailable');
-          return [[path.join(root, 'dist', 'plugin-effect-context.mjs'), authoritySource],
-            [path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs'), authoritySource]];
-        } } : name === './maintenance-config.cjs'
-          ? { prepareMaintenanceConfigPatch: root => {
-            if (maintenancePreparationUnavailable) throw new Error('Synthetic maintenance preparation unavailable');
-            return [[path.join(root, 'dist', 'synthetic-maintenance.mjs'),
-              'export const syntheticMaintenanceFixture = true;']];
-          } } : patcherRequire(name),
-    { exports: {} }, path.dirname(patcherFile));
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-upgrade-'));
+    } : patcherRequire(name), { exports: {} });
+  const root = fs.mkdtempSync(path.join(__dirname, '.runtime-patches-'));
   const directory = path.join(root, 'node_modules', '@openclaw', 'ai', 'dist');
-  const simple = path.join(directory, 'provider-transport-turn-state-O5JWdUL4.mjs');
-  const managed = path.join(directory, 'openai-completions-transport-BV-OXX85.mjs');
-  const deferred = path.join(root, 'dist', 'tool-search-D_s5U4af.mjs');
-  const compaction = path.join(root, 'dist', 'compact-CtMGhqaR.mjs');
-  const admission = path.join(root, 'dist', 'agent-core-CTKWI3oI.mjs');
-  const simpleSource = 'const client = { fetch: getAiTransportHost().buildModelFetch(model) };';
-  const managedSource = `function createManagedCompletionsClient() {
-  const client = { fetch: doneDetectingFetch, };
-}
-  if (maxTokenBudget.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens) {
-  clampedMaxTokens = modelMaxTokens;
-}
-const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);
-const remainingBudget = Math.max(0, effectiveContextTokens - estimatedInputTokens - 1);
-if (clampedMaxTokens > remainingBudget) {
-  clampedMaxTokens = remainingBudget;
-}`;
+  const transports = ['provider-transport-turn-state-O5JWdUL4.mjs', 'openai-completions-transport-BV-OXX85.mjs'];
+  const nativeTransport = 'export const nativeClamp = (output, remaining) => Math.min(output, remaining);';
+  const inputs = [
+    ['tool-search-D_s5U4af.mjs', deferredSource],
+    ['compact-CtMGhqaR.mjs', compactionSource],
+    ['agent-core-CTKWI3oI.mjs', admissionSource],
+  ];
   try {
     fs.mkdirSync(directory, { recursive: true });
-    fs.mkdirSync(path.dirname(deferred), { recursive: true });
-    fs.writeFileSync(deferred, deferredSource);
-    fs.writeFileSync(compaction, compactionSource);
-    fs.writeFileSync(admission, admissionSource);
+    fs.mkdirSync(path.join(root, 'dist'));
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
-    fs.writeFileSync(simple, simpleSource);
-    fs.writeFileSync(managed, managedSource.replace('fetch: doneDetectingFetch,', 'fetch: missingAnchor,'));
-    assert.throws(() => patchRelease(root), /anchor missing or ambiguous/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
-    const unwrappedManaged = fs.readFileSync(managed, 'utf8');
-    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false,
-      'Do not install a context-clamp bypass unless the exact-token wrapper anchor exists');
-    fs.writeFileSync(managed, managedSource.replace('if (clampedMaxTokens > remainingBudget) {', 'if (true) {'));
-    assert.throws(() => patchRelease(root), /Expected unmodified/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource,
-      'Validate every native anchor before writing any patched client');
-    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource.replace(
-      'if (clampedMaxTokens > remainingBudget) {', 'if (true) {'));
-    fs.writeFileSync(managed, unwrappedManaged);
-    fs.writeFileSync(managed, managedSource + managedSource);
-    assert.throws(() => patchRelease(root), /anchor missing or ambiguous/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
-    fs.writeFileSync(managed, managedSource);
-    fs.writeFileSync(deferred, deferredSource.replace('result: modelResult', 'result: missing'));
-    assert.throws(() => patchRelease(root), /Expected unmodified/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
-    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
-    fs.writeFileSync(deferred, deferredSource.replace(ORIGINAL_SEARCH_EXACT, 'const exactMatches = [];'));
-    assert.throws(() => patchRelease(root), /deferred search ranking/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
-    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
-    assert.equal(fs.readFileSync(compaction, 'utf8'), compactionSource);
-    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false,
-      'Missing search-ranking anchors must prevent every release write');
-    fs.writeFileSync(deferred, deferredSource);
-    fs.writeFileSync(compaction, compactionSource.replace(COMPACTION_PREPARED_ANCHOR, ''));
-    assert.throws(() => patchRelease(root), /Expected unmodified/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), simpleSource);
-    assert.equal(fs.readFileSync(managed, 'utf8'), managedSource);
-    assert.equal(fs.readFileSync(deferred, 'utf8'), deferredSource);
-    fs.writeFileSync(compaction, compactionSource);
-    fs.writeFileSync(admission, admissionSource.replace(ORIGINAL_UNKNOWN_DIRECT_TOOL, ''));
-    assert.throws(() => patchRelease(root), /unknown direct tool admission/);
-    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
-      [deferred, deferredSource], [compaction, compactionSource]]) {
-      assert.equal(fs.readFileSync(file, 'utf8'), expected,
-        'Incomplete admission anchors must refuse before any release module write');
+    for (const name of transports) fs.writeFileSync(path.join(directory, name), nativeTransport);
+    for (const [name, content] of inputs) fs.writeFileSync(path.join(root, 'dist', name), content);
+    const assertUntouched = () => {
+      for (const name of transports) assert.equal(fs.readFileSync(path.join(directory, name), 'utf8'), nativeTransport);
+      for (const [name, content] of inputs) assert.equal(fs.readFileSync(path.join(root, 'dist', name), 'utf8'), content);
+      assert.deepEqual(fs.readdirSync(path.join(root, 'dist')).sort(), inputs.map(([name]) => name).sort(),
+        'Failed preflight must not write staged native owners or leave scratch files');
+    };
+    for (const [name, source, broken, error] of [
+      [inputs[0][0], deferredSource, deferredSource.replace('result: modelResult', 'result: missing'), /Expected unmodified/],
+      [inputs[0][0], deferredSource, deferredSource.replace(ORIGINAL_SEARCH_EXACT, 'const exactMatches = [];'), /deferred search ranking/],
+      [inputs[1][0], compactionSource, compactionSource.replace(COMPACTION_PREPARED_ANCHOR, ''), /Expected unmodified/],
+      [inputs[2][0], admissionSource, admissionSource.replace(ORIGINAL_UNKNOWN_DIRECT_TOOL, ''), /unknown direct tool admission/],
+    ]) {
+      const file = path.join(root, 'dist', name);
+      fs.writeFileSync(file, broken);
+      assert.throws(() => patchRelease(root), error);
+      assert.equal(fs.readFileSync(file, 'utf8'), broken);
+      fs.writeFileSync(file, source);
+      assertUntouched();
     }
-    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false);
-    fs.writeFileSync(admission, admissionSource);
     assert.throws(() => patchQualifiedRelease(root),
       error => error.code === 'ENOENT' && error.path.endsWith('agent-job-DnnZJ7iX.mjs'),
-      'The production patcher must not accept synthetic, unqualified terminal owners');
-    assert.throws(() => patchRelease(root), /Synthetic terminal preparation unavailable/);
-    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
-      [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
-      assert.equal(fs.readFileSync(file, 'utf8'), expected,
-        'Terminal preparation failure must prevent all earlier release writes');
-    }
-    assert.equal(fs.existsSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs')), false);
-    terminalPreparationUnavailable = false;
-    assert.throws(() => patchRelease(root), /Synthetic authority preparation unavailable/);
-    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
-      [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
-      assert.equal(fs.readFileSync(file, 'utf8'), expected,
-        'Authority preflight failure must prevent all existing release writes');
-    }
-    assert.equal(fs.existsSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs')), false);
-    assert.equal(fs.existsSync(path.join(root, 'dist', 'plugin-effect-context.mjs')), false);
-    authorityPreparationUnavailable = false;
-    for (const phase of ['producer', 'journal', 'reset']) {
-      continuityPreparationUnavailable = phase;
+      'The real patcher refuses synthetic, unqualified terminal owners');
+    assertUntouched();
+    for (const [, phase] of Object.values(owners)) {
+      unavailable = phase;
       assert.throws(() => patchRelease(root), new RegExp(`Synthetic ${phase} preparation unavailable`));
-      for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
-        [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
-        assert.equal(fs.readFileSync(file, 'utf8'), expected,
-          'Every continuity owner must qualify before any staged release writes');
-      }
-      assert.equal(fs.existsSync(path.join(root, 'dist', 'plugin-effect-context.mjs')), false);
-      assert.equal(fs.existsSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs')), false);
+      assertUntouched();
     }
-    continuityPreparationUnavailable = null;
-    assert.throws(() => patchRelease(root), /Synthetic maintenance preparation unavailable/);
-    for (const [file, expected] of [[simple, simpleSource], [managed, managedSource],
-      [deferred, deferredSource], [compaction, compactionSource], [admission, admissionSource]]) {
-      assert.equal(fs.readFileSync(file, 'utf8'), expected,
-        'Maintenance owner preparation failure must prevent every earlier release write');
-    }
-    assert.equal(fs.existsSync(path.join(root, 'dist', 'synthetic-maintenance.mjs')), false);
-    maintenancePreparationUnavailable = false;
+    unavailable = undefined;
     patchRelease(root);
-    assert.equal(fs.readFileSync(path.join(root, 'dist', 'synthetic-maintenance.mjs'), 'utf8'),
-      'export const syntheticMaintenanceFixture = true;');
-    assert.equal(fs.readFileSync(path.join(root, 'dist', 'gateway-caller-context-B7uUpcbg.mjs'), 'utf8'),
-      authoritySource + '\nexport const syntheticContinuityFixture = true;',
-      'Overlapping caller patches must retain authority plus continuity rather than overwrite or stage twice');
-    assert.equal(fs.readFileSync(path.join(root, 'dist', 'plugin-effect-context.mjs'), 'utf8'),
-      authoritySource, 'Authority participates in the existing staged release write');
-    const authorityStat = fs.statSync(path.join(root, 'dist', 'plugin-effect-context.mjs'));
-    if (process.platform !== 'win32') {
-      assert.equal(authorityStat.mode & 0o777, 0o644);
-      assert.equal(authorityStat.uid, fs.statSync(path.join(root, 'dist')).uid);
-      assert.equal(authorityStat.gid, fs.statSync(path.join(root, 'dist')).gid);
+    assert.equal(fs.readFileSync(path.join(root, 'dist', 'synthetic-caller.mjs'), 'utf8'),
+      'export const authority = true;\nexport const producer = true;',
+      'Overlapping caller patches retain authority plus continuity');
+    for (const [, phase] of Object.values(owners)) {
+      const file = path.join(root, 'dist', `synthetic-${phase}.mjs`);
+      assert.equal(fs.readFileSync(file, 'utf8'), `export const ${phase} = true;`);
+      if (process.platform !== 'win32') {
+        assert.equal(fs.statSync(file).mode & 0o777, 0o644);
+        assert.equal(fs.statSync(file).uid, fs.statSync(path.dirname(file)).uid);
+        assert.equal(fs.statSync(file).gid, fs.statSync(path.dirname(file)).gid);
+      }
     }
-    assert.equal(fs.readFileSync(path.join(root, 'dist', 'snfx-durable-terminal-store.mjs'), 'utf8'),
-      terminalSource, 'Prepared terminal outputs participate in the existing staged release writes');
-    assert.match(fs.readFileSync(simple, 'utf8'),
-      /withNemotronExactBudget\(model, getAiTransportHost\(\).buildModelFetch\(model\)\)/);
-    const patchedManaged = fs.readFileSync(managed, 'utf8');
-    assert.match(patchedManaged,
-      /withNemotronExactBudget\(model, doneDetectingFetch, baseFetch\)/);
-    assert.match(patchedManaged,
-      /clampedMaxTokens > remainingBudget && !\(policy\.mode === "managed" && model\.api === "openai-completions" && model\.provider === "vllm" && model\.id === "nemotron"\)/);
-    assert.match(patchedManaged, /if \(maxTokenBudget\.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens\) \{/,
-      'The configured model output ceiling remains enforced');
-    const condition = patchedManaged.match(/clampedMaxTokens > remainingBudget && !\(policy\.mode === "managed" && model\.api === "openai-completions" && model\.provider === "vllm" && model\.id === "nemotron"\)/)?.[0];
-    assert.ok(condition, 'Managed-only bypass condition must be present');
-    const shouldClamp = vm.compileFunction(`return (${condition});`,
-      ['policy', 'model', 'clampedMaxTokens', 'remainingBudget']);
-    assert.equal(shouldClamp({ mode: 'managed' },
-      { api: 'openai-completions', provider: 'vllm', id: 'nemotron' }, 8192, 847), false,
-    'Managed Nemotron keeps its configured output for the exact tokenizer');
-    assert.equal(shouldClamp({ mode: 'direct' },
-      { api: 'openai-completions', provider: 'vllm', id: 'nemotron' }, 8192, 847), true,
-    'The managed bypass predicate does not cover direct mode');
-    assert.equal(shouldClamp({ mode: 'managed' },
-      { api: 'openai-completions', provider: 'other', id: 'nemotron' }, 8192, 847), true,
-    'Other managed providers retain heuristic clamping');
-    assert.equal(shouldClamp({ mode: 'managed' },
-      { api: 'openai-completions', provider: 'vllm', id: 'other' }, 8192, 847), true,
-    'Other vLLM models retain heuristic clamping');
-    assert.equal(patchManagedNemotronContextClamp(managedSource).split('managed Nemotron exact-token guard').length, 2);
-    for (const broken of [
-      managedSource.replace('if (clampedMaxTokens > remainingBudget) {', 'if (true) {'),
-      managedSource + managedSource,
-      managedSource.replace('const estimatedInputTokens = estimateOpenAICompletionsInputTokens(params);', ''),
-      managedSource.replace('if (maxTokenBudget.clampToModelMaxTokens && clampedMaxTokens !== void 0 && modelMaxTokens !== void 0 && clampedMaxTokens > modelMaxTokens) {', 'if (true) {'),
-      patchedManaged,
-    ]) assert.throws(() => patchManagedNemotronContextClamp(broken), /Expected unmodified/);
-    assert.equal(fs.readFileSync(path.join(directory, 'snfx-nemotron-exact-fetch.mjs'), 'utf8'),
-      fs.readFileSync(path.join(__dirname, '../integrations/openclaw/nemotron-exact-fetch.mjs'), 'utf8'));
-    assert.equal(fs.readFileSync(deferred, 'utf8'),
-      patchDeferredSearchExactOperation(patchDeferredResultProjection(deferredSource)));
-    assert.equal(fs.readFileSync(compaction, 'utf8'), patchCompactionThinkingOverride(compactionSource));
-    assert.equal(fs.readFileSync(admission, 'utf8'), patchUnknownDirectToolRecovery(admissionSource));
-    for (const file of [simple, managed, deferred, compaction, admission, path.join(directory, 'snfx-nemotron-exact-fetch.mjs')]) {
+    const expected = [
+      patchDeferredSearchExactOperation(patchDeferredResultProjection(deferredSource)),
+      patchCompactionThinkingOverride(compactionSource), patchUnknownDirectToolRecovery(admissionSource),
+    ];
+    for (const [index, [name]] of inputs.entries()) {
+      const file = path.join(root, 'dist', name);
+      assert.equal(fs.readFileSync(file, 'utf8'), expected[index]);
       const syntax = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
       assert.equal(syntax.status, 0, `Patched compiled module must parse: ${syntax.stderr}`);
     }
-    const patched = fs.readFileSync(simple, 'utf8');
-    assert.throws(() => patchRelease(root), /already patched/);
-    assert.equal(fs.readFileSync(simple, 'utf8'), patched);
-    assert.equal(fs.readFileSync(managed, 'utf8'), patchedManaged);
+    assert.deepEqual(fs.readdirSync(directory).sort(), transports.toSorted(),
+      'Generic runtime patches do not install provider fetch wrappers');
+    for (const name of transports) assert.equal(fs.readFileSync(path.join(directory, name), 'utf8'), nativeTransport,
+      'Native transport and context-clamp behavior remains untouched');
+    const before = inputs.map(([name]) => fs.readFileSync(path.join(root, 'dist', name), 'utf8'));
+    assert.throws(() => patchRelease(root), /Expected unmodified/);
+    assert.deepEqual(inputs.map(([name]) => fs.readFileSync(path.join(root, 'dist', name), 'utf8')), before);
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.7' }));
     assert.throws(() => patchRelease(root), /Only qualified OpenClaw/);
   } finally {
@@ -628,73 +511,5 @@ if (clampedMaxTokens > remainingBudget) {
     console.log('Actual installed native admission: conditional recovery, unchanged directory/declared calls, zero execution and drift controls passed.');
   }
   checkReleasePatcher();
-  const { withNemotronExactBudget } = await import('../integrations/openclaw/nemotron-exact-fetch.mjs');
-  async function run({ count = 24576, output = 8192, invalid = false, truncated = false,
-    requestInput = false, inspectError } = {}) {
-    let sent = 0;
-    const model = { provider: 'vllm', api: 'openai-completions', id: 'nemotron',
-      baseUrl: 'http://127.0.0.1:18000/v1', maxTokens: 8192, contextWindow: 32768 };
-    const body = JSON.stringify({ model: 'nemotron', messages: [{ role: 'user', content: 'fixture' }],
-      max_tokens: output, stream: true, tools: [{ type: 'function' }], chat_template_kwargs: { enable_thinking: true },
-      ...(truncated ? { truncate_prompt_tokens: 100 } : {}) });
-    const complete = async (input, init) => {
-      sent++;
-      assert.equal(input instanceof Request ? await input.text() : init.body, body);
-      return Response.json({ ok: true });
-    };
-    const wrapper = withNemotronExactBudget(model, complete, async (url, init) => {
-      assert.equal(url.pathname, '/tokenize');
-      const payload = JSON.parse(init.body);
-      assert.equal(payload.chat_template_kwargs.enable_thinking, true);
-      assert.equal(payload.stream, false);
-      assert.equal(payload.tools.length, 1);
-      return Response.json({ count, max_model_len: 32768, tokens: Array(invalid ? 0 : count).fill(1) });
-    });
-    const url = model.baseUrl + '/chat/completions';
-    const response = requestInput
-      ? await wrapper(new Request(url, { method: 'POST', body }))
-      : await wrapper(url, { method: 'POST', body });
-    if (inspectError) await inspectError(await response.json());
-    return { status: response.status, sent };
-  }
-  assert.deepEqual(await run(), { status: 200, sent: 1 });
-  assert.deepEqual(await run({ requestInput: true }), { status: 200, sent: 1 });
-  assert.deepEqual(await run({ count: 24481, output: 847 }), { status: 200, sent: 1 },
-    'Fetch guard preserves an already-clamped request; it cannot recover the original budget');
-  assert.deepEqual(await run({ count: 24481, output: 8192 }), { status: 200, sent: 1 },
-    'Measured Keeper input fits the unchanged full output budget under exact tokenization');
-  for (const options of [{ count: 24577 }, { output: 8193 }, { output: 0 }, { output: 1.5 },
-    { invalid: true }, { truncated: true }]) {
-    assert.deepEqual(await run(options), { status: 400, sent: 0 });
-  }
-  let overflow;
-  await run({ count: 24931, inspectError: value => { overflow = value.error; } });
-  assert.equal(overflow.code, 'context_length_exceeded');
-  assert.equal(overflow.message, "This model's maximum context length is 32768 tokens. However, your messages resulted in 33123 tokens (exact input 24931 plus reserved output 8192).");
-  if (process.argv[2] === '--native-overflow') {
-    const { pathToFileURL } = require('node:url');
-    const root = process.argv[3];
-    assert.ok(root, 'Pass the actual installed native dist directory');
-    const classifier = await import(pathToFileURL(path.join(root, 'classify-BRO0f9Sd.mjs')).href);
-    const helpers = await import(pathToFileURL(path.join(root, 'embedded-agent-helpers-BdPRoYnS.mjs')).href);
-    const patterns = await import(pathToFileURL(path.join(root, 'message-patterns-DU8N-ZQt.mjs')).href);
-    const accepted = message => {
-      assert.equal(classifier.r(message), true);
-      assert.equal(classifier.t(message), 'context_overflow');
-      assert.equal(patterns.d(message), false, 'Recoverable overflow is not a request-size ceiling');
-      assert.equal(helpers._(message), 33123);
-    };
-    accepted('400 ' + overflow.message);
-    assert.throws(() => accepted('400 Context window exceeded: exact input 24931 plus reserved output 8192 exceeds 32768.'),
-      assert.AssertionError, 'The old error contract must reproduce the missed native overflow classification');
-    assert.equal(classifier.r('rate limit TPM exceeded'), false);
-    console.log('Native exact-overflow classification and observed-token extraction passed; old-message negative control failed as expected.');
-  }
-  const fetch = () => {};
-  assert.equal(withNemotronExactBudget({ provider: 'other' }, fetch), fetch);
-  console.log('Native deferred projection: lossless JSON, nonidentical/adversarial/image/error/receipt and drift controls passed.');
-  console.log('Native discovery: exact MCP operation, native ID precedence, visibility, ambiguity and drift controls passed.');
-  console.log('Native admission: conditional deferred recovery, unchanged refusal/directory/declared calls, zero execution and atomic anchor controls passed.');
-  console.log('Native compaction: explicit off precedence, unchanged on/default/unknown-provider and anchor controls passed.');
-  console.log('Nemotron exact fetch: exact boundary, unchanged thinking/tools, overflow and malformed/truncated controls passed.');
+  console.log('Generic runtime patches: compaction, deferred projection/search, admission and transactional native-owner controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

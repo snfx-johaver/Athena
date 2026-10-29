@@ -23,9 +23,11 @@ function nativeFunction(source, name, bindings) {
     Object.keys(bindings))(...Object.values(bindings));
 }
 
-function providerModule(file, bindings, names) {
+function providerModule(file, bindings) {
   const source = fs.readFileSync(path.join(root, 'extensions', 'vllm', file), 'utf8');
   const withoutImports = source.replace(/^import[\s\S]*?from\s+["'][^"']+["'];\s*/gm, '');
+  const names = [...withoutImports.matchAll(/^export (?:async )?function (\w+)\(/gm)].map(match => match[1]);
+  assert.ok(names.length, 'Native provider must expose function exports');
   const js = stripTypeScriptTypes(withoutImports, { mode: 'transform' }).replace(/^export /gm, '');
   return vm.compileFunction(`${js}\nreturn {${names.join(',')}};`,
     Object.keys(bindings))(...Object.values(bindings));
@@ -43,15 +45,14 @@ function providerModule(file, bindings, names) {
   const policy = providerModule('thinking-policy.ts', {
     normalizeProviderId: metadata.normalizeProviderId,
     resolveEffortThinkingProfile: thinking.resolveEffortThinkingProfile,
-  }, ['resolveVllmEffortProfile', 'resolveVllmQwenThinkingFormatFromCompat',
-    'isVllmNemotronThinkingModel', 'resolveThinkingProfile']);
+  });
   const provider = providerModule('stream.ts', {
     ...policy, normalizeProviderId: metadata.normalizeProviderId,
     resolveOpenAIRequestReasoning: llm.resolveOpenAIRequestReasoning,
     composeProviderStreamWrappers: shared.composeProviderStreamWrappers,
     createPayloadPatchStreamWrapper: shared.createPayloadPatchStreamWrapper,
     setQwenChatTemplateThinking: shared.setQwenChatTemplateThinking,
-  }, ['wrapVllmProviderStream']);
+  });
   const transportSource = fs.readFileSync(path.join(root,
     'node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs'), 'utf8');
   const applyReasoning = nativeFunction(transportSource, 'applyCompletionsReasoningAndRouting', {});

@@ -7,10 +7,13 @@ const Module = require('node:module');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
+const deleted = new Set(execFileSync('git', ['ls-files', '-z', '--deleted'],
+  { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean));
 const files = [...new Set(execFileSync('git',
   ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
   { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))]
-  .filter(file => /\.(?:js|cjs|mjs)$/.test(file) && !file.startsWith('public/'));
+  .filter(file => /\.(?:js|cjs|mjs)$/.test(file) && !file.startsWith('public/')
+    && !deleted.has(file));
 if (!files.includes('server.js') || !files.some(file => file.startsWith('lib/'))) {
   throw new Error('Server syntax enumeration missed required source files');
 }

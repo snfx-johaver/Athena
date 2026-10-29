@@ -151,7 +151,7 @@ async function backend() {
     assert.equal(forge.agentId, 'forge');
     const createdBinding = await repository.getMetadata('alice', forge.id);
     assert(createdBinding.native_session_key.startsWith('agent:forge:snfx-web-'));
-    await service.patch('alice', forge.id, { model: 'vllm/nemotron' });
+    await service.patch('alice', forge.id, { model: 'vllm/local-fixture' });
     await service.patch('alice', forge.id, { model: '' });
     const thinkingOn = await service.patch('alice', forge.id, { thinkingLevel: 'low' });
     assert.equal(thinkingOn.conversation.thinkingLevel, 'low');

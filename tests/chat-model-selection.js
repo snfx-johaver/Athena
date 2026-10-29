@@ -17,7 +17,7 @@ const integrations = {
   openaiModel: 'gpt-4.1',
   anthropicModel: 'claude-sonnet-4-20250514',
 };
-const available = ['qwen3:8b', 'nemotron', 'llama3.2:latest'];
+const available = ['qwen3:8b', 'local-fixture', 'llama3.2:latest'];
 const isChatCapable = model => !model.includes('embed');
 
 assert.equal(DEFAULT_MODELS.local, '');
@@ -37,19 +37,19 @@ for (const stale of ['qwen3:8b', 'qwen3.6:27b']) {
 assert.equal(selectChatModel({
   provider: 'local', requestedModel: 'qwen3:8b', integrations,
   availableLocalModels: ['qwen3:8b', 'llama3.2:latest'],
-}).model, 'qwen3:8b', 'an installed requested model does not depend on Nemotron');
+}).model, 'qwen3:8b', 'an installed requested model does not depend on a second local model');
 assert.equal(selectChatModel({
   provider: 'local', integrations: {}, availableLocalModels: available,
 }).reason, 'model_not_configured', 'missing configuration must not invent a local model');
 
 const topLevelCatalogue = normalizeLocalModelCatalogue(
-  ['qwen3:8b', 'nemotron', { name: 'llama3.2:latest' }, { id: 'mistral:latest', owned_by: 'local' }],
+  ['qwen3:8b', 'local-fixture', { name: 'llama3.2:latest' }, { id: 'mistral:latest', owned_by: 'local' }],
   isChatCapable
 );
 assert.deepStrictEqual(topLevelCatalogue.models, [...available, 'mistral:latest']);
 assert.deepStrictEqual(topLevelCatalogue.entries, [
   { id: 'qwen3:8b' },
-  { id: 'nemotron' },
+  { id: 'local-fixture' },
   { name: 'llama3.2:latest', id: 'llama3.2:latest' },
   { id: 'mistral:latest', owned_by: 'local' },
 ]);
@@ -292,7 +292,7 @@ const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const admin = fs.readFileSync(path.join(root, 'public/js/admin.js'), 'utf8');
 const selectionSource = fs.readFileSync(path.join(root, 'lib/chatModelSelection.js'), 'utf8');
-const changedDefault = selectionSource.replace("return model;", "return model || 'nemotron';");
+const changedDefault = selectionSource.replace("return model;", "return model || 'local-fixture';");
 assert.notEqual(changedDefault, selectionSource, 'mutation control must actually change the default');
 const mutant = { exports: {} };
 new Function('module', changedDefault)(mutant);
@@ -340,15 +340,15 @@ assert.ok(resolveChatModelStateSource);
 const resolveChatModelState = new Function(
   `${resolveChatModelStateSource}; return resolveChatModelState;`
 )();
-const modelsFirst = resolveChatModelState('', '', ['llama3.2:latest', 'nemotron'], false);
+const modelsFirst = resolveChatModelState('', '', ['llama3.2:latest', 'local-fixture'], false);
 assert.strictEqual(modelsFirst, '');
 assert.strictEqual(
-  resolveChatModelState(modelsFirst, 'nemotron', ['llama3.2:latest', 'nemotron'], false),
-  'nemotron',
+  resolveChatModelState(modelsFirst, 'local-fixture', ['llama3.2:latest', 'local-fixture'], false),
+  'local-fixture',
   'models-first then config must leave the visible and requested model on the configured model'
 );
 assert.strictEqual(
-  resolveChatModelState('qwen3:8b', 'qwen3:8b', ['llama3.2:latest', 'nemotron'], false),
+  resolveChatModelState('qwen3:8b', 'qwen3:8b', ['llama3.2:latest', 'local-fixture'], false),
   'qwen3:8b',
   'an unavailable configured model remains visible instead of selecting a different installed model'
 );
@@ -359,22 +359,22 @@ assert.strictEqual(
 );
 assert.equal(resolveChatModelState('qwen3.6:27b', 'qwen3:8b', available, true), 'qwen3.6:27b',
   'deliberate model pins are preserved, including unavailable models');
-assert.equal(resolveChatModelState('llama3.2:latest', 'nemotron', available, true), 'llama3.2:latest',
+assert.equal(resolveChatModelState('llama3.2:latest', 'local-fixture', available, true), 'llama3.2:latest',
   'deliberate supported alternatives are preserved');
-assert.equal(resolveChatModelState('qwen3:8b', 'nemotron', ['qwen3:8b'], true), 'qwen3:8b',
+assert.equal(resolveChatModelState('qwen3:8b', 'local-fixture', ['qwen3:8b'], true), 'qwen3:8b',
   'an explicit installed Qwen selection is preserved');
 const localPickerFilter = server.match(/data:\s*(catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\))/);
 assert.ok(localPickerFilter);
 const pickerEntries = new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
-  { entries: [{ id: 'qwen3.6:27b' }, { id: 'qwen3:8b' }, { id: 'nemotron' }, { id: 'llama3.2:latest' }] },
+  { entries: [{ id: 'qwen3.6:27b' }, { id: 'qwen3:8b' }, { id: 'local-fixture' }, { id: 'llama3.2:latest' }] },
   isChatCapable
 );
-assert.deepEqual(pickerEntries.map(entry => entry.id), ['qwen3.6:27b', 'qwen3:8b', 'nemotron', 'llama3.2:latest']);
+assert.deepEqual(pickerEntries.map(entry => entry.id), ['qwen3.6:27b', 'qwen3:8b', 'local-fixture', 'llama3.2:latest']);
 assert.deepEqual(new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
   { entries: [{ id: 'qwen3:8b' }] }, isChatCapable
-), [{ id: 'qwen3:8b' }], 'the picker exposes installed Qwen without inventing Nemotron');
+), [{ id: 'qwen3:8b' }], 'the picker exposes installed Qwen without inventing another model');
 assert.match(app, /missingLocalOption\.textContent = currentModel \+ ' \(unavailable\)'/);
 assert.doesNotMatch(app, /dolphin-2\.6-mistral-7b/i);
 assert.match(server, /resolveRequestChatModel\(\s*provider,\s*requestedModel/);
@@ -431,23 +431,20 @@ assert.match(
 );
 
 async function runAtomicityControls() {
-  const { localChatEndpoint } = require('../lib/aiChatOptions');
   const resolverSource = extractFunction(server, 'resolveRequestChatModel');
   assert.ok(resolverSource);
   const routeCalls = [];
-  let liveModels = ['nemotron'];
+  let liveModels = ['local-fixture'];
   let nativeAdmission = { ok: true };
-  const runtime = { env: { NEMOTRON_BASE_URL: 'http://vllm:8000' } };
   const resolveModel = new Function(
-    'process', 'localChatEndpoint', 'getLocalAIBase', 'getLocalAIKey',
+    'getLocalAIBase', 'getLocalAIKey',
     'loadLocalChatModels', 'selectChatModel', 'isChatCapableModelId', 'validateOpenclawModel',
-    'configuredModel',
     `return async ${resolverSource};`
-  )(runtime, localChatEndpoint, () => 'http://ollama:11434', () => 'ollama-key',
+  )(() => 'http://ollama:11434', () => 'ollama-key',
     async (signal, options) => {
       routeCalls.push(options);
       return { ok: true, models: liveModels };
-    }, selectChatModel, isChatCapable, async () => nativeAdmission, configuredModel);
+    }, selectChatModel, isChatCapable, async () => nativeAdmission);
   const nativeModel = await resolveModel('openclaw', 'github-copilot/gpt-5-mini', integrations);
   assert.strictEqual(nativeModel.model, 'github-copilot/gpt-5-mini');
   assert.strictEqual(nativeModel.reconciled, false);
@@ -456,12 +453,12 @@ async function runAtomicityControls() {
   nativeAdmission = { ok: false, status: 422, reason: 'model_unavailable' };
   assert.strictEqual((await resolveModel('openclaw', 'unknown/model', integrations)).status, 422);
   assert.strictEqual((await resolveModel('openclaw', '', integrations)).model, '');
-  const selectedNemotron = await resolveModel('local', 'nemotron', integrations);
-  assert.strictEqual(selectedNemotron.model, 'nemotron');
-  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });
-  for (const config of [{ localaiChatModel: 'nemotron' }]) {
-    assert.strictEqual((await resolveModel('local', '', config)).model, 'nemotron');
-    assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://vllm:8000', apiKey: '' });
+  const selectedLocal = await resolveModel('local', 'local-fixture', integrations);
+  assert.strictEqual(selectedLocal.model, 'local-fixture');
+  assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
+  for (const config of [{ localaiChatModel: 'local-fixture' }]) {
+    assert.strictEqual((await resolveModel('local', '', config)).model, 'local-fixture');
+    assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
   }
   liveModels = ['qwen3:8b'];
   assert.strictEqual((await resolveModel('local', 'qwen3:8b', integrations)).model, 'qwen3:8b');
@@ -471,11 +468,9 @@ async function runAtomicityControls() {
   liveModels = ['llama3.2:latest'];
   assert.strictEqual((await resolveModel('local', 'llama3.2:latest', integrations)).model, 'llama3.2:latest');
   assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
-  const missingNemotron = await resolveModel('local', 'nemotron', integrations);
-  assert.strictEqual(missingNemotron.ok, false);
-  assert.strictEqual(missingNemotron.reason, 'model_unavailable');
-  delete runtime.env.NEMOTRON_BASE_URL;
-  assert.strictEqual((await resolveModel('local', 'nemotron', integrations)).status, 424);
+  const missingLocal = await resolveModel('local', 'local-fixture', integrations);
+  assert.strictEqual(missingLocal.ok, false);
+  assert.strictEqual(missingLocal.reason, 'model_unavailable');
 
   async function combinedSave(catalogue) {
     let persistedSocialSettings = '{"redis":{"host":"sentinel","port":6379}}';

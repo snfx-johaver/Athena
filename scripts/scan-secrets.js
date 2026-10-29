@@ -7,11 +7,14 @@ const { execFileSync } = require('node:child_process');
 async function main() {
   const root = path.join(__dirname, '..');
   const { runSecretLint } = await import('secretlint');
+  const deleted = new Set(execFileSync('git', ['ls-files', '-z', '--deleted'],
+    { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean));
   const files = [...new Set(execFileSync('git',
     ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
     { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))]
     .filter(file => {
       const full = path.join(root, file);
+      if (deleted.has(file)) return false;
       if (!fs.lstatSync(full).isFile()) throw new Error(`Cannot scan non-regular file: ${file}`);
       return !fs.readFileSync(full).includes(0);
     });

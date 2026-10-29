@@ -24,7 +24,7 @@ async function main() {
     selectedOpenclawModel: '', openclawModelError: '',
     openclawModelEntries: [
       { id: 'github-copilot/gpt-5-mini', name: 'GPT-5 mini', dataBoundary: 'cloud' },
-      { id: 'vllm/nemotron', name: 'Nemotron', dataBoundary: 'runtime' },
+      { id: 'vllm/local-fixture', name: 'Local fixture', dataBoundary: 'runtime' },
       { id: 'vllm/other', name: 'Other', dataBoundary: 'runtime' },
       { id: 'ollama/qwen3.5:27b-q4_K_M', name: 'Qwen3.5 27B', dataBoundary: 'runtime' },
       { id: 'custom/model', name: 'Custom', dataBoundary: 'runtime' },
@@ -33,7 +33,7 @@ async function main() {
   };
   vm.runInNewContext(`${shipped('renderChatModelOptions')}; renderChatModelOptions();`, pickerContext);
   assert.deepEqual(modelPicker.options.map(option => option.textContent), [
-    'Auto (default)', 'Cloud · GPT-5 mini', 'Local · Nemotron', 'Local · Other',
+    'Auto (default)', 'Cloud · GPT-5 mini', 'Local · Local fixture', 'Local · Other',
     'Local · Qwen3.5 27B', 'Runtime · Custom',
   ]);
   assert.equal(modelPicker.value, '');
@@ -45,7 +45,7 @@ async function main() {
   pickerContext.openclawModelError = 'Catalogue is offline';
   vm.runInNewContext('renderChatModelOptions()', pickerContext);
   assert.equal(modelPicker.options[0].textContent, 'Auto (default)');
-  assert.equal(modelPicker.options.some(option => option.value === 'vllm/nemotron'), false,
+  assert.equal(modelPicker.options.some(option => option.value === 'vllm/local-fixture'), false,
     'a missing model is not injected into the native catalogue');
   assert.equal(modelPicker.options.find(option => option.value === 'github-copilot/gpt-5-mini').disabled, true);
   assert.equal(modelPicker.value, 'github-copilot/gpt-5-mini', 'Catalogue loss cannot silently replace an override with Auto');
@@ -83,7 +83,7 @@ async function main() {
     updateConversationMetadata: () => { saved++; }, publishFrostChatRoute: () => { published++; },
   };
   vm.runInNewContext(app.slice(changeStart, changeEnd), changeContext);
-  for (const model of ['vllm/nemotron', 'github-copilot/gpt-5-mini', '']) {
+  for (const model of ['vllm/local-fixture', 'github-copilot/gpt-5-mini', '']) {
     modelPicker.value = model;
     onChange();
     assert.equal(changeContext.selectedOpenclawModel, model);
@@ -97,7 +97,7 @@ async function main() {
   const saveContext = {
     nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     currentConversationId: 'conversation-a', currentConversationTitle: 'Fixture',
-    selectedOpenclawModel: 'vllm/nemotron', interactionMode: 'agent', currentProvider: 'openclaw',
+    selectedOpenclawModel: 'vllm/local-fixture', interactionMode: 'agent', currentProvider: 'openclaw',
     historyWriteChain: Promise.resolve(), historyHeaders: () => ({}), historyStatus: {},
     console: { error() {} }, window: { snfxCsrfFetch: async (url, init) => {
       writes.push({ url, body: JSON.parse(init.body) });
@@ -110,7 +110,7 @@ async function main() {
   saveContext.selectedOpenclawModel = '';
   await firstSave;
   assert.equal(writes[0].url, '/api/frost/conversations/conversation-a');
-  assert.equal(writes[0].body.model, 'vllm/nemotron', 'A queued save captures its original conversation and model');
+  assert.equal(writes[0].body.model, 'vllm/local-fixture', 'A queued save captures its original conversation and model');
   await saveContext.updateConversationMetadata();
   assert.equal(writes[1].url, '/api/frost/conversations/conversation-b');
   assert.equal(writes[1].body.model, '');
@@ -141,18 +141,18 @@ async function main() {
     fetch: async url => ({ ok: true, json: async () => ({
       conversation: {
         id: url.split('/').at(-1), mode: 'agent', provider: 'openclaw', title: 'Fixture', messages: [],
-        model: url.endsWith('/local') ? 'vllm/nemotron' : url.endsWith('/cloud') ? 'github-copilot/gpt-5-mini' : '',
+        model: url.endsWith('/local') ? 'vllm/local-fixture' : url.endsWith('/cloud') ? 'github-copilot/gpt-5-mini' : '',
       },
     }) }),
   };
   vm.runInNewContext(shipped('openConversation'), resumeContext);
   for (const id of ['local', 'cloud', 'auto']) await resumeContext.openConversation(id);
-  assert.deepEqual(restoredModels, ['vllm/nemotron', 'github-copilot/gpt-5-mini', '']);
+  assert.deepEqual(restoredModels, ['vllm/local-fixture', 'github-copilot/gpt-5-mini', '']);
   assert.equal(resumeContext.currentConversationId, 'auto');
   let startFresh;
   Object.assign(resumeContext, {
     newConversationBtn: { addEventListener: (_name, callback) => { startFresh = callback; } },
-    selectedOpenclawModel: 'vllm/nemotron', conversationCache: [],
+    selectedOpenclawModel: 'vllm/local-fixture', conversationCache: [],
     renderConversationList() {}, setHistoryDrawer() {}, inputEl: { focus() {} },
     interactionMode: 'direct', currentProvider: 'local',
   });
@@ -176,7 +176,7 @@ async function main() {
     currentProvider: 'openclaw', interactionMode: 'agent', selectedOpenclawModel: '',
     window: { SNFXNativeAgentModeEnabled: true }, openclawModelError: '',
     openclawModelEntries: [
-      { id: 'vllm/nemotron', dataBoundary: 'runtime' },
+      { id: 'vllm/local-fixture', dataBoundary: 'runtime' },
       { id: 'github-copilot/gpt-5-mini', dataBoundary: 'cloud' },
       { id: 'ollama/qwen3.5:27b-q4_K_M', dataBoundary: 'runtime' },
       { id: 'custom/model', dataBoundary: 'runtime' },
@@ -185,7 +185,7 @@ async function main() {
   };
   vm.runInNewContext(dispatch, dispatchContext);
   for (const surface of ['text', 'voice']) {
-    for (const model of ['', 'vllm/nemotron', 'ollama/qwen3.5:27b-q4_K_M', 'custom/model', 'github-copilot/gpt-5-mini']) {
+    for (const model of ['', 'vllm/local-fixture', 'ollama/qwen3.5:27b-q4_K_M', 'custom/model', 'github-copilot/gpt-5-mini']) {
       dispatchContext.selectedOpenclawModel = model;
       assert.equal(await dispatchContext.doAgentTask('fixture', surface), model);
     }
@@ -194,7 +194,7 @@ async function main() {
   }
   assert.equal(refused.length, 2);
   assert.ok(refused.every(message => /No task was started/.test(message)));
-  dispatchContext.selectedOpenclawModel = 'vllm/nemotron';
+  dispatchContext.selectedOpenclawModel = 'vllm/local-fixture';
   dispatchContext.openclawModelError = 'Catalogue offline';
   assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), null);
   dispatchContext.selectedOpenclawModel = '';
@@ -211,7 +211,7 @@ async function main() {
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   try {
     const url = `http://127.0.0.1:${server.address().port}/conversations`;
-    for (const model of [null, 12, '../bad', 'vllm/../nemotron']) {
+    for (const model of [null, 12, '../bad', 'vllm/../local-fixture']) {
       const response = await fetch(url, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ mode: 'agent', provider: 'openclaw', model }),
@@ -219,7 +219,7 @@ async function main() {
       assert.equal(response.status, 400);
     }
     assert.equal(creates, 0, 'Malformed model overrides never reach storage');
-    for (const model of ['', 'vllm/nemotron', 'github-copilot/gpt-5-mini']) {
+    for (const model of ['', 'vllm/local-fixture', 'github-copilot/gpt-5-mini']) {
       const response = await fetch(url, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ mode: 'agent', provider: 'openclaw', model }),

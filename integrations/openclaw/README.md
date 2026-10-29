@@ -28,7 +28,7 @@ wrappers. The Frost conversation Thinking control uses native session
 settings for both typed and voice turns; binary providers show Off/On rather
 than invented reasoning levels.
 
-An isolated real-native qualification with a local Nemotron model and copied
+An earlier isolated real-native qualification with a local Nemotron model and copied
 Frost guidance passed all twelve repeated direct-answer, nested-tool and
 source-unavailable cases with thinking off. Three explicit-On cases also
 passed with the actual inference flag enabled. In the repeated off runs,
@@ -36,7 +36,8 @@ the simple answer's median first visible content was 364 ms and median
 completion was 579 ms. These are model-request measurements, not browser,
 voice or production end-to-end guarantees, nor proof of arbitrary external
 tool reliability. No speech, GPU, serving-capacity or architecture changes
-are required by this candidate.
+were required by that candidate. This is historical evidence for the retired
+model, not qualification of the current Ollama model.
 
 Production tool reliability remains unqualified. A later owned weather trace
 showed successful discovery followed by a bare `web_search` call in tools mode,
@@ -96,12 +97,11 @@ Keep that optional precheck disabled: a production pilot
 rejected a first weather lookup with a 28,942-token estimate after a measured
 13,196-token initial request, before the next request reached the exact guard.
 Enabling it is not qualified for this model/runtime combination.
-The existing final rendered Nemotron
-tokenizer guard remains authoritative before completion dispatch; its diagnostic
-records input/output/context token counts and tokenizer duration, never prompt,
-tool arguments or retrieved content. These measurements do not measure queue,
-generation or end-to-end UI latency. Native compaction still preserves stored
-history; no transcript reset, action replay or permission bypass is introduced.
+The retired model's exact-tokenizer guard is no longer installed by the image
+recipe. Native transport context controls remain unchanged. Token measurements
+do not measure queue, generation or end-to-end UI latency. Native compaction
+still preserves stored history; no transcript reset, action replay or permission
+bypass is introduced.
 
 The installed runtime does not expose a generic task-sized execution-envelope
 setting. No such setting, per-question router, automatic model switch or
@@ -884,23 +884,13 @@ provisioning, trust, staged scope, acceptance and rollback. Do not remove live
 hub upstreams merely because an API probe succeeds: first verify the installed
 GRID tools and the authenticated SNFX result path.
 
-## Legacy direct vLLM compatibility
+## Local model configuration
 
-This adapter is optional compatibility tooling, not the current local default.
-Leave `NEMOTRON_BASE_URL` unset when no Nemotron deployment is selected. Local
-chat and writing use their explicit Admin settings; browser planning uses its
-deployment environment. Native model selection uses the Gateway catalogue.
-
-Set `NEMOTRON_BASE_URL` on the SNFX server to the deployed vLLM HTTP origin
-(an optional `/v1` suffix is accepted). Frost's local model catalogue adds
-`nemotron` only when that endpoint advertises it. Selecting it routes ordinary
-chat, streaming voice chat and MCP chat calls to vLLM without forwarding the
-Ollama API key. Other models keep their existing endpoint and default.
-Nemotron requests disable thinking and reserve at most 1024 output tokens;
-vLLM enforces its deployed 8192-token context ceiling. Oversized requests fail
-explicitly; this direct route does not install experimental OpenClaw compaction
-or exact-token adapters. An unavailable selected Nemotron never silently routes
-to an Ollama model.
+Local chat and writing use their explicit Admin settings and Ollama endpoint;
+browser planning uses its deployment environment. Native model selection uses
+the Gateway catalogue. No separate model-specific endpoint or catalogue entry
+is injected by SNFX, and an unavailable explicit model never silently switches
+to another model.
 
 ## Native OpenClaw model selection and Copilot account
 
@@ -922,18 +912,18 @@ keep their existing checks.
 
 Defaults, fallback chains and the ENVOY publisher's singleton completion-model
 allowlist are deployment configuration, not repository-wide model constants.
-The picker neither hides Qwen nor injects Nemotron when it is absent from the
+The picker neither hides installed models nor injects models absent from the
 native catalogue. An unavailable explicit choice remains unavailable rather
 than silently switching models.
 
 The 2026-10-27 deployment selected `ollama/qwen3.5:27b-q4_K_M` for all eleven
 native agents, the utility route and ENVOY draft inference. Direct chat,
 writing and the legacy browser worker also select that installed Ollama tag.
-Existing Sonnet fallback policies were preserved, including specialists'
-explicit empty fallback lists. Whisper returned to CUDA/float16. The old
-Nemotron service remains stopped with autostart disabled; retained transcripts,
-historical receipts and the dated qualification results below are not active
-model routes. These are installation observations, not reusable defaults or a
+Existing fallback policies were preserved, including specialists'
+explicit empty fallback lists. Whisper returned to CUDA/float16. The
+retired service is not an active model route; retained transcripts,
+historical receipts and the dated qualification results below are not current
+support. These are installation observations, not reusable defaults or a
 claim that every native action has been qualified with Qwen.
 
 The same day's latency review found that chat and memory embeddings shared an
@@ -953,7 +943,7 @@ or establish an end-to-end speedup for every question.
 #### Historical native deployment (2026-10-23)
 
 The deployed native OpenClaw default was `vllm/nemotron` for every configured
-agent, with no automatic model fallback. Qwen is removed from OpenClaw's
+agent, with no automatic model fallback. Qwen was removed from OpenClaw's
 configured provider catalogue; this does not delete Ollama model files or
 change the separate SNFX Direct/local and Scout/work-agent configurations.
 Explicit native Copilot selections remain available. The Nemotron deployment
@@ -993,9 +983,9 @@ argument decoder. An undeclared direct function has no parameter schema, so
 the parser retains `executive` as a string. A declared `tool_call` with
 `args: object` preserves nested objects; a known direct object schema is the
 positive control. No tool dispatch or model inference occurs. Run
-`python3 tests/nemotron-tool-parser-replay.py` in the installed vLLM environment,
+`python3 tests/openclaw-tool-parser-replay.py` in the installed vLLM environment,
 then pass its JSON output (or a fixture file) to
-`node tests/nemotron-tool-replay.cjs <installed-ai-dist> <fixture>`.
+`node tests/openclaw-tool-replay.cjs <installed-ai-dist> <fixture>`.
 An optional third argument, `<installed-native-dist>`, also exercises the
 installed Tool Search preparer with synthetic board parameters inside a correct
 `{id,args}` envelope. The native terminal decoder preserves that envelope, and
@@ -1086,36 +1076,15 @@ settings stop before invoking it, rather than falling back to legacy disk data.
 This helper grants no authority: only the specifically authorized read methods
 may be used while a production lane is held elsewhere.
 
-The existing exact-tokenizer fetch wrapper runs after native payload assembly;
-the supported `onPayload` callback also runs after the native heuristic clamp.
-The version-pinned 2026.10.6 image patch now skips only that context-estimate
-clamp when all four native conditions match: managed mode,
-`openai-completions`, provider `vllm`, model `nemotron`. The same build patch
-must install the managed client's exact-tokenizer wrapper; it refuses a missing
-wrapper anchor, changed model ceiling, changed estimator, unsupported version,
-ambiguous/repeated anchor or already-patched release. The preceding model
-`maxTokens` clamp remains intact. Exact tokenization still enforces
-`min(model.contextWindow, server max_model_len)` and rejects overflow before
-completion; it does not silently truncate or alter reasoning, tools or payload.
-Other managed requests that enter this native explicit-proxy heuristic retain
-it unless all four target conditions match. The compiled direct request builder
-does not run that heuristic; its output budget is unchanged, and the patched
-direct client still rejects exact-token overflow before completion. The image
-patch fails closed if either exact-token wrapper anchor is absent. The pinned
-package ships compiled `.mjs` transport files, not the
-upstream TypeScript source, so no TypeScript source file is patched.
-
-Offline controls cover the Keeper-measured 24481-input/8192-output case, the
-24577+8192 overflow, configured model output ceiling, heuristic retention for
-non-target managed requests on explicit-proxy endpoints, missing-wrapper and
-upstream-drift refusal, repeat application, and unchanged thinking/tool payloads. The offline
-`tests/nemotron-budget-builder-runtime.cjs <disposable-extracted-app-root>`
-qualifier applies the patch to a pristine extracted image copy and runs the
-actual compiled builder with both patched clients and mocked tokenizer/HTTP;
-it is not a production deployment or inference test. This corrects premature
-managed context estimation only; it does not solve Curator's wrong tool route
-or finalization exhausting its reasoning budget. The patch is source-controlled
-for image builds, not itself evidence of deployment.
+The model-specific exact-tokenizer fetch wrapper and context-estimate clamp
+bypass have been retired. The version-pinned image recipe leaves native
+transport fetches and output/context clamps unchanged; it does not select a
+model, alter output budgets or install a provider-specific request wrapper.
+The generic deferred-result, compaction, terminal, authority, continuity and
+maintenance patches remain. `tests/openclaw-runtime-patches.js` verifies
+preflight refusal before writes, overlapping native-owner preparation, source
+drift and unchanged transport files. These offline controls are not evidence
+of live model reliability or deployment.
 
 The corrected Nexus acceptance run on 2026-10-24 still failed before reading
 mail, calendar or task records. The exact guard rejected 24658 input plus 8192
@@ -1140,7 +1109,7 @@ Reconstructing the deferred envelope from the retained real catalogue reduces
 it from 19401 to 8345 UTF-8 bytes, preserving every catalogue field instead of
 crossing the native 16000-character text boundary. These are byte measurements,
 not tokenizer counts or proof that the whole job will fit. The already-enrolled
-`tests/nemotron-exact-fetch.js` includes positive, adversarial, native-wrapper
+`tests/openclaw-runtime-patches.js` includes positive, adversarial, native-wrapper
 error/receipt and patch-drift controls. This does not repair or qualify the
 native summarizer's reasoning-only exhaustion, change model/context/output
 budgets, authorize deployment or authorize another Nexus run.
@@ -1168,7 +1137,7 @@ closing the thinking prefix; its `force_nonempty_content` flag has no effect.
 This is a request-precedence correction, not proof of a successful summary or
 substantive Nexus publication.
 
-The already-enrolled `tests/nemotron-exact-fetch.js` covers native call-site
+The already-enrolled `tests/openclaw-runtime-patches.js` covers native call-site
 arguments, aliases, provider/capability exclusion and source-anchor refusal
 before any image write. The read-only offline qualifier
 `node tests/compaction-thinking-runtime.cjs <pristine-app-root>` additionally
@@ -1258,14 +1227,14 @@ starts and results; presentation-only item frames cannot replace them. Audit
 matching accepts the observed call's exact ID or its native `sha256:` digest,
 while retaining the exact run and tool-name checks.
 
-`OPENCLAW_ROOT_JSON_SCHEMA_ENABLED=true` opts default/Nemotron `task.route` and
+`OPENCLAW_ROOT_JSON_SCHEMA_ENABLED=true` opts default-model `task.route` and
 `turn.resolve` roots into a per-request native `responseFormat` JSON schema.
 Enable only after the reviewed native schema overlay is installed and verified;
 older Gateways reject the unknown field. This is not global model JSON mode.
 The closed response contains the complete answer/routing summary and only
 server-granted handoff IDs. Whole-response JSON is parsed strictly, without
 marker/fence repair; grant semantics and durable child execution remain
-server-validated. Other operations, explicit non-Nemotron model selections and
+server-validated. Other operations, explicit model selections and
 the default disabled state retain their existing receipt format. Malformed
 schema-mode output fails rather than retrying in a less constrained format.
 
@@ -1286,8 +1255,9 @@ fresh `OPENCLAW_STATE_DIR` for each experiment, with a separate
 `OPENCLAW_CONFIG_PATH`. Copy reviewed, private Talk guidance into that workspace;
 never replace canonical production bootstrap with synthetic test guidance.
 
-The profile retains the provider's 8192-token window and explicitly disables
-thinking for the `nemotron` alias. Its loopback gateway is separate from the
+The synthetic profile uses an 8192-token window and explicitly disables
+thinking for its `local-fixture` alias. Bind a compatible test service to that
+alias; it is not a production model selection. Its loopback gateway is separate from the
 production port. Tools are denied unless the offline `synthetic_lookup` fixture
 is explicitly provided. Cron, trigger scheduling, heartbeat and memory indexing
 are disabled in this memory-less test environment so old maintenance and

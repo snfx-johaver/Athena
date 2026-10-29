@@ -76,7 +76,6 @@ const {
   resolveReasoningEffort,
   buildLocalChatBody,
   stripReasoningEffort,
-  localChatEndpoint,
 } = require('./lib/aiChatOptions');
 const {
   configuredModel,
@@ -3011,9 +3010,8 @@ function architectureConfiguration() {
         openclaw: provider('openclaw', null),
       },
       origins: {
-        local: origin(configuredModel('local', int) === 'nemotron' ? process.env.NEMOTRON_BASE_URL : endpoints.ollamaUrl),
+        local: origin(endpoints.ollamaUrl),
         ollama: origin(endpoints.ollamaUrl),
-        vllm: origin(process.env.NEMOTRON_BASE_URL),
         search: origin(endpoints.searxngUrl),
         whisper: origin(endpoints.sttUrl),
         xtts: origin(endpoints.xttsUrl),
@@ -3029,7 +3027,6 @@ function architectureConfiguration() {
         homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
       },
       endpointSources: {
-        vllm: process.env.NEMOTRON_BASE_URL ? 'environment' : 'not configured',
         ollama: endpointEvidence.ollamaUrl.source,
         search: endpointEvidence.searxngUrl.source,
         whisper: endpointEvidence.sttUrl.source,
@@ -3045,7 +3042,7 @@ function architectureConfiguration() {
         origin: origin(server.url),
       })),
       hubCandidates: (endpoints.hubOrigins || []).map(origin).filter(Boolean),
-      localBackend: configuredModel('local', int) === 'nemotron' ? 'vllm' : 'ollama',
+      localBackend: 'ollama',
       links: readInfraLinks().links.filter(link => link.name && origin(link.url))
         .map(link => ({ name: link.name, origin: origin(link.url),
           state: /^(open ?web ?ui|mcpo)$/i.test(link.name.trim()) ? 'retired-reference' : 'configured' })),
@@ -6057,14 +6054,10 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
       integrations: updated,
       isChatCapable: isChatCapableModelId,
       loadCatalogue: () => {
-        if (updated.localaiChatModel === 'nemotron' && !process.env.NEMOTRON_BASE_URL) {
-          return Promise.resolve({ ok: false, reason: 'model_catalog_unavailable' });
-        }
-        return loadLocalChatModels(undefined, localChatEndpoint(updated.localaiChatModel, {
+        return loadLocalChatModels(undefined, {
           baseUrl: updated.localaiUrl || process.env.LOCALAI_BASE_URL || '',
           apiKey: updated.localaiKey || process.env.LOCALAI_API_KEY || '',
-          nemotronUrl: process.env.NEMOTRON_BASE_URL,
-        }));
+        });
       },
     });
     if (!admission.ok) {
@@ -6533,7 +6526,7 @@ const modelWarmer = createModelWarmer({
   getModel: () => {
     const settings = readJSON('settings.json');
     const model = configuredModel('local', settings.integrations);
-    return model === 'nemotron' ? '' : model;
+    return model;
   },
   getApiKey: getLocalAIKey,
   onResult: (r) => {
@@ -6919,15 +6912,9 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
   }
   let availableLocalModels;
   if (provider === 'local') {
-    const requestedLocalModel = requestedModel;
-    const requestedNemotron = (requestedLocalModel || configuredModel('local', integrations)) === 'nemotron';
-    if (requestedNemotron && !process.env.NEMOTRON_BASE_URL) {
-      return { ok: false, status: 424, provider, model: 'nemotron', reason: 'model_unavailable' };
-    }
-    const endpoint = localChatEndpoint(requestedNemotron ? 'nemotron' : '', {
+    const endpoint = {
       baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
-      nemotronUrl: process.env.NEMOTRON_BASE_URL,
-    });
+    };
     const catalogue = await loadLocalChatModels(signal, endpoint);
     if (!catalogue.ok) {
       return {
@@ -6938,9 +6925,6 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
       };
     }
     availableLocalModels = catalogue.models;
-    if (requestedNemotron && !availableLocalModels.includes('nemotron')) {
-      return { ok: false, status: 424, provider, model: 'nemotron', reason: 'model_unavailable' };
-    }
   }
   return selectChatModel({
     provider,
@@ -7020,19 +7004,6 @@ app.get('/api/ai/models', requireAuth, async (req, res) => {
     const catalogue = normalizeLocalModelCatalogue(data, isChatCapableModelId);
     if (!catalogue.ok) {
       return res.status(502).json({ error: `Cannot read ${getAiProviderName()} model catalogue` });
-    }
-    let extraEntries = [];
-    if (process.env.NEMOTRON_BASE_URL) {
-      const endpoint = localChatEndpoint('nemotron', { nemotronUrl: process.env.NEMOTRON_BASE_URL });
-      const extra = await loadLocalChatModels(req.signal, endpoint);
-      if (extra.ok && extra.models.includes('nemotron')) {
-        extraEntries = [{ id: 'nemotron', name: 'Nemotron', owned_by: 'vllm' }];
-      } else {
-        console.error('[AI] Nemotron model catalogue unavailable:', extra.reason || extra.status);
-      }
-    }
-    if (process.env.NEMOTRON_BASE_URL) {
-      catalogue.entries = catalogue.entries.filter(model => model.id !== 'nemotron').concat(extraEntries);
     }
     res.json({
       ...(!Array.isArray(data) && data && typeof data === 'object' ? data : {}),
@@ -7206,9 +7177,8 @@ async function mcpUpstreamRequest(provider, options) {
 
   // Local: Ollama.
   const localModel = model || configuredModel('local');
-  const { baseUrl: LOCALAI_BASE, apiKey: LOCALAI_API_KEY } = localChatEndpoint(localModel, {
-    baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(), nemotronUrl: process.env.NEMOTRON_BASE_URL,
-  });
+  const LOCALAI_BASE = getLocalAIBase();
+  const LOCALAI_API_KEY = getLocalAIKey();
   const chatBody = withTools(buildLocalChatBody({
     model: localModel,
     messages,
@@ -7247,7 +7217,7 @@ async function mcpUpstreamRequest(provider, options) {
   // Same single retry the non-MCP local branch performs: an Ollama build older
   // than 0.33 may reject `reasoning_effort` outright, and losing the whole turn
   // over a latency optimisation is the wrong trade.
-  const strippedReasoningEffort = resp.status === 400 && localModel !== 'nemotron';
+  const strippedReasoningEffort = resp.status === 400;
   if (strippedReasoningEffort) {
     lifecycle('body_not_read', 'http_error');
     attempt += 1;
@@ -8754,9 +8724,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     } else {
       // Local: Ollama
       const localModel = model || configuredModel('local');
-      const { baseUrl: LOCALAI_BASE, apiKey: LOCALAI_API_KEY } = localChatEndpoint(localModel, {
-        baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(), nemotronUrl: process.env.NEMOTRON_BASE_URL,
-      });
+      const LOCALAI_BASE = getLocalAIBase();
+      const LOCALAI_API_KEY = getLocalAIKey();
       res.setHeader('X-SNFX-AI-Label', localModel);
       // Reasoning is disabled by default. See lib/aiChatOptions.js for the
       // measurements: it costs ~1.9 s of silence before the first spoken word
@@ -8781,7 +8750,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       // should ignore an unknown field, but if one is strict enough to reject
       // the call outright we would be trading the whole chat feature for a
       // latency optimisation. Retry once without it instead of failing.
-      if (resp.status === 400 && localModel !== 'nemotron') {
+      if (resp.status === 400) {
         resp = await fetch(LOCALAI_BASE + '/v1/chat/completions', {
           ...localInit,
           body: JSON.stringify(stripReasoningEffort(chatBody)),

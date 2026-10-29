@@ -953,7 +953,7 @@ async function executionControls() {
   assert.ok(upstreamSource);
   const requests = [];
   const {
-    buildLocalChatBody, stripReasoningEffort, localChatEndpoint,
+    buildLocalChatBody, stripReasoningEffort,
   } = require('../lib/aiChatOptions');
   const upstream = vm.runInNewContext(
     upstreamSource[0].slice(0, upstreamSource[0].lastIndexOf('\n\nasync function'))
@@ -967,7 +967,6 @@ async function executionControls() {
       logMcpLocalLifecycle() {},
       buildLocalChatBody,
       stripReasoningEffort,
-      localChatEndpoint,
       getLocalAIBase: () => 'http://offline.invalid',
       getLocalAIKey: () => '',
       getReasoningEffort: () => 'high',

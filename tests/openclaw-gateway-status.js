@@ -590,7 +590,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     const start = serverJs.indexOf("} else if (provider === 'openclaw') {");
     const end = serverJs.indexOf('\n    } else {', start + 1);
     assert.ok(start >= 0 && end > start, 'the actual OpenClaw chat branch must be bounded');
-    assert.doesNotMatch(serverJs.slice(start, end), /LOCALAI_BASE|localChatEndpoint/);
+    assert.doesNotMatch(serverJs.slice(start, end), /LOCALAI_BASE/);
   });
 
   // -------------------------------------------------------------------------

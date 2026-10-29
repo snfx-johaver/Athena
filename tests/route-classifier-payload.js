@@ -169,7 +169,7 @@ function build(upstreamImpl, overrides = {}) {
         bindClientAbandonment: () => () => { cleaned++; },
         connectorTelemetryToolRequirement: () => ({ mode: 'none' }),
         unifiRouteDecision: () => null,
-        resolveRequestChatModel: async () => ({ ok: true, model: 'nemotron' }),
+        resolveRequestChatModel: async () => ({ ok: true, model: 'local-fixture' }),
         setChatModelSelectionHeaders() {},
         classifyHomeAssistantTurn: async () => ({ ok: true, decision: null }),
         homeAssistantContext: () => null, isMcpEnabledFor: () => false,

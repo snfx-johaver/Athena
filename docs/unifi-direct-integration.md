@@ -50,8 +50,8 @@ implicitly authorized. Network reads add `wifi` and `known-clients` inventories
 so disabled WLANs and blocked/disconnected saved clients remain discoverable.
 Camera reads include bounded recording/IR settings when recognized.
 
-OpenClaw remains the planner and approval owner; Nemotron remains the
-coordinator. SNFX owns UI/durable projections, not a parallel effect executor
+OpenClaw remains the planner, coordinator and approval owner.
+SNFX owns UI/durable projections, not a parallel effect executor
 or new text-intent router. The registered native `before_tool_call` hook
 requests **allow-once or deny**, with console/site, exact operation, target ID
 and value. A changed console, site, certificate pin or credential-file binding

@@ -413,8 +413,8 @@ the observed DOM node so page reordering cannot redirect an approved action.
 The isolated worker's BROWSER_LLM_BASE_URL and BROWSER_LLM_MODEL select its own
 OpenAI-compatible planner, independently of global LocalAI and native agent routing.
 The endpoint is an origin without /v1; unset endpoint/key inherit LocalAI, while
-an explicitly empty BROWSER_LLM_API_KEY omits authentication. The nemotron model
-uses the existing non-thinking request profile with a 1024-token output budget.
+an explicitly empty BROWSER_LLM_API_KEY omits authentication. Planning uses the
+existing non-thinking request profile with a 1024-token output budget.
 Planner calls retain their 45-second bound, stop aborts in-flight planning, and
 responses must contain exactly one supported browser tool call, never prose-only
 success. Changing planners does not change website action approvals.
@@ -1617,9 +1617,9 @@ snfx-online/
     native-composer.js      Native file and text composer
     native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
     native-conversations.js   Native session mapping, history, archive and selected-agent controls
-    nemotron-budget.js      Native model context budgeting
-    nemotron-exact-fetch.js Exact model artifact fetch
-    nemotron-template.js    Model template contracts
+    openclaw-runtime-patches.js Generic native patch and transactional preflight controls
+    openclaw-tool-replay.cjs Native terminal argument decoding and wrapper controls
+    openclaw-tool-parser-replay.py Offline installed parser qualification
     openclaw-conversation-recovery.js Native conversation recovery
     openclaw-conversation.js Native conversation transport
     openclaw-copilot-auth.js Paired provider authentication

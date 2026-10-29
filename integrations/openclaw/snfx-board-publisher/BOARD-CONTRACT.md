@@ -332,12 +332,12 @@ exactly six fields and only actual returned public links. Changed admission,
 guidance, source, expiry, cancellation or tool-bearing output fails closed.
 There is no broad retry or fallback to an ordinary agent turn.
 
-The isolated completion uses the current configured `vllm/nemotron` ENVOY model,
+The isolated completion uses the configured ENVOY primary model,
 an exact singleton plugin model policy and a 1,024-token request ceiling. Its
 existing native 32K context configuration is not changed by the plugin. The
 documented `reasoning: "off"` request and 90-second native deadline remain;
 the plugin does not bypass the native isolated runtime or select a model/auth
-override. Admission and saved-draft provenance reject the former Qwen model
+override. Admission and saved-draft provenance reject model mismatches
 and widened policies. This alignment does not prove a successful live draft.
 No provider internals are called by the plugin. Empty visible output remains
 blocked, and hidden thinking is never promoted to a preview. A measured native
@@ -346,9 +346,9 @@ actual token/finish metadata.
 
 #### Historical Qwen blocker and corrected execution-path evidence
 
-The following records the former Ollama/Qwen deployment, not the current
-Nemotron provider's wire behavior. Historical receipts and the separate preview
-cron are unchanged; this saved-draft model migration does not replay them.
+The following records an earlier Ollama/Qwen deployment, not a qualification of
+the current model's wire behavior. Historical receipts and the separate preview
+cron are unchanged; later model migrations do not replay them.
 
 Four coordinated live UI actions failed without scheduler persistence:
 `25f3d043-8edf-4d28-8b56-4c20e05589be` (inactive Gateway caller),
@@ -486,9 +486,9 @@ The new `runtime.llm.complete` caller is isolated in the ENVOY adapter and
 accepts neither arbitrary agent IDs nor model/auth overrides. Required
 plugin-wide policy is exactly
 `llm.allowAgentIdOverride=true` and
-`llm.allowedCompletionModels=["vllm/nemotron"]` on
-`plugins.entries.snfx-board-publisher`. The configured ENVOY primary model must
-match; actual execution must be vLLM/Nemotron/ENVOY and
+`llm.allowedCompletionModels` containing exactly the configured ENVOY primary
+model on `plugins.entries.snfx-board-publisher`. Actual execution must match
+that provider/model and ENVOY, with
 `owner={kind:"harness",id:"openclaw"}`. Replace the old singleton model allowance;
 do not append a second model or change the configured agent, provider, 32K
 context, 1,024-token native limit or any other policy/configuration. Deploy the
