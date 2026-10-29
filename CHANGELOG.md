@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.39.1](https://github.com/snfx-johaver/Athena/compare/v5.39.0...v5.39.1) (2026-10-29)
+
+
+### Fixed
+
+* **settings:** support explicit Hermes credential removal ([a631074](https://github.com/snfx-johaver/Athena/commit/a631074e6866ffd6290c13c5bf467d43113c48ea))
+
 ## [5.39.0](https://github.com/snfx-johaver/Athena/compare/v5.38.3...v5.39.0) (2026-10-29)
 
 
