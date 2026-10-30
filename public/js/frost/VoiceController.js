@@ -265,6 +265,10 @@ const WAKE_WORD_REPORT_INTERVAL_MS = 15000;
  * on a 50Hz one, for no benefit. 50ms is far finer than the windows above.
  */
 const SILENCE_POLL_MS = 50;
+// HTTP polls are not the realtime path's 4096-sample frames. Three polls
+// admitted two false interruptions on 2026-10-30 after only 150 ms of sound.
+const HTTP_BARGE_IN_ONSET_MS = 500;
+const HTTP_BARGE_IN_ONSET_POLLS = Math.ceil(HTTP_BARGE_IN_ONSET_MS / SILENCE_POLL_MS) + 1;
 
 /**
  * How long the client waits for a chat turn before giving up on it.
@@ -1915,6 +1919,7 @@ export class VoiceController {
       let speechStartOffsetMs = 0;
       let bargeInDetected = !bargeInMode;
       let bargeInOnsetFrames = 0;
+      let bargeInOnsetAt = null;
       if (bargeInMode) {
         this._httpBargeInMonitor = true;
         this._httpBargeInDetected = false;
@@ -2153,10 +2158,20 @@ export class VoiceController {
         }
         if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
-        if (!bargeInMode && this._pendingModelTurn) {
-          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) bargeInOnsetFrames += 1;
-          else bargeInOnsetFrames = 0;
-          if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) this._interruptHttpSpeech();
+        if ((bargeInMode && !bargeInDetected) || (!bargeInMode && this._pendingModelTurn)) {
+          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) {
+            if (bargeInOnsetAt === null) bargeInOnsetAt = Date.now();
+            bargeInOnsetFrames += 1;
+          } else {
+            bargeInOnsetFrames = 0;
+            bargeInOnsetAt = null;
+          }
+        }
+        const bargeInOnsetConfirmed = bargeInOnsetFrames >= HTTP_BARGE_IN_ONSET_POLLS
+          && Date.now() - bargeInOnsetAt >= HTTP_BARGE_IN_ONSET_MS;
+
+        if (!bargeInMode && this._pendingModelTurn && bargeInOnsetConfirmed) {
+          this._interruptHttpSpeech();
         }
 
         if (bargeInMode && !bargeInDetected) {
@@ -2164,14 +2179,12 @@ export class VoiceController {
             this._stopRecorder('bargeMonitorEnded');
             return;
           }
-          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) bargeInOnsetFrames += 1;
-          else bargeInOnsetFrames = 0;
-          if (bargeInOnsetFrames >= BARGE_IN_ONSET_FRAMES) {
+          if (bargeInOnsetConfirmed) {
             bargeInDetected = true;
             this._httpBargeInDetected = true;
             if (!this.conversationActive) this.beginConversation();
-            speechStartOffsetMs = Math.max(0, Date.now() - recordingStartTime
-              - (BARGE_IN_ONSET_FRAMES + 1) * SILENCE_POLL_MS);
+            speechStartOffsetMs = Math.max(0, bargeInOnsetAt - recordingStartTime
+              - SILENCE_POLL_MS);
             chunks.push(...preRoll);
             preRoll.length = 0;
             heardSound = true;

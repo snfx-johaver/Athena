@@ -320,6 +320,80 @@ try {
       globalThis.clearInterval = () => {};
       globalThis.setTimeout = () => 2;
       globalThis.clearTimeout = () => {};
+      for (const peak of [44, 22]) {
+        let interrupts = 0;
+        let transcripts = 0;
+        let streamStarts = 0;
+        const noise = new VoiceController({}, { onStateChange() {} });
+        noise.isSpeaking = true;
+        noise.conversationActive = true;
+        noise._startSttStream = () => { streamStarts++; };
+        noise._interruptHttpSpeech = () => { interrupts++; noise.isSpeaking = false; };
+        noise._transcribeAudio = async () => { transcripts++; };
+        await noise.startRecording({ bargeIn: true });
+        noise.mediaRecorder.ondataavailable({ data: new Blob(['noise']) });
+        amplitude = peak;
+        for (let index = 0; index < 3; index++) { now += 50; poll(); }
+        assert.equal(interrupts, 0, 'Observed three-poll noise must not interrupt at peak ' + peak);
+        assert.equal(streamStarts, 0, 'Noise must not start streaming recognition');
+        amplitude = 0;
+        for (let index = 0; index < 469; index++) { now += 50; poll(); }
+        noise._stopRecorder('bargeMonitorEnded');
+        await stoppedRecording;
+        assert.equal(transcripts, 0, 'Rejected monitor noise must never become a user turn');
+      }
+
+      for (const bargeIn of [true, false]) {
+        let interrupts = 0;
+        let streamStarts = 0;
+        const onset = new VoiceController({}, { onStateChange() {} });
+        onset.isSpeaking = true;
+        onset.conversationActive = true;
+        onset._pendingModelTurn = { cancel() {} };
+        onset._startSttStream = () => { streamStarts++; };
+        onset._interruptHttpSpeech = () => {
+          interrupts++;
+          onset.isSpeaking = false;
+          onset._pendingModelTurn = null;
+        };
+        await onset.startRecording({ bargeIn });
+        amplitude = 30;
+        for (let index = 0; index < 11; index++) poll();
+        assert.equal(interrupts, 0, 'Poll count alone must not replace elapsed sound duration');
+        amplitude = 0;
+        now += 50; poll();
+        amplitude = 30;
+        for (let index = 0; index < 10; index++) { now += 50; poll(); }
+        assert.equal(interrupts, 0, '450 ms since first sound is below the onset duration');
+        amplitude = 0;
+        now += 50; poll();
+        amplitude = 30;
+        for (let index = 0; index < 10; index++) { now += 50; poll(); }
+        assert.equal(interrupts, 0, 'Quiet must reset the entire consecutive onset');
+        now += 50; poll();
+        assert.equal(interrupts, 1, '500 ms and eleven observations must interrupt');
+        assert.equal(streamStarts, 1, 'Recognition starts once for the accepted recording');
+        onset._stopRecorder('testComplete');
+        await stoppedRecording;
+      }
+
+      // A short answer while listening has no interruption-duration gate.
+      let shortAnswers = 0;
+      const listening = new VoiceController({}, { onStateChange() {} });
+      listening._startSttStream = () => {};
+      listening._convertToWav = async () => new Blob(['short speech']);
+      listening._transcribeAudio = async () => { shortAnswers++; };
+      await listening.startRecording();
+      listening.mediaRecorder.ondataavailable({ data: new Blob(['yeah']) });
+      amplitude = 22;
+      for (let index = 0; index < 3; index++) { now += 50; poll(); }
+      amplitude = 0;
+      now += 500;
+      listening.stopRecording();
+      await stoppedRecording;
+      assert.equal(shortAnswers, 1, 'A genuine short answer while listening still reaches STT');
+
+      amplitude = 0;
       await recording.startRecording({ bargeIn: true });
       for (let index = 0; index < 20; index += 1) {
         now += 100;
@@ -329,12 +403,12 @@ try {
         poll();
       }
       amplitude = 30;
-      for (let index = 0; index < 3; index += 1) { now += 100; poll(); }
+      for (let index = 0; index < 11; index += 1) { now += 50; poll(); }
       recording.mediaRecorder.ondataavailable({ data: new Blob(['user audio']) });
       now += 800;
       recording.stopRecording();
       await stoppedRecording;
-      assert.strictEqual(converted.tailMs, 1000,
+      assert.strictEqual(converted.tailMs, 1350,
         'monitor audio must be trimmed with a bounded speech onset pre-roll');
       assert.strictEqual(converted.bytes, 30, 'no encoded container fragments may be dropped');
       assert.strictEqual(transcribed.type, 'audio/wav');
@@ -824,7 +898,7 @@ try {
       assert(waiting.mediaRecorder && waiting.mediaRecorder.state === 'recording',
         'long first-token delay must not stop the pending-run microphone');
       amplitude = 30;
-      for (let index = 0; index < 3; index += 1) { now += 50; poll(); }
+      for (let index = 0; index < 11; index += 1) { now += 50; poll(); }
       assert.strictEqual(onsetCancellations, 1, 'bounded onset must cancel the silent pending model');
       assert.strictEqual(longRun.interrupted, true);
       assert.strictEqual(waiting.isRecording, true, 'the next utterance must retain its recorder');
@@ -873,6 +947,12 @@ try {
   const controllerPath = path.join(tempDir, 'VoiceController.js');
   const source = fs.readFileSync(controllerPath, 'utf8');
   const mutations = [
+    ['HTTP onset duration', 'const HTTP_BARGE_IN_ONSET_MS = 500;',
+      'const HTTP_BARGE_IN_ONSET_MS = 100;', 'Observed three-poll noise must not interrupt'],
+    ['HTTP elapsed time', '&& Date.now() - bargeInOnsetAt >= HTTP_BARGE_IN_ONSET_MS',
+      '&& true', 'Poll count alone must not replace elapsed sound duration'],
+    ['HTTP quiet reset', 'bargeInOnsetFrames = 0;\n            bargeInOnsetAt = null;',
+      '/* quiet reset removed */', '450 ms since first sound is below the onset duration'],
     ['transcription HTTP error', "if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);",
       '', 'non-OK STT must surface a visible failure'],
     ['room-floor admission', 'if (isMeasuredRoomFloor(this._turnAcoustics))',
