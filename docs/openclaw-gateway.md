@@ -663,6 +663,16 @@ final transcript, OpenClaw owns the agent conversation, and Frost feeds the
 streamed answer through its existing sentence chunker and XTTS/Kokoro TTS path.
 No provider audio or Gateway credential is exposed to the browser.
 
+While Frost is speaking or processing a voice turn, HTTP microphone
+interruptions require at least 500 ms of consecutive above-threshold sound,
+with at least eleven 50 ms observations. A quiet observation resets the onset.
+The recorder retains the onset audio so this delay does not trim the first
+word. This is a noise-burst guard, not speaker identification: sustained
+background speech can still interrupt. Very short interjections during an
+answer may not interrupt; short answers recorded while Frost is listening
+remain unchanged. The realtime path uses its own three 4096-sample frames
+(about 512 ms), not the HTTP poll count.
+
 Talk sessions use a separate `snfx-talk-*` session key so an experimental Talk
 turn cannot queue behind or steer a completed-turn `snfx-web-*` agent run. A
 closed HTTP client sends `chat.abort` for the exact Talk run. Pairing, missing
