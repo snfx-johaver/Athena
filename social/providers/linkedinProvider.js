@@ -38,6 +38,7 @@ class LinkedInProvider {
     this.clientId = config.clientId || '';
     this.clientSecret = config.clientSecret || '';
     this.redirectUri = config.redirectUri || '';
+    this.analyticsEnabled = config.analyticsEnabled === true;
   }
 
   /**
@@ -45,6 +46,7 @@ class LinkedInProvider {
    */
   getAuthUrl(state) {
     const scopes = ['openid', 'profile', 'w_member_social'];
+    if (this.analyticsEnabled) scopes.push('r_member_postAnalytics');
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: this.clientId,

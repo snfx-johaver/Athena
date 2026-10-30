@@ -5728,6 +5728,9 @@
       if (index < 0 || index >= posts.length) return;
       currentIndex = index;
       const post = posts[index];
+      document.dispatchEvent(new CustomEvent('snfx-article-open', {
+        detail: { id: post.id || post.slug, slug: post.slug || post.id, title: post.title, published: post.published === true },
+      }));
 
       // Populate reader
       readerDate.textContent = new Date(post.date).toLocaleDateString('en-US', {
@@ -5833,6 +5836,7 @@
 
     function closeReader() {
       if (!isOpen) return;
+      document.dispatchEvent(new CustomEvent('snfx-article-close'));
       overlay.classList.remove('active');
       document.body.classList.remove('blog-reader-open');
       document.body.style.overflow = '';
@@ -7572,6 +7576,7 @@
   // ---- SOCIAL SCHEDULER SECTION ----
   var socialInitialized = false;
   window.initSocialSection = function initSocialSection() {
+    if (window.SNFXSocialInsights) window.SNFXSocialInsights.mount();
     if (socialInitialized) return;
     socialInitialized = true;
 

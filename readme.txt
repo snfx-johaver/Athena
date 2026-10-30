@@ -545,13 +545,48 @@ Endpoints (all require auth):
   GET  /tubeqr/api/video/download/file/:id      Serve file
   POST /tubeqr/api/qr/generate             Generate QR code
 
-D. SOCIAL SCHEDULER (social/)
+D. SOCIAL SCHEDULER & INSIGHTS (social/)
 -----------------------------
 - Schedule posts to LinkedIn, Instagram, Facebook
 - OAuth credential management per provider (encrypted at rest)
 - BullMQ queue: concurrency 3, exponential backoff, 5 retries
 - Account-scoped real-time status via WebSocket (/social/ws) — rate-limited
 - PostgreSQL persistence for posts, accounts, publish history
+- Social's top navigation preserves Scheduling and adds Social Insights with
+  Overview, LinkedIn, Website and Articles views; 7/28/90 complete-day periods,
+  previous-period comparisons, daily/cumulative graphs, acquisition, devices,
+  locations, visit timing and filterable/sortable page/article tables.
+- Report access: Social Insights > Data Sources & Access. For the existing GA4
+  property, enable Google Analytics Data API in Google Cloud, create a service
+  account, grant its email Viewer access in GA4 Property Access Management, and
+  enter the numeric Property ID plus JSON key. This is separate from the G-
+  measurement ID that already collects traffic. Saving verifies access through
+  the reports; unavailable access never becomes invented zero-valued activity.
+  Keys are encrypted with the existing social settings key in
+  data/social-settings.json, never returned by either settings API. Blank keeps
+  the key; Remove Google Credentials deletes it without disabling tracking.
+- LinkedIn analytics is opt-in: the developer app must first be approved for
+  r_member_postAnalytics, then enable the permission in Data Sources & Access,
+  save and reconnect LinkedIn in Admin > Database & Services. Default publishing
+  scopes and existing scheduled publishing are unchanged. Reporting uses the
+  202610 memberCreatorPostAnalytics API for the signed-in owner's account.
+  Aggregate member totals cover all their posts, not just SNFX publications;
+  unsupported metrics stay unavailable. No network split is exposed.
+- GA4 uses its property timezone; LinkedIn uses UTC. Totals for unique visitors
+  and reach come from provider aggregates, never sums of daily unique counts.
+  Separate audiences are not combined. Rankings show at most 100 returned rows;
+  sampling, privacy thresholds and row limits are surfaced. Reporting is cached
+  for five minutes per owner/period with 30-second error backoff and bounded
+  upstream requests. Publishing counts are explicitly not engagement.
+- Historical per-article data exists only if previously recorded. New public
+  reader opens emit GA4 virtual page views at /blog/<article-id>. A
+  blog_article_read event requires 30 visible seconds plus reaching half the
+  reader; it counts once per opening and excludes hidden time. It is an engaged
+  read signal, not proof someone read every word. No new visitor database,
+  identifiers or independent tracking store is introduced.
+- Offline provider/visual/instrumentation fixtures and isolated real-router
+  regression: npm run test:insights (enrolled in test:unit). Browser fixtures
+  are synthetic and never exposed as production analytics.
 
 Module files:
   social/index.js          Init & exports
@@ -1261,6 +1296,7 @@ snfx-online/
   lib/                        Shared modules (COPYed into the image)
     boardFramework.js         Board framework
     chatProviderPolicy.js     Chat provider policy
+    socialInsights.js         Read-only GA4/LinkedIn reporting, validation and owner-scoped cache
     nativeCancellationDiagnostic.js Native cancellation diagnostics
     nativeInventoryBridge.js  Native inventory bridge
     nativeTaskContinuity.js   Native task continuity
@@ -1467,6 +1503,7 @@ snfx-online/
     css/
       style.css               Main site styles
       admin.css               Admin panel styles
+      social-insights.css     Responsive, theme-aware social analytics dashboard
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
@@ -1476,6 +1513,8 @@ snfx-online/
     images/                   Static images
     js/
       app.js                  Public site logic
+      social-insights.js      Social page navigation, reporting dashboard and secure access setup
+      site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
       native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
@@ -1674,6 +1713,8 @@ snfx-online/
     websocket-session-store.js  HTTP and WebSocket auth share one session store
     social-ws-isolation.js    Canonical user targeting; no cross-account events
     social-auth-boundary.js   /social mount-level auth
+    social-insights.js        Offline provider contracts, identity cache, visuals and reader events
+    social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour
     frost-markdown-dos.js     Markdown renderer DoS guards

@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=4" />
   <link rel="stylesheet" href="/apps/architecture/architecture.css?v=24" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
+  <link rel="stylesheet" href="/css/social-insights.css?v=1" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -76,6 +77,8 @@
         window.dataLayer=window.dataLayer||[];
         function gtag(){dataLayer.push(arguments);}
         gtag('js',new Date());gtag('config',s.gaId);
+        window.SNFXAnalyticsReady=true;
+        document.dispatchEvent(new CustomEvent('snfx-analytics-ready'));
       }
     }).catch(()=>{});
   </script>
@@ -269,8 +272,12 @@
       <div class="section-content">
         <div class="section-label">Social</div>
         <h2 class="section-title">Blog Scheduler</h2>
+        <nav class="social-view-nav" aria-label="Social pages">
+          <a class="social-view-link" href="?socialView=scheduling#social" data-social-view="scheduling" aria-current="page">Scheduling</a>
+          <a class="social-view-link" href="?socialView=insights#social" data-social-view="insights">Social Insights</a>
+        </nav>
 
-        <div class="social-layout">
+        <div class="social-layout" id="socialScheduling">
           <!-- Left: Composer + Quick Stats -->
           <div class="social-main">
             <!-- Glass Stat Cards (matching admin style) -->
@@ -421,6 +428,7 @@
             </div>
           </div>
         </div>
+        <div id="socialInsights" class="social-insights" hidden></div>
       </div>
     </section>
 
@@ -696,7 +704,9 @@
   <script src="/js/frost/nativeBrowser.js?v=4"></script>
   <script src="/js/native-execution-details.js?v=3"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/app.js?v=251"></script>
+  <script src="/js/site-analytics.js?v=1"></script>
+  <script src="/js/social-insights.js?v=1"></script>
+  <script src="/js/app.js?v=252"></script>
   <script src="/js/platform-updates.js?v=4"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=3"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
