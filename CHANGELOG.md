@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.39.3](https://github.com/snfx-johaver/Athena/compare/v5.39.2...v5.39.3) (2026-10-30)
+
+
+### Fixed
+
+* require sustained sound before voice interruption ([#307](https://github.com/snfx-johaver/Athena/issues/307)) ([afa6285](https://github.com/snfx-johaver/Athena/commit/afa628585a40e0261d4e78f73a85bc5ebcbd5cf9))
+
 ## [5.39.2](https://github.com/snfx-johaver/Athena/compare/v5.39.1...v5.39.2) (2026-10-29)
 
 
