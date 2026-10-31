@@ -67,13 +67,15 @@ test('old appearance links activate Theme on initial load and direct navigation'
       scrollTo() {}, setTimeout: callback => callback(),
     },
     closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
-    loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {},
+    loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {}, loadDatabaseSettings() {},
+    activateIntegrationGroup() {},
     refreshCopilotAccount() {}, loadWidgets() {}, loadUsers() {},
   };
   const activate = js.match(/^  function activateAdminPanel\([^]*?^  \}/m)?.[0];
   const dashboard = js.match(/^  function showDashboard\([^]*?^  \}/m)?.[0];
-  assert(activate && dashboard);
-  vm.runInNewContext(activate + '\n' + dashboard, context);
+  const navigate = js.match(/^  function navigateAdminHash\([^]*?^  \}/m)?.[0];
+  assert(activate && dashboard && navigate);
+  vm.runInNewContext(activate + '\n' + navigate + '\n' + dashboard, context);
   for (const link of links) link.click = () => context.activateAdminPanel(link.dataset.panel);
   context.showDashboard();
   assert.strictEqual(hash, '#design');
@@ -109,7 +111,7 @@ test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
   assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
-  for (const group of ['Overview', 'Content', 'Frost', 'Layout &amp; Theme', 'Connections', 'Operations', 'Administration']) {
+  for (const group of ['Overview', 'Content', 'Frost', 'Layout &amp; Theme', 'Integrations', 'Operations', 'Administration']) {
     assert(topbar[1].includes(`>${group}</a>`), `missing ${group} primary link`);
   }
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
@@ -137,20 +139,29 @@ test('Pages and Order belongs to Content while Layout and Theme opens its page d
     html.indexOf('<div class="sidebar-group-label">Frost'));
   assert.match(contentMenu, /data-panel="layout"/);
   const appearanceMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Layout'),
-    html.indexOf('<div class="sidebar-group-label">Connections'));
+    html.indexOf('<div class="sidebar-group-label">Integrations'));
   assert.doesNotMatch(appearanceMenu, /data-panel="layout"/);
   assert.match(appearanceMenu, /data-panel="design"/);
 });
-test('integrations are divided into four complete categories', () => {
-  for (const group of ['assistant', 'media', 'tools', 'identity']) {
+test('integrations use seven complete categories without a redundant Connections layer', () => {
+  for (const group of ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
     assert(html.includes(`data-integration-section="${group}"`), `missing ${group} integration content`);
   }
-  const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Database Panel -->/);
+  const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 16, 'writing, speech, native source setup and overlays have separate cards; Microsoft lives in Users');
+  assert.strictEqual(blocks.length, 21, 'all original service and database cards remain present');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
+  assert.doesNotMatch(html, /id="panel-database"|data-admin-tabs="connections"/);
+  for (const [id, group] of [['int-tts-provider', 'voice'], ['int-writing-url', 'assistant'],
+    ['db-emb-enabled', 'assistant'], ['db-li-client-id', 'social'], ['db-ig-client-id', 'social'],
+    ['int-ga-id', 'analytics'], ['db-pg-host', 'database'], ['db-redis-host', 'database']]) {
+    const before = html.slice(0, html.indexOf(`id="${id}"`));
+    const card = [...before.matchAll(/<(?:div|section) class="content-block"[^>]*data-integration-section="([^"]+)"/g)].at(-1);
+    assert.strictEqual(card?.[1], group, id + ' belongs to its functional category');
+    assert.strictEqual(html.split(`id="${id}"`).length, 2, 'field stays unique: ' + id);
+  }
 });
 
 test('Architecture owns search and MCP probe controls without duplicating saved fields', () => {
@@ -178,6 +189,77 @@ test('navigation state is synchronized and reflected in the URL', () => {
   assert(js.includes("window.history.replaceState(null, '', integrationGroup ? `#${panel}/${integrationGroup}` : `#${panel}`)"));
   assert(js.includes('function activateIntegrationGroup(group, updateLocation = true)'));
   assert(js.includes('section.hidden = section.dataset.integrationSection !== group'));
+});
+
+test('all integration tabs preserve field values and legacy links resolve to the new categories', () => {
+  const node = dataset => {
+    const classes = new Set();
+    return { dataset: dataset || {}, hidden: false, value: '', checked: false,
+      classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+        contains: name => classes.has(name) },
+      setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; } };
+  };
+  const nodes = new Map([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], node()]));
+  const fields = [...html.slice(html.indexOf('<!-- Integrations Panel -->'),
+    html.indexOf('<!-- Frost Widgets Panel -->')).matchAll(/<(?:input|select|textarea)\b[^>]*id="([^"]+)"/g)]
+    .map(m => nodes.get(m[1]));
+  fields.forEach((field, i) => { field.value = 'saved-or-unsaved-' + i; field.checked = i % 2 === 0; });
+  const before = fields.map(field => [field.value, field.checked]);
+  const groups = ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database'];
+  const links = groups.map(group => node({ integrationGroup: group }));
+  const cards = groups.map(group => node({ integrationSection: group }));
+  const panels = [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value);
+  let hash = '#database';
+  const context = {
+    document: {
+      getElementById: id => nodes.get(id),
+      querySelectorAll: selector => selector.includes('[data-integration-group]') ? links
+        : selector === '[data-integration-section]' ? cards : selector === '.panel' ? panels : [],
+      querySelector: selector => selector === '.integration-section-nav .active'
+        ? links.find(link => link.classList.contains('active')) : node(),
+    },
+    window: { location: { get hash() { return hash; } },
+      history: { replaceState(_s, _t, value) { hash = value; } }, scrollTo() {} },
+    closeMobileMenu() {},
+    fetch() { assert.fail('Navigation must never fetch or write settings'); },
+  };
+  const lift = regex => {
+    const match = js.match(regex);
+    assert(match, 'actual navigation source is present');
+    return match[0];
+  };
+  vm.createContext(context);
+  vm.runInContext([
+    lift(/^  const adminPanelGroups = \{[^]*?^  \};/m),
+    lift(/^  const panelLabels = \{[^]*?^  \};/m),
+    lift(/^  const integrationGroupCopy = \{[^]*?^  \};/m),
+    lift(/^  function activateAdminPanel\([^]*?^  \}/m),
+    lift(/^  function activateIntegrationGroup\([^]*?^  \}/m),
+    lift(/^  function navigateAdminHash\([^]*?^  \}/m),
+  ].join('\n'), context);
+  for (const group of groups) {
+    hash = '#integrations/' + group;
+    context.navigateAdminHash();
+    assert.strictEqual(hash, '#integrations/' + group);
+    assert.strictEqual(nodes.get('panel-integrations').classList.contains('active'), true);
+    assert.strictEqual(nodes.get('admin-dashboard').classList.contains('has-section-tabs'), false);
+    assert.deepStrictEqual(cards.map(card => card.hidden), groups.map(name => name !== group));
+    assert.deepStrictEqual(fields.map(field => [field.value, field.checked]), before);
+    assert.strictEqual(nodes.get('database-save-actions').hidden, !['assistant', 'social', 'database'].includes(group));
+    assert.strictEqual(nodes.get('integration-save-actions').hidden, ['social', 'database'].includes(group));
+  }
+  hash = '#database';
+  context.navigateAdminHash();
+  assert.strictEqual(hash, '#integrations/database');
+  hash = '#integrations/identity';
+  context.navigateAdminHash();
+  assert.strictEqual(hash, '#integrations/analytics');
+  hash = '#integrations/not-a-category"';
+  context.navigateAdminHash();
+  assert.strictEqual(hash, '#integrations/assistant', 'unknown or malformed categories cannot break navigation');
+  assert.deepStrictEqual(fields.map(field => [field.value, field.checked]), before);
+  assert.match(js, /addEventListener\('hashchange', navigateAdminHash\)/);
+  assert.match(js, /addEventListener\('popstate', navigateAdminHash\)/);
 });
 
 test('integration cards are expanded by default with accessible disclosure controls', () => {
@@ -209,7 +291,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
     Content: ['content', 'layout', 'blog', 'shortlinks'],
     Frost: ['command', 'widgets'],
     'Layout &amp; Theme': ['design'],
-    Connections: ['integrations', 'database'],
+    Integrations: ['integrations'],
     Operations: ['logs', 'audit'],
     Administration: ['users', 'identity', 'music', 'settings', 'updates'],
   };
@@ -510,4 +592,104 @@ async function checkDatabaseStorage() {
   passed++;
   console.log('  ✓ database storage counts schema-qualified relations, duplicate names and measured zeroes; failures remain explicit');
 }
-checkDatabaseStorage().then(checkSplitDefaults).catch(error => { console.error(error); process.exitCode = 1; });
+async function checkDatabaseSettingsRetention() {
+  const nodes = new Map();
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, {
+      value: '', checked: false, disabled: false, textContent: '',
+      listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; },
+      classList: { add() {}, remove() {}, contains: () => false },
+    });
+    return nodes.get(id);
+  };
+  const stored = {
+    postgres: { host: 'fixture-db', port: 5433, database: 'existing-db', user: 'existing-user', password: '••••••••' },
+    redis: { host: 'fixture-redis', port: 6380 },
+    linkedin: { clientId: 'existing-li', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/li', analyticsEnabled: true },
+    instagram: { clientId: 'existing-ig', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/ig' },
+    embeddings: { enabled: false, model: 'existing-model', dimensions: 1024 },
+  };
+  let fail = false, malformed = false;
+  let duringRead, duringSave;
+  const requests = [];
+  const context = {
+    document: { getElementById: node }, headers: () => ({ 'X-CSRF-Token': 'fixture-csrf' }),
+    loadSocialReportAccess() {}, checkDbStatus: async () => {},
+    console: { error() {} }, setTimeout: fn => fn(),
+    fetch: async (url, init) => {
+      requests.push({ url, ...init });
+      if (init.method === 'PUT') duringSave?.();
+      else duringRead?.();
+      return { ok: !fail, status: fail ? 503 : 200,
+        json: async () => malformed ? {} : init.method === 'PUT' ? {} : stored };
+    },
+  };
+  const load = js.match(/^  async function loadDatabaseSettings\([^]*?^  \}/m)?.[0];
+  const begin = js.indexOf('  // Save database settings');
+  const end = js.indexOf("  if (document.getElementById('db-emb-rebuild-btn'))", begin);
+  assert(load && begin > 0 && end > begin, 'actual database settings read and save handlers');
+  vm.createContext(context);
+  vm.runInContext('let databaseSettingsLoaded=false,databaseSettingsBusy=false,databaseSettingsDirty=false,databaseSettingsRevision=0;\n'
+    + load + '\n' + js.slice(begin, end), context);
+  await node('db-save-btn').listeners.click();
+  assert.strictEqual(requests.length, 0, 'never save unloaded hidden fields');
+  await context.loadDatabaseSettings();
+  assert.strictEqual(node('db-pg-host').value, stored.postgres.host);
+  assert.strictEqual(node('db-redis-host').value, stored.redis.host);
+  assert.strictEqual(node('db-li-client-id').value, stored.linkedin.clientId);
+  assert.strictEqual(node('db-ig-client-secret').value, stored.instagram.clientSecret);
+  assert.strictEqual(node('db-emb-dimensions').value, 1024);
+  node('db-li-client-id').value = 'unsaved-li';
+  vm.runInContext('databaseSettingsDirty=true', context);
+  await context.loadDatabaseSettings();
+  assert.strictEqual(node('db-li-client-id').value, 'unsaved-li', 'automatic refresh must not overwrite dirty fields');
+  await node('db-save-btn').listeners.click();
+  const payload = JSON.parse(requests.at(-1).body);
+  assert.deepStrictEqual(payload.postgres, stored.postgres);
+  assert.deepStrictEqual(payload.redis, stored.redis);
+  assert.deepStrictEqual(payload.embeddings, stored.embeddings);
+  assert.deepStrictEqual(payload.instagram, stored.instagram);
+  assert.strictEqual(payload.linkedin.clientId, 'unsaved-li');
+  assert.strictEqual(payload.linkedin.clientSecret, stored.linkedin.clientSecret, 'masked secrets retain the same write contract');
+  assert.ok(!('analytics' in payload), 'database/social saves cannot overwrite Google report credentials');
+  assert.ok(!('analyticsEnabled' in payload.linkedin), 'OAuth saves do not overwrite independently saved analytics permission');
+  assert.strictEqual(requests.at(-1).headers['X-CSRF-Token'], 'fixture-csrf');
+
+  fail = true;
+  await context.loadDatabaseSettings();
+  assert.strictEqual(node('db-save-btn').disabled, true);
+  assert.strictEqual(node('db-li-client-id').value, 'unsaved-li', 'failed reads preserve displayed values');
+  assert.match(node('db-save-status').textContent, /Nothing was written.*Reload before saving/);
+  const count = requests.length;
+  await node('db-save-btn').listeners.click();
+  assert.strictEqual(requests.length, count, 'a failed read cannot lead to a default-valued write');
+  fail = false; malformed = true;
+  await context.loadDatabaseSettings();
+  assert.strictEqual(node('db-save-btn').disabled, true, 'a successful invalid response is not a usable settings read');
+  malformed = false;
+  await context.loadDatabaseSettings();
+  assert.strictEqual(node('db-save-btn').disabled, false, 'explicit retry recovers after failed reads');
+  assert.strictEqual(node('db-li-client-id').value, stored.linkedin.clientId);
+  duringRead = () => {
+    node('db-li-client-id').value = 'edited-during-read';
+    vm.runInContext('databaseSettingsDirty=true;databaseSettingsRevision++', context);
+  };
+  await context.loadDatabaseSettings();
+  assert.strictEqual(node('db-li-client-id').value, 'edited-during-read', 'an in-flight read must not overwrite newer edits');
+  assert.strictEqual(node('db-save-btn').disabled, true, 'an interrupted initial read cannot save unloaded defaults');
+  duringRead = undefined;
+  vm.runInContext('databaseSettingsDirty=false', context);
+  await context.loadDatabaseSettings();
+  duringSave = () => {
+    node('db-li-client-id').value = 'edited-during-save';
+    vm.runInContext('databaseSettingsDirty=true;databaseSettingsRevision++', context);
+  };
+  await node('db-save-btn').listeners.click();
+  assert.strictEqual(node('db-li-client-id').value, 'edited-during-save');
+  assert.strictEqual(vm.runInContext('databaseSettingsDirty', context), true, 'a completed save cannot mark newer edits as saved');
+  assert.match(node('db-save-status').textContent, /newer edits are still unsaved/);
+  passed++;
+  console.log('  ✓ reorganized settings retain all stored fields, masked secrets, independent report access and unsaved values; failed reads cannot overwrite them');
+}
+checkDatabaseStorage().then(checkDatabaseSettingsRetention).then(checkSplitDefaults)
+  .catch(error => { console.error(error); process.exitCode = 1; });

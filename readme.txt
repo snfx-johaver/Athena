@@ -320,7 +320,18 @@ A. ADMIN PANEL (public/admin/)
 - Page Manager (visibility toggles, authOnly locks, sort order)
 - Blog post management (create, edit, publish/draft, delete)
 - Infrastructure links dashboard
-- Integration settings (LocalAI, Searxng credentials)
+- Integrations opens directly without a separate Connections navigation layer.
+  Its tabs group AI & Knowledge, Voice & Listening, Media, Tools & Network,
+  Social Accounts, Analytics, and Database & Services. PostgreSQL and Redis
+  belong to Database & Services; embeddings belong to AI & Knowledge; LinkedIn
+  and Instagram credentials belong to Social Accounts; Google belongs to
+  Analytics. Existing field IDs, masked secrets, storage and save APIs remain
+  unchanged. Service settings, database/social settings and reporting access
+  retain explicitly labelled separate save controls.
+- Switching categories preserves unsaved fields without re-fetching settings.
+  Database/social saves stay disabled after failed or invalid reads; explicit
+  reload warns before discarding edits. Existing #database and
+  #integrations/identity links resolve to the corresponding new categories.
 - Credential management (change password, OAuth config)
 - Font selection: 16 curated fonts (6 system + 10 Google Fonts)
 
@@ -558,7 +569,7 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   Overview, LinkedIn, Website and Articles views; 7/28/90 complete-day periods,
   previous-period comparisons, daily/cumulative graphs, acquisition, devices,
   locations, visit timing and filterable/sortable page/article tables.
-- Report access: Admin > Integrations > Identity > Google Analytics. For the existing GA4
+- Report access: Admin > Integrations > Analytics > Google Analytics. For the existing GA4
   property, enable Google Analytics Data API in Google Cloud, create a service
   account, grant its email Viewer access in GA4 Property Access Management, and
   enter the numeric Property ID plus JSON key. This is separate from the G-
@@ -571,7 +582,7 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   Field help supports hover, keyboard and touch, with provider setup locations.
 - LinkedIn analytics is opt-in: the developer app must first be approved for
   r_member_postAnalytics, then enable and save Analytics Permission beside
-  LinkedIn OAuth in Admin > Database & Services and reconnect. Default publishing
+  LinkedIn OAuth in Admin > Integrations > Social Accounts and reconnect. Default publishing
   scopes and existing scheduled publishing are unchanged. Reporting uses the
   202610 memberCreatorPostAnalytics API for the signed-in owner's account.
   Aggregate member totals cover all their posts, not just SNFX publications;

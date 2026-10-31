@@ -14,7 +14,7 @@ async function main() {
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
-  assert.match(source, /async function loadIntegrations\(\) \{\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
+  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+void loadSocialReportAccess\('google'\);)?\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
   for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
@@ -140,6 +140,7 @@ async function main() {
   const loadEnd = source.indexOf('\n  // The badge deliberately', loadStart);
   assert.ok(loadStart > 0 && loadEnd > loadStart);
   const errors = [];
+  const reportLoads = [];
   const loadData = new Proxy(retained, {
     get(target, key) {
       if (retiredKeys.includes(key)) throw new Error('Retired setting was loaded: ' + key);
@@ -153,6 +154,7 @@ async function main() {
       getElement('save-integrations-btn').disabled = mode === null || !loadContext.integrationsLoaded;
     },
     refreshFrostRuntime: async () => {},
+    loadSocialReportAccess: provider => { reportLoads.push(provider); },
     fetch: async () => ({ ok: true, json: async () => loadData }), headers: () => ({}),
     document: { getElementById: id => {
       if (retiredFieldIds.has(id)) throw new Error('Retired field was loaded: ' + id);
@@ -169,6 +171,7 @@ async function main() {
     await loadContext.loadIntegrations();
   }
   assert.deepEqual(errors, [], 'Native Admin load must not read retired settings or inputs');
+  assert.deepEqual(reportLoads, ['google', 'google', 'google'], 'Report access initialization must not prevent runtime settings from loading');
   assert.equal(getElement('int-openai-key').value, '', 'Speech key keeps blank-means-unchanged behavior');
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl, 'Writing assistant endpoint remains editable');
   assert.equal(getElement('int-tts-provider').value, retained.ttsProvider);

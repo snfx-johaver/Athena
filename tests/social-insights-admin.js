@@ -134,8 +134,8 @@ async function main() {
   }
   assert.ok(source.includes("void loadSocialReportAccess('google');"));
   assert.ok(source.includes("void loadSocialReportAccess('linkedin');"));
-  assert.ok(dashboard.includes('/admin/#integrations/identity'));
-  assert.ok(dashboard.includes('/admin/#database'));
+  assert.ok(dashboard.includes('/admin/#integrations/analytics'));
+  assert.ok(dashboard.includes('/admin/#integrations/social'));
   assert.ok(!dashboard.includes('id="siCredentials"'), 'Admin is the sole report-credentials UI');
   console.log('Social insights Admin: provider-isolated encrypted-settings requests, CSRF, retention, failure/retry controls and accessible setup guidance passed');
 }

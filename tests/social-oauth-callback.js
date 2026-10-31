@@ -402,19 +402,24 @@ function assertRejected(res, provider, label) {
     currentSession = newSession('deliverable-state', 'linkedin');
     const res = await callback('linkedin', '?code=abc&state=deliverable-state');
     ok(res.reachedExchange === true, 'the success path is exercised');
+    ok((res.location || '').endsWith('#integrations/social'),
+      'OAuth success returns to its visible Social Accounts settings');
   }
   for (const provider of PROVIDERS) {
     const res = await request(`/social/accounts?connected=${provider}`);
     eq(res.status, 302, `/social/accounts?connected=${provider} redirects`);
     eq(res.param('connected'), provider,
       `/social/accounts no longer drops the query string on the way to /admin`);
-    ok((res.location || '').endsWith('#database'),
-      `/social/accounts still lands on the database section`);
+    ok((res.location || '').endsWith('#integrations/social'),
+      `/social/accounts lands on the Social Accounts category`);
   }
   {
     const res = await request('/social/accounts');
-    eq(res.location, '/admin#database',
-      '/social/accounts with no query string is unchanged');
+    eq(res.location, '/admin#integrations/social',
+      '/social/accounts with no query string opens Social Accounts');
+    const admin = await request('/social/admin?fixture=retained');
+    eq(admin.location, '/admin?fixture=retained#integrations/database',
+      '/social/admin preserves its query while opening Database & Services');
   }
 
   // -------------------------------------------------------------------------

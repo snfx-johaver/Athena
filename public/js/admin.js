@@ -229,15 +229,13 @@
     loadPosts();
     loadSettings();
     loadIntegrations();
+    loadDatabaseSettings();
     void refreshCopilotAccount();
     loadWidgets();
     loadUsers();
     if (window.SNFXInstanceAdmin) void window.SNFXInstanceAdmin.load();
     window.setTimeout(() => {
-      let [requestedPanel] = window.location.hash.replace(/^#/, '').split('/');
-      if (requestedPanel === 'appearance') requestedPanel = 'design';
-      const initialLink = document.querySelector(`.sidebar-link[data-panel="${requestedPanel || 'dashboard'}"]`);
-      if (initialLink) initialLink.click();
+      navigateAdminHash();
     }, 0);
   }
 
@@ -450,7 +448,6 @@
     widgets: 'frost',
     layout: 'content',
     integrations: 'connections',
-    database: 'connections',
     logs: 'operations',
     audit: 'operations',
     users: 'administration',
@@ -483,6 +480,10 @@
 
   function activateAdminPanel(panel, updateLocation = true) {
     if (panel === 'appearance') panel = 'design';
+    if (panel === 'database') {
+      activateIntegrationGroup('database', false);
+      panel = 'integrations';
+    }
     const target = document.getElementById(`panel-${panel}`);
     if (!target) return;
 
@@ -506,7 +507,7 @@
       tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
     });
     const sectionTabs = document.querySelector('.admin-section-tabs');
-    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'appearance';
+    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'appearance' && activeGroup !== 'connections';
     sectionTabs?.classList.toggle('is-empty', !hasSectionTabs);
     document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', hasSectionTabs);
 
@@ -525,6 +526,7 @@
 
   document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
     link.addEventListener('click', (e) => {
+      if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       activateAdminPanel(link.dataset.panel);
     });
@@ -532,6 +534,7 @@
 
   document.querySelectorAll('.admin-primary-link').forEach(link => {
     link.addEventListener('click', (event) => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       activateAdminPanel(link.dataset.defaultPanel);
     });
@@ -560,25 +563,33 @@
 
   // ---- INTEGRATION GROUPS ----
   const integrationGroupCopy = {
-    assistant: 'AI providers, voice, weather, and the local Frost pipeline.',
+    assistant: 'Native AI Gateway, provider accounts, writing assistance and site knowledge. Service settings and database-backed knowledge use their existing separate save controls.',
+    voice: 'Speech providers, local synthesis/transcription endpoints, turn-taking and wake detection.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
     tools: 'Architecture discovery, service probes, and observability sources. Frost tools and web search are managed in OpenClaw.',
-    identity: 'Analytics and shared queue state. Microsoft sign-in is managed under Users.',
+    social: 'LinkedIn and Instagram publishing credentials and account connections. Analytics permission saves separately from OAuth credentials.',
+    analytics: 'Google Analytics tracking and read-only report access. The measurement ID and report credentials retain their separate save controls.',
+    database: 'PostgreSQL storage and Redis publishing queues. AI embeddings are under AI & Knowledge; publishing accounts are under Social Accounts.',
   };
 
   function activateIntegrationGroup(group, updateLocation = true) {
+    if (group === 'identity') group = 'analytics';
     const buttons = Array.from(document.querySelectorAll('[data-integration-group]'));
-    if (!buttons.some(button => button.dataset.integrationGroup === group)) group = 'assistant';
+    if (![...document.querySelectorAll('.integration-section-nav [data-integration-group]')]
+      .some(link => link.dataset.integrationGroup === group)) group = 'assistant';
     buttons.forEach(button => {
       const isActive = button.dataset.integrationGroup === group;
       button.classList.toggle('active', isActive);
-      button.setAttribute('aria-pressed', String(isActive));
+      if (isActive) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-integration-section]').forEach(section => {
       section.hidden = section.dataset.integrationSection !== group;
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = integrationGroupCopy[group];
+    document.getElementById('integration-save-actions').hidden = ['database', 'social'].includes(group);
+    document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
       window.history.replaceState(null, '', `#integrations/${group}`);
     }
@@ -627,9 +638,30 @@
   }
 
   initializeIntegrationCards();
-  document.querySelectorAll('[data-integration-group]').forEach(button => {
-    button.addEventListener('click', () => activateIntegrationGroup(button.dataset.integrationGroup));
+  document.querySelectorAll('.integration-section-nav [data-integration-group]').forEach(link => {
+    link.addEventListener('click', event => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      activateIntegrationGroup(link.dataset.integrationGroup, false);
+      activateAdminPanel('integrations', false);
+      window.history.pushState(null, '', link.getAttribute('href'));
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
   });
+  function navigateAdminHash() {
+    let [panel, group] = window.location.hash.replace(/^#/, '').split('/');
+    panel = panel || 'dashboard';
+    if (panel === 'database') {
+      panel = 'integrations';
+      group = 'database';
+    }
+    if (panel === 'integrations') {
+      activateIntegrationGroup(group || 'assistant', false);
+    }
+    activateAdminPanel(panel);
+  }
+  window.addEventListener('hashchange', navigateAdminHash);
+  window.addEventListener('popstate', navigateAdminHash);
   const [, requestedIntegrationGroup] = window.location.hash.replace(/^#/, '').split('/');
   activateIntegrationGroup(requestedIntegrationGroup || 'assistant', false);
 
@@ -4304,7 +4336,7 @@
     }
     setTimeout(() => {
       statusEl.textContent = '';
-      saveBtn.textContent = '💾 Save All Integrations';
+      saveBtn.textContent = '💾 Save Service Integrations';
       saveBtn.disabled = frostNativeMode === null || !integrationsLoaded;
       saveBtn.classList.remove('btn-saved');
     }, 2500);
@@ -4396,7 +4428,7 @@
   // Load integrations when panel is shown
   document.querySelectorAll('.sidebar-link[data-panel="integrations"]').forEach(link => {
     link.addEventListener('click', () => {
-      if (!cachedModels) loadIntegrations();
+      if (!integrationsLoaded) loadIntegrations();
     });
   });
 
@@ -4574,12 +4606,33 @@
   });
 
   // ---- DATABASE & SERVICES PANEL ----
+  let databaseSettingsLoaded = false;
+  let databaseSettingsBusy = false;
+  let databaseSettingsDirty = false;
+  let databaseSettingsRevision = 0;
   async function loadDatabaseSettings() {
+    if (databaseSettingsBusy || databaseSettingsDirty) return;
+    databaseSettingsBusy = true;
+    databaseSettingsLoaded = false;
+    document.getElementById('db-save-btn').disabled = true;
+    document.getElementById('db-reload-btn').disabled = true;
     void loadSocialReportAccess('linkedin');
+    const statusEl = document.getElementById('db-save-status');
+    statusEl.className = 'status-msg';
+    statusEl.textContent = 'Loading database and social settings...';
     try {
-      const res = await fetch('/social/api/admin/settings', { headers: headers() });
-      if (!res.ok) return;
+      const res = await fetch('/social/api/admin/settings', { headers: headers(), cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       const settings = await res.json();
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)
+        || !['postgres', 'redis', 'linkedin', 'instagram', 'embeddings'].some(key => key in settings)
+        || ['postgres', 'redis', 'linkedin', 'instagram', 'embeddings'].some(key =>
+          settings[key] !== undefined && (!settings[key] || typeof settings[key] !== 'object' || Array.isArray(settings[key])))) {
+        throw new Error('Invalid database and social settings response');
+      }
+      if (databaseSettingsDirty) {
+        throw new Error('Unsaved edits were made while settings were loading');
+      }
 
       // NO CLIENT-SIDE FALLBACK ADDRESS. These two fields used to fall back to
       // hardcoded LAN addresses, which was a leak with teeth rather than a
@@ -4625,7 +4678,17 @@
       document.getElementById('db-ig-client-id').value = settings.instagram?.clientId || '';
       document.getElementById('db-ig-client-secret').value = settings.instagram?.clientSecret || '';
       document.getElementById('db-ig-redirect-uri').value = settings.instagram?.redirectUri || '';
-    } catch {}
+      databaseSettingsLoaded = true;
+      statusEl.textContent = '';
+    } catch (error) {
+      console.error('Failed to load database and social settings:', error);
+      statusEl.className = 'status-msg error';
+      statusEl.textContent = 'Settings could not be loaded: ' + error.message + '. Nothing was written. Reload before saving.';
+    } finally {
+      databaseSettingsBusy = false;
+      document.getElementById('db-save-btn').disabled = !databaseSettingsLoaded;
+      document.getElementById('db-reload-btn').disabled = false;
+    }
 
     // Auto-check live connection status
     checkDbStatus();
@@ -4726,11 +4789,24 @@
     }
   }
 
-  // Load when database panel is activated
-  document.querySelectorAll('.sidebar-link[data-panel]').forEach(link => {
-    link.addEventListener('click', () => {
-      if (link.dataset.panel === 'database') loadDatabaseSettings();
-    });
+  document.querySelectorAll('#panel-integrations [id^="db-"]').forEach(input => {
+    if (input.matches('input, select, textarea') && input.id !== 'db-li-analytics') {
+      input.addEventListener('input', () => {
+        databaseSettingsDirty = true;
+        databaseSettingsRevision++;
+      });
+    }
+  });
+  document.getElementById('db-reload-btn').addEventListener('click', () => {
+    if (databaseSettingsDirty && !window.confirm('Discard unsaved database and social settings and reload?')) return;
+    databaseSettingsDirty = false;
+    void loadDatabaseSettings();
+  });
+  window.addEventListener('beforeunload', event => {
+    if (databaseSettingsDirty || Object.values(socialReportState).some(state => state.dirty)) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   });
 
   // Test PostgreSQL connection
@@ -4803,9 +4879,13 @@
   // Save database settings
   if (document.getElementById('db-save-btn')) {
     document.getElementById('db-save-btn').addEventListener('click', async () => {
+      if (!databaseSettingsLoaded || databaseSettingsBusy) return;
+      databaseSettingsBusy = true;
+      const savedRevision = databaseSettingsRevision;
       const statusEl = document.getElementById('db-save-status');
       const saveBtn = document.getElementById('db-save-btn');
       saveBtn.disabled = true;
+      document.getElementById('db-reload-btn').disabled = true;
       saveBtn.textContent = 'Saving...';
       const settings = {
         postgres: {
@@ -4844,9 +4924,11 @@
         });
         if (res.ok) {
           const result = await res.json();
+          databaseSettingsDirty = databaseSettingsRevision !== savedRevision;
           statusEl.textContent = result.embeddingsRebuildStarted
             ? '✓ Settings saved — site knowledge rebuild started'
             : '✓ Settings saved';
+          if (databaseSettingsDirty) statusEl.textContent += ' — newer edits are still unsaved';
           statusEl.className = 'status-msg success';
           saveBtn.textContent = '✓ Saved!';
           saveBtn.classList.add('btn-saved');
@@ -4864,9 +4946,11 @@
         saveBtn.textContent = '✕ Error';
       }
       setTimeout(() => {
-        statusEl.textContent = '';
-        saveBtn.textContent = '💾 Save Database Settings';
-        saveBtn.disabled = false;
+        if (statusEl.classList.contains('success') && !databaseSettingsDirty) statusEl.textContent = '';
+        saveBtn.textContent = '💾 Save Database & Social Settings';
+        databaseSettingsBusy = false;
+        saveBtn.disabled = !databaseSettingsLoaded;
+        document.getElementById('db-reload-btn').disabled = false;
         saveBtn.classList.remove('btn-saved');
       }, 2500);
     });
