@@ -552,11 +552,13 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
 - BullMQ queue: concurrency 3, exponential backoff, 5 retries
 - Account-scoped real-time status via WebSocket (/social/ws) — rate-limited
 - PostgreSQL persistence for posts, accounts, publish history
+- The calendar/account overview uses a scheduler-specific panel class, not
+  the generic social-sidebar sharing-widget class hidden by social filters.
 - Social's top navigation preserves Scheduling and adds Social Insights with
   Overview, LinkedIn, Website and Articles views; 7/28/90 complete-day periods,
   previous-period comparisons, daily/cumulative graphs, acquisition, devices,
   locations, visit timing and filterable/sortable page/article tables.
-- Report access: Social Insights > Data Sources & Access. For the existing GA4
+- Report access: Admin > Integrations > Identity > Google Analytics. For the existing GA4
   property, enable Google Analytics Data API in Google Cloud, create a service
   account, grant its email Viewer access in GA4 Property Access Management, and
   enter the numeric Property ID plus JSON key. This is separate from the G-
@@ -564,10 +566,12 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   the reports; unavailable access never becomes invented zero-valued activity.
   Keys are encrypted with the existing social settings key in
   data/social-settings.json, never returned by either settings API. Blank keeps
-  the key; Remove Google Credentials deletes it without disabling tracking.
+  the key; Remove Report Key deletes it without disabling tracking. Report
+  fields save separately from the measurement ID and other integrations.
+  Field help supports hover, keyboard and touch, with provider setup locations.
 - LinkedIn analytics is opt-in: the developer app must first be approved for
-  r_member_postAnalytics, then enable the permission in Data Sources & Access,
-  save and reconnect LinkedIn in Admin > Database & Services. Default publishing
+  r_member_postAnalytics, then enable and save Analytics Permission beside
+  LinkedIn OAuth in Admin > Database & Services and reconnect. Default publishing
   scopes and existing scheduled publishing are unchanged. Reporting uses the
   202610 memberCreatorPostAnalytics API for the signed-in owner's account.
   Aggregate member totals cover all their posts, not just SNFX publications;
@@ -1513,7 +1517,7 @@ snfx-online/
     images/                   Static images
     js/
       app.js                  Public site logic
-      social-insights.js      Social page navigation, reporting dashboard and secure access setup
+      social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
@@ -1714,6 +1718,7 @@ snfx-online/
     social-ws-isolation.js    Canonical user targeting; no cross-account events
     social-auth-boundary.js   /social mount-level auth
     social-insights.js        Offline provider contracts, identity cache, visuals and reader events
+    social-insights-admin.js  Provider-isolated Admin report settings, failure controls and field help
     social-insights-http.js   Isolated actual-router auth, credential storage and masking controls
     social-runtime-honesty.js Concurrent user creation and unavailable Social data stay explicit
     social-reconcile.js       Boot reconciler behaviour

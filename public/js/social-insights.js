@@ -219,13 +219,12 @@
     if (mounted?.host === host) { mounted.navigate(); return; }
     if (mounted) mounted.destroy();
     const listeners = new AbortController();
-    let request = null, generation = 0, data = null, settings = null, loadingDays = null;
+    let request = null, generation = 0, data = null, loadingDays = null;
     const accountScope = window.SNFXAccountScope;
     const heading = section.querySelector('.section-title');
     const schedulingTitle = heading?.dataset.schedulingTitle || heading?.textContent || 'Blog Scheduler';
     if (heading) heading.dataset.schedulingTitle = schedulingTitle;
     let tab = 'overview', days = '28', cumulative = false;
-    let dirty = false;
     const links = section.querySelectorAll('[data-social-view]');
     host.innerHTML = `<header class="si-toolbar"><div><p class="si-eyebrow">Your content, in perspective</p><h3>Your Social Performance</h3><div id="siPeriod" class="si-meta"></div></div>
       <div class="si-controls"><label class="si-sr" for="siDays">Reporting period</label><select id="siDays" name="insightDays"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option></select>
@@ -233,17 +232,12 @@
       <nav class="si-tabs" aria-label="Insight categories">${TABS.map(name => `<a class="si-tab" data-insight-tab="${name}" href="?socialView=insights&insightTab=${name}#social">${name === 'linkedin' ? 'LinkedIn' : name[0].toUpperCase() + name.slice(1)}</a>`).join('')}</nav>
       <div class="si-sources" id="siSources"></div><div id="siStatus" role="status" aria-live="polite"></div><div id="siContent"></div>
       <details class="si-card si-setup" id="siSetup"><summary>Data Sources & Access</summary>
-      <form id="siSetupForm"><div class="si-setup-grid"><div><h4>Google Analytics 4</h4>
-      <p class="si-muted">Use the same property as your existing tracker. Enable Google Analytics Data API in your Google Cloud project, create a service account, then grant its email <strong>Viewer</strong> access in GA4 Property Access Management.</p>
-      <label for="siProperty">GA4 Property ID</label><input id="siProperty" name="propertyId" inputmode="numeric" pattern="[0-9]{1,20}" autocomplete="off" placeholder="123456789">
-      <label for="siCredentials">Service-account JSON key</label><textarea id="siCredentials" name="serviceAccountJson" rows="4" autocomplete="off" spellcheck="false" placeholder="Paste the JSON key to replace credentials\u2026"></textarea>
-      <p id="siCredentialState" class="si-muted"></p><p class="si-muted">Encrypted on the server. Never returned to the browser. Existing website tracking stays unchanged.</p></div>
-      <div><h4>LinkedIn Analytics</h4><p class="si-muted">Your developer app must first be approved for <code>r_member_postAnalytics</code>. Posting access alone is not enough.</p>
-      <label class="si-checkbox"><input type="checkbox" id="siLinkedInPermission" name="linkedinAnalyticsEnabled"><span>Request analytics permission on the next LinkedIn connection</span></label>
-      <p class="si-muted">Leave this off until LinkedIn approves the permission. Then save and reconnect your account in Admin. Existing publishing remains unchanged.</p>
-      <a href="/admin/#database">Open LinkedIn Connection Settings</a><p class="si-muted">No network-percentage split or unsupported daily unique reach is invented.</p></div></div>
-      <div class="si-controls"><button class="si-button" type="submit" id="siSave">Save Report Access</button><button class="si-button" type="button" id="siClear">Remove Google Credentials</button></div>
-      <div id="siSetupStatus" class="si-message" role="status" aria-live="polite"></div></form></details>`;
+      <div class="si-setup-grid"><div><h4>Google Analytics 4</h4>
+      <p class="si-muted">Report access is managed beside your existing Google Analytics settings in Admin. The numeric GA4 Property ID and an encrypted service-account key grant read-only access; the G- measurement ID only collects visits.</p>
+      <a href="/admin/#integrations/identity">Open Google Analytics Settings</a></div>
+      <div><h4>LinkedIn Analytics</h4><p class="si-muted">Manage the opt-in analytics permission beside your existing LinkedIn OAuth settings. App approval for <code>r_member_postAnalytics</code> and reconnecting with consent are required. Posting access alone is not enough.</p>
+      <a href="/admin/#database">Open LinkedIn Connection Settings</a></div></div>
+      <p class="si-muted">Setup help is available beside each Admin field. Return here and Refresh to verify actual reporting access. Existing tracking and publishing stay unchanged.</p></details>`;
     const el = id => host.querySelector('#' + id);
     function listen(target, event, fn) { target.addEventListener(event, fn, { signal: listeners.signal }); }
     function urlState() {
@@ -331,51 +325,6 @@
         }
       }
     }
-    async function loadSettings() {
-      try {
-        const response = await fetch('/social/api/insights/settings', { signal: listeners.signal, cache: 'no-store' });
-        if (!response.ok) throw new Error('Report access settings could not be loaded.');
-        settings = await response.json();
-        if (!dirty) {
-          el('siProperty').value = settings.propertyId;
-          el('siLinkedInPermission').checked = settings.linkedinAnalyticsEnabled;
-        }
-        el('siCredentialState').textContent = settings.credentialsConfigured ? 'A key is stored. Leave blank to keep it.' : 'No report key connected.';
-      } catch (error) {
-        if (!listeners.signal.aborted) el('siSetupStatus').textContent = error.message;
-      }
-    }
-    async function save(clearCredentials) {
-      el('siSave').disabled = true;
-      el('siClear').disabled = true;
-      el('siSetupStatus').textContent = 'Saving report access\u2026';
-      try {
-        const body = clearCredentials ? { clearCredentials: true } : {
-          ...(el('siProperty').value.trim() ? { propertyId: el('siProperty').value.trim() } : {}),
-          serviceAccountJson: el('siCredentials').value,
-          linkedinAnalyticsEnabled: el('siLinkedInPermission').checked,
-        };
-        const response = await fetch('/social/api/insights/settings', {
-          method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
-          body: JSON.stringify(body), signal: listeners.signal,
-        });
-        const result = await response.json();
-        if (listeners.signal.aborted) return;
-        if (!response.ok) throw new Error(result.error || 'Report access could not be saved.');
-        dirty = false;
-        el('siCredentials').value = '';
-        el('siSetupStatus').textContent = clearCredentials ? 'Google report credentials removed.' : 'Saved. Reports will verify access. Reconnect LinkedIn if its permission changed.';
-        await loadSettings();
-        await load(true);
-      } catch (error) {
-        if (!listeners.signal.aborted) el('siSetupStatus').textContent = error.message;
-      } finally {
-        if (!listeners.signal.aborted) {
-          el('siSave').disabled = false;
-          el('siClear').disabled = false;
-        }
-      }
-    }
     function navigate() {
       const state = urlState();
       const oldDays = days;
@@ -393,7 +342,6 @@
       });
       el('siDays').value = days; el('siMode').value = cumulative ? 'cumulative' : 'daily';
       if (!host.hidden) {
-        if (!settings) loadSettings();
         if (!data || oldDays !== days) load(); else render();
       }
     }
@@ -408,12 +356,6 @@
     listen(el('siDays'), 'change', e => push({ insightDays: e.target.value }));
     listen(el('siMode'), 'change', e => push({ insightMode: e.target.value }));
     listen(el('siRefresh'), 'click', () => load(true));
-    listen(el('siSetupForm'), 'input', () => { dirty = true; });
-    listen(el('siSetupForm'), 'submit', e => { e.preventDefault(); save(false); });
-    listen(el('siClear'), 'click', () => {
-      if (window.confirm('Remove the saved Google report key? Website tracking itself will not change.')) save(true);
-    });
-    listen(window, 'beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
     listen(window, 'popstate', navigate);
     listen(document, 'snfx-auth', e => {
       if (!e.detail.authenticated || e.detail.accountScope !== accountScope) {
