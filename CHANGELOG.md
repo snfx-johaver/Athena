@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.41.0](https://github.com/snfx-johaver/Athena/compare/v5.40.1...v5.41.0) (2026-10-31)
+
+
+### Added
+
+* **admin:** unify integration settings navigation ([#310](https://github.com/snfx-johaver/Athena/issues/310)) ([cfdbd61](https://github.com/snfx-johaver/Athena/commit/cfdbd61d5087547c4c868df413e1349cb24c1121))
+
 ## [5.40.1](https://github.com/snfx-johaver/Athena/compare/v5.40.0...v5.40.1) (2026-10-31)
 
 
