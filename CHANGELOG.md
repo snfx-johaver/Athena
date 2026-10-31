@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.40.0](https://github.com/snfx-johaver/Athena/compare/v5.39.3...v5.40.0) (2026-10-31)
+
+
+### Added
+
+* **social:** add LinkedIn and website insights dashboard ([#308](https://github.com/snfx-johaver/Athena/issues/308)) ([79a5724](https://github.com/snfx-johaver/Athena/commit/79a5724eeb46c68f1326419784f26f525b457d7b))
+
 ## [5.39.3](https://github.com/snfx-johaver/Athena/compare/v5.39.2...v5.39.3) (2026-10-30)
 
 
