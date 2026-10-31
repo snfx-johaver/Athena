@@ -234,9 +234,9 @@
       <details class="si-card si-setup" id="siSetup"><summary>Data Sources & Access</summary>
       <div class="si-setup-grid"><div><h4>Google Analytics 4</h4>
       <p class="si-muted">Report access is managed beside your existing Google Analytics settings in Admin. The numeric GA4 Property ID and an encrypted service-account key grant read-only access; the G- measurement ID only collects visits.</p>
-      <a href="/admin/#integrations/identity">Open Google Analytics Settings</a></div>
+      <a href="/admin/#integrations/analytics">Open Google Analytics Settings</a></div>
       <div><h4>LinkedIn Analytics</h4><p class="si-muted">Manage the opt-in analytics permission beside your existing LinkedIn OAuth settings. App approval for <code>r_member_postAnalytics</code> and reconnecting with consent are required. Posting access alone is not enough.</p>
-      <a href="/admin/#database">Open LinkedIn Connection Settings</a></div></div>
+      <a href="/admin/#integrations/social">Open LinkedIn Connection Settings</a></div></div>
       <p class="si-muted">Setup help is available beside each Admin field. Return here and Refresh to verify actual reporting access. Existing tracking and publishing stay unchanged.</p></details>`;
     const el = id => host.querySelector('#' + id);
     function listen(target, event, fn) { target.addEventListener(event, fn, { signal: listeners.signal }); }

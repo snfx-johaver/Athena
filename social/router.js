@@ -308,14 +308,14 @@ router.get('/calendar', (req, res) => res.redirect('/#social'));
 // the OAuth callback thought it was sending has never once reached the page.
 // The OAuth callbacks now redirect to /admin directly and do not depend on this
 // hop, but anything else that links here deserves the parameter too. ---
-function forwardQuery(req, target) {
+function forwardQuery(req, target, category) {
   const qs = req.originalUrl.indexOf('?');
   const query = qs === -1 ? '' : req.originalUrl.slice(qs).split('#')[0];
-  return `${target}${query}#database`;
+  return `${target}${query}#integrations/${category}`;
 }
 
-router.get('/accounts', (req, res) => res.redirect(forwardQuery(req, '/admin')));
-router.get('/admin', (req, res) => res.redirect(forwardQuery(req, '/admin')));
+router.get('/accounts', (req, res) => res.redirect(forwardQuery(req, '/admin', 'social')));
+router.get('/admin', (req, res) => res.redirect(forwardQuery(req, '/admin', 'database')));
 
 // ============================================================
 // OAUTH CALLBACK GUARD
@@ -448,7 +448,7 @@ function evaluateOAuthCallback(query, sessionState) {
 // than /social/accounts: that route redirects to '/admin#database' and DROPS
 // the query string, so ?connected=linkedin never reached the page. ---
 function oauthRedirect(params) {
-  return `/admin?${new URLSearchParams(params).toString()}#database`;
+  return `/admin?${new URLSearchParams(params).toString()}#integrations/social`;
 }
 
 function oauthFailureRedirect(provider, verdict) {

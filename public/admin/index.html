@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=44" />
+  <link rel="stylesheet" href="/css/admin.css?v=45" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -108,7 +108,7 @@
         <a href="#content" class="admin-primary-link" data-admin-group="content" data-default-panel="content">Content</a>
         <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command">Frost</a>
         <a href="#design" class="admin-primary-link" data-admin-group="appearance" data-default-panel="design">Layout &amp; Theme</a>
-        <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Connections</a>
+        <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Integrations</a>
         <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
         <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
       </nav>
@@ -187,10 +187,6 @@
         <a href="#command" class="sidebar-link" data-panel="command">Boards</a>
         <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
       </div>
-      <div class="admin-section-tablist" data-admin-tabs="connections" hidden>
-        <a href="#integrations" class="sidebar-link" data-panel="integrations">Integrations</a>
-        <a href="#database" class="sidebar-link" data-panel="database">Database &amp; Services</a>
-      </div>
       <div class="admin-section-tablist" data-admin-tabs="operations" hidden>
         <a href="#logs" class="sidebar-link" data-panel="logs">Logs</a>
         <a href="#audit" class="sidebar-link" data-panel="audit">Audit Trail</a>
@@ -249,12 +245,9 @@
         <a href="#design" class="sidebar-link" data-panel="design">Theme</a>
         </div>
         <div class="sidebar-group">
-          <div class="sidebar-group-label">Connections</div>
-        <a href="#" class="sidebar-link" data-panel="integrations">
+          <div class="sidebar-group-label">Integrations</div>
+        <a href="#integrations" class="sidebar-link" data-panel="integrations">
           <span class="icon" aria-hidden="true">🔌</span> Integrations
-        </a>
-        <a href="#" class="sidebar-link" data-panel="database">
-          <span class="icon" aria-hidden="true">🗄️</span> Database &amp; Services
         </a>
         </div>
         <div class="sidebar-group">
@@ -748,19 +741,29 @@
         <div class="panel-header-sticky">
           <div>
             <h2>Integrations</h2>
-            <p class="panel-desc">Configure external service connections for media, AI, search, and authentication.</p>
+            <p class="panel-desc">Manage AI, speech, media, network, social, analytics, and database connections in one place.</p>
           </div>
           <div class="panel-header-actions">
-            <div id="integrations-status" class="status-msg"></div>
-            <button class="btn btn-primary" id="save-integrations-btn">💾 Save All Integrations</button>
+            <div id="integration-save-actions">
+              <div id="integrations-status" class="status-msg" role="status" aria-live="polite"></div>
+              <button class="btn btn-primary" id="save-integrations-btn">💾 Save Service Integrations</button>
+            </div>
+            <div id="database-save-actions" hidden>
+              <div id="db-save-status" class="status-msg" role="status" aria-live="polite"></div>
+              <button class="btn btn-primary" id="db-save-btn" disabled>💾 Save Database &amp; Social Settings</button>
+              <button type="button" class="btn btn-secondary" id="db-reload-btn">Reload Database &amp; Social Settings</button>
+            </div>
           </div>
         </div>
 
         <nav class="integration-section-nav" aria-label="Integration categories">
-          <button type="button" class="active" data-integration-group="assistant">AI &amp; Voice</button>
-          <button type="button" data-integration-group="media">Media</button>
-          <button type="button" data-integration-group="tools">Tools &amp; Network</button>
-          <button type="button" data-integration-group="identity">Identity &amp; Data</button>
+          <a href="#integrations/assistant" class="active" data-integration-group="assistant" aria-current="page">AI &amp; Knowledge</a>
+          <a href="#integrations/voice" data-integration-group="voice">Voice &amp; Listening</a>
+          <a href="#integrations/media" data-integration-group="media">Media</a>
+          <a href="#integrations/tools" data-integration-group="tools">Tools &amp; Network</a>
+          <a href="#integrations/social" data-integration-group="social">Social Accounts</a>
+          <a href="#integrations/analytics" data-integration-group="analytics">Analytics</a>
+          <a href="#integrations/database" data-integration-group="database">Database &amp; Services</a>
         </nav>
         <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
 
@@ -777,7 +780,7 @@
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
-          <div class="content-block" data-integration-section="assistant">
+          <div class="content-block" data-integration-section="voice">
             <h3>🎙️ Voice (TTS/STT) Provider</h3>
             <p class="block-desc">Speech synthesis and transcription remain SNFX services for native OpenClaw answers. These settings do not select the reasoning model or runtime. OpenAI speech credentials remain below if used.</p>
             <div class="form-group">
@@ -808,7 +811,7 @@
 
 
           <!-- Turn-taking — how long Frost waits before deciding you are done -->
-          <div class="content-block" data-integration-section="assistant">
+          <div class="content-block" data-integration-section="voice">
             <h3>⏳ Turn-Taking</h3>
             <p class="block-desc">How Frost decides you have finished speaking. Affects <strong>spoken</strong> turns only.</p>
             <div class="form-group">
@@ -819,7 +822,7 @@
           </div>
 
           <!-- Wake trigger — what opens the panel when it is closed -->
-          <div class="content-block" data-integration-section="assistant">
+          <div class="content-block" data-integration-section="voice">
             <h3>👂 Wake Trigger</h3>
             <p class="block-desc">What makes Frost open the command centre while the panel is closed.</p>
             <div class="form-group">
@@ -861,7 +864,7 @@
               <small class="form-hint">Leave blank to preserve the current encrypted key.</small>
             </div>
           </div>
-          <div class="content-block" id="int-section-local" data-integration-section="assistant">
+          <div class="content-block" id="int-section-local" data-integration-section="voice">
             <h3>🏠 Local services — speech</h3>
             <p class="block-desc">STT/TTS settings remain active for native spoken turns. Native reasoning models, tools and skills are configured in OpenClaw, not here. The writing editor has its own connection above.</p>
             <div class="integration-status" id="int-localai-status"></div>
@@ -932,7 +935,7 @@
           </div>
 
           <!-- Independent OpenAI speech credentials -->
-          <div class="content-block" id="int-section-openai" data-integration-section="assistant">
+          <div class="content-block" id="int-section-openai" data-integration-section="voice">
             <h3>🟢 OpenAI speech credentials</h3>
             <p class="block-desc">Used by OpenAI TTS or Whisper when selected above. Native Frost reasoning uses OpenClaw's provider account, not this API key.</p>
             <div class="form-group">
@@ -1187,7 +1190,7 @@
           </div>
 
           <!-- Google Analytics -->
-          <div class="content-block" data-integration-section="identity">
+          <div class="content-block" data-integration-section="analytics">
             <h3>📊 Google Analytics</h3>
             <p class="block-desc">Site traffic analytics tracking.</p>
             <div class="integration-status" id="int-ga-status"></div>
@@ -1219,31 +1222,14 @@
           </div>
 
           <!-- Redis -->
-          <div class="content-block" data-integration-section="identity">
+          <div class="content-block" data-integration-section="database">
             <h3>🧠 Redis Queue</h3>
             <p class="block-desc">Saved queue backend used by scheduled social posts. Edit host and port under Database &amp; Services.</p>
             <div class="integration-status" id="int-redis-status"></div>
             <div class="integration-mini-config" id="int-redis-config"></div>
           </div>
-        </div>
-      </div>
-
-      <!-- Database Panel -->
-      <div class="panel" id="panel-database">
-        <div class="panel-header-sticky">
-          <div>
-            <h2>Database & Services</h2>
-            <p class="panel-desc">Configure PostgreSQL, Redis, and pgvector connections for the Social scheduling system.</p>
-          </div>
-          <div class="panel-header-actions">
-            <div id="db-save-status" class="status-msg"></div>
-            <button class="btn btn-primary" id="db-save-btn">💾 Save Settings</button>
-          </div>
-        </div>
-
-        <div class="settings-sections">
           <!-- PostgreSQL -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="database">
             <h3>🐘 PostgreSQL</h3>
             <p class="block-desc">External database for social posts, accounts, blog content, and embeddings.</p>
             <div class="integration-status" id="db-pg-status"></div>
@@ -1276,7 +1262,7 @@
           </div>
 
           <!-- Redis -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="database">
             <h3>🔴 Redis</h3>
             <p class="block-desc">Queue backend for scheduled post publishing (BullMQ).</p>
             <div class="integration-status" id="db-redis-status"></div>
@@ -1294,7 +1280,7 @@
           </div>
 
           <!-- pgvector -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="assistant">
             <h3>🧠 pgvector (AI Memory)</h3>
             <p class="block-desc">Opt-in retrieval for Frost across blog posts, site sections, Curator content, Frost boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates LocalAI first, then rebuilds the permission-aware site index automatically.</p>
             <div class="integration-status" id="db-emb-status"></div>
@@ -1318,7 +1304,7 @@
           </div>
 
           <!-- LinkedIn OAuth -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="social">
             <h3>💼 LinkedIn OAuth</h3>
             <p class="block-desc">OAuth2 credentials for LinkedIn posting.</p>
             <div class="integration-status" id="db-li-status"></div>
@@ -1356,7 +1342,7 @@
           </div>
 
           <!-- Instagram OAuth -->
-          <div class="content-block">
+          <div class="content-block" data-integration-section="social">
             <h3>📸 Instagram (Facebook) OAuth</h3>
             <p class="block-desc">Facebook App credentials for Instagram Business posting.</p>
             <div class="form-group">
@@ -2037,7 +2023,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=111"></script>
+  <script src="/js/admin.js?v=112"></script>
   <script src="/js/platform-updates.js?v=4"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
