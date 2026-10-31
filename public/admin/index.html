@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=43" />
+  <link rel="stylesheet" href="/css/admin.css?v=44" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -1193,8 +1193,29 @@
             <div class="integration-status" id="int-ga-status"></div>
             <div class="form-group">
               <label for="int-ga-id">Measurement ID</label>
+              <details class="report-field-help"><summary aria-label="Help: Google measurement ID">?</summary><div>In Google Analytics: Admin &gt; Data Streams &gt; your web stream. Copy the G- measurement ID here. This collects visits; it does not grant permission to read reports.</div></details>
               <input type="text" id="int-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
             </div>
+            <h4>Social Insights report access</h4>
+            <p class="form-hint">Read-only access to the same GA4 property. These fields save separately from the tracking ID.</p>
+            <div class="form-group">
+              <label for="int-ga-property">GA4 Property ID</label>
+              <details class="report-field-help"><summary aria-label="Help: GA4 property ID">?</summary><div>In Google Analytics: Admin &gt; Property Settings &gt; Property Details. Copy the numeric Property ID, not the G- measurement ID. Use the property that owns your existing web stream.</div></details>
+              <input id="int-ga-property" name="propertyId" class="input" inputmode="numeric" pattern="[0-9]{1,20}" autocomplete="off" placeholder="123456789" disabled />
+            </div>
+            <div class="form-group">
+              <label for="int-ga-report-key">Service-account JSON key</label>
+              <details class="report-field-help"><summary aria-label="Help: Google report key">?</summary><div>In Google Cloud, enable Google Analytics Data API. Under IAM &amp; Admin &gt; Service Accounts, create an account, then Keys &gt; Add Key &gt; Create New Key &gt; JSON. In GA4 Admin &gt; Property Access Management, add its client_email with Viewer access. Paste the downloaded JSON here. It is encrypted on the server and never returned. Leave blank to keep the saved key.</div></details>
+              <textarea id="int-ga-report-key" name="serviceAccountJson" class="input" rows="4" autocomplete="off" spellcheck="false" placeholder="Paste JSON only to add or replace the saved key" disabled></textarea>
+              <p id="int-ga-report-key-state" class="form-hint">Report credentials have not been checked.</p>
+            </div>
+            <div class="form-group form-group--row">
+              <button type="button" class="btn btn-accent" id="int-ga-report-save" disabled>Save Google Report Access</button>
+              <button type="button" class="btn btn-secondary" id="int-ga-report-clear" disabled>Remove Report Key</button>
+              <button type="button" class="btn btn-secondary" id="int-ga-report-reload">Reload Report Settings</button>
+            </div>
+            <p id="int-ga-report-status" class="status-msg" role="status" aria-live="polite"></p>
+            <a href="/?socialView=insights&amp;insightTab=website#social">Open Website Insights to verify access</a>
           </div>
 
           <!-- Redis -->
@@ -1316,6 +1337,18 @@
               <label for="db-li-redirect-uri">Redirect URI</label>
               <input type="text" id="db-li-redirect-uri" class="input" placeholder="https://yourdomain.com/social/api/oauth/linkedin/callback" />
             </div>
+            <h4>Social Insights report access</h4>
+            <div class="form-group">
+              <label for="db-li-analytics"><input type="checkbox" id="db-li-analytics" disabled /> Request personal-post analytics on the next connection</label>
+              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>In the LinkedIn Developer Portal, open the same app used for posting. Obtain approval for the personal-post analytics permission r_member_postAnalytics and confirm it is available under Auth &gt; OAuth 2.0 scopes. Posting permission alone is insufficient. Only then enable this option, save it, and use Link LinkedIn Account below to reconnect and consent. Enabling it before approval can prevent sign-in. Existing tokens and scheduled publishing are unchanged until reconnect.</div></details>
+              <p class="form-hint">Opt-in and saved separately from OAuth credentials. Approval and a new consent are required; saving alone does not connect reporting.</p>
+            </div>
+            <div class="form-group form-group--row">
+              <button type="button" class="btn btn-accent" id="db-li-report-save" disabled>Save Analytics Permission</button>
+              <button type="button" class="btn btn-secondary" id="db-li-report-reload">Reload Report Settings</button>
+            </div>
+            <p id="db-li-report-status" class="status-msg" role="status" aria-live="polite"></p>
+            <a href="/?socialView=insights&amp;insightTab=linkedin#social">Open LinkedIn Insights to verify access</a>
             <div class="form-group mt-md">
               <button class="btn btn-accent" id="db-li-link-btn">🔗 Link LinkedIn Account</button>
               <span id="db-li-link-status" class="status-msg ml-sm"></span>
@@ -2004,7 +2037,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=110"></script>
+  <script src="/js/admin.js?v=111"></script>
   <script src="/js/platform-updates.js?v=4"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

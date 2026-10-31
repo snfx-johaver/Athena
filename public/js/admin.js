@@ -3715,6 +3715,7 @@
   applyFrostIntegrationMode(null);
 
   async function loadIntegrations() {
+    void loadSocialReportAccess('google');
     integrationsLoaded = false;
     await refreshFrostRuntime();
     const statusEl = document.getElementById('integrations-status');
@@ -4432,8 +4433,149 @@
     setTimeout(() => { statusEl.textContent = ''; }, 4000);
   });
 
+  const socialReportState = {
+    google: { loaded: false, busy: false, dirty: false },
+    linkedin: { loaded: false, busy: false, dirty: false },
+  };
+  const socialReportElement = (group, name) => document.getElementById(
+    (group === 'google' ? 'int-ga-report-' : 'db-li-report-') + name);
+
+  function updateSocialReportControls(group) {
+    const state = socialReportState[group];
+    const disabled = !state.loaded || state.busy;
+    socialReportElement(group, 'save').disabled = disabled;
+    socialReportElement(group, 'reload').disabled = state.busy;
+    if (group === 'google') {
+      document.getElementById('int-ga-property').disabled = disabled;
+      socialReportElement(group, 'key').disabled = disabled;
+      socialReportElement(group, 'clear').disabled = disabled;
+    } else document.getElementById('db-li-analytics').disabled = disabled;
+  }
+
+  async function socialReportRequest(body) {
+    if (body !== undefined && !csrfToken) await fetchCsrf();
+    const response = await fetch('/social/api/insights/settings', {
+      method: body === undefined ? 'GET' : 'PUT', headers: headers(), cache: 'no-store',
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Report access could not be loaded or saved.');
+    if (!result || typeof result.propertyId !== 'string'
+      || typeof result.credentialsConfigured !== 'boolean'
+      || typeof result.linkedinAnalyticsEnabled !== 'boolean') {
+      throw new Error('Invalid report settings response. Reload before saving.');
+    }
+    return result;
+  }
+
+  function applySocialReportAccess(group, settings) {
+    if (group === 'google') {
+      document.getElementById('int-ga-property').value = settings.propertyId;
+      socialReportElement(group, 'key').value = '';
+      socialReportElement(group, 'key-state').textContent = settings.credentialsConfigured
+        ? 'A report key is stored. Leave blank to keep it; paste JSON only to replace it.'
+        : 'No report key is stored. Website tracking is independent and stays unchanged.';
+    } else document.getElementById('db-li-analytics').checked = settings.linkedinAnalyticsEnabled;
+  }
+
+  async function loadSocialReportAccess(group) {
+    const state = socialReportState[group];
+    if (state.busy || state.dirty) return;
+    state.busy = true;
+    state.loaded = false;
+    updateSocialReportControls(group);
+    const status = socialReportElement(group, 'status');
+    status.className = 'status-msg';
+    status.textContent = 'Loading report access...';
+    try {
+      applySocialReportAccess(group, await socialReportRequest());
+      state.loaded = true;
+      status.textContent = '';
+    } catch (error) {
+      status.className = 'status-msg error';
+      status.textContent = error.message + ' Nothing was written. Use Reload Report Settings to retry.';
+    } finally {
+      state.busy = false;
+      updateSocialReportControls(group);
+    }
+  }
+
+  async function saveSocialReportAccess(group, clear = false) {
+    const state = socialReportState[group];
+    if (!state.loaded || state.busy) return;
+    if (clear && !window.confirm('Remove the Google report key? Website tracking stays enabled.')) return;
+    const body = group === 'linkedin'
+      ? { linkedinAnalyticsEnabled: document.getElementById('db-li-analytics').checked }
+      : clear ? { clearCredentials: true } : {
+        propertyId: document.getElementById('int-ga-property').value.trim(),
+        serviceAccountJson: socialReportElement(group, 'key').value,
+      };
+    state.busy = true;
+    updateSocialReportControls(group);
+    const status = socialReportElement(group, 'status');
+    status.className = 'status-msg';
+    status.textContent = 'Saving report access...';
+    try {
+      applySocialReportAccess(group, await socialReportRequest(body));
+      state.dirty = false;
+      status.className = 'status-msg success';
+      status.textContent = group === 'linkedin'
+        ? 'Saved. If you changed the permission, reconnect LinkedIn after app approval. Open LinkedIn Insights to verify reporting.'
+        : clear ? 'Report key removed. Website tracking is unchanged.'
+          : 'Saved securely. Open Website Insights to verify property access; a saved key is not proof reports can be read.';
+    } catch (error) {
+      status.className = 'status-msg error';
+      status.textContent = error.message + ' Your input has been kept for correction or retry.';
+    } finally {
+      state.busy = false;
+      updateSocialReportControls(group);
+    }
+  }
+
+  for (const group of ['google', 'linkedin']) {
+    socialReportElement(group, 'save').addEventListener('click', () => void saveSocialReportAccess(group));
+    socialReportElement(group, 'reload').addEventListener('click', () => {
+      const state = socialReportState[group];
+      if (state.dirty && !window.confirm('Discard unsaved report-access changes and reload?')) return;
+      state.dirty = false;
+      void loadSocialReportAccess(group);
+    });
+    const inputs = group === 'google'
+      ? [document.getElementById('int-ga-property'), socialReportElement(group, 'key')]
+      : [document.getElementById('db-li-analytics')];
+    inputs.forEach(input => input.addEventListener('input', () => { socialReportState[group].dirty = true; }));
+  }
+  socialReportElement('google', 'clear').addEventListener('click', () => void saveSocialReportAccess('google', true));
+  document.querySelectorAll('.report-field-help').forEach(help => {
+    let openedByHover = false;
+    help.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse' && !help.open) {
+        help.open = true;
+        openedByHover = true;
+      }
+    });
+    help.addEventListener('pointerleave', () => {
+      if (openedByHover) help.open = false;
+      openedByHover = false;
+    });
+    help.querySelector('summary').addEventListener('click', event => {
+      if (openedByHover) {
+        event.preventDefault();
+        openedByHover = false;
+      }
+    });
+    help.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        help.open = false;
+        openedByHover = false;
+        help.querySelector('summary').focus();
+      }
+    });
+  });
+
   // ---- DATABASE & SERVICES PANEL ----
   async function loadDatabaseSettings() {
+    void loadSocialReportAccess('linkedin');
     try {
       const res = await fetch('/social/api/admin/settings', { headers: headers() });
       if (!res.ok) return;

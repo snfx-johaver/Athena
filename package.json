@@ -46,7 +46,7 @@
     "test:ip": "node tests/trusted-ip.js && node tests/proxy-identity-probe.js",
     "test:origin": "node tests/ws-origin.js",
     "test:social-auth": "node tests/social-auth-boundary.js",
-    "test:insights": "node tests/social-insights.js && node tests/social-insights-http.js",
+    "test:insights": "node tests/social-insights.js && node tests/social-insights-admin.js && node tests/social-insights-http.js",
     "test:social-oauth": "node tests/social-oauth-callback.js",
     "test:reconcile": "node tests/social-reconcile.js",
     "test:msauth": "node tests/microsoft-auth.js",

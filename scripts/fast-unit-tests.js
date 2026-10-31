@@ -17,6 +17,7 @@ const suites = [
   'openclaw-conversation.js',
   'keeper-inventory-sources.js',
   'social-insights.js',
+  'social-insights-admin.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

@@ -1362,6 +1362,39 @@ body {
   margin-bottom: 16px;
 }
 
+.report-field-help {
+  position: relative;
+  width: fit-content;
+  margin: 4px 0 8px;
+}
+.report-field-help summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+}
+.report-field-help summary::-webkit-details-marker { display: none; }
+.report-field-help summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.report-field-help > div {
+  width: min(440px, calc(100vw - 100px));
+  padding: 16px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg3);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
 /* Social link rows */
 .social-preview-editor {
   display: flex;

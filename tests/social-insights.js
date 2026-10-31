@@ -13,6 +13,18 @@ const LinkedInProvider = require('../social/providers/linkedinProvider');
 const fixture = require('./fixtures/social-insights.cjs');
 
 async function main() {
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../public/css/style.css'), 'utf8');
+  const overview = /<div class="([^"]+)">\s*<div class="social-calendar" id="socialCalendar">/.exec(html);
+  assert.ok(overview, 'the actual scheduler overview wraps the calendar');
+  assert.equal(overview[1], 'scheduler-overview');
+  // Fanboy Social/Annoyances publishes ##.social-sidebar; this is a scheduler,
+  // not a sharing widget. Keep its functional panel out of that generic class.
+  const socialWidgetFilterMatches = classes => classes.split(/\s+/).includes('social-sidebar');
+  assert.equal(socialWidgetFilterMatches(overview[1]), false, 'social-widget filtering must not hide the calendar and accounts');
+  assert.equal(socialWidgetFilterMatches('social-sidebar'), true, 'the old class is a failing filter control');
+  assert.match(css, /\.scheduler-overview,\s*\.social-composer,/);
+  assert.ok(!html.includes('class="social-sidebar"'), 'no scheduler panel retains the filtered class');
   const range = reportingRange('7', new Date('2026-03-01T22:30:00Z'));
   assert.deepEqual(range, { days: 7, start: '2026-02-22', end: '2026-02-28',
     exclusiveEnd: '2026-03-01', previousStart: '2026-02-15', previousEnd: '2026-02-21' });
