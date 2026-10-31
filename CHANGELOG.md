@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.40.1](https://github.com/snfx-johaver/Athena/compare/v5.40.0...v5.40.1) (2026-10-31)
+
+
+### Fixed
+
+* **social:** restore scheduler overview and centralize report access ([#309](https://github.com/snfx-johaver/Athena/issues/309)) ([adf36c0](https://github.com/snfx-johaver/Athena/commit/adf36c0488d7db15a977ce4875b4060ea23c4019))
+
 ## [5.40.0](https://github.com/snfx-johaver/Athena/compare/v5.39.3...v5.40.0) (2026-10-31)
 
 
