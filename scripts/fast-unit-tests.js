@@ -16,6 +16,7 @@ const suites = [
   'frost-native-entry.js',
   'openclaw-conversation.js',
   'keeper-inventory-sources.js',
+  'social-insights.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

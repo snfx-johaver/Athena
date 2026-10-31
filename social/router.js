@@ -38,6 +38,10 @@ const LinkedInProvider = require('./providers/linkedinProvider');
 const InstagramProvider = require('./providers/instagramProvider');
 const formatter = require('../lib/linkedinFormatter');
 const { validateLinkedInUrl } = require('../lib/linkedInUrl');
+const {
+  createInsightsService, updateAnalyticsSettings, publicAnalyticsSettings,
+} = require('../lib/socialInsights');
+const rateLimit = require('express-rate-limit');
 
 const router = express.Router();
 const embeddingRuntime = {
@@ -89,6 +93,7 @@ function getProviders() {
       clientId: settings.linkedin?.clientId || '',
       clientSecret: settings.linkedin?.clientSecret || '',
       redirectUri: settings.linkedin?.redirectUri || '',
+      analyticsEnabled: settings.linkedin?.analyticsEnabled === true,
     }),
     instagram: new InstagramProvider({
       clientId: settings.instagram?.clientId || '',
@@ -106,9 +111,10 @@ const SENSITIVE_FIELDS = [
   ['postgres', 'password'],
   ['linkedin', 'clientSecret'],
   ['instagram', 'clientSecret'],
+  ['analytics', 'serviceAccountJson'],
 ];
 
-function loadSocialSettings() {
+function loadSocialSettings(strict = false) {
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
@@ -116,11 +122,14 @@ function loadSocialSettings() {
       for (const [section, key] of SENSITIVE_FIELDS) {
         if (settings[section] && settings[section][key]) {
           settings[section][key] = decrypt(settings[section][key]);
+          if (strict && !settings[section][key]) throw new Error('Stored settings could not be decrypted');
         }
       }
       return settings;
     }
-  } catch {}
+  } catch (error) {
+    if (strict) throw error;
+  }
   return {
     postgres: { host: process.env.PG_HOST || 'localhost', port: Number(process.env.PG_PORT) || 5432,
       database: process.env.PG_DATABASE || 'snfx', user: process.env.PG_USER || 'snfx', password: '' },
@@ -1405,6 +1414,60 @@ router.get('/api/status', async (req, res) => {
 // ADMIN API
 // ============================================================
 
+const insights = createInsightsService({ getPool, loadSettings: () => loadSocialSettings(true) });
+const insightsLimiter = rateLimit({
+  windowMs: 60000, max: 20, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Too many report requests. Try again in a minute.' },
+});
+router.get('/api/insights', insightsLimiter, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    res.json(await insights.report(req.session.username, req.query.days || '28'));
+  } catch (error) {
+    console.warn('[Insights] Request failed:', error.statusCode === 400 ? error.message : 'Configuration or reporting error');
+    res.status(error.statusCode || 500).json({ error: error.statusCode === 400
+      ? error.message : 'Reports could not be loaded. Try again.' });
+  }
+});
+
+router.get('/api/insights/settings', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const settings = loadSocialSettings(true);
+    res.json({ ...publicAnalyticsSettings(settings.analytics),
+      linkedinAnalyticsEnabled: settings.linkedin?.analyticsEnabled === true });
+  } catch {
+    console.warn('[Insights] Stored report access settings could not be read');
+    res.status(500).json({ error: 'Stored report access settings could not be read.' });
+  }
+});
+
+router.put('/api/insights/settings', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid report access settings' });
+    }
+    const settings = loadSocialSettings(true);
+    const { linkedinAnalyticsEnabled, ...analytics } = req.body || {};
+    if (linkedinAnalyticsEnabled !== undefined && typeof linkedinAnalyticsEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'Invalid LinkedIn analytics preference' });
+    }
+    settings.analytics = updateAnalyticsSettings(settings.analytics, analytics);
+    if (linkedinAnalyticsEnabled !== undefined) {
+      settings.linkedin = { ...settings.linkedin, analyticsEnabled: linkedinAnalyticsEnabled };
+    }
+    saveSocialSettings(settings);
+    insights.clear();
+    res.json({ ...publicAnalyticsSettings(settings.analytics),
+      linkedinAnalyticsEnabled: settings.linkedin?.analyticsEnabled === true });
+  } catch (error) {
+    console.warn('[Insights] Settings rejected:', error.statusCode === 400 ? error.message : 'Storage failed');
+    res.status(error.statusCode || 500).json({ error: error.statusCode === 400
+      ? error.message : 'Analytics settings could not be saved.' });
+  }
+});
+
 router.get('/api/admin/settings', (req, res) => {
   const settings = loadSocialSettings();
   // Mask sensitive fields
@@ -1412,6 +1475,7 @@ router.get('/api/admin/settings', (req, res) => {
   if (masked.postgres?.password) masked.postgres.password = '••••••••';
   if (masked.linkedin?.clientSecret) masked.linkedin.clientSecret = '••••••••';
   if (masked.instagram?.clientSecret) masked.instagram.clientSecret = '••••••••';
+  if (masked.analytics) masked.analytics = publicAnalyticsSettings(settings.analytics);
   res.json(masked);
 });
 
