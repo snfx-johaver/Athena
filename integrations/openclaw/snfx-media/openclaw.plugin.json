@@ -1,0 +1,30 @@
+{
+  "id": "snfx-media",
+  "name": "Frost music controls",
+  "version": "1.0.0",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "categories": ["media", "tools"],
+  "contracts": { "tools": ["music_control"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "defaultSpeakerId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$" },
+      "speakers": {
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name", "ip"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "ip": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

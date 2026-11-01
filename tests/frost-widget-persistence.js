@@ -57,7 +57,8 @@ class MemoryPool {
 async function main() {
   const warn = console.warn;
   console.warn = (...args) => warn(...args.map(arg => arg instanceof Error ? arg.message : arg));
-  const source = read('public/js/frost/widgetLayoutStore.js');
+  const floatingUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/floatingWidgets.js')).toString('base64');
+  const source = read('public/js/frost/widgetLayoutStore.js').replace('./floatingWidgets.js?v=1', floatingUrl);
   const { createWidgetLayoutStore, validWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
@@ -497,7 +498,7 @@ async function main() {
         },
       });
       const ui = new Function('createWidgetLayoutStore', 'deps', `
-        const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets } = deps;
+        const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets, mediaWidgets } = deps;
         const activityWidgetLayout = deps.activityWidgetLayout;
         const nativeActivityEnabled = false, nativeRequestView = null;
         const actList = { replaceChildren() {} }, agentTasksList = { replaceChildren() {} }, agentTasksSummary = {};
@@ -516,6 +517,7 @@ async function main() {
         let widgetPreferencesReady = false, savedWidgetLayout = {};
         function setWidgetMinimized(panel, value) { panel.minimized = value; }
         function reflowWidgetColumns() {}
+        function syncMusic() {}
         function renderCatalog() {}
         function persistWidgetLayout() { queueWidgetPreferences(); }
         ${frost.slice(start, end)}
@@ -530,6 +532,7 @@ async function main() {
         activityWidgetLayout: new Function(read('public/js/frost/nativeActivity.js').replace(/^export /gm, '')
           + '; return activityWidgetLayout;')(),
         agentWidgets: { start() {}, stop() { agentResets++; } },
+        mediaWidgets: [{ clear() { agentResets++; } }, { clear() { agentResets++; } }],
         visualWidgets: { start() {}, stop() {} },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
         document: { createElement: node, addEventListener: (name, listener) => { events[name] = listener; } },

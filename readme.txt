@@ -385,6 +385,25 @@ to 512 KiB. No shell command or model turn is used to browse, read or save.
 Enable the widget in Admin if it was not included in an existing availability
 selection, then add OpenClaw Markdown from the Frost Widgets catalogue.
 
+Sonos and Spotify widgets:
+Sonos provides room selection, play/pause, previous/next, volume and mute.
+Spotify searches tracks, albums, playlists, artists, episodes and podcasts.
+Play a result on a selected Spotify Connect device or a configured Sonos LAN
+speaker. Connect devices must be available to the authorized Spotify account;
+this is not a general Chromecast sender. Transfer playback works for Connect
+targets; for a Sonos LAN target, choose a result and press Play.
+The detach button beside minimize/close moves either widget above the chat.
+Drag its heading, resize its corner, or use Alt+arrows to move and
+Alt+Shift+arrows to resize. Reattach restores its saved rail/column/order.
+Detached geometry and minimized/closed state remain account-owned.
+Native snfx-media executes the installed sonos/spogo skills directly, using
+existing persistent Spotify OAuth; no Home Assistant, model turn or Docker
+socket is used by widget controls. Native AI music_control uses the same path.
+Configure speakers and defaultSpeakerId privately in OpenClaw's snfx-media
+plugin settings; reusable source has no room addresses or account credentials.
+Existing Admin widget availability selections must explicitly enable both
+widgets. See integrations/openclaw/README.md for native plugin setup.
+
 Agent widgets:
 Frost's split-agent board view places Work and Private in equal-width adjacent
 panes when the panel has at least 616px available. Narrower panels stack them in
@@ -1437,6 +1456,7 @@ snfx-online/
     agentFabric.js            Durable agent task lifecycle and normalized events
     nativeAgentMode.js        Disabled native Agent identity and admission boundary
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
+    mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
     nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
@@ -1562,6 +1582,8 @@ snfx-online/
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
+        mediaWidgets.js       Sonos controls and Spotify search/device playback
+        floatingWidgets.js    Detachable music widgets with account-owned geometry
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
         chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
@@ -1728,6 +1750,7 @@ snfx-online/
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
     markdown-workspace.js    Workspace Markdown boundaries, save conflicts and floating editor
+    media-widgets.js         Native music validation, default targets and command contracts
     native-browser.js        Native Browser ownership, HTTP, frames and UI controls
     writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring

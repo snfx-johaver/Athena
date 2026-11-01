@@ -1,5 +1,48 @@
 # OpenClaw deployment integration
 
+## Native Sonos and Spotify controls
+
+Install `snfx-media/` in the persistent native extensions directory, include
+`snfx-media` in the explicit plugin allowlist/load paths, and enable its entry.
+Allow the optional `music_control` tool for the configured agents that should
+control music. The plugin exposes one typed `snfx.media.execute` Gateway method
+for authenticated operator callers and the same operations as an
+invocation-bound native tool. Neither surface accepts shell commands.
+
+The native runtime must already have `sonos` and `spogo` on PATH. It reuses the
+installed Sonos/Spotify skills and stores no second set of Spotify credentials.
+Authorize spogo with OAuth PKCE under
+`XDG_CONFIG_HOME=<OpenClaw state directory>/tool-config`; commands explicitly
+use `--engine web --auth oauth`. A client secret is not required. Spotify
+Premium and a reachable, unrestricted Connect target are required for Web API
+playback. Account or API failures are surfaced, never routed to Home Assistant
+or an unauthenticated Connect fallback.
+
+Set `plugins.entries.snfx-media.config.speakers` privately to an array of
+`{id, name, ip}` records, with unique IDs and private IPv4 LAN addresses.
+Set `defaultSpeakerId` to one of these IDs to choose the default speaker for
+both widgets and AI music commands. Native configuration is instance-owned:
+no speaker address, room name, Spotify Client ID or credential belongs in
+committed defaults. The OpenClaw configuration editor can update these values.
+
+The Spotify widget lists authorized Connect devices plus these Sonos LAN
+targets. Sonos LAN playback uses `sonos open <Spotify URI>` and the configured
+IP even when multicast discovery is unavailable in Docker. Transport/volume
+operate through the Sonos CLI's group coordinator; the plugin never changes
+speaker grouping. A Sonos music-service account must already be configured
+for Spotify playback. Active-session transfer is a Connect-only operation;
+choose a result and press Play for a direct Sonos target.
+
+AI callers should load the existing `spotify-player` and `sonoscli` skills,
+search for an exact Spotify URI, and invoke `music_control` with
+`provider=spotify, operation=control, action=play, uri=<result URI>`.
+Omitting deviceId uses the configured default Sonos speaker; explicit targets
+override it. Playback requests belong to these native music skills, not
+Home Assistant, including follow-ups that mention a room. An accepted command
+is not proof of audible playback: inspect the returned live transport status.
+Qualification must use offline command fixtures and read-only live checks;
+do not start playback, change volume or alter queues merely to test setup.
+
 ## Staged Frost rebuild
 
 `frost-core/` supplies the fresh candidate identity, shared voice, contextual

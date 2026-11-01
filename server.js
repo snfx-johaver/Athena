@@ -135,6 +135,7 @@ const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/op
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
+const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
   failedRouteResponse: sentinelLinkedinFailedRouteResponse,
@@ -1453,6 +1454,13 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(), users: dal.users,
+}));
+app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRouter({
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native music widgets',
+  }),
+  onError: details => logger.warn('app', 'Native music widget request failed', details),
 }));
 app.use('/api/frost/markdown-workspace', requireAuth, verifyCsrfUnsafe, createMarkdownWorkspaceRouter({
   workspace: createMarkdownWorkspace({
