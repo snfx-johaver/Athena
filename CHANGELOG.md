@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.44.0](https://github.com/snfx-johaver/Athena/compare/v5.43.0...v5.44.0) (2026-11-01)
+
+
+### Added
+
+* **frost:** polish music widgets with native album artwork ([ba3fa7e](https://github.com/snfx-johaver/Athena/commit/ba3fa7e8567db6d4446f21ee1fe3da03224a2c20))
+
 ## [5.43.0](https://github.com/snfx-johaver/Athena/compare/v5.42.1...v5.43.0) (2026-11-01)
 
 
