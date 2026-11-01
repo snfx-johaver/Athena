@@ -8943,7 +8943,11 @@
 
       function syncVoiceMuteControl() {
         var muted = muteBtn.classList.contains('muted');
-        voiceMuteBtn.textContent = muted ? '🚫' : '🎙️';
+        var microphoneIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+          '<rect x="9" y="3" width="6" height="12" rx="3"></rect>' +
+          '<path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"></path>' +
+          (muted ? '<path d="m3 3 18 18"></path>' : '') + '</svg>';
+        muteBtn.innerHTML = voiceMuteBtn.innerHTML = microphoneIcon;
         voiceMuteBtn.classList.toggle('muted', muted);
         voiceMuteBtn.setAttribute('aria-pressed', String(muted));
         voiceMuteBtn.setAttribute('aria-label', muted ? 'Enable microphone' : 'Mute microphone');

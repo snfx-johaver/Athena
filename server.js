@@ -134,6 +134,7 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
+const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
   failedRouteResponse: sentinelLinkedinFailedRouteResponse,
@@ -1452,6 +1453,16 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(), users: dal.users,
+}));
+app.use('/api/frost/markdown-workspace', requireAuth, verifyCsrfUnsafe, createMarkdownWorkspaceRouter({
+  workspace: createMarkdownWorkspace({
+    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'SNFX Markdown workspace editor',
+    }),
+  }),
+  onError: ({ code }) => logger.warn('app', 'Markdown workspace request failed', { code }),
 }));
 app.use('/api/frost/native-browser', frostInteractiveAuth, createNativeBrowserRouter({
   browser: createNativeBrowser({
