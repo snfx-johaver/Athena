@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.42.1](https://github.com/snfx-johaver/Athena/compare/v5.42.0...v5.42.1) (2026-11-01)
+
+
+### Fixed
+
+* **frost:** align microphone mute contract with SVG icons ([94e90d2](https://github.com/snfx-johaver/Athena/commit/94e90d22fb2c856d7e10bb985922d9d723e11d19))
+
 ## [5.42.0](https://github.com/snfx-johaver/Athena/compare/v5.41.0...v5.42.0) (2026-11-01)
 
 
