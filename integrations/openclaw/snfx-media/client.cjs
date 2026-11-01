@@ -36,7 +36,8 @@ async function readArtworkResponse(response, maxBytes) {
 }
 function artworkUrl(value, configured) {
   const url = new URL(value);
-  const spotify = url.protocol === 'https:' && ['i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com'].includes(url.hostname)
+  const spotify = url.protocol === 'https:' && ['i.scdn.co', 'mosaic.scdn.co',
+    'image-cdn-ak.spotifycdn.com', 'image-cdn-fa.spotifycdn.com'].includes(url.hostname)
     && !url.port;
   const sonos = url.protocol === 'http:' && url.port === '1400' && url.pathname === '/getaa'
     && configured.some(speaker => speaker.ip === url.hostname);
