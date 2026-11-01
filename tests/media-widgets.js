@@ -7,10 +7,12 @@ const express = require('express');
 const { requireAuth } = require('../lib/sessionGuard');
 const { createMediaWidgetsRouter, projectMediaReceipt } = require('../lib/mediaWidgets');
 const { validateWidgetLayout } = require('../lib/widgetLayout');
-const { createMediaClient, validateRequest, validateSpeakers, projectSearch, projectStatus } =
+const { createMediaClient, validateRequest, validateSpeakers, projectSearch, projectStatus, validArtwork, artworkUrl, MAX_ARTWORK_BYTES } =
   require('../integrations/openclaw/snfx-media/client.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const uri = 'spotify:album:2noRn2Aes5aoNVsU6iWThc';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
+const artwork = 'data:image/png;base64,' + png.toString('base64');
 const speakers = [{ id: 'office', name: 'Office', ip: '192.168.50.20' }];
 const sonosStatus = { transport: { State: 'PLAYING' }, nowPlaying: { title: 'A song', artist: 'An artist' }, volume: 20, mute: false };
 const spotifyStatus = { is_playing: false, device: { id: 'connect-device', volume_percent: 12 },
@@ -133,6 +135,82 @@ test('website projection cannot expose native credentials, command output or pri
   assert(!JSON.stringify(projected).includes('private-password'));
   assert(!JSON.stringify(projected).includes('192.168'));
   assert.throws(() => projectMediaReceipt({ ...raw, status: { ...raw.status, volume: 999 } }, input));
+  assert.equal(projectMediaReceipt({ ...raw, status: { ...raw.status, artwork } }, input).status.artwork, artwork);
+  for (const unsafe of ['http://192.168.50.20:1400/getaa', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,YmFk',
+    'data:image/png;base64,' + Buffer.alloc(MAX_ARTWORK_BYTES + 1).toString('base64')]) {
+    assert(!validArtwork(unsafe));
+    assert.throws(() => projectMediaReceipt({ ...raw, status: { ...raw.status, artwork: unsafe } }, input));
+  }
+});
+test('native album artwork allows only configured Sonos images or fixed Spotify sources and never follows redirects', async () => {
+  const requests = [];
+  const raw = { ...sonosStatus, nowPlaying: { ...sonosStatus.nowPlaying, album: 'An album' },
+    albumArtURL: 'http://192.168.50.20:1400/getaa?s=1' };
+  let source = raw;
+  const client = createMediaClient({ speakers: () => speakers, defaultSpeakerId: () => 'office',
+    run: async () => JSON.stringify(source),
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+    } });
+  const input = { provider: 'sonos', operation: 'snapshot' };
+  const result = await client.execute(input);
+  assert.equal(result.status.artwork, artwork);
+  assert.equal(result.status.album, 'An album');
+  assert(!JSON.stringify(result).includes('192.168'));
+  assert.equal(requests[0].options.redirect, 'error');
+  assert.equal(requests[0].options.credentials, 'omit');
+  await client.execute(input);
+  assert.equal(requests.length, 1, 'The same album is cached, not downloaded by every poll');
+  for (const url of ['http://127.0.0.1:1400/getaa', 'http://192.168.50.99:1400/getaa',
+    'http://192.168.50.20:1400/private', 'http://192.168.50.20:80/getaa',
+    'https://i.scdn.co.evil.invalid/image/a', 'https://user:secret@example.test/image/a', 'file:///private']) {
+    assert.throws(() => artworkUrl(url, speakers));
+    source = { ...raw, albumArtURL: url };
+    const rejected = await client.execute(input);
+    assert.equal(rejected.status.artwork, null);
+    assert.match(rejected.status.artworkMessage, /unavailable/);
+  }
+  assert.equal(requests.length, 1, 'Untrusted artwork must never cause an outbound request');
+  const credentialUrl = new URL('https://i.scdn.co/image/current');
+  credentialUrl.username = 'fixture';
+  assert.throws(() => artworkUrl(credentialUrl.href, speakers));
+  source = { ...raw, albumArtURL: 'https://i.scdn.co/image/second' };
+  const tool = await client.execute(input, undefined, () => {}, false);
+  assert.equal(tool.status.artwork, null);
+  assert.equal(requests.length, 1, 'AI calls skip artwork fetches and base64 model payloads');
+});
+test('Spotify artwork resolves the exact current URI without credentials and exposes bounded raster failures', async () => {
+  const requests = [];
+  const client = createMediaClient({ run: async (_binary, args) => JSON.stringify(args.includes('list')
+    ? [{ id: 'connect-device', name: 'Desktop', is_active: true, is_restricted: false }]
+    : { ...spotifyStatus, item: { ...spotifyStatus.item, uri: uri.replace(':album:', ':track:'), album: 'An album' } }),
+  fetchImpl: async (url, options) => {
+    requests.push({ url, options });
+    return url.startsWith('https://open.spotify.com/oembed')
+      ? Response.json({ thumbnail_url: 'https://i.scdn.co/image/current' })
+      : new Response(png, { headers: { 'Content-Type': 'image/png' } });
+  } });
+  const input = { provider: 'spotify', operation: 'snapshot', deviceId: 'connect-device' };
+  const result = await client.execute(input);
+  assert.equal(result.status.artwork, artwork);
+  assert.equal(result.status.album, 'An album');
+  assert.equal(new URL(requests[0].url).searchParams.get('url'), 'https://open.spotify.com/track/2noRn2Aes5aoNVsU6iWThc');
+  assert(requests.every(request => !request.options.headers && request.options.credentials === 'omit'));
+  for (const response of [
+    new Response(png, { status: 503, headers: { 'Content-Type': 'image/png' } }),
+    new Response('<svg/>', { headers: { 'Content-Type': 'image/svg+xml' } }),
+    new Response(Buffer.alloc(MAX_ARTWORK_BYTES + 1), { headers: { 'Content-Type': 'image/png' } }),
+    new Response('not an image', { headers: { 'Content-Type': 'image/png' } }),
+  ]) {
+    const failing = createMediaClient({ speakers: () => speakers, defaultSpeakerId: () => 'office',
+      run: async () => JSON.stringify({ ...sonosStatus, albumArtURL: 'https://i.scdn.co/image/current' }),
+      fetchImpl: async () => response });
+    const snapshot = await failing.execute({ provider: 'sonos', operation: 'snapshot' });
+    assert.equal(snapshot.status.artwork, null);
+    assert.match(snapshot.status.artworkMessage, /unavailable/);
+    assert.equal(snapshot.status.playing, true, 'Artwork errors must not fabricate a playback failure');
+  }
 });
 test('unknown/restricted devices, cancelled authority and failing commands never produce accepted controls', async () => {
   const f = fixture();
@@ -246,6 +324,8 @@ class Element {
   insertBefore(node, before) { node.remove(); const index = this.children.indexOf(before); this.children.splice(index < 0 ? this.children.length : index, 0, node); node.parent = this; }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = value; }
+  getAttribute(key) { return this.attributes[key] ?? null; }
+  removeAttribute(key) { delete this.attributes[key]; }
   addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
   querySelectorAll(selector) {
     const matches = node => selector.split(',').map(value => value.trim()).some(value =>
@@ -260,7 +340,8 @@ test('real Spotify widget submits typed album/playlist searches, selected-device
   const calls = [];
   let fail = false;
   let pending = null;
-  const widget = createMediaWidget('spotify', { document: { createElement: tag => new Element(tag) },
+  const widget = createMediaWidget('spotify', { document: { createElement: tag => new Element(tag),
+    createElementNS: (_namespace, tag) => new Element(tag) },
     fetch: async (url, init) => {
       const body = JSON.parse(init.body);
       const operation = url.split('/').at(-1);
@@ -272,13 +353,28 @@ test('real Spotify widget submits typed album/playlist searches, selected-device
           type: body.type, name: 'Found music', detail: 'An artist' }], nextOffset: null }
         : { provider: 'spotify', operation, devices: [{ id: 'sonos:office', name: 'Office', kind: 'sonos',
           active: true, restricted: false, volume: null }], selectedDeviceId: 'sonos:office',
-          status: { playing: true, state: 'Playing', title: 'Music', artist: 'Artist', volume: 20, muted: null },
+          status: { playing: true, state: 'Playing', title: 'Music', artist: 'Artist', album: 'An album', artwork, volume: 20, muted: null },
           checkedAt: new Date().toISOString(), accepted: operation === 'control' }));
     } });
   try {
     widget.start();
     await settle();
     const panel = widget.element;
+    const cover = panel.querySelectorAll('img')[0];
+    assert.equal(cover.getAttribute('src'), artwork);
+    assert.equal(cover.hidden, false);
+    assert.equal(cover.alt, 'Album cover for An album');
+    assert.equal(panel.dataset.animating, 'true');
+    cover.fire('error');
+    assert.equal(cover.hidden, true);
+    assert(panel.querySelectorAll('.frost-media-help').some(item => /could not be displayed/.test(item.textContent)));
+    await widget.refresh();
+    assert.equal(cover.hidden, false);
+    for (const button of panel.querySelectorAll('.frost-media-icon-button')) {
+      assert(button.attributes['aria-label']);
+      assert.equal(button.textContent, '');
+      assert.equal(button.querySelectorAll('svg').length, 1);
+    }
     const form = panel.querySelectorAll('form')[0];
     const query = form.querySelectorAll('input')[0];
     const type = form.querySelectorAll('select')[0];
@@ -307,6 +403,14 @@ test('real Spotify widget submits typed album/playlist searches, selected-device
     fail = true;
     results.querySelectorAll('button')[0].fire('click'); await settle();
     assert.equal(panel.querySelectorAll('.frost-media-message')[0].textContent, 'Planted native failure');
+    widget.clear();
+    assert.equal(cover.getAttribute('src'), null);
+    assert.equal(cover.hidden, true);
+    assert.equal(panel.dataset.animating, 'false');
+    widget.render({ devices: [], status: { title: 'A song', artist: '', playing: false, state: 'Paused',
+      volume: null, artwork: 'https://evil.invalid/art.png' }, checkedAt: new Date().toISOString() });
+    assert.equal(cover.getAttribute('src'), null, 'The browser never requests raw/native artwork URLs');
+    assert.equal(panel.dataset.animating, 'false');
     widget.clear();
     assert.equal(results.children.length, 0);
     assert.equal(panel.querySelectorAll('select')[0].children.length, 0);

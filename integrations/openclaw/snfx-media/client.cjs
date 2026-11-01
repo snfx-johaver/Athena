@@ -6,6 +6,43 @@ const net = require('node:net');
 const TYPES = ['track', 'album', 'artist', 'playlist', 'episode', 'show'];
 const ACTIONS = ['play', 'pause', 'next', 'previous', 'volume', 'mute', 'transfer'];
 const SEARCH_LIMIT = 10;
+const MAX_ARTWORK_BYTES = 192 * 1024;
+function validArtwork(value) {
+  if (typeof value !== 'string' || value.length > MAX_ARTWORK_BYTES * 4 / 3 + 32) return false;
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) return false;
+  const bytes = Buffer.from(match[2], 'base64');
+  return bytes.length <= MAX_ARTWORK_BYTES && bytes.toString('base64') === match[2]
+    && (match[1] === 'jpeg' ? bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+      : match[1] === 'png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP');
+}
+async function readArtworkResponse(response, maxBytes) {
+  if (!response.ok) fail('Album artwork service returned an error');
+  if (Number(response.headers.get('content-length')) > maxBytes) fail('Album artwork is too large');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) fail('Album artwork is too large');
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks);
+  } finally { await reader.cancel(); }
+}
+function artworkUrl(value, configured) {
+  const url = new URL(value);
+  const spotify = url.protocol === 'https:' && ['i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com'].includes(url.hostname)
+    && !url.port;
+  const sonos = url.protocol === 'http:' && url.port === '1400' && url.pathname === '/getaa'
+    && configured.some(speaker => speaker.ip === url.hostname);
+  if ((!spotify && !sonos) || url.username || url.password || url.hash) fail('Album artwork source is not allowed');
+  return url.href;
+}
 const fail = message => { throw new Error(message); };
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 function validateRequest(input) {
@@ -86,12 +123,14 @@ function projectStatus(provider, raw, deviceId) {
     return { playing: raw.is_playing, state: raw.device.id ? (raw.is_playing ? 'Playing' : 'Paused') : 'No active playback device',
       deviceId: text(raw.device.id), title: text(item.name || item.title), artist: Array.isArray(item.artists)
         ? item.artists.map(artist => typeof artist === 'string' ? text(artist) : text(artist.name)).join(', ') : '',
+      album: text(typeof item.album === 'string' ? item.album : item.album?.name),
       volume: Number.isInteger(raw.device.volume_percent) ? raw.device.volume_percent : null, muted: null };
   }
   if (!object(raw.transport) || typeof raw.transport.State !== 'string' || !Number.isInteger(raw.volume)
       || raw.volume < 0 || raw.volume > 100 || typeof raw.mute !== 'boolean') fail('Invalid Sonos status response');
   return { playing: raw.transport.State === 'PLAYING', state: text(raw.transport.State), deviceId,
-    title: text(raw.nowPlaying?.title), artist: text(raw.nowPlaying?.artist), volume: raw.volume, muted: raw.mute };
+    title: text(raw.nowPlaying?.title), artist: text(raw.nowPlaying?.artist), album: text(raw.nowPlaying?.album),
+    volume: raw.volume, muted: raw.mute };
 }
 function runCli(binary, args, { signal, env }) {
   return new Promise((resolve, reject) => {
@@ -102,10 +141,50 @@ function runCli(binary, args, { signal, env }) {
     });
   });
 }
-function createMediaClient({ speakers = () => [], defaultSpeakerId = () => '', run = runCli, stateDir = process.env.OPENCLAW_STATE_DIR
+function createMediaClient({ speakers = () => [], defaultSpeakerId = () => '', run = runCli, fetchImpl = fetch, stateDir = process.env.OPENCLAW_STATE_DIR
   || path.join(os.homedir(), '.openclaw') } = {}) {
   const busy = new Set();
-  async function execute(input, signal, assertCurrent = () => {}) {
+  const artworkCache = new Map();
+  async function cover(raw, speaker, configured, signal, assertCurrent) {
+    const item = raw.item || raw.track;
+    const source = speaker ? raw.albumArtURL : item?.uri;
+    if (!source) return { artwork: null, artworkMessage: '' };
+    const key = JSON.stringify([source, configured.map(device => device.ip)]);
+    const cached = artworkCache.get(key);
+    if (cached && Date.now() - cached.at < 300000) return { artwork: cached.artwork, artworkMessage: '' };
+    const currentSignal = AbortSignal.any([AbortSignal.timeout(8000), ...(signal ? [signal] : [])]);
+    const get = url => fetchImpl(url, { signal: currentSignal, redirect: 'error', credentials: 'omit' });
+    try {
+      assertCurrent();
+      let url;
+      if (speaker) url = artworkUrl(source, configured);
+      else {
+        const match = /^spotify:(track|episode):([a-zA-Z0-9]{22})$/.exec(source);
+        if (!match) fail('Album artwork item is not supported');
+        const endpoint = new URL('https://open.spotify.com/oembed');
+        endpoint.searchParams.set('url', `https://open.spotify.com/${match[1]}/${match[2]}`);
+        const metadata = JSON.parse((await readArtworkResponse(await get(endpoint.href), 65536)).toString('utf8'));
+        url = artworkUrl(metadata.thumbnail_url, configured);
+      }
+      const response = await get(url);
+      const mime = response.headers.get('content-type')?.split(';')[0].trim();
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) fail('Unsupported album artwork format');
+      const bytes = await readArtworkResponse(response, MAX_ARTWORK_BYTES);
+      currentSignal.throwIfAborted();
+      assertCurrent();
+      const artwork = `data:${mime};base64,${bytes.toString('base64')}`;
+      if (!validArtwork(artwork)) fail('Invalid album artwork image');
+      if (artworkCache.size >= 8) artworkCache.delete(artworkCache.keys().next().value);
+      artworkCache.set(key, { at: Date.now(), artwork });
+      return { artwork, artworkMessage: '' };
+    } catch (error) {
+      signal?.throwIfAborted();
+      assertCurrent();
+      return { artwork: null, artworkMessage: 'Album artwork unavailable: ' + (currentSignal.aborted
+        ? 'request timed out.' : 'source could not be loaded safely.') };
+    }
+  }
+  async function execute(input, signal, assertCurrent = () => {}, includeArtwork = true) {
     validateRequest(input);
     if (busy.has(input.provider)) fail('Music request already in progress; refresh before retrying');
     busy.add(input.provider);
@@ -154,7 +233,12 @@ function createMediaClient({ speakers = () => [], defaultSpeakerId = () => '', r
         await command(args, false, speaker);
       }
       if (isSpotify && selectedId && !devices.some(device => device.id === selectedId)) fail('Selected Spotify device is unavailable; refresh devices');
-      const status = projectStatus(speaker ? 'sonos' : 'spotify', await command(['status'], true, speaker), selectedId);
+      const raw = await command(['status'], true, speaker);
+      const status = projectStatus(speaker ? 'sonos' : 'spotify', raw, selectedId);
+      Object.assign(status, status.title && includeArtwork ? await cover(raw, speaker, configured, signal, assertCurrent)
+        : { artwork: null, artworkMessage: '' });
+      assertCurrent();
+      signal?.throwIfAborted();
       return { provider: input.provider, operation: input.operation, devices, status,
         selectedDeviceId: selectedId || status.deviceId || devices.find(device => device.active)?.id || '',
         checkedAt: new Date().toISOString(), ...(input.operation === 'control' ? { accepted: true } : {}) };
@@ -162,4 +246,5 @@ function createMediaClient({ speakers = () => [], defaultSpeakerId = () => '', r
   }
   return { execute };
 }
-module.exports = { createMediaClient, validateRequest, validateSpeakers, spotifyDevices, projectSearch, projectStatus, SEARCH_LIMIT };
+module.exports = { createMediaClient, validateRequest, validateSpeakers, spotifyDevices, projectSearch, projectStatus, SEARCH_LIMIT,
+  validArtwork, artworkUrl, MAX_ARTWORK_BYTES };

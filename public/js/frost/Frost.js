@@ -1,7 +1,7 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=1';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=6';
-import { createMediaWidget } from './mediaWidgets.js?v=1';
+import { createMediaWidget } from './mediaWidgets.js?v=2';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=1';
 import { createVisualWidgets } from './visualWidgets.js?v=8';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=31';

@@ -386,6 +386,9 @@ Enable the widget in Admin if it was not included in an existing availability
 selection, then add OpenClaw Markdown from the Frost Widgets catalogue.
 
 Sonos and Spotify widgets:
+Now-playing cards show available album covers, artist/album details and a
+subtle playing indicator. Compact icon buttons retain accessible labels and
+tooltips; motion pauses with widget updates and respects reduced motion.
 Sonos provides room selection, play/pause, previous/next, volume and mute.
 Spotify searches tracks, albums, playlists, artists, episodes and podcasts.
 Play a result on a selected Spotify Connect device or a configured Sonos LAN
