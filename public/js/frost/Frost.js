@@ -1,8 +1,10 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=1';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=6';
+import { createMediaWidget } from './mediaWidgets.js?v=1';
+import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=1';
 import { createVisualWidgets } from './visualWidgets.js?v=8';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=30';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=31';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=17';
@@ -1618,6 +1620,7 @@ async function setupVoice() {
     const homeAssistantWidget = createHomeAssistantWidget();
     const homeAssistantPanel = homeAssistantWidget.element;
     const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
+    const mediaWidgets = [createMediaWidget('sonos'), createMediaWidget('spotify')];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -1979,6 +1982,7 @@ async function setupVoice() {
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
             ...(['routing-flow', 'request-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span) ? { span: entry.span } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
+            ...(['sonos', 'spotify'].includes(id) && validFloatingWidget(entry.floating) ? { floating: entry.floating } : {}),
           };
         }
       }
@@ -1987,6 +1991,23 @@ async function setupVoice() {
     }
 
     const widgetRegistry = new Map();
+    let musicRequested = false;
+    const floatingWidgets = createFloatingWidgets({
+      onChange(panel) {
+        if (!widgetPreferencesReady) return;
+        const id = panel.dataset.widgetId;
+        savedWidgetLayout[id] = { ...savedWidgetLayout[id], floating: floatingWidgets.geometry(panel) };
+        persistWidgetLayout();
+      },
+    });
+    function syncMusic() {
+      floatingWidgets.sync(musicRequested && widgetPreferencesReady && !document.hidden);
+      for (const widget of mediaWidgets) {
+        if (musicRequested && widgetPreferencesReady && !document.hidden && navigator.onLine !== false
+            && widgetConnected(widget.element) && !widget.element.classList.contains('is-minimized')) widget.start();
+        else widget.stop();
+      }
+    }
     const widgetGrid = createWidgetGrid();
     let homeAssistantRequested = false;
     function syncHomeAssistant() {
@@ -2099,11 +2120,12 @@ async function setupVoice() {
     };
 
     function widgetRail(panel) {
+      if (floatingWidgets.contains(panel)) return savedWidgetLayout[panel.dataset.widgetId]?.rail || panel.dataset.defaultRail;
       return railRight.contains(panel) ? 'right' : 'left';
     }
 
     function widgetConnected(panel) {
-      return railLeft.contains(panel) || railRight.contains(panel);
+      return railLeft.contains(panel) || railRight.contains(panel) || floatingWidgets.contains(panel);
     }
 
     function visibleWidgetColumnCount(side) {
@@ -2197,6 +2219,7 @@ async function setupVoice() {
         rail.classList.toggle('is-empty', !hasWidgets);
       }
       syncHomeAssistant();
+      syncMusic();
       visualWidgets.sync();
     }
 
@@ -2214,6 +2237,8 @@ async function setupVoice() {
           minimized: connected ? panel.classList.contains('is-minimized') : persisted.minimized === true,
           removed: !connected && persisted.removed === true,
           ...(panel.dataset.widgetResizable === 'true' ? { span: persisted.span === 2 ? 2 : 1 } : {}),
+          ...(panel.dataset.widgetDetachable === 'true' && persisted.floating
+            ? { floating: floatingWidgets.contains(panel) ? floatingWidgets.geometry(panel) : persisted.floating } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
@@ -2238,6 +2263,12 @@ async function setupVoice() {
       if (savedWidgetLayout[id]?.removed === true) return;
       if (panel.dataset.widgetReady === 'false') return;
       const saved = savedWidgetLayout[id] || {};
+      if (panel.dataset.widgetDetachable === 'true' && saved.floating) {
+        if (!floatingWidgets.contains(panel)) floatingWidgets.attach(panel, saved.floating);
+        refreshWidgetColumns();
+        return;
+      }
+      if (panel.classList.contains('frost-media-float')) floatingWidgets.release(panel);
       const railName = (requestedRail || saved.rail || panel.dataset.defaultRail) === 'right' ? 'right' : 'left';
       const column = widgetColumn(panel, railName);
       panel.dataset.widgetColumn = String(column);
@@ -2297,9 +2328,13 @@ async function setupVoice() {
         heading.draggable = false;
         heading.tabIndex = 0;
         heading.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
+        if (panel.dataset.widgetDetachable === 'true') {
+          heading.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowUp Alt+Shift+ArrowDown Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
+          heading.setAttribute('aria-label', `${title.textContent}. Drag to move; when detached use Alt+arrows to move or Alt+Shift+arrows to resize.`);
+        }
         heading.title = 'Drag widget. Use Alt+arrow keys to move it without a mouse.';
         heading.addEventListener('keydown', (event) => {
-          if (!event.altKey || !widgetPreferencesReady) return;
+          if (!event.altKey || !widgetPreferencesReady || floatingWidgets.contains(panel)) return;
           let target = null;
           let before;
           if (event.key === 'ArrowUp') {
@@ -2339,6 +2374,7 @@ async function setupVoice() {
       }
       for (const [action, text, label] of [
         ['toggle', '−', 'Minimize widget'],
+        ...(panel.dataset.widgetDetachable === 'true' ? [['detach', '\u2197', 'Detach widget']] : []),
         ...(panel.dataset.widgetResizable === 'true' ? [['resize', '\u2194', 'Use two widget columns when space permits']] : []),
         ['remove', '×', 'Remove widget'],
       ]) {
@@ -3694,6 +3730,8 @@ async function setupVoice() {
     registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
     registerWidget(browserTasksPanel, 'browser-tasks', 'right');
     registerWidget(markdownWorkspaceWidget.element, 'markdown-workspace', 'right');
+    registerWidget(mediaWidgets[0].element, 'sonos', 'left');
+    registerWidget(mediaWidgets[1].element, 'spotify', 'right');
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
@@ -4011,12 +4049,28 @@ async function setupVoice() {
       if (!catalogBackdrop.hidden) renderCatalog();
     }
 
-    surface.addEventListener('click', (event) => {
+    function handleWidgetControl(event) {
       if (!widgetPreferencesReady) return;
       const button = event.target.closest('.frost-cc-widget-control');
       if (!button) return;
       const panel = button.closest('.frost-cc-widget');
       if (!panel) return;
+      if (button.dataset.widgetAction === 'detach') {
+        const id = panel.dataset.widgetId;
+        const saved = { ...savedWidgetLayout[id] };
+        if (floatingWidgets.contains(panel)) {
+          delete saved.floating;
+          floatingWidgets.release(panel);
+        } else {
+          floatingWidgets.attach(panel);
+          saved.floating = floatingWidgets.geometry(panel);
+        }
+        savedWidgetLayout[id] = saved;
+        placeWidget(panel);
+        persistWidgetLayout();
+        button.focus({ preventScroll: true });
+        return;
+      }
       if (button.dataset.widgetAction === 'remove') {
         removeWidget(panel);
         contextNotice.textContent = `${panel.getAttribute('aria-label')} removed. Add it again from Widgets.`;
@@ -4034,7 +4088,9 @@ async function setupVoice() {
       if (button.dataset.widgetAction === 'clear-history') return;
       setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
       persistWidgetLayout();
-    });
+    }
+    surface.addEventListener('click', handleWidgetControl);
+    floatingWidgets.host.addEventListener('click', handleWidgetControl);
 
     let draggedWidget = null;
     let pointerDrag = null;
@@ -4213,6 +4269,7 @@ async function setupVoice() {
         }
       }
       if (!catalogBackdrop.hidden) renderCatalog();
+      syncMusic();
     }
 
     function applyWidgetPreferences(layout) {
@@ -4234,6 +4291,7 @@ async function setupVoice() {
     }
 
     function clearAccountWidgets() {
+      for (const widget of mediaWidgets) widget.clear();
       agentTasksGeneration += 1;
       agentTasksSnapshot = [];
       agentTasksAccountScope = null;
@@ -4330,6 +4388,11 @@ async function setupVoice() {
       restoreMobileChatPosition,
       agentWidgets,
       visualWidgets,
+      musicWidgets: {
+        start() { musicRequested = true; syncMusic(); },
+        stop() { musicRequested = false; syncMusic(); },
+        sync: syncMusic,
+      },
       homeAssistantWidget: {
         start() { homeAssistantRequested = true; syncHomeAssistant(); },
         stop() { homeAssistantRequested = false; homeAssistantWidget.stop(); },
@@ -4839,11 +4902,13 @@ async function setupVoice() {
       surfaceEls.refreshWidgetData();
       surfaceEls.agentWidgets.start();
       surfaceEls.visualWidgets.start();
+      surfaceEls.musicWidgets.start();
       widgetDataTimer = setInterval(surfaceEls.refreshWidgetData, 45000);
     };
     const stopWidgetData = () => {
       surfaceEls.agentWidgets.stop();
       surfaceEls.visualWidgets.stop();
+      surfaceEls.musicWidgets.stop();
       if (widgetDataTimer === null) return;
       clearInterval(widgetDataTimer);
       widgetDataTimer = null;
@@ -4872,12 +4937,17 @@ async function setupVoice() {
     });
     document.addEventListener('visibilitychange', () => {
       surfaceEls.visualWidgets.sync();
+      surfaceEls.musicWidgets.sync();
       if (homeAssistantActive && !document.hidden) surfaceEls.homeAssistantWidget.start();
       else surfaceEls.homeAssistantWidget.stop();
     });
-    window.addEventListener('offline', () => surfaceEls.homeAssistantWidget.stop());
+    window.addEventListener('offline', () => {
+      surfaceEls.homeAssistantWidget.stop();
+      surfaceEls.musicWidgets.sync();
+    });
     window.addEventListener('online', () => {
       if (homeAssistantActive) surfaceEls.homeAssistantWidget.start();
+      surfaceEls.musicWidgets.sync();
     });
 
     // Reflect a connection change immediately rather than up to 30s later.

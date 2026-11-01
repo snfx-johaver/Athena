@@ -1,3 +1,4 @@
+import { validFloatingWidget } from './floatingWidgets.js?v=1';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -6,7 +7,8 @@ const same = (a, b) => {
   const ids = Object.keys(a.widgets);
   return a.columns.left === b.columns.left && a.columns.right === b.columns.right
     && ids.length === Object.keys(b.widgets).length && ids.every(id => b.widgets[id]
-      && ['rail', 'column', 'order', 'minimized', 'removed', 'span'].every(key => a.widgets[id][key] === b.widgets[id][key]));
+      && ['rail', 'column', 'order', 'minimized', 'removed', 'span'].every(key => a.widgets[id][key] === b.widgets[id][key])
+      && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating));
 };
 const scopeValid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -19,6 +21,7 @@ export function validWidgetLayout(layout) {
     && Number.isInteger(entry.column) && entry.column >= 0 && entry.column <= 5
     && Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000
     && typeof entry.minimized === 'boolean' && typeof entry.removed === 'boolean'
+    && (entry.floating === undefined || ['sonos', 'spotify'].includes(id) && validFloatingWidget(entry.floating))
     && (entry.span === undefined || (['routing-flow', 'request-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span))));
 }
 
