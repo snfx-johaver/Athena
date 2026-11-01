@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.42.0](https://github.com/snfx-johaver/Athena/compare/v5.41.0...v5.42.0) (2026-11-01)
+
+
+### Added
+
+* **frost:** add native Markdown editor and fail-closed page visibility ([7f953d5](https://github.com/snfx-johaver/Athena/commit/7f953d57c1a26619da5de4c902730750343bafc0))
+
 ## [5.41.0](https://github.com/snfx-johaver/Athena/compare/v5.40.1...v5.41.0) (2026-10-31)
 
 
