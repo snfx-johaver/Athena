@@ -175,6 +175,14 @@
       var element = doc.createElement('button');
       element.type = 'button';
       element.textContent = label;
+      var iconName = { 'Open / resume': 'open', 'Refresh view': 'refresh', Pause: 'pause',
+        Go: 'go', 'Insert text': 'insert', Close: 'close' }[label];
+      if (iconName) {
+        element.setAttribute('data-widget-icon', iconName);
+        element.textContent = '';
+        element.title = label;
+        element.setAttribute('aria-label', label);
+      }
       element.addEventListener('click', handler);
       (parent || toolbar).appendChild(element);
       return element;

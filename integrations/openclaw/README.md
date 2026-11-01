@@ -21,7 +21,7 @@ or an unauthenticated Connect fallback.
 Set `plugins.entries.snfx-media.config.speakers` privately to an array of
 `{id, name, ip}` records, with unique IDs and private IPv4 LAN addresses.
 Set `defaultSpeakerId` to one of these IDs to choose the default speaker for
-both widgets and AI music commands. Native configuration is instance-owned:
+the unified Spotify widget and AI music commands. Native configuration is instance-owned:
 no speaker address, room name, Spotify Client ID or credential belongs in
 committed defaults. The OpenClaw configuration editor can update these values.
 
@@ -30,8 +30,31 @@ targets. Sonos LAN playback uses `sonos open <Spotify URI>` and the configured
 IP even when multicast discovery is unavailable in Docker. Transport/volume
 operate through the Sonos CLI's group coordinator; the plugin never changes
 speaker grouping. A Sonos music-service account must already be configured
-for Spotify playback. Active-session transfer is a Connect-only operation;
-choose a result and press Play for a direct Sonos target.
+for Spotify playback. The single Spotify card includes Sonos mute/volume and
+loads personal playlists by default, with saved albums and separate catalogue
+search. Slider changes apply on release (or keyboard change), with device
+readback rather than a separate commit button.
+
+Connect-to-Connect transfer resumes the active Spotify session on the selected
+device. Transfer involving Sonos moves only the current Spotify track/episode,
+then pauses the source after target readback confirms playback. It does not move
+the queue or playback position, and TV/line-in cannot be transferred.
+Configured Google Cast receivers also appear, including idle receivers. Set
+`castDevices` privately to `{id, name, ip, model}` records from LAN discovery:
+the ID is the receiver's 32-character lowercase hexadecimal UUID, not its Spotify
+Connect ID. Addresses must be private IPv4. Update this private inventory when
+receivers or DHCP addresses change; no Docker socket or host discovery service
+is exposed to the plugin.
+
+For native Cast, install `cast-requirements.txt` into the state directory's
+`tool-venvs/frost-cast-probe` virtual environment. Separately authorize Spotify
+Desktop streaming-scoped PKCE into `tool-config/spotify-cast/cast-authorization.json`
+(directory mode 0700, file mode 0600, profile `native-cast`, provider
+`SpotifyWebApiAuthCodePkce`). The cache must include the authorized account's
+Spotify login ID in `username`; native refresh preserves that identity.
+The helper launches/authenticates the receiver before spogo playback and reads
+volume/mute directly from Cast. Existing spogo OAuth remains the playback/library
+authorization. No Home Assistant, browser cookies or public credentials are used.
 
 Widget snapshots include album details and bounded raster artwork, fetched by
 the native plugin rather than the browser. Sonos uses its reported albumArtURL

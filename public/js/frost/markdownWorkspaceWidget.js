@@ -22,6 +22,13 @@ export function createMarkdownWorkspaceWidget(options = {}) {
   const button = (text, handler, parent) => {
     const element = node('button', '', text);
     element.type = 'button';
+    const iconName = { Refresh: 'refresh', Up: 'up', Save: 'save', Reload: 'refresh', Close: 'close' }[text];
+    if (iconName) {
+      element.setAttribute('data-widget-icon', iconName);
+      element.textContent = '';
+      element.title = text;
+      element.setAttribute('aria-label', text);
+    }
     element.addEventListener('click', handler);
     parent.appendChild(element);
     return element;

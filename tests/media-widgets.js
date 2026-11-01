@@ -7,7 +7,7 @@ const express = require('express');
 const { requireAuth } = require('../lib/sessionGuard');
 const { createMediaWidgetsRouter, projectMediaReceipt } = require('../lib/mediaWidgets');
 const { validateWidgetLayout } = require('../lib/widgetLayout');
-const { createMediaClient, validateRequest, validateSpeakers, projectSearch, projectStatus, validArtwork, artworkUrl, MAX_ARTWORK_BYTES } =
+const { createMediaClient, validateRequest, validateSpeakers, validateCastDevices, projectSearch, projectStatus, validArtwork, artworkUrl, MAX_ARTWORK_BYTES } =
   require('../integrations/openclaw/snfx-media/client.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const uri = 'spotify:album:2noRn2Aes5aoNVsU6iWThc';
@@ -20,16 +20,34 @@ const spotifyStatus = { is_playing: false, device: { id: 'connect-device', volum
 function fixture() {
   const calls = [];
   let fail = false;
+  const sonosReading = structuredClone(sonosStatus);
+  const connectReading = structuredClone(spotifyStatus);
   const client = createMediaClient({ speakers: () => speakers, defaultSpeakerId: () => 'office',
+    wait: async () => {},
     stateDir: '/private/native', run: async (binary, args, options) => {
       calls.push({ binary, args, options });
       if (fail) throw new Error('Planted command failure');
-      if (binary === 'sonos') return JSON.stringify(sonosStatus);
+      if (binary === 'sonos') {
+        if (args[0] === 'volume') sonosReading.volume = Number(args[2]);
+        if (args[0] === 'mute') sonosReading.mute = args[1] === 'on';
+        if (args[0] === 'open') {
+          sonosReading.position = { TrackURI: args[1] };
+          sonosReading.transport.State = 'PLAYING';
+        }
+        if (args[0] === 'pause') sonosReading.transport.State = 'PAUSED_PLAYBACK';
+        return JSON.stringify(sonosReading);
+      }
       if (args.includes('search')) return JSON.stringify({ type: args[args.indexOf('search') + 1], offset: 0, total: 1,
         items: [{ name: 'Discovery', uri, artists: ['Daft Punk'], secret: 'never-project' }] });
+      if (args.includes('library')) return JSON.stringify({ total: 1,
+        items: [{ name: 'Personal music', type: args.includes('playlists') ? 'playlist' : 'album',
+          uri: args.includes('playlists') ? uri.replace(':album:', ':playlist:') : uri }] });
       if (args.includes('list')) return JSON.stringify([{ id: 'connect-device', name: 'Desktop',
-        is_active: true, is_restricted: false, volume_percent: 12 }]);
-      return JSON.stringify(spotifyStatus);
+        is_active: true, is_restricted: false, volume_percent: connectReading.device.volume_percent }]);
+      if (args.includes('play')) connectReading.is_playing = true;
+      if (args.includes('pause')) connectReading.is_playing = false;
+      if (args.includes('volume')) connectReading.device.volume_percent = Number(args[args.indexOf('volume') + 1]);
+      return JSON.stringify(connectReading);
     } });
   return { calls, client, fail() { fail = true; } };
 }
@@ -45,12 +63,72 @@ test('music requests reject arbitrary commands, option injection, URI injection 
     { provider: 'spotify', operation: 'control', action: 'play', deviceId: 'x', uri: 'https://evil.invalid/' },
     { provider: 'spotify', operation: 'control', action: 'play', deviceId: 'x', uri: uri + ';rm -rf /' },
     { provider: 'sonos', operation: 'snapshot', command: 'whoami' },
+    { provider: 'sonos', operation: 'library', type: 'playlist' },
+    { provider: 'spotify', operation: 'library', type: 'artist' },
+    { provider: 'spotify', operation: 'library', type: 'album', offset: -1 },
+    { provider: 'spotify', operation: 'library', type: 'album', query: 'x' },
+    { provider: 'spotify', operation: 'control', action: 'play', deviceId: 'x', sourceDeviceId: 'y' },
   ]) assert.throws(() => validateRequest(input));
   assert.equal(validateRequest({ provider: 'sonos', operation: 'control', action: 'play', deviceId: 'office', uri }).uri, uri);
   for (const ip of ['127.0.0.1', '8.8.8.8', '169.254.169.254', '192.168.1.1;echo x', 'localhost']) {
     assert.throws(() => validateSpeakers([{ ...speakers[0], ip }]));
   }
   assert.throws(() => validateSpeakers([...speakers, ...speakers]));
+});
+test('personal playlists and saved albums use bounded native library operations, never search', async () => {
+  for (const type of ['playlist', 'album']) {
+    const f = fixture();
+    const input = { provider: 'spotify', operation: 'library', type };
+    const result = await f.client.execute(input);
+    assert.equal(result.operation, 'library');
+    assert.equal(result.items[0].name, 'Personal music');
+    assert.equal(projectMediaReceipt(result, input).items[0].type, type);
+    assert.deepEqual(f.calls[0].args.slice(6), ['library', type + 's', 'list', '--limit', '10', '--offset', '0']);
+    assert.equal(f.calls.length, 1);
+  }
+});
+test('configured Google Cast uses native receiver authorization and direct verified volume without Home Assistant', async () => {
+  const target = { id: '0123456789abcdef0123456789abcdef', name: 'Cast fixture',
+    ip: '192.168.50.21', model: 'Nest Mini' };
+  const deviceId = 'cast:' + target.id;
+  const calls = [];
+  let volume = 18;
+  let muted = false;
+  let playing = false;
+  const client = createMediaClient({ castDevices: () => [target], wait: async () => {},
+    run: async (binary, args) => {
+      calls.push({ binary, args });
+      if (binary.endsWith('python')) {
+        const request = JSON.parse(args[1]);
+        if (request.action === 'volume') volume = request.value;
+        if (request.action === 'mute') muted = request.value;
+        return JSON.stringify({ spotifyDeviceId: 'native-cast-connect', volume, muted });
+      }
+      if (args.includes('list')) return JSON.stringify([{ id: 'native-cast-connect',
+        name: 'Cast fixture', is_active: playing, is_restricted: false, volume_percent: volume }]);
+      if (args.includes('play')) playing = true;
+      return JSON.stringify({ is_playing: playing, device: { id: 'native-cast-connect', volume_percent: volume } });
+    } });
+  const play = await client.execute({ provider: 'spotify', operation: 'control', action: 'play', deviceId, uri });
+  assert.equal(play.status.deviceId, deviceId);
+  assert.equal(play.devices.length, 1, 'Known receiver Connect identity does not duplicate the Cast target');
+  assert.equal(projectMediaReceipt(play, { provider: 'spotify', operation: 'control' }).devices[0].kind, 'cast');
+  assert(calls.some(call => call.binary.endsWith('python') && JSON.parse(call.args[1]).action === 'ensure'));
+  assert(calls.some(call => call.binary === 'spogo' && call.args.includes('--device') && call.args.includes('native-cast-connect')));
+  for (const [action, value] of [['volume', 23], ['mute', true]]) {
+    const result = await client.execute({ provider: 'spotify', operation: 'control', action, deviceId, value });
+    assert.equal(action === 'volume' ? result.status.volume : result.status.muted, value);
+  }
+  assert(calls.every(call => call.binary === 'spogo' || call.binary.endsWith('python')));
+  for (const change of [{ ip: '8.8.8.8' }, { id: 'invalid' }, { model: '' }, { command: 'exec' }]) {
+    assert.throws(() => validateCastDevices([{ ...target, ...change }]));
+  }
+  const broken = createMediaClient({ castDevices: () => [target], run: async binary => {
+    if (binary.endsWith('python')) throw Error('Planted receiver failure');
+    return '[]';
+  } });
+  await assert.rejects(broken.execute({ provider: 'spotify', operation: 'control', action: 'play', deviceId }),
+    /Planted receiver failure/);
 });
 test('Sonos uses the configured private default with direct IP, never discovery or Home Assistant', async () => {
   const f = fixture();
@@ -62,6 +140,27 @@ test('Sonos uses the configured private default with direct IP, never discovery 
   assert(!JSON.stringify(result).includes('192.168'));
   assert(f.calls.every(call => call.binary === 'sonos' && call.args.includes('192.168.50.20')));
   assert(f.calls.every(call => !call.args.includes('discover') && !call.args.includes('--name')));
+});
+test('a transfer within one Sonos group fails before play/pause, using direct bounded topology evidence', async () => {
+  const sourceUdn = 'RINCON_AAAAAAAA01400', targetUdn = 'RINCON_BBBBBBBB01400';
+  const rooms = [...speakers, {id:'other',name:'Other',ip:'192.168.50.22'}];
+  const calls = [];
+  const client = createMediaClient({speakers:()=>rooms,
+    run:async(binary,args)=>{
+      calls.push(args);
+      if(binary==='spogo')return '[]';
+      return JSON.stringify({...sonosStatus,device:{udn:args.includes(rooms[1].ip)?targetUdn:sourceUdn},
+        position:{TrackURI:'spotify:track:1NeLwFETswx8Fzxl2AFl91'}});
+    },
+    fetchImpl:async(url,options)=>{
+      assert.equal(url,'http://192.168.50.22:1400/ZoneGroupTopology/Control');
+      assert.equal(options.redirect,'error');
+      assert.equal(options.method,'POST');
+      return new Response(`<ZoneGroups><ZoneGroup Coordinator="${sourceUdn}"><ZoneGroupMember UUID="${sourceUdn}"/><ZoneGroupMember UUID="${targetUdn}"/></ZoneGroup></ZoneGroups>`);
+    }});
+  await assert.rejects(client.execute({provider:'spotify',operation:'control',action:'transfer',
+    deviceId:'sonos:other',sourceDeviceId:'sonos:office'}),/already share a playback group/);
+  assert(calls.every(args=>!args.includes('open')&&!args.includes('pause')));
 });
 test('Spotify searches use persistent OAuth, all categories and bounded pagination without leaking raw fields', async () => {
   for (const type of ['track', 'album', 'playlist', 'artist', 'episode', 'show']) {
@@ -122,6 +221,58 @@ test('explicit controls execute once on the selected native target and require a
     deviceId: 'connect-device', uri });
   assert(f.calls.some(call => call.binary === 'spogo' && call.args.includes(uri)
     && call.args.includes('--device') && call.args.includes('connect-device')));
+});
+test('volume and mute cannot report success when the selected device ignores the command', async () => {
+  const ignored = createMediaClient({ speakers: () => speakers, wait: async () => {},
+    run: async () => JSON.stringify(sonosStatus) });
+  await assert.rejects(ignored.execute({ provider: 'spotify', operation: 'control', action: 'volume',
+    deviceId: 'sonos:office', value: 55 }), /Invalid Spotify devices/);
+  await assert.rejects(ignored.execute({ provider: 'sonos', operation: 'control', action: 'volume',
+    deviceId: 'office', value: 55 }), /did not confirm/);
+  await assert.rejects(ignored.execute({ provider: 'sonos', operation: 'control', action: 'mute',
+    deviceId: 'office', value: true }), /did not confirm/);
+});
+test('transfer resumes Connect and confirms Sonos track playback before pausing the source', async () => {
+  const calls = [];
+  let transferred = false;
+  const connectClient = createMediaClient({ wait: async () => {}, run: async (binary, args) => {
+    calls.push({ binary, args });
+    if (args.includes('list')) return JSON.stringify(['source', 'target'].map(id => ({
+      id, name: id, is_active: id === (transferred ? 'target' : 'source'), is_restricted: false,
+    })));
+    if (args.includes('set')) transferred = true;
+    return JSON.stringify({ ...spotifyStatus, is_playing: transferred, device: { id: transferred ? 'target' : 'source' } });
+  } });
+  await connectClient.execute({ provider: 'spotify', operation: 'control', action: 'transfer', deviceId: 'target' });
+  assert(calls.some(call => call.args.includes('set') && call.args.includes('target')));
+  assert(calls.some(call => call.args.includes('play') && call.args.includes('--device')));
+  calls.length = 0;
+  const trackUri = uri.replace(':album:', ':track:');
+  let opened = false;
+  let sourcePlaying = true;
+  const client = createMediaClient({ speakers: () => speakers, wait: async () => {}, run: async (binary, args) => {
+    calls.push({ binary, args });
+    if (binary === 'sonos') {
+      if (args[0] === 'open') { assert.equal(args[1], trackUri); opened = true; }
+      return JSON.stringify({ ...sonosStatus, position: { TrackURI: opened ? trackUri : 'x-sonos-htastream:' } });
+    }
+    if (args.includes('list')) return JSON.stringify([{ id: 'desktop', name: 'Desktop', is_active: true, is_restricted: false }]);
+    if (args.includes('pause')) sourcePlaying = false;
+    return JSON.stringify({ ...spotifyStatus, is_playing: sourcePlaying, device: { id: 'desktop' }, item: { uri: trackUri } });
+  } });
+  const result = await client.execute({ provider: 'spotify', operation: 'control', action: 'transfer',
+    sourceDeviceId: 'desktop', deviceId: 'sonos:office' });
+  assert.equal(result.accepted, true);
+  assert.equal(result.status.playing, true);
+  assert.deepEqual(calls.at(-2).args.slice(-3), ['pause', '--device', 'desktop']);
+  assert.equal(calls.at(-1).args.at(-1), 'status', 'Source pause needs an actual readback');
+  assert.equal(sourcePlaying, false);
+  assert(calls.findIndex(call => call.binary === 'sonos' && call.args[0] === 'status')
+    < calls.findIndex(call => call.args.includes('pause')));
+  const count = calls.length;
+  await assert.rejects(client.execute({ provider: 'spotify', operation: 'control', action: 'transfer',
+    deviceId: 'sonos:office', sourceDeviceId: 'sonos:office' }), /different device/);
+  assert.equal(calls.slice(count).filter(call => call.args[0] === 'open').length, 0);
 });
 test('website projection cannot expose native credentials, command output or private speaker addresses', async () => {
   const f = fixture();
@@ -338,7 +489,7 @@ class Element {
   fire(name) { if (this.disabled) return; for (const fn of this.listeners[name] || []) fn({ preventDefault() {} }); }
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 10));
-test('real Spotify widget submits typed album/playlist searches, selected-device playback and explicit volume without duplicate actions', async () => {
+test('real Spotify widget loads playlists by default and applies slider changes without duplicate actions', async () => {
   const { createMediaWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/mediaWidgets.js')).toString('base64'));
   const calls = [];
   let fail = false;
@@ -351,7 +502,7 @@ test('real Spotify widget submits typed album/playlist searches, selected-device
       calls.push({ operation, body });
       if (pending) await pending;
       if (fail) return new Response(JSON.stringify({ message: 'Planted native failure' }), { status: 502 });
-      return new Response(JSON.stringify(operation === 'search'
+      return new Response(JSON.stringify(operation === 'search' || operation === 'library'
         ? { provider: 'spotify', operation, items: [{ uri: uri.replace(':album:', ':' + body.type + ':'),
           type: body.type, name: 'Found music', detail: 'An artist' }], nextOffset: null }
         : { provider: 'spotify', operation, devices: [{ id: 'sonos:office', name: 'Office', kind: 'sonos',
@@ -362,6 +513,9 @@ test('real Spotify widget submits typed album/playlist searches, selected-device
   try {
     widget.start();
     await settle();
+    assert.deepEqual(calls.slice(0, 2).map(call => call.operation), ['snapshot', 'library']);
+    assert.deepEqual(calls[1].body, { type: 'playlist', offset: 0 });
+    assert.equal(calls.some(call => call.operation === 'search'), false);
     const panel = widget.element;
     const cover = panel.querySelectorAll('img')[0];
     assert.equal(cover.getAttribute('src'), artwork);
@@ -398,9 +552,13 @@ test('real Spotify widget submits typed album/playlist searches, selected-device
     const volumeRow = panel.querySelectorAll('.frost-media-volume')[0];
     const volume = volumeRow.querySelectorAll('input')[0];
     volume.value = '38'; volume.fire('input');
-    assert.equal(calls.filter(call => call.operation === 'control').length, 1, 'Dragging volume alone never changes playback');
-    volumeRow.querySelectorAll('button')[0].fire('click'); await settle();
+    assert.equal(calls.filter(call => call.operation === 'control').length, 1, 'Drag input only previews; release commits');
+    volume.fire('change'); await settle();
+    assert.equal(calls.at(-1).body.action, 'volume');
     assert.equal(calls.at(-1).body.value, 38);
+    assert.equal(panel.querySelectorAll('button').some(button => button.title === 'Set volume'), false);
+    panel.querySelectorAll('.frost-media-library-tabs')[0].querySelectorAll('button')[1].fire('click'); await settle();
+    assert.deepEqual(calls.at(-1), { operation: 'library', body: { type: 'album', offset: 0 } });
     type.value = 'playlist'; query.value = 'Jazz'; form.fire('submit'); await settle();
     assert.equal(calls.at(-1).body.type, 'playlist');
     fail = true;

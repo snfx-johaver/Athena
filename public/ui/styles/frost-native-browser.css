@@ -9,7 +9,7 @@
   max-width: 100vw;
   max-height: 100vh;
   resize: both;
-  zoom: 1.25;
+  zoom: 1;
   z-index: 12000;
   overflow: auto;
   padding: 1rem;
