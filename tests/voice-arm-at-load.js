@@ -152,19 +152,25 @@ section('extraction: every region the harness runs was actually found');
 
 check('the panel mute disables capture without changing the microphone preference', () => {
   const capture = {};
-  const control = { setAttribute() {}, classList: { toggle() {} } };
+  const control = { attributes: {}, setAttribute(key, value) { this.attributes[key] = value; }, classList: { toggle() {} } };
   let muted = true;
+  const microphone = { classList: { contains: () => muted }, setAttribute() {} };
   const sync = new Function('muteBtn', 'voiceMuteBtn', 'panel',
     'return (' + extractBlock(appSource, 'function syncVoiceMuteControl() {') + ');')(
-    { classList: { contains: () => muted }, setAttribute() {} }, control,
+    microphone, control,
     { querySelector: () => capture });
   sync();
   assert.equal(capture.disabled, true);
-  assert.equal(control.textContent, '🚫');
+  assert.equal(control.innerHTML, microphone.innerHTML);
+  assert.match(control.innerHTML, /^<svg viewBox="0 0 24 24"/);
+  assert.match(control.innerHTML, /m3 3 18 18/);
+  assert.equal(control.attributes['aria-pressed'], 'true');
   muted = false;
   sync();
   assert.equal(capture.disabled, false, 'Unmute must make manual input reachable again');
-  assert.equal(control.textContent, '🎙️');
+  assert.equal(control.innerHTML, microphone.innerHTML);
+  assert.doesNotMatch(control.innerHTML, /m3 3 18 18/);
+  assert.equal(control.attributes['aria-pressed'], 'false');
   assert.match(appSource, /class="frost-mute-btn frost-mic-mute frost-voice-mute muted"/);
 });
 
