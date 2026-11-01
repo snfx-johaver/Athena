@@ -329,7 +329,7 @@ async function main() {
   assert.throws(() => aboutContract(mutation), /Responsive flex/);
   for (const url of ['/sitemap.xml', '/robots.txt']) {
     let handler;
-    let content = {};
+    let content = { sections: [] };
     const ctx = vm.createContext({
       app: { get: (...args) => { handler = args.at(-1); } },
       readJSON: () => content, sanitizeSiteMetadata: metadata.sanitizeSiteMetadata, escapeMetadata: metadata.escape,

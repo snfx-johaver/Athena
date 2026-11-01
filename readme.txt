@@ -318,6 +318,8 @@ A. ADMIN PANEL (public/admin/)
 - Dashboard with stats (posts, pages, uptime, memory usage)
 - Site Content editor (Quill WYSIWYG, per-section editing)
 - Page Manager (visibility toggles, authOnly locks, sort order)
+- Public sections start hidden until a valid content response applies saved
+  visibility. Failed or malformed reads never invent visible fallback pages.
 - Blog post management (create, edit, publish/draft, delete)
 - Infrastructure links dashboard
 - Integrations opens directly without a separate Connections navigation layer.
