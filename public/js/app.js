@@ -500,19 +500,23 @@
     container.parentElement.style.gridTemplateColumns = container.hidden ? '1fr' : '';
   }
 
+  function requireContentSections(content) {
+    if (!content || !Array.isArray(content.sections)
+      || content.sections.some(section => !section || typeof section.id !== 'string'
+        || !section.id || typeof section.visible !== 'boolean')) {
+      throw new Error('Invalid site content response; page visibility was not applied');
+    }
+    return content.sections;
+  }
+
   function renderSections(content) {
+    const sections = requireContentSections(content);
     // The server only sends authOnly sections to authenticated callers, so
     // remember which view the DOM currently reflects.
     renderedAuthState = !!content.authenticated;
 
     // Apply page ordering and visibility from unified sections
     const hero = content.hero || {};
-    const sections = content.sections || [
-      { id: 'about', label: 'About', visible: true, sortOrder: 0, template: 'about' },
-      { id: 'blog', label: 'Blog', visible: true, sortOrder: 1, template: 'builtin' },
-      { id: 'shop', label: 'Shop', visible: true, sortOrder: 2, template: 'shop' },
-      { id: 'contact', label: 'Contact', visible: true, sortOrder: 3, template: 'contact' },
-    ];
     sections.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
 
     // Default authOnly for known admin-only sections (handles old data without the flag)
@@ -801,9 +805,11 @@
         fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' }),
         fetch('/api/posts'),
       ]);
+      if (!contentRes.ok) throw new Error('Site content could not be loaded: HTTP ' + contentRes.status);
       const content = await contentRes.json();
-      const posts = await postsRes.json();
       renderSections(content);
+      if (!postsRes.ok) throw new Error('Blog posts could not be loaded: HTTP ' + postsRes.status);
+      const posts = await postsRes.json();
       renderPosts(posts);
     } catch (e) {
       console.warn('Failed to load content:', e);
@@ -815,6 +821,7 @@
   async function reloadSections() {
     try {
       const res = await fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' });
+      if (!res.ok) throw new Error('Site content could not be reloaded: HTTP ' + res.status);
       renderSections(await res.json());
       // Sections created after page load were never seen by the initial GSAP pass,
       // and CSS holds .custom-page-body at opacity 0 until its tween runs.
@@ -8936,7 +8943,11 @@
 
       function syncVoiceMuteControl() {
         var muted = muteBtn.classList.contains('muted');
-        voiceMuteBtn.textContent = muted ? '🚫' : '🎙️';
+        var microphoneIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+          '<rect x="9" y="3" width="6" height="12" rx="3"></rect>' +
+          '<path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"></path>' +
+          (muted ? '<path d="m3 3 18 18"></path>' : '') + '</svg>';
+        muteBtn.innerHTML = voiceMuteBtn.innerHTML = microphoneIcon;
         voiceMuteBtn.classList.toggle('muted', muted);
         voiceMuteBtn.setAttribute('aria-pressed', String(muted));
         voiceMuteBtn.setAttribute('aria-label', muted ? 'Enable microphone' : 'Mute microphone');

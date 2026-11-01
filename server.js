@@ -134,6 +134,7 @@ const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAge
 const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
+const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
   failedRouteResponse: sentinelLinkedinFailedRouteResponse,
@@ -1453,6 +1454,16 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
   pool: dal.getPool(), users: dal.users,
 }));
+app.use('/api/frost/markdown-workspace', requireAuth, verifyCsrfUnsafe, createMarkdownWorkspaceRouter({
+  workspace: createMarkdownWorkspace({
+    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'SNFX Markdown workspace editor',
+    }),
+  }),
+  onError: ({ code }) => logger.warn('app', 'Markdown workspace request failed', { code }),
+}));
 app.use('/api/frost/native-browser', frostInteractiveAuth, createNativeBrowserRouter({
   browser: createNativeBrowser({
     enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
@@ -1499,11 +1510,15 @@ app.get('/api/content', (req, res) => {
   // well as on startup means a container whose content.json only became
   // writable after boot still ends up migrated.
   if (req.session && req.session.authenticated) migrateInfraLinksIntoContent();
-  const content = readJSON('content.json') || {};
-  const authed = !!(req.session && req.session.authenticated);
-  // Never let a shared cache hand an authenticated document to an anonymous visitor.
+  // Never let a shared cache retain an authenticated document or a failed read.
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
+  const content = readJSON('content.json');
+  if (!content || !Array.isArray(content.sections)) {
+    console.error('[API] Site content unavailable; refusing to infer page visibility');
+    return res.status(503).json({ error: 'Site content is temporarily unavailable' });
+  }
+  const authed = !!(req.session && req.session.authenticated);
   // titleFallbacks tells the editor which headings survive an empty stored
   // title, so it can say so instead of leaving the author to guess whether the
   // save worked. sectionVersions is the token each per-section save sends back
@@ -4582,10 +4597,11 @@ app.get('/api/frost/weather', requireAuth, async (req, res) => {
 // SEO: Sitemap
 app.get('/sitemap.xml', (req, res) => {
   const content = readJSON('content.json') || {};
-  const sections = content.sections || [
-    { id: 'about', visible: true }, { id: 'blog', visible: true },
-    { id: 'shop', visible: true }, { id: 'contact', visible: true },
-  ];
+  if (!Array.isArray(content.sections)) {
+    console.error('[SEO] Site content unavailable; sitemap visibility cannot be determined');
+    return res.status(503).type('text').send('Site content is temporarily unavailable.');
+  }
+  const sections = content.sections;
   const base = sanitizeSiteMetadata(content.seo || {}).siteUrl || require('./lib/canonicalHost').CANONICAL_ORIGIN;
   if (!base) return res.status(424).type('text').send('Public site URL is not configured in Site Content.');
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';

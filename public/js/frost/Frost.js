@@ -1,7 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
+import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=1';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=5';
 import { createVisualWidgets } from './visualWidgets.js?v=8';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=29';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=30';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=17';
@@ -1616,6 +1617,7 @@ async function setupVoice() {
 
     const homeAssistantWidget = createHomeAssistantWidget();
     const homeAssistantPanel = homeAssistantWidget.element;
+    const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -3691,6 +3693,7 @@ async function setupVoice() {
     registerWidget(homeAssistantPanel, 'home-assistant', 'left');
     registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
     registerWidget(browserTasksPanel, 'browser-tasks', 'right');
+    registerWidget(markdownWorkspaceWidget.element, 'markdown-workspace', 'right');
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();

@@ -548,5 +548,116 @@ ok(!/\.section-title (h1|h2|p)[^{]*\{[^}]*color:\s*inherit/.test(STYLE_CSS),
   'the reset does not force colour to inherit',
   'an inline colour in a stored title is the author\'s choice');
 
-console.log(`\npassed ${pass}   failed ${fail}\n`);
-process.exit(fail ? 1 : 0);
+async function checkVisibilityFailures() {
+  const assert = require('node:assert/strict');
+  const ids = ['about', 'blog', 'shop', 'tubeqr', 'contact', 'infra', 'social'];
+  for (const id of ids) {
+    const tag = INDEX_HTML.match(new RegExp(`<section\\b[^>]*id="${id}"[^>]*>`))?.[0];
+    assert(tag, 'Find actual section markup: ' + id);
+    assert.match(tag, /class="[^"]*\bhidden\b/, id + ' must be hidden before content loads');
+  }
+  assert.match(STYLE_CSS, /\.hidden\s*\{[^}]*display:\s*none\s*!important/);
+  const validator = APP_JS.match(/^  function requireContentSections\(content\) \{[^]*?^  \}/m)?.[0];
+  const start = APP_JS.indexOf('  function renderSections(content) {');
+  const end = APP_JS.indexOf('    // Fill custom page content', start);
+  const load = APP_JS.match(/^  async function loadContent\(\) \{[^]*?^  \}/m)?.[0];
+  const reload = APP_JS.match(/^  async function reloadSections\(\) \{[^]*?^  \}/m)?.[0];
+  assert(validator && start > 0 && end > start && load && reload, 'Execute nonempty shipped visibility/load code');
+  const nodes = Object.fromEntries(ids.map(id => {
+    const classes = new Set(['hidden']);
+    return [id, { style: {}, classList: {
+      add: value => classes.add(value), remove: value => classes.delete(value),
+      contains: value => classes.has(value),
+    }, closest() { return this; } }];
+  }));
+  let response;
+  let postsFail = false;
+  let warnings = 0;
+  const context = {
+    window: {}, renderedAuthState: false, renderedCustomIds: new Set(),
+    document: { getElementById: id => id === 'scroll-container' ? { appendChild() {} } : nodes[id] },
+    renderPosts() {}, console: { warn() { warnings++; } },
+    fetch: async url => {
+      if (url === '/api/posts') return { ok: !postsFail, status: postsFail ? 503 : 200, json: async () => [] };
+      if (response instanceof Error) throw response;
+      return response;
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(validator + '\n' + APP_JS.slice(start, end) + '\n  }\n' + load + '\n' + reload, context);
+  const visible = () => !nodes.shop.classList.contains('hidden') && nodes.shop.style.display !== 'none';
+  const valid = sections => ({ ok: true, status: 200, json: async () => ({ sections }) });
+  for (const fixture of [
+    new Error('network unavailable'),
+    { ok: false, status: 503, json: async () => ({ sections: [{ id: 'shop', visible: true }] }) },
+    valid(undefined), valid(null), valid({ shop: true }), valid([null]),
+    valid([{ id: 'shop', visible: 'false' }]),
+    { ok: true, json: async () => { throw new SyntaxError('Invalid JSON'); } },
+  ]) {
+    response = fixture;
+    await context.loadContent();
+    assert.equal(visible(), false, 'Failed initial loads cannot expose Shop');
+    assert.equal(await context.reloadSections(), false, 'Failed reloads remain explicit failures');
+    assert.equal(visible(), false, 'Failed reloads cannot expose Shop');
+  }
+  assert.equal(warnings, 16, 'Every failed initial/reload attempt is reported');
+  response = valid([{ id: 'shop', visible: false }]);
+  await context.loadContent();
+  assert.equal(visible(), false);
+  response = valid([{ id: 'shop', visible: true }]);
+  await context.loadContent();
+  assert.equal(visible(), true, 'Only explicit saved visibility reveals Shop');
+  response = valid([{ id: 'shop', visible: false }]);
+  postsFail = true;
+  await context.loadContent();
+  assert.equal(visible(), false, 'Blog response failure cannot block applying saved page visibility');
+  postsFail = false;
+  response = valid([]);
+  assert.equal(await context.reloadSections(), true, 'An empty valid page list is not a failed read');
+  assert.equal(visible(), false);
+  assert.equal(context.window._snfxSections.length, 0, 'No legacy pages are invented for an empty list');
+  const serverSource = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const routes = {};
+  let savedContent;
+  let serverWarnings = 0;
+  const serverContext = {
+    app: { get: (route, handler) => { routes[route] = handler; } },
+    readJSON: () => savedContent, migrateInfraLinksIntoContent() {},
+    publicContentView: value => value, getSectionTitleFallbacks: () => ({}),
+    contentSections: { sectionVersions: () => ({}) },
+    sanitizeSiteMetadata: value => value, require: () => ({ CANONICAL_ORIGIN: 'https://example.test' }),
+    escapeMetadata: value => value, console: { error() { serverWarnings++; } },
+  };
+  for (const route of ['/api/content', '/sitemap.xml']) {
+    const handler = serverSource.match(new RegExp(`app\\.get\\('${route.replace('.', '\\.')}',[^]*?^\\}\\);`, 'm'))?.[0];
+    assert(handler, 'Find actual server handler ' + route);
+    vm.runInNewContext(handler, serverContext);
+  }
+  function callRoute(route) {
+    const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+      type() { return this; }, set() {}, json(body) { this.body = body; }, send(body) { this.body = body; } };
+    routes[route]({ session: { authenticated: false } }, response);
+    return response;
+  }
+  for (savedContent of [null, {}, { sections: null }]) {
+    for (const route of Object.keys(routes)) {
+      const response = callRoute(route);
+      assert.equal(response.statusCode, 503, 'Missing saved content is not a successful default document');
+      assert(!JSON.stringify(response.body).includes('shop'), 'No route invents Shop visibility');
+    }
+  }
+  assert.equal(serverWarnings, 6);
+  savedContent = { sections: [] };
+  assert.equal(callRoute('/api/content').statusCode, 200, 'Empty configured sections remain valid');
+  assert(!callRoute('/sitemap.xml').body.includes('#shop'));
+  savedContent = { sections: [{ id: 'shop', visible: false }, { id: 'blog', visible: true }] };
+  assert(!callRoute('/sitemap.xml').body.includes('#shop'));
+  assert(callRoute('/sitemap.xml').body.includes('#blog'), 'Valid public sections still appear in sitemap');
+  pass++;
+  console.log('  \u2713 saved visibility fails closed on network, HTTP, malformed and missing content; explicit visibility and empty lists recover correctly');
+}
+
+checkVisibilityFailures().then(() => {
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exitCode = fail ? 1 : 0;
+}).catch(error => { console.error(error); process.exitCode = 1; });

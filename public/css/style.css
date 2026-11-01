@@ -2828,7 +2828,8 @@ body.cursor-hover .cursor-ring {
 .frost-orb .frost-mute-btn.frost-mic-mute {
   left: calc(100% + 92%);
 }
-.frost-mute-btn.frost-speaker-mute svg {
+.frost-mute-btn.frost-speaker-mute svg,
+.frost-mute-btn.frost-mic-mute svg {
   display: block;
   width: 17px;
   height: 17px;

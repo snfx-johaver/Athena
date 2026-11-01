@@ -318,6 +318,8 @@ A. ADMIN PANEL (public/admin/)
 - Dashboard with stats (posts, pages, uptime, memory usage)
 - Site Content editor (Quill WYSIWYG, per-section editing)
 - Page Manager (visibility toggles, authOnly locks, sort order)
+- Public sections start hidden until a valid content response applies saved
+  visibility. Failed or malformed reads never invent visible fallback pages.
 - Blog post management (create, edit, publish/draft, delete)
 - Infrastructure links dashboard
 - Integrations opens directly without a separate Connections navigation layer.
@@ -371,6 +373,17 @@ copy and restores the account version. Editing is gated during initial restore.
 Old Microsoft sessions need a fresh sign-in to establish a verified stable
 identity. Legacy password sessions with email-shaped usernames also require
 sign-in again; ambiguous identities are never guessed.
+
+OpenClaw Markdown widget:
+Browse configured agent workspaces, including skills and memory folders.
+Double-click a Markdown file (or press Enter) to open a movable, resizable
+editor above widgets and chat. Save or Ctrl/Cmd+S writes through OpenClaw's
+native revision-checked file API; concurrent edits are never overwritten.
+Reload/close warns about unsaved changes. Files remain inside the selected
+agent workspace, require sign-in and native OpenClaw mode, and are limited
+to 512 KiB. No shell command or model turn is used to browse, read or save.
+Enable the widget in Admin if it was not included in an existing availability
+selection, then add OpenClaw Markdown from the Frost Widgets catalogue.
 
 Agent widgets:
 Frost's split-agent board view places Work and Private in equal-width adjacent
@@ -1423,6 +1436,7 @@ snfx-online/
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
     nativeAgentMode.js        Disabled native Agent identity and admission boundary
+    markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
     nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
@@ -1547,6 +1561,7 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
         chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
@@ -1712,6 +1727,7 @@ snfx-online/
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
+    markdown-workspace.js    Workspace Markdown boundaries, save conflicts and floating editor
     native-browser.js        Native Browser ownership, HTTP, frames and UI controls
     writing-assistant.js      Local-only model, security, editor wiring and draft behavior
     unraid-metrics.js         GPU/pool parsing and private Compose wiring
