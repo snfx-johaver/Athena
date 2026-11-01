@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.44.1](https://github.com/snfx-johaver/Athena/compare/v5.44.0...v5.44.1) (2026-11-01)
+
+
+### Fixed
+
+* **music:** support both measured Spotify artwork CDNs ([5c832c3](https://github.com/snfx-johaver/Athena/commit/5c832c313252f551e2faa35a40ffc7540c6ef7e4))
+
 ## [5.44.0](https://github.com/snfx-johaver/Athena/compare/v5.43.0...v5.44.0) (2026-11-01)
 
 
