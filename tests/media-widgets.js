@@ -157,6 +157,9 @@ test('native album artwork allows only configured Sonos images or fixed Spotify 
   const result = await client.execute(input);
   assert.equal(result.status.artwork, artwork);
   assert.equal(result.status.album, 'An album');
+  for (const host of ['i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com', 'image-cdn-fa.spotifycdn.com']) {
+    assert.equal(artworkUrl('https://' + host + '/image/current', speakers), 'https://' + host + '/image/current');
+  }
   assert(!JSON.stringify(result).includes('192.168'));
   assert.equal(requests[0].options.redirect, 'error');
   assert.equal(requests[0].options.credentials, 'omit');
@@ -188,7 +191,7 @@ test('Spotify artwork resolves the exact current URI without credentials and exp
   fetchImpl: async (url, options) => {
     requests.push({ url, options });
     return url.startsWith('https://open.spotify.com/oembed')
-      ? Response.json({ thumbnail_url: 'https://i.scdn.co/image/current' })
+      ? Response.json({ thumbnail_url: 'https://image-cdn-fa.spotifycdn.com/image/current' })
       : new Response(png, { headers: { 'Content-Type': 'image/png' } });
   } });
   const input = { provider: 'spotify', operation: 'snapshot', deviceId: 'connect-device' };
