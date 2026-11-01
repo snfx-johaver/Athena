@@ -35,7 +35,7 @@ export default definePluginEntry({
           if (!id) throw new Error('Choose a playback target or configure a default Sonos speaker');
           input.deviceId = input.provider === 'spotify' ? 'sonos:' + id : id;
         }
-        const result = await client.execute(input, signal, assertCurrent);
+        const result = await client.execute(input, signal, assertCurrent, false);
         assertCurrent();
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },

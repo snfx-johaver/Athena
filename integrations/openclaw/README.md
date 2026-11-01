@@ -33,6 +33,18 @@ speaker grouping. A Sonos music-service account must already be configured
 for Spotify playback. Active-session transfer is a Connect-only operation;
 choose a result and press Play for a direct Sonos target.
 
+Widget snapshots include album details and bounded raster artwork, fetched by
+the native plugin rather than the browser. Sonos uses its reported albumArtURL
+on a configured speaker's port 1400 `/getaa` endpoint or a Spotify image CDN.
+Spogo omits album images, so Connect artwork is resolved from the exact playing
+track/episode URI through Spotify's public oEmbed endpoint (no extra login).
+Redirects and other image sources are rejected; JPEG/PNG/WebP images are capped
+at 192 KiB, with an eight-entry, five-minute cache and an eight-second deadline.
+Missing artwork shows a placeholder; loading failures are reported without
+blocking playback controls. Raw URLs, private speaker IPs and credentials never
+reach the widget. Native AI tool calls skip artwork to keep image bytes out of
+model context. No CSP widening or insecure browser LAN fetch is needed.
+
 AI callers should load the existing `spotify-player` and `sonoscli` skills,
 search for an exact Spotify URI, and invoke `music_control` with
 `provider=spotify, operation=control, action=play, uri=<result URI>`.

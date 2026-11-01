@@ -8,6 +8,7 @@ export function createMediaWidget(provider, options = {}) {
     return element;
   };
   const panel = node('section', 'frost-cc-panel frost-media-widget');
+  panel.dataset.provider = provider;
   panel.dataset.widgetDetachable = 'true';
   const title = node('h2', 'frost-cc-title', provider === 'spotify' ? 'Spotify' : 'Sonos');
   const content = node('div', 'frost-media-content');
@@ -21,22 +22,80 @@ export function createMediaWidget(provider, options = {}) {
     ? 'Spotify Connect devices appear when Spotify is open. Configured Sonos speakers can play directly.'
     : 'Direct LAN control of your configured Sonos speakers.');
   const now = node('div', 'frost-media-now');
-  const track = node('strong', '', 'No current reading');
-  const artist = node('span');
+  const paths = {
+    previous: 'M6 5v14M19 5 8 12l11 7Z',
+    play: 'm8 5 11 7-11 7Z',
+    pause: 'M8 5v14M16 5v14',
+    next: 'M18 5v14M5 5l11 7-11 7Z',
+    volume: 'M11 5 6 9H3v6h3l5 4ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14',
+    mute: 'M11 5 6 9H3v6h3l5 4ZM16 9l5 6M21 9l-5 6',
+    transfer: 'M3 8V5h18v14h-7M3 12a7 7 0 0 1 7 7M3 16a3 3 0 0 1 3 3M3 20h.01',
+    refresh: 'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M18 17a7 7 0 0 1-12 1l-2-6',
+    search: 'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
+    more: 'm6 9 6 6 6-6',
+    music: 'M9 18V5l11-2v13M9 8l11-2M9 18a3 3 0 1 1-3-3h3M20 16a3 3 0 1 1-3-3h3',
+  };
+  function icon(name) {
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', paths[name]);
+    svg.appendChild(path);
+    return svg;
+  }
+  const cover = node('div', 'frost-media-cover');
+  const coverImage = node('img', 'frost-media-artwork');
+  coverImage.alt = '';
+  coverImage.hidden = true;
+  coverImage.decoding = 'async';
+  coverImage.referrerPolicy = 'no-referrer';
+  const placeholder = node('div', 'frost-media-cover-placeholder');
+  placeholder.setAttribute('aria-hidden', 'true');
+  placeholder.appendChild(icon('music'));
+  cover.append(placeholder, coverImage);
+  const details = node('div', 'frost-media-track');
+  const track = node('strong', 'frost-media-track-title', 'No current reading');
+  const artist = node('span', 'frost-media-artist');
+  const album = node('span', 'frost-media-album');
+  const stateRow = node('div', 'frost-media-state');
+  const equalizer = node('span', 'frost-media-equalizer');
+  equalizer.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i++) equalizer.appendChild(node('i'));
   const state = node('span');
-  now.append(track, artist, state);
+  stateRow.append(equalizer, state);
+  details.append(track, artist, album, stateRow);
+  now.append(cover, details);
+  const artworkMessage = node('p', 'frost-media-help');
+  artworkMessage.hidden = true;
+  coverImage.addEventListener('error', () => {
+    coverImage.hidden = true;
+    placeholder.hidden = false;
+    artworkMessage.hidden = false;
+    artworkMessage.textContent = 'Album artwork could not be displayed.';
+  });
   const transport = node('div', 'frost-media-transport');
-  const button = (text, handler, parent = transport) => {
-    const element = node('button', '', text);
+  const button = (text, iconName, handler, parent = transport) => {
+    const element = node('button', 'frost-media-icon-button');
     element.type = 'button';
+    element.title = text;
+    element.setAttribute('aria-label', text);
+    element.appendChild(icon(iconName));
     element.addEventListener('click', handler);
     parent.appendChild(element);
     return element;
   };
-  button('Previous', () => void control('previous'));
-  button('Play', () => void control('play'));
-  button('Pause', () => void control('pause'));
-  button('Next', () => void control('next'));
+  button('Previous', 'previous', () => void control('previous'));
+  const play = button('Play', 'play', () => void control('play'));
+  play.className += ' frost-media-primary';
+  button('Pause', 'pause', () => void control('pause'));
+  button('Next', 'next', () => void control('next'));
   const volumeRow = node('div', 'frost-media-volume');
   const volumeLabel = node('label', '', 'Volume');
   const volume = node('input');
@@ -49,13 +108,15 @@ export function createMediaWidget(provider, options = {}) {
   volumeLabel.append(volume, volumeValue);
   volume.addEventListener('input', () => { volumeValue.textContent = volume.value + '%'; });
   volumeRow.append(volumeLabel);
-  const applyVolume = button('Set volume', () => void control('volume', { value: Number(volume.value) }), volumeRow);
+  const applyVolume = button('Set volume', 'volume', () => void control('volume', { value: Number(volume.value) }), volumeRow);
   let mute;
   let transfer;
-  if (provider === 'sonos') mute = button('Mute', () => void control('mute', { value: !snapshot?.status.muted }), transport);
-  else transfer = button('Transfer playback', () => void control('transfer'), transport);
-  button('Refresh devices', () => void load(), content);
-  content.append(deviceLabel, deviceHelp, now, transport, volumeRow, message);
+  if (provider === 'sonos') mute = button('Mute', 'mute', () => void control('mute', { value: !snapshot?.status.muted }), transport);
+  else transfer = button('Transfer playback', 'transfer', () => void control('transfer'), transport);
+  const deviceRow = node('div', 'frost-media-device-row');
+  deviceRow.appendChild(deviceLabel);
+  button('Refresh devices', 'refresh', () => void load(), deviceRow);
+  content.append(now, artworkMessage, transport, volumeRow, deviceRow, deviceHelp, message);
   panel.append(title, content);
 
   let query;
@@ -83,12 +144,12 @@ export function createMediaWidget(provider, options = {}) {
       type.appendChild(option);
     }
     typeLabel.appendChild(type);
-    searchButton = button('Search', () => {}, form);
+    searchButton = button('Search', 'search', () => {}, form);
     searchButton.type = 'submit';
     form.prepend(queryLabel, typeLabel);
     results = node('div', 'frost-media-results');
     results.setAttribute('aria-label', 'Spotify search results');
-    more = button('More results', () => void search(true), content);
+    more = button('More results', 'more', () => void search(true), content);
     more.hidden = true;
     content.insertBefore(form, more);
     content.insertBefore(results, more);
@@ -109,11 +170,15 @@ export function createMediaWidget(provider, options = {}) {
     applyVolume.disabled = volume.disabled;
     if (transfer) transfer.disabled = !active || busy || !playable || target.kind === 'sonos';
     if (mute) {
-      mute.textContent = snapshot?.status.muted ? 'Unmute' : 'Mute';
+      const label = snapshot?.status.muted ? 'Unmute' : 'Mute';
+      mute.title = label;
+      mute.setAttribute('aria-label', label);
+      mute.replaceChildren(icon(snapshot?.status.muted ? 'volume' : 'mute'));
       mute.setAttribute('aria-pressed', String(snapshot?.status.muted === true));
     }
     for (const element of results?.querySelectorAll('button') || []) element.disabled = !active || busy || !playable;
     panel.setAttribute('aria-busy', String(busy));
+    panel.dataset.animating = String(active && snapshot?.status.playing === true);
   }
   function render(data) {
     if (!data || !Array.isArray(data.devices) || !data.status) throw new Error('Invalid music snapshot');
@@ -134,6 +199,21 @@ export function createMediaWidget(provider, options = {}) {
     devices.value = data.selectedDeviceId || '';
     track.textContent = data.status.title || 'No track reported';
     artist.textContent = data.status.artist || '';
+    album.textContent = data.status.album || '';
+    const artwork = data.status.artwork;
+    const safeArtwork = typeof artwork === 'string' && artwork.length <= 262176
+      && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(artwork);
+    if (safeArtwork) {
+      if (coverImage.getAttribute('src') !== artwork) {
+        coverImage.setAttribute('src', artwork);
+      }
+      coverImage.alt = 'Album cover for ' + (data.status.album || data.status.title || 'current music');
+    } else coverImage.removeAttribute('src');
+    coverImage.hidden = !safeArtwork;
+    placeholder.hidden = safeArtwork;
+    artworkMessage.textContent = data.status.artworkMessage || (artwork && !safeArtwork ? 'Invalid album artwork.' : '');
+    artworkMessage.hidden = !artworkMessage.textContent;
+    panel.dataset.playing = String(data.status.playing === true);
     state.textContent = data.status.state;
     volume.value = String(data.status.volume ?? 0);
     volumeValue.textContent = data.status.volume === null ? 'Unknown' : data.status.volume + '%';
@@ -206,7 +286,7 @@ export function createMediaWidget(provider, options = {}) {
         const row = node('div', 'frost-media-result');
         const label = node('div');
         label.append(node('strong', '', item.name), node('span', '', item.detail || item.type));
-        button('Play', () => void control('play', { uri: item.uri }), row)
+        button('Play', 'play', () => void control('play', { uri: item.uri }), row)
           .setAttribute('aria-label', 'Play ' + item.name + ' on selected device');
         row.prepend(label);
         results.appendChild(row);
@@ -238,6 +318,14 @@ export function createMediaWidget(provider, options = {}) {
     if (more) more.hidden = true;
     track.textContent = 'No current reading';
     artist.textContent = '';
+    album.textContent = '';
+    coverImage.removeAttribute('src');
+    coverImage.alt = '';
+    coverImage.hidden = true;
+    placeholder.hidden = false;
+    artworkMessage.textContent = '';
+    artworkMessage.hidden = true;
+    panel.dataset.playing = 'false';
     state.textContent = '';
     if (query) query.value = '';
   }
