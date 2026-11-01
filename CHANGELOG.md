@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.45.0](https://github.com/snfx-johaver/Athena/compare/v5.44.1...v5.45.0) (2026-11-01)
+
+### Added
+
+* **music:** native Google Cast receivers and personal Spotify playlist/album browsing in one detachable Spotify card.
+
+### Fixed
+
+* **music:** apply slider volume directly and verify playback transfers and source stopping, including Sonos group safety.
+* **frost:** align accessible icon controls across widgets and floating Browser/Markdown windows without heading overlap.
+* **browser:** correct native click/typing invocation guidance and distinguish manual CAPTCHA verification from unsupported interaction.
+
 ## [5.44.1](https://github.com/snfx-johaver/Athena/compare/v5.44.0...v5.44.1) (2026-11-01)
 
 
