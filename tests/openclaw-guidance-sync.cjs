@@ -35,6 +35,9 @@ async function main() {
     assert(workingProjection.includes('Selected sections:'));
     assert(sync.WORKING_GUIDANCE_INSTRUCTIONS.includes('Private recall is main-only'));
     assert(workingProjection.includes('Native clicks and typing use action "act"'));
+    assert(workingProjection.includes('first discover the native browser tool with tool_search'));
+    assert(workingProjection.includes('invoke deferred browser actions through tool_call'));
+    assert(workingProjection.includes('Do not use computer or require desktop-node pairing'));
     assert(workingProjection.includes('Use current snapshot refs, never visible button labels as refs'));
     assert(workingProjection.includes('A CAPTCHA requires manual verification'));
   });
