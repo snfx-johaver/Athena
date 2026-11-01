@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.0](https://github.com/snfx-johaver/Athena/compare/v5.45.0...v5.46.0) (2026-11-01)
+
+
+### Added
+
+* **music:** release unified native music controls ([4b7b072](https://github.com/snfx-johaver/Athena/commit/4b7b07235d25b08861829d0343fec193528ccd66))
+
 ## [5.45.0](https://github.com/snfx-johaver/Athena/compare/v5.44.1...v5.45.0) (2026-11-01)
 
 ### Added
