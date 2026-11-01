@@ -34,6 +34,9 @@ async function main() {
     assert(working[0].text.includes('do not resend an action'));
     assert(workingProjection.includes('Selected sections:'));
     assert(sync.WORKING_GUIDANCE_INSTRUCTIONS.includes('Private recall is main-only'));
+    assert(workingProjection.includes('Native clicks and typing use action "act"'));
+    assert(workingProjection.includes('Use current snapshot refs, never visible button labels as refs'));
+    assert(workingProjection.includes('A CAPTCHA requires manual verification'));
   });
   check(() => { assert(!projection.includes('Work-only module')); assert(sync.verifyProjection(root, selections, instructions, projection)); });
   const canonicalFrost = '# Frost\n## Who I am\nIdentity.\n## How I work\n### Long method\nPrivate method details.\n## Knowledge\nKeep this section.';

@@ -385,27 +385,31 @@ to 512 KiB. No shell command or model turn is used to browse, read or save.
 Enable the widget in Admin if it was not included in an existing availability
 selection, then add OpenClaw Markdown from the Frost Widgets catalogue.
 
-Sonos and Spotify widgets:
+Unified Spotify music widget:
 Now-playing cards show available album covers, artist/album details and a
 subtle playing indicator. Compact icon buttons retain accessible labels and
 tooltips; motion pauses with widget updates and respects reduced motion.
-Sonos provides room selection, play/pause, previous/next, volume and mute.
-Spotify searches tracks, albums, playlists, artists, episodes and podcasts.
+One player provides room selection, play/pause, previous/next, volume and
+Sonos mute. Volume applies when the slider changes; no separate button.
+Personal playlists load by default; saved albums have their own browse tab.
+Search runs only when submitted, for tracks, albums, playlists and podcasts.
 Play a result on a selected Spotify Connect device or a configured Sonos LAN
 speaker. Connect devices must be available to the authorized Spotify account;
-this is not a general Chromecast sender. Transfer playback works for Connect
-targets; for a Sonos LAN target, choose a result and press Play.
-The detach button beside minimize/close moves either widget above the chat.
+configured Google Cast receivers can launch Spotify natively using separate
+private streaming authorization. Transfer resumes Connect playback; transfers
+involving Sonos move the current Spotify track, not its queue/position, and
+pause the source after target confirmation. TV and line-in cannot be moved.
+The detach button beside minimize/close moves the widget above the chat.
 Drag its heading, resize its corner, or use Alt+arrows to move and
 Alt+Shift+arrows to resize. Reattach restores its saved rail/column/order.
 Detached geometry and minimized/closed state remain account-owned.
 Native snfx-media executes the installed sonos/spogo skills directly, using
 existing persistent Spotify OAuth; no Home Assistant, model turn or Docker
 socket is used by widget controls. Native AI music_control uses the same path.
-Configure speakers and defaultSpeakerId privately in OpenClaw's snfx-media
+Configure speakers, castDevices and defaultSpeakerId privately in OpenClaw's snfx-media
 plugin settings; reusable source has no room addresses or account credentials.
-Existing Admin widget availability selections must explicitly enable both
-widgets. See integrations/openclaw/README.md for native plugin setup.
+Existing Admin widget availability selections must enable Spotify.
+See integrations/openclaw/README.md for native plugin and Cast setup.
 
 Agent widgets:
 Frost's split-agent board view places Work and Private in equal-width adjacent
@@ -1559,6 +1563,7 @@ snfx-online/
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
+      frost-widget-controls.css Shared widget/window button styling and accessible action icons
       navigation.css          Shared public/Admin navigation layout and controls
     ui/
       codeRain.js             Shared GPU data streams, adaptive density and visibility lifecycle
@@ -1585,7 +1590,7 @@ snfx-online/
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
-        mediaWidgets.js       Sonos controls and Spotify search/device playback
+        mediaWidgets.js       Unified Spotify/Sonos library and device playback
         floatingWidgets.js    Detachable music widgets with account-owned geometry
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
         chatModeBar.js        Accessible Chat / Agent segmented routing control

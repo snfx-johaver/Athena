@@ -1,10 +1,10 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
-import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=1';
+import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=6';
-import { createMediaWidget } from './mediaWidgets.js?v=2';
+import { createMediaWidget } from './mediaWidgets.js?v=3';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=1';
-import { createVisualWidgets } from './visualWidgets.js?v=8';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=31';
+import { createVisualWidgets } from './visualWidgets.js?v=9';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=32';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=17';
@@ -1620,7 +1620,7 @@ async function setupVoice() {
     const homeAssistantWidget = createHomeAssistantWidget();
     const homeAssistantPanel = homeAssistantWidget.element;
     const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
-    const mediaWidgets = [createMediaWidget('sonos'), createMediaWidget('spotify')];
+    const mediaWidgets = [createMediaWidget('spotify')];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -3730,8 +3730,7 @@ async function setupVoice() {
     registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
     registerWidget(browserTasksPanel, 'browser-tasks', 'right');
     registerWidget(markdownWorkspaceWidget.element, 'markdown-workspace', 'right');
-    registerWidget(mediaWidgets[0].element, 'sonos', 'left');
-    registerWidget(mediaWidgets[1].element, 'spotify', 'right');
+    registerWidget(mediaWidgets[0].element, 'spotify', 'right');
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();

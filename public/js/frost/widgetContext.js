@@ -1,6 +1,5 @@
 const WIDGET_CONTEXT_PATTERNS = [
-  ['sonos', /\bsonos\b/i],
-  ['spotify', /\bspotify\b/i],
+  ['spotify', /\b(spotify|sonos)\b/i],
   ['markdown-workspace', /\b(openclaw markdown|markdown workspace|markdown files?|md files?)\b/i],
   ['weather', /\b(weather|forecast|temperature outside|outside temperature|weer|weersverwachting)\b/i],
   ['clock', /\b(what time|current time|local time|show me the time|time widget|widget (?:for |of )?time|clock|hoe laat|tijdwidget|widget (?:voor |van )?tijd|tijd)\b/i],
@@ -33,8 +32,7 @@ const WIDGET_CONTEXT_PATTERNS = [
 ];
 
 const WIDGET_COMMAND_TARGETS = [
-  ['sonos', 'Sonos', ['sonos control', 'sonos music']],
-  ['spotify', 'Spotify', ['spotify control', 'spotify music']],
+  ['spotify', 'Spotify', ['spotify control', 'spotify music', 'sonos', 'sonos control', 'sonos music']],
   ['markdown-workspace', 'OpenClaw Markdown', ['markdown workspace', 'markdown files', 'md files']],
   ['routing-flow', 'System routing map', ['routing map', 'system routing']],
   ['request-flow', 'AI request flow', ['request flow']],

@@ -73,7 +73,8 @@ export function createVisualWidgets({ register, visible }) {
       const refresh = document.createElement('button');
       refresh.type = 'button';
       refresh.className = 'frost-cc-visual-refresh';
-      refresh.textContent = 'Refresh';
+      refresh.setAttribute('data-widget-icon', 'refresh');
+      refresh.title = 'Refresh ' + item.title;
       refresh.setAttribute('aria-label', 'Refresh ' + item.title);
       const card = { id: item.id, panel, body, status, refresh, view: null, controller: null };
       refresh.addEventListener('click', () => load(card));

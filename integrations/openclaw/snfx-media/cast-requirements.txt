@@ -1,0 +1,2 @@
+pychromecast==14.1.0
+spotifywebapipython==1.0.297

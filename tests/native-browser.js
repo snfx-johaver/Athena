@@ -551,19 +551,19 @@ test('mounted native Browser controls display fixture frame data and erase scree
     doc.defaultView.innerWidth = 700;
     doc.defaultView.emit('resize');
     assert.equal(host.style.left, '120px', 'Viewport resize keeps the window visible');
-    assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, true);
-    assert.equal(controls.find(element => element.textContent === 'Refresh view').disabled, true);
+    assert.equal(controls.find(element => element.attributes['aria-label'] === 'Insert text').disabled, true);
+    assert.equal(controls.find(element => element.attributes['aria-label'] === 'Refresh view').disabled, true);
     assert.equal(controls.find(element => element.attributes.role === 'status').textContent,
       'Open the native browser to start this view.');
     address.value = image.url;
-    controls.find(element => element.textContent === 'Open / resume').emit('click', {});
+    controls.find(element => element.attributes['aria-label'] === 'Open / resume').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(screenshot.src, 'data:image/jpeg;base64,' + image.image);
-    assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, false);
+    assert.equal(controls.find(element => element.attributes['aria-label'] === 'Insert text').disabled, false);
     await mounted.refresh();
     assert.equal(requests.at(-1).operation, 'frame');
     text.value = 'Synthetic browser field';
-    controls.find(element => element.textContent === 'Insert text').emit('click', {});
+    controls.find(element => element.attributes['aria-label'] === 'Insert text').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(requests.at(-1), { operation: 'act',
       body: { action: { kind: 'insertText', text: 'Synthetic browser field' }, name: 'snfx-browser', instanceId: 'instance' } });
@@ -574,9 +574,9 @@ test('mounted native Browser controls display fixture frame data and erase scree
     assert.equal(address.value, 'https://fixture.invalid/second',
       'Selecting another native view must retire the previous view address, not silently navigate it there');
     assert.equal(screenshot.src, undefined);
-    assert.equal(controls.find(element => element.textContent === 'Insert text').disabled, true);
+    assert.equal(controls.find(element => element.attributes['aria-label'] === 'Insert text').disabled, true);
     address.value = 'https://fixture.invalid/requested';
-    controls.find(element => element.textContent === 'Go').emit('click', {});
+    controls.find(element => element.attributes['aria-label'] === 'Go').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(requests.at(-1), { operation: 'open',
       body: { url: 'https://fixture.invalid/requested', name: 'second-view', instanceId: 'second-instance' } });
@@ -590,7 +590,7 @@ test('mounted native Browser controls display fixture frame data and erase scree
     assert.equal(controls.find(element => element.tag === 'select').children.length, 0);
     await mounted.open({ conversationId: id, isCurrent: () => true });
     assert.equal(mounted.isOpen(), true);
-    controls.find(element => element.textContent === 'Close').emit('click', {});
+    controls.find(element => element.attributes['aria-label'] === 'Close browser window').emit('click', {});
     assert.equal(mounted.isOpen(), false);
     assert.equal(screenshot.src, undefined);
     const closedRequestCount = requests.length;
