@@ -82,6 +82,7 @@ function taskWidgetHarness(source, storage = new Map()) {
       return { ok: true, json: async () => ({ tasks: sandbox.tasks }) };
     },
     agentWidgets: { stop() {} }, visualWidgets: { stop() {} },
+    mediaWidgets: [{ clear() {} }, { clear() {} }],
     setWidgetEditing() {}, applyWidgetPreferences() {},
     setTimeout: () => 1, clearTimeout() {},
   };

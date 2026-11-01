@@ -71,12 +71,13 @@ function clientLifecycleContract() {
   const panel = { parentNode: left, classList: { contains: () => false } };
   const security = { parentNode: null, classList: { contains: () => false } };
   const run = new Function('homeAssistantRequested', 'homeAssistantPanel', 'securityPanel',
-    'railLeft', 'railRight', 'document', 'navigator', 'homeAssistantWidget',
+    'railLeft', 'railRight', 'document', 'navigator', 'homeAssistantWidget', 'floatingWidgets',
     frost.slice(connectedStart, connectedEnd) + frost.slice(start, end) + ';syncHomeAssistant();');
   let action;
   const invoke = (requested = true, hidden = false, online = true) => {
     run(requested, panel, security, left, right, { hidden }, { onLine: online },
-      { start: () => { action = 'start'; }, stop: () => { action = 'stop'; } });
+      { start: () => { action = 'start'; }, stop: () => { action = 'stop'; } },
+      { contains: () => false });
     return action;
   };
   assert.equal(invoke(), 'start');
