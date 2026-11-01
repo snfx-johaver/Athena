@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.1](https://github.com/snfx-johaver/Athena/compare/v5.46.0...v5.46.1) (2026-11-01)
+
+
+### Fixed
+
+* **browser:** discover native controls before checking desktop nodes ([3e22690](https://github.com/snfx-johaver/Athena/commit/3e22690888a74211767141e82c9dc04f9b465644))
+
 ## [5.46.0](https://github.com/snfx-johaver/Athena/compare/v5.45.0...v5.46.0) (2026-11-01)
 
 
