@@ -144,8 +144,8 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   const nodeBases = [...dockerfile.matchAll(/^FROM\s+(node:[^\s]+)(?:\s+AS\s+\S+)?$/gmi)]
     .map((match) => match[1]);
   eq(nodeBases.length, 2, 'both Node image stages are declared');
-  eq(nodeBases.every((image) => image === 'node:24.20.0-alpine'), true,
-    'both Node image stages pin the validated Node 24.20.0 runtime');
+  eq(nodeBases.every((image) => image === 'node:24.22.1-alpine'), true,
+    'both Node image stages pin the validated Node 24.22.1 runtime');
   eq(rules.length >= 5, true, '.dockerignore rules are parsed');
   eq(rules.some((r) => r.negated), true, 'a negation rule is parsed');
 

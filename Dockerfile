@@ -4,7 +4,7 @@
 # ============================================================================
 
 # Stage 1: Install Node.js dependencies
-FROM node:24.20.0-alpine AS deps
+FROM node:24.22.1-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./
@@ -18,7 +18,7 @@ COPY scripts/ ./scripts/
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 
 # Stage 2: Production image
-FROM node:24.20.0-alpine
+FROM node:24.22.1-alpine
 ENV NODE_ENV=production
 
 # Install system dependencies (python3 for yt-dlp, ffmpeg for media processing)
@@ -32,7 +32,7 @@ ENV NODE_ENV=production
 #
 # The `update-yt-dlp` User Script upgrades the running container daily, so this
 # pin is only the floor a fresh build starts from. Bump it occasionally.
-ARG YTDLP_VERSION=2026.8.19
+ARG YTDLP_VERSION=2026.10.26
 RUN apk add --no-cache python3 py3-pip ffmpeg wget \
     && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}"
 
