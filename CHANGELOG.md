@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.2](https://github.com/snfx-johaver/Athena/compare/v5.46.1...v5.46.2) (2026-11-02)
+
+
+### Maintenance
+
+* **deps:** refresh validated app and browser runtimes ([4163159](https://github.com/snfx-johaver/Athena/commit/4163159d2dd920bd8e28677ee3d987826c42b9b6))
+
 ## [5.46.1](https://github.com/snfx-johaver/Athena/compare/v5.46.0...v5.46.1) (2026-11-01)
 
 
