@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.3](https://github.com/snfx-johaver/Athena/compare/v5.46.2...v5.46.3) (2026-11-06)
+
+
+### Fixed
+
+* **voice:** reject silent and unsupported-language speech before Agent dispatch ([6a85e36](https://github.com/snfx-johaver/Athena/commit/6a85e361b4ca50a7488db78582a85be7eddfaa61))
+
 ## [5.46.2](https://github.com/snfx-johaver/Athena/compare/v5.46.1...v5.46.2) (2026-11-02)
 
 
