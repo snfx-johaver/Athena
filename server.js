@@ -87,7 +87,7 @@ const {
   createWritingTransformer,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
-const { transcriptionLanguage } = require('./lib/transcriptionLanguage');
+const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('./lib/transcriptionLanguage');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
 const { sanitiseWakeWordReport } = require('./lib/wakeWordReport');
@@ -5974,6 +5974,13 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     const p = String(body.sttProvider || '').trim().toLowerCase();
     updated.sttProvider = STT_PROVIDER_VALUES.includes(p) ? p : '';
   }
+  if ('sttAllowedLanguages' in body) {
+    try {
+      updated.sttAllowedLanguages = allowedTranscriptionLanguages(body.sttAllowedLanguages);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  }
   // Which chat provider answers a SPOKEN turn. Same storage discipline: an
   // unrecognised or empty value is stored as '' so the resolver's 'local'
   // default takes effect, exactly like an absent key. Never coerced to a
@@ -8832,6 +8839,10 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // lib/ttsProvider.js. This used to be `getCloudProvider() === 'openai'`,
     // coupling STT to the chat provider exactly like the TTS bug above.
     const sttRoute = getSttRoute();
+    const allowedLanguages = allowedTranscriptionLanguages(readJSON('settings.json').integrations?.sttAllowedLanguages);
+    if (lang && allowedLanguages.length && !allowedLanguages.includes(lang)) {
+      return res.status(400).json({ error: 'This speech language is not enabled in Admin.', requestId });
+    }
 
     // Convert base64 audio to buffer
     const audioBuffer = Buffer.from(audio, 'base64');
@@ -8916,6 +8927,11 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // single point both clients pass through, so it is the only place the gate
     // can be complete. A third consumer added later inherits it for free.
     const verdict = assessTranscription(data);
+    if (verdict.keep && !supportedTranscriptionLanguage(data, allowedLanguages)) {
+      verdict.text = '';
+      verdict.keep = false;
+      verdict.reason = data.language ? 'unsupported-language' : 'unverified-language';
+    }
 
     // Client-side acoustics, sanitised and logged -- never used as a gate.
     //
@@ -9920,8 +9936,13 @@ initData().then(async () => {
       const int = settings.integrations || {};
       const model = int.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
       let language;
+      let allowedLanguages;
       try {
         language = transcriptionLanguage(url.searchParams.get('language'));
+        allowedLanguages = allowedTranscriptionLanguages(int.sttAllowedLanguages);
+        if (language && allowedLanguages.length && !allowedLanguages.includes(language)) {
+          throw new Error('This speech language is not enabled in Admin.');
+        }
       } catch (error) {
         logger.warn('voice', error.message, {}, clientIp);
         clientWs.close(1008, 'Invalid transcription language');
@@ -9965,6 +9986,19 @@ initData().then(async () => {
 
       upstream.on('message', (data, isBinary) => {
         if (clientWs.readyState === WebSocket.OPEN) {
+          if (allowedLanguages.length) {
+            let decoded;
+            try { decoded = JSON.parse(data.toString()); } catch (error) {
+              logger.warn('voice', 'Streaming transcript language could not be verified', {}, clientIp);
+              clientWs.close(1008, 'Unverified transcript language; use batch transcription');
+              return;
+            }
+            if (!supportedTranscriptionLanguage(decoded, allowedLanguages)) {
+              logger.warn('voice', 'Streaming transcript language rejected', {}, clientIp);
+              clientWs.close(1008, 'Transcript language is not enabled or could not be verified');
+              return;
+            }
+          }
           clientWs.send(data, { binary: isBinary });
         }
       });
@@ -10013,8 +10047,13 @@ initData().then(async () => {
 
       const model = integrations.localaiWhisperModel || 'Systran/faster-whisper-large-v3';
       let language;
+      let allowedLanguages;
       try {
         language = transcriptionLanguage(url.searchParams.get('language'));
+        allowedLanguages = allowedTranscriptionLanguages(integrations.sttAllowedLanguages);
+        if (language && allowedLanguages.length && !allowedLanguages.includes(language)) {
+          throw new Error('This speech language is not enabled in Admin.');
+        }
       } catch (error) {
         logger.warn('voice', error.message, {}, clientIp);
         clientWs.close(1008, 'Invalid transcription language');
@@ -10030,6 +10069,7 @@ initData().then(async () => {
 
       const realtime = createOpenclawRealtimeSession({
         clientWs,
+        allowedLanguages,
         sessionId,
         agentId: 'main',
         logger: {

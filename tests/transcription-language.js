@@ -3,13 +3,30 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { transcriptionLanguage } = require('../lib/transcriptionLanguage');
+const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('../lib/transcriptionLanguage');
+const { parseTranscript } = require('../lib/openclawRealtime');
 
 for (const value of [undefined, null, '', 'auto']) assert.equal(transcriptionLanguage(value), null);
 for (const value of ['en', 'nl', 'de', 'eng']) assert.equal(transcriptionLanguage(value), value);
 for (const value of ['english', 'EN', 'nl&task=translate', {}, 42]) {
   assert.throws(() => transcriptionLanguage(value), /Transcription language/);
 }
+assert.deepEqual(allowedTranscriptionLanguages(undefined), []);
+assert.deepEqual(allowedTranscriptionLanguages(['en', 'nl', 'en']), ['en', 'nl']);
+for (const value of [null, 'en,nl', ['auto'], ['EN'], Array(21).fill('en')]) {
+  assert.throws(() => allowedTranscriptionLanguages(value));
+}
+for (const language of ['en', 'English', 'nl', 'Dutch']) {
+  assert.equal(supportedTranscriptionLanguage({ language }, ['en', 'nl']), true);
+  assert.equal(parseTranscript(JSON.stringify({ text: 'Actual speech.', language }), ['en', 'nl']), 'Actual speech.');
+}
+for (const language of ['uk', 'Ukrainian', 'Russian', '', undefined]) {
+  assert.equal(supportedTranscriptionLanguage({ language }, ['en', 'nl']), false);
+  assert.throws(() => parseTranscript(JSON.stringify({ text: 'Unwanted transcript.', language }), ['en', 'nl']), /language/);
+}
+assert.equal(supportedTranscriptionLanguage({ language: 'German' }, ['de']), true);
+assert.equal(supportedTranscriptionLanguage({}), true, 'generic default must remain unrestricted');
+assert.throws(() => parseTranscript('Unverified raw transcript', ['en', 'nl']), /language/);
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 assert.match(read('public/js/frost/config.js'), /WHISPER_LANGUAGE:\s*'auto'/);
@@ -31,7 +48,8 @@ const routeEnd = server.indexOf('// Wake word telemetry', routeStart);
 assert.ok(routeStart >= 0 && routeEnd > routeStart, 'actual batch handler must be found');
 const handlerSource = server.slice(routeStart, routeEnd);
 
-async function requestBatch(source, route, language, filtered = false, failure = null) {
+async function requestBatch(source, route, language, filtered = false, failure = null,
+  detectedLanguage = undefined, allowedLanguages = []) {
   let handler;
   let upstream;
   let response;
@@ -43,7 +61,9 @@ async function requestBatch(source, route, language, filtered = false, failure =
   vm.runInNewContext(source, {
     app: { post(_path, _limiter, _auth, fn) { handler = fn; } },
     transcribeLimiter: null, requireAuth: null,
-    transcriptionLanguage, assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
+    transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
+    assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
+    readJSON: () => ({ integrations: { sttAllowedLanguages: allowedLanguages } }),
     getSttRoute: () => route,
     getSttBase: () => 'http://offline.invalid',
     getLocalAIKey: () => '',
@@ -56,7 +76,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
       if (failure === 'network') throw new Error('offline connection failure');
       return { ok: failure !== 'upstream', status: 500, json: async () => filtered
         ? { text: '', segments: [] }
-        : { text: 'Quiet multilingual speech.', segments: [
+        : { text: 'Quiet multilingual speech.', language: detectedLanguage, segments: [
           { no_speech_prob: 0.01, avg_logprob: -0.2 },
         ] } };
     },
@@ -113,6 +133,19 @@ async function checkBatchVad(source) {
 
 (async () => {
   await checkBatchVad(handlerSource);
+  for (const detected of ['English', 'Dutch']) {
+    const kept = await requestBatch(handlerSource, 'local', 'auto', false, null, detected, ['en', 'nl']);
+    assert.equal(kept.response.text, 'Quiet multilingual speech.');
+  }
+  for (const detected of ['Ukrainian', 'Russian', undefined]) {
+    const dropped = await requestBatch(handlerSource, 'local', 'auto', false, null, detected, ['en', 'nl']);
+    assert.equal(dropped.response.text, '', 'even confident speech must respect the configured language list');
+    assert.equal(dropped.response.filtered, detected ? 'unsupported-language' : 'unverified-language');
+  }
+  const unrestricted = handlerSource.replace('!supportedTranscriptionLanguage(data, allowedLanguages)', 'false');
+  assert.notEqual(unrestricted, handlerSource);
+  const leaked = await requestBatch(unrestricted, 'local', 'auto', false, null, 'Ukrainian', ['en', 'nl']);
+  assert.notEqual(leaked.response.text, '', 'mutation must expose the unwanted transcript');
   const mutation = handlerSource.replace('name="vad_filter"', 'name="disabled_vad_filter"');
   assert.notEqual(mutation, handlerSource, 'mutation must alter the actual field');
   await assert.rejects(checkBatchVad(mutation), /local batch must explicitly enable VAD/);
