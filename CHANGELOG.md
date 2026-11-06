@@ -3,6 +3,12 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.4](https://github.com/snfx-johaver/Athena/compare/v5.46.3...v5.46.4) (2026-11-06)
+
+### Performance
+
+* **frost:** warm the configured native primary only when absent and show bounded native answer deltas without replacing the final result
+
 ## [5.46.3](https://github.com/snfx-johaver/Athena/compare/v5.46.2...v5.46.3) (2026-11-06)
 
 

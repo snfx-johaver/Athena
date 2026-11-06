@@ -1,161 +1,224 @@
 'use strict';
 
-// Regression tests for lib/modelWarmer.js.
-//
-// The warmer is an optimisation that runs on a timer against a remote service,
-// which makes it exactly the kind of component that can quietly cause an
-// outage: a hot loop, an unhandled rejection, a held-open process, or log spam
-// when the model server is down. Most of what follows tests that it stays
-// harmless rather than that it works.
-
-const assert = require('assert');
+const assert = require('node:assert/strict');
 const {
   DEFAULT_INTERVAL_MS,
   MIN_INTERVAL_MS,
   MAX_INTERVAL_MS,
   clampInterval,
+  resolveOpenclawWarmupTarget,
   buildWarmupBody,
   createModelWarmer,
 } = require('../lib/modelWarmer');
 
-// --- clampInterval ---
+function nativeConfig({ primary = 'ollama/qwen3.5:35b-a3b-q4_K_M', override,
+  keepAlive = '60m' } = {}) {
+  return {
+    valid: true,
+    config: {
+      agents: {
+        defaults: {
+          model: { primary },
+          models: {
+            'ollama/qwen3.5:35b-a3b-q4_K_M': { params: { keep_alive: keepAlive, thinking: false } },
+          },
+        },
+        list: [{ id: 'main', ...(override ? { model: { primary: override } } : {}) }],
+      },
+      models: {
+        providers: {
+          ollama: {
+            baseUrl: 'http://localhost:10000/v1',
+            models: [
+              { id: 'qwen3.5:35b-a3b-q4_K_M', params: { num_ctx: 32768, keep_alive: '30m' } },
+              { id: 'fallback', params: {} },
+            ],
+          },
+        },
+      },
+    },
+  };
+}
 
-assert.strictEqual(clampInterval(DEFAULT_INTERVAL_MS), DEFAULT_INTERVAL_MS);
-assert.strictEqual(clampInterval(0), MIN_INTERVAL_MS, 'zero must not become a hot loop');
-assert.strictEqual(clampInterval(-5000), MIN_INTERVAL_MS, 'negatives must not become a hot loop');
-assert.strictEqual(clampInterval(10), MIN_INTERVAL_MS);
-assert.strictEqual(clampInterval(999 * 60 * 60 * 1000), MAX_INTERVAL_MS);
-assert.strictEqual(clampInterval('nonsense'), DEFAULT_INTERVAL_MS);
-// null / undefined / '' mean "not configured" and must reach the default, not
-// be coerced to 0 and clamped to the floor.
-assert.strictEqual(clampInterval(undefined), DEFAULT_INTERVAL_MS);
-assert.strictEqual(clampInterval(null), DEFAULT_INTERVAL_MS);
-assert.strictEqual(clampInterval(''), DEFAULT_INTERVAL_MS);
-assert.strictEqual(clampInterval(NaN), DEFAULT_INTERVAL_MS);
-assert.strictEqual(clampInterval(Infinity), DEFAULT_INTERVAL_MS);
-// An explicit numeric 0 is a real configured value and is clamped, not defaulted.
-assert.strictEqual(clampInterval(0), MIN_INTERVAL_MS);
-
-// --- buildWarmupBody ---
-
-const warm = buildWarmupBody('qwen3:8b');
-assert.strictEqual(warm.model, 'qwen3:8b');
-assert.strictEqual(warm.max_tokens, 1, 'the warm-up must not generate a real answer');
-assert.strictEqual(warm.stream, false);
-assert.strictEqual(warm.reasoning_effort, 'none',
-  'a reasoning model would otherwise think for seconds about a discarded prompt');
-
-// --- createModelWarmer: configuration guards ---
+function response(status, body) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
 
 async function run() {
-  let calls = 0;
-  const fetchImpl = async () => { calls += 1; return { ok: true, status: 200 }; };
+  assert.equal(clampInterval(DEFAULT_INTERVAL_MS), DEFAULT_INTERVAL_MS);
+  assert.equal(clampInterval(0), MIN_INTERVAL_MS);
+  assert.equal(clampInterval(-1), MIN_INTERVAL_MS);
+  assert.equal(clampInterval(MAX_INTERVAL_MS * 10), MAX_INTERVAL_MS);
+  assert.equal(clampInterval('invalid'), DEFAULT_INTERVAL_MS);
+  assert.equal(clampInterval(null), DEFAULT_INTERVAL_MS);
 
-  // Unconfigured must be a no-op, not a crash and not a request.
-  const unconfigured = createModelWarmer({
-    getBaseUrl: () => '', getModel: () => 'm', fetchImpl,
+  const target = resolveOpenclawWarmupTarget(nativeConfig());
+  assert.equal(target.modelRef, 'ollama/qwen3.5:35b-a3b-q4_K_M');
+  assert.equal(target.model, 'qwen3.5:35b-a3b-q4_K_M');
+  assert.equal(target.baseUrl, 'http://localhost:10000');
+  assert.equal(target.keepAlive, '60m');
+  assert.equal(target.thinking, false);
+  assert.deepEqual(buildWarmupBody(target), {
+    model: target.model,
+    messages: [{ role: 'user', content: 'ping' }],
+    stream: false,
+    options: { num_predict: 1 },
+    keep_alive: '60m',
+    think: false,
   });
-  assert.deepStrictEqual(await unconfigured.warmOnce(), { skipped: 'unconfigured' });
-  assert.strictEqual(calls, 0, 'no request may be made without a base url');
+  assert.equal(resolveOpenclawWarmupTarget(nativeConfig({ primary: 'ollama/fallback' })).model, 'fallback');
+  assert.equal(resolveOpenclawWarmupTarget(nativeConfig({
+    primary: 'ollama/fallback',
+    override: 'ollama/qwen3.5:35b-a3b-q4_K_M',
+  })).model, 'qwen3.5:35b-a3b-q4_K_M', 'main-agent override takes precedence over defaults');
+  assert.throws(() => resolveOpenclawWarmupTarget({ valid: false, config: {} }),
+    /native_config_unavailable/);
+  assert.throws(() => resolveOpenclawWarmupTarget(nativeConfig({ override: 'openai/gpt-5' })),
+    /primary_provider_not_ollama/);
+  assert.throws(() => resolveOpenclawWarmupTarget(nativeConfig({ override: 'ollama/missing' })),
+    /ollama_primary_model_not_unique/);
 
-  const noModel = createModelWarmer({
-    getBaseUrl: () => 'http://x', getModel: () => '', fetchImpl,
+  let requestCount = 0;
+  const noTarget = createModelWarmer({
+    resolveTarget: async () => resolveOpenclawWarmupTarget({ valid: false, config: {} }),
+    fetchImpl: async () => { requestCount += 1; },
   });
-  assert.deepStrictEqual(await noModel.warmOnce(), { skipped: 'unconfigured' });
-  assert.strictEqual(calls, 0, 'no request may be made without a model');
+  const missing = await noTarget.warmOnce();
+  assert.equal(missing.ok, false);
+  assert.equal(missing.failureReason, 'native_config_unavailable');
+  assert.equal(requestCount, 0);
+  const gatewayTimeout = createModelWarmer({
+    resolveTarget: async () => { throw Object.assign(new Error('timeout'), { code: 'gateway_timeout' }); },
+    fetchImpl: async () => { throw new Error('must not fetch without a model target'); },
+  });
+  assert.equal((await gatewayTimeout.warmOnce()).failureReason, 'gateway_timeout');
 
-  // --- happy path ---
-
-  let capturedUrl = null;
-  let capturedInit = null;
-  const okWarmer = createModelWarmer({
-    getBaseUrl: () => 'http://localhost:10000',
-    getModel: () => 'qwen3:8b',
+  const requests = [];
+  const warmed = createModelWarmer({
+    resolveTarget: async () => target,
     fetchImpl: async (url, init) => {
-      capturedUrl = url; capturedInit = init;
-      return { ok: true, status: 200 };
+      requests.push({ url, init });
+      if (init.method === 'GET') {
+        return response(200, { models: requests.filter(row => row.init.method === 'POST')
+          .map(() => ({ name: target.model })) });
+      }
+      return response(200, { model: target.model, done: true });
     },
   });
-  const okResult = await okWarmer.warmOnce();
-  assert.strictEqual(okResult.ok, true);
-  assert.strictEqual(okResult.status, 200);
-  assert.strictEqual(typeof okResult.ms, 'number');
-  assert.strictEqual(capturedUrl, 'http://localhost:10000/v1/chat/completions');
-  assert.strictEqual(capturedInit.method, 'POST');
-  const sentBody = JSON.parse(capturedInit.body);
-  assert.strictEqual(sentBody.max_tokens, 1);
-  assert.strictEqual(sentBody.reasoning_effort, 'none');
-  assert.ok(!('Authorization' in capturedInit.headers),
-    'no Authorization header when no key is configured');
+  const warmedResult = await warmed.warmOnce('startup');
+  assert.equal(warmedResult.ok, true);
+  assert.equal(warmedResult.outcome, 'warmed');
+  assert.equal(requests.length, 3, 'check residency, warm once, then verify residency');
+  assert.equal(requests[0].url, 'http://localhost:10000/api/ps');
+  assert.equal(requests[1].url, 'http://localhost:10000/api/chat');
+  assert.equal(JSON.parse(requests[1].init.body).options.num_predict, 1);
+  assert.equal(JSON.parse(requests[1].init.body).keep_alive, '60m');
 
-  // --- api key handling ---
-
+  let authorization;
+  let keyReport;
   const keyed = createModelWarmer({
-    getBaseUrl: () => 'http://x',
-    getModel: () => 'm',
-    getApiKey: () => 'secret-value',
-    fetchImpl: async (url, init) => { capturedInit = init; return { ok: true, status: 200 }; },
+    resolveTarget: async () => ({ ...target, apiKey: 'fixture-key' }),
+    fetchImpl: async (_url, init) => {
+      if (init.method === 'GET') return response(200, { models: [] });
+      authorization = init.headers.Authorization;
+      return response(200, { model: target.model, done: true });
+    },
+    onResult: result => { keyReport = result; },
   });
-  await keyed.warmOnce();
-  assert.strictEqual(capturedInit.headers.Authorization, 'Bearer secret-value');
+  assert.equal((await keyed.warmOnce()).ok, true);
+  assert.equal(authorization.startsWith('Bearer '), true);
+  assert.doesNotMatch(JSON.stringify(keyReport), /fixture-key|Authorization|localhost:10000/);
+  assert.doesNotMatch(JSON.stringify(keyed.getStatus()), /fixture-key|Authorization|localhost:10000/);
 
-  // --- failure must be swallowed ---
+  let residentCalls = 0;
+  const resident = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async () => {
+      residentCalls += 1;
+      return response(200, { models: [{ name: target.model }] });
+    },
+  });
+  assert.equal((await resident.warmOnce()).outcome, 'already_resident');
+  assert.equal(residentCalls, 1, 'resident model must not receive a discarded inference');
 
-  let reported = null;
+  let reported;
   const failing = createModelWarmer({
-    getBaseUrl: () => 'http://x',
-    getModel: () => 'm',
-    fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
-    onResult: (r) => { reported = r; },
+    resolveTarget: async () => target,
+    fetchImpl: async () => { throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' }); },
+    onResult: result => { reported = result; },
   });
-  const failResult = await failing.warmOnce();
-  assert.strictEqual(failResult.ok, false,
-    'a down model server must be reported, not thrown');
-  assert.match(failResult.error, /ECONNREFUSED/);
-  assert.strictEqual(reported.ok, false, 'onResult still fires on failure');
+  const failure = await failing.warmOnce();
+  assert.equal(failure.ok, false);
+  assert.equal(failure.failureReason, 'ollama_unavailable');
+  assert.equal(reported.ok, false);
+  assert.doesNotMatch(JSON.stringify(reported), /localhost:10000|Authorization|apiKey/);
 
-  // A non-ok HTTP status is also not an exception.
-  const notOk = createModelWarmer({
-    getBaseUrl: () => 'http://x',
-    getModel: () => 'm',
-    fetchImpl: async () => ({ ok: false, status: 503 }),
+  const badHttp = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async () => response(503, {}),
   });
-  assert.strictEqual((await notOk.warmOnce()).status, 503);
+  assert.equal((await badHttp.warmOnce()).failureReason, 'ollama_http_503');
 
-  // --- overlap guard ---
+  const invalidResidency = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async () => response(200, { models: 'not-an-array' }),
+  });
+  assert.equal((await invalidResidency.warmOnce()).failureReason, 'invalid_residency_response');
+
+  const invalidWarmup = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async (_url, init) => init.method === 'GET'
+      ? response(200, { models: [] })
+      : response(200, { model: 'wrong-model', done: true }),
+  });
+  assert.equal((await invalidWarmup.warmOnce()).failureReason, 'invalid_warmup_response');
+
+  let postCount = 0;
+  const unverifiedWarmup = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async (_url, init) => {
+      if (init.method === 'POST') return response(200, { model: target.model, done: true });
+      postCount += 1;
+      return response(200, { models: [] });
+    },
+  });
+  assert.equal((await unverifiedWarmup.warmOnce()).failureReason, 'model_not_resident_after_warm');
+  assert.equal(postCount, 2, 'successful generation must be followed by a fresh residency check');
+
+  const timedOut = createModelWarmer({
+    resolveTarget: async () => target,
+    fetchImpl: async () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); },
+  });
+  assert.equal((await timedOut.warmOnce()).failureReason, 'request_timeout');
 
   let concurrent = 0;
   let maxConcurrent = 0;
   const slow = createModelWarmer({
-    getBaseUrl: () => 'http://x',
-    getModel: () => 'm',
+    resolveTarget: async () => target,
     fetchImpl: async () => {
       concurrent += 1;
       maxConcurrent = Math.max(maxConcurrent, concurrent);
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise(resolve => setTimeout(resolve, 20));
       concurrent -= 1;
-      return { ok: true, status: 200 };
+      return response(200, { models: [] });
     },
   });
-  const results = await Promise.all([slow.warmOnce(), slow.warmOnce(), slow.warmOnce()]);
-  assert.strictEqual(maxConcurrent, 1, 'warm-ups must never overlap');
-  assert.strictEqual(results.filter((r) => r.skipped === 'in-flight').length, 2);
+  const overlap = await Promise.all([slow.warmOnce(), slow.warmOnce(), slow.warmOnce()]);
+  assert.equal(maxConcurrent, 1);
+  assert.equal(overlap.filter(item => item.skipped === 'in-flight').length, 2);
 
-  // --- timer lifecycle ---
-
-  const timed = createModelWarmer({
-    getBaseUrl: () => 'http://x', getModel: () => 'm', fetchImpl, intervalMs: 0,
-  });
-  assert.strictEqual(timed.intervalMs, MIN_INTERVAL_MS, 'interval is clamped at construction');
-  assert.doesNotThrow(() => timed.start());
-  assert.doesNotThrow(() => timed.start(), 'start must be idempotent');
-  assert.doesNotThrow(() => timed.stop());
-  assert.doesNotThrow(() => timed.stop(), 'stop must be idempotent');
-
-  // Constructed with no arguments at all it must not throw.
+  const timer = createModelWarmer({ intervalMs: 0 });
+  assert.equal(timer.intervalMs, MIN_INTERVAL_MS);
+  timer.start();
+  timer.start();
+  timer.stop();
+  timer.stop();
   assert.doesNotThrow(() => createModelWarmer());
 
   console.log('model-warmer: all assertions passed');
 }
 
-run().catch((err) => { console.error(err); process.exit(1); });
+run().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

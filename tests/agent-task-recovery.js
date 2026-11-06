@@ -74,10 +74,12 @@ async function main() {
   }).start();
 
   const source = FakeEventSource.instances[0];
+  source.emit('task.answer_delta', { id: 'event-delta', metadata: { sequence: 1, text: 'partial' } });
   source.emit('task.approval_requested', { id: 'event-approval' });
   source.emit('task.artifact_created', { id: 'event-artifact' });
   source.emit('task.handoff_received', { id: 'event-handoff' });
   assert.deepStrictEqual(events, [
+    ['task.answer_delta', 'event-delta'],
     ['task.approval_requested', 'event-approval'],
     ['task.artifact_created', 'event-artifact'],
     ['task.handoff_received', 'event-handoff'],
@@ -348,6 +350,7 @@ async function main() {
         conversationGeneration: 0,
         task,
         turn: { interrupted: false },
+        clearNativeAnswerPreview() {},
         endChatTurn() { unlocked++; },
         finishVoiceTask(latest) { voiceSettled++; assert.equal(latest.status, status); },
       };

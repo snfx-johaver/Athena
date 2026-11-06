@@ -20,6 +20,7 @@
   ];
   const TERMINAL_EVENTS = ['task.completed', 'task.failed', 'task.cancelled'];
   const PASSIVE_EVENTS = [
+    'task.answer_delta',
     'task.approval_requested',
     'task.action_unavailable',
     'task.approved',

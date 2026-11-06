@@ -12131,6 +12131,50 @@
             if (nativeActivity) taskMessage.appendChild(nativeActivity);
             taskMessage.appendChild(cancelControl);
           }
+          var nativeAnswerText = '';
+          var nativeAnswerPreview = null;
+          var nativeAnswerLastSequence = -1;
+          var nativeAnswerStreamGap = false;
+          var nativeAnswerTruncated = false;
+          function renderNativeAnswerPreview() {
+            if (!nativeAnswerText && !nativeAnswerTruncated) return;
+            if (!nativeAnswerPreview) {
+              nativeAnswerPreview = document.createElement('div');
+              nativeAnswerPreview.className = 'native-answer-preview';
+            }
+            nativeAnswerPreview.textContent = nativeAnswerText + (nativeAnswerTruncated ? '…' : '');
+            taskMessage.appendChild(nativeAnswerPreview);
+          }
+          function clearNativeAnswerPreview(disableStream) {
+            nativeAnswerText = '';
+            nativeAnswerPreview = null;
+            nativeAnswerLastSequence = -1;
+            nativeAnswerTruncated = false;
+            if (disableStream) nativeAnswerStreamGap = true;
+          }
+          function showNativeAnswerDelta(eventData) {
+            var metadata = eventData && eventData.metadata;
+            if (!nativeTurn || nativeAnswerStreamGap || !ownsConversation()
+                || turn.generation !== clientTurnGeneration
+                || !metadata || metadata.purpose !== 'interactive_chat'
+                || metadata.callerComponent !== 'openclawConversation'
+                || metadata.correlationId !== task.repository_context?.nativeAgent?.runId
+                || metadata.runtimeRunId !== metadata.correlationId
+                || !Number.isSafeInteger(metadata.sequence) || metadata.sequence <= nativeAnswerLastSequence
+                || typeof metadata.text !== 'string' || metadata.text.length > 4096
+                || typeof metadata.replace !== 'boolean') return;
+            nativeAnswerLastSequence = metadata.sequence;
+            if (metadata.replace) {
+              nativeAnswerText = metadata.text.slice(0, 32000);
+              nativeAnswerTruncated = metadata.text.length > nativeAnswerText.length;
+            } else if (!nativeAnswerTruncated) {
+              var remaining = 32000 - nativeAnswerText.length;
+              var addition = metadata.text.slice(0, Math.max(0, remaining));
+              if (addition.length < metadata.text.length) nativeAnswerTruncated = true;
+              nativeAnswerText += addition;
+            }
+            renderNativeAnswerPreview();
+          }
           function renderVisibleApproval(envelope) {
             var nativeSignature = envelope.nativeOwner ? JSON.stringify(envelope) : null;
             if (envelope.nativeOwner && (nativeDecisionInFlight || nativeDecisionNeedsRefresh
@@ -12288,6 +12332,7 @@
               visibleNativeApproval = null;
               if (nativeTurn) {
                 renderNativeProgress(latest);
+                renderNativeAnswerPreview();
                 return;
               }
               var projectedTurn = latest.native_projection.turn;
@@ -12327,6 +12372,10 @@
             },
             onEvent: function(eventType, eventData) {
               if (turn.interrupted) return;
+              if (nativeTurn && eventType === 'task.answer_delta') {
+                showNativeAnswerDelta(eventData);
+                return;
+              }
               if (nativeActivity) nativeActivity.updateLive(eventData);
               var nativeBrowserProgress = eventData && eventData.metadata;
               if (nativeTurn && eventType === 'task.progress' && ownsConversation()
@@ -12373,6 +12422,7 @@
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
                 renderNativeProgress(null, data);
+                renderNativeAnswerPreview();
                 return;
               }
               taskMessage.innerHTML = formatMarkdown(
@@ -12390,6 +12440,7 @@
               updateRequestPath('interrupted', null, requestPath.id);
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
+                clearNativeAnswerPreview(true);
                 taskMessage.innerHTML = formatMarkdown('Connection interrupted; checking the existing reply without resending.', 'assistant');
                 if (nativeActivity) taskMessage.appendChild(nativeActivity);
                 taskMessage.appendChild(cancelControl);
@@ -12417,6 +12468,7 @@
               taskMessage.appendChild(cancelControl);
             },
             onTerminal: function(latest) {
+              clearNativeAnswerPreview(true);
               if (turn.interrupted) {
                 reportInterruptedTaskStatus(latest);
                 finishVoiceTask();
