@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.5](https://github.com/snfx-johaver/Athena/compare/v5.46.4...v5.46.5) (2026-11-06)
+
+
+### Fixed
+
+* **model-warmer:** cover cold runner startup c7ccba6
+
+
+### Maintenance
+
+* **release:** pin authorized 5.46.5 24d7fd1
+
 ## [5.46.4](https://github.com/snfx-johaver/Athena/compare/v5.46.3...v5.46.4) (2026-11-06)
 
 
