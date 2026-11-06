@@ -116,11 +116,15 @@ async function run() {
 
   let authorization;
   let keyReport;
+  let keyWarmupStarted = false;
   const keyed = createModelWarmer({
     resolveTarget: async () => ({ ...target, apiKey: 'fixture-key' }),
     fetchImpl: async (_url, init) => {
-      if (init.method === 'GET') return response(200, { models: [] });
+      if (init.method === 'GET') {
+        return response(200, { models: keyWarmupStarted ? [{ name: target.model }] : [] });
+      }
       authorization = init.headers.Authorization;
+      keyWarmupStarted = true;
       return response(200, { model: target.model, done: true });
     },
     onResult: result => { keyReport = result; },
