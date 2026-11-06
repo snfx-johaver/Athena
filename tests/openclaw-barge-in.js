@@ -744,14 +744,18 @@ try {
     assert.deepStrictEqual(revealOrder, ['execution', 'text'],
       'voice response must expose execution before its first text delta');
 
-    const roomFloor = { peak: 1, polls: 50, loudFrames: 0, threshold: 10 };
+    const roomFloor = { peak: 3, polls: 50, loudFrames: 0, threshold: 10 };
     assert(isMeasuredRoomFloor(roomFloor), 'measured false-turn floor must be recognized');
     assert(isMeasuredRoomFloor({ ...roomFloor, peak: 0 }), 'digital silence must be recognized');
+    for (const peak of [1, 2, 4, 5, 6]) {
+      assert(isMeasuredRoomFloor({ ...roomFloor, peak }), 'measured silence corpus must not reach recognition');
+    }
     for (const invalid of [
       null, {}, { ...roomFloor, polls: 0 }, { ...roomFloor, polls: 9 },
       { ...roomFloor, polls: 1001 }, { ...roomFloor, polls: 10.5 },
       { ...roomFloor, peak: NaN }, { ...roomFloor, peak: -1 },
       { ...roomFloor, peak: '1' }, { ...roomFloor, threshold: 1 },
+      { ...roomFloor, threshold: 6 },
       { ...roomFloor, loudFrames: 1 },
     ]) assert(!isMeasuredRoomFloor(invalid), 'incomplete or contradictory evidence is not silence');
 
@@ -787,7 +791,7 @@ try {
     assert.strictEqual(quietVoice.conversationActive, true);
     assert.strictEqual(quietVoice._unusableTurns, 1, 'rejected silence must retain existing idle bounds');
     for (const acoustics of [
-      { ...roomFloor, peak: 2 }, { ...roomFloor, peak: 9 },
+      { ...roomFloor, peak: 8 }, { ...roomFloor, peak: 9 },
       { ...roomFloor, peak: 17, loudFrames: 1 },
       { peak: 128, loudFrames: 42, polls: 109, threshold: 10 },
       null,

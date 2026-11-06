@@ -530,6 +530,10 @@ Wake Word Pipeline:
 Voice Modes:
   - Real-time (WebSocket): stream audio -> Whisper -> LLM -> TTS
   - HTTP fallback: POST /api/ai/transcribe, /chat, /tts
+  Admin's Allowed speech languages field restricts detected transcription
+  languages (for example, en, nl). Empty retains multilingual detection.
+  Restricted transcripts without language evidence are rejected, including
+  streaming frames; the authoritative batch path remains available.
 
 FROST VOICE TTS — health-first provider selection
   The voices "frost" and "frost_clean" are custom XTTS speakers and exist only

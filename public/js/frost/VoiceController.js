@@ -2,7 +2,7 @@ import { VOICE_CONFIG } from './config.js?v=16';
 import { WakeWordDetector } from './WakeWordDetector.js?v=13';
 import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=15';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
-import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=4';
+import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=5';
 
 // Consumer names for the shared AudioHub. Each path must release under the
 // same name it acquired under, or the microphone is never handed back.
