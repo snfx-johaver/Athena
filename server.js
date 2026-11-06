@@ -6567,7 +6567,7 @@ const modelWarmer = createModelWarmer({
     }
   },
   onResult: (r) => {
-    console.log('[AI] native model warmer', {
+    const report = {
       purpose: r.purpose,
       modelRef: r.modelRef || r.targetModel,
       model: r.model,
@@ -6577,7 +6577,9 @@ const modelWarmer = createModelWarmer({
       outcome: r.outcome,
       httpStatus: r.httpStatus,
       failureReason: r.failureReason,
-    });
+    };
+    if (r.outcome === 'degraded') console.warn('[AI] native model warmer', report);
+    else console.log('[AI] native model warmer', report);
   },
 });
 function getCloudProvider() {

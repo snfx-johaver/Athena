@@ -5,11 +5,15 @@ const {
   DEFAULT_INTERVAL_MS,
   MIN_INTERVAL_MS,
   MAX_INTERVAL_MS,
+  REQUEST_TIMEOUT_MS,
   clampInterval,
   resolveOpenclawWarmupTarget,
   buildWarmupBody,
   createModelWarmer,
 } = require('../lib/modelWarmer');
+
+assert.equal(REQUEST_TIMEOUT_MS, 60000,
+  'cold runner startup must fit inside the bounded warmup request timeout');
 
 function nativeConfig({ primary = 'ollama/qwen3.5:35b-a3b-q4_K_M', override,
   keepAlive = '60m' } = {}) {
