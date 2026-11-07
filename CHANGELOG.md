@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.6](https://github.com/snfx-johaver/Athena/compare/v5.46.5...v5.46.6) (2026-11-07)
+
+
+### Fixed
+
+* **model-warmer:** bound stale residency recovery a0368aa
+
 ## [5.46.5](https://github.com/snfx-johaver/Athena/compare/v5.46.4...v5.46.5) (2026-11-06)
 
 
