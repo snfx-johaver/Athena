@@ -306,7 +306,7 @@ async function main() {
       ['activeBoardActions', 'APP_EFFECT_IN_FLIGHT'],
       ['resolvingApprovals', 'APPROVAL_TRANSITION_IN_FLIGHT'],
       ['uncorrelatedNativeTasks', 'NATIVE_TASK_UNCORRELATED'],
-      ['inconsistentRunningRuns', 'TASK_RUN_STATE_INCONSISTENT'],
+      ['activeRunsWithInactiveTasks', 'TASK_RUN_STATE_INCONSISTENT'],
     ]) {
       const f = existingFixture(`existing-refusal-${field}`);
       f.applicationState[field] = 1;
@@ -318,6 +318,20 @@ async function main() {
       assert.equal(readiness.reasonCodes[0], code);
       assert.equal(f.calls.some(c => c.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
     }
+  });
+  check('historical running run rows without a live native run remain diagnostic', () => {
+    const f = existingFixture('existing-stale-run-diagnostic'), driver = f.driver();
+    f.applicationState.inconsistentRunningRuns = 1;
+    assert.equal(driver.preflight().version, product.version);
+    const readiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
+    assert.equal(readiness.decision, 'ready');
+    assert.deepEqual(readiness.reasonCodes, []);
+    assert.equal(readiness.application.inconsistentRunningRuns, 1);
+    assert.equal(readiness.application.activeRunsWithInactiveTasks, 0);
+    driver.stop(true);
+    driver.select(`sha256:${'b'.repeat(64)}`);
+    driver.start();
+    assert.equal(f.app.State.Running, true, 'A diagnostic historical run row must not block recovery restart');
   });
   check('stopped-app native credentials remain private and app-only readiness does not require idle native state', () => {
     const f = existingFixture('existing-cached-native'), driver = f.driver();
@@ -431,6 +445,15 @@ async function main() {
     assert.equal(Object.hasOwn(snapshot, 'privatePrompt'), false);
     atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), { ...readiness, decision: 'ready' }, 0o644);
     assert.throws(() => executorStatus(env, time), /Inconsistent app deployment readiness snapshot/);
+    const historicalRun = {
+      ...readiness,
+      decision: 'ready',
+      reasonCodes: [],
+      application: { ...readiness.application, activeAppTasks: 0, inconsistentRunningRuns: 1 },
+    };
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), historicalRun, 0o644);
+    assert.equal(executorStatus(env, time).readiness.decision, 'ready',
+      'The executor accepts a ready snapshot with only a historical run-row inconsistency');
     atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), {
       ...readiness,
       native: { sessionCount: 2, activeRunCount: 1, maintenanceEvidenceState: 'unavailable',
@@ -1067,6 +1090,9 @@ async function main() {
       const inconsistent = await deploymentState([nativeRunId]);
       assert.equal(inconsistent.inconsistentRunningRuns, 1);
       assert.equal(inconsistent.activeRunsWithInactiveTasks, 1);
+      const historicalOnly = await deploymentState([]);
+      assert.equal(historicalOnly.inconsistentRunningRuns, 1);
+      assert.equal(historicalOnly.activeRunsWithInactiveTasks, 0);
       await db.query("INSERT INTO admin_users(username,password_hash) VALUES ('instance-admin','test-only')");
       const dalModule = { exports: {} };
       const dalPath = require.resolve('../migrate/dal');

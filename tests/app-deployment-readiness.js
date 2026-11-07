@@ -75,7 +75,8 @@ expectReason({ ...emptyState, activeAppTasks: 1 }, 'APP_TASK_IN_FLIGHT');
 expectReason({ ...emptyState, activeBoardActions: 1 }, 'APP_EFFECT_IN_FLIGHT');
 expectReason({ ...emptyState, resolvingApprovals: 1 }, 'APPROVAL_TRANSITION_IN_FLIGHT');
 expectReason({ ...emptyState, activeNativeTasks: 1, uncorrelatedNativeTasks: 1 }, 'NATIVE_TASK_UNCORRELATED');
-expectReason({ ...emptyState, inconsistentRunningRuns: 1 }, 'TASK_RUN_STATE_INCONSISTENT');
+assert.equal(deploymentDecision(inventory(), { ...emptyState, inconsistentRunningRuns: 1 }).decision, 'ready',
+  'A historical running run row without a currently active native run is diagnostic, not app replacement work');
 expectReason({ ...emptyState, activeRunsWithInactiveTasks: 1 }, 'TASK_RUN_STATE_INCONSISTENT');
 assert.throws(() => deploymentDecision(inventory(), {
   ...emptyState, activeNativeTasks: 2, correlatedNativeTasks: 1,

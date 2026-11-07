@@ -148,7 +148,7 @@ function deploymentDecision(native, state, { requireNativeIdle = false } = {}) {
   if (state.activeBoardActions > 0) reasons.push('APP_EFFECT_IN_FLIGHT');
   if (state.resolvingApprovals > 0) reasons.push('APPROVAL_TRANSITION_IN_FLIGHT');
   if (state.uncorrelatedNativeTasks > 0) reasons.push('NATIVE_TASK_UNCORRELATED');
-  if (state.inconsistentRunningRuns > 0 || state.activeRunsWithInactiveTasks > 0) {
+  if (state.activeRunsWithInactiveTasks > 0) {
     reasons.push('TASK_RUN_STATE_INCONSISTENT');
   }
   if (requireNativeIdle) {
