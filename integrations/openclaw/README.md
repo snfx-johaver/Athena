@@ -1141,18 +1141,36 @@ retry is authorized by these source changes.
 
 For private operator observation, `scripts/openclaw-native-cli.cjs` replaces the
 stale disk-settings credential lookup. Run it on the Docker host with explicit
-local `SNFX_APP_CONTAINER` and `OPENCLAW_CONTAINER` environment values and the
-same native CLI arguments as the retained helper. No container discovery or
-installation-name default is used. It reads only the authoritative
-PostgreSQL `system/settings` and `secrets/integrations` rows in the app container,
-uses the app's `runtimeSettings` decryption and `gatewayRuntimeEnv` translation,
-and forwards only the resolved endpoint/password privately over stdin to the
-existing native CLI in `openclaw`. No schema initialization, settings import,
-secret output, pairing or scope edits occur. Existing native device metadata
-and scopes remain owned by that CLI. Failed/missing/decryption-invalid PG
-settings stop before invoking it, rather than falling back to legacy disk data.
-This helper grants no authority: only the specifically authorized read methods
-may be used while a production lane is held elsewhere.
+local `SNFX_APP_CONTAINER` environment value and explicit
+`gateway call <method> --params <JSON object>` arguments. It rejects other CLI
+surfaces rather than forwarding arbitrary commands. The reviewed plain-text
+`scripts/openclaw-native-cli-runner.cjs` is copied into a uniquely named
+mode-700 temporary directory in the app container, invoked as a fixed Node
+file, then removed before the response is emitted. Request data travels over
+stdin as JSON; no generated source or credential is placed in a command-line
+argument. The runner reads only authoritative PostgreSQL `system/settings` and
+`secrets/integrations`, applies the app's `runtimeSettings` decryption and
+`gatewayRuntimeEnv` translation, then calls the supported Gateway API through
+the app's existing paired device (`/app/data`, `allowCreate: false`). The
+credential stays in the app process for direct Gateway calls and is redacted
+from responses and errors. It requests only the existing `operator.read` scope.
+For host maintenance, the fixed runner refreshes the host-only
+`native-gate-secret.json` cache while the app is running: it writes the
+authoritative URL/password to a mode-0600 file in a unique mode-0700 app
+temporary directory, and the host copies that file into a private staging
+directory before atomically publishing a review-bound cache. Secret values do
+not appear in command arguments, standard output/error or logs; the credential
+crosses the Docker boundary only as the contents of that mode-restricted file.
+Cleanup is required for success. `mainCached` accepts only `sessions.list` and
+`status`, reads the private review-bound cache, and supplies the URL/password to
+the fixed OpenClaw CLI through its process environment. Once the app is stopped
+it does not query settings or refresh the cache; a rotated credential or changed
+review requires a successful refresh while the app is running.
+Missing, ambiguous or
+undecryptable database settings fail closed. No schema initialization,
+settings import, identity creation, pairing or scope grant occurs. This helper
+grants no authority: only specifically authorized Gateway methods may be used
+while a production lane is held elsewhere.
 
 The model-specific exact-tokenizer fetch wrapper and context-estimate clamp
 bypass have been retired. The version-pinned image recipe leaves native

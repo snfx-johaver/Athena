@@ -36,14 +36,20 @@ function digest(file) {
   } finally { fs.closeSync(fd); }
 }
 
-function command(program, args, { outputFile, inputFile, input, timeout = 300000, capture = true } = {}) {
+function command(program, args, { outputFile, inputFile, input, env, timeout = 300000, capture = true } = {}) {
   const out = outputFile ? fs.openSync(outputFile, 'wx', 0o600) : null;
   const inputFd = inputFile ? fs.openSync(inputFile, 'r') : null;
   try {
+    if (env !== undefined && (!env || typeof env !== 'object' || Array.isArray(env)
+        || Object.keys(env).some(key => !['OPENCLAW_GATEWAY_URL', 'OPENCLAW_GATEWAY_PASSWORD'].includes(key))
+        || Object.values(env).some(value => typeof value !== 'string'))) {
+      throw new Error('Unsupported private command environment');
+    }
     const result = spawnSync(program, args, {
       shell: false, timeout, maxBuffer: 1024 * 1024,
       stdio: [inputFd ?? (input !== undefined ? 'pipe' : 'ignore'), out ?? (capture ? 'pipe' : 'ignore'), 'pipe'],
       encoding: 'utf8', ...(input !== undefined ? { input } : {}),
+      ...(env ? { env: { ...process.env, ...env } } : {}),
     });
     // Do not include stdout/stderr or args: database tools can echo credentials/content.
     if (result.error || result.status !== 0) throw new Error(`${program} failed (${result.error?.code || result.status})`);
