@@ -44,7 +44,10 @@
     text('updates-installed', data.installedVersion);
     text('updates-latest', latest || 'Not available');
     text('updates-availability', data.checkError ? 'Check failed' : data.checkedAt ? data.updateAvailable ? 'Update available' : 'No newer verified release' : 'Not checked');
-    text('updates-executor', data.executor.available ? 'Ready' : data.executor.reason);
+    const readiness = data.executor.readiness;
+    const readinessBlock = readiness?.decision === 'blocked' && readiness.reasonCodes?.length
+      ? `Blocked: ${readiness.reasonCodes.join(', ')}` : null;
+    text('updates-executor', readinessBlock || (data.executor.available ? 'Ready' : data.executor.reason));
     const op = data.executor.operation;
     text('updates-operation', op ? `${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation');
     const preflightText = data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : '';
