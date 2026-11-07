@@ -1726,19 +1726,8 @@ check('REF SPELLING: a tag and the sha it points at collect identically', () => 
     + 'what was collected');
 });
 
-check('REF SPELLING: every release tag is annotated, so the rev-parse hazard is uniform', () => {
+check('REF SPELLING: annotated and lightweight release tags resolve to the same commit', () => {
   const cwd = path.join(__dirname, '..');
-  // The arm above depends on a fact about this repository that was, until now,
-  // only stated in a comment: release tags are annotated objects, which is why
-  // `rev-parse` returns something that is not a commit. Measured across all 63
-  // release ranges, tag-and-its-commit collect identically and resolve the same
-  // runtime targets -- 0 mismatches, with a control proving the comparison can
-  // report one. That measurement is too slow to enrol (four collectDiff calls
-  // per range); this is the cheap invariant it rests on, in one git call.
-  //
-  // If a lightweight tag ever lands, the hazard stops being uniform: `rev-parse`
-  // would be correct for that tag and wrong for every other, which is worse
-  // than being wrong consistently.
   const out = execFileSync(
     'git',
     ['for-each-ref', '--format=%(refname:short) %(objecttype)', 'refs/tags/v5.*'],
@@ -1748,11 +1737,22 @@ check('REF SPELLING: every release tag is annotated, so the rev-parse hazard is 
   assert.ok(rows.length > 20,
     `only ${rows.length} release tags visible -- a shallow clone would make this `
     + 'arm pass by checking almost nothing');
-  const light = rows.filter(([, type]) => type !== 'tag').map(([name]) => name);
-  assert.deepStrictEqual(light, [],
-    `these release tags are not annotated objects: ${light.join(', ')}. `
-    + '`git rev-parse` returns the commit for those and the tag object for the '
-    + 'rest, so any code resolving tags now behaves differently per tag');
+  const types = new Map(rows);
+  assert.strictEqual(types.get('v5.45.0'), 'commit',
+    'the historical lightweight-tag control is missing or changed');
+  assert.strictEqual(types.get('v5.7.4'), 'tag',
+    'the annotated-tag control is missing or changed');
+
+  for (const tag of ['v5.45.0', 'v5.7.4']) {
+    const sha = execFileSync('git', ['rev-list', '-n', '1', tag], { cwd, encoding: 'utf8' }).trim();
+    assert.match(sha, /^[0-9a-f]{40}$/, `${tag} did not resolve to a commit sha`);
+    assert.strictEqual(execFileSync('git', ['cat-file', '-t', sha], { cwd, encoding: 'utf8' }).trim(),
+      'commit', `${tag} did not resolve to a commit`);
+    const byTag = collectDiff(`${tag}^`, tag).map((f) => f.path).sort();
+    const bySha = collectDiff(`${tag}^`, sha).map((f) => f.path).sort();
+    assert.ok(byTag.length > 0, `${tag}^..${tag} collected nothing, so this control is vacuous`);
+    assert.deepStrictEqual(bySha, byTag, `spelling ${tag} as ${sha.slice(0, 7)} changed what was collected`);
+  }
 });
 
 check('REF SPELLING: a moving ref and its sha collect identically', () => {
