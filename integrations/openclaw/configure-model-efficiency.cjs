@@ -1,11 +1,17 @@
 'use strict';
 
+const NATIVE_DEFERRED_TOOL_CONTRACT = [
+  '## Native deferred tool contract',
+  'Use only declared functions. For a deferred capability, search once and call tool_call with the exact returned ID and args matching its declared schema; reuse that ID and schema for related calls in this run.',
+  'Never call a deferred name directly or flatten/stringify args. After an argument error, correct the call from the schema instead of retrying it unchanged.',
+].join('\n');
+
 const NATIVE_TOOL_GUIDANCE = [
   '## Efficient native tool use',
   'Answer ordinary knowledge questions directly; do not discover tools unless the request needs them.',
   'Only names in the current function schemas are directly callable. In Tool Search tools mode, listed deferred names are not callable functions.',
   'Search in English for the capability or exact tool name. Read the returned input signature; use tool_describe when nested arguments are unclear.',
-  'Call a deferred tool through tool_call with {id: the exact discovered ID, args: an object matching its schema}. Do not call the bare deferred name, flatten args, or stringify nested objects.',
+  'Call a deferred tool through tool_call with {id: the exact discovered ID, args: an object matching its schema}. Reuse that ID and schema for related calls in this run; search or describe again only if the needed capability or schema changes. Do not call the bare deferred name, flatten args, or stringify nested objects.',
   'A tool-not-found or argument-validation error is not evidence that the source is unavailable. Correct the call using its schema before reporting source availability; do not repeat the same invalid call.',
   'For browser interaction requested by text or voice, first discover the native browser tool with tool_search and read its schema; use tool_describe when necessary and invoke deferred browser actions through tool_call. Do not use computer or require desktop-node pairing to control a Browser view: computer controls a separate paired desktop, and its availability says nothing about native Browser availability. Native clicks and typing use action "act" with a supported kind and its schema-defined fields, not invented top-level actions "click", "type" or "accept".',
   'Use current snapshot refs, never visible button labels as refs, and preserve the invocation-bound browser tab or dashboard. Consent-page buttons are ordinary clicks; JavaScript dialogs use the separate schema-defined dialog action. A CAPTCHA requires manual verification, not a claim that normal browser interaction is unsupported.',
@@ -123,4 +129,6 @@ function configureModelEfficiency(source, { model, thinking = 'off', searchDefau
   return config;
 }
 
-module.exports = { configureModelEfficiency, configureExecutionEfficiency, NATIVE_TOOL_GUIDANCE };
+module.exports = {
+  configureModelEfficiency, configureExecutionEfficiency, NATIVE_DEFERRED_TOOL_CONTRACT, NATIVE_TOOL_GUIDANCE,
+};

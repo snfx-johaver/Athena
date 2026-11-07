@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const sync = require('../integrations/openclaw/guidance-sync.cjs');
+const { NATIVE_DEFERRED_TOOL_CONTRACT } = require('../integrations/openclaw/configure-model-efficiency.cjs');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guidance-sync-'));
 let checks = 0;
 function check(fn) { fn(); checks++; }
@@ -40,6 +41,7 @@ async function main() {
     assert(workingProjection.includes('Do not use computer or require desktop-node pairing'));
     assert(workingProjection.includes('Use current snapshot refs, never visible button labels as refs'));
     assert(workingProjection.includes('A CAPTCHA requires manual verification'));
+    assert.match(workingProjection, /reuse that ID and schema for related calls in this run/i);
   });
   check(() => { assert(!projection.includes('Work-only module')); assert(sync.verifyProjection(root, selections, instructions, projection)); });
   const canonicalFrost = '# Frost\n## Who I am\nIdentity.\n## How I work\n### Long method\nPrivate method details.\n## Knowledge\nKeep this section.';
@@ -63,6 +65,20 @@ async function main() {
   check(() => assert.equal(sync.replaceExact('prefix old suffix', 'old', '$&new'), 'prefix $&new suffix'));
   check(() => assert.throws(() => sync.replaceExact('old old', 'old', 'new'), /ambiguous/));
   check(() => assert.throws(() => sync.replaceExact('absent', 'old', 'new'), /Missing/));
+  const privateBootstrap = '# Private profile\r\nExisting tool guidance.\r\n';
+  const appendedBootstrap = sync.appendNativeDeferredToolContract(privateBootstrap);
+  check(() => {
+    const sourceBytes = Buffer.from(privateBootstrap, 'utf8');
+    const appendedBytes = Buffer.from(appendedBootstrap, 'utf8');
+    assert.deepEqual(appendedBytes.subarray(0, sourceBytes.length), sourceBytes,
+      'Existing private bootstrap bytes must be preserved');
+    const windowsContract = NATIVE_DEFERRED_TOOL_CONTRACT.replace(/\n/g, '\r\n');
+    assert.equal(appendedBootstrap.slice(privateBootstrap.length), `\r\n${windowsContract}\r\n`);
+    assert.equal(appendedBootstrap.match(/## Native deferred tool contract/g)?.length, 1);
+    assert.throws(() => sync.appendNativeDeferredToolContract(appendedBootstrap), /already-applied|ambiguous/);
+    assert.throws(() => sync.appendNativeDeferredToolContract(''), /Missing/);
+    assert.throws(() => sync.appendNativeDeferredToolContract('# Existing\n## Native deferred tool contract\n'), /ambiguous/);
+  });
   const mainPolicy = 'ROLE Frost: Lead and route, do not absorb specialist mandates: NEXUS mail; GRID infrastructure.\nAct only within the owned operation and applicable authorization.';
   const mainPatch = sync.patchRoutingGuidance(mainPolicy, 'main');
   check(() => {

@@ -38,7 +38,7 @@ workflow.
 
 ## Native deferred tools
 
-Discover deferred tools through native `tool_search`, then invoke the exact returned ID through `tool_call` with `args` as a JSON object. Do not call an undeclared underlying tool name directly or stringify structured arguments.
+For a needed deferred capability, search once with native `tool_search` and invoke the exact returned ID through `tool_call` with `args` matching its declared schema. Reuse that ID and schema for related calls in this run; search again only when the needed capability or schema changes. Do not call an undeclared tool name directly or flatten/stringify arguments. After an argument error, correct the call from the schema instead of retrying it unchanged.
 
 ## Selective Keeper grounding
 

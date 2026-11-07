@@ -1380,7 +1380,10 @@ contract. The complete canonical `FROST.md` is still staged beside the
 projection for on-demand detail; this does not change model selection,
 permissions, approvals or access boundaries. Native deferred-tool invocation
 remains defined by the shared `NATIVE_TOOL_GUIDANCE`, not duplicated in the
-compact contract.
+compact contract. Deferred-tool guidance reuses the exact discovered ID and
+schema for related calls in the same run. For a private existing bootstrap,
+`appendNativeDeferredToolContract` adds only that concise rule and preserves
+all prior bytes for guarded CAS application.
 Generated deployment snapshots stay in private storage, never in this
 repository. Scout-only startup, grants and writable memory procedures must not
 become OpenClaw prerequisites.
