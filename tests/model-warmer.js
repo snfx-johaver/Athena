@@ -49,6 +49,8 @@ function response(status, body) {
 }
 
 async function run() {
+  assert.equal(DEFAULT_INTERVAL_MS, 2 * 60 * 1000,
+    'routine residency checks must bound detection of an Ollama restart');
   assert.equal(clampInterval(DEFAULT_INTERVAL_MS), DEFAULT_INTERVAL_MS);
   assert.equal(clampInterval(0), MIN_INTERVAL_MS);
   assert.equal(clampInterval(-1), MIN_INTERVAL_MS);
@@ -149,6 +151,21 @@ async function run() {
   assert.equal((await resident.warmOnce()).outcome, 'already_resident');
   assert.equal(residentCalls, 1, 'resident model must not receive a discarded inference');
 
+  let now = Date.parse('2026-01-01T00:00:00.000Z');
+  const freshness = createModelWarmer({
+    resolveTarget: async () => target,
+    intervalMs: MIN_INTERVAL_MS,
+    requestTimeoutMs: 1000,
+    clock: () => now,
+    fetchImpl: async () => response(200, { models: [{ name: target.model }] }),
+  });
+  assert.equal((await freshness.warmOnce()).ok, true);
+  assert.equal(freshness.getStatus().state, 'resident');
+  assert.equal(freshness.getStatus().residentFreshnessMs, MIN_INTERVAL_MS + 1000);
+  now += MIN_INTERVAL_MS + 1001;
+  assert.equal(freshness.getStatus().state, 'stale',
+    'a resident observation expires after the next bounded probe window');
+
   let reported;
   const failing = createModelWarmer({
     resolveTarget: async () => target,
@@ -214,6 +231,71 @@ async function run() {
   const overlap = await Promise.all([slow.warmOnce(), slow.warmOnce(), slow.warmOnce()]);
   assert.equal(maxConcurrent, 1);
   assert.equal(overlap.filter(item => item.skipped === 'in-flight').length, 2);
+
+  const retryTimers = [];
+  const retryReasons = [];
+  let retryAvailable = false;
+  let retryModelLoaded = false;
+  const retrying = createModelWarmer({
+    resolveTarget: async () => target,
+    intervalMs: MIN_INTERVAL_MS,
+    fetchImpl: async (_url, init) => {
+      retryReasons.push(init.method);
+      if (!retryAvailable) throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' });
+      if (init.method === 'POST') {
+        retryModelLoaded = true;
+        return response(200, { model: target.model, done: true });
+      }
+      return response(200, { models: retryModelLoaded ? [{ name: target.model }] : [] });
+    },
+    setTimeoutImpl: (callback, delayMs) => {
+      const handle = { callback, delayMs, unref() {} };
+      retryTimers.push(handle);
+      return handle;
+    },
+    clearTimeoutImpl: handle => { handle.cleared = true; },
+  });
+  retrying.start();
+  assert.equal((await retrying.warmOnce('startup')).ok, false);
+  assert.equal(retrying.getStatus().state, 'degraded');
+  assert.equal(retrying.getStatus().nextRetryAt !== null, true);
+  assert.equal(retryTimers[0].delayMs, 15000);
+  retryAvailable = true;
+  retryTimers[0].callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(retrying.getStatus().state, 'resident');
+  assert.equal(retrying.getStatus().lastAttemptReason, 'retry');
+  assert.equal(retrying.getStatus().nextRetryAt, null);
+  assert.deepEqual(retryReasons, ['GET', 'GET', 'POST', 'GET']);
+  retrying.stop();
+
+  const backoffTimers = [];
+  const backoff = createModelWarmer({
+    resolveTarget: async () => target,
+    intervalMs: MIN_INTERVAL_MS,
+    fetchImpl: async () => { throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' }); },
+    setTimeoutImpl: (callback, delayMs) => {
+      const handle = { callback, delayMs, cleared: false, unref() {} };
+      backoffTimers.push(handle);
+      return handle;
+    },
+    clearTimeoutImpl: handle => { handle.cleared = true; },
+  });
+  backoff.start();
+  await backoff.warmOnce('startup');
+  const expectedDelays = [15000, 30000, 60000];
+  for (const [index, delayMs] of expectedDelays.entries()) {
+    const scheduled = backoffTimers[index];
+    assert.equal(scheduled.delayMs, delayMs, `retry ${index + 1} uses capped backoff`);
+    scheduled.callback();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(backoffTimers.length, expectedDelays.length,
+    'the fast-recovery window stops after its bounded retries');
+  assert.equal(backoff.getStatus().state, 'degraded');
+  assert.equal(backoff.getStatus().nextRetryAt, null);
+  backoff.stop();
+  assert.equal(backoff.getStatus().nextRetryAt, null);
 
   const timer = createModelWarmer({ intervalMs: 0 });
   assert.equal(timer.intervalMs, MIN_INTERVAL_MS);
