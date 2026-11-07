@@ -27,6 +27,8 @@ const nested = parent => [
     { parentToolCallId: parent, isError: false, result: directResult }),
   tool('result', 'tool_call', parent, { isError: false, result: deferredResult }),
 ];
+const toolProgressEvents = events => events.filter(event => event.event_type === 'task.progress'
+  && event.metadata.stage === 'tool');
 
 function mutateConversation(before, after) {
   const file = require.resolve('../lib/openclawConversation');
@@ -112,8 +114,14 @@ function mutateConversation(before, after) {
     ];
     const failed = await execute(failedFrames);
     const progress = failed.events.filter(event => event.event_type === 'task.progress');
-    const toolProgress = progress.filter(event => event.metadata.code !== 'native_milestone');
+    const toolProgress = toolProgressEvents(failed.events);
+    const dispatches = progress.filter(event => event.metadata.code === 'native_request_dispatched');
     const milestones = progress.filter(event => event.metadata.code === 'native_milestone');
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0].metadata.stage, 'model');
+    assert.equal(dispatches[0].metadata.purpose, 'interactive_chat');
+    assert.equal(dispatches[0].metadata.callerComponent, 'openclawConversation');
+    assert.equal(dispatches[0].metadata.runtimeRunId, failed.sent.idempotencyKey);
     assert.deepEqual(toolProgress.map(event => event.metadata.code), ['tool_started', 'tool_failed']);
     assert(toolProgress.every(event => event.metadata.tool === 'presentation_catalog'
       && event.metadata.runtimeRunId === failed.sent.idempotencyKey));
@@ -133,16 +141,13 @@ function mutateConversation(before, after) {
 
     const unavailable = await execute([tool('result', 'presentation_catalog', 'unavailable',
       { result: { details: { ok: false, error: 'capability_unavailable', body: PRIVATE } } })]);
-    assert.equal(unavailable.events.find(event => event.event_type === 'task.progress'
-      && event.metadata.code !== 'native_milestone').metadata.code,
+    assert.equal(toolProgressEvents(unavailable.events)[0].metadata.code,
       'tool_unavailable');
     const returned = await execute([tool('result', 'session_status', 'returned', { isError: false })]);
-    assert.equal(returned.events.find(event => event.event_type === 'task.progress'
-      && event.metadata.code !== 'native_milestone').metadata.code,
+    assert.equal(toolProgressEvents(returned.events)[0].metadata.code,
       'tool_result_received', 'A returned result must not become external-effect success');
     const unsafe = await execute([tool('result', PRIVATE + ' invalid tool', 'unsafe', { isError: true })]);
-    assert.equal(unsafe.events.find(event => event.event_type === 'task.progress'
-      && event.metadata.code !== 'native_milestone').metadata.tool, 'native_tool');
+    assert.equal(toolProgressEvents(unsafe.events)[0].metadata.tool, 'native_tool');
     for (const change of [payload => { payload.runId = 'foreign'; },
       payload => { payload.sessionKey = 'foreign'; }, payload => { payload.sessionId = 'foreign'; },
       payload => { payload.agentId = 'foreign'; }, payload => { payload.seq = null; }]) {
@@ -186,7 +191,7 @@ function mutateConversation(before, after) {
       "if (ownedToolEvent && ['start', 'result'].includes(payload.data.phase))",
       "if (false && ownedToolEvent && ['start', 'result'].includes(payload.data.phase))");
     const hidden = await execute(failedFrames, { conversation: missingProgress });
-    assert.throws(() => assert.deepEqual(hidden.events.filter(event => event.event_type === 'task.progress')
+    assert.throws(() => assert.deepEqual(toolProgressEvents(hidden.events)
       .map(event => event.metadata.code), ['tool_started', 'tool_failed']), assert.AssertionError,
     'Restoring presentation-only callback projection must fail the required activity control');
     const duplicateProjection = mutateConversation(
