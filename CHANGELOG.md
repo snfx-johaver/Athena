@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.10](https://github.com/snfx-johaver/Athena/compare/v5.46.9...v5.46.10) (2026-11-07)
+
+
+### Maintenance
+
+* distinguish native model progress from tool events ([#323](https://github.com/snfx-johaver/Athena/issues/323)) ([7d9d714](https://github.com/snfx-johaver/Athena/commit/7d9d714f279a365532d7cdc4584722cdf7f2639b))
+
 ## [5.46.9](https://github.com/snfx-johaver/Athena/compare/v5.46.8...v5.46.9) (2026-11-07)
 
 
