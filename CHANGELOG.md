@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.9](https://github.com/snfx-johaver/Athena/compare/v5.46.8...v5.46.9) (2026-11-07)
+
+
+### Fixed
+
+* **test:** support lightweight release tags ([3943e84](https://github.com/snfx-johaver/Athena/commit/3943e8495c178edd8b72e1fb07117bccb263a1dd))
+
 ## [5.46.8](https://github.com/snfx-johaver/Athena/compare/v5.46.7...v5.46.8) (2026-11-07)
 
 
