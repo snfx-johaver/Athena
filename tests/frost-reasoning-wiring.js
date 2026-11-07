@@ -102,8 +102,8 @@ test('the wake-word threshold default matches the client default', () => {
 test('the chat model is kept warm', () => {
   assert.match(serverSrc, /require\(['"]\.\/lib\/modelWarmer['"]\)/,
     'server.js must require lib/modelWarmer');
-  assert.match(serverSrc, /modelWarmer\.warmOnce\(\)/,
-    'boot must warm the model once so the first visitor does not pay a cold start');
+  assert.match(serverSrc, /modelWarmer\.warmOnce\('startup'\)/,
+    'boot must label the initial residency check as a startup warm-up');
   assert.match(serverSrc, /modelWarmer\.start\(\)/,
     'the periodic warm-up must be started');
 });

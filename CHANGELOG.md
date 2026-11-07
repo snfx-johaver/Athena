@@ -3,6 +3,43 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.46.6](https://github.com/snfx-johaver/Athena/compare/v5.46.5...v5.46.6) (2026-11-07)
+
+
+### Fixed
+
+* **model-warmer:** bound stale residency recovery a0368aa
+
+## [5.46.5](https://github.com/snfx-johaver/Athena/compare/v5.46.4...v5.46.5) (2026-11-06)
+
+
+### Fixed
+
+* **model-warmer:** cover cold runner startup c7ccba6
+
+
+### Maintenance
+
+* **release:** pin authorized 5.46.5 24d7fd1
+
+## [5.46.4](https://github.com/snfx-johaver/Athena/compare/v5.46.3...v5.46.4) (2026-11-06)
+
+
+### Performance
+
+* **frost:** warm native primary and stream bounded answer deltas 04f09f4
+
+
+### Maintenance
+
+* **release:** pin authorized 5.46.4 build db2dde0
+
+## [5.46.4](https://github.com/snfx-johaver/Athena/compare/v5.46.3...v5.46.4) (2026-11-06)
+
+### Performance
+
+* **frost:** warm the configured native primary only when absent and show bounded native answer deltas without replacing the final result
+
 ## [5.46.3](https://github.com/snfx-johaver/Athena/compare/v5.46.2...v5.46.3) (2026-11-06)
 
 

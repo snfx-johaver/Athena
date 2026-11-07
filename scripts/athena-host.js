@@ -280,6 +280,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         if (!/^[a-f0-9-]{36}$/.test(request.id) || request.version !== release.version || request.image !== release.image
             || versionOrder < 0
             || compareVersions(installed.version, release.minimumVersion) < 0) throw new Error('Queued release is no longer valid or compatible');
+        driver.validateRelease?.(release);
         if (driver.pull(release.image) !== release.version) throw new Error('Image package version does not match signed release');
         let sameVersionImageId = null;
         if (versionOrder === 0) {
@@ -304,7 +305,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         }
         record({ state: 'succeeded', phase: 'verified', installedVersion: release.version });
       } catch (e) {
-        record({ state: 'failed', error: e.message });
+        record({ state: 'failed', error: e.message, reasonCode: e.code });
         if (completeCheckpoint) await restore(name);
         else if (stopped) {
           try { driver.start(); await driver.health(installed.version); record({ phase: 'original_verified' }); }

@@ -15,6 +15,7 @@ const suites = [
   'frost-simple-commands.js',
   'frost-native-entry.js',
   'openclaw-conversation.js',
+  'app-deployment-readiness.js',
   'keeper-inventory-sources.js',
   'social-insights.js',
   'social-insights-admin.js',

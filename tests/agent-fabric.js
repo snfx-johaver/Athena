@@ -724,6 +724,55 @@ function memoryRepository() {
     assert.doesNotMatch(JSON.stringify(repository.events), /Private prompt|MUST_NOT_PERSIST/);
   });
 
+  await check('native answer deltas are task-scoped transient SSE events, never persisted or wildcard-broadcast', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+      repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', {
+        capabilities: {},
+        admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn: async (task, context) => {
+          const runId = task.repository_context.nativeAgent.runId;
+          await context.onLifecycleEvent({
+            type: 'runtime.answer_delta',
+            purpose: 'interactive_chat',
+            callerComponent: 'openclawConversation',
+            correlationId: runId,
+            runtimeRunId: runId,
+            sequence: 1,
+            text: 'transient answer',
+            replace: false,
+          });
+          return { ok: false, code: 'native_chat_error', summary: 'Fixture terminal result',
+            nativeSubmission: { runId, state: 'terminal' } };
+        },
+      }]]),
+    });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const created = await service.createTask({
+      mode: 'native-agent',
+      runtimeId: 'openclaw',
+      objective: 'A bounded synthetic turn',
+      conversationId: crypto.randomUUID(),
+      turnId: crypto.randomUUID(),
+    }, 'alice');
+    const taskEvents = [];
+    const wildcardEvents = [];
+    service.events.on(created.task.id, event => taskEvents.push(event));
+    service.events.on('*', event => wildcardEvents.push(event));
+    await service.executeTask(created.task.id);
+    const answerEvents = taskEvents.filter(event => event.event_type === 'task.answer_delta');
+    assert.equal(answerEvents.length, 1);
+    assert.equal(answerEvents[0].metadata.text, 'transient answer');
+    assert.equal(answerEvents[0].transient, true);
+    assert.match(answerEvents[0].id, /^transient:/);
+    assert.equal(wildcardEvents.some(event => event.event_type === 'task.answer_delta'), false);
+    assert.equal(repository.events.some(event => event.event_type === 'task.answer_delta'), false);
+  });
+
   await check('native failed roots retain the conversation reservation until children and pending approvals settle', async () => {
     const crypto = require('crypto');
     for (const scenario of ['active-child', 'pending-approval', 'unknown-graph', 'empty', 'unknown-root', 'not-submitted']) {

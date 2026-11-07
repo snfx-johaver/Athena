@@ -22,6 +22,7 @@ const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
 const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
 const { applicationInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
+const { applicationStateQuery } = require('../scripts/app-deployment-readiness.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -109,6 +110,11 @@ function existingFixture(name) {
       ...(i === 2 ? { reason: 'Independent operator resource; never restored or modified by updater' } : {}) })),
   } };
   const observedStartedAt = { ...config.existing.preservedStartedAt };
+  const applicationState = {
+    activeAppTasks: 0, activeNativeTasks: 0, correlatedNativeTasks: 0,
+    uncorrelatedNativeTasks: 0, activeBoardActions: 0, resolvingApprovals: 0,
+    inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0,
+  };
   const status = { pid: 77, shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0,
     terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] }, degradedPlugins: [] };
   const page = { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
@@ -127,6 +133,9 @@ function existingFixture(name) {
     if (program === 'docker' && args.includes('app-read')) return JSON.stringify({ url: 'ws://private.invalid', password: 'private-test-credential' });
     if (program === 'docker' && args.includes('-p')) return product.version;
     if (program === 'docker' && args.includes('-e')) return JSON.stringify({ ...identity, oid: changedOid });
+    if (program === 'docker' && args.includes('psql') && options.input?.startsWith('WITH active_native_runs')) {
+      return JSON.stringify(applicationState);
+    }
     if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('SELECT json_build_object')) {
       return JSON.stringify({ ...identity, oid: changedOid });
     }
@@ -153,7 +162,7 @@ function existingFixture(name) {
     pull: () => release.version, imageId: () => `sha256:${'c'.repeat(64)}`,
   },
     async (_c, _v, verify) => verify(), () => bridge);
-  return { root, config, app, status, page, calls, driver, identity, observedStartedAt };
+  return { root, config, app, status, page, calls, driver, identity, observedStartedAt, applicationState };
 }
 
 async function main() {
@@ -230,7 +239,7 @@ async function main() {
     f.app.Config.Env.push('PG_DATABASE=other');
     assert.throws(() => applicationInvariant(f.app), /Duplicate/);
   });
-  check('existing preflight rejects configuration, mounts, networks, database and active native drift before writes', () => {
+  check('existing preflight rejects configuration, mounts, networks, database and incomplete native inventory before writes', () => {
     const f = existingFixture('existing-drift'), driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
     assert.equal(driver.imageId('candidate'), `sha256:${'c'.repeat(64)}`);
@@ -240,8 +249,6 @@ async function main() {
       [() => { f.app.NetworkSettings.Networks.external.NetworkID = 'wrong'; },
         () => { f.app.NetworkSettings.Networks.external.NetworkID = '5'.repeat(64); }],
       [() => { f.identity.systemIdentifier = '999'; }, () => { f.identity.systemIdentifier = '12345678'; }],
-      [() => { f.status.shutdownBudget.activeWork.rootRequests = 1; },
-        () => { f.status.shutdownBudget.activeWork.rootRequests = 0; }],
       [() => { f.page.totalCount = 1; }, () => { f.page.totalCount = 0; }],
       [() => { f.status.pid = 78; }, () => { f.status.pid = 77; }],
       [() => { f.observedStartedAt[f.config.existing.nativeGate.containerId] = '2026-10-24T11:00:00Z'; },
@@ -253,19 +260,92 @@ async function main() {
     assert.throws(() => driver.preflight(), /file drift/);
     assert.equal(f.calls.some(c => ['stop', 'up', 'run', 'pg_dump'].some(arg => c.args.includes(arg))), false);
   });
-  check('stopped-app native gate requires private config-bound credentials and complete real idle proof', () => {
+  check('app-only replacement permits correlated native work while native maintenance stays strict', () => {
+    const f = existingFixture('existing-separated-readiness'), driver = f.driver();
+    const runId = 'c0d95ef2-bf8f-4630-9f2d-2fb90b61bb9e';
+    f.page.sessions = [{ key: 'agent:fixture:main', hasActiveRun: true, activeRunIds: [runId] }];
+    f.page.count = 1; f.page.totalCount = 1;
+    f.status.shutdownBudget.activeWork.rootRequests = 1;
+    f.status.shutdownBudget.writeCustody.push('native-owned-write');
+    f.status.degradedPlugins.push('native-only-degradation');
+    f.applicationState.activeNativeTasks = 1;
+    f.applicationState.correlatedNativeTasks = 1;
+    assert.equal(driver.preflight().version, product.version);
+    const readiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
+    assert.equal(readiness.decision, 'ready');
+    assert.equal(readiness.native.activeRunCount, 1);
+    assert.equal(readiness.native.maintenanceEvidenceState, 'complete');
+    assert.equal(readiness.native.writeCustodyCount, 1);
+    assert.equal(readiness.native.degradedPluginsCount, 1);
+    assert.doesNotMatch(JSON.stringify(readiness), /native-owned-write|native-only-degradation|fixture/);
+    assert.throws(() => driver.validateRelease({ migrationRequired: true }), /NATIVE_MAINTENANCE_BUSY/);
+    assert.equal(readJson(path.join(f.root, 'status/deployment-readiness.json')).reasonCodes[0],
+      'NATIVE_MAINTENANCE_BUSY');
+    assert.equal(f.calls.some(c => c.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
+  });
+  check('app-only readiness does not require native-maintenance counters but migration remains fail-closed', () => {
+    const f = existingFixture('existing-maintenance-evidence-unavailable'), driver = f.driver();
+    delete f.status.shutdownBudget.activeWork.rootRequests;
+    assert.equal(driver.preflight().version, product.version);
+    const readiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
+    assert.equal(readiness.decision, 'ready');
+    assert.equal(readiness.native.maintenanceEvidenceState, 'unavailable');
+    assert.equal(readiness.native.activeWork, null);
+    assert.equal(readiness.native.writeCustodyCount, null);
+    assert.throws(() => driver.validateRelease({ migrationRequired: true }),
+      /NATIVE_MAINTENANCE_UNVERIFIABLE/);
+    const maintenanceReadiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
+    assert.equal(maintenanceReadiness.decision, 'blocked');
+    assert.equal(maintenanceReadiness.reasonCodes[0], 'NATIVE_MAINTENANCE_UNVERIFIABLE');
+    assert.equal(maintenanceReadiness.native.activeWork, null);
+    assert.equal(f.calls.some(c => c.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
+  });
+  check('app deployment records specific refusal codes before any stop for active hazards', () => {
+    for (const [field, code] of [
+      ['activeAppTasks', 'APP_TASK_IN_FLIGHT'],
+      ['activeBoardActions', 'APP_EFFECT_IN_FLIGHT'],
+      ['resolvingApprovals', 'APPROVAL_TRANSITION_IN_FLIGHT'],
+      ['uncorrelatedNativeTasks', 'NATIVE_TASK_UNCORRELATED'],
+      ['activeRunsWithInactiveTasks', 'TASK_RUN_STATE_INCONSISTENT'],
+    ]) {
+      const f = existingFixture(`existing-refusal-${field}`);
+      f.applicationState[field] = 1;
+      if (field === 'uncorrelatedNativeTasks') f.applicationState.activeNativeTasks = 1;
+      const driver = f.driver();
+      assert.throws(() => driver.preflight(), new RegExp(code));
+      const readiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
+      assert.equal(readiness.decision, 'blocked');
+      assert.equal(readiness.reasonCodes[0], code);
+      assert.equal(f.calls.some(c => c.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
+    }
+  });
+  check('historical running run rows without a live native run remain diagnostic', () => {
+    const f = existingFixture('existing-stale-run-diagnostic'), driver = f.driver();
+    f.applicationState.inconsistentRunningRuns = 1;
+    assert.equal(driver.preflight().version, product.version);
+    const readiness = readJson(path.join(f.root, 'status/deployment-readiness.json'));
+    assert.equal(readiness.decision, 'ready');
+    assert.deepEqual(readiness.reasonCodes, []);
+    assert.equal(readiness.application.inconsistentRunningRuns, 1);
+    assert.equal(readiness.application.activeRunsWithInactiveTasks, 0);
+    driver.stop(true);
+    driver.select(`sha256:${'b'.repeat(64)}`);
+    driver.start();
+    assert.equal(f.app.State.Running, true, 'A diagnostic historical run row must not block recovery restart');
+  });
+  check('stopped-app native credentials remain private and app-only readiness does not require idle native state', () => {
     const f = existingFixture('existing-cached-native'), driver = f.driver();
     driver.preflight();
     driver.stop();
     const file = path.join(f.root, 'native-gate-secret.json'), good = readJson(file);
     atomicJson(file, { ...good, reviewHash: 'wrong' });
-    assert.throws(() => driver.stop(true), /recovery credential/);
+    assert.throws(() => driver.stop(true), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE'
+      && /recovery credential/.test(error.cause.message));
     atomicJson(file, { ...good, connection: {} });
-    assert.throws(() => driver.stop(true), /recovery connection/);
+    assert.throws(() => driver.stop(true), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE'
+      && /recovery connection/.test(error.cause.message));
     atomicJson(file, good);
     f.status.shutdownBudget.writeCustody.push('active-writer');
-    assert.throws(() => driver.stop(true), /unverifiable owner/);
-    f.status.shutdownBudget.writeCustody.pop();
     driver.stop(true);
     assert.equal(f.app.State.Running, false);
   });
@@ -347,6 +427,42 @@ async function main() {
     assert.equal(service.apply(release.version).state, 'queued');
     assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')).image, release.image);
     assert.throws(() => service.apply(release.version), /already queued/);
+    const readiness = {
+      schemaVersion: 1, observedAt: new Date(time).toISOString(), evidenceState: 'complete',
+      decision: 'blocked', reasonCodes: ['APP_TASK_IN_FLIGHT'],
+      native: { sessionCount: 2, activeRunCount: 1, activeWork: {
+        rootRequests: 1, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0,
+      }, maintenanceEvidenceState: 'complete', writeCustodyCount: 0, degradedPluginsCount: 0 },
+      application: { activeAppTasks: 1, activeNativeTasks: 0, correlatedNativeTasks: 0,
+        uncorrelatedNativeTasks: 0, activeBoardActions: 0, resolvingApprovals: 0,
+        inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0 },
+      privatePrompt: 'must not be surfaced',
+    };
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), readiness, 0o644);
+    const snapshot = executorStatus(env, time).readiness;
+    assert.equal(snapshot.reasonCodes[0], 'APP_TASK_IN_FLIGHT');
+    assert.equal(snapshot.native.maintenanceEvidenceState, 'complete');
+    assert.equal(Object.hasOwn(snapshot, 'privatePrompt'), false);
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), { ...readiness, decision: 'ready' }, 0o644);
+    assert.throws(() => executorStatus(env, time), /Inconsistent app deployment readiness snapshot/);
+    const historicalRun = {
+      ...readiness,
+      decision: 'ready',
+      reasonCodes: [],
+      application: { ...readiness.application, activeAppTasks: 0, inconsistentRunningRuns: 1 },
+    };
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), historicalRun, 0o644);
+    assert.equal(executorStatus(env, time).readiness.decision, 'ready',
+      'The executor accepts a ready snapshot with only a historical run-row inconsistency');
+    atomicJson(path.join(i.root, 'status', 'deployment-readiness.json'), {
+      ...readiness,
+      native: { sessionCount: 2, activeRunCount: 1, maintenanceEvidenceState: 'unavailable',
+        activeWork: null, writeCustodyCount: null, degradedPluginsCount: null },
+    }, 0o644);
+    const maintenanceUnknown = executorStatus(env, time).readiness;
+    assert.equal(maintenanceUnknown.native.maintenanceEvidenceState, 'unavailable');
+    assert.equal(maintenanceUnknown.native.activeWork, null);
+    fs.rmSync(path.join(i.root, 'status', 'deployment-readiness.json'));
     time += 91000;
     assert.equal(executorStatus(env, time).available, false);
     assert.equal(service.preflight(release.version).preflight.ready, false);
@@ -480,6 +596,20 @@ async function main() {
       if (failure === 'rollback') assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), true);
     });
   }
+  await test('migration readiness refusal is persisted before candidate pull or app stop', async () => {
+    const i = instance('migration-readiness-refusal');
+    let receivedRelease = null;
+    i.driver.validateRelease = candidate => {
+      receivedRelease = candidate;
+      throw Object.assign(new Error('NATIVE_MAINTENANCE_BUSY'), { code: 'NATIVE_MAINTENANCE_BUSY' });
+    };
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(i.updater.tick(), error => error.code === 'NATIVE_MAINTENANCE_BUSY');
+    assert.equal(receivedRelease, release);
+    assert.equal(i.events.includes('pull'), false);
+    assert.equal(i.events.includes('stop'), false);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).reasonCode, 'NATIVE_MAINTENANCE_BUSY');
+  });
   await test('interrupted operation and exclusive host lock require explicit recovery', async () => {
     const i = instance('interrupted');
     atomicJson(path.join(i.root, 'status', 'operation.json'), { state: 'running', phase: 'migration' });
@@ -600,6 +730,21 @@ async function main() {
     await new Promise(resolve => setImmediate(resolve));
     assert.match(ui.elements['updates-message'].textContent, /Session expired/);
     assert.equal(ui.elements['updates-installed'].textContent, 'Unavailable');
+  });
+  await test('Updates UI displays the privacy-safe deployment refusal code', async () => {
+    const ui = await renderUi(true);
+    ui.status.executor = {
+      available: false, reason: 'generic executor failure', operation: null,
+      readiness: { decision: 'blocked', reasonCodes: ['APP_TASK_IN_FLIGHT'] },
+    };
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.elements['updates-executor'].textContent, 'Blocked: APP_TASK_IN_FLIGHT');
+    ui.status.executor.available = true;
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.elements['updates-executor'].textContent, 'Blocked: APP_TASK_IN_FLIGHT',
+      'A fresh executor heartbeat must not mask a blocked readiness snapshot');
     ui.control.denied = 403;
     ui.listeners.visibilitychange();
     await new Promise(resolve => setImmediate(resolve));
@@ -912,6 +1057,42 @@ async function main() {
       assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_agents')).rows[0].n, 0);
       assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_boards')).rows[0].n, 0);
       assert.equal((await db.query('SELECT count(*)::int AS n FROM blog_posts')).rows[0].n, 0);
+      async function deploymentState(runIds) {
+        const result = await db.query(applicationStateQuery(runIds));
+        return JSON.parse(Object.values(result.rows[0])[0]);
+      }
+      assert.deepEqual(await deploymentState([]), {
+        activeAppTasks: 0, activeNativeTasks: 0, correlatedNativeTasks: 0,
+        uncorrelatedNativeTasks: 0, activeBoardActions: 0, resolvingApprovals: 0,
+        inconsistentRunningRuns: 0, activeRunsWithInactiveTasks: 0,
+      });
+      const nativeRunId = 'c0d95ef2-bf8f-4630-9f2d-2fb90b61bb9e';
+      const nativeTask = (await db.query(`INSERT INTO frost_agent_tasks
+        (owner,title,objective,status,runtime_id,agent_id,correlation_id,sensitivity,repository_context)
+        VALUES ('fixture','redacted','not returned','running','openclaw','main','fixture-turn','private',
+          $1::jsonb) RETURNING id`, [JSON.stringify({ nativeAgent: {
+        origin: 'openclaw-native-v1', runId: nativeRunId, sessionKey: 'must-not-be-selected',
+      } })])).rows[0];
+      await db.query("INSERT INTO frost_agent_runs(task_id,runtime_id,status) VALUES($1,'openclaw','running')",
+        [nativeTask.id]);
+      await db.query(`INSERT INTO frost_agent_approvals(task_id,action_type,safe_summary,status)
+        VALUES($1,'external','redacted','resolving')`, [nativeTask.id]);
+      const correlated = await deploymentState([nativeRunId]);
+      assert.equal(correlated.activeNativeTasks, 1);
+      assert.equal(correlated.correlatedNativeTasks, 1);
+      assert.equal(correlated.resolvingApprovals, 1);
+      await db.query("UPDATE frost_agent_runs SET status='completed',completed_at=NOW() WHERE task_id=$1",
+        [nativeTask.id]);
+      assert.equal((await deploymentState([nativeRunId])).uncorrelatedNativeTasks, 1);
+      await db.query("UPDATE frost_agent_runs SET status='running',completed_at=NULL WHERE task_id=$1",
+        [nativeTask.id]);
+      await db.query("UPDATE frost_agent_tasks SET status='completed' WHERE id=$1", [nativeTask.id]);
+      const inconsistent = await deploymentState([nativeRunId]);
+      assert.equal(inconsistent.inconsistentRunningRuns, 1);
+      assert.equal(inconsistent.activeRunsWithInactiveTasks, 1);
+      const historicalOnly = await deploymentState([]);
+      assert.equal(historicalOnly.inconsistentRunningRuns, 1);
+      assert.equal(historicalOnly.activeRunsWithInactiveTasks, 0);
       await db.query("INSERT INTO admin_users(username,password_hash) VALUES ('instance-admin','test-only')");
       const dalModule = { exports: {} };
       const dalPath = require.resolve('../migrate/dal');

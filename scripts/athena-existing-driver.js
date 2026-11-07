@@ -8,6 +8,9 @@ const { isDeepStrictEqual } = require('node:util');
 const { atomicJson, readJson } = require('../lib/updateSpool');
 const { SEMVER } = require('../lib/platformRelease');
 const { assertOwnerIdle } = require('../integrations/openclaw/guidance-sync.cjs');
+const {
+  applicationStateQuery, deploymentDecision, inspectNativeInventory, refusal, unavailableDecision,
+} = require('./app-deployment-readiness.cjs');
 
 const ID = /^[a-f0-9]{64}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -122,6 +125,15 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       && value.name === r.database.name && value.owner === r.database.owner, 'External database identity drift');
     return value;
   }
+  function applicationState(activeRunIds) {
+    try {
+      return JSON.parse(run('docker', ['exec', '-i', r.database.containerId, 'psql', '-X', '-U', r.database.user,
+        '-d', r.database.name, '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-'],
+      { input: applicationStateQuery(activeRunIds) }));
+    } catch (error) {
+      throw Object.assign(refusal('APP_STATE_UNVERIFIABLE', 'Application execution state could not be read'), { cause: error });
+    }
+  }
   function independentServices() {
     for (const id of r.preservedContainers) {
       const info = inspect(id);
@@ -180,7 +192,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     validateApp(runtime().appContainerId, recovering);
     compose('config', '--quiet');
   }
-  function nativeIdle() {
+  function nativeInventory() {
     // Fixed read-only native RPCs only. Never interpret a generic health response as idle.
     const call = (method, params) => {
       let response, step = 0;
@@ -226,15 +238,55 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       requireValue(Number.isInteger(page.nextOffset) && page.nextOffset > offset, 'Invalid native session pagination');
       offset = page.nextOffset;
     }
-    assertOwnerIdle(pages, call('status', {}), r.nativeGate.pid);
+    const status = call('status', {});
     independentServices();
+    return { pages, status };
+  }
+  function appDeploymentReadiness({ requireNativeIdle: nativeMaintenance = false } = {}) {
+    let stage = 'native';
+    let snapshot;
+    try {
+      const { pages, status } = nativeInventory();
+      const native = inspectNativeInventory(pages, status, r.nativeGate.pid);
+      stage = 'application';
+      const state = applicationState(native.activeRunIds);
+      snapshot = deploymentDecision(native, state, { requireNativeIdle: nativeMaintenance });
+      if (nativeMaintenance && !snapshot.reasonCodes.includes('NATIVE_MAINTENANCE_BUSY')
+          && !snapshot.reasonCodes.includes('NATIVE_MAINTENANCE_UNVERIFIABLE')) {
+        try {
+          assertOwnerIdle(pages, status, r.nativeGate.pid);
+        } catch {
+          snapshot.reasonCodes.push('NATIVE_MAINTENANCE_UNVERIFIABLE');
+          snapshot.decision = 'blocked';
+        }
+      }
+    } catch (error) {
+      const knownCodes = new Set([
+        'NATIVE_INVENTORY_UNVERIFIABLE', 'APP_STATE_UNVERIFIABLE', 'PRESERVED_SERVICE_DRIFT',
+      ]);
+      const code = knownCodes.has(error.code) ? error.code
+        : stage === 'native' ? 'NATIVE_INVENTORY_UNVERIFIABLE' : 'APP_STATE_UNVERIFIABLE';
+      snapshot = error.readiness || unavailableDecision(code);
+      atomicJson(path.join(root, 'status', 'deployment-readiness.json'), snapshot, 0o644);
+      throw Object.assign(new Error(`App deployment readiness refused: ${code}`), {
+        code, readiness: snapshot, cause: error,
+      });
+    }
+    atomicJson(path.join(root, 'status', 'deployment-readiness.json'), snapshot, 0o644);
+    if (snapshot.decision !== 'ready') {
+      const code = snapshot.reasonCodes[0];
+      throw Object.assign(new Error(`App deployment readiness refused: ${snapshot.reasonCodes.join(',')}`), {
+        code, readiness: snapshot,
+      });
+    }
+    return snapshot;
   }
   function select(image) {
     atomicJson(activeFile, { services: { [r.service]: { image } } });
   }
   function stop(recovering = false) {
     validateConfig(recovering);
-    nativeIdle();
+    appDeploymentReadiness();
     if (recovering) {
       const oneoff = readJson(migrationFile);
       if (oneoff) {
@@ -255,7 +307,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   function start() {
     validateFiles();
     requireValue(databaseIdentity().oid === runtime().databaseOid, 'External database OID drift');
-    nativeIdle();
+    appDeploymentReadiness();
     const selected = readJson(activeFile)?.services?.[r.service]?.image;
     requireValue(typeof selected === 'string' && selected, 'Reviewed app image selection required');
     atomicJson(path.join(root, 'existing-restart.json'), { reviewHash, image: selected });
@@ -269,9 +321,12 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   }
   return {
     pull: base.pull, imageId: base.imageId, select, validateConfig, stop, start,
+    validateRelease(release) {
+      if (release.migrationRequired) appDeploymentReadiness({ requireNativeIdle: true });
+    },
     preflight() {
       validateConfig();
-      nativeIdle();
+      appDeploymentReadiness();
       const info = validateApp();
       requireValue(info.State.Running === true && /^sha256:[a-f0-9]{64}$/.test(info.Image), 'Existing app is not running');
       const version = run('docker', ['exec', info.Id, 'node', '-p', "require('/app/package.json').version"]);
@@ -325,7 +380,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     },
     migrate() {
       validateConfig();
-      nativeIdle();
+      appDeploymentReadiness({ requireNativeIdle: true });
       const name = `athena-migrate-${crypto.randomUUID()}`;
       atomicJson(migrationFile, { reviewHash, name });
       compose('run', '--rm', '--no-deps', '--name', name, '--entrypoint', 'node', r.service, 'migrate/platform.js');

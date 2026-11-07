@@ -104,7 +104,7 @@ const {
   PRELISTENER_SERVER_MAX_PER_MINUTE,
   PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
-const { createModelWarmer } = require('./lib/modelWarmer');
+const { createModelWarmer, resolveOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -2404,7 +2404,7 @@ app.get('/api/frost/gateway/status', requireAuth, async (req, res) => {
   ]);
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
-  res.json({ openclaw, hermes });
+  res.json({ openclaw, hermes, modelWarmer: modelWarmer.getStatus() });
 });
 
 // Stack Pulse: the live vitals surface in the command centre's left rail.
@@ -6549,20 +6549,37 @@ const checkXttsHealth = createXttsHealthChecker({
 // per-request queue would serialise nothing. Every XTTS synthesis in this
 // process passes through it, whichever client asked for it.
 const xttsSynthesisQueue = createSingleFlightQueue();
-// Keeps the local chat model resident so the first interaction of a session
-// does not pay a cold start. Reads its configuration lazily on every tick, so
-// an admin changing the model or URL takes effect without a restart.
+// Keeps the native OpenClaw primary Ollama model resident without assuming
+// which model or Ollama endpoint this installation uses.
 const modelWarmer = createModelWarmer({
-  getBaseUrl: getLocalAIBase,
-  getModel: () => {
-    const settings = readJSON('settings.json');
-    const model = configuredModel('local', settings.integrations);
-    return model;
+  resolveTarget: async () => {
+    const connection = await connectGateway({
+      env: getGatewayEnv(),
+      dataDir: DATA_DIR,
+      clientVersion: pkg.version,
+      scopes: ['operator.read'],
+      clientDisplayName: 'SNFX native model warmer',
+    });
+    try {
+      return resolveOpenclawWarmupTarget(await connection.request('config.get', {}));
+    } finally {
+      connection.stop();
+    }
   },
-  getApiKey: getLocalAIKey,
   onResult: (r) => {
-    if (!r.ok) return; // a down model server is the next real request's problem
-    console.log(`[AI] chat model warm (${r.ms}ms)`);
+    const report = {
+      purpose: r.purpose,
+      modelRef: r.modelRef || r.targetModel,
+      model: r.model,
+      attemptAt: r.lastAttemptAt,
+      reason: r.reason,
+      latencyMs: r.latencyMs,
+      outcome: r.outcome,
+      httpStatus: r.httpStatus,
+      failureReason: r.failureReason,
+    };
+    if (r.outcome === 'degraded') console.warn('[AI] native model warmer', report);
+    else console.log('[AI] native model warmer', report);
   },
 });
 function getCloudProvider() {
@@ -10149,11 +10166,10 @@ initData().then(async () => {
       corpus: "logs table, category 'voice', message 'whisper-turn' -- survives a container recreate, which docker logs does not",
     });
 
-    // Ollama evicts an idle model; the first request afterwards was measured at
-    // 2307ms before its first token, against 45ms warm. Warm once at boot so
-    // the very first visitor does not pay it, then on a slow timer.
-    // Failures are intentionally silent -- see lib/modelWarmer.js.
-    modelWarmer.warmOnce();
+    // Ollama may evict an idle model. Check residency at boot and on a slow
+    // timer; the warmer only sends a bounded request when the native primary is absent.
+    // Failures are reported as bounded status codes; the warmer never logs request contents.
+    modelWarmer.warmOnce('startup');
     modelWarmer.start();
 
     // Graceful shutdown -- measurement and rationale in lib/gracefulShutdown.js.

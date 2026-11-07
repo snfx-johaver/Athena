@@ -160,7 +160,8 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
   eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');
   for (const file of ['state/secrets/runtime.env', 'database/PG_VERSION',
-    'requests/pending.json', 'status/operation.json', 'recovery/checkpoint/database.dump']) {
+    'requests/pending.json', 'status/operation.json', 'status/deployment-readiness.json',
+    'recovery/checkpoint/database.dump']) {
     eq(isExcluded(file, rules), true, `portable installation state is excluded: ${file}`);
   }
   eq(isExcluded('public/uploads/user-upload.png', rules), true,

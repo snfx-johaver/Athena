@@ -14,7 +14,7 @@ const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic'
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt, failureError, progress = false, acceptance } = {}) {
+  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -47,17 +47,22 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         if (close) this.options.onClose();
         else if (signal) signal.abort();
         else {
+          let chatSequence = 0;
           if (progress) {
+            chatSequence = 1;
             this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
               sessionKey: native.sessionKey, seq: 1, state: 'status' } });
             this.options.onEvent({ event: 'agent', payload: { runId: native.runId,
               sessionKey: native.sessionKey, agentId: 'main', stream: 'tool', seq: 1,
               data: { phase: 'start', name: 'fixture_tool', toolCallId: 'fixture-call' } } });
           }
-          const payload = { runId: native.runId, sessionKey: native.sessionKey, seq: 1,
+          for (const delta of deltaEvents) {
+            this.options.onEvent({ event: 'chat', payload: { runId: native.runId,
+              sessionKey: native.sessionKey, seq: ++chatSequence, ...delta } });
+          }
+          const payload = { runId: native.runId, sessionKey: native.sessionKey, seq: ++chatSequence,
             state: 'final', message: { content: [{ type: 'text', text: 'Runtime-owned reply' }] } };
-          const finalPayload = progress ? { ...payload, seq: 2 } : payload;
-          this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(finalPayload) : finalPayload });
+          this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(payload) : payload });
         }
         return acceptance || { status: 'started', runId: native.runId };
       }
@@ -177,6 +182,73 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.doesNotMatch(JSON.stringify(events), /Original public-only user intent/,
       'Timing events must never include prompt contents');
     assert.doesNotMatch(JSON.stringify(result.nativeTimings), /Original public-only user intent/);
+  });
+  await check('only owned native chat deltas stream transiently and final reply remains authoritative', async () => {
+    const longText = 'x'.repeat(4095) + '🙂' + 'y';
+    const f = fixture({ deltaEvents: [
+      { state: 'delta', deltaText: 'draft ' },
+      { state: 'delta', deltaText: 'foreign', runId: 'foreign-run' },
+      { state: 'delta', deltaText: longText },
+    ] });
+    const events = [];
+    const result = await f.adapter.startNativeTurn(f.task, {
+      onLifecycleEvent: event => events.push(event),
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(result.ok, true);
+    assert.equal(result.text, 'Runtime-owned reply');
+    const deltas = events.filter(event => event.type === 'runtime.answer_delta');
+    assert.equal(deltas.map(event => event.text).join(''), 'draft ' + longText);
+    assert(deltas.every(event => event.purpose === 'interactive_chat'
+      && event.callerComponent === 'openclawConversation'
+      && event.correlationId === 'reserved-run'
+      && event.runtimeRunId === event.correlationId));
+    assert(deltas.every(event => event.text.length <= 4096));
+    assert(deltas.every(event => !/[\uD800-\uDBFF]$/.test(event.text)
+      && !/^[\uDC00-\uDFFF]/.test(event.text)),
+    'Coalescing must not split UTF-16 surrogate pairs');
+  });
+  await check('native answer previews are owner-bound text-only, bounded, and disabled after reconnect', () => {
+    const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const start = app.indexOf("          var nativeAnswerText = '';");
+    const end = app.indexOf('          function renderVisibleApproval(', start);
+    assert(start >= 0 && end > start);
+    const appended = [];
+    const context = vm.createContext({
+      nativeTurn: true,
+      ownsConversation: () => true,
+      turn: { generation: 7 },
+      clientTurnGeneration: 7,
+      task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
+      taskMessage: { appendChild(node) { appended.push(node); } },
+      document: { createElement: () => ({ textContent: '', className: '' }) },
+    });
+    vm.runInContext(app.slice(start, end), context);
+    const delta = (sequence, text, overrides = {}) => context.showNativeAnswerDelta({ metadata: {
+      purpose: 'interactive_chat',
+      callerComponent: 'openclawConversation',
+      correlationId: 'owned-run',
+      runtimeRunId: 'owned-run',
+      sequence,
+      text,
+      replace: false,
+      ...overrides,
+    } });
+    delta(1, '<img src=x onerror=alert(1)>');
+    assert.equal(appended[0].textContent, '<img src=x onerror=alert(1)>');
+    assert.equal(appended[0].innerHTML, undefined, 'untrusted stream text must never be rendered as markup');
+    delta(2, 'foreign', { correlationId: 'foreign-run', runtimeRunId: 'foreign-run' });
+    delta(2, 'mismatched runtime', { runtimeRunId: 'foreign-run' });
+    delta(2, 'x'.repeat(4097));
+    assert.equal(appended.length, 1, 'foreign and oversized deltas are rejected');
+    delta(2, 'replacement', { replace: true });
+    assert.equal(appended.at(-1).textContent, 'replacement');
+    context.clearNativeAnswerPreview(true);
+    delta(3, 'must not reappear');
+    assert.equal(appended.length, 2, 'reconnect disables deltas until authoritative reconciliation');
+    const terminal = app.slice(app.indexOf('            onTerminal: function(latest) {'));
+    assert.match(terminal, /clearNativeAnswerPreview\(true\)/);
+    assert.match(terminal, /var body = nativeTurn \? latest\.result_summary/);
   });
   await check('unverified native acceptance never emits an acceptance milestone', async () => {
     const f = fixture({ acceptance: { status: 'started', runId: 'foreign-run' } });
