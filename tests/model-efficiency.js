@@ -1,7 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { configureModelEfficiency, configureExecutionEfficiency } = require('../integrations/openclaw/configure-model-efficiency.cjs');
+const {
+  configureModelEfficiency, configureExecutionEfficiency, NATIVE_DEFERRED_TOOL_CONTRACT, NATIVE_TOOL_GUIDANCE,
+} = require('../integrations/openclaw/configure-model-efficiency.cjs');
 const source = {
   models: { providers: { fixture: { baseUrl: 'http://fixture.invalid/v1', models: [
     { id: 'reasoner', reasoning: true, contextWindow: 32768, maxTokens: 8192,
@@ -82,6 +84,12 @@ custom.agents.entries.main.tools.loopDetection = { enabled: false };
 const bounded = configureExecutionEfficiency(custom);
 assert.deepEqual(bounded.tools.web, custom.tools.web, 'Preserve tighter bounds, providers, caps and disabled sources');
 assert.equal(bounded.agents.entries.main.tools.loopDetection.enabled, false, 'Preserve explicit agent overrides');
+assert.match(NATIVE_TOOL_GUIDANCE, /reuse that ID and schema for related calls in this run/i);
+assert.match(NATIVE_TOOL_GUIDANCE, /args: an object matching its schema/i);
+assert.match(NATIVE_TOOL_GUIDANCE, /Do not call the bare deferred name/i);
+assert.match(NATIVE_DEFERRED_TOOL_CONTRACT, /exact returned ID/i);
+assert.match(NATIVE_DEFERRED_TOOL_CONTRACT, /reuse that ID and schema for related calls in this run/i);
+assert.match(NATIVE_DEFERRED_TOOL_CONTRACT, /correct the call from the schema instead of retrying it unchanged/i);
 const authoredPrecheck = structuredClone(source);
 authoredPrecheck.agents.defaults.compaction.midTurnPrecheck = { enabled: true };
 assert.deepEqual(configureExecutionEfficiency(authoredPrecheck).agents.defaults.compaction,

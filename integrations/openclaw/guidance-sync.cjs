@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
-const { NATIVE_TOOL_GUIDANCE } = require('./configure-model-efficiency.cjs');
+const { NATIVE_DEFERRED_TOOL_CONTRACT, NATIVE_TOOL_GUIDANCE } = require('./configure-model-efficiency.cjs');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const NATIVE_OPERATING_CONTRACT = [
   '## Operating contract',
@@ -94,6 +94,18 @@ function replaceExact(text, before, after) {
     throw new Error('Missing, unchanged or ambiguous replacement');
   }
   return text.replace(before, () => after);
+}
+
+function appendNativeDeferredToolContract(text) {
+  const marker = '## Native deferred tool contract';
+  if (typeof text !== 'string' || !text.trim() || text.includes(marker)
+      || text.includes(NATIVE_DEFERRED_TOOL_CONTRACT)) {
+    throw new Error('Missing, already-applied or ambiguous native tool guidance target');
+  }
+  const newline = text.match(/\r\n|\n/g)?.at(-1) ?? '\n';
+  const contract = NATIVE_DEFERRED_TOOL_CONTRACT.replace(/\n/g, newline);
+  const separator = text.endsWith(newline + newline) ? '' : text.endsWith(newline) ? newline : newline + newline;
+  return `${text}${separator}${contract}${newline}`;
 }
 
 const ROUTING_REPLACEMENTS = Object.freeze({
@@ -220,7 +232,7 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
 }
 
 module.exports = {
-  digest, readSources, project, verifyProjection, replaceExact, patchRoutingGuidance,
+  digest, readSources, project, verifyProjection, replaceExact, appendNativeDeferredToolContract, patchRoutingGuidance,
   refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles,
   compactWorkingGuidance, workingGuidanceSelections, WORKING_GUIDANCE_INSTRUCTIONS,
 };

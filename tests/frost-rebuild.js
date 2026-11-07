@@ -384,7 +384,8 @@ check('staged guidance uses the declared native deferred-call envelope', () => {
     assert(guidance.includes(NATIVE_TOOL_GUIDANCE));
     assert.equal(guidance.split(NATIVE_TOOL_GUIDANCE).length - 1, 1,
       'The shared deferred-tool contract appears once, not duplicated in the compact operating contract');
-    assert.match(skill, /exact returned ID through `tool_call` with `args` as a JSON object/);
+    assert.match(skill, /exact returned ID through `tool_call` with `args` matching its declared schema/);
+    assert.match(skill, /reuse that ID and schema for related calls in this run/i);
   }
 });
 check('generic defaults contain no installation identity and explicit local guidance is shared and hashed', () => {
