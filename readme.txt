@@ -1836,6 +1836,7 @@ snfx-online/
     homepage-font-payload.js  Google Fonts families requested by index.html are
                               a subset of what the page's CSS references, and
                               no font stack is left without a requested family
+    app-deployment-readiness.js    App-only readiness and native-maintenance controls
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     platform-updates.js       Release trust, role/CSRF/UI, durable updates, failures and clean schema
