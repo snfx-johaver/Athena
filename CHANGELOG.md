@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.47.0](https://github.com/snfx-johaver/Athena/compare/v5.46.10...v5.47.0) (2026-11-07)
+
+
+### Added
+
+* **openclaw:** reduce repeated deferred tool calls ([#324](https://github.com/snfx-johaver/Athena/issues/324)) ([a994971](https://github.com/snfx-johaver/Athena/commit/a9949711c2f2dad6f25b232e6c709e934c6a6387))
+
 ## [5.46.10](https://github.com/snfx-johaver/Athena/compare/v5.46.9...v5.46.10) (2026-11-07)
 
 
