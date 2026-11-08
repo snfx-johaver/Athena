@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.47.3](https://github.com/snfx-johaver/Athena/compare/v5.47.2...v5.47.3) (2026-11-08)
+
+
+### Fixed
+
+* **frost:** honor widget column settings and widths ([#327](https://github.com/snfx-johaver/Athena/issues/327)) ([a86fa87](https://github.com/snfx-johaver/Athena/commit/a86fa87f032d66e7c77cd425315587bef09fea50))
+
 ## [5.47.2](https://github.com/snfx-johaver/Athena/compare/v5.47.1...v5.47.2) (2026-11-08)
 
 
