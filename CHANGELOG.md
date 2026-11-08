@@ -3,6 +3,16 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.47.2](https://github.com/snfx-johaver/Athena/compare/v5.47.1...v5.47.2) (2026-11-08)
+
+
+### Fixed
+
+* **openclaw:** preserve runner command environment ([c9b5f74](https://github.com/snfx-johaver/Athena/commit/c9b5f74b7f34880334bd3545bb7d4ca11417125c))
+* **openclaw:** report safe gateway failure stages ([d2c7d4d](https://github.com/snfx-johaver/Athena/commit/d2c7d4d2c898f19b59044b0d93d91cee5884cb1d))
+* **openclaw:** secure native gateway credential bridge ([0d99c55](https://github.com/snfx-johaver/Athena/commit/0d99c555df4864ea71ef0800f765753af4e0984a))
+* **openclaw:** stage native runner outside tmpfs ([458cf75](https://github.com/snfx-johaver/Athena/commit/458cf75dfef55c5ad75f4c02dc893dcc89db6f3a))
+
 ## [5.47.1](https://github.com/snfx-johaver/Athena/compare/v5.47.0...v5.47.1) (2026-11-08)
 
 
