@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.47.1](https://github.com/snfx-johaver/Athena/compare/v5.47.0...v5.47.1) (2026-11-08)
+
+
+### Fixed
+
+* **frost:** center controls and preserve barge-in audio ([2cfa73e](https://github.com/snfx-johaver/Athena/commit/2cfa73e0cc62c90751cbf10093d08b4e73ad2325))
+
 ## [5.47.0](https://github.com/snfx-johaver/Athena/compare/v5.46.10...v5.47.0) (2026-11-07)
 
 
