@@ -405,6 +405,12 @@ async function main() {
     assert(nativeCliCalls.length > 0);
     assert(nativeCliCalls.every(call => !call.args.includes('private-test-credential')
       && call.options.env.OPENCLAW_GATEWAY_PASSWORD === 'private-test-credential'));
+    const runnerCopyCalls = f.calls.filter(call => call.args[0] === 'cp'
+      && !call.args[1].startsWith(`${f.app.Id}:`));
+    assert(runnerCopyCalls.length > 0);
+    assert(runnerCopyCalls.every(call => call.options.env.OPENCLAW_GATEWAY_URL === ''
+      && call.options.env.OPENCLAW_GATEWAY_PASSWORD === ''
+      && !JSON.stringify(call.options.env).includes('private-test-credential')));
     driver.stop();
     const file = path.join(f.root, 'native-gate-secret.json'), good = readJson(file);
     atomicJson(file, { ...good, reviewHash: 'wrong' });

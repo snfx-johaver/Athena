@@ -196,10 +196,14 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     // Fixed read-only native RPCs only. Never interpret a generic health response as idle.
     const bridge = getNativeBridge();
     const execute = (program, args, options) => {
+      const commandEnv = options.env === undefined ? undefined : {
+        OPENCLAW_GATEWAY_URL: options.env.OPENCLAW_GATEWAY_URL || '',
+        OPENCLAW_GATEWAY_PASSWORD: options.env.OPENCLAW_GATEWAY_PASSWORD || '',
+      };
       const stdout = run(program, args, {
         ...(options.input !== undefined ? { input: options.input } : {}),
         timeout: options.timeout,
-        env: options.env,
+        env: commandEnv,
       });
       return { status: 0, stdout, stderr: '' };
     };
