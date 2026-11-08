@@ -10,16 +10,42 @@ const STATE_DIR = 'state-dir-CYkBUd_G.mjs';
 const STATE_DIR_SHA = 'f18c1153a532214e9efb50e1f4b99a5a6af2c41229292c4895c328747093c3e1';
 const IDENTITY_EVENTS = 'session-lifecycle-events-CfTrpgyR.mjs';
 const IDENTITY_EVENTS_SHA = 'fcf4b6f789167ad762e359facd17bcbe6e4462f9122c81b900a619fd298f3dd0';
+const CANDIDATE_2026_11_1 = Object.freeze({
+  version: '2026.11.1',
+  agentJob: Object.freeze([
+    'agent-job-C2HgMR2r.mjs',
+    '087a834e8620e4c0c1c74d0f3f468c2f40f376cf38b5f535e7621b1a34b5d919',
+  ]),
+  stateDir: Object.freeze([
+    'state-dir-C8s3cOPX.mjs',
+    '03029530ea5168240dfe2ab326088b3c9103e39305b7ff73576cac97893a0f1e',
+  ]),
+  identityEvents: Object.freeze([
+    'session-lifecycle-events-76OxWRqj.mjs',
+    'c3ad2969ac2f12addf221af071278456bef871472cabfa5d516249877196d5a4',
+  ]),
+  incognitoSessionKey: Object.freeze([
+    'incognito-session-key-BWpn88lo.mjs',
+    '2541c7ae2c877cee57e2142d01fa74ea638fa47881b584eb55cf6b17d1dc13ec',
+  ]),
+  outputs: Object.freeze({
+    'agent-job-C2HgMR2r.mjs': '233a5749389ac3aa4c59eb3444ae944fa7f2e258c65222fc688d500ffbd0ed85',
+    'session-lifecycle-events-76OxWRqj.mjs': 'b497c4b5896016bf505d7fb764d4def9fc0b0acb474639c5fc727b99e52c4efb',
+    'snfx-durable-terminal-store.mjs': '47de3f312fb48241aa4dbf27986e850e60fb587078cc095a2f5ca9ddb024e2ab',
+  }),
+});
 
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Native terminal persistence anchor missing or ambiguous');
   return source.replace(before, after);
 }
 
-function patchAgentJob(source) {
+function patchAgentJob(source, imports = {}) {
+  const stateDir = imports.stateDir ?? STATE_DIR;
+  const sessionKey = imports.sessionKey ?? 'session-key-CmZ4o9-l.mjs';
   let result = "import { createTerminalStore } from './snfx-durable-terminal-store.mjs';\n"
-    + `import { r as resolveStateDir } from './${STATE_DIR}';\n`
-    + "import { r as isIncognitoSessionKey } from './session-key-CmZ4o9-l.mjs';\n" + source;
+    + `import { r as resolveStateDir } from './${stateDir}';\n`
+    + `import { ${imports.sessionKeyExport ?? 'r as isIncognitoSessionKey'} } from './${sessionKey}';\n` + source;
   result = replaceOnce(result, 'function captureAgentJobSession(routing) {',
     `const durableTerminals = createTerminalStore(resolveStateDir());
 function getRetainedAgentJob(runId) {
@@ -82,9 +108,51 @@ function prepareDurableTerminalPatch(root) {
   ];
 }
 
-function patchIdentityEvents(source) {
+function prepareDurableTerminalPatch2026111(root) {
+  const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (packageInfo.version !== CANDIDATE_2026_11_1.version) {
+    throw new Error('Only qualified OpenClaw 2026.11.1 supports candidate terminal persistence');
+  }
+  const dist = path.join(root, 'dist');
+  const inputs = [
+    CANDIDATE_2026_11_1.agentJob,
+    CANDIDATE_2026_11_1.stateDir,
+    CANDIDATE_2026_11_1.identityEvents,
+    CANDIDATE_2026_11_1.incognitoSessionKey,
+  ];
+  for (const [name, expected] of inputs) {
+    const bytes = fs.readFileSync(path.join(dist, name));
+    if (createHash('sha256').update(bytes).digest('hex') !== expected) {
+      throw new Error(`Unqualified OpenClaw 2026.11.1 terminal owner: ${name}`);
+    }
+  }
+  const storeFile = path.join(dist, 'snfx-durable-terminal-store.mjs');
+  if (fs.existsSync(storeFile)) throw new Error('OpenClaw 2026.11.1 terminal store already exists');
+  const agentJobFile = path.join(dist, CANDIDATE_2026_11_1.agentJob[0]);
+  const identityFile = path.join(dist, CANDIDATE_2026_11_1.identityEvents[0]);
+  const agentJob = fs.readFileSync(agentJobFile, 'utf8');
+  const identityEvents = fs.readFileSync(identityFile, 'utf8');
+  const outputs = [
+    [agentJobFile, patchAgentJob(agentJob, {
+      stateDir: CANDIDATE_2026_11_1.stateDir[0],
+      sessionKey: CANDIDATE_2026_11_1.incognitoSessionKey[0],
+      sessionKeyExport: 'i as isIncognitoSessionKey',
+    })],
+    [identityFile, patchIdentityEvents(identityEvents, CANDIDATE_2026_11_1.stateDir[0])],
+    [storeFile, fs.readFileSync(path.join(__dirname, 'durable-terminal-store.mjs'), 'utf8')],
+  ];
+  for (const [file, content] of outputs) {
+    const name = path.basename(file);
+    if (createHash('sha256').update(content).digest('hex') !== CANDIDATE_2026_11_1.outputs[name]) {
+      throw new Error(`OpenClaw 2026.11.1 terminal patch output drift: ${name}`);
+    }
+  }
+  return outputs;
+}
+
+function patchIdentityEvents(source, stateDir = STATE_DIR) {
   return "import { createTerminalStore } from './snfx-durable-terminal-store.mjs';\n"
-    + `import { r as resolveStateDir } from './${STATE_DIR}';\n`
+    + `import { r as resolveStateDir } from './${stateDir}';\n`
     + replaceOnce(source, 'function emitSessionIdentityMutation(mutation) {',
       `function emitSessionIdentityMutation(mutation) {
   if (mutation.kind !== "create" && mutation.previous?.sessionId) {
@@ -92,4 +160,5 @@ function patchIdentityEvents(source) {
   }`);
 }
 
-module.exports = { patchAgentJob, patchIdentityEvents, prepareDurableTerminalPatch };
+module.exports = { CANDIDATE_2026_11_1, patchAgentJob, patchIdentityEvents,
+  prepareDurableTerminalPatch, prepareDurableTerminalPatch2026111 };

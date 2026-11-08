@@ -7,10 +7,12 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { isDeepStrictEqual } = require('node:util');
-const { FILES, patchMaintenanceConfig, prepareMaintenanceConfigPatch } =
+const { FILES, CANDIDATE_2026_11_1, CANDIDATE, patchMaintenanceConfig, prepareMaintenanceConfigPatch,
+  prepareMaintenanceConfigPatch2026111 } =
   require('../integrations/openclaw/maintenance-config.cjs');
 
 const helper = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/maintenance-config.mjs'), 'utf8');
+let activeHelper = helper;
 let checks = 0;
 async function check(label, fn) {
   await fn();
@@ -66,8 +68,8 @@ function fixture() {
       respond(true, { hash: `revision-${revision}`, changedPaths: ['skills.workshop.autonomous.mode'] });
     },
   };
-  const source = helper.replace(/^import .+;\r?\n/gm, '').replace(/^export /gm, '')
-    .replace("await import('./config-BbCfeRqf.mjs')", 'await loadConfigHandlers()');
+  const source = activeHelper.replace(/^import .+;\r?\n/gm, '').replace(/^export /gm, '')
+    .replace(/await import\('\.\/config-[^']+\.mjs'\)/, 'await loadConfigHandlers()');
   scope = vm.compileFunction(`${source}\nreturn { handleMaintenanceConfig, assertMaintenanceConfigWrite, maintenanceConfigWriteOptions };`,
     ['AsyncLocalStorage', 'isDeepStrictEqual', 'acquireGatewayConfigMaintenance',
       'readGatewayRequestMutationAuthority', 'captureGatewayRequestOperatorGuard', 'loadConfigHandlers'])(
@@ -117,7 +119,7 @@ function fixture() {
   };
 }
 
-async function main() {
+async function main(candidateRoot) {
   await check('read, exact expected-value CAS, readback and conditional reverse patch', async () => {
     const f = fixture();
     const original = f.config();
@@ -212,34 +214,60 @@ async function main() {
     assert.equal(migrated.count(), 0);
   });
   await check('patch guard rejects missing, ambiguous, drifted and repeated native owners before writes', () => {
-    for (const name of Object.keys(FILES)) assert.throws(() => patchMaintenanceConfig(name, ''), /anchor/);
-    for (const name of Object.keys(FILES)) {
-      assert.throws(() => patchMaintenanceConfig(name, '"gateway.suspend.config"'), /already present/);
+    const owners = candidateRoot ? CANDIDATE_2026_11_1.files : Object.entries(FILES);
+    for (const entry of owners) {
+      const name = Array.isArray(entry) ? entry[0] : entry;
+      assert.throws(() => patchMaintenanceConfig(name, '', candidateRoot ? CANDIDATE : undefined), /anchor/);
+      assert.throws(() => patchMaintenanceConfig(name, '"gateway.suspend.config"', candidateRoot ? CANDIDATE : undefined),
+        /already present/);
     }
-    const admission = 'function createGatewayRootWorkRelease(admission) {';
-    assert.throws(() => patchMaintenanceConfig('gateway-work-admission-BI6ttcDD.mjs',
-      `${admission}\n${admission}`), /ambiguous/);
     assert.throws(() => patchMaintenanceConfig('unknown', ''), /Unknown/);
-    assert.equal(Object.keys(FILES).length, 6);
-    assert(Object.values(FILES).every(hash => /^[0-9a-f]{64}$/.test(hash)));
-    assert.throws(() => prepareMaintenanceConfigPatch(__dirname));
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maintenance-patcher-control-'));
     try {
       fs.mkdirSync(path.join(root, 'dist'));
       fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: 'wrong' }));
-      assert.throws(() => prepareMaintenanceConfigPatch(root), /Only qualified/);
-      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
-      const firstOwner = Object.keys(FILES)[0];
+      if (!candidateRoot) {
+        const admission = 'function createGatewayRootWorkRelease(admission) {';
+        assert.throws(() => patchMaintenanceConfig('gateway-work-admission-BI6ttcDD.mjs',
+          `${admission}\n${admission}`), /ambiguous/);
+        assert.equal(Object.keys(FILES).length, 6);
+        assert(Object.values(FILES).every(hash => /^[0-9a-f]{64}$/.test(hash)));
+        assert.throws(() => prepareMaintenanceConfigPatch(root), /Only qualified/);
+        fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.10.6' }));
+        const firstOwner = Object.keys(FILES)[0];
+        const file = path.join(root, 'dist', firstOwner);
+        fs.writeFileSync(file, admission);
+        assert.throws(() => prepareMaintenanceConfigPatch(root), /Unqualified/);
+        assert.equal(fs.readFileSync(file, 'utf8'), admission);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'dist')), [firstOwner]);
+        return;
+      }
+      assert.throws(() => prepareMaintenanceConfigPatch2026111(root), /Only qualified/);
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '2026.11.1' }));
+      for (const [name] of CANDIDATE_2026_11_1.support) {
+        fs.copyFileSync(path.join(candidateRoot, 'dist', name), path.join(root, 'dist', name));
+      }
+      const firstOwner = CANDIDATE_2026_11_1.files[0][0];
       const file = path.join(root, 'dist', firstOwner);
-      fs.writeFileSync(file, admission);
-      assert.throws(() => prepareMaintenanceConfigPatch(root), /Unqualified/);
-      assert.equal(fs.readFileSync(file, 'utf8'), admission);
-      assert.deepEqual(fs.readdirSync(path.join(root, 'dist')), [firstOwner]);
+      const original = fs.readFileSync(path.join(candidateRoot, 'dist', firstOwner));
+      fs.writeFileSync(file, Buffer.concat([original, Buffer.from('\n')]));
+      assert.throws(() => prepareMaintenanceConfigPatch2026111(root),
+        error => error.message === `Unqualified OpenClaw 2026.11.1 maintenance config owner: ${firstOwner}`);
+      assert.deepEqual(fs.readFileSync(file), Buffer.concat([original, Buffer.from('\n')]));
+      assert.deepEqual(fs.readdirSync(path.join(root, 'dist')).sort(),
+        [...CANDIDATE_2026_11_1.support.map(([name]) => name), firstOwner].sort());
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
-  console.log(`Native maintenance config: ${checks} checks passed`);
+  console.log(`Native maintenance config${candidateRoot ? ' candidate' : ''}: ${checks} checks passed`);
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (process.argv[2] === '--candidate-root') {
+  const root = path.resolve(process.argv[3] || '');
+  const outputs = prepareMaintenanceConfigPatch2026111(root);
+  activeHelper = outputs.find(([file]) => path.basename(file) === CANDIDATE_2026_11_1.helper[0])[1];
+  main(root).catch(error => { console.error(error); process.exitCode = 1; });
+} else {
+  main().catch(error => { console.error(error); process.exitCode = 1; });
+}

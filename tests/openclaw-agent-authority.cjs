@@ -8,7 +8,8 @@ const vm = require('node:vm');
 const { createHash } = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { DatabaseSync } = require('node:sqlite');
-const { FILES, SUPPORT, patchAuthoritySource, prepareAgentRunAuthorityPatch } =
+const { FILES, SUPPORT, CANDIDATE_2026_11_1, patchAuthoritySource, prepareAgentRunAuthorityPatch,
+  prepareAgentRunAuthorityPatch2026111 } =
   require('../integrations/openclaw/agent-run-authority.cjs');
 
 const integration = path.join(__dirname, '../integrations/openclaw');
@@ -59,7 +60,7 @@ function checkPatcher() {
   }
 }
 
-async function checkBridge() {
+async function checkBridge(bridgeSource = bridgeText) {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE policy (id INTEGER PRIMARY KEY, value TEXT)');
   const initial = { sessionId: 'fixture-session', lifecycleRevision: 'fixture-revision', permissionMode: 'full' };
@@ -92,7 +93,7 @@ async function checkBridge() {
     if (retained === undefined || current === undefined) throw new Error('default and explicit permissions');
     return retained === 'guarded' || current === 'guarded' ? 'guarded' : 'workspace';
   };
-  const bridge = vm.runInNewContext(bridgeText.replace(/^import .*;\r?$/gm, '')
+  const bridge = vm.runInNewContext(bridgeSource.replace(/^import .*;\r?$/gm, '')
     .replace(/\bexport /g, '') + '\n({withPluginEffectContext,createPluginPermissionReader})',
   { AsyncLocalStorage, prepareGatewaySessionEntryReadOnlyInWorker: prepare,
     intersectSessionPermissionModes: intersect });
@@ -209,4 +210,45 @@ async function checkBridge() {
 }
 
 checkPatcher();
-checkBridge().catch(error => { console.error(error); process.exitCode = 1; });
+(async () => {
+  await checkBridge();
+  if (process.argv[2] === '--candidate-root') {
+    assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.1 /app root');
+    const root = path.resolve(process.argv[3]);
+    const outputs = prepareAgentRunAuthorityPatch2026111(root);
+    const bridge = outputs.find(([file]) => path.basename(file) === 'plugin-effect-context.mjs')?.[1];
+    assert.ok(bridge, 'Candidate authority preparation includes its versioned bridge');
+    assert.match(bridge, /session-utils-store-worker-CcMIlwyn\.mjs/);
+    assert.match(bridge, /gateway-caller-context-C_CpiC_T\.mjs/);
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-authority-candidate-'));
+    try {
+      for (const [file, content] of outputs) {
+        const target = path.join(temp, path.basename(file));
+        fs.writeFileSync(target, content, { flag: 'wx' });
+        const syntax = require('node:child_process').spawnSync(process.execPath, ['--check', target],
+          { encoding: 'utf8' });
+        assert.equal(syntax.status, 0, `Candidate authority owner must parse: ${path.basename(file)}: ${syntax.stderr}`);
+      }
+      const failureRoot = path.join(temp, 'drift');
+      const failureDist = path.join(failureRoot, 'dist');
+      fs.mkdirSync(failureDist, { recursive: true });
+      fs.copyFileSync(path.join(root, 'package.json'), path.join(failureRoot, 'package.json'));
+      for (const [name] of CANDIDATE_2026_11_1.support) {
+        fs.copyFileSync(path.join(root, 'dist', name), path.join(failureDist, name));
+      }
+      for (const [name, before] of CANDIDATE_2026_11_1.files) {
+        if (before !== null) fs.copyFileSync(path.join(root, 'dist', name), path.join(failureDist, name));
+      }
+      const driftedOwner = path.join(failureDist, CANDIDATE_2026_11_1.files[1][0]);
+      fs.appendFileSync(driftedOwner, '\n');
+      assert.throws(() => prepareAgentRunAuthorityPatch2026111(failureRoot),
+        /SHA-256 mismatch: agent-tools-l-d1iQzK\.mjs/);
+      assert.equal(fs.existsSync(path.join(failureDist, 'plugin-effect-context.mjs')), false,
+        'Candidate authority drift must fail before creating any bridge');
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+    await checkBridge(bridge);
+    console.log('OpenClaw 2026.11.1 authority candidate: exact pins, drift rejection, syntax and capability controls passed.');
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

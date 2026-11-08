@@ -1,5 +1,16 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
+
+const OPENCLAW_2026_11_1_TOOL_SEARCH_SHA256 =
+  '4faee178be674d78ff34c0cb98636dde60423b85686bede54a767bbc0555805f';
+const OPENCLAW_2026_11_1_AGENT_CORE_SHA256 =
+  'c535e043d443fe6c75e935aa49c30fa5bf463dafb5a8fa8f1c1ab447754fe433';
+const OPENCLAW_2026_11_1_TOOL_SEARCH_PATCH_SHA256 =
+  'ecbb1f2072bbef179ec527b976b02c91a3fef6f25b087ca3a557aabeb61991db';
+const OPENCLAW_2026_11_1_AGENT_CORE_PATCH_SHA256 =
+  'd7c6cf3382a5c1bb9117851f5dd56224fad4fb8dc628b1d935a294ab05059424';
+
 function projectDeferredModelResult(result) {
   const details = result?.details;
   if (!details || typeof details !== 'object' || !Array.isArray(result.content)
@@ -39,6 +50,10 @@ const ORIGINAL_MODEL_RESULT = `const modelResult = images.length > 0 ? {
 \t\t\t\t\t\tcontent: callResult.result.content.filter((block) => block.type !== "image")
 \t\t\t\t\t} : callResult.result;`;
 
+const OPENCLAW_2026_11_1_MODEL_RESULT = `\t\t\t\t\tconst { details: _details, ...modelResult } = callResult.result;
+\t\t\t\t\tconst images = callResult.result.content.filter((block) => block.type === "image");
+\t\t\t\t\tif (images.length > 0) modelResult.content = modelResult.content.filter((block) => block.type !== "image");`;
+
 function patchDeferredResultProjection(source) {
   if (typeof source !== 'string' || source.includes('projectDeferredModelResult')
       || source.split(ORIGINAL_MODEL_RESULT).length !== 2
@@ -51,6 +66,43 @@ function patchDeferredResultProjection(source) {
   const replacement = ORIGINAL_MODEL_RESULT.replace('= images.length', '= projectDeferredModelResult(images.length')
     .replace('} : callResult.result;', '} : callResult.result);');
   return `${projectDeferredModelResult.toString()}\n${source.replace(ORIGINAL_MODEL_RESULT, replacement)}`;
+}
+
+function transformDeferredResultProjection2026111(source) {
+  if (typeof source !== 'string' || source.includes('projectDeferredModelResult')
+      || source.split(OPENCLAW_2026_11_1_MODEL_RESULT).length !== 2
+      || source.split('result: modelResult').length !== 2
+      || !source.includes('details: failureKind ? {')
+      || !source.includes('} : callResult')
+      || !source.includes('const callResult = await runtime.call(call.id, call.input, {')) {
+    throw new Error('Expected unmodified OpenClaw 2026.11.1 deferred result projection');
+  }
+  const replacement = `\t\t\t\t\tconst images = callResult.result.content.filter((block) => block.type === "image");
+\t\t\t\t\tconst modelResult = projectDeferredModelResult(images.length > 0 ? {
+\t\t\t\t\t\t...callResult.result,
+\t\t\t\t\t\tcontent: callResult.result.content.filter((block) => block.type !== "image")
+\t\t\t\t\t} : callResult.result);`;
+  return `${projectDeferredModelResult.toString()}\n${source.replace(OPENCLAW_2026_11_1_MODEL_RESULT, replacement)}`;
+}
+
+function patchDeferredResultProjection2026111(source) {
+  if (typeof source !== 'string'
+      || createHash('sha256').update(source).digest('hex') !== OPENCLAW_2026_11_1_TOOL_SEARCH_SHA256) {
+    throw new Error('Unqualified OpenClaw 2026.11.1 tool-search bundle');
+  }
+  return transformDeferredResultProjection2026111(source);
+}
+
+function patchDeferredSearchExactOperation2026111(source) {
+  if (typeof source !== 'string'
+      || createHash('sha256').update(source).digest('hex') !== OPENCLAW_2026_11_1_TOOL_SEARCH_SHA256) {
+    throw new Error('Unqualified OpenClaw 2026.11.1 tool-search bundle');
+  }
+  const patched = patchDeferredSearchExactOperation(transformDeferredResultProjection2026111(source));
+  if (createHash('sha256').update(patched).digest('hex') !== OPENCLAW_2026_11_1_TOOL_SEARCH_PATCH_SHA256) {
+    throw new Error('OpenClaw 2026.11.1 tool-search patch output drift');
+  }
+  return patched;
 }
 
 function exactDeferredSearchMatches(entries, spelling) {
@@ -111,7 +163,24 @@ function patchUnknownDirectToolRecovery(source) {
     'if (!tool) return immediateToolCallError(unknownDirectToolRecoveryMessage(batch, toolCall));')}`;
 }
 
+function patchUnknownDirectToolRecovery2026111(source) {
+  if (typeof source !== 'string'
+      || createHash('sha256').update(source).digest('hex') !== OPENCLAW_2026_11_1_AGENT_CORE_SHA256) {
+    throw new Error('Unqualified OpenClaw 2026.11.1 agent-core bundle');
+  }
+  const patched = patchUnknownDirectToolRecovery(source);
+  if (createHash('sha256').update(patched).digest('hex') !== OPENCLAW_2026_11_1_AGENT_CORE_PATCH_SHA256) {
+    throw new Error('OpenClaw 2026.11.1 agent-core patch output drift');
+  }
+  return patched;
+}
+
 module.exports = { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
+  patchDeferredResultProjection2026111, transformDeferredResultProjection2026111,
+  patchDeferredSearchExactOperation2026111, patchUnknownDirectToolRecovery2026111,
+  OPENCLAW_2026_11_1_TOOL_SEARCH_SHA256, OPENCLAW_2026_11_1_AGENT_CORE_SHA256,
+  OPENCLAW_2026_11_1_TOOL_SEARCH_PATCH_SHA256, OPENCLAW_2026_11_1_AGENT_CORE_PATCH_SHA256,
+  OPENCLAW_2026_11_1_MODEL_RESULT,
   exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
   unknownDirectToolRecoveryMessage, patchUnknownDirectToolRecovery,
   ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION };
