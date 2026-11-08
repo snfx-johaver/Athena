@@ -1281,6 +1281,7 @@ export class VoiceController {
           this._bargeInCandidateFrames.push(b64);
           if (this._bargeInCandidateFrames.length < BARGE_IN_ONSET_FRAMES) return;
 
+          const onsetFrames = this._bargeInCandidateFrames;
           this.realtimeWs.send(JSON.stringify({ type: 'response.cancel' }));
           this._stopAudioPlayback();
           this.onInterrupted({ transport: 'realtime' });
@@ -1289,7 +1290,7 @@ export class VoiceController {
           this._realtimeLastSoundAt = Date.now();
           this._setStates({ isSpeaking: false, isProcessing: false, isRecording: true });
           if (window._frostSetListening) window._frostSetListening(true);
-          for (const audio of this._bargeInCandidateFrames) {
+          for (const audio of onsetFrames) {
             this.realtimeWs.send(JSON.stringify({
               type: 'input_audio_buffer.append',
               audio: audio,

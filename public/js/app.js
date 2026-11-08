@@ -9902,8 +9902,8 @@
 
       // Show orb
       orb.style.display = 'flex';
-      speakerBtn.style.display = 'block';
-      muteBtn.style.display = 'block';
+      speakerBtn.style.display = 'flex';
+      muteBtn.style.display = 'flex';
 
       // Load models (filter out non-chat models: pipeline, TTS, STT, VAD, embedding)
       var nonChatPatterns = ['AIpipeline', 'AI-pipeline', 'kokoro', 'whisper', 'silero-vad',
@@ -10042,8 +10042,8 @@
         orb.style.opacity = '1';
         orb.style.transform = 'scale(1)';
         orb.style.pointerEvents = 'auto';
-        speakerBtn.style.display = 'block';
-        muteBtn.style.display = 'block';
+        speakerBtn.style.display = 'flex';
+        muteBtn.style.display = 'flex';
       });
 
       if (frostStandalonePage) {

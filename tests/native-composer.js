@@ -60,6 +60,20 @@ async function main() {
   assert.throws(() => checkStandaloneMute(standaloneCss.replace(':not(.frost-voice-mute)', '')),
     assert.AssertionError, 'Hiding the composer microphone with the standalone avatar must fail');
   const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  function checkFloatingControlAlignment(source, css) {
+    for (const button of ['speakerBtn', 'muteBtn']) {
+      assert.equal((source.match(new RegExp(button + "\\.style\\.display = 'flex'", 'g')) || []).length, 2,
+        button + ' must use flex both initially and when the orb returns');
+    }
+    const rule = css.match(/\.frost-mute-btn\s*\{([^}]+)\}/);
+    assert(rule, 'Shared circular control rule must exist');
+    assert.match(rule[1], /align-items:\s*center/);
+    assert.match(rule[1], /justify-content:\s*center/);
+  }
+  const alignmentCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+  checkFloatingControlAlignment(app, alignmentCss);
+  assert.throws(() => checkFloatingControlAlignment(app.replace("speakerBtn.style.display = 'flex'", "speakerBtn.style.display = 'block'"), alignmentCss),
+    assert.AssertionError, 'A non-centered floating control must fail');
   const panelSource = app.slice(app.indexOf("panel.className = 'frost-panel frost-widget-avatar';"));
   const assignment = panelSource.match(/panel\.innerHTML\s*=\s*([\s\S]*?);\s*\n/);
   assert(assignment, 'Actual Frost panel markup must be found');
