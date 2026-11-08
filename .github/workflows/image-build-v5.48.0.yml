@@ -1,0 +1,99 @@
+name: Isolated image build v5.48.0
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out workflow controls
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: controls
+          persist-credentials: false
+      - name: Check out exact release
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: aa8a3cf332c26f03be78f75c4c7ce5d05605c29e
+          path: release
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.20.0'
+      - name: Derive exact runtime manifest
+        working-directory: release
+        run: python3 ../controls/scripts/image-build-manifest.py > ../manifest.json
+      - name: Build exact release image
+        working-directory: release
+        run: |
+          docker build --label org.opencontainers.image.revision=aa8a3cf332c26f03be78f75c4c7ce5d05605c29e \
+            --label org.opencontainers.image.version=5.48.0 -t athena-isolated:5.48.0 .
+      - name: Verify image source and identity
+        run: |
+          docker run --rm --network none \
+            --mount "type=bind,src=$PWD/controls/scripts/image-build-verify.cjs,dst=/tmp/verify.cjs,readonly" \
+            --entrypoint node -i athena-isolated:5.48.0 /tmp/verify.cjs < manifest.json
+      - name: Install test dependencies
+        working-directory: release
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run bounded offline image tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pglite="$PWD/release/node_modules/@electric-sql/pglite"
+          node -e "if(require(process.argv[1]).version !== '0.5.11') process.exit(1)" "$pglite/package.json"
+          while IFS='|' read -r name expected; do
+            mounts=(--mount "type=bind,src=$PWD/release/tests,dst=/app/tests,readonly")
+            if [[ "$name" == agent-fabric ]]; then
+              mounts+=(--mount "type=bind,src=$pglite,dst=/app/node_modules/@electric-sql/pglite,readonly")
+            fi
+            docker run --rm --network none --env NODE_ENV=test "${mounts[@]}" \
+              --entrypoint node athena-isolated:5.48.0 "/app/tests/$name.js" > "$RUNNER_TEMP/$name.log"
+            grep -F -- "$expected" "$RUNNER_TEMP/$name.log" >/dev/null
+            echo "$name: passed"
+          done <<'TESTS'
+          model-warmer|model-warmer: all assertions passed
+          openclaw-conversation|official conversation checks passed
+          agent-fabric|96 passed
+          agent-task-recovery|passed
+          frost-reasoning-wiring|frost-reasoning-wiring: all checks passed
+          transcription-language|passed
+          speech-chunker|all checks passed
+          speech-pipeline|all checks passed
+          speech-emoji|passed 67
+          native-composer|Native composer: shared controls, file drafts, admission, errors and stale-read controls passed
+          openclaw-barge-in|Pending model interruption: typed and delegated request controls passed
+          frost-widget-catalog|checks passed
+          installation-defaults|Installation defaults: endpoint precedence, no-network unavailable states, generic content, disk/DB preservation and planted fallback control passed
+          TESTS
+          grep -E 'passed 67[[:space:]]+failed 0' "$RUNNER_TEMP/speech-emoji.log" >/dev/null
+      - name: Export image and receipt
+        env:
+          WORKFLOW_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir output
+          docker save athena-isolated:5.48.0 | gzip -1 > output/image.tar.gz
+          IMAGE_ID=$(docker image inspect --format '{{.Id}}' athena-isolated:5.48.0)
+          IMAGE_SHA=$(sha256sum output/image.tar.gz | cut -d' ' -f1)
+          IMAGE_BYTES=$(stat -c '%s' output/image.tar.gz)
+          MANIFEST_SHA=$(sha256sum manifest.json | cut -d' ' -f1)
+          export IMAGE_ID IMAGE_SHA IMAGE_BYTES MANIFEST_SHA
+          node -e "const fs=require('fs'); const e=process.env; fs.writeFileSync('output/receipt.json',JSON.stringify({version:'5.48.0',ref:'aa8a3cf332c26f03be78f75c4c7ce5d05605c29e',workflowSha:e.WORKFLOW_SHA,runId:e.RUN_ID,runAttempt:e.RUN_ATTEMPT,imageId:e.IMAGE_ID,archiveSha256:e.IMAGE_SHA,archiveBytes:Number(e.IMAGE_BYTES),manifestSha256:e.MANIFEST_SHA,offlineImageTests:13},null,2)+'\n')"
+          cp manifest.json output/manifest.json
+      - name: Upload private run artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: athena-v5.48.0-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
