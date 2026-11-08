@@ -2804,6 +2804,8 @@ body.cursor-hover .cursor-ring {
   left: calc(100% + 50px);
   z-index: 9001;
   display: none;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   height: 32px;
   border-radius: 50%;

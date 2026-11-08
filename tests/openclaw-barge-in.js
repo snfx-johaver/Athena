@@ -66,7 +66,7 @@ try {
     };
     voice.isSpeaking = true;
     let stopped = 0;
-    voice._stopAudioPlayback = () => { stopped += 1; };
+    voice._scheduledSources = [{ source: { stop() { stopped += 1; } } }];
     await voice._startRealtimeMic();
 
     function frame(level) {
@@ -82,7 +82,8 @@ try {
     assert.strictEqual(sent.length, 0, 'two loud frames are below the bounded onset');
     frame(0.2);
     assert.strictEqual(sent[0].type, 'response.cancel');
-    assert.strictEqual(sent.filter((event) => event.type === 'input_audio_buffer.append').length, 3);
+    assert.strictEqual(sent.filter((event) => event.type === 'input_audio_buffer.append').length, 3,
+      'real playback teardown must preserve all interruption onset frames');
     assert.strictEqual(stopped, 1);
     assert.deepStrictEqual(interruptions, [{ transport: 'realtime' }]);
     assert.strictEqual(voice.isSpeaking, false);
@@ -951,6 +952,8 @@ try {
   const controllerPath = path.join(tempDir, 'VoiceController.js');
   const source = fs.readFileSync(controllerPath, 'utf8');
   const mutations = [
+    ['realtime onset preservation', 'for (const audio of onsetFrames)',
+      'for (const audio of this._bargeInCandidateFrames)', 'real playback teardown must preserve all interruption onset frames'],
     ['HTTP onset duration', 'const HTTP_BARGE_IN_ONSET_MS = 500;',
       'const HTTP_BARGE_IN_ONSET_MS = 100;', 'Observed three-poll noise must not interrupt'],
     ['HTTP elapsed time', '&& Date.now() - bargeInOnsetAt >= HTTP_BARGE_IN_ONSET_MS',
