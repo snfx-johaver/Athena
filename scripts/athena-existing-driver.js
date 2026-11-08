@@ -194,41 +194,37 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
   }
   function nativeInventory() {
     // Fixed read-only native RPCs only. Never interpret a generic health response as idle.
-    const call = (method, params) => {
-      let response, step = 0;
-      const execute = (program, args, options) => {
-        if (step++ === 0) {
-          const file = path.join(root, 'native-gate-secret.json');
-          let connection;
-          if (inspect(runtime().appContainerId).State.Running) {
-            connection = JSON.parse(run(program, args, { timeout: 25000 }));
-            requireValue(typeof connection?.url === 'string' && typeof connection?.password === 'string'
-              && connection.url && connection.password, 'Authoritative native connection unavailable');
-            atomicJson(file, { reviewHash, connection });
-          } else {
-            const stat = fs.lstatSync(file);
-            requireValue(stat.isFile() && !stat.isSymbolicLink()
-              && (process.platform !== 'linux' || ((stat.mode & 0o077) === 0 && stat.uid === process.getuid())),
-            'Native recovery credential permissions invalid');
-            const saved = readJson(file);
-            requireValue(saved?.reviewHash === reviewHash, 'Private native recovery credential unavailable');
-            connection = saved.connection;
-          }
-          requireValue(typeof connection?.url === 'string' && typeof connection?.password === 'string'
-            && connection.url && connection.password, 'Private native recovery connection invalid');
-          return { status: 0, stdout: JSON.stringify(connection) };
-        }
-        response = run(program, args, { input: options.input, timeout: 25000 });
-        return { status: 0 };
+    const bridge = getNativeBridge();
+    const execute = (program, args, options) => {
+      const commandEnv = options.env === undefined ? undefined : {
+        OPENCLAW_GATEWAY_URL: options.env.OPENCLAW_GATEWAY_URL || '',
+        OPENCLAW_GATEWAY_PASSWORD: options.env.OPENCLAW_GATEWAY_PASSWORD || '',
       };
-      const result = getNativeBridge().main(['gateway', 'call', method, '--params', JSON.stringify(params),
-        '--json', '--timeout', '15000'], execute, {
-        SNFX_APP_CONTAINER: runtime().appContainerId, OPENCLAW_CONTAINER: r.nativeGate.containerId,
+      const stdout = run(program, args, {
+        ...(options.input !== undefined ? { input: options.input } : {}),
+        timeout: options.timeout,
+        env: commandEnv,
       });
-      requireValue(result === 0 && step === 2, 'Native read-only RPC failed');
+      return { status: 0, stdout, stderr: '' };
+    };
+    const call = (method, params) => {
+      let response = '';
+      const io = { stdout: { write(value) { response += value; } }, stderr: { write() {} } };
+      const result = bridge.mainCached(['gateway', 'call', method, '--params', JSON.stringify(params),
+        '--json', '--timeout', '15000'], execute, {
+        OPENCLAW_CONTAINER: r.nativeGate.containerId,
+      }, path.join(root, 'native-gate-secret.json'), reviewHash, io);
+      requireValue(result === 0, 'Native read-only RPC failed');
       return JSON.parse(response);
     };
     independentServices();
+    const app = inspect(runtime().appContainerId);
+    requireValue(typeof app.State?.Running === 'boolean', 'Reviewed app running state is unavailable');
+    if (app.State.Running) {
+      const refreshed = bridge.refreshCachedConnection(app.Id, path.join(root, 'native-gate-secret.json'),
+        reviewHash, execute);
+      requireValue(refreshed === 0, 'Native recovery credential refresh failed');
+    }
     const pages = [];
     let offset = 0;
     for (let i = 0; i < 50; i++) {

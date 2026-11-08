@@ -23,6 +23,7 @@ const { migrate } = require('../migrate/platform');
 const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
 const { applicationInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
 const { applicationStateQuery } = require('../scripts/app-deployment-readiness.cjs');
+const { mainCached, refreshCachedConnection } = require('../scripts/openclaw-native-cli.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-updates-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -74,7 +75,7 @@ function instance(name, failure, options = {}) {
   return { root, events, driver, selected: () => selected, updater: createHostUpdater({ root }, driver, async () => activeRelease) };
 }
 
-function existingFixture(name) {
+function existingFixture(name, options = {}) {
   const root = path.join(temp, name);
   fs.mkdirSync(root);
   for (const dir of ['requests', 'status', 'recovery']) fs.mkdirSync(path.join(root, dir));
@@ -109,6 +110,15 @@ function existingFixture(name) {
       policy: i < 2 ? 'checkpoint' : 'external',
       ...(i === 2 ? { reason: 'Independent operator resource; never restored or modified by updater' } : {}) })),
   } };
+  const reviewHash = crypto.createHash('sha256').update(JSON.stringify(config.existing)).digest('hex');
+  const nativeCredentialFile = path.join(root, 'native-gate-secret.json');
+  if (options.cache !== 'absent') {
+    atomicJson(nativeCredentialFile, {
+      reviewHash: options.cache === 'stale' ? '0'.repeat(64) : reviewHash,
+      connection: { url: 'ws://private.invalid', password: options.cache === 'stale'
+        ? 'stale-test-credential' : 'private-test-credential' },
+    });
+  }
   const observedStartedAt = { ...config.existing.preservedStartedAt };
   const applicationState = {
     activeAppTasks: 0, activeNativeTasks: 0, correlatedNativeTasks: 0,
@@ -126,11 +136,23 @@ function existingFixture(name) {
       return JSON.stringify([{ Id: args[1], State: { Running: true,
         StartedAt: observedStartedAt[args[1]] } }]);
     }
-    if (program === 'docker' && args.includes('native-read')) {
-      const input = JSON.parse(options.input);
-      return JSON.stringify(input.args.includes('status') ? status : page);
+    if (program === 'docker' && args[0] === 'cp'
+        && [appId, currentAppId].some(id => args[1].startsWith(`${id}:/app/.athena-native-cli-`))
+        && args[1].endsWith('/connection.json')) {
+      fs.writeFileSync(args[2], JSON.stringify({
+        url: 'ws://private.invalid', password: 'private-test-credential',
+      }), { mode: 0o600 });
+      return '';
     }
-    if (program === 'docker' && args.includes('app-read')) return JSON.stringify({ url: 'ws://private.invalid', password: 'private-test-credential' });
+    if (program === 'docker' && args[0] === 'exec' && args.includes('node')
+        && args.some(arg => arg.endsWith('/runner.cjs'))) {
+      const request = JSON.parse(options.input);
+      assert.deepEqual(Object.keys(request).sort(), ['file', 'operation']);
+      assert.equal(request.operation, 'cacheConnection');
+      assert.match(request.file, /^\/app\/\.athena-native-cli-[a-f0-9-]{36}\/connection\.json$/);
+      assert(!options.input.includes('private-test-credential'));
+      return JSON.stringify({ cached: true });
+    }
     if (program === 'docker' && args.includes('-p')) return product.version;
     if (program === 'docker' && args.includes('-e')) return JSON.stringify({ ...identity, oid: changedOid });
     if (program === 'docker' && args.includes('psql') && options.input?.startsWith('WITH active_native_runs')) {
@@ -153,16 +175,33 @@ function existingFixture(name) {
     return '';
   };
   const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-  const bridge = { main(args, execute) {
-    execute('docker', ['exec', appId, 'app-read'], {});
-    execute('docker', ['exec', nativeId, 'native-read'], { input: JSON.stringify({ args }) });
-    return 0;
+  const nativeRequests = [];
+  const nativeInventoryAppRunning = [];
+  const nativeCacheRefreshes = [];
+  const bridge = { mainCached(args, _execute, env, credentialFile, expectedReviewHash, io) {
+    assert.equal(env.OPENCLAW_CONTAINER, nativeId);
+    assert.equal(credentialFile, nativeCredentialFile);
+    assert.equal(expectedReviewHash, reviewHash);
+    nativeInventoryAppRunning.push(app.State.Running);
+    return mainCached(args, (program, argv, options) => {
+      assert.equal(program, 'docker');
+      const method = argv[argv.indexOf('call') + 1];
+      nativeRequests.push(method);
+      calls.push({ program, args: argv, options });
+      return { status: 0, stdout: JSON.stringify(method === 'status' ? status : page), stderr: '' };
+    }, env, credentialFile, expectedReviewHash, io);
+  }, refreshCachedConnection(appContainer, credentialFile, expectedReviewHash, execute) {
+    assert.equal(appContainer, currentAppId);
+    assert.equal(app.State.Running, true, 'Cache refresh must occur only while the app is running');
+    nativeCacheRefreshes.push(true);
+    return refreshCachedConnection(appContainer, credentialFile, expectedReviewHash, execute);
   } };
   const driver = () => createExistingDriver(config, run, digest, {
     pull: () => release.version, imageId: () => `sha256:${'c'.repeat(64)}`,
   },
     async (_c, _v, verify) => verify(), () => bridge);
-  return { root, config, app, status, page, calls, driver, identity, observedStartedAt, applicationState };
+  return { root, config, app, status, page, calls, run, driver, identity, observedStartedAt, applicationState,
+    nativeCredentialFile, nativeRequests, nativeInventoryAppRunning, nativeCacheRefreshes };
 }
 
 async function main() {
@@ -260,6 +299,17 @@ async function main() {
     assert.throws(() => driver.preflight(), /file drift/);
     assert.equal(f.calls.some(c => ['stop', 'up', 'run', 'pg_dump'].some(arg => c.args.includes(arg))), false);
   });
+  check('missing fixed native runner blocks existing-app preflight before any stop', () => {
+    const f = existingFixture('existing-missing-native-runner');
+    const driver = createExistingDriver(f.config, f.run,
+      file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+      { pull: () => release.version, imageId: () => `sha256:${'c'.repeat(64)}` },
+      async (_c, _v, verify) => verify(),
+      () => { throw new Error('Reviewed native runner bundle is missing'); });
+    assert.throws(() => driver.preflight(), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE');
+    assert.equal(f.app.State.Running, true);
+    assert.equal(f.calls.some(call => call.args.some(arg => ['stop', 'up', 'run'].includes(arg))), false);
+  });
   check('app-only replacement permits correlated native work while native maintenance stays strict', () => {
     const f = existingFixture('existing-separated-readiness'), driver = f.driver();
     const runId = 'c0d95ef2-bf8f-4630-9f2d-2fb90b61bb9e';
@@ -333,20 +383,48 @@ async function main() {
     driver.start();
     assert.equal(f.app.State.Running, true, 'A diagnostic historical run row must not block recovery restart');
   });
-  check('stopped-app native credentials remain private and app-only readiness does not require idle native state', () => {
-    const f = existingFixture('existing-cached-native'), driver = f.driver();
+  check('native inventory uses the review-bound private cache for running and stopped-app read-only calls', () => {
+    const f = existingFixture('existing-cached-native', { cache: 'absent' }), driver = f.driver();
     driver.preflight();
+    let cached = readJson(f.nativeCredentialFile);
+    assert.equal(cached.reviewHash, crypto.createHash('sha256').update(JSON.stringify(f.config.existing)).digest('hex'));
+    assert.equal(cached.connection.password, 'private-test-credential');
+    assert.equal(f.nativeCacheRefreshes.length, 1, 'A missing cache must be populated while the app is running');
+    atomicJson(f.nativeCredentialFile, {
+      reviewHash: '0'.repeat(64),
+      connection: { url: 'ws://private.invalid', password: 'stale-test-credential' },
+    });
+    driver.preflight();
+    cached = readJson(f.nativeCredentialFile);
+    assert.equal(cached.reviewHash, crypto.createHash('sha256').update(JSON.stringify(f.config.existing)).digest('hex'));
+    assert.equal(cached.connection.password, 'private-test-credential');
+    assert.equal(f.nativeCacheRefreshes.length, 2, 'A stale review and rotated credential must be refreshed');
+    assert(f.nativeRequests.includes('sessions.list'));
+    assert(f.nativeRequests.includes('status'));
+    const nativeCliCalls = f.calls.filter(call => call.args.includes('/app/openclaw.mjs'));
+    assert(nativeCliCalls.length > 0);
+    assert(nativeCliCalls.every(call => !call.args.includes('private-test-credential')
+      && call.options.env.OPENCLAW_GATEWAY_PASSWORD === 'private-test-credential'));
+    const runnerCopyCalls = f.calls.filter(call => call.args[0] === 'cp'
+      && !call.args[1].startsWith(`${f.app.Id}:`));
+    assert(runnerCopyCalls.length > 0);
+    assert(runnerCopyCalls.every(call => call.options.env.OPENCLAW_GATEWAY_URL === ''
+      && call.options.env.OPENCLAW_GATEWAY_PASSWORD === ''
+      && !JSON.stringify(call.options.env).includes('private-test-credential')));
     driver.stop();
     const file = path.join(f.root, 'native-gate-secret.json'), good = readJson(file);
     atomicJson(file, { ...good, reviewHash: 'wrong' });
     assert.throws(() => driver.stop(true), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE'
       && /recovery credential/.test(error.cause.message));
+    assert(f.nativeInventoryAppRunning.includes(false), 'Recovery readiness must use cached credentials after app stop');
+    assert.equal(f.nativeCacheRefreshes.length, 3, 'Stopped-app recovery must not query app settings');
     atomicJson(file, { ...good, connection: {} });
     assert.throws(() => driver.stop(true), error => error.code === 'NATIVE_INVENTORY_UNVERIFIABLE'
       && /recovery connection/.test(error.cause.message));
     atomicJson(file, good);
     f.status.shutdownBudget.writeCustody.push('active-writer');
     driver.stop(true);
+    assert(f.nativeRequests.length > nativeCliCalls.length);
     assert.equal(f.app.State.Running, false);
   });
   await test('existing driver checkpoints only app mounts and dedicated DB, preserves independent services through restore', async () => {
