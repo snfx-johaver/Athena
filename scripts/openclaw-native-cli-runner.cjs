@@ -129,7 +129,7 @@ async function cacheGatewayConnection(value, dependencies) {
     if (Object.keys(value || {}).sort().join(',') !== 'file,operation'
         || value.operation !== 'cacheConnection'
         || typeof file !== 'string'
-        || !/^\/tmp\/athena-native-cli-[a-f0-9-]{36}\/connection\.json$/.test(file)) {
+        || !/^\/app\/\.athena-native-cli-[a-f0-9-]{36}\/connection\.json$/.test(file)) {
       throw new Error('Invalid private recovery-cache request');
     }
     const directory = path.posix.dirname(file);

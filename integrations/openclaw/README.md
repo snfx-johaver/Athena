@@ -1145,10 +1145,12 @@ local `SNFX_APP_CONTAINER` environment value and explicit
 `gateway call <method> --params <JSON object>` arguments. It rejects other CLI
 surfaces rather than forwarding arbitrary commands. The reviewed plain-text
 `scripts/openclaw-native-cli-runner.cjs` is copied into a uniquely named
-mode-700 temporary directory in the app container, invoked as a fixed Node
-file, then removed before the response is emitted. Request data travels over
-stdin as JSON; no generated source or credential is placed in a command-line
-argument. The runner reads only authoritative PostgreSQL `system/settings` and
+mode-700 temporary directory under the app-owned writable `/app` layer,
+invoked as a fixed Node file, then removed before the response is emitted.
+The app's `/tmp` is tmpfs-backed and is not addressable by Docker's copy API.
+Request data travels over stdin as JSON; no generated source or credential is
+placed in a command-line argument. The runner reads only authoritative
+PostgreSQL `system/settings` and
 `secrets/integrations`, applies the app's `runtimeSettings` decryption and
 `gatewayRuntimeEnv` translation, then calls the supported Gateway API through
 the app's existing paired device (`/app/data`, `allowCreate: false`). The
@@ -1157,10 +1159,11 @@ from responses and errors. It requests only the existing `operator.read` scope.
 For host maintenance, the fixed runner refreshes the host-only
 `native-gate-secret.json` cache while the app is running: it writes the
 authoritative URL/password to a mode-0600 file in a unique mode-0700 app
-temporary directory, and the host copies that file into a private staging
-directory before atomically publishing a review-bound cache. Secret values do
-not appear in command arguments, standard output/error or logs; the credential
-crosses the Docker boundary only as the contents of that mode-restricted file.
+temporary directory under `/app`. The host copies that file into a private
+staging directory before atomically publishing a review-bound cache. Secret
+values do not appear in command arguments, standard output/error or logs; the
+credential crosses the Docker boundary only as the contents of that
+mode-restricted file.
 Cleanup is required for success. `mainCached` accepts only `sessions.list` and
 `status`, reads the private review-bound cache, and supplies the URL/password to
 the fixed OpenClaw CLI through its process environment. Once the app is stopped

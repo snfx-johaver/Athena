@@ -137,7 +137,7 @@ function existingFixture(name, options = {}) {
         StartedAt: observedStartedAt[args[1]] } }]);
     }
     if (program === 'docker' && args[0] === 'cp'
-        && [appId, currentAppId].some(id => args[1].startsWith(`${id}:/tmp/athena-native-cli-`))
+        && [appId, currentAppId].some(id => args[1].startsWith(`${id}:/app/.athena-native-cli-`))
         && args[1].endsWith('/connection.json')) {
       fs.writeFileSync(args[2], JSON.stringify({
         url: 'ws://private.invalid', password: 'private-test-credential',
@@ -149,7 +149,7 @@ function existingFixture(name, options = {}) {
       const request = JSON.parse(options.input);
       assert.deepEqual(Object.keys(request).sort(), ['file', 'operation']);
       assert.equal(request.operation, 'cacheConnection');
-      assert.match(request.file, /^\/tmp\/athena-native-cli-[a-f0-9-]{36}\/connection\.json$/);
+      assert.match(request.file, /^\/app\/\.athena-native-cli-[a-f0-9-]{36}\/connection\.json$/);
       assert(!options.input.includes('private-test-credential'));
       return JSON.stringify({ cached: true });
     }

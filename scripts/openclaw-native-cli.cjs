@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { redactSecret } = require('./openclaw-native-cli-runner.cjs');
@@ -22,7 +23,8 @@ const RUNNER_FAILURE_CODES = new Set([
 const DIAGNOSTIC_CODES = new Set([
   ...[...RUNNER_FAILURE_CODES].map(code => `RUNNER_${code}`),
   'NATIVE_TEMP_CREATE_FAILED', 'NATIVE_RUNNER_COPY_FAILED', 'NATIVE_RUNNER_EXEC_FAILED',
-  'NATIVE_TEMP_CLEANUP_FAILED', 'CACHE_TEMP_CREATE_FAILED', 'CACHE_RUNNER_COPY_FAILED',
+  'NATIVE_TEMP_CLEANUP_FAILED', 'NATIVE_LOCAL_TEMP_CLEANUP_FAILED',
+  'CACHE_TEMP_CREATE_FAILED', 'CACHE_RUNNER_COPY_FAILED',
   'CACHE_RUNNER_EXEC_FAILED', 'CACHE_CONNECTION_COPY_FAILED', 'CACHE_TEMP_CLEANUP_FAILED',
   'CACHE_LOCAL_CLEANUP_FAILED', 'CACHED_NATIVE_RPC_FAILED',
 ]);
@@ -123,6 +125,31 @@ function findRunnerPath(moduleDirectory = __dirname) {
   return resolvedRunnerPath;
 }
 
+function stageRunnerFile(sourcePath, directory) {
+  const stagedPath = path.join(directory, 'runner.cjs');
+  fs.copyFileSync(sourcePath, stagedPath, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(stagedPath, 0o644);
+  return stagedPath;
+}
+
+function runnerDockerEnvironment(source = process.env) {
+  const env = { ...source };
+  delete env.OPENCLAW_GATEWAY_URL;
+  delete env.OPENCLAW_GATEWAY_PASSWORD;
+  return env;
+}
+
+function cleanupRunnerStage(directory, file) {
+  let failed = false;
+  if (file) {
+    try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') failed = true; }
+  }
+  if (directory) {
+    try { fs.rmdirSync(directory); } catch (error) { if (error.code !== 'ENOENT') failed = true; }
+  }
+  return !failed;
+}
+
 function main(args, execute = spawnSync, env = process.env, io = process) {
   const call = parseGatewayCall(args);
   if (Buffer.byteLength(JSON.stringify(call), 'utf8') > MAX_BUFFER_BYTES) {
@@ -135,18 +162,25 @@ function main(args, execute = spawnSync, env = process.env, io = process) {
 
   const resolvedRunnerPath = findRunnerPath();
 
-  const remoteDirectory = `/tmp/athena-native-cli-${crypto.randomUUID()}`;
+  const remoteDirectory = `/app/.athena-native-cli-${crypto.randomUUID()}`;
   const remoteRunner = `${remoteDirectory}/runner.cjs`;
-  const dockerOptions = { encoding: 'utf8', timeout: 15000, maxBuffer: MAX_BUFFER_BYTES };
+  const dockerOptions = {
+    encoding: 'utf8', timeout: 15000, maxBuffer: MAX_BUFFER_BYTES, env: runnerDockerEnvironment(env),
+  };
   let directoryCreated = false;
+  let localDirectory;
+  let stagedRunner;
   let output;
   let failure;
 
   try {
+    localDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-native-cli-'));
+    fs.chmodSync(localDirectory, 0o700);
+    stagedRunner = stageRunnerFile(resolvedRunnerPath, localDirectory);
     invoke(execute, ['exec', appContainer, 'mkdir', '-m', '700', remoteDirectory],
       dockerOptions, 'NATIVE_TEMP_CREATE_FAILED');
     directoryCreated = true;
-    invoke(execute, ['cp', resolvedRunnerPath, `${appContainer}:${remoteRunner}`],
+    invoke(execute, ['cp', stagedRunner, `${appContainer}:${remoteRunner}`],
       dockerOptions, 'NATIVE_RUNNER_COPY_FAILED');
     const result = invoke(execute, ['exec', '-i', appContainer, 'node', remoteRunner], {
       ...dockerOptions,
@@ -172,6 +206,10 @@ function main(args, execute = spawnSync, env = process.env, io = process) {
       if (cleanupFailed) {
         failure = new Error(`Temporary native runner cleanup failed in ${appContainer}:${remoteDirectory}`);
       }
+    }
+    if (!cleanupRunnerStage(localDirectory, stagedRunner)) {
+      failure = new Error('Temporary local runner cleanup failed');
+      failure.code = 'NATIVE_LOCAL_TEMP_CLEANUP_FAILED';
     }
   }
 
@@ -273,23 +311,27 @@ function refreshCachedConnection(appContainer, credentialFile, expectedReviewHas
   }
   validateCacheTarget(credentialFile);
   const resolvedRunnerPath = findRunnerPath();
-  const remoteDirectory = `/tmp/athena-native-cli-${crypto.randomUUID()}`;
+  const remoteDirectory = `/app/.athena-native-cli-${crypto.randomUUID()}`;
   const remoteRunner = `${remoteDirectory}/runner.cjs`;
   const remoteConnection = `${remoteDirectory}/connection.json`;
-  const dockerOptions = { encoding: 'utf8', timeout: 15000, maxBuffer: MAX_BUFFER_BYTES };
+  const dockerOptions = {
+    encoding: 'utf8', timeout: 15000, maxBuffer: MAX_BUFFER_BYTES, env: runnerDockerEnvironment(),
+  };
   let directoryCreated = false;
   let stagingDirectory;
+  let stagedRunner;
   let stagedConnection;
   let failure;
 
   try {
     stagingDirectory = fs.mkdtempSync(path.join(path.dirname(credentialFile), '.native-gate-secret-'));
     fs.chmodSync(stagingDirectory, 0o700);
+    stagedRunner = stageRunnerFile(resolvedRunnerPath, stagingDirectory);
     stagedConnection = path.join(stagingDirectory, 'connection.json');
     invoke(execute, ['exec', appContainer, 'mkdir', '-m', '700', remoteDirectory],
       dockerOptions, 'CACHE_TEMP_CREATE_FAILED');
     directoryCreated = true;
-    invoke(execute, ['cp', resolvedRunnerPath, `${appContainer}:${remoteRunner}`],
+    invoke(execute, ['cp', stagedRunner, `${appContainer}:${remoteRunner}`],
       dockerOptions, 'CACHE_RUNNER_COPY_FAILED');
     const result = invoke(execute, ['exec', '-i', appContainer, 'node', remoteRunner], {
       ...dockerOptions,
@@ -333,6 +375,11 @@ function refreshCachedConnection(appContainer, credentialFile, expectedReviewHas
       let cleanupFailed = false;
       try {
         if (stagedConnection && fs.existsSync(stagedConnection)) fs.unlinkSync(stagedConnection);
+      } catch {
+        cleanupFailed = true;
+      }
+      try {
+        if (stagedRunner && fs.existsSync(stagedRunner)) fs.unlinkSync(stagedRunner);
       } catch {
         cleanupFailed = true;
       }

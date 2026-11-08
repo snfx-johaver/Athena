@@ -151,11 +151,11 @@ async function test() {
   let writtenConnection;
   const cacheFs = {
     lstatSync: file => {
-      assert.equal(file, '/tmp/athena-native-cli-123e4567-e89b-12d3-a456-426614174000');
+      assert.equal(file, '/app/.athena-native-cli-123e4567-e89b-12d3-a456-426614174000');
       return { isDirectory: () => true, isSymbolicLink: () => false, mode: 0o40700 };
     },
     openSync: (file, flags, mode) => {
-      assert.equal(file, '/tmp/athena-native-cli-123e4567-e89b-12d3-a456-426614174000/connection.json');
+      assert.equal(file, '/app/.athena-native-cli-123e4567-e89b-12d3-a456-426614174000/connection.json');
       assert.equal(flags, 'wx');
       assert.equal(mode, 0o600);
       return 42;
@@ -173,7 +173,7 @@ async function test() {
   const cacheErr = { value: '', write(value) { this.value += value; } };
   const cacheRequest = {
     operation: 'cacheConnection',
-    file: '/tmp/athena-native-cli-123e4567-e89b-12d3-a456-426614174000/connection.json',
+    file: '/app/.athena-native-cli-123e4567-e89b-12d3-a456-426614174000/connection.json',
   };
   assert.equal(await runCli(JSON.stringify(cacheRequest), cacheDeps, { stdout: cacheOut, stderr: cacheErr }), 0);
   assert.deepEqual(writtenConnection, { url: 'ws://fixture-gateway:18789', password: secret });
@@ -197,7 +197,12 @@ async function test() {
     assert(!err.value.includes(secret));
   }
 
-  const env = { SNFX_APP_CONTAINER: 'fixture-app' };
+  const env = {
+    ...process.env,
+    SNFX_APP_CONTAINER: 'fixture-app',
+    OPENCLAW_GATEWAY_URL: 'ws://fixture-old-gateway',
+    OPENCLAW_GATEWAY_PASSWORD: secret,
+  };
   const commandCalls = [];
   const io = {
     stdout: { value: '', write(value) { this.value += value; } },
@@ -210,6 +215,20 @@ async function test() {
       assert.deepEqual(JSON.parse(options.input), call);
       return { status: 0, stdout: '{"status":"ok"}\n', stderr: '' };
     }
+    if (argv[0] === 'cp') {
+      assert.equal(fs.readFileSync(argv[1], 'utf8'),
+        fs.readFileSync(path.join(__dirname, '..', 'scripts', 'openclaw-native-cli-runner.cjs'), 'utf8'));
+      assert.match(argv[2], /^fixture-app:\/app\/\.athena-native-cli-[a-f0-9-]{36}\/runner\.cjs$/);
+      assert.equal(options.env.OPENCLAW_GATEWAY_URL, undefined);
+      assert.equal(options.env.OPENCLAW_GATEWAY_PASSWORD, undefined);
+      const localDirectory = path.dirname(argv[1]);
+      if (process.platform === 'linux') {
+        assert.equal(fs.statSync(localDirectory).mode & 0o777, 0o700);
+        assert.equal(fs.statSync(argv[1]).mode & 0o777, 0o644);
+      }
+      const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path');
+      if (pathKey) assert.equal(options.env[pathKey], process.env[pathKey]);
+    }
     return { status: 0, stdout: '', stderr: '' };
   };
   assert.equal(main(args, execute, env, io), 0);
@@ -220,10 +239,13 @@ async function test() {
   assert.deepEqual(commandCalls[2].argv.slice(0, 4), ['exec', '-i', 'fixture-app', 'node']);
   assert.equal(commandCalls[3].argv[2], 'rm');
   assert.equal(commandCalls[4].argv[2], 'rmdir');
+  assert.equal(fs.existsSync(commandCalls[1].argv[1]), false);
+  assert.equal(fs.existsSync(path.dirname(commandCalls[1].argv[1])), false);
   const allArguments = commandCalls.flatMap(entry => entry.argv).join(' ');
   const allInput = commandCalls.map(entry => entry.options.input || '').join('\n');
   assert(!allArguments.includes(secret));
   assert(!allInput.includes(secret));
+  assert(!JSON.stringify(commandCalls.map(entry => entry.options.env)).includes(secret));
   assert(!io.stdout.value.includes(secret));
   assert(!io.stderr.value.includes(secret));
   assert.equal(io.stdout.value, '{"status":"ok"}\n');
@@ -236,6 +258,8 @@ async function test() {
     return argv[0] === 'cp' ? { status: 1, stderr: secret } : { status: 0, stdout: '', stderr: '' };
   }, env, io), error => error.code === 'NATIVE_RUNNER_COPY_FAILED' && !error.message.includes(secret));
   assert.equal(failedCopyCalls.length, 4);
+  assert.equal(fs.existsSync(failedCopyCalls[1][1]), false);
+  assert.equal(fs.existsSync(path.dirname(failedCopyCalls[1][1])), false);
   const failedRunnerOut = { value: '', write(value) { this.value += value; } };
   const failedRunnerErr = { value: '', write(value) { this.value += value; } };
   assert.throws(() => main(args, (_command, argv) => argv[0] === 'exec' && argv.includes('node')
@@ -325,10 +349,21 @@ async function test() {
         assert.deepEqual(Object.keys(request).sort(), ['file', 'operation']);
         assert.equal(request.operation, 'cacheConnection');
         remoteConnection = request.file;
+        assert.match(remoteConnection, /^\/app\/\.athena-native-cli-[a-f0-9-]{36}\/connection\.json$/);
         assert(!options.input.includes(secret));
         return { status: 0, stdout: '{"cached":true}\n', stderr: '' };
       }
+      if (argv[0] === 'cp' && argv[1] !== `${appContainer}:${remoteConnection}`) {
+        assert.equal(fs.readFileSync(argv[1], 'utf8'),
+          fs.readFileSync(path.join(__dirname, '..', 'scripts', 'openclaw-native-cli-runner.cjs'), 'utf8'));
+        if (process.platform === 'linux') {
+          assert.equal(fs.statSync(path.dirname(argv[1])).mode & 0o777, 0o700);
+          assert.equal(fs.statSync(argv[1]).mode & 0o777, 0o644);
+        }
+        assert.equal(options.env.OPENCLAW_GATEWAY_PASSWORD, undefined);
+      }
       if (argv[0] === 'cp' && argv[1] === `${appContainer}:${remoteConnection}`) {
+        assert.equal(options.env.OPENCLAW_GATEWAY_PASSWORD, undefined);
         fs.writeFileSync(argv[2], JSON.stringify({
           url: 'ws://fixture-gateway:18789', password: secret,
         }), { mode: 0o600 });
@@ -341,6 +376,7 @@ async function test() {
     });
     assert.equal(refreshCalls.length, 6);
     assert.deepEqual(refreshCalls.map(call => call.argv[0]), ['exec', 'cp', 'exec', 'cp', 'exec', 'exec']);
+    assert.equal(fs.existsSync(refreshCalls[1].argv[1]), false);
     assert(!refreshCalls.flatMap(call => call.argv).join(' ').includes(secret));
     assert(!refreshCalls.map(call => call.options.input || '').join('\n').includes(secret));
     assert.deepEqual(fs.readdirSync(refreshRoot).sort(), ['native-gate-secret.json', 'recovery']);
