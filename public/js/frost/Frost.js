@@ -2129,12 +2129,18 @@ async function setupVoice() {
     }
 
     function visibleWidgetColumnCount(side) {
-      const cap = window.matchMedia('(min-width: 4800px)').matches ? 6
-        : window.matchMedia('(min-width: 4200px)').matches ? 5
-        : window.matchMedia('(min-width: 3600px)').matches ? 4
-        : window.matchMedia('(min-width: 3000px)').matches ? 3
-        : window.matchMedia('(min-width: 1280px)').matches ? 2 : 1;
-      return Math.min(columnPreferences[side], cap);
+      if (window.innerWidth < 1280) return 1;
+      // Reserve chat, surface gutters and rail borders/padding, then share the
+      // remaining width fairly using a 160px minimum and 12px column gap.
+      const slots = Math.max(2, Math.floor((window.innerWidth - 320 - 96 - 50 + 24) / 172));
+      const counts = { left: 1, right: 1 };
+      for (let used = 2; used < slots; used++) {
+        const eligible = ['left', 'right'].filter(name => counts[name] < columnPreferences[name]);
+        if (!eligible.length) break;
+        const next = eligible.reduce((a, b) => counts[a] <= counts[b] ? a : b);
+        counts[next]++;
+      }
+      return counts[side];
     }
 
     function widgetColumns(rail) {
@@ -2200,6 +2206,7 @@ async function setupVoice() {
     function refreshWidgetColumns() {
       for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
         const count = visibleWidgetColumnCount(side);
+        surface.style.setProperty(`--frost-cc-${side}-columns`, String(count));
         const placements = [];
         for (const panel of Array.from(rail.querySelectorAll('.frost-cc-widget'))) {
           const span = panel.dataset.widgetResizable === 'true' && savedWidgetLayout[panel.dataset.widgetId]?.span === 2 ? 2 : 1;
@@ -4200,9 +4207,7 @@ async function setupVoice() {
     surface.appendChild(main);
     surface.appendChild(railRight);
     reflowWidgetColumns();
-    for (const query of ['(min-width: 1280px)', '(min-width: 3000px)', '(min-width: 3600px)', '(min-width: 4200px)', '(min-width: 4800px)']) {
-      window.matchMedia(query).addEventListener('change', reflowWidgetColumns);
-    }
+    window.addEventListener('resize', reflowWidgetColumns);
 
     const layoutRetry = document.createElement('button');
     const setCatalogButtonLabel = (text) => {

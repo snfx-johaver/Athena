@@ -19,10 +19,18 @@ const layout = block('    function visibleWidgetColumnCount(side)', '    functio
 const settings = block("    const columnSettings = document.createElement('fieldset');",
   "    weatherPanel.dataset.widgetReady = 'false';");
 const grid = read('public/js/frost/widgetGrid.js').replace(/^export /gm, '');
+const app = read('public/js/app.js');
+const speaker = app.match(/      function frostSpeakerIcon\(muted\) \{[\s\S]*?\n      \}/);
+assert.ok(speaker, 'Missing real speaker icon');
+const microphoneStart = app.indexOf('        var microphoneIcon = ');
+const microphoneEnd = app.indexOf('\n        muteBtn.innerHTML', microphoneStart);
+assert.ok(microphoneStart >= 0 && microphoneEnd > microphoneStart, 'Missing real microphone icon');
+const microphoneDefinition = app.slice(microphoneStart, microphoneEnd);
 const html = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Offline widget column controls</title>
 <style>${read('public/ui/styles/tokens.css')}
 ${read('public/ui/styles/base.css')}
+${read('public/css/style.css')}
 ${read('public/ui/styles/frost-command-center.css')}</style></head>
 <body class="frost-cc-active frost-cc-mode-command-center">
 <div class="frost-cc-surface">
@@ -78,12 +86,14 @@ window.widgetColumnControl = async (left, right, spanning = false) => {
   const result = { viewport: innerWidth, preferences: { ...columnPreferences }, writes,
     stored: JSON.parse(localStorage.getItem('frost-command-center-columns-v1')),
     surface: surface.getBoundingClientRect().width,
-    main: document.querySelector('.frost-cc-main').getBoundingClientRect().width };
+    main: document.querySelector('.frost-cc-main').getBoundingClientRect().width,
+    mainBounds: (() => { const r = document.querySelector('.frost-cc-main').getBoundingClientRect(); return { left: r.left, right: r.right }; })() };
   for (const [side, rail] of [['left', railLeft], ['right', railRight]]) {
     result[side] = {
       columns: [...rail.children].filter(column => !column.hidden).length,
       tracks: getComputedStyle(rail).gridTemplateColumns,
       width: rail.getBoundingClientRect().width,
+      bounds: (() => { const r = rail.getBoundingClientRect(); return { left: r.left, right: r.right }; })(),
       widgets: [...rail.querySelectorAll('.frost-cc-widget')].map(panel => ({
         width: panel.getBoundingClientRect().width,
         x: panel.getBoundingClientRect().x,
@@ -94,8 +104,6 @@ window.widgetColumnControl = async (left, right, spanning = false) => {
   return result;
 };
 window.checkWidgetColumns = async () => {
-  const cap = innerWidth >= 4800 ? 6 : innerWidth >= 4200 ? 5 : innerWidth >= 3600 ? 4
-    : innerWidth >= 3000 ? 3 : innerWidth >= 1280 ? 2 : 1;
   const check = (condition, message) => { if (!condition) throw new Error(message); };
   const results = [];
   for (const [left, right, spanning] of [[1, 1, false], [2, 1, false], [1, 2, false],
@@ -104,8 +112,10 @@ window.checkWidgetColumns = async () => {
     check(Math.abs(result.surface - innerWidth) < 2, 'Surface must cover the real viewport');
     check(result.stored.left === left && result.stored.right === right, 'Settings change must persist both maxima');
     for (const [side, count] of [['left', left], ['right', right]]) {
-      const visible = Math.min(count, cap), rail = result[side];
-      check(rail.columns === visible, side + ': DOM column count disagrees with preference/cap');
+      const rail = result[side], visible = rail.columns;
+      check(visible >= 1 && visible <= count, side + ': DOM column count exceeds preference');
+      if (innerWidth < 1280) check(visible === 1, side + ': narrow screen must use one column');
+      if (innerWidth >= 3000) check(visible === count, side + ': available width must honor preference');
       if (innerWidth >= 1280) {
         check(rail.tracks.split(' ').length === visible, side + ': CSS track count disagrees with DOM');
         const positions = new Set(rail.widgets.map(widget => Math.round(widget.x)));
@@ -120,7 +130,56 @@ window.checkWidgetColumns = async () => {
       }
     }
     if (innerWidth > 1120) check(result.main <= 721 && result.main >= 300, 'Chat reading width must remain usable and capped');
+    if (innerWidth > 1120) {
+      check(result.left.bounds.left >= 0 && result.right.bounds.right <= innerWidth,
+        'Rails must fit inside the viewport');
+      check(result.left.bounds.right <= result.mainBounds.left && result.mainBounds.right <= result.right.bounds.left,
+        'Rails and chat must not overlap');
+    }
     results.push(result);
+  }
+  return results;
+};
+${speaker[0]}
+function fixtureMicrophoneIcon(muted) {
+${microphoneDefinition}
+  return microphoneIcon;
+}
+window.checkVoiceIcons = () => {
+  const results = [];
+  for (const context of ['orb', 'panel']) {
+    const host = document.createElement('div');
+    host.className = context === 'orb' ? 'frost-orb' : 'frost-panel-orb';
+    host.style.display = 'block';
+    if (context === 'panel') host.style.transform = 'none';
+    document.body.appendChild(host);
+    for (const muted of [false, true]) {
+      for (const kind of ['speaker', 'mic']) {
+        const button = document.createElement('button');
+        button.className = 'frost-mute-btn frost-' + kind + '-mute'
+          + (context === 'panel' ? (kind === 'mic' ? ' frost-voice-mute' : ' frost-voice-speaker-mute') : '');
+        if (context === 'orb') button.style.display = 'flex';
+        button.innerHTML = kind === 'mic' ? fixtureMicrophoneIcon(muted) : frostSpeakerIcon(muted);
+        host.appendChild(button);
+        const svg = button.querySelector('svg');
+        const buttonRect = button.getBoundingClientRect(), svgRect = svg.getBoundingClientRect();
+        if (buttonRect.width < 10 || buttonRect.height < 10 || svgRect.width < 5 || svgRect.height < 5) {
+          throw new Error(context + ' ' + kind + ' icon is not measurable');
+        }
+        const box = svg.getBBox(), matrix = svg.getScreenCTM();
+        const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(matrix);
+        const center = { x: buttonRect.x + buttonRect.width / 2, y: buttonRect.y + buttonRect.height / 2 };
+        const offset = { x: point.x - center.x, y: point.y - center.y };
+        if (Math.abs(svgRect.x + svgRect.width / 2 - center.x) > 0.1
+            || Math.abs(svgRect.y + svgRect.height / 2 - center.y) > 0.1
+            || Math.abs(offset.x) > 1 || Math.abs(offset.y) > 1) {
+          throw new Error(context + ' ' + kind + ' icon off center: ' + JSON.stringify(offset));
+        }
+        results.push({ context, kind, muted, offset });
+        button.remove();
+      }
+    }
+    host.remove();
   }
   return results;
 };
@@ -136,5 +195,5 @@ const server = http.createServer((request, response) => {
 });
 server.listen(0, '127.0.0.1', () => {
   console.log(`Offline widget fixture: http://127.0.0.1:${server.address().port}`);
-  console.log('In Browser, resize to 560, 1120, 1280, 1920, 3000, 3600, 4200, 4800 and 5120px, then await checkWidgetColumns().');
+  console.log('In Browser, resize to 560, 1120, 1280, 1920, 3000, 3355, 3600, 4200, 4800 and 5120px, then await checkWidgetColumns().');
 });

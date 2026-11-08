@@ -766,7 +766,7 @@ check('Website Sections titles share the Infrastructure subcard type size', () =
   assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*0\.8rem;\s*\}/);
 });
 
-function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
+function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }, source = frost) {
   let width = 3440;
   const makeRail = () => {
     const classes = new Set();
@@ -835,8 +835,8 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
   }));
   let click;
   let stored;
-  const layoutStart = frost.indexOf('    function widgetRail(panel)');
-  const layoutEnd = frost.indexOf('    function setWidgetMinimized(', layoutStart);
+  const layoutStart = source.indexOf('    function widgetRail(panel)');
+  const layoutEnd = source.indexOf('    function setWidgetMinimized(', layoutStart);
   const actionStart = frost.indexOf("    catalogList.addEventListener('click'");
   const actionEnd = frost.indexOf('    async function refreshWidgetCatalog()', actionStart);
   const dropStart = frost.indexOf('    let draggedWidget = null;');
@@ -858,7 +858,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
      const floatingWidgets = { contains() { return false; }, attach() {}, release() {} };
      const visualWidgets = { sync() {} };
      const widgetGrid = { layout() {} };
-     ${frost.slice(layoutStart, layoutEnd)}
+     ${source.slice(layoutStart, layoutEnd)}
      ${frost.slice(frost.indexOf('    function removeWidget('), frost.indexOf('    function registerWidget('))}
      ${frost.slice(actionStart, actionEnd)}
      ${frost.slice(dropStart, dropEnd)}
@@ -873,6 +873,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }) {
       elementFromPoint() { return pointTarget; },
     },
     {
+      get innerWidth() { return width; },
       matchMedia: query => ({ matches: width >= Number(query.match(/\d+/)[0]) }),
       addEventListener() {},
     });
@@ -1061,8 +1062,8 @@ check('six-column maxima save independently and columns four through six survive
   for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
   h.persistWidgetLayout();
   const saved = JSON.stringify(h.saved());
-  for (const [width, expected] of [[1279, 1], [1280, 2], [2999, 2], [3000, 3],
-    [3599, 3], [3600, 4], [4199, 4], [4200, 5], [4799, 5], [4800, 6]]) {
+  for (const [width, expected] of [[1279, 1], [1280, 2], [1600, 3], [1900, 4],
+    [2200, 5], [3000, 6], [3355, 6], [4800, 6]]) {
     h.resize(width);
     assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, expected);
     assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, expected - 1));
@@ -1077,24 +1078,18 @@ check('six-column maxima save independently and columns four through six survive
 
 check('responsive rails honor independent saved maxima and existing column widths', () => {
   assert.doesNotMatch(css, /--frost-cc-auto-columns/);
-  assert.match(css, /--frost-cc-left-columns:\s*min\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-column-cap\)\)/);
-  assert.match(css, /--frost-cc-right-columns:\s*min\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-left-columns:\s*1/);
+  assert.match(css, /--frost-cc-right-columns:\s*1/);
   assert.match(css, /--frost-cc-measure:\s*clamp\(0px, 100%, 720px\)/);
   assert.match(css, /--frost-cc-rail-w:\s*clamp\(250px, 16vw, 360px\)/);
   assert.match(css, /--frost-cc-left-w:\s*calc\(var\(--frost-cc-rail-w\) \+ \(var\(--frost-cc-left-columns\) - 1\) \* 272px\)/);
-  assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\.frost-cc-surface \{\s*--frost-cc-column-cap: 2;/);
-  assert.ok(frost.includes("'(min-width: 1280px)'"));
-  assert.match(frost, /return Math\.min\(columnPreferences\[side\], cap\);/);
+  assert.match(frost, /surface\.style\.setProperty\(`--frost-cc-\$\{side\}-columns`, String\(count\)\)/);
   assert.match(frost, /const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;/);
   assert.match(frost, /const needsAttachedRebalance = visibleColumns > 1 && panels\.length > 1/);
-  assert.ok(frost.includes("for (const query of ['(min-width: 1280px)'"));
-  assert.match(css, /minmax\(0, var\(--frost-cc-left-w\)\)[\s\S]*minmax\(0, var\(--frost-cc-measure\)\)[\s\S]*minmax\(0, var\(--frost-cc-right-w\)\)/);
+  assert.ok(frost.includes("window.addEventListener('resize', reflowWidgetColumns)"));
+  assert.match(css, /minmax\(var\(--frost-cc-left-min\), var\(--frost-cc-left-w\)\)[\s\S]*minmax\(320px, var\(--frost-cc-measure\)\)[\s\S]*minmax\(var\(--frost-cc-right-min\), var\(--frost-cc-right-w\)\)/);
   assert.match(css, /\.frost-cc-surface \{ justify-content: center; \}/);
-  assert.match(css, /@media \(min-width: 3000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 3;/);
-  for (const [width, cap] of [[3600, 4], [4200, 5], [4800, 6]]) {
-    assert.ok(css.includes(`@media (min-width: ${width}px) {\n  .frost-cc-surface { --frost-cc-column-cap: ${cap}; }`));
-    assert.ok(frost.includes(`'(min-width: ${width}px)'`));
-  }
+  assert.doesNotMatch(css, /--frost-cc-column-cap/);
   assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
   assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
   assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
@@ -1157,17 +1152,32 @@ check('wide screens preserve an existing one-column choice instead of forcing tw
   assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 0));
 });
 
-check('changing either maximum changes only that side across every responsive cap', () => {
-  for (const [width, cap] of [[1279, 1], [1280, 2], [3000, 3], [3600, 4], [4200, 5], [4800, 6]]) {
+check('column allocation honors both maxima and the shared width budget', () => {
+  for (const width of [1279, 1280, 1600, 2000, 2400, 3000, 3355, 4800]) {
     for (let left = 1; left <= 6; left++) {
       for (let right = 1; right <= 6; right++) {
         const h = layoutHarness({}, { left, right });
         h.resize(width);
-        assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, Math.min(left, cap));
-        assert.equal(h.widgetColumns(h.railRight).filter(column => !column.hidden).length, Math.min(right, cap));
+        const l = h.widgetColumns(h.railLeft).filter(column => !column.hidden).length;
+        const r = h.widgetColumns(h.railRight).filter(column => !column.hidden).length;
+        assert.ok(l >= 1 && l <= left && r >= 1 && r <= right);
+        if (width < 1280) assert.deepEqual([l, r], [1, 1]);
+        else assert.ok(l + r <= Math.max(2, Math.floor((width - 442) / 172)));
+        if (width === 3355) assert.deepEqual([l, r], [left, right]);
       }
     }
   }
+});
+
+check('3355px controls reject a planted three-column maximum', () => {
+  const mutant = frost.replace('return counts[side];', 'return Math.min(counts[side], 3);');
+  assert.notEqual(mutant, frost, 'Column cap mutation must land');
+  const h = layoutHarness({}, { left: 6, right: 6 }, mutant);
+  h.resize(3355);
+  assert.throws(() => assert.deepEqual([
+    h.widgetColumns(h.railLeft).filter(column => !column.hidden).length,
+    h.widgetColumns(h.railRight).filter(column => !column.hidden).length,
+  ], [6, 6]), assert.AssertionError);
 });
 
 check('independent column placement moves Weather below Clock without moving other columns', () => {
@@ -1214,7 +1224,7 @@ check('responsive column merging restores assignments and legacy flat layouts mi
   assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure']);
   assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather']);
   assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
-  h.resize(2560);
+  h.resize(1280);
   assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather', 'github']);
   h.resize(390);
   assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure', 'weather', 'github']);
