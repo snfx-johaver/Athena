@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { searchSearxng } = require('../lib/searxngSearch');
+const { transcriptionLanguage, allowedTranscriptionLanguages } = require('../lib/transcriptionLanguage');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -102,9 +103,10 @@ async function main() {
       getSttBase: () => '', getCoquiTtsUrl: () => '', getKokoroTtsUrl: () => '',
       getSttRoute: () => speechMode || 'local', getTtsRoute: () => speechMode || 'coqui',
       getOpenAIKey: () => '', getFrostEnabled: () => true,
-      transcriptionLanguage: () => 'en', previewText: () => 'fixture',
+      transcriptionLanguage, allowedTranscriptionLanguages, previewText: () => 'fixture',
       readJSON: () => ({ integrations: {} }), process: { env: {} }, Buffer,
       fetch: noNetwork, console: { log() {}, error: noNetwork },
+      logger: { info: (...args) => assert.fail(`Unexpected proxy failure log: ${JSON.stringify(args)}`) },
     });
     vm.runInContext(server.slice(start, end + 4), context);
     const response = {
@@ -113,6 +115,12 @@ async function main() {
       json(payload) { this.payload = payload; return this; },
       setHeader() {},
     };
+    if (route === '/api/ai/transcribe' && !speechMode) {
+      delete context.allowedTranscriptionLanguages;
+      await assert.rejects(handler({ body, query: {}, id: 'fixture' }, response),
+        /Unexpected proxy failure log/, 'A missing route dependency must fail, not become an unavailable-service result');
+      context.allowedTranscriptionLanguages = allowedTranscriptionLanguages;
+    }
     await handler({ body, query: {}, id: 'fixture' }, response);
     assert.equal(response.statusCode, 424, route + ' must report missing configuration');
     assert.equal(response.payload.reason, 'not_configured');
