@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.48.2](https://github.com/snfx-johaver/Athena/compare/v5.48.1...v5.48.2) (2026-11-08)
+
+
+### Fixed
+
+* **frost:** fit selected widget columns to available width ([#331](https://github.com/snfx-johaver/Athena/issues/331)) ([6b0c617](https://github.com/snfx-johaver/Athena/commit/6b0c6172b66cc59badb9e13046df0af41f176eae))
+
 ## [5.48.1](https://github.com/snfx-johaver/Athena/compare/v5.48.0...v5.48.1) (2026-11-08)
 
 ## [5.48.0](https://github.com/snfx-johaver/Athena/compare/v5.47.4...v5.48.0) (2026-11-08)
