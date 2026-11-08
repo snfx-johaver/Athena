@@ -127,7 +127,26 @@ async function test() {
   assert.equal(await runCli(JSON.stringify(call), failedCliDeps, { stdout: failedOut, stderr: failedErr }), 1);
   assert(!failedOut.value.includes(secret));
   assert(!failedErr.value.includes(secret));
-  assert.equal(failedErr.value, 'Native Gateway request failed\n');
+  assert.equal(failedErr.value, 'Native Gateway runner failure [GATEWAY_REQUEST_FAILED]\n');
+
+  const failedSettingsDeps = dependencies({
+    pool: {
+      query: async () => { throw new Error(secret); },
+      end: async () => {},
+    },
+  });
+  const failedSettingsErr = { value: '', write(value) { this.value += value; } };
+  assert.equal(await runCli(JSON.stringify(call), failedSettingsDeps,
+    { stdout: failedOut, stderr: failedSettingsErr }), 1);
+  assert.equal(failedSettingsErr.value, 'Native Gateway runner failure [SETTINGS_RESOLUTION_FAILED]\n');
+  assert(!failedSettingsErr.value.includes(secret));
+
+  const failedConnectDeps = dependencies({ connectGateway: async () => { throw new Error(secret); } });
+  const failedConnectErr = { value: '', write(value) { this.value += value; } };
+  assert.equal(await runCli(JSON.stringify(call), failedConnectDeps,
+    { stdout: failedOut, stderr: failedConnectErr }), 1);
+  assert.equal(failedConnectErr.value, 'Native Gateway runner failure [GATEWAY_CONNECT_FAILED]\n');
+  assert(!failedConnectErr.value.includes(secret));
 
   let writtenConnection;
   const cacheFs = {
@@ -208,6 +227,21 @@ async function test() {
   assert(!io.stdout.value.includes(secret));
   assert(!io.stderr.value.includes(secret));
   assert.equal(io.stdout.value, '{"status":"ok"}\n');
+
+  assert.throws(() => main(args, () => ({ status: 1, stderr: secret }), env, io),
+    error => error.code === 'NATIVE_TEMP_CREATE_FAILED' && !error.message.includes(secret));
+  const failedCopyCalls = [];
+  assert.throws(() => main(args, (_command, argv) => {
+    failedCopyCalls.push(argv);
+    return argv[0] === 'cp' ? { status: 1, stderr: secret } : { status: 0, stdout: '', stderr: '' };
+  }, env, io), error => error.code === 'NATIVE_RUNNER_COPY_FAILED' && !error.message.includes(secret));
+  assert.equal(failedCopyCalls.length, 4);
+  const failedRunnerOut = { value: '', write(value) { this.value += value; } };
+  const failedRunnerErr = { value: '', write(value) { this.value += value; } };
+  assert.throws(() => main(args, (_command, argv) => argv[0] === 'exec' && argv.includes('node')
+    ? { status: 1, stderr: 'Native Gateway runner failure [GATEWAY_CONNECT_FAILED]\n' }
+    : { status: 0, stdout: '', stderr: '' }, env, { stdout: failedRunnerOut, stderr: failedRunnerErr }),
+  error => error.code === 'RUNNER_GATEWAY_CONNECT_FAILED' && !error.message.includes(secret));
 
   const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-native-cli-'));
   try {

@@ -8,6 +8,30 @@ const SETTINGS_QUERY = `SELECT scope, setting_key, value FROM instance_settings
      OR (scope = 'secrets' AND setting_key = 'integrations')`;
 const REQUIRED_SCOPES = ['operator.read'];
 const MAX_INPUT_BYTES = 8 * 1024 * 1024;
+const RUNNER_FAILURE_CODES = new Set([
+  'RUNNER_INPUT_INVALID',
+  'RUNNER_DEPENDENCY_LOAD_FAILED',
+  'RUNNER_OPERATION_FAILED',
+  'SETTINGS_RESOLUTION_FAILED',
+  'GATEWAY_CONNECT_FAILED',
+  'GATEWAY_METHOD_UNAVAILABLE',
+  'GATEWAY_REQUEST_FAILED',
+  'CACHE_SETTINGS_RESOLUTION_FAILED',
+]);
+
+function failure(code) {
+  const error = new Error('Native Gateway request failed');
+  error.code = code;
+  return error;
+}
+
+async function stage(code, operation) {
+  try {
+    return await operation();
+  } catch {
+    throw failure(code);
+  }
+}
 
 function validateCall(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -72,18 +96,23 @@ function redactSecret(value, secret) {
 async function runGatewayCall(value, dependencies) {
   let gateway;
   try {
-    const call = validateCall(value);
-    const env = await resolveGatewayEnv(dependencies);
-    gateway = await dependencies.connectGateway({
+    let call;
+    try { call = validateCall(value); } catch { throw failure('RUNNER_INPUT_INVALID'); }
+    const env = await stage('SETTINGS_RESOLUTION_FAILED', () => resolveGatewayEnv(dependencies));
+    gateway = await stage('GATEWAY_CONNECT_FAILED', () => dependencies.connectGateway({
       env,
       dataDir: '/app/data',
       scopes: REQUIRED_SCOPES,
-    });
+    }));
     if (!Array.isArray(gateway.methods) || !gateway.methods.includes(call.method)) {
-      throw new Error('Gateway method is not advertised');
+      throw failure('GATEWAY_METHOD_UNAVAILABLE');
     }
-    const response = await gateway.request(call.method, call.params, call.timeoutMs);
+    const response = await stage('GATEWAY_REQUEST_FAILED',
+      () => gateway.request(call.method, call.params, call.timeoutMs));
     return redactSecret(response, env.OPENCLAW_GATEWAY_PASSWORD);
+  } catch (error) {
+    if (RUNNER_FAILURE_CODES.has(error?.code)) throw error;
+    throw failure('RUNNER_OPERATION_FAILED');
   } finally {
     try {
       gateway?.stop();
@@ -108,7 +137,7 @@ async function cacheGatewayConnection(value, dependencies) {
     if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o700) {
       throw new Error('Private recovery-cache directory is invalid');
     }
-    const env = await resolveGatewayEnv(dependencies);
+    const env = await stage('CACHE_SETTINGS_RESOLUTION_FAILED', () => resolveGatewayEnv(dependencies));
     const url = new URL(env.OPENCLAW_GATEWAY_URL);
     if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password
         || env.OPENCLAW_GATEWAY_URL.length > 4096
@@ -148,10 +177,16 @@ function loadDependencies() {
 }
 
 async function runCli(input, dependencies, io) {
+  let request;
   try {
     const bytes = Buffer.byteLength(input, 'utf8');
     if (bytes > MAX_INPUT_BYTES) throw new Error('Gateway request exceeds the input limit');
-    const request = JSON.parse(input);
+    request = JSON.parse(input);
+  } catch {
+    io.stderr.write('Native Gateway runner failure [RUNNER_INPUT_INVALID]\n');
+    return 1;
+  }
+  try {
     const cached = request?.operation === 'cacheConnection';
     const result = cached
       ? { cached: await cacheGatewayConnection(request, dependencies) }
@@ -160,21 +195,31 @@ async function runCli(input, dependencies, io) {
     if (output === undefined) throw new Error('Gateway returned a non-JSON result');
     io.stdout.write(`${output}\n`);
     return 0;
-  } catch {
-    io.stderr.write('Native Gateway request failed\n');
+  } catch (error) {
+    const code = RUNNER_FAILURE_CODES.has(error?.code) ? error.code : 'RUNNER_OPERATION_FAILED';
+    io.stderr.write(`Native Gateway runner failure [${code}]\n`);
     return 1;
   }
 }
 
 async function main() {
+  let input;
   try {
-    const input = readBoundedInput();
-    const dependencies = loadDependencies();
-    process.exitCode = await runCli(input, dependencies, process);
+    input = readBoundedInput();
   } catch {
-    process.stderr.write('Native Gateway runner could not start\n');
+    process.stderr.write('Native Gateway runner failure [RUNNER_INPUT_INVALID]\n');
     process.exitCode = 1;
+    return;
   }
+  let dependencies;
+  try {
+    dependencies = loadDependencies();
+  } catch {
+    process.stderr.write('Native Gateway runner failure [RUNNER_DEPENDENCY_LOAD_FAILED]\n');
+    process.exitCode = 1;
+    return;
+  }
+  process.exitCode = await runCli(input, dependencies, process);
 }
 
 if (require.main === module) {

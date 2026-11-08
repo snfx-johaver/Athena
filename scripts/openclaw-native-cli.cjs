@@ -14,6 +14,18 @@ const MAX_CACHED_PARAM_BYTES = 64 * 1024;
 const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const CONTAINER_ID = /^[a-f0-9]{64}$/;
 const NATIVE_READ_METHODS = new Set(['sessions.list', 'status']);
+const RUNNER_FAILURE_CODES = new Set([
+  'RUNNER_INPUT_INVALID', 'RUNNER_DEPENDENCY_LOAD_FAILED', 'SETTINGS_RESOLUTION_FAILED',
+  'GATEWAY_CONNECT_FAILED', 'GATEWAY_METHOD_UNAVAILABLE', 'GATEWAY_REQUEST_FAILED',
+  'CACHE_SETTINGS_RESOLUTION_FAILED',
+]);
+const DIAGNOSTIC_CODES = new Set([
+  ...[...RUNNER_FAILURE_CODES].map(code => `RUNNER_${code}`),
+  'NATIVE_TEMP_CREATE_FAILED', 'NATIVE_RUNNER_COPY_FAILED', 'NATIVE_RUNNER_EXEC_FAILED',
+  'NATIVE_TEMP_CLEANUP_FAILED', 'CACHE_TEMP_CREATE_FAILED', 'CACHE_RUNNER_COPY_FAILED',
+  'CACHE_RUNNER_EXEC_FAILED', 'CACHE_CONNECTION_COPY_FAILED', 'CACHE_TEMP_CLEANUP_FAILED',
+  'CACHE_LOCAL_CLEANUP_FAILED', 'CACHED_NATIVE_RPC_FAILED',
+]);
 
 function parseGatewayCall(args) {
   if (!Array.isArray(args) || args.some(value => typeof value !== 'string')
@@ -62,15 +74,33 @@ function successful(result) {
   return Boolean(result && !result.error && result.status === 0);
 }
 
-function invoke(execute, args, options) {
+function invoke(execute, args, options, failureCode) {
   let result;
   try {
     result = execute('docker', args, options);
   } catch {
-    throw new Error('Docker operation failed');
+    const error = new Error('Docker operation failed');
+    error.code = failureCode;
+    throw error;
   }
-  if (!successful(result)) throw new Error('Docker operation failed');
+  if (!successful(result)) {
+    let code = failureCode;
+    const runnerFailure = typeof result?.stderr === 'string'
+      && result.stderr.trim().match(/^Native Gateway runner failure \[([A-Z_]{1,48})\]$/);
+    if (failureCode?.endsWith('_RUNNER_EXEC_FAILED') && runnerFailure
+        && RUNNER_FAILURE_CODES.has(runnerFailure[1])) {
+      code = `RUNNER_${runnerFailure[1]}`;
+    }
+    const error = new Error('Docker operation failed');
+    error.code = code;
+    throw error;
+  }
   return result;
+}
+
+function diagnosticMessage(error) {
+  const suffix = DIAGNOSTIC_CODES.has(error?.code) ? ` [${error.code}]` : '';
+  return `${error?.message || 'Native Gateway operation failed'}${suffix}`;
 }
 
 function findRunnerPath(moduleDirectory = __dirname) {
@@ -113,14 +143,16 @@ function main(args, execute = spawnSync, env = process.env, io = process) {
   let failure;
 
   try {
-    invoke(execute, ['exec', appContainer, 'mkdir', '-m', '700', remoteDirectory], dockerOptions);
+    invoke(execute, ['exec', appContainer, 'mkdir', '-m', '700', remoteDirectory],
+      dockerOptions, 'NATIVE_TEMP_CREATE_FAILED');
     directoryCreated = true;
-    invoke(execute, ['cp', resolvedRunnerPath, `${appContainer}:${remoteRunner}`], dockerOptions);
+    invoke(execute, ['cp', resolvedRunnerPath, `${appContainer}:${remoteRunner}`],
+      dockerOptions, 'NATIVE_RUNNER_COPY_FAILED');
     const result = invoke(execute, ['exec', '-i', appContainer, 'node', remoteRunner], {
       ...dockerOptions,
       input: JSON.stringify(call),
       timeout: call.timeoutMs + 15000,
-    });
+    }, 'NATIVE_RUNNER_EXEC_FAILED');
     output = result.stdout || '';
   } catch (error) {
     failure = error;
@@ -132,7 +164,7 @@ function main(args, execute = spawnSync, env = process.env, io = process) {
         ['exec', appContainer, 'rmdir', remoteDirectory],
       ]) {
         try {
-          invoke(execute, command, dockerOptions);
+          invoke(execute, command, dockerOptions, 'NATIVE_TEMP_CLEANUP_FAILED');
         } catch {
           cleanupFailed = true;
         }
@@ -254,13 +286,15 @@ function refreshCachedConnection(appContainer, credentialFile, expectedReviewHas
     stagingDirectory = fs.mkdtempSync(path.join(path.dirname(credentialFile), '.native-gate-secret-'));
     fs.chmodSync(stagingDirectory, 0o700);
     stagedConnection = path.join(stagingDirectory, 'connection.json');
-    invoke(execute, ['exec', appContainer, 'mkdir', '-m', '700', remoteDirectory], dockerOptions);
+    invoke(execute, ['exec', appContainer, 'mkdir', '-m', '700', remoteDirectory],
+      dockerOptions, 'CACHE_TEMP_CREATE_FAILED');
     directoryCreated = true;
-    invoke(execute, ['cp', resolvedRunnerPath, `${appContainer}:${remoteRunner}`], dockerOptions);
+    invoke(execute, ['cp', resolvedRunnerPath, `${appContainer}:${remoteRunner}`],
+      dockerOptions, 'CACHE_RUNNER_COPY_FAILED');
     const result = invoke(execute, ['exec', '-i', appContainer, 'node', remoteRunner], {
       ...dockerOptions,
       input: JSON.stringify({ operation: 'cacheConnection', file: remoteConnection }),
-    });
+    }, 'CACHE_RUNNER_EXEC_FAILED');
     let acknowledgement;
     try { acknowledgement = JSON.parse((result.stdout || '').trim()); } catch {
       throw new Error('Native recovery-cache acknowledgement is invalid');
@@ -268,7 +302,8 @@ function refreshCachedConnection(appContainer, credentialFile, expectedReviewHas
     if (acknowledgement?.cached !== true || Object.keys(acknowledgement).join(',') !== 'cached') {
       throw new Error('Native recovery-cache acknowledgement is invalid');
     }
-    invoke(execute, ['cp', `${appContainer}:${remoteConnection}`, stagedConnection], dockerOptions);
+    invoke(execute, ['cp', `${appContainer}:${remoteConnection}`, stagedConnection],
+      dockerOptions, 'CACHE_CONNECTION_COPY_FAILED');
     const stagedStat = fs.lstatSync(stagedConnection);
     if (!stagedStat.isFile() || stagedStat.isSymbolicLink()) {
       throw new Error('Native recovery-cache transfer is invalid');
@@ -287,7 +322,7 @@ function refreshCachedConnection(appContainer, credentialFile, expectedReviewHas
         ['exec', appContainer, 'rmdir', remoteDirectory],
       ]) {
         try {
-          invoke(execute, command, dockerOptions);
+          invoke(execute, command, dockerOptions, 'CACHE_TEMP_CLEANUP_FAILED');
         } catch {
           cleanupFailed = true;
         }
@@ -306,7 +341,10 @@ function refreshCachedConnection(appContainer, credentialFile, expectedReviewHas
       } catch {
         cleanupFailed = true;
       }
-      if (cleanupFailed) failure = new Error('Temporary native recovery-cache cleanup failed');
+      if (cleanupFailed) {
+        failure = new Error('Temporary native recovery-cache cleanup failed');
+        failure.code = 'CACHE_LOCAL_CLEANUP_FAILED';
+      }
     }
   }
   if (failure) throw failure;
@@ -349,7 +387,7 @@ function mainCached(args, execute = spawnSync, env = process.env, credentialFile
       OPENCLAW_GATEWAY_URL: connection.url,
       OPENCLAW_GATEWAY_PASSWORD: connection.password,
     },
-  });
+  }, 'CACHED_NATIVE_RPC_FAILED');
   let response;
   try {
     response = JSON.parse((result.stdout || '').trim());
@@ -364,7 +402,7 @@ if (require.main === module || module.id === '[stdin]') {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {
-    console.error(error.message);
+    console.error(diagnosticMessage(error));
     process.exitCode = 1;
   }
 }
