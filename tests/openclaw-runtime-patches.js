@@ -5,12 +5,34 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
-const { patchRelease: patchQualifiedRelease } = require('../integrations/openclaw/upgrade-runtime.cjs');
+const { patchRelease: patchQualifiedRelease, prepareCandidateRelease } =
+  require('../integrations/openclaw/upgrade-runtime.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
+  patchDeferredResultProjection2026111, OPENCLAW_2026_11_1_MODEL_RESULT,
+  transformDeferredResultProjection2026111, patchDeferredSearchExactOperation2026111,
+  patchUnknownDirectToolRecovery2026111,
   exactDeferredSearchMatches, patchDeferredSearchExactOperation, ORIGINAL_SEARCH_EXACT,
   patchUnknownDirectToolRecovery, ORIGINAL_UNKNOWN_DIRECT_TOOL, ORIGINAL_ADMISSION_RESOLUTION } =
   require('../integrations/openclaw/deferred-result-projection.cjs');
+const { CANDIDATE_2026_11_1: TERMINAL_CANDIDATE_2026_11_1, prepareDurableTerminalPatch2026111 } =
+  require('../integrations/openclaw/durable-terminal-receipts.cjs');
+const { CANDIDATE_2026_11_1: AUTHORITY_CANDIDATE_2026_11_1, prepareAgentRunAuthorityPatch2026111 } =
+  require('../integrations/openclaw/agent-run-authority.cjs');
+const { CANDIDATE_2026_11_1: CONTINUATION_CANDIDATE_2026_11_1,
+  prepareNativeContinuationProducerPatch2026111 } =
+  require('../integrations/openclaw/native-continuation-producer.cjs');
+const { CANDIDATE_2026_11_1: JOURNAL_CANDIDATE_2026_11_1,
+  prepareNativeContinuityJournalPatch2026111 } =
+  require('../integrations/openclaw/native-continuity-journal-patch.cjs');
+const { CANDIDATE_2026_11_1: RESET_CANDIDATE_2026_11_1,
+  prepareNativeContinuityResetPatch2026111 } =
+  require('../integrations/openclaw/native-continuation-reset.cjs');
+const { CANDIDATE_2026_11_1: MAINTENANCE_CANDIDATE_2026_11_1,
+  prepareMaintenanceConfigPatch2026111 } =
+  require('../integrations/openclaw/maintenance-config.cjs');
 const { resolveCompactionThinkingOverride, patchCompactionThinkingOverride,
+  patchCompactionThinkingOverride2026111,
+  transformCompactionThinkingOverride2026111,
   COMPACTION_APPLY_ANCHOR, COMPACTION_PREPARED_ANCHOR } =
   require('../integrations/openclaw/compaction-thinking-override.cjs');
 
@@ -116,10 +138,30 @@ function checkCompactionThinkingOverride() {
     });
   const original = compile(compactionSource);
   const changed = compile(patched);
+  const compactionSource2026111 = compactionSource
+    .replace('import { t as applyExtraParamsToAgent } from "./extra-params-BInExJXO.mjs";',
+      'import { t as applyExtraParamsToAgent } from "./extra-params--B6gQSPZ.mjs";')
+    .replace(COMPACTION_PREPARED_ANCHOR,
+      'modelCallUrgency: params.modelCallUrgency,\n      ' + COMPACTION_PREPARED_ANCHOR);
+  const patched2026111 = transformCompactionThinkingOverride2026111(compactionSource2026111);
+  assert.throws(() => patchCompactionThinkingOverride2026111(compactionSource2026111),
+    /Unqualified OpenClaw 2026\.11\.1 compaction bundle/);
+  const original2026111 = compile(compactionSource2026111);
+  const changed2026111 = compile(patched2026111);
+  assert.deepEqual(changed2026111(params).override, off.override,
+    'OpenClaw 2026.11.1 summary compaction keeps thinking disabled');
+  for (const broken of [
+    patched2026111,
+    compactionSource2026111 + compactionSource2026111,
+    compactionSource2026111.replace('modelCallUrgency: params.modelCallUrgency,', ''),
+    compactionSource2026111.replace('from "./extra-params--B6gQSPZ.mjs";', 'from "./unknown.mjs";'),
+  ]) assert.throws(() => transformCompactionThinkingOverride2026111(broken), /Expected unmodified/);
   for (const level of ['low', 'high', undefined]) {
     const p = { ...params, thinkLevel: level };
     assert.equal(JSON.stringify(changed(p)), JSON.stringify(original(p)),
       'Summary on/default must stay byte-for-byte equivalent');
+    assert.equal(JSON.stringify(changed2026111(p)), JSON.stringify(original2026111(p)),
+      'OpenClaw 2026.11.1 summary on/default stay byte-for-byte equivalent');
   }
   const unsupported = { ...params, provider: 'unknown',
     effectiveModel: { ...model, provider: 'unknown', compat: undefined } };
@@ -202,6 +244,10 @@ async function prepareToolCallExecution() {}`;
 
 async function checkUnknownDirectToolRecovery(source = admissionSource) {
   const patched = patchUnknownDirectToolRecovery(source);
+  if (source === admissionSource) {
+    assert.throws(() => patchUnknownDirectToolRecovery2026111(source),
+      /Unqualified OpenClaw 2026\.11\.1 agent-core bundle/);
+  }
   const region = (text, start, end) => {
     const a = text.indexOf(start), z = text.indexOf(end, a);
     assert.ok(a >= 0 && z > a, 'Native admission extraction anchors must exist');
@@ -381,6 +427,52 @@ async function checkDeferredProjection() {
   assert.deepEqual(projectedImages, [image], 'Native separate image channel retained');
   assert.equal(imageWrapped.details.result, imageResult, 'Native image result custody retained');
   assert.deepEqual(JSON.parse(JSON.parse(imageWrapped.content[0].text).result.content[0].text), details);
+  const deferredSource2026111 = `async function invoke(inputResult, formatToolSearchControlResult,
+    copyInternalToolResultState, resolveToolResultFailureKind) {
+  const call = { id: 'fixture' };
+  const runtime = { call: async () => inputResult };
+  const callResult = await runtime.call(call.id, call.input, {});
+${OPENCLAW_2026_11_1_MODEL_RESULT}
+  const controlResult = formatToolSearchControlResult({ tool: callResult.tool, result: modelResult }, { images });
+  const failureKind = resolveToolResultFailureKind(callResult.result);
+  return copyInternalToolResultState(controlResult, {
+    ...controlResult,
+    details: failureKind ? { ...callResult, status: failureKind } : callResult
+  });
+}`;
+  const patched2026111 = transformDeferredResultProjection2026111(deferredSource2026111);
+  assert.throws(() => patchDeferredResultProjection2026111(deferredSource2026111),
+    /Unqualified OpenClaw 2026\.11\.1 tool-search bundle/);
+  assert.throws(() => patchDeferredSearchExactOperation2026111(deferredSource2026111),
+    /Unqualified OpenClaw 2026\.11\.1 tool-search bundle/);
+  const invoke2026111 = vm.compileFunction(`${patched2026111}\nreturn invoke;`)();
+  for (const candidateDetails of [details, { ...details, unrepresented: 'keep this metadata' }]) {
+    const candidateResult = { content: [{ type: 'text', text: JSON.stringify(details) }], details: candidateDetails,
+      isError: true };
+    const candidateWrapped = await invoke2026111({ tool: { id: 'candidate' }, result: candidateResult },
+      value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] }),
+      (_from, value) => value, () => undefined);
+    const candidateProjection = JSON.parse(candidateWrapped.content[0].text).result;
+    if (candidateDetails === details) assert.equal(Object.hasOwn(candidateProjection, 'details'), false);
+    else assert.deepEqual(candidateProjection.details, candidateDetails,
+      'OpenClaw 2026.11.1 preserves details not represented verbatim in text');
+  }
+  const candidateImage = { type: 'image', data: 'candidate-image' };
+  let candidateImages;
+  await invoke2026111({ tool: { id: 'candidate-image' },
+    result: { ...result, content: [...result.content, candidateImage] } },
+  (value, options) => {
+    candidateImages = options.images;
+    return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+  }, (_from, value) => value, () => undefined);
+  assert.deepEqual(candidateImages, [candidateImage],
+    'OpenClaw 2026.11.1 retains images in the separate control result channel');
+  for (const broken of [patched2026111, deferredSource2026111 + deferredSource2026111,
+    deferredSource2026111.replace('details: failureKind ? {', 'details: {'),
+    deferredSource2026111.replace(OPENCLAW_2026_11_1_MODEL_RESULT, ''),
+    deferredSource2026111.replace('result: modelResult', 'result: other')]) {
+    assert.throws(() => transformDeferredResultProjection2026111(broken), /Expected unmodified/);
+  }
   for (const drift of [patched, deferredSource + deferredSource,
     deferredSource.replace('result: modelResult', 'result: other'),
     deferredSource.replace('details: failureKind ? {', 'details: {'),
@@ -500,6 +592,219 @@ function checkReleasePatcher() {
   }
 }
 
+function checkOpenClaw2026111Candidate(root) {
+ const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+ assert.equal(packageInfo.version, '2026.11.1');
+ const dist = path.join(root, 'dist');
+ const toolSearch = fs.readFileSync(path.join(dist, 'tool-search-cwdyTmlH.mjs'), 'utf8');
+ const agentCore = fs.readFileSync(path.join(dist, 'agent-core-hFCJ9N8k.mjs'), 'utf8');
+ const compaction = fs.readFileSync(path.join(dist, 'compact-DJ_TIhTs.mjs'), 'utf8');
+ assert.equal(fs.readFileSync(path.join(dist, 'tool-search-cwdyTmlH.mjs'), 'utf8'), toolSearch);
+ assert.equal(fs.readFileSync(path.join(dist, 'agent-core-hFCJ9N8k.mjs'), 'utf8'), agentCore);
+ assert.equal(fs.readFileSync(path.join(dist, 'compact-DJ_TIhTs.mjs'), 'utf8'), compaction);
+ assert.throws(() => patchDeferredSearchExactOperation2026111(`${toolSearch}\n`),
+   /Unqualified OpenClaw 2026\.11\.1 tool-search bundle/);
+ assert.throws(() => patchUnknownDirectToolRecovery2026111(`${agentCore}\n`),
+   /Unqualified OpenClaw 2026\.11\.1 agent-core bundle/);
+ assert.throws(() => patchCompactionThinkingOverride2026111(`${compaction}\n`),
+   /Unqualified OpenClaw 2026\.11\.1 compaction bundle/);
+ const authorityOutputs = prepareAgentRunAuthorityPatch2026111(root);
+ const continuationOutputs = prepareNativeContinuationProducerPatch2026111(root, authorityOutputs);
+ const candidateContinuationRead = continuationOutputs.find(([file]) =>
+   path.basename(file) === 'snfx-native-continuation-read.mjs');
+ assert.ok(candidateContinuationRead);
+ assert.match(candidateContinuationRead[1],
+   /^import \{ i as isIncognitoSessionKey \} from '\.\/incognito-session-key-BWpn88lo\.mjs';$/m,
+   'Candidate continuation reads use the candidate incognito-key capability');
+ const journalOutputs = prepareNativeContinuityJournalPatch2026111(root);
+ const resetOutputs = prepareNativeContinuityResetPatch2026111(root);
+ const maintenanceOutputs = prepareMaintenanceConfigPatch2026111(root);
+ assert.equal(resetOutputs.length, RESET_CANDIDATE_2026_11_1.files.length + 1,
+   'Every candidate reset owner and its helper must be qualified');
+ assert.equal(maintenanceOutputs.length, MAINTENANCE_CANDIDATE_2026_11_1.files.length + 1,
+   'Every candidate maintenance owner and its helper must be qualified');
+ const authorityAndContinuationOutputs = [...new Map([
+   ...authorityOutputs, ...continuationOutputs, ...journalOutputs, ...resetOutputs, ...maintenanceOutputs,
+ ])];
+ const outputs = [
+   [path.join(dist, 'tool-search-cwdyTmlH.mjs'), patchDeferredSearchExactOperation2026111(toolSearch)],
+   [path.join(dist, 'agent-core-hFCJ9N8k.mjs'), patchUnknownDirectToolRecovery2026111(agentCore)],
+   [path.join(dist, 'compact-DJ_TIhTs.mjs'), patchCompactionThinkingOverride2026111(compaction)],
+   ...prepareDurableTerminalPatch2026111(root),
+   ...authorityAndContinuationOutputs,
+ ];
+ const preparedRelease = prepareCandidateRelease(root);
+ assert.equal(preparedRelease.size, outputs.length,
+   'The production orchestrator must prepare each candidate patch output exactly once');
+ for (const [file, content] of outputs) {
+   assert.equal(preparedRelease.get(file), content,
+     `The production orchestrator output matches the full-tree qualification: ${path.basename(file)}`);
+ }
+ const stagedPaths = new Set(outputs.map(([file]) => path.resolve(file)));
+ for (const [file, content] of outputs) {
+   for (const [, specifier] of content.matchAll(/(?:from\s*|import\s*\()\s*["']([^"']+)["']/g)) {
+     if (!specifier.startsWith('.')) continue;
+     const dependency = path.resolve(path.dirname(file), specifier);
+     assert.ok(stagedPaths.has(dependency) || fs.existsSync(dependency),
+       `Candidate import resolves in the full extracted tree: ${path.basename(file)} -> ${specifier}`);
+   }
+ }
+ const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'openclaw-2026.11.1-qualification-'));
+ try {
+   for (const [file, content] of outputs) {
+     const target = path.join(temp, path.basename(file));
+     fs.writeFileSync(target, content, { flag: 'wx' });
+     const syntax = spawnSync(process.execPath, ['--check', target], { encoding: 'utf8' });
+     assert.equal(syntax.status, 0, `Candidate owner must parse: ${path.basename(file)}: ${syntax.stderr}`);
+   }
+   const failureRoot = path.join(temp, 'drift-control');
+   const failureDist = path.join(failureRoot, 'dist');
+   fs.mkdirSync(failureDist, { recursive: true });
+   fs.copyFileSync(path.join(root, 'package.json'), path.join(failureRoot, 'package.json'));
+   for (const name of [
+     'agent-job-C2HgMR2r.mjs',
+     'state-dir-C8s3cOPX.mjs',
+     'session-lifecycle-events-76OxWRqj.mjs',
+     'incognito-session-key-BWpn88lo.mjs',
+   ]) fs.copyFileSync(path.join(dist, name), path.join(failureDist, name));
+   fs.appendFileSync(path.join(failureDist, 'agent-job-C2HgMR2r.mjs'), '\n');
+   assert.throws(() => prepareDurableTerminalPatch2026111(failureRoot),
+     /Unqualified OpenClaw 2026\.11\.1 terminal owner: agent-job-C2HgMR2r\.mjs/);
+   const continuationFailureRoot = path.join(temp, 'continuation-drift');
+   const continuationFailureDist = path.join(continuationFailureRoot, 'dist');
+   fs.mkdirSync(continuationFailureDist, { recursive: true });
+   fs.copyFileSync(path.join(root, 'package.json'), path.join(continuationFailureRoot, 'package.json'));
+   for (const [name] of CONTINUATION_CANDIDATE_2026_11_1.files) {
+     const [file, content] = authorityOutputs.find(([target]) => path.basename(target) === name) || [];
+     fs.copyFileSync(file || path.join(dist, name), path.join(continuationFailureDist, name));
+     if (content) fs.writeFileSync(path.join(continuationFailureDist, name), content);
+   }
+   fs.copyFileSync(path.join(dist, 'incognito-session-key-BWpn88lo.mjs'),
+     path.join(continuationFailureDist, 'incognito-session-key-BWpn88lo.mjs'));
+   const stagedCaller = authorityOutputs.find(([file]) => path.basename(file) === 'gateway-caller-context-C_CpiC_T.mjs');
+   assert.ok(stagedCaller, 'Authority prepares the shared candidate caller before continuation composition');
+   const stagedContinuationCaller = path.join(continuationFailureDist, 'gateway-caller-context-C_CpiC_T.mjs');
+   const stagedContinuation = [[stagedContinuationCaller, stagedCaller[1]]];
+   const driftedProducer = path.join(continuationFailureDist, 'agent-turn-service-Bmd4_Dgg.mjs');
+   fs.appendFileSync(driftedProducer, '\n');
+   assert.throws(() => prepareNativeContinuationProducerPatch2026111(
+     continuationFailureRoot, stagedContinuation),
+   /Unqualified native continuation candidate owner: agent-turn-service-Bmd4_Dgg\.mjs/);
+   assert.equal(fs.existsSync(path.join(continuationFailureDist, 'snfx-native-continuation-producer.mjs')), false,
+     'Candidate continuation drift must fail before creating either helper');
+   const journalFailureRoot = path.join(temp, 'journal-drift');
+   const journalFailureDist = path.join(journalFailureRoot, 'dist');
+   fs.mkdirSync(path.join(journalFailureDist, 'state'), { recursive: true });
+   fs.copyFileSync(path.join(root, 'package.json'), path.join(journalFailureRoot, 'package.json'));
+   for (const [name] of JOURNAL_CANDIDATE_2026_11_1.support) {
+     fs.copyFileSync(path.join(dist, name), path.join(journalFailureDist, name));
+   }
+   const firstJournalOwner = JOURNAL_CANDIDATE_2026_11_1.files[0][0];
+   const driftedJournal = path.join(journalFailureDist, firstJournalOwner);
+   fs.copyFileSync(path.join(dist, firstJournalOwner), driftedJournal);
+   fs.appendFileSync(driftedJournal, '\n');
+   assert.throws(() => prepareNativeContinuityJournalPatch2026111(journalFailureRoot),
+     /Unqualified OpenClaw 2026\.11\.1 continuity owner: subagent-registry\.store\.sqlite-B-QGYvEq\.mjs/);
+   assert.equal(fs.existsSync(path.join(journalFailureDist, JOURNAL_CANDIDATE_2026_11_1.helper[0])), false,
+     'Candidate journal drift must fail before creating its helper');
+   const authorityControls = spawnSync(process.execPath,
+     [path.join(__dirname, 'openclaw-agent-authority.cjs'), '--candidate-root', root],
+     { encoding: 'utf8' });
+   assert.equal(authorityControls.status, 0,
+     `Candidate authority capability controls must pass: ${authorityControls.stdout}\n${authorityControls.stderr}`);
+   const journalControls = spawnSync(process.execPath,
+     [path.join(__dirname, 'native-continuity-journal.js'), '--candidate-root', root],
+     { encoding: 'utf8' });
+   assert.equal(journalControls.status, 0,
+     `Candidate journal capability controls must pass: ${journalControls.stdout}\n${journalControls.stderr}`);
+   const resetControls = spawnSync(process.execPath,
+     [path.join(__dirname, 'native-continuation-reset.cjs'), '--candidate-root', root],
+     { encoding: 'utf8' });
+   assert.equal(resetControls.status, 0,
+     `Candidate reset capability controls must pass: ${resetControls.stdout}\n${resetControls.stderr}`);
+   const maintenanceControls = spawnSync(process.execPath,
+     [path.join(__dirname, 'native-maintenance-config.cjs'), '--candidate-root', root],
+     { encoding: 'utf8' });
+   assert.equal(maintenanceControls.status, 0,
+     `Candidate maintenance config capability controls must pass: ${maintenanceControls.stdout}\n${maintenanceControls.stderr}`);
+
+   const failedRoot = path.join(temp, 'candidate-preflight-failure');
+   const failedDist = path.join(failedRoot, 'dist');
+   fs.mkdirSync(failedDist, { recursive: true });
+   fs.copyFileSync(path.join(root, 'package.json'), path.join(failedRoot, 'package.json'));
+   const driftedToolSearch = Buffer.concat([fs.readFileSync(path.join(dist, 'tool-search-cwdyTmlH.mjs')),
+     Buffer.from('\n')]);
+   fs.writeFileSync(path.join(failedDist, 'tool-search-cwdyTmlH.mjs'), driftedToolSearch);
+   assert.throws(() => patchQualifiedRelease(failedRoot),
+     /Unqualified OpenClaw 2026\.11\.1 tool-search bundle/);
+   assert.deepEqual(fs.readFileSync(path.join(failedDist, 'tool-search-cwdyTmlH.mjs')), driftedToolSearch);
+   assert.deepEqual(fs.readdirSync(failedDist), ['tool-search-cwdyTmlH.mjs'],
+     'Candidate orchestrator preflight drift writes no owners or temporary files');
+
+   const sourceOwnerNames = entries => entries.filter(entry => typeof entry[1] === 'string')
+     .map(entry => entry[0]);
+   const candidateInputs = new Set([
+     'tool-search-cwdyTmlH.mjs', 'compact-DJ_TIhTs.mjs', 'agent-core-hFCJ9N8k.mjs',
+     TERMINAL_CANDIDATE_2026_11_1.agentJob[0],
+     TERMINAL_CANDIDATE_2026_11_1.stateDir[0],
+     TERMINAL_CANDIDATE_2026_11_1.identityEvents[0],
+     TERMINAL_CANDIDATE_2026_11_1.incognitoSessionKey[0],
+     ...sourceOwnerNames(AUTHORITY_CANDIDATE_2026_11_1.files),
+     ...sourceOwnerNames(AUTHORITY_CANDIDATE_2026_11_1.support),
+     ...CONTINUATION_CANDIDATE_2026_11_1.files
+       .filter(entry => typeof entry[2] === 'string').map(entry => entry[0]),
+     ...sourceOwnerNames(JOURNAL_CANDIDATE_2026_11_1.files),
+     ...sourceOwnerNames(JOURNAL_CANDIDATE_2026_11_1.support),
+     ...sourceOwnerNames(RESET_CANDIDATE_2026_11_1.files),
+     ...sourceOwnerNames(RESET_CANDIDATE_2026_11_1.support),
+     ...sourceOwnerNames(MAINTENANCE_CANDIDATE_2026_11_1.files),
+     ...sourceOwnerNames(MAINTENANCE_CANDIDATE_2026_11_1.support),
+   ]);
+   const applyRoot = path.join(temp, 'candidate-patch-application');
+   const applyDist = path.join(applyRoot, 'dist');
+   fs.mkdirSync(applyDist, { recursive: true });
+   fs.copyFileSync(path.join(root, 'package.json'), path.join(applyRoot, 'package.json'));
+   const originals = new Map();
+   for (const name of candidateInputs) {
+     const bytes = fs.readFileSync(path.join(dist, name));
+     const target = path.join(applyDist, name);
+     fs.mkdirSync(path.dirname(target), { recursive: true });
+     fs.copyFileSync(path.join(dist, name), target);
+     originals.set(name, bytes);
+   }
+   patchQualifiedRelease(applyRoot);
+   for (const [file, content] of preparedRelease) {
+     const relative = path.relative(dist, file);
+     assert.equal(fs.readFileSync(path.join(applyDist, relative), 'utf8'), content,
+       `Candidate orchestrator writes the exact qualified output: ${relative}`);
+   }
+   for (const [name, bytes] of originals) {
+     const source = path.join(dist, name);
+     if (!preparedRelease.has(source)) assert.deepEqual(fs.readFileSync(path.join(applyDist, name)), bytes,
+       `Candidate support remains unchanged: ${name}`);
+   }
+   const listFiles = directory => fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+     const child = path.join(directory, entry.name);
+     return entry.isDirectory() ? listFiles(child) : [path.relative(applyDist, child)];
+   }).sort();
+   const expectedFiles = [...new Set([...candidateInputs,
+     ...[...preparedRelease.keys()].map(file => path.relative(dist, file))]
+     .map(file => path.normalize(file)))].sort();
+   assert.deepEqual(listFiles(applyDist), expectedFiles,
+     'Candidate orchestrator writes only exact owners and helper outputs');
+   const beforeSecondApply = new Map(listFiles(applyDist).map(name =>
+     [name, fs.readFileSync(path.join(applyDist, name))]));
+   assert.throws(() => patchQualifiedRelease(applyRoot),
+     /Unqualified OpenClaw 2026\.11\.1 tool-search bundle/);
+   for (const [name, bytes] of beforeSecondApply) {
+     assert.deepEqual(fs.readFileSync(path.join(applyDist, name)), bytes,
+       `Repeated candidate application does not mutate output: ${name}`);
+   }
+ } finally {
+   fs.rmSync(temp, { recursive: true, force: true });
+ }
+}
+
 (async () => {
   checkCompactionThinkingOverride();
   await checkDeferredSearch();
@@ -511,5 +816,10 @@ function checkReleasePatcher() {
     console.log('Actual installed native admission: conditional recovery, unchanged directory/declared calls, zero execution and drift controls passed.');
   }
   checkReleasePatcher();
+  if (process.argv[2] === '--openclaw-2026.11.1-root') {
+    assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.1 /app root');
+    checkOpenClaw2026111Candidate(path.resolve(process.argv[3]));
+    console.log('OpenClaw 2026.11.1 candidate owners: exact source pins, source-drift rejection and transformed syntax passed.');
+  }
   console.log('Generic runtime patches: compaction, deferred projection/search, admission and transactional native-owner controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

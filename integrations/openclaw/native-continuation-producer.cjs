@@ -16,10 +16,59 @@ const FILES = {
   'agent-runner-run-DG5k7lnU.mjs': '7f3abebb043f9c866746fa63f73fdeb6bd40ca2752b65cb8d93be042c046f4d3',
 };
 const HELPER = 'snfx-native-continuation-producer.mjs';
+const CANDIDATE_2026_11_1 = Object.freeze({
+  files: Object.freeze([
+    ['agent-turn-service-Bmd4_Dgg.mjs', 'agent-turn-service-BYPyyepV.mjs',
+      'f5018ba4ee4b4cd53b9301d6a4d7e67200c9a5311fb60582f68ad22133fc9fd1',
+      '1ff40c6fa1aa108f22815c1f4bef7ccf0751331b0d09d5a83da0206f76fb629c'],
+    ['gateway-caller-context-C_CpiC_T.mjs', 'gateway-caller-context-B7uUpcbg.mjs',
+      '00fe99afddfb0e37038a322fc70be5b1b06a79b82bf2d30e032f7d05307fbf3c',
+      '72e6230aec6b9fdc1c841e84bf4898030baf69886d00d2108aad830c0bfdfbd4'],
+    ['subagent-registry-BzwlpgDo.mjs', 'subagent-registry-BKR5xEUf.mjs',
+      'f1b13f2138f4bf4a7262a9a6a255efc92e3fd48f093258f54fc9d6d16b6062ff',
+      '8ff293076ebc08dc280c4cfe53036cfd93d8b8221b27092e978977c925086f5c'],
+    ['subagent-announce.requester-settle-wake-Cq_FnDLT.mjs',
+      'subagent-announce.requester-settle-wake-BOuWAJm0.mjs',
+      'ebcec2e66954d46243de973ea96a8dc9a16fbe3621e029805952aa554dfc2049',
+      '3e5543f58ac8111077100f5a8926f11a6b0d4c4365538a436d5e3f556ac6c305'],
+    ['subagent-announce-delivery-CiRpoKGK.mjs', 'subagent-announce-delivery-CPJ8Ah6O.mjs',
+      '033f1f55cbb389aabb03f0e0f11183d1e6dc94c61327410e5cbdacb019d2afef',
+      '776623cd69a161ad1546b4616528b3fcdd2d98fdd5de61432650177ff4e489fc'],
+    ['subagent-completion-mutation.kernel-DVTl9NNe.mjs',
+      'subagent-completion-mutation.kernel-B8NByZr3.mjs',
+      '51b3607b93327f62f0e4c16cb4ef1b3f2e47107d3c638d151190c56ca1e7112d',
+      'ab74223b3b68b9a0c921d091a95debfaac69ce4e6fb7f5b93924a4719e92f6a7'],
+    ['session-request-targets-DPiYl0S-.mjs', 'session-request-targets-CENcpsGJ.mjs',
+      'f12d06a869cf6f15085074bdfccdd401e85a2d1902c47275fca835bd520804e3',
+      '583784b8b8851f517234864a752959525586fa16f121e711e978daef529e4fdb'],
+    ['chat-send-handler-MIThaikH.mjs', 'chat-send-handler-D6ZFHaia.mjs',
+      '7e0414bebbd28fcc383c702be5ccfd64bc3feaf415d0836c091a025c102d15a8',
+      'bbaafdf4a3c942838e9ef661f5dffe88b35734666a041358d15145d8db20771a'],
+    ['agent-runner-run-BpDUVqbe.mjs', 'agent-runner-run-DG5k7lnU.mjs',
+      '092de76009367c6466e2dc889dd4e64ae7c5a4ba44ee7744af537b057f0e4e45',
+      '37f287f122cc67dd193c80059012bd46b644b2085964793fccaf599ecb45bd7d'],
+  ].map(entry => Object.freeze(entry))),
+  helpers: Object.freeze([
+    ['snfx-native-continuation-producer.mjs', 'native-continuation-producer.mjs',
+      'c66af58de22207e282058f74bfccef32f02b501d257f1b3425912a465ec20c52'],
+    ['snfx-native-continuation-read.mjs', 'native-continuation-read.mjs',
+      'e04aed41db9c450360cb17add585bd67cd4c4059b33e9636c7580458a6365020'],
+  ].map(entry => Object.freeze(entry))),
+  support: Object.freeze([
+    ['incognito-session-key-BWpn88lo.mjs',
+      '2541c7ae2c877cee57e2142d01fa74ea638fa47881b584eb55cf6b17d1dc13ec'],
+  ].map(entry => Object.freeze(entry))),
+});
 
 function once(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('Native continuation producer anchor missing or ambiguous');
   return source.replace(before, after);
+}
+
+function requireHash(bytes, expected, name) {
+  if (createHash('sha256').update(bytes).digest('hex') !== expected) {
+    throw new Error(`Unqualified native continuation candidate owner: ${name}`);
+  }
 }
 
 function patchNativeContinuationProducer(file, source) {
@@ -152,6 +201,19 @@ function patchNativeContinuityKernel(source) {
   return source;
 }
 
+function patchNativeContinuityKernel2026111(source) {
+  source = `import { applyNativeContinuityTransition, applyNativeContinuitySettlement } from './${HELPER}';\n` + source;
+  source = once(source, '\t\t\tif (params.operation.kind === "complete") return {',
+    '\t\t\tif (params.operation.kind === "complete") applyNativeContinuitySettlement(subagent);\n'
+      + '\t\t\tif (params.operation.kind === "complete") return {');
+  source = once(source, '\t\t\ttransitionRequesterSettleWakeState(subagent, params.operation.state);',
+    '\t\t\tapplyNativeContinuityTransition(subagent, params.operation.state);\n'
+      + '\t\t\ttransitionRequesterSettleWakeState(subagent, params.operation.state);');
+  return once(source, '\t\tmutation.retire = completeRequesterSettleWakeState(mutation.subagent);',
+    '\t\tapplyNativeContinuitySettlement(mutation.subagent, params.outcome);\n'
+      + '\t\tmutation.retire = completeRequesterSettleWakeState(mutation.subagent);');
+}
+
 function prepareNativeContinuationProducerPatch(root, staged = []) {
   const outputs = [];
   for (const [file, hash] of Object.entries(FILES)) {
@@ -170,5 +232,57 @@ function prepareNativeContinuationProducerPatch(root, staged = []) {
   return outputs;
 }
 
+function patchNativeContinuationProducer2026111(oldName, source) {
+  if (oldName === 'subagent-completion-mutation.kernel-B8NByZr3.mjs') {
+    return patchNativeContinuityKernel2026111(source);
+  }
+  if (oldName === 'agent-runner-run-DG5k7lnU.mjs') {
+    return once(source, '\t\tadmittedRunContext.current = context;\n'
+      + '\t\tparams.followupRun.run.skillLibraryAuthoring?.bind(context);',
+    '\t\tadmittedRunContext.current = context;\n'
+      + '\t\tparams.opts?.onAdmittedRunContext?.(context);\n'
+      + '\t\tparams.followupRun.run.skillLibraryAuthoring?.bind(context);');
+  }
+  return patchNativeContinuationProducer(oldName, source);
+}
+
+function prepareNativeContinuationProducerPatch2026111(root, staged = []) {
+  const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (packageInfo.version !== '2026.11.1') {
+    throw new Error('Only qualified OpenClaw 2026.11.1 native continuation producers are supported');
+  }
+  const dist = path.join(root, 'dist');
+  for (const [name, expected] of CANDIDATE_2026_11_1.support) {
+    requireHash(fs.readFileSync(path.join(dist, name)), expected, `candidate continuation support ${name}`);
+  }
+  const outputs = [];
+  for (const [name, oldName, before, after] of CANDIDATE_2026_11_1.files) {
+    const file = path.join(dist, name);
+    const prepared = staged.find(([target]) => target === file);
+    const bytes = prepared ? Buffer.from(prepared[1]) : fs.readFileSync(file);
+    requireHash(bytes, before, name);
+    const content = patchNativeContinuationProducer2026111(oldName, bytes.toString('utf8'));
+    requireHash(content, after, `patched ${name}`);
+    outputs.push([file, content]);
+  }
+  for (const [name, sourceName, expected] of CANDIDATE_2026_11_1.helpers) {
+    let content = fs.readFileSync(path.join(__dirname, sourceName), 'utf8');
+    if (name === 'snfx-native-continuation-read.mjs') {
+      content = once(content,
+        "import { t as executeExistingOpenClawStateRead } from './openclaw-state-db-readonly-BIkj_Itn.mjs';",
+        "import { executeExistingOpenClawStateRead } from './openclaw-state-db-readonly-DsH78RDc.mjs';");
+      content = once(content,
+        "import { r as isIncognitoSessionKey } from './session-key-CmZ4o9-l.mjs';",
+        "import { i as isIncognitoSessionKey } from './incognito-session-key-BWpn88lo.mjs';");
+    }
+    requireHash(content, expected, `candidate helper ${name}`);
+    const file = path.join(dist, name);
+    if (fs.existsSync(file)) throw new Error(`OpenClaw 2026.11.1 continuation helper already exists: ${name}`);
+    outputs.push([file, content]);
+  }
+  return outputs;
+}
+
 module.exports = { FILES, HELPER, patchNativeContinuationProducer, patchNativeContinuityKernel,
-  prepareNativeContinuationProducerPatch };
+  CANDIDATE_2026_11_1, patchNativeContinuityKernel2026111,
+  prepareNativeContinuationProducerPatch, prepareNativeContinuationProducerPatch2026111 };

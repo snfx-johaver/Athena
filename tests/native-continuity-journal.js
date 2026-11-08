@@ -7,13 +7,29 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const vm = require('node:vm');
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
 const patch = require('../integrations/openclaw/native-continuity-journal-patch.cjs');
 
-async function main() {
+async function main(candidateRoot) {
+  let privacy = key => /^agent:[^:]+:(?:dashboard|subagent|internal-session-effects):incognito-[^:]+$/u.test(key);
   const moduleUrl = pathToFileURL(path.resolve(__dirname, '../integrations/openclaw/native-continuity-journal.mjs')).href;
-  const { createNativeContinuityJournal } = await import(moduleUrl);
-  const privacy = key => /^agent:[^:]+:(?:dashboard|subagent|internal-session-effects):incognito-[^:]+$/u.test(key);
+  let createNativeContinuityJournal;
+  if (candidateRoot) {
+    const outputs = patch.prepareNativeContinuityJournalPatch2026111(candidateRoot);
+    const helperSource = outputs.find(([file]) => path.basename(file) === 'snfx-native-continuity-sql.mjs')?.[1];
+    assert.ok(helperSource, 'Candidate journal preparation includes its source-pinned helper');
+    const candidateIncognito = await import(pathToFileURL(path.join(candidateRoot, 'dist',
+      'incognito-session-key-BWpn88lo.mjs')).href);
+    privacy = candidateIncognito.i;
+    createNativeContinuityJournal = vm.compileFunction(
+      `${helperSource.replace(/^import [^\n]+\n/gm, '').replace(/^export /gm, '')
+      }
+return createNativeContinuityJournal;`,
+      ['isIncognitoSessionKey'])(candidateIncognito.i);
+  } else {
+    ({ createNativeContinuityJournal } = await import(moduleUrl));
+  }
   const { archiveNativeContinuity: archive, invalidateNativeContinuity: invalidate,
     readNativeContinuity: read } = createNativeContinuityJournal(privacy);
   const owner = { sessionKey: 'agent:synthetic:dashboard:normal', sessionId: 'physical',
@@ -262,4 +278,6 @@ async function main() {
   console.log(`PASS native continuity journal: ${count} controls plus missing/duplicate-anchor controls`);
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const candidateRoot = process.argv[2] === '--candidate-root' ? process.argv[3] : undefined;
+if (process.argv[2] === '--candidate-root') assert.ok(candidateRoot, 'Pass the extracted OpenClaw 2026.11.1 /app root');
+main(candidateRoot && path.resolve(candidateRoot)).catch(error => { console.error(error); process.exitCode = 1; });
