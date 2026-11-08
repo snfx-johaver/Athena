@@ -65,8 +65,9 @@ ignoring case and extra spaces. Clear the field to restore the full list. Filter
 does not add, remove or change any widget or its saved layout.
 
 The widget settings retain independent left and right maxima of one to six
-columns. Each side uses its selected maximum when the existing responsive
-breakpoints permit it, without forcing extra columns. Rail widths follow the
+columns. Each side uses its selected maximum when space permits, sharing
+available width between the rails while retaining room for chat and a minimum
+column width, without forcing extra columns. Rail widths follow the
 visible column counts rather than stretching widgets into unused desktop space.
 Narrow screens temporarily combine columns; saved placements and maxima remain
 available when the screen widens again.
@@ -77,6 +78,10 @@ browser to the widths printed by the script, and run `await checkWidgetColumns()
 The fixture uses the current settings handlers, layout functions, spanning grid
 and styles; it checks persisted maxima, actual column positions and measured
 widths without connecting to production or executing widget actions.
+Run `checkVoiceIcons()` in the fixture to measure the actual speaker and
+microphone SVG geometry in the floating and chat controls, both muted and
+unmuted. The existing centering fix is in `style.css` and `app.js`; both assets
+must be delivered for it to take effect on older running installations.
 
 In native Agent mode, the Browser button and explicit URL controls open the
 enabled Browser widget independently of contextual widget-presentation rollout

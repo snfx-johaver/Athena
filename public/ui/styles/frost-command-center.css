@@ -103,11 +103,12 @@
    -------------------------------------------------------------------------- */
 
 .frost-cc-surface {
-  --frost-cc-column-cap: 1;
-  --frost-cc-left-columns: min(var(--frost-cc-left-max, 1), var(--frost-cc-column-cap));
-  --frost-cc-right-columns: min(var(--frost-cc-right-max, 1), var(--frost-cc-column-cap));
+  --frost-cc-left-columns: 1;
+  --frost-cc-right-columns: 1;
   --frost-cc-left-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-left-columns) - 1) * 272px);
   --frost-cc-right-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-right-columns) - 1) * 272px);
+  --frost-cc-left-min: calc(var(--frost-cc-left-columns) * 160px + (var(--frost-cc-left-columns) - 1) * 12px + 25px);
+  --frost-cc-right-min: calc(var(--frost-cc-right-columns) * 160px + (var(--frost-cc-right-columns) - 1) * 12px + 25px);
   position: fixed;
   inset: var(--frost-cc-nav-offset) 0 0;
   /* base.css intentionally renders the site at 80% density. Fixed viewport
@@ -148,8 +149,8 @@
    not re-derived from the DOM. `:empty` below still hides a rail that has
    nothing in it; these stop a hidden rail leaving a blank column behind.
 
-   The centre track is `minmax(0, var(--frost-cc-measure))` rather than `1fr`.
-   That single character was criterion 442's whole failure: with `1fr` the
+   The centre track is capped by `--frost-cc-measure` rather than `1fr`.
+   With `1fr` the
    conversation column absorbed every pixel of extra width, so on a 3840px
    display the grid measured 320px + 3438px and the widest message bubble was
    372px -- 9.7% of the screen. Nothing reflowed, nothing redistributed, and
@@ -159,13 +160,13 @@
    three tracks prevents a one-column preference becoming a monitor-wide card.
    Prose has an optimal measure of roughly 70-90 characters and a 3438px line
    is not better than a 900px one, it is worse. */
-.frost-cc-surface.frost-cc-with-left  { grid-template-columns: minmax(0, var(--frost-cc-left-w)) minmax(0, var(--frost-cc-measure)); }
-.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(0, var(--frost-cc-measure)) minmax(0, var(--frost-cc-right-w)); }
+.frost-cc-surface.frost-cc-with-left  { grid-template-columns: minmax(var(--frost-cc-left-min), var(--frost-cc-left-w)) minmax(320px, var(--frost-cc-measure)); }
+.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(320px, var(--frost-cc-measure)) minmax(var(--frost-cc-right-min), var(--frost-cc-right-w)); }
 .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
   grid-template-columns:
-    minmax(0, var(--frost-cc-left-w))
-    minmax(0, var(--frost-cc-measure))
-    minmax(0, var(--frost-cc-right-w));
+    minmax(var(--frost-cc-left-min), var(--frost-cc-left-w))
+    minmax(320px, var(--frost-cc-measure))
+    minmax(var(--frost-cc-right-min), var(--frost-cc-right-w));
 }
 
 /* Centre the whole composition once the tracks stop growing, so the surplus is
@@ -654,17 +655,13 @@
 @media (min-width: 901px) {
   .frost-cc-surface.is-widget-dragging {
     grid-template-columns:
-      minmax(0, var(--frost-cc-left-w))
-      minmax(0, var(--frost-cc-measure))
-      minmax(0, var(--frost-cc-right-w));
+      minmax(var(--frost-cc-left-min), var(--frost-cc-left-w))
+      minmax(320px, var(--frost-cc-measure))
+      minmax(var(--frost-cc-right-min), var(--frost-cc-right-w));
   }
 }
 
 @media (min-width: 1280px) {
-  .frost-cc-surface {
-    --frost-cc-column-cap: 2;
-  }
-
   .frost-cc-rail,
   .frost-cc-surface.is-widget-dragging .frost-cc-rail:empty,
   .frost-cc-surface.is-widget-dragging .frost-cc-rail.is-empty {
@@ -686,22 +683,6 @@
   .frost-cc-rail > .frost-cc-panel { min-width: 0; }
   .frost-cc-rail:empty { display: none; }
   .frost-cc-rail.is-empty { display: none; }
-}
-
-@media (min-width: 3000px) {
-  .frost-cc-surface { --frost-cc-column-cap: 3; }
-}
-
-@media (min-width: 3600px) {
-  .frost-cc-surface { --frost-cc-column-cap: 4; }
-}
-
-@media (min-width: 4200px) {
-  .frost-cc-surface { --frost-cc-column-cap: 5; }
-}
-
-@media (min-width: 4800px) {
-  .frost-cc-surface { --frost-cc-column-cap: 6; }
 }
 
 .frost-cc-column-settings {
@@ -2509,6 +2490,7 @@
    before the browser is forced to squeeze usable widget rails into slivers. */
 @media (max-width: 1120px) {
   .frost-cc-surface,
+  .frost-cc-surface.is-widget-dragging,
   .frost-cc-surface.frost-cc-with-left,
   .frost-cc-surface.frost-cc-with-right,
   .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
