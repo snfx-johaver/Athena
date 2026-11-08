@@ -64,6 +64,20 @@ enabled, available widgets immediately by name, identifier, description or categ
 ignoring case and extra spaces. Clear the field to restore the full list. Filtering
 does not add, remove or change any widget or its saved layout.
 
+The widget settings retain independent left and right maxima of one to six
+columns. Each side uses its selected maximum when the existing responsive
+breakpoints permit it, without forcing extra columns. Rail widths follow the
+visible column counts rather than stretching widgets into unused desktop space.
+Narrow screens temporarily combine columns; saved placements and maxima remain
+available when the screen widens again.
+
+For offline real-browser regression controls, run
+`node scripts/check-widget-columns-dom.js`, open its loopback URL, resize the
+browser to the widths printed by the script, and run `await checkWidgetColumns()`.
+The fixture uses the current settings handlers, layout functions, spanning grid
+and styles; it checks persisted maxima, actual column positions and measured
+widths without connecting to production or executing widget actions.
+
 In native Agent mode, the Browser button and explicit URL controls open the
 enabled Browser widget independently of contextual widget-presentation rollout
 flags. They still require the current account's loaded widget settings and an

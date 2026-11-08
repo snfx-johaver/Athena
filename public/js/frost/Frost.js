@@ -2134,8 +2134,7 @@ async function setupVoice() {
         : window.matchMedia('(min-width: 3600px)').matches ? 4
         : window.matchMedia('(min-width: 3000px)').matches ? 3
         : window.matchMedia('(min-width: 1280px)').matches ? 2 : 1;
-      const automaticMinimum = cap >= 2 ? 2 : 1;
-      return Math.min(Math.max(columnPreferences[side], automaticMinimum), cap);
+      return Math.min(columnPreferences[side], cap);
     }
 
     function widgetColumns(rail) {
@@ -2160,14 +2159,13 @@ async function setupVoice() {
       const saved = savedWidgetLayout[panel.dataset.widgetId] || {};
       const column = panel.dataset.widgetColumn === undefined ? saved.column : Number(panel.dataset.widgetColumn);
       const visibleColumns = visibleWidgetColumnCount(side);
-      const automaticallyExpanded = visibleColumns > columnPreferences[side];
       const hasSecondaryPlacement = Object.entries(savedWidgetLayout).some(([id, entry]) => {
         const registered = widgetRegistry.get(id);
         const entrySide = entry.rail || registered?.dataset.defaultRail;
         return entrySide === side && Number.isInteger(entry.column) && entry.column > 0;
       });
       const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;
-      if (!automaticallyExpanded && !needsColumnRebalance
+      if (!needsColumnRebalance
         && Number.isInteger(column) && column >= 0 && column < 6) return column;
       const order = Number.isInteger(saved.order) ? saved.order : defaultOrder[panel.dataset.widgetId];
       return Math.max(0, order ?? 0) % visibleColumns;
