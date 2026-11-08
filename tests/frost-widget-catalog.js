@@ -1075,22 +1075,21 @@ check('six-column maxima save independently and columns four through six survive
   assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 5));
 });
 
-check('responsive rails auto-fill two columns before honoring larger saved maxima', () => {
-  assert.match(css, /--frost-cc-auto-columns:\s*1/);
-  assert.match(css, /--frost-cc-left-columns:\s*min\(max\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-auto-columns\)\), var\(--frost-cc-column-cap\)\)/);
-  assert.match(css, /--frost-cc-right-columns:\s*min\(max\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-auto-columns\)\), var\(--frost-cc-column-cap\)\)/);
+check('responsive rails honor independent saved maxima and existing column widths', () => {
+  assert.doesNotMatch(css, /--frost-cc-auto-columns/);
+  assert.match(css, /--frost-cc-left-columns:\s*min\(var\(--frost-cc-left-max, 1\), var\(--frost-cc-column-cap\)\)/);
+  assert.match(css, /--frost-cc-right-columns:\s*min\(var\(--frost-cc-right-max, 1\), var\(--frost-cc-column-cap\)\)/);
   assert.match(css, /--frost-cc-measure:\s*clamp\(0px, 100%, 720px\)/);
   assert.match(css, /--frost-cc-rail-w:\s*clamp\(250px, 16vw, 360px\)/);
   assert.match(css, /--frost-cc-left-w:\s*calc\(var\(--frost-cc-rail-w\) \+ \(var\(--frost-cc-left-columns\) - 1\) \* 272px\)/);
-  assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\.frost-cc-surface \{\s*--frost-cc-column-cap: 2;\s*--frost-cc-auto-columns: 2;/);
+  assert.match(css, /@media \(min-width: 1280px\)\s*\{\s*\.frost-cc-surface \{\s*--frost-cc-column-cap: 2;/);
   assert.ok(frost.includes("'(min-width: 1280px)'"));
-  assert.match(frost, /const automaticMinimum = cap >= 2 \? 2 : 1;/);
-  assert.match(frost, /const automaticallyExpanded = visibleColumns > columnPreferences\[side\];/);
+  assert.match(frost, /return Math\.min\(columnPreferences\[side\], cap\);/);
   assert.match(frost, /const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;/);
   assert.match(frost, /const needsAttachedRebalance = visibleColumns > 1 && panels\.length > 1/);
   assert.ok(frost.includes("for (const query of ['(min-width: 1280px)'"));
-  assert.match(css, /minmax\(var\(--frost-cc-rail-w\), 1fr\)[\s\S]*minmax\(0, var\(--frost-cc-measure\)\)[\s\S]*minmax\(var\(--frost-cc-rail-w\), 1fr\)/);
-  assert.match(css, /\.frost-cc-surface \{ justify-content: stretch; \}/);
+  assert.match(css, /minmax\(0, var\(--frost-cc-left-w\)\)[\s\S]*minmax\(0, var\(--frost-cc-measure\)\)[\s\S]*minmax\(0, var\(--frost-cc-right-w\)\)/);
+  assert.match(css, /\.frost-cc-surface \{ justify-content: center; \}/);
   assert.match(css, /@media \(min-width: 3000px\)\s*\{\s*\.frost-cc-surface \{ --frost-cc-column-cap: 3;/);
   for (const [width, cap] of [[3600, 4], [4200, 5], [4800, 6]]) {
     assert.ok(css.includes(`@media (min-width: ${width}px) {\n  .frost-cc-surface { --frost-cc-column-cap: ${cap}; }`));
@@ -1102,7 +1101,7 @@ check('responsive rails auto-fill two columns before honoring larger saved maxim
   assert.match(css, /\.frost-cc-layout-action,\s*\.frost-cc-catalog-item button,\s*\.frost-cc-widget-link\s*\{\s*min-height: 44px/);
 });
 
-check('wide screens populate both rail columns even for an existing one-column layout', () => {
+check('wide screens preserve an existing one-column choice instead of forcing two', () => {
   const h = layoutHarness({
     clock: { rail: 'left', order: 0, column: 0 },
     infrastructure: { rail: 'left', order: 1, column: 0 },
@@ -1152,10 +1151,23 @@ check('wide screens populate both rail columns even for an existing one-column l
   });
   h.resize(1280);
   for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
-  assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, 2);
+  assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, 1);
   assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 0));
-  assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 1));
-  assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 1));
+  assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 0));
+  assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 0));
+});
+
+check('changing either maximum changes only that side across every responsive cap', () => {
+  for (const [width, cap] of [[1279, 1], [1280, 2], [3000, 3], [3600, 4], [4200, 5], [4800, 6]]) {
+    for (let left = 1; left <= 6; left++) {
+      for (let right = 1; right <= 6; right++) {
+        const h = layoutHarness({}, { left, right });
+        h.resize(width);
+        assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, Math.min(left, cap));
+        assert.equal(h.widgetColumns(h.railRight).filter(column => !column.hidden).length, Math.min(right, cap));
+      }
+    }
+  }
 });
 
 check('independent column placement moves Weather below Clock without moving other columns', () => {

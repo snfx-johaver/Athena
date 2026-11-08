@@ -31,11 +31,8 @@
    -------------------------------------------------------------------------- */
 
 .frost-cc-active {
-  /* Both tracks grow with the display instead of being fixed, because the
-     surplus on a wide screen has to go somewhere and the reading column is the
-     one place it must NOT go. The rails hold real content -- service rows, and
-     now measured tool activity -- so width spent on them buys legible detail;
-     width spent on the transcript buys a 3000px line. */
+  /* A single column grows to a legible measure; additional columns use the
+     count-based rail widths below rather than stretching across the display. */
   --frost-cc-rail-w: clamp(250px, 16vw, 360px);
   --frost-cc-gutter: 24px;
   --frost-cc-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -107,9 +104,8 @@
 
 .frost-cc-surface {
   --frost-cc-column-cap: 1;
-  --frost-cc-auto-columns: 1;
-  --frost-cc-left-columns: min(max(var(--frost-cc-left-max, 1), var(--frost-cc-auto-columns)), var(--frost-cc-column-cap));
-  --frost-cc-right-columns: min(max(var(--frost-cc-right-max, 1), var(--frost-cc-auto-columns)), var(--frost-cc-column-cap));
+  --frost-cc-left-columns: min(var(--frost-cc-left-max, 1), var(--frost-cc-column-cap));
+  --frost-cc-right-columns: min(var(--frost-cc-right-max, 1), var(--frost-cc-column-cap));
   --frost-cc-left-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-left-columns) - 1) * 272px);
   --frost-cc-right-w: calc(var(--frost-cc-rail-w) + (var(--frost-cc-right-columns) - 1) * 272px);
   position: fixed;
@@ -159,24 +155,23 @@
    372px -- 9.7% of the screen. Nothing reflowed, nothing redistributed, and
    more monitor bought more emptiness.
 
-   Capping the measure and letting the SIDES take the surplus is the fix, and it
-   is not a max-width tweak: `justify-content: center` plus a capped track means
-   the growth goes somewhere deliberate instead of into the reading column.
+   Each side's width follows its configured visible column count. Capping all
+   three tracks prevents a one-column preference becoming a monitor-wide card.
    Prose has an optimal measure of roughly 70-90 characters and a 3438px line
    is not better than a 900px one, it is worse. */
-.frost-cc-surface.frost-cc-with-left  { grid-template-columns: minmax(var(--frost-cc-rail-w), 1fr) minmax(0, var(--frost-cc-measure)); }
-.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(0, var(--frost-cc-measure)) minmax(var(--frost-cc-rail-w), 1fr); }
+.frost-cc-surface.frost-cc-with-left  { grid-template-columns: minmax(0, var(--frost-cc-left-w)) minmax(0, var(--frost-cc-measure)); }
+.frost-cc-surface.frost-cc-with-right { grid-template-columns: minmax(0, var(--frost-cc-measure)) minmax(0, var(--frost-cc-right-w)); }
 .frost-cc-surface.frost-cc-with-left.frost-cc-with-right {
   grid-template-columns:
-    minmax(var(--frost-cc-rail-w), 1fr)
+    minmax(0, var(--frost-cc-left-w))
     minmax(0, var(--frost-cc-measure))
-    minmax(var(--frost-cc-rail-w), 1fr);
+    minmax(0, var(--frost-cc-right-w));
 }
 
 /* Centre the whole composition once the tracks stop growing, so the surplus is
    split evenly instead of pooling on one side. Below the cap this is a no-op --
    the tracks still fill the surface. */
-.frost-cc-surface { justify-content: stretch; }
+.frost-cc-surface { justify-content: center; }
 
 .frost-cc-active.frost-cc-mode-command-center .frost-cc-surface {
   opacity: 1;
@@ -659,16 +654,15 @@
 @media (min-width: 901px) {
   .frost-cc-surface.is-widget-dragging {
     grid-template-columns:
-      minmax(var(--frost-cc-rail-w), 1fr)
+      minmax(0, var(--frost-cc-left-w))
       minmax(0, var(--frost-cc-measure))
-      minmax(var(--frost-cc-rail-w), 1fr);
+      minmax(0, var(--frost-cc-right-w));
   }
 }
 
 @media (min-width: 1280px) {
   .frost-cc-surface {
     --frost-cc-column-cap: 2;
-    --frost-cc-auto-columns: 2;
   }
 
   .frost-cc-rail,
