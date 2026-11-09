@@ -284,5 +284,5 @@ function prepareNativeContinuationProducerPatch2026111(root, staged = []) {
 }
 
 module.exports = { FILES, HELPER, patchNativeContinuationProducer, patchNativeContinuityKernel,
-  CANDIDATE_2026_11_1, patchNativeContinuityKernel2026111,
+  CANDIDATE_2026_11_1, patchNativeContinuityKernel2026111, patchNativeContinuationProducer2026111,
   prepareNativeContinuationProducerPatch, prepareNativeContinuationProducerPatch2026111 };

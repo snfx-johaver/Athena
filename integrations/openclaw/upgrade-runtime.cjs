@@ -19,9 +19,12 @@ const { prepareNativeContinuityResetPatch, prepareNativeContinuityResetPatch2026
   require('./native-continuation-reset.cjs');
 const { prepareMaintenanceConfigPatch, prepareMaintenanceConfigPatch2026111 } =
   require('./maintenance-config.cjs');
+const { VERSION: OPENCLAW_2026_11_2, prepareOpenClaw2026112Patch } =
+  require('./openclaw-2026.11.2.cjs');
 
 function prepareCandidateRelease(root) {
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (packageInfo.version === OPENCLAW_2026_11_2) return prepareOpenClaw2026112Patch(root);
   if (packageInfo.version !== '2026.11.1') throw new Error('Only qualified OpenClaw 2026.11.1 is supported');
   const dist = path.join(root, 'dist');
   const deferredFile = path.join(dist, 'tool-search-cwdyTmlH.mjs');
@@ -62,6 +65,10 @@ function writePreparedOutputs(outputs) {
 
 function patchRelease(root) {
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (packageInfo.version === OPENCLAW_2026_11_2) {
+    writePreparedOutputs(prepareOpenClaw2026112Patch(root));
+    return;
+  }
   if (packageInfo.version === '2026.11.1') {
     writePreparedOutputs(prepareCandidateRelease(root));
     return;
@@ -104,4 +111,4 @@ function patchRelease(root) {
 }
 
 if (require.main === module) patchRelease(process.argv[2] || '/app');
-module.exports = { patchRelease, prepareCandidateRelease };
+module.exports = { patchRelease, prepareCandidateRelease, prepareOpenClaw2026112Patch };
