@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.49.1](https://github.com/snfx-johaver/Athena/compare/v5.49.0...v5.49.1) (2026-11-09)
+
+
+### Documentation
+
+* **openclaw:** align native guidance ownership ([#334](https://github.com/snfx-johaver/Athena/issues/334)) ([9d2cc67](https://github.com/snfx-johaver/Athena/commit/9d2cc6737e6bdc74f3194ed5641b2d038a898b06))
+
 ## [5.49.0](https://github.com/snfx-johaver/Athena/compare/v5.48.3...v5.49.0) (2026-11-09)
 
 
