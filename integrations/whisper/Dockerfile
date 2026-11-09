@@ -9,7 +9,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 COPY requirements.lock /tmp/requirements.lock
-RUN apt-get update \
+RUN rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources \
+    && printf '%s\n' \
+      'deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20260910T000000Z/ jammy main universe' \
+      'deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20260910T000000Z/ jammy-updates main universe' \
+      'deb [check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20260910T000000Z/ jammy-security main universe' \
+      > /etc/apt/sources.list \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
       ca-certificates \
       python3.10=3.10.12-1~22.04.18 \
@@ -22,6 +28,9 @@ RUN apt-get update \
     && install -d -o whisper -g whisper "$HF_HOME"
 
 COPY --chown=whisper:whisper app.py /app/app.py
+COPY test_lifecycle.py /tmp/test_lifecycle.py
+RUN PYTHONPATH=/app python -m unittest discover -s /tmp -p 'test_lifecycle.py' \
+    && rm /tmp/test_lifecycle.py
 USER whisper
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \

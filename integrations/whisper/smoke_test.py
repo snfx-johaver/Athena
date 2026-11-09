@@ -107,7 +107,12 @@ def main() -> None:
 
     with urllib.request.urlopen(f"{base_url}/health", timeout=10) as response:
         health = json.loads(response.read())
-        check(response.status == 200 and health.get("status") == "ok", "health did not report readiness")
+        check(
+            response.status == 200
+            and health.get("status") == "ok"
+            and isinstance(health.get("model_loaded"), bool),
+            "health did not report model residency",
+        )
 
     english = fetch_fixture(*FIXTURES["english"])
     status, result = multipart_request(base_url, english, language="en")
