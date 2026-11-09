@@ -1,5 +1,24 @@
 # OpenClaw deployment integration
 
+## Native Frost guidance
+
+`native-guidance/` is the reusable ownership template for native workspace
+files: identity metadata in `IDENTITY.md`, local personality in `SOUL.md`,
+preferences in `USER.md`, architecture in `FROST.md`, minimal runtime
+invariants in `AGENTS.md`, and detailed writing, tools and memory methods in
+their respective `frost-*.md` files. The template contains no installation's
+personal preferences. Populate those only through its authorized private
+guidance workflow; do not overwrite existing local files with generic defaults.
+
+The native workspace's `AGENTS.md` is hand-maintained, not a projection.
+Retire an obsolete workspace projection generator before changing its guidance,
+using supported native file APIs and exact revision checks; preserve rollback
+material. `native-guidance/scripts/frost-guidance.py` is the inert replacement:
+it reports retirement and exits without modifying files. The older `frost-core/`
+staged-rebuild generator and its projection
+tests below describe an isolated historical rehearsal, not the current native
+workspace's source of truth or authorization to replace live guidance.
+
 ## Native Sonos and Spotify controls
 
 Install `snfx-media/` in the persistent native extensions directory, include

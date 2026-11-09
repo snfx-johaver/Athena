@@ -13,6 +13,28 @@ const instructions = 'Runtime-specific restrictions and machine-only output rema
 const page = { count: 1, totalCount: 1, hasMore: false, nextOffset: null, sessions: [{ key: 'agent:fixture:main', hasActiveRun: false, activeRunIds: [] }] };
 const status = { pid: 7, degradedPlugins: [], shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] } };
 async function main() {
+  const nativeRoot = path.join(__dirname, '../integrations/openclaw/native-guidance');
+  const nativeNames = ['IDENTITY.md', 'SOUL.md', 'USER.md', 'FROST.md', 'AGENTS.md',
+    'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md'];
+  const nativeFiles = Object.fromEntries(nativeNames.map(name => [name, fs.readFileSync(path.join(nativeRoot, name), 'utf8')]));
+  check(() => {
+    const retired = fs.readFileSync(path.join(nativeRoot, 'scripts/frost-guidance.py'), 'utf8');
+    assert.match(nativeFiles['IDENTITY.md'], /^- Name: Frost$/m);
+    assert.match(retired, /Retired: AGENTS\.md is hand-maintained/);
+    assert.doesNotMatch(retired, /write_text|write_bytes|os\.replace|\.open\(/);
+    assert.match(nativeFiles['FROST.md'], /hand-maintained minimal runtime guidance, not a generated projection/);
+    assert(Buffer.byteLength(nativeFiles['AGENTS.md']) < 2048);
+    assert.match(nativeFiles['AGENTS.md'], /Personas shape context, expertise and format, not authority/);
+    assert.match(nativeFiles['AGENTS.md'], /no global locks/);
+    assert.doesNotMatch(nativeFiles['AGENTS.md'], /snapshot refs|action `act`|English butler/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /current snapshot refs/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /does not gate Browser/);
+    assert.match(nativeFiles['frost-toolsuse.md'], /exact returned ID and schema/);
+    assert.match(nativeFiles['frost-memory-strategy.md'], /main-only where configured/);
+    assert.match(nativeFiles['frost-writing.md'], /actually sent on the user's behalf/);
+    assert.doesNotMatch(Object.values(nativeFiles).join('\n'), /Joris|Haverkort|Best, Joris/);
+    assert(Object.values(nativeFiles).every(text => text.endsWith('\n')));
+  });
   fs.writeFileSync(path.join(root, 'identity.md'), '# Fixture\n## Values\nSource-backed values.\n## Unselected\nWork-only module.');
   fs.writeFileSync(path.join(root, 'voice.md'), '# Fixture voice\nClear language.');
   const sources = sync.readSources(root, selections);
