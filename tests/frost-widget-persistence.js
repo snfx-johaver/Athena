@@ -179,6 +179,41 @@ async function main() {
       assert.match(response.headers.get('cache-control'), /no-store/);
       assert.equal(response.headers.get('vary'), 'Cookie');
     });
+    await check('legacy Sonos layout restores, saves and reloads as the unified Spotify widget', async () => {
+      sessions.sonos = { authenticated: true, userId: 'admin:33', csrfToken: 'fixture-token' };
+      const placement = { rail: 'left', column: 5, order: 4, minimized: true, removed: false,
+        floating: { x: 10, y: 20, width: 400, height: 300 } };
+      const stored = { columns: { left: 6, right: 6 }, widgets: { sonos: placement, ...layout().widgets } };
+      pool.rows.set('admin:33', { revision: 9, layout: copy(stored) });
+      try {
+        const c = client({ account: 'sonos' });
+        const restored = await c.store.load();
+        const expected = { columns: stored.columns, widgets: { spotify: placement, ...layout().widgets } };
+        assert.deepEqual(restored.layout, expected);
+        assert.deepEqual(pool.rows.get('admin:33'), { revision: 9, layout: stored });
+        const changed = copy(expected);
+        changed.columns.left = 5;
+        assert.equal(await c.store.save(changed), true);
+        assert.deepEqual(pool.rows.get('admin:33'), { revision: 10, layout: changed });
+        assert.deepEqual((await client({ account: 'sonos' }).store.load()).layout, changed);
+
+        const spotify = { ...placement, rail: 'right', column: 1 };
+        for (const widgets of [{ sonos: placement, spotify }, { spotify, sonos: placement }]) {
+          assert.deepEqual(validateWidgetLayout({ columns: stored.columns, widgets }).widgets, { spotify });
+        }
+        assert.throws(() => validateWidgetLayout({ ...stored, widgets: { sonos: { ...placement, column: 6 } } }));
+        assert.throws(() => validateWidgetLayout({ ...stored, widgets: { unknown: placement } }));
+        const put = await api('sonos', 'PUT', {
+          expectedAccountScope: widgetAccountScope('admin:33'), revision: 10, layout: stored,
+        });
+        assert.equal(put.status, 200);
+        assert.deepEqual(pool.rows.get('admin:33'), { revision: 11, layout: expected });
+        assert.deepEqual((await api('sonos')).data.layout, expected);
+      } finally {
+        pool.rows.delete('admin:33');
+        delete sessions.sonos;
+      }
+    });
     await check('first save is atomic and body/query cannot select another account owner', async () => {
       const result = await api('a', 'PUT', {
         expectedAccountScope: widgetAccountScope('admin:11'), revision: 0, layout: layout(), owner_id: 'admin:22',
