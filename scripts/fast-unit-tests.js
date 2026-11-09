@@ -19,6 +19,7 @@ const suites = [
   'keeper-inventory-sources.js',
   'social-insights.js',
   'social-insights-admin.js',
+  'whisper-clean-source.js',
 ];
 const start = performance.now();
 for (const suite of suites) {
