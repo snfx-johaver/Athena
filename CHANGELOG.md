@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.50.0](https://github.com/snfx-johaver/Athena/compare/v5.49.1...v5.50.0) (2026-11-09)
+
+
+### Added
+
+* **whisper:** add pinned clean CUDA runtime ([#335](https://github.com/snfx-johaver/Athena/issues/335)) ([6285a29](https://github.com/snfx-johaver/Athena/commit/6285a297d0e16bc6e26e7579a55ac19a8d6b8c31))
+
 ## [5.49.1](https://github.com/snfx-johaver/Athena/compare/v5.49.0...v5.49.1) (2026-11-09)
 
 
