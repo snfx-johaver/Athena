@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.48.3](https://github.com/snfx-johaver/Athena/compare/v5.48.2...v5.48.3) (2026-11-09)
+
+
+### Fixed
+
+* **frost:** migrate legacy Sonos widget layouts ([#332](https://github.com/snfx-johaver/Athena/issues/332)) ([7c9d7c0](https://github.com/snfx-johaver/Athena/commit/7c9d7c00aa1ecc78424f9d733ca5b1637653f9a2))
+
 ## [5.48.2](https://github.com/snfx-johaver/Athena/compare/v5.48.1...v5.48.2) (2026-11-08)
 
 
