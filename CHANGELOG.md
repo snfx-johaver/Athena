@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.49.0](https://github.com/snfx-johaver/Athena/compare/v5.48.3...v5.49.0) (2026-11-09)
+
+
+### Added
+
+* **openclaw:** qualify 2026.11.2 runtime profile ([882b34a](https://github.com/snfx-johaver/Athena/commit/882b34ad9db4c0a391cac03c0bd657a7a15364c7))
+
 ## [5.48.3](https://github.com/snfx-johaver/Athena/compare/v5.48.2...v5.48.3) (2026-11-09)
 
 
